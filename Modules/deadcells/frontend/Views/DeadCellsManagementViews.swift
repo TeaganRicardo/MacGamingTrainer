@@ -50,7 +50,10 @@ struct DeadCellsShortcutSettingsView: View {
 }
 
 struct DeadCellsProfileManagerView: View {
-    let model: DeadCellsModel
+    let section: DeadCellsProfileSection
+    let enabled: () -> Bool
+    let loadEnabled: () -> Bool
+    let actions: TrainerProfileManagerActions
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
@@ -64,21 +67,15 @@ struct DeadCellsProfileManagerView: View {
                 load: text("deadcells.profile.load"),
                 empty: text("deadcells.profile.empty")
             ),
-            entries: model.profiles,
-            busy: model.busy,
-            enabled: model.hostActionsEnabled && model.canAcceptRuntimeAction,
-            loadEnabled: model.unavailableReason(.loadProfile) == nil,
-            warning: model.profileWarning.map { localization.string($0) } ?? "",
-            error: deadCellsBackendError(model, localization: localization),
-            actions: .init(
-                refresh: model.listProfiles,
-                save: { name, completion in model.saveProfile(name, completion: completion) },
-                load: model.loadProfile,
-                delete: model.deleteProfile,
-                dismiss: { model.profilesPresented = false }
-            )
+            entries: section.entries,
+            busy: section.activity.busy,
+            enabled: enabled(),
+            loadEnabled: loadEnabled(),
+            warning: section.warning.map { localization.string($0) } ?? "",
+            error: section.activity.error.map { localization.string($0) } ?? "",
+            actions: actions
         )
-        .onDisappear { model.clearProfileWarning() }
+        .onDisappear { section.clearWarning() }
     }
 
     private func text(_ key: String) -> String { localization.string(key) }

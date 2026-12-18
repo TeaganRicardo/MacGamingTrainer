@@ -1,4 +1,4 @@
-"""Exercise the Dead Cells Save Editor Host with held, handwritten worker replies."""
+"""Exercise Dead Cells Save Editor refresh and the management action with handwritten replies."""
 
 import json
 import os
@@ -22,6 +22,8 @@ home = Path.cwd()
 slot1 = {"rootId": "local", "relativePath": "user_0.dat"}
 slot2 = {"rootId": "local", "relativePath": "user_1.dat"}
 domain = {"id": "progression", "title": "Permanent Progression"}
+options = {"rootId": "local", "relativePath": "dc_options.json"}
+options_domain = {"id": "options", "title": "Options"}
 field = "progression.deathCells"
 generation = "fixture-baseline"
 opened = set()
@@ -50,19 +52,35 @@ def review(*actions):
 for line in sys.stdin:
     request = json.loads(line)
     command, params = request["command"], request["params"]
+    module_window = (home / "module-options").exists()
     if command == "save_editor_inventory":
-        result = {"sources": [slot1, slot2], "targets": [slot1, slot2], "defaultSource": slot1}
+        sources = [slot1, slot2, options] if module_window else [slot1, slot2]
+        result = {"sources": sources, "targets": sources, "defaultSource": options if module_window else slot1}
     elif command == "save_editor_open":
         source = params["source"]
-        assert source in (slot1, slot2), params
-        workspace = "second" if source == slot2 else "first"
-        hold("open")
+        if module_window:
+            assert source == options and params["target"] == options, params
+            workspace, initial_domain = "options", options_domain
+        else:
+            assert source in (slot1, slot2), params
+            workspace, initial_domain = ("second" if source == slot2 else "first"), domain
+            hold("open")
         opened.add(workspace)
         result = {
             "workspaceId": workspace, "baselineGeneration": generation, "sourceSHA256": "fixture-hash",
             "source": {**source, "kind": "currentFile"}, "target": params.get("target", source),
-            "domains": [domain], "review": review(),
+            "domains": [initial_domain], "review": review(),
         }
+    elif command == "save_editor_query" and module_window:
+        assert opened == {"options"} and params["workspaceId"] == "options" and params["domain"] == "options", params
+        title = "Show the mod selection menu"
+        row = {"id": "options.showModsUI", "baselineGeneration": generation, "domain": "options",
+               "group": "Options", "groupId": "options", "owner": "Options", "ownerId": "options",
+               "name": title, "englishName": title, "valueType": "boolean", "value": False,
+               "displayValue": "false", "editable": True, "operations": ["set"], "choices": []}
+        result = {"baselineGeneration": generation, "domain": "options", "domains": [options_domain],
+                  "rows": [row], "total": 1, "offset": 0, "limit": 1, "nextOffset": 1}
+        (home / "queried-options").touch()
     elif command == "save_editor_query":
         workspace = params["workspaceId"]
         assert workspace in opened and params["domain"] == "progression", params
@@ -179,6 +197,49 @@ wait("both workspaces closed; one stage and no Apply") {
     ["first", "second"].allSatisfy { (try? String(contentsOf: marker("closed-" + $0), encoding: .utf8)) == "1" }
 }
 print("Dead Cells Save refresh: draft preserved, retired page ignored, replacement slot owns the shared field")
+
+// Invoke the actual module action with the fake peer only. No target monitor
+// or live/game worker is constructed. The distinct module title also verifies
+// that the mounted view resolves the Dead Cells title key, not the Core one.
+NSApplication.shared.setActivationPolicy(.accessory)
+enableNativeAccessibility()
+try mark("module-options")
+let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+localization.language = .en
+let titleKey = "deadcells.saveEditor.title"
+let moduleTitle = DeadCellsGameModule.presentationText(key: titleKey, arguments: [], language: .en)
+precondition(moduleTitle != titleKey)
+let expectedTitle = "Fixture " + moduleTitle
+precondition(localization.registerModulePresentation(prefix: DeadCellsGameModule.presentationKeyPrefix) { key, args, language in
+    let translated = DeadCellsGameModule.presentationText(key: key, arguments: args, language: language)
+    return key == titleKey ? "Fixture " + translated : translated
+})
+let services = TrainerModuleServices(
+    descriptor: descriptor, session: session, logSink: TrainerLogSink(url: marker("module.log")),
+    targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+)
+let gameModel = DeadCellsModel(services: services, defaults: InMemoryDefaults())
+let windows = TrainerToolWindowStore()
+defer { windows.closeAll() }
+let actions = windows.actions(localization: localization, theme: .standard)
+wait("the fake Save Editor peer became available") { gameModel.hostActionsEnabled }
+let saveEditor = DeadCellsGameModule.makeManagementCatalog(model: gameModel, localization: localization,
+                                                           toolWindows: actions)?.saveEditor
+precondition(saveEditor?.id == "saveEditor" && saveEditor?.isEnabled == true)
+saveEditor!.perform()
+wait("Dead Cells management callback opened the module editor with the default native option row") {
+    guard let window = NSApp.windows.first(where: { $0.title == expectedTitle }),
+          let content = window.contentView else { return false }
+    content.layoutSubtreeIfNeeded()
+    let text = nativeAccessibilityControls(content).compactMap(\.text)
+    return text.contains(expectedTitle) && text.contains("Show the mod selection menu")
+        && FileManager.default.fileExists(atPath: marker("queried-options").path)
+}
+windows.closeAll()
+wait("the native settings document was closed without another write") {
+    !session.currentStatus.busy && (try? String(contentsOf: marker("closed-options"), encoding: .utf8)) == "1"
+}
+print("Dead Cells management callback: module Save Editor rendered the default dc_options.json option")
 """
 
 
@@ -189,8 +250,17 @@ def main():
         worker = home / "worker.py"
         worker.write_text(WORKER.replace("__MODULE_PROTOCOL__", protocol))
         swift = home / "Probe.swift"
-        swift.write_text("import Foundation\n" + main_actor_entrypoint(JOURNEY))
-        probe = compile_swift_test(harness_sources=[swift], output=home / "probe", cwd=home)
+        swift.write_text("import AppKit\n" + main_actor_entrypoint(JOURNEY))
+        probe = compile_swift_test(
+            games=("deadcells",),
+            harness_sources=[
+                ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+                ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+                swift,
+            ],
+            output=home / "probe",
+            cwd=home,
+        )
         launch_fixture([probe, FixtureWorker(sys.executable), worker, home, protocol],
                        journey="deadcells_save_refresh", provisional=True, cwd=home, check=True,
                        env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(home)})

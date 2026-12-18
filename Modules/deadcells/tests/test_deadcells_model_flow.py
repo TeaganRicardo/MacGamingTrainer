@@ -1,7 +1,7 @@
 """Dead Cells first journey before launch: Host context, model and real backend.
 
-The player can set desired values and profiles, use the save and Workshop tools,
-and browse the workbench while live actions and observations are disconnected.
+The player can set desired values and profiles, discover the Save tools, and
+use Workshop while live actions and observations are disconnected.
 """
 
 import os
@@ -12,7 +12,7 @@ import tempfile
 MGT_PLATFORM = "macos"
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from cheat_catalog_contract import catalog_contract
+from cheat_catalog_contract import catalog_contract  # noqa: E402
 from deadcells_flow_journey_budgets import JOURNEY_BUDGETS  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint  # noqa: E402
@@ -229,13 +229,13 @@ shortcutDefaults.set(2, forKey: layoutKey)
 model.resetShortcuts()
 model.applyBackendPayload(["shortcuts": ["_layoutVersion": 1]])
 guard model.shortcutEditingUnavailableKey == "host.hotkeys.layoutUnavailable",
-      model.profileWarning?.key == "host.hotkeys.layoutUnavailable",
+      model.profileSection.warning?.key == "host.hotkeys.layoutUnavailable",
       model.setShortcut(.decreaseGameSpeed, chord: legacySpeed) == .rejected(messageKey: "host.hotkeys.layoutUnavailable"),
       shortcutDefaults.integer(forKey: layoutKey) == 2,
       HotkeyChord(payload: shortcutDefaults.object(forKey: speedKey) as Any) == legacySpeed
 else { fail("future local layout was writable or missing its warning") }
 shortcutDefaults.set(1, forKey: layoutKey)
-model.clearProfileWarning()
+model.profileSection.clearWarning()
 
 // The sheet help must describe saved settings, not just the original two controls.
 let helpKey = "deadcells.profile.explanation"
@@ -252,7 +252,8 @@ localization.language = .en
 // A profile keeps the settings and shortcuts; Disable All resets the settings.
 var saved: Bool?
 model.saveProfile("Speedrun") { saved = $0 }
-wait("the profile was not saved") { saved == true && model.profiles.map(\.name) == ["Speedrun"] }
+precondition(model.profileSection.activity.busy == model.busy, "profile loading diverged from the coordinator")
+wait("the profile was not saved") { saved == true && model.profileSection.entries.map(\.name) == ["Speedrun"] }
 let savedSpeedDown = model.shortcutText(.decreaseGameSpeed)
 let changedSpeedDown = HotkeyChord(
     keyCode: 3, modifiers: HotkeyChord.commandModifier | HotkeyChord.shiftModifier, keyLabel: "F"
@@ -268,7 +269,7 @@ wait("Disable All did not reset") {
         && model.acknowledgedGameSpeed == 1.0 && !model.busy
 }
 model.saveProfile("Stock") { saved = $0 }
-wait("the second profile was not saved") { saved == true && Set(model.profiles.map(\.name)) == ["Speedrun", "Stock"] }
+wait("the second profile was not saved") { saved == true && Set(model.profileSection.entries.map(\.name)) == ["Speedrun", "Stock"] }
 model.loadProfile("Speedrun")
 wait("the profile did not restore the settings and shortcut") {
     model.infiniteHealth && model.liveTogglePresentation("infiniteGold") == desiredOnly
@@ -304,6 +305,9 @@ precondition(!model.connected && model.live == nil &&
              model.shortcutText(.decreaseGameSpeed) == savedSpeedDown)
 let retained = try Data(contentsOf: stockFile)
 precondition(retained == corrupt, "a refusal rewrote the unreadable profile")
+precondition(model.profileSection.activity.error ==
+             TrainerTextToken(key: model.backendStatus.error, arguments: model.backendStatus.errorArguments),
+             "the profile section did not receive the original refusal")
 try stockBytes.write(to: stockFile)
 model.loadProfile("Stock")
 wait("the repaired profile did not replace the desired settings") {
@@ -315,12 +319,18 @@ wait("the repaired profile did not replace the desired settings") {
         && lootChances.keys.allSatisfy { model.dropChance($0) == -1 }
 }
 
+precondition(!model.profileSection.activity.busy && model.profileSection.activity.error == nil,
+             "profile activity did not settle after the successful retry")
+let sectionEntries = model.profileSection.entries
+model.applyStaleBackendPayload(["profiles": [["notAProfile": true]]])
+precondition(model.profileSection.entries == sectionEntries, "a malformed list erased the section's profiles")
+
 let backupPath = profileRoot.appendingPathComponent("preset.json.corrupt-fixture").path
 model.applyBackendPayload(["profileRecoveryPath": backupPath])
-precondition(model.profileWarning?.key == "deadcells.profile.corruptCopySaved")
-precondition(model.profileWarning?.arguments == [backupPath])
-model.clearProfileWarning()
-precondition(model.profileWarning == nil)
+precondition(model.profileSection.warning?.key == "deadcells.profile.corruptCopySaved")
+precondition(model.profileSection.warning?.arguments == [backupPath])
+model.profileSection.clearWarning()
+precondition(model.profileSection.warning == nil)
 
 // Diagnostics pass the session and profile store and warn that the game is unreachable.
 model.runDiagnostics()
@@ -329,58 +339,29 @@ for check in model.diagnostics {
     let expected: TrainerDiagnosticStatus = check.id == "game_connection" ? .warning : .passed
     if check.status != expected { fail("\(check.id) is \(check.status)") }
 }
-// Save Management is Host-owned. Find it in Search, then use the actual
-// management action and Create Backup button with a temporary on-disk save.
+// Save actions are discoverable from this workbench. Actual Save transactions
+// use the independent Swift provider fixture, not this legacy profile peer.
 let saveManagementTitle = localization.localized("host.saveManagement")
 let saveEntry = search.search(saveManagementTitle, localization).first { $0.id == "deadcells.search.saveManagement" }
 if saveEntry?.isAvailable != true || saveEntry?.sectionID != DeadCellsWorkbenchSection.management.id {
     fail("Save Management is not discoverable from the workbench")
 }
 let actions = context.managementGroups(localization: localization).flatMap(\.actions)
-guard let saveAction = actions.first(where: { $0.id == "saveManagement" }), saveAction.isEnabled else {
+guard actions.contains(where: { $0.id == "saveManagement" && $0.isEnabled }) else {
     fail("Host Save Management action is missing")
 }
-enableNativeAccessibility()
-saveAction.perform()
-var saveWindow: NSWindow?
-wait("Save Management did not open") {
-    saveWindow = NSApp.windows.first { $0.title == saveManagementTitle }
-    return saveWindow?.contentView != nil && !context.saveManager.busy
-}
-guard let saveWindow, let root = saveWindow.contentView else { fail("Save Management window has no content") }
-let backupTitle = localization.localized("host.save.createBackup")
-wait("Create Backup was not available") {
-    root.layoutSubtreeIfNeeded()
-    return namedNativeControl(root, role: "AXButton", name: backupTitle)?.enabled == true
-}
-guard namedNativeControl(root, role: "AXButton", name: backupTitle)?.press() == true else {
-    fail("Create Backup button did not dispatch")
-}
-wait("Create Backup did not store the fixture save") {
-    !context.saveManager.busy && context.saveManager.snapshots.count == 1
-}
-context.toolWindows.closeAll()
-
-// The Game Settings Editor reads a native settings document without requiring
-// a running game. Keep progression entries on their own workbench section.
 let saveEditorTitle = localization.string("deadcells.saveEditor.title")
 let saveEditorEntry = search.search(saveEditorTitle, localization).first { $0.id == "deadcells.search.saveEditor" }
 if saveEditorEntry?.isAvailable != true || saveEditorEntry?.sectionID != DeadCellsWorkbenchSection.management.id {
     fail("Game Settings Editor is not discoverable from the workbench")
 }
-guard let editorAction = actions.first(where: { $0.id == "saveEditor" }), editorAction.isEnabled else {
+guard actions.contains(where: { $0.id == "saveEditor" && $0.isEnabled }) else {
     fail("Game Settings Editor action is missing")
 }
-editorAction.perform()
-wait("Game Settings Editor did not read native options") {
-    guard let root = NSApp.windows.first(where: { $0.title == saveEditorTitle })?.contentView else { return false }
-    root.layoutSubtreeIfNeeded()
-    return nativeAccessibilityControls(root).contains { $0.text == "Show the mod selection menu" }
-}
-context.toolWindows.closeAll()
 
 // Workshop may open offline; Export needs a source archive, not just an open window.
-wait("closing the Game Settings Editor left the backend busy") { model.hostActionsEnabled }
+wait("the backend is not ready for Workshop") { model.hostActionsEnabled }
+enableNativeAccessibility()
 let workshopTitle = localization.string("deadcells.workshop.title")
 guard let workshopAction = actions.first(where: { $0.id == "workshop" }), workshopAction.isEnabled else {
     fail("Workshop Export action is missing")
@@ -404,17 +385,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="mgt-deadcells-flow-") as td:
         temp = Path(td).resolve()
         home = temp / "home"
-        slot = home / "Library/Application Support/Steam/steamapps/common/Dead Cells/save/user_0.dat"
-        slot.parent.mkdir(parents=True)
-        original = b"isolated Dead Cells slot\x00\xff"
-        slot.write_bytes(original)
-        # With more than one slot, the Settings Editor selects dc_options.json
-        # instead of implicitly picking one slot to open.
-        other_slot = slot.with_name("user_1.dat")
-        other_slot.write_bytes(original + b"1")
-        options = slot.with_name("dc_options.json")
-        settings = b'{"showModsUI":false,"opaque":"keep"}'
-        options.write_bytes(settings)
+        home.mkdir()
         harness = temp / "main.swift"
         sys.path.insert(0, str(ROOT / "Backend"))
         from games.deadcells.cheats import DEAD_CELLS_CHEAT_CATALOG
@@ -455,12 +426,6 @@ def main() -> None:
             result.stderr,
             log.read_text(encoding="utf-8") if log.exists() else "",
         )
-        archives = list(home.glob("**/snap-*/files/local/user_0.dat"))
-        assert len(archives) == 1 and archives[0].read_bytes() == original, archives
-        assert archives[0].with_name(options.name).read_bytes() == settings
-        assert archives[0].with_name(other_slot.name).read_bytes() == original + b"1"
-        assert slot.read_bytes() == original, "Backup changed the source save"
-        assert options.read_bytes() == settings, "The read-only journey changed native options"
     print("deadcells_model_flow_test_ok")
 
 
