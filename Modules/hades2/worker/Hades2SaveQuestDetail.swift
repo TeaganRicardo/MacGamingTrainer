@@ -370,6 +370,7 @@ private struct InvestigationEvidence {
         }
         return evidence.merging([
             "scene": name, "status": row["status"]!, "reason": row["reason"]!, "blockReasonCode": row["blockReasonCode"]!,
+            "canStage": row["canStage"]!, "stageID": row["stageID"]!,
             "character": row["group"]!,
             "definitions": definitions, "sourceResolution": definitions.isEmpty ? "unresolved" : "resolved",
             "lines": scenes.textRecords(name), "language": language,

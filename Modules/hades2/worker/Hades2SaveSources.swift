@@ -14,6 +14,7 @@ struct Hades2SaveSources {
 
     func questSearchTerms(_ id: String) -> [String] { quests.entries[id] ?? [] }
 
+    let verifiedStoryHash: String
     let sceneText: URL
     private(set) var sceneScripts = [(name: String, data: Data)]()
 
@@ -86,6 +87,7 @@ struct Hades2SaveSources {
             throw SaveFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable",
                               "Missing or invalid Hades II supported source declaration.")
         }
+        verifiedStoryHash = reset["StoryResetData.lua"]!
         let declared = manifest.owners["questRewardOwners"]?.files
         guard let (root, text) = Self.roots(game) else { throw Self.invalid("Missing selected Hades II source roots.") }
         sceneText = text
