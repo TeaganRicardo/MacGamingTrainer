@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-swift-template-") as temporary:
     assert raw["buildRequirements"] == {"swiftWorker": True} and "backend" not in raw
     plan = json.loads(tool(checkout, "product_support.py", MODULE_ID).stdout)
     assert plan["swiftWorkerIDs"] == [MODULE_ID] and plan["pythonModuleIDs"] == []
-    assert plan["modules"][0]["backend"]["files"] == []
+    assert "backend" not in plan["modules"][0]
     resources = root / "App/Contents/Resources"
     assert not stage_project(checkout, resources).exists()
     packaged = resources / "Modules" / MODULE_ID

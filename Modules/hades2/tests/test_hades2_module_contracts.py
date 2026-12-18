@@ -37,7 +37,7 @@ from product_support import load_selection  # noqa: E402
 from supported_build import resolved_resource_source, supported_reference_directory  # noqa: E402
 
 # 1. Single-folder module layout, adapter resolution, and declared resources.
-check_module_layout("hades2", expected_swift_module="Hades2", expected_lua=("runtime/hades.lua",))
+check_module_layout("hades2", expected_swift_module="Hades2", expected_lua=("backend/runtime/hades.lua",))
 check_legacy_adapter_resolution("hades2")
 
 # 2. Supported-build governance (bundleVersion, terminology, preparation, C sources).

@@ -3,10 +3,6 @@
   "id": "hades2",
   "displayName": "Hades II",
   "protocolVersion": 25,
-  "backend": {
-    "adapter": "games.hades2.adapter:Hades2Adapter",
-    "sourceDirectory": "backend"
-  },
   "commandContract": {
     "metadata": "commands.json",
     "enumName": "Hades2Command",
@@ -28,7 +24,7 @@
     "debuggerEntitlement": true,
     "entitlements": "signing/trainer-entitlements.plist",
     "luaScripts": [
-      "runtime/hades.lua"
+      "backend/runtime/hades.lua"
     ]
   },
   "nativeLibraries": [
@@ -97,7 +93,6 @@
         ]
       }
     ],
-    "provider": "games.hades2.save_provider:Hades2SaveProvider",
     "hotBackup": true,
     "restorePolicy": "hotPreferred",
     "stagedRestore": true

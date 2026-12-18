@@ -440,11 +440,10 @@ def normalized_manifest(manifest: BuildManifest) -> dict:
         }} if manifest.command_contract is not None else {}),
         'moduleDirectory': manifest.module_directory,
         'manifestPath': manifest.manifest_relative_path,
-        'backend': {
-            'adapter': manifest.runtime.adapter,
+        **({'backend': {
             'sourceDirectory': manifest.backend_source_directory,
             'files': list(manifest.backend_files),
-        },
+        }} if 'backend' in manifest.raw else {}),
         'frontend': {
             'sourceDirectory': manifest.frontend.source_directory,
             'swiftModule': manifest.frontend.swift_module,

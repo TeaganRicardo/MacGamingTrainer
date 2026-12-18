@@ -33,7 +33,7 @@ from package_app import stage_runtime  # noqa: E402
 from product_support import load_selection  # noqa: E402
 
 # 1. Single-folder module layout, adapter resolution, and declared resources.
-check_module_layout("hades", expected_swift_module="Hades", expected_lua=("runtime.lua",))
+check_module_layout("hades", expected_swift_module="Hades", expected_lua=("backend/runtime.lua",))
 check_legacy_adapter_resolution("hades")
 
 # 2. Supported-build governance (contentBuildInfo, catalog.json, UUID header, transport).

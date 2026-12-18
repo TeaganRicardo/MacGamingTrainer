@@ -272,12 +272,14 @@ class GameModuleManifest:
     app_resources: Tuple[AppResource, ...] = ()
     layout: str = 'source'
 
+    _read_declaration = staticmethod(read_module_manifest)
+
     @classmethod
     def load(cls, path: Union[str, Path], *, layout: str = 'source') -> 'GameModuleManifest':
         if layout not in ('source', 'packaged'):
             raise ManifestError(f'Unknown module layout: {layout!r}')
         source = Path(path)
-        data = read_module_manifest(source)
+        data = cls._read_declaration(source)
 
         game_id = data.get('id')
         if not isinstance(game_id, str) or not _ID_RE.fullmatch(game_id):
