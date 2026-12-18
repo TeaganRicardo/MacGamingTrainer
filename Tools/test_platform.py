@@ -11,18 +11,32 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # Median seconds of the slow macOS tests on the hosted runner (Build 2 macOS,
-# December 2026). --shard uses them only to balance the parts: a test missing
-# here counts DEFAULT_SECONDS, so a stale table makes parts uneven, never
-# skips a test. Refresh it from the per-test times that run_macos_checks.sh prints.
+# December 2026). --shard and CI lane grouping use them only to balance the
+# parts: a test missing here counts DEFAULT_SECONDS, so a stale table makes
+# parts uneven, never skips a test. Refresh from run_macos_checks.sh output.
 HOSTED_SECONDS = {
-    'Modules/hades2/tests/test_hades2_save_journeys_macos.py': 65,
-    'Modules/hades/tests/test_hades_frontend.py': 31,
-    'tests/test_core_host_lifecycle_macos.py': 29,
-    'tests/test_core_save_manager_macos.py': 28,
-    'Modules/hades2/tests/test_hades2_model_flow.py': 21,
-    'tests/test_core_generic_save_editor_macos.py': 11,
-    'tests/test_reference_fixture_session_integration.py': 8,
-    'Modules/hades/tests/test_hades_rosetta_mailbox_macos.py': 7,
+    'Modules/hades/tests/test_hades_workbench_availability.py': 170,
+    'Modules/hades2/tests/test_hades2_model_flow.py': 124,
+    'Modules/hades/tests/test_hades_frontend.py': 115,
+    'Modules/hades/tests/test_hades_direct_session.py': 100,
+    'Modules/hades/tests/test_hades_worker_catalog.py': 90,
+    'Modules/hades2/tests/test_hades2_worker_reads.py': 90,
+    'Modules/hades2/tests/test_hades2_save_journeys_macos.py': 72,
+    'Modules/deadcells/tests/test_deadcells_live_lifecycle_macos.py': 46,
+    'tests/test_mailbox_rendezvous_macos.py': 28,
+    'Modules/hades2/tests/test_hades2_worker_save_selection.py': 25,
+    'tests/test_core_host_lifecycle_macos.py': 25,
+    'tests/test_reference_fixture_session_integration.py': 25,
+    'Modules/hades2/tests/test_hades2_direct_attach_macos.py': 24,
+    'tests/test_core_save_manager_macos.py': 23,
+    'tests/test_backend_request_outcomes.py': 20,
+    'Modules/deadcells/tests/test_deadcells_worker_offline_contract.py': 16,
+    'Modules/hades/tests/test_hades_worker_save_replay.py': 16,
+    'Modules/deadcells/tests/test_deadcells_direct_session.py': 14,
+    'Modules/deadcells/tests/test_deadcells_worker_save_provider.py': 12,
+    'Modules/deadcells/tests/test_deadcells_worker_offline.py': 10,
+    'tests/test_core_generic_save_editor_macos.py': 8,
+    'Modules/hades/tests/test_hades_rosetta_mailbox_macos.py': 6,
 }
 DEFAULT_SECONDS = 5
 

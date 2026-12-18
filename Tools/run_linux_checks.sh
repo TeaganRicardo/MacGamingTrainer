@@ -38,15 +38,6 @@ if [ "$scope" = "all" ]; then
 else
   tests="$(python3 Tools/test_platform.py linux --scope "$scope")" || { echo "ERROR: portable test discovery failed for scope '$scope'" >&2; exit 2; }
 fi
-scope_base="${MGT_CI_SCOPE_BASE:-}"
-if [ "$scope" = "all" ] && [ -n "$scope_base" ]; then
-  printf '%s\n' "$tests" > "$LANE_TMP/full-tests"
-  if scoped="$(python3 Tools/ci_scope.py --base "$scope_base" --select --full "$LANE_TMP/full-tests")"; then
-    tests="$scoped"
-  else
-    echo "Could not select tests; running the full linux test set." >&2
-  fi
-fi
 
 compile_host_python() {
   local listing
@@ -80,12 +71,6 @@ if [ -n "$tests" ]; then
     if run "$test" python3 "$test"; then status=pass; else status=fail; fi
     printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"
   done <<< "$tests"
-fi
-if [ "$scope" = "all" ] && [ -n "$scope_base" ]; then
-  python3 Tools/ci_scope.py --base "$scope_base" --lane linux \
-    --full "$LANE_TMP/full-tests" --results "$LANE_TMP/test-results" \
-    --scheduled "$LANE_TMP/scheduled-tests" ||
-    echo "Could not report test scope." >&2
 fi
 scheduled_count="$(wc -l < "$LANE_TMP/scheduled-tests" | tr -d ' ')"
 executed_count="$(wc -l < "$LANE_TMP/test-results" | tr -d ' ')"
