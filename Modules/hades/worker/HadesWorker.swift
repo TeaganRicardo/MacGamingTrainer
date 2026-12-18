@@ -39,7 +39,7 @@ final class HadesWorker: WorkerAdapter {
         // No partial update may ever be saved from that projection.
         do { loadedPreferences = try HadesPreferences.load(from: preferenceStore) }
         catch {
-            FileHandle.standardError.write(Data("Hades preferences unavailable: \(error)\n".utf8))
+            FileHandle.standardError.write(Data("Hades preferences unavailable: \(BackendDiagnostic.detail(for: error))\n".utf8))
             loadedPreferences = nil
         }
     }

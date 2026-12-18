@@ -265,7 +265,7 @@ final class BackendClient {
             queue[index] = request
             replaced.failed?(cancelledFailure)
             replaced.completion?(false)
-            onLog?("合并排队 \(request.command) · \(key)")
+            onLog?("merged queued request \(request.command) · \(key)")
             return
         }
         guard queue.count < maxQueueDepth else {
@@ -282,7 +282,7 @@ final class BackendClient {
             return
         }
         queue.append(request)
-        onLog?("排队 \(request.command) · \(request.id)")
+        onLog?("queued \(request.command) · \(request.id)")
     }
 
     private func dispatch(_ request: Request) {
@@ -319,7 +319,7 @@ final class BackendClient {
         onRequestStarted?(TrainerTextToken(key: request.operation, arguments: request.operationArguments), request.announceSuccess)
         let sendStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
         scheduleTimeout(for: request)
-        onLog?("请求 \(request.command) · \(request.id) · timeout=\(String(format: "%.1f", request.timeout))s")
+        onLog?("request \(request.command) · \(request.id) · timeout=\(String(format: "%.1f", request.timeout))s")
         process.send(["id": request.id, "command": request.command, "params": request.params]) { [weak self] failure in
             guard let self, self.current?.id == request.id, !self.terminalFailureReported else { return }
             BackendOperationProfile.emit("host.request_encode_write", id: request.id, command: request.command,
@@ -333,7 +333,7 @@ final class BackendClient {
             let requestFailure = BackendFailure(
                 code: "backend_send_failed",
                 presentation: "host.backend.error.sendFailed",
-                diagnostic: failure.error.localizedDescription,
+                diagnostic: BackendDiagnostic.detail(for: failure.error),
                 recoveryPath: nil,
                 presentationArguments: [],
                 outcomeUnknown: failure.outcomeUnknown
@@ -351,19 +351,19 @@ final class BackendClient {
 
     private func receive(_ message: [String: Any]) {
         guard let id = message["id"] as? String else {
-            protocolViolation("后端结果缺少 request id。")
+            protocolViolation("Backend result is missing a request ID.")
             return
         }
         guard let request = current, id == request.id else {
-            onLog?("忽略未知请求结果")
+            onLog?("Ignored a result for an unknown request.")
             return
         }
         guard message["type"] as? String == "result" else {
-            protocolViolation("请求 \(id) 收到非 result 消息。")
+            protocolViolation("Request \(id) received a non-result message.")
             return
         }
         guard let expectation else {
-            protocolViolation("BackendClient 缺少协议期望值。")
+            protocolViolation("BackendClient is missing protocol expectations.")
             return
         }
 
@@ -378,9 +378,9 @@ final class BackendClient {
             current = nil
             let queued = takeQueuedRequests()
             process.stop()
-            let actualHost = hostVersion.map(String.init) ?? "未知"
-            let actualModule = moduleVersion.map(String.init) ?? "未知"
-            let actualGame = gameID ?? "未知"
+            let actualHost = hostVersion.map(String.init) ?? "unknown"
+            let actualModule = moduleVersion.map(String.init) ?? "unknown"
+            let actualGame = gameID ?? "unknown"
             let failure = BackendFailure(
                 code: "protocol_mismatch",
                 presentation: "host.backend.error.protocolMismatch",
@@ -396,7 +396,7 @@ final class BackendClient {
         }
 
         guard let receipt = Receipt(message) else {
-            protocolViolation("请求 \(id) 收到无效的结果回执。")
+            protocolViolation("Request \(id) received an invalid result receipt.")
             return
         }
         var reply = BackendReply(
