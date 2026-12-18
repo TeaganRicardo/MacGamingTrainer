@@ -354,6 +354,18 @@ def check_mixed_workspace(saves, snapshots, request, run):
     source, target = saves / SOURCE["relativePath"], saves / TARGET["relativePath"]
     source.write_bytes(before)
     target.write_bytes(previous)
+    support = saves.parent / "Library/Application Support"
+    other_saves = support / "Supergiant Games/Hades II"
+    other_snapshots = support / "MacGamingTrainer/hades2/saves/snapshots"
+    other_saves.mkdir(parents=True)
+    other_snapshots.mkdir(parents=True)
+    # Hades must not interpret or replace any of the other module's files.
+    other_files = {name: b"other-game:" + name.encode() for name in (
+        "Profile1.sav", "Profile2.sav", "Profile1_Temp.sav", "Profile1.v.sav", "Profile1.sjson", "activeProfile",
+    )}
+    for name, content in other_files.items():
+        (other_saves / name).write_bytes(content)
+
     marker = "combined-workspace"
     balance, mirror, rank = "resource:MetaPoints", "mirror:1", "aspectRank:SwordWeapon:2"
 
@@ -371,18 +383,23 @@ def check_mixed_workspace(saves, snapshots, request, run):
         ("dialogue", ("TextLinesRecord", "NyxFirstMeeting"), False),
         ("unknown", ("GameState", "UnknownFutureField", "Marker"), marker),
     )
-    replies = {r["id"]: r for r in run(
+    old_stage = stage("balance-18", balance, 18)
+    sequence = run(
         request("open", "save_editor_open", source=SOURCE, target=TARGET),
         stage("balance-20", balance, 20), stage("balance-25", balance, 25),
-        edit("unstage", "unstage", entryId=balance), stage("balance-18", balance, 18),
+        edit("unstage", "unstage", entryId=balance), old_stage,
         stage("mirror", mirror, True), stage("rank", rank, 3),
         edit("before-refusal", "review"),
         stage("locked-selector", "aspectSelection:SwordWeapon", 4),
         edit("after-refusal", "review"),
         *(stage(label, occurrence(native, *path), value) for label, path, value in physical),
         edit("before-overlap", "review"), stage("overlap", "h:completed_runs", 99),
-        edit("after-overlap", "review"), edit("apply", "apply"),
-    )}
+        edit("after-overlap", "review"), edit("apply", "apply"), old_stage,
+        request("after-replay", "save_editor_review", workspaceId="$open"),
+    )
+    old_reply, replay = [row for row in sequence if row["id"] == old_stage["id"]]
+    assert old_reply == replay
+    replies = {row["id"]: row for row in sequence}
 
     def result(label):
         reply = replies[label]
@@ -401,6 +418,11 @@ def check_mixed_workspace(saves, snapshots, request, run):
     applied = result("apply")
     assert applied["verified"] and applied["hot"] and not applied["runtimeReloaded"]
     assert applied["changeCount"] == len(physical) + 3 and applied["sourceSHA256"] == sha256(before).hexdigest()
+    generation = result("open")["baselineGeneration"]
+    assert result("balance-18")["baselineGeneration"] == generation != applied["baselineGeneration"]
+    current = result("after-replay")
+    assert current["count"] == 0 and current["actions"] == []
+    assert current["baselineGeneration"] == applied["baselineGeneration"]
 
     game["Resources"]["MetaPoints"] = 18
     game["MetaUpgradesUnlocked"] = dict.fromkeys(("BackstabMetaUpgrade", "FirstStrikeMetaUpgrade"), True)
@@ -418,4 +440,7 @@ def check_mixed_workspace(saves, snapshots, request, run):
     assert source.read_bytes() == before
     backup = verified_checkpoint(snapshots, applied["previousSnapshotId"])
     assert (backup / "main" / TARGET["relativePath"]).read_bytes() == previous
-    print("Hades Swift Save: cross-domain draft, atomic conflict refusal and one verified mixed install")
+    assert {path.name: path.read_bytes() for path in other_saves.iterdir()} == other_files
+    assert not list(other_snapshots.iterdir())
+    assert {path.name for path in snapshots.iterdir()} == {applied["previousSnapshotId"]}
+    print("Hades Swift Save: mixed install, old stage receipt replay without a new draft, and Hades II isolation")
