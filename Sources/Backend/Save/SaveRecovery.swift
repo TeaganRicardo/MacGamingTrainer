@@ -28,11 +28,16 @@ extension CoreSaveService {
         for folder in try recoveryFolders() {
             let marker = folder.appendingPathComponent("unresolved-targets.json")
             do {
+                let directory = try SaveDirectory(root: folder)
+                let idle = flock(directory.fd, LOCK_EX | LOCK_NB) == 0
+                guard idle || errno == EWOULDBLOCK else { throw savePOSIXError() }
+                defer { withExtendedLifetime(directory) {} }
                 var metadata: SaveObject
                 var changed = false
                 if try saveStat(marker) != nil {
                     metadata = try BackendFiles.json(SaveDirectory(root: folder).read(marker.lastPathComponent))
                 } else {
+                    guard idle else { result.append(folder); continue }
                     let files = try SaveSnapshot.members(in: folder.appendingPathComponent("files"))
                     let baseline = try files.mapValues { try $0.digest() }
                     let keys = try Set(resolve().map(\.key)).union(baseline.keys)
@@ -62,6 +67,12 @@ extension CoreSaveService {
                         if selection == nil { pending = true }
                         continue
                     }
+                    // A writer can still install new bytes after an observer
+                    // sees the baseline. Its live marker must not be resolved.
+                    if !idle {
+                        if selection?.contains(key) ?? true { pending = true }
+                        continue
+                    }
                     let expected = item["sha256"] as? String
                     let current = try saveStat(file.url) == nil ? nil : try file.digest()
                     if current == expected {
@@ -76,7 +87,7 @@ extension CoreSaveService {
                 if pending { result.append(folder) }
             } catch {
                 // An unreadable or unscoped marker protects all targets.
-                result.append(folder)
+                if try saveStat(folder) != nil { result.append(folder) }
             }
         }
         return result

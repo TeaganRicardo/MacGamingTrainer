@@ -49,6 +49,70 @@ import Foundation
         func replace(_ number: Int, verify: () throws -> Void = {}) throws -> SaveObject {
             try service.replace([key: value(number)], expectedPaths: [key: file.physicalPath], verify: verify)
         }
+        if action == "observed-kill" {
+            var observed = false
+            let writer = try CoreSaveService(gameID: service.gameID, spec: spec, dataDirectory: service.dataDirectory,
+                                             home: home, running: {
+                if !observed, !(try service.recoveryFolders()).isEmpty {
+                    observed = true
+                    // Independently opened directory handles, not the writer's lock.
+                    try require(try service.unresolved(for: [key]).count == 1, "reader resolved an active writer")
+                    let sibling = SaveKey(rootID: "main", relativePath: "Slot2.json")
+                    try require(try service.unresolved(for: [sibling]).isEmpty, "observer blocked a sibling")
+                }
+                return false
+            })
+            _ = try writer.replace([key: value(81)], expectedPaths: [key: file.physicalPath]) {
+                precondition(observed)
+                _exit(73)
+            }
+            fatalError("writer did not exit")
+        }
+        if action == "capture-exit" {
+            // The second resolve is the capture's verification, before publication.
+            final class StopDuringCapture: SaveProvider {
+                var calls = 0
+                func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
+                    calls += 1
+                    if calls == 2 { _exit(74) }
+                    return declared.map(\.key)
+                }
+            }
+            let writer = try CoreSaveService(gameID: service.gameID, spec: spec, dataDirectory: service.dataDirectory,
+                                             home: home, provider: StopDuringCapture(), running: { false })
+            _ = try writer.replace([key: value(81)], expectedPaths: [key: file.physicalPath]) {}
+            fatalError("capture did not exit")
+        }
+        if action == "after-capture" {
+            try require(try service.recoveryFolders().isEmpty, "incomplete capture became a rollback")
+            try require(try service.unresolved().isEmpty, "incomplete capture blocked another process")
+            _ = try replace(42)
+            return
+        }
+        if action == "restaged" {
+            let first = try service.backup().id
+            try value(20).write(to: file.url)
+            let second = try service.backup().id
+            try value(30).write(to: file.url)
+            _ = try service.restore(first, preserve: true)
+            var replacePending = true
+            let claimant = try CoreSaveService(gameID: service.gameID, spec: spec, dataDirectory: service.dataDirectory,
+                                              home: home, running: {
+                if replacePending {
+                    replacePending = false
+                    _ = try service.restore(second, preserve: true)
+                }
+                return false
+            })
+            let stale = try claimant.applyStaged(expected: first)
+            try require(stale["applied"] as? Bool == false, "applied a stale restore")
+            try require(try file.data() == value(30), "stale restore changed the live bytes")
+            try require(try service.stagedState().pending?["snapshotId"] as? String == second, "lost newer restore")
+            let latest = try claimant.applyStaged(expected: second)
+            try require(latest["applied"] as? Bool == true, "newer restore did not apply")
+            try require(try file.data() == value(20), "wrong restore bytes")
+            return
+        }
         if action == "paired" { return try exercisePairedDraft(service, home: home) }
         if action == "retention-future" {
             do {

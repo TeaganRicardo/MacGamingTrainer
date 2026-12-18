@@ -21,7 +21,7 @@ def versions(home, run):
 
 
 def transactions(base, run):
-    for action, code in (("killed", 73), ("interrupted", 0)):
+    for action, code in (("killed", 73), ("observed-kill", 73), ("interrupted", 0)):
         home = base / action
         slot = home / "fixture/Slot1.json"
         slot.parent.mkdir(parents=True)
@@ -41,6 +41,24 @@ def transactions(base, run):
         assert (marker.parent / "files/main/Slot1.json").read_bytes() == original
         if action == "killed":
             run(home, "retention-after-interruption")
+    capture = base / "capture-only"
+    first = capture / "fixture/Slot1.json"
+    first.parent.mkdir(parents=True)
+    first.write_bytes(original)
+    sibling = first.with_name("Slot2.json")
+    sibling.write_bytes(b'{"formatVersion":1,"gold":2}')
+    run(capture, "capture-exit", 74)
+    assert first.read_bytes() == original and sibling.read_bytes() == b'{"formatVersion":1,"gold":2}'
+    # A later, independent game write must not be judged against an unpublished backup.
+    sibling.write_bytes(b'{"formatVersion":1,"gold":3}')
+    run(capture, "after-capture")
+    assert first.read_bytes() == b'{"formatVersion":1,"gold":42}' and sibling.read_bytes() == b'{"formatVersion":1,"gold":3}'
+
+    restaged = base / "restaged"
+    slot = restaged / "fixture/Slot1.json"
+    slot.parent.mkdir(parents=True)
+    slot.write_bytes(original)
+    run(restaged, "restaged")
     retention(base, run)
 
 
