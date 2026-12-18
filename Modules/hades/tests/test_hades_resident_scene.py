@@ -83,7 +83,8 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     assert not stale["ok"] and stale["error"]["code"] == "outcome_unknown"
     marker = root / "runtime-request.json"
     assert marker.read_bytes() == b'{"identity":"scene-fixture","method":"status","pid":42}'
-    assert summary["trace"] == ["configure"] + ["status"] * (len(SCENES) - 1) + ["configure"]
+    assert summary["houseEditReplayed"] is True
+    assert summary["trace"] == ["configure", "set_value"] + ["status"] * (len(SCENES) - 2) + ["configure"]
     assert summary["restart"]["error"]["code"] == "not_connected" and "state" not in summary["restart"]
     owners = {}
     for index, (row, recorded, (label, scene, owner, room, money, points)) in enumerate(zip(rows, observed, SCENES, strict=True)):

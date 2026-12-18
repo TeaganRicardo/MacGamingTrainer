@@ -48,6 +48,12 @@ final class RecordedScenes: WorkerAdapter {
                 }, verifiedPing: { _, peer in peer == owner }, configure: next)
         case "status":
             try connection.status(deadline: deadline, current: { owner }, read: next)
+        case "set_value":
+            let hero = (params["target"] as! [String: String])["heroId"]!
+            precondition(params["field"] as? String == "money" && params["value"] as? Int == 71)
+            precondition(connection.observed?.scene == "house" && connection.observed?.heroID == hero)
+            _ = try connection.perform(command, requestID: requestID, deadline: deadline, current: { owner },
+                                       validate: { $0.fields["money"] as? Int == 71 }, dispatch: next)
         default: fatalError("A scene replay may not issue \(command)")
         }
         return connection.observed!.sceneReply()
@@ -81,9 +87,16 @@ enum ResidentScene {
             }
             try emit(["language": language, "ordered": ordered])
         }
+        var houseEdit: (request: [String: Any], receipt: Data, hero: String)?
+        var houseEditReplayed = false
         for index in 0..<source.rows.count {
-            let command = index == 0 ? "connect" : "status"
-            let request = ["command": command, "id": "step-\(index)"]
+            let recordedMethod = (source.rows[0]["__mgtReceipt"] as! [String: String])["method"]
+            let command = index == 0 ? "connect" : recordedMethod == "set_value" ? "set_value" : "status"
+            var request: [String: Any] = ["command": command, "id": "step-\(index)"]
+            if command == "set_value" {
+                request["params"] = ["field": "money", "value": 71,
+                                     "target": ["heroId": source.connection.observed!.heroID]] as [String: Any]
+            }
             let bytes = try router.route(request)
             let repeated = try router.route(request)
             precondition(bytes == repeated)
@@ -94,6 +107,19 @@ enum ResidentScene {
                 continue
             }
             let observed = source.connection.observed!
+            if command == "set_value" {
+                houseEdit = (request, bytes, observed.heroID)
+            } else if observed.scene == "run", let houseEdit, !houseEditReplayed {
+                // Lua replaced the House Hero with a Run Hero reusing its ObjectId.
+                // The serial router must return the frozen House receipt without another write.
+                precondition(observed.heroID != houseEdit.hero && observed.fields["money"] as? Int == 0)
+                let count = source.sequence
+                let replayed = try router.route(houseEdit.request)
+                precondition(replayed == houseEdit.receipt && source.sequence == count)
+                precondition(source.connection.observed?.heroID == observed.heroID &&
+                             source.connection.observed?.fields["money"] as? Int == 0)
+                houseEditReplayed = true
+            }
             if index == 0 && CommandLine.arguments.dropFirst(3).contains("--trait-contracts") {
                 try verifyTraitContracts(catalog: source.catalog, observed: observed)
             }
@@ -116,7 +142,7 @@ enum ResidentScene {
         let fresh = try WorkerRouter(adapter: restarted)
         let refusal = try BackendFiles.json(fresh.route(["id": "fresh", "command": "status"]))
         precondition(restarted.connection.observed == nil && restarted.trace.isEmpty)
-        try emit(["trace": source.trace, "restart": refusal])
+        try emit(["trace": source.trace, "restart": refusal, "houseEditReplayed": houseEditReplayed])
     }
 
     private static func verifyTraitContracts(catalog: HadesCatalog, observed: HadesColdConnect.Observation) throws {

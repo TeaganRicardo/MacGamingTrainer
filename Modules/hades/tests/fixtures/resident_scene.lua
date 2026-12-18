@@ -14,19 +14,18 @@ function UpdateMoneyUI(value) effects[#effects + 1] = "money:" .. value end
 function UpdateResourceUI(name, value) effects[#effects + 1] = name .. ":" .. value end
 
 local runtime = assert(loadfile(arg[1]))()
-local function snapshot(label, expectedEffects, state)
+local function snapshot(label, expectedEffects, state, method)
   local before = table.concat(effects, "|")
   local observed = state or runtime.status()
   assert(table.concat(effects, "|") == before, "Reading the scene produced an effect: " .. label)
   assert(before == expectedEffects, "Unexpected native effects: " .. label .. " -> " .. before)
-  local method = label == "house" and "configure" or "status"
-  print(runtime.json({ label = label, receipt = { __mgtReceipt = { method = method, id = label }, result = observed } }))
+  print(runtime.json({ label = label, receipt = { __mgtReceipt = { method = method or "status", id = label }, result = observed } }))
 end
 
-snapshot("house", "", runtime.configure({ moneyNoDecrease = true }))
-runtime.set_value("money", 71)
+local houseObjectId = CurrentRun.Hero.ObjectId
+snapshot("house", "", runtime.configure({ moneyNoDecrease = true }), "configure")
 local gold = "money:71"
-snapshot("edit", gold)
+snapshot("edit", gold, runtime.set_value("money", 71), "set_value")
 CurrentDeathAreaRoom.Name = "RoomPreRun"
 CurrentRun.Hero.ObjectId = 40001
 snapshot("court", gold)
@@ -43,7 +42,7 @@ local ok, message = pcall(runtime.set_value, "money", 11)
 assert(not ok and tostring(message):find("hades.error.heroNotReady", 1, true), tostring(message))
 snapshot("unowned", both)
 CurrentRun.CurrentRoom = { Name = "RoomOpening" }
-CurrentRun.Hero.ObjectId = 40000
+CurrentRun.Hero.ObjectId = houseObjectId
 snapshot("run", both)
 snapshot("repeat_poll", both)
 snapshot("readback", both)
