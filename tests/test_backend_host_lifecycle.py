@@ -214,72 +214,6 @@ os.write(1, b'\n'.join(lines) + b'\n')
 '''
 
 
-LARGE_WORKER = r'''
-import json, os, pathlib, signal, struct, sys, time
-directory = pathlib.Path(os.environ['MGT_JSONL_SESSION_V1'])
-with (pathlib.Path(__file__).parent / 'sessions.jsonl').open('a') as log:
-    log.write(json.dumps(str(directory)) + '\n')
-if pathlib.Path(__file__).name == 'blocked.py':
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    child = os.fork()
-    if child == 0:
-        os.closerange(3, os.sysconf('SC_OPEN_MAX'))
-        time.sleep(30)
-        os._exit(0)
-    (pathlib.Path(__file__).parent / 'child').write_text(str(child))
-    (pathlib.Path(__file__).parent / 'ready').write_text('ready')
-    time.sleep(30)
-    raise SystemExit(0)
-invalid_replies = {
-    'invalid-overflow.py': b'1e309',
-    'invalid-nan.py': b'NaN',
-    'invalid-infinity.py': b'Infinity',
-    'invalid-key.py': b'{1:2}',
-    'invalid-utf8.py': b'"\xff"',
-    'invalid-string.py': b'"\\uZZZZ"',
-}
-if pathlib.Path(__file__).name in invalid_replies:
-    request = json.loads(sys.stdin.readline())
-    prefix = json.dumps({'type': 'result', 'id': request['id'], 'protocolVersion': 6,
-                         'moduleProtocolVersion': 1, 'gameID': 'fixture', 'ok': True})[:-1]
-    sys.stdout.buffer.write(prefix.encode() + b', "result":{"value":'
-                            + invalid_replies[pathlib.Path(__file__).name] + b'}}\n')
-    sys.stdout.buffer.flush()
-    sys.stdin.read()
-    raise SystemExit(0)
-sys.path.insert(0, BACKEND_PATH)
-from core.adapter import GameAdapter, GameAdapterContext
-import core.server as server
-class Fixture(GameAdapter):
-    def __init__(self):
-        super().__init__(GameAdapterContext('fixture', 'Fixture', 1, None, {}))
-        self.calls = 0
-    def dispatch(self, command, params, request_id):
-        self.calls += 1
-        result = {'payload': params.get('payload'), 'calls': self.calls}
-        if 'numbers' in params:
-            result['numbers'] = params['numbers']
-            result['numberBits'] = [format(struct.unpack('>Q', struct.pack('>d', value))[0], 'x')
-                                    for value in params['numbers']]
-            result['negativeZero'] = -0.0
-            # A full typed save detail nests an entries array per table.
-            detail = -0.0
-            for level in reversed(range(250)):
-                detail = {'entries': [level, detail]}
-            result['detail'] = detail
-            result['integerMetadata'] = params['integerMetadata']
-            result['integerTypes'] = [type(value) is int for value in params['integerMetadata'].values()]
-            result['witnessContent'] = {'n': '0', 's:n': {'n': '1'}, '\u0301key': '\u0301value',
-                                        'values': [True, False, None, '{"n":"0"}']}
-        return result
-    def close(self):
-        pass
-server.available_games = lambda: []
-server.create_adapter = lambda game_id: Fixture()
-server.main()
-'''
-
-
 STDERR_WORKER = r'''
 import argparse
 import sys
@@ -438,12 +372,12 @@ class BackendHostLifecycle(unittest.TestCase):
     def test_large_message_lifecycle(self):
         with tempfile.TemporaryDirectory(prefix="mgt-large-message-lifecycle-") as directory:
             folder = Path(directory)
-            source = "BACKEND_PATH = " + repr(str(ROOT / "Backend")) + "\n" + LARGE_WORKER
+            peer = ROOT / "tests/fixtures/swift_host_transport_peer.py"
             names = ("worker.py", "blocked.py", *(f"invalid-{kind}.py" for kind in (
                 "overflow", "nan", "infinity", "key", "utf8", "string",
             )))
             for name in names:
-                (folder / name).write_text(source, encoding="utf-8")
+                shutil.copy2(peer, folder / name)
             try:
                 self.run_case(["large", sys.executable, folder], "backend_large_message_lifecycle_ok",
                               timeout=55, env=dict(os.environ, HOME=str(folder)))

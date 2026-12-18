@@ -1,10 +1,10 @@
 MGT_PLATFORM = "macos"
 
 from macos_fixture_policy import launch_fixture, FixtureWorker
-from cheat_catalog_contract import catalog_contract
+from cheat_catalog_contract import catalog_rows_contract
 from core_journey_budgets import JOURNEY_BUDGETS
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
-from reference_module_project import create_project, stage_project, swift_source
+from reference_module_project import MODULE_ID, create_swift_project, stage_project, swift_source, tool
 import json
 import os
 import shutil
@@ -63,7 +63,7 @@ func waitUntil(_ seconds: TimeInterval, _ predicate: @escaping () -> Bool) -> Bo
 
 journey = r"""
 let args = CommandLine.arguments
-if args.count != 5 { fail("expected backend, Python, target PID and journey mode") }
+if args.count != 6 { fail("expected manifest, Swift worker, target PID, journey mode and Python test driver") }
 let descriptor = ReferenceFixtureGameModule.descriptor
 if !descriptor.targetBundleIdentifier.isEmpty { fail("suffix-only variant gained a Bundle ID") }
 let monitor = TrainerTargetProcessMonitor(processName: descriptor.targetProcessName,
@@ -162,7 +162,8 @@ backendDownOverridesOverride.performPrimaryAction()
 if overrides != ["override", "restart"] {
     fail("unexpected override/restart dispatch order: \(overrides)")
 }
-let backendPythonURL = URL(fileURLWithPath: args[2])
+let backendWorkerURL = URL(fileURLWithPath: args[2])
+let testPythonURL = URL(fileURLWithPath: args[5])
 
 guard let temporaryHome = ProcessInfo.processInfo.environment["HOME"] else { fail("HOME is not set") }
 func testLog(_ name: String) -> TrainerLogSink {
@@ -174,7 +175,7 @@ func logContents(_ sink: TrainerLogSink) -> String {
 }
 
 let missingSession = TrainerBackendSession(
-    client: BackendClient(process: BackendProcess(executableURL: backendPythonURL))
+    client: BackendClient(process: BackendProcess(executableURL: testPythonURL))
 )
 let missingLog = testLog("missing.log")
 let missingContext = TrainerGameContext<ReferenceFixtureGameModule>(
@@ -207,7 +208,7 @@ if missingContext.backendRestartAllowed || missingContext.connectionStatusCard(o
 // of this read-only case; the unconfirmed Gold write is exercised below.
 let exitingScript = URL(fileURLWithPath: temporaryHome).appendingPathComponent("mgt-exiting-backend.py")
 let exhaustedSession = TrainerBackendSession(
-    client: BackendClient(process: BackendProcess(executableURL: backendPythonURL))
+    client: BackendClient(process: BackendProcess(executableURL: testPythonURL))
 )
 let exhaustedContext = TrainerGameContext<ReferenceFixtureGameModule>(
     session: exhaustedSession, backendScriptURL: exitingScript, logSink: testLog("exhausted.log"),
@@ -263,7 +264,7 @@ if exhaustedSession.currentStatus.requiresTargetRestart {
 let localizationDefaults = InMemoryDefaults()
 
 let session = TrainerBackendSession(
-    client: BackendClient(process: BackendProcess(executableURL: backendPythonURL))
+    client: BackendClient(process: BackendProcess(executableURL: backendWorkerURL, argumentsPrefix: []))
 )
 let capturedLog = testLog("reference.log")
 var fixtureTarget = monitor.targetObservation
@@ -937,7 +938,7 @@ assert not (ROOT / "Modules/reference_fixture").exists()
 with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
     temp = Path(td)
     project = temp / "project"
-    module = create_project(project)
+    module = create_swift_project(project)
     # Measure the two actual sibling slots without adding probes to the template.
     badge_path = project / "Sources/Core/UI/Primitives/TrainerBadge.swift"
     badge = badge_path.read_text()
@@ -953,71 +954,22 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
         if siblingShortcuts''') + '''
 @MainActor enum FixtureBadgeProbe { static var widths: [String: CGFloat] = [:] }
 ''')
-    adapter_path = module / "backend/adapter.py"
-    adapter_path.write_text(adapter_path.read_text() + r'''
-
-# A test-only barrier holds the actual Profile payload across a Host target change.
-_fixture_dispatch = ReferenceFixtureAdapter.dispatch
-def _held_profile_dispatch(self, command, params, request_id=None):
-    result = _fixture_dispatch(self, command, params, request_id)
-    if command in ('status', 'set_gold'):
-        import pathlib, time
-        gate = pathlib.Path.home() / ('hold-gold-refresh' if command == 'status' else 'hold-gold-write')
-        if command == 'set_gold':
-            with gate.with_name('gold-writes').open('a') as trace:
-                trace.write(str(params['value']) + '\n')
-        elif gate.exists():
-            gate.with_name('gold-refresh-started').touch()
-        deadline = time.monotonic() + 5
-        while gate.exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert not gate.exists(), 'Host did not release the Gold receipt'
-    if command == 'load_profile':
-        import pathlib, time
-        gate = pathlib.Path.home() / 'hold-reference-profile'
-        if gate.exists():
-            gate.with_name('reference-profile-ready').write_text('ready')
-            deadline = time.monotonic() + 3
-            while gate.exists() and time.monotonic() < deadline:
-                time.sleep(0.01)
-            return {**result, 'connected': False, 'enabled': False}
-    return result
-ReferenceFixtureAdapter.dispatch = _held_profile_dispatch
-
-_fixture_diagnostics_dispatch = ReferenceFixtureAdapter.dispatch
-def _held_diagnostics_dispatch(self, command, params, request_id=None):
-    result = _fixture_diagnostics_dispatch(self, command, params, request_id)
-    if command == 'diagnostics':
-        import pathlib, time
-        gate = pathlib.Path.home() / 'hold-reference-diagnostics'
-        if gate.exists():
-            gate.with_name('reference-diagnostics-ready').write_text('ready')
-            deadline = time.monotonic() + 3
-            while gate.exists() and time.monotonic() < deadline:
-                time.sleep(0.01)
-    return result
-ReferenceFixtureAdapter.dispatch = _held_diagnostics_dispatch
-
-_fixture_observed_dispatch = ReferenceFixtureAdapter.dispatch
-def _unconfirmed_gold_dispatch(self, command, params, request_id=None):
-    import pathlib
-    trace = pathlib.Path.home() / 'unknown-gold-commands'
-    result = _fixture_observed_dispatch(self, command, params, request_id)
-    if trace.exists():
-        with trace.open('a') as log:
-            print(command, file=log)
-        if command == 'set_gold':
-            raise AdapterError('outcome_unknown', None)
-    return result
-ReferenceFixtureAdapter.dispatch = _unconfirmed_gold_dispatch
-''')
+    adapter_path = module / "worker/ReferenceWorker.swift"
+    adapter = adapter_path.read_text()
+    signature = "    func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {"
+    assert adapter.count(signature) == 1
+    probes = (ROOT / "tests/fixtures/reference_fixture/HostProbe.swift").read_text()
+    adapter_path.write_text(adapter.replace(signature, probes + "\n" + signature.replace("func dispatch", "private func fixtureDispatch")))
     variant_path = module / "module.json"
     variant = json.loads(variant_path.read_text())
     variant["targetApplication"] = {"processName": "ReferenceTarget",
         "executablePathSuffix": "Expected/ReferenceTarget"}
     variant_path.write_text(json.dumps(variant))
     resources = temp / "Reference.app/Contents/Resources"
-    backend = stage_project(project, resources)
+    assert not stage_project(project, resources).exists()
+    packaged_manifest = resources / "Modules" / MODULE_ID / "module.json"
+    worker = temp / "SwiftWorker"
+    tool(project, "build_swift_worker.py", MODULE_ID, "--output", worker)
 
     # Catch even a transient stale write before a refresh restores the state.
     # Observation invalidates before the write and can coalesce multiple writes.
@@ -1036,10 +988,10 @@ ReferenceFixtureAdapter.dispatch = _unconfirmed_gold_dispatch
         )
 
     main_swift = project / "main.swift"
-    sys.path.insert(0, str(project / "Backend"))
-    from games.reference_fixture.cheats import REFERENCE_FIXTURE_CHEAT_CATALOG
-
-    contract = catalog_contract(REFERENCE_FIXTURE_CHEAT_CATALOG, "ReferenceFixture", "referenceFixture", ["disableAll"])
+    contract = catalog_rows_contract([
+        ["sampleFeature", "toggle", "set_enabled", "value", "toggleFeature"],
+        ["gold", "value", "set_gold", "value", ""],
+    ], "ReferenceFixture", "referenceFixture", ["disableAll"])
     main_swift.write_text(harness + contract + main_actor_entrypoint(journey), encoding="utf-8")
     binary = project / "reference_fixture_session_test"
 
@@ -1075,13 +1027,13 @@ sys.exit(3)
     with subprocess.Popen([str(target)]) as target_process, subprocess.Popen([str(unrelated)]) as unrelated_process:
         try:
             proc = launch_fixture(
-                [str(binary), str(backend / "core/server.py"), FixtureWorker(PYTHON), str(target_process.pid), "session"],
+                [str(binary), str(packaged_manifest), FixtureWorker(str(worker)), str(target_process.pid), "session", FixtureWorker(PYTHON)],
                 cwd=project, env=env, text=True, capture_output=True,
                 journey="native.reference_fixture_session_integration", budgets=JOURNEY_BUDGETS,
             )
             target_process.terminate()
             target_process.wait(timeout=5)
-            launch_fixture([str(binary), str(backend / "core/server.py"), FixtureWorker(PYTHON), "absent", "identity-only"],
+            launch_fixture([str(binary), str(packaged_manifest), FixtureWorker(str(worker)), "absent", "identity-only", FixtureWorker(PYTHON)],
                            cwd=project, env=env, check=True, journey="reference_fixture.suffix_identity", budgets=JOURNEY_BUDGETS)
         finally:
             for process in (target_process, unrelated_process):

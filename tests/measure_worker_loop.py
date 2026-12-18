@@ -12,7 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from reference_module_project import MODULE_ID, ROOT, create_project, tool
+from reference_module_project import MODULE_ID, ROOT, create_swift_project, tool
 from headless_backend_fixture import run as headless
 from swift_worker_development_fixture import BUILDER, exercise
 
@@ -28,7 +28,7 @@ def summary(values):
 
 
 def measure(project, samples, clean_samples):
-    module = create_project(project)
+    module = create_swift_project(project)
     worker = project / "reference-worker"
     adapter = module / "worker/ReferenceWorker.swift"
     wire = project / "Sources/Core/Runtime/BackendWire.swift"

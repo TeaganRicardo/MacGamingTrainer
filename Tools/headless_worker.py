@@ -6,18 +6,105 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import re
 import select
+import stat
 import subprocess
-import sys
 import tempfile
 import time
+from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Backend"))
+if __package__:
+    from .manifest_contract import HOST_PROTOCOL_VERSION
+else:
+    from manifest_contract import HOST_PROTOCOL_VERSION
 
-from core.framing import SESSION_ENVIRONMENT, JsonLineFileSession, decode_json  # noqa: E402
-from core.operation_profile import PROFILE_SCHEMA, normalize_record  # noqa: E402
-from core.protocol import HOST_PROTOCOL_VERSION  # noqa: E402
+SESSION_ENVIRONMENT = "MGT_JSONL_SESSION_V1"
+INLINE_BYTES = 4096
+PROFILE_SCHEMA = 2
+PAYLOAD_NAME = re.compile(r"payload-[0-9a-f]{32}\.json")
+
+
+def decode_json(raw):
+    def reject_constant(value):
+        raise ValueError("non-finite JSON value: " + value)
+
+    return json.loads(raw, parse_constant=reject_constant)
+
+
+class _WorkerFiles:
+    """The Host side of a private JSONL session; the worker consumes each file once."""
+
+    def __init__(self, directory: Path):
+        self.descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+
+    def close(self):
+        os.close(self.descriptor)
+
+    def encode(self, encoded, request_id):
+        payload = encoded.encode()
+        if len(payload) + 1 <= INLINE_BYTES:
+            return encoded
+        name = f"payload-{uuid4().hex}.json"
+        temporary = "." + name
+        descriptor = os.open(
+            temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=self.descriptor,
+        )
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(payload)
+            os.replace(temporary, name, src_dir_fd=self.descriptor, dst_dir_fd=self.descriptor)
+        finally:
+            try:
+                os.unlink(temporary, dir_fd=self.descriptor)
+            except FileNotFoundError:
+                pass
+        return json.dumps(
+            {"id": request_id, "type": "mgt.file", "file": name, "bytes": len(payload)}, separators=(",", ":"),
+        )
+
+    def decode(self, envelope):
+        if not isinstance(envelope, dict) or envelope.get("type") != "mgt.file":
+            return envelope
+        request_id, name, length = envelope.get("id"), envelope.get("file"), envelope.get("bytes")
+        if (
+            set(envelope) != {"id", "type", "file", "bytes"}
+            or not isinstance(request_id, str) or not 0 < len(request_id) <= 128
+            or not isinstance(name, str) or not PAYLOAD_NAME.fullmatch(name)
+            or type(length) is not int or length < INLINE_BYTES
+        ):
+            raise ValueError("Invalid private JSONL payload descriptor.")
+        try:
+            descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.descriptor)
+            with os.fdopen(descriptor, "rb") as handle:
+                info = os.fstat(descriptor)
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError("Private JSONL payload must be a regular file.")
+                if info.st_size != length:
+                    raise ValueError("Private JSONL payload length does not match its descriptor.")
+                payload = handle.read(length)
+                if len(payload) != length or handle.read(1):
+                    raise ValueError("Private JSONL payload changed while reading.")
+            value = decode_json(payload)
+            if not isinstance(value, dict) or value.get("id") != request_id:
+                raise ValueError("Private JSONL payload identity does not match its descriptor.")
+            return value
+        finally:
+            try:
+                os.unlink(name, dir_fd=self.descriptor)
+            except FileNotFoundError:
+                pass
+
+
+def _normalize_profile(record):
+    schema = record["schema"]
+    if schema == PROFILE_SCHEMA:
+        return record
+    if schema != 1:
+        raise ValueError(f"Unsupported OperationProfile schema: {schema}")
+    record = dict(record, schema=PROFILE_SCHEMA)
+    record["elapsed_ms"] = record.pop("seconds") * 1000
+    return record
 
 
 def _valid_receipt(reply: dict) -> bool:
@@ -66,9 +153,9 @@ class WorkerSession:
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         with ExitStack() as stack:
             directory = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=self.home, prefix="mgt-ipc-")))
-            config = {"version": 1, "inlineBytes": 4096, "hostPID": os.getpid()}
+            config = {"version": 1, "inlineBytes": INLINE_BYTES, "hostPID": os.getpid()}
             (directory / "session.json").write_text(json.dumps(config))
-            self.channel = JsonLineFileSession(directory)
+            self.channel = _WorkerFiles(directory)
             stack.callback(self.channel.close)
             # A separate reader avoids sharing offsets with the worker. A pipe
             # for stderr could block a verbose worker before it writes stdout.
@@ -125,11 +212,11 @@ class WorkerSession:
             if writable:
                 frame = frame[pipe.stdin.write(frame) or 0 :]
             if readable:
-                part = pipe.stdout.read(self.channel.inline_bytes)
+                part = pipe.stdout.read(INLINE_BYTES)
                 if not part:
                     raise RuntimeError("worker closed stdout before replying")
                 reply.extend(part)
-                if len(reply) > self.channel.inline_bytes or b"\n" in reply[:-1]:
+                if len(reply) > INLINE_BYTES or b"\n" in reply[:-1]:
                     raise RuntimeError("invalid JSONL control frame")
         return bytes(reply)
 
@@ -147,7 +234,7 @@ class WorkerSession:
             step["requestFramed"] = control != encoded
             descriptor = decode_json(line)
             step["replyFramed"] = isinstance(descriptor, dict) and descriptor.get("type") == "mgt.file"
-            reply = self.channel.decode(line)
+            reply = self.channel.decode(descriptor)
             step["reply"] = reply
             fields = {**self.identity, "id": request_id}
             if (
@@ -167,7 +254,7 @@ class WorkerSession:
                         # Optional diagnostics from a newer worker must not invalidate a reply.
                         if type(schema) is int and schema > PROFILE_SCHEMA:
                             continue
-                        phases.append(normalize_record(record))
+                        phases.append(_normalize_profile(record))
             if phases:
                 step["phases"] = phases
             return reply

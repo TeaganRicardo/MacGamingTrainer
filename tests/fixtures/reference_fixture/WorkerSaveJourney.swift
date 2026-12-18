@@ -1,15 +1,13 @@
 import Foundation
 
-// Each run gets a fresh HOME. The two workers take turns editing the same
-// disposable copy inside that HOME. Compare opposite starting orders.
+// Independent Swift worker lifetimes edit and restore one disposable HOME.
 @MainActor
 func exerciseSaves(_ first: Context, _ second: Context, directory: URL) throws {
     typealias Object = [String: Any]
     let slot = directory.appendingPathComponent("ReferenceFixture/Saves/Slot1.json")
     let alternate = directory.appendingPathComponent("ReferenceFixture/Mirror/Slot1.json")
-    var responses = [Object]()
     func send(_ worker: Context, _ command: String, _ params: Object = [:],
-              failure: String? = nil, compare: Bool = true) -> Object {
+              failure: String? = nil) -> Object {
         let index = worker.messages.count
         worker.send("save-\(index)", command, params)
         wait { worker.messages.count == index + 1 }
@@ -17,7 +15,6 @@ func exerciseSaves(_ first: Context, _ second: Context, directory: URL) throws {
         let error = message["error"] as? Object
         precondition(message["ok"] as? Bool == (failure == nil) && error?["code"] as? String == failure,
                      "Unexpected \(command) reply: \(message)")
-        if compare { responses.append(message) }
         return (message["result"] as? Object) ?? error!
     }
     func reference(_ row: Object) -> Object {
@@ -34,10 +31,16 @@ func exerciseSaves(_ first: Context, _ second: Context, directory: URL) throws {
     let a = reference(send(first, "save_editor_open", ["source": source, "language": "zh-CN"]))
     let b = reference(send(first, "save_editor_open", ["source": target]))
     precondition(a["workspaceId"] as! String != b["workspaceId"] as! String)
-    _ = send(first, "save_editor_query", a.merging(["language": "zh-CN", "domain": "inventory"]) { _, v in v })
-    _ = send(first, "save_editor_detail", b.merging(["entryId": "gold"]) { _, v in v })
-    _ = send(first, "save_editor_stage", edit(a, -1))
-    _ = send(first, "save_editor_apply", a, failure: "invalid_request")
+    let page = send(first, "save_editor_query", a.merging(["language": "zh-CN", "domain": "inventory"]) { _, v in v })
+    let fieldRows = page["rows"] as! [Object]
+    precondition(fieldRows.count == 1 && fieldRows[0]["id"] as? String == "gold" &&
+                 fieldRows[0]["name"] as? String == "金币" && fieldRows[0]["value"] as? Int == 12)
+    let detailBefore = send(first, "save_editor_detail", b.merging(["entryId": "gold"]) { _, v in v })
+    precondition((detailBefore["row"] as? Object)?["value"] as? Int == 12)
+    let invalid = send(first, "save_editor_stage", edit(a, -1))
+    precondition((invalid["validationError"] as? Object)?["presentation"] as? String == "referenceFixture.saveEditor.negativeGold")
+    let denial = send(first, "save_editor_apply", a, failure: "invalid_request")
+    precondition(denial["presentation"] as? String == "referenceFixture.saveEditor.negativeGold")
     _ = send(first, "save_editor_stage", edit(a, 46))
     let review = send(first, "save_editor_review", b)
     precondition(review["count"] as? Int == 0)
@@ -62,17 +65,16 @@ func exerciseSaves(_ first: Context, _ second: Context, directory: URL) throws {
     let reopened = send(second, "save_editor_open", ["snapshotId": checkpoint, "source": target, "target": source])
     let detail = send(second, "save_editor_detail", reference(reopened).merging(["entryId": "gold"]) { _, v in v })
     precondition((detail["row"] as! Object)["value"] as? Int == 314)
-    let restored = send(second, "core.save.restore", ["snapshotId": checkpoint], compare: false)
+    let restored = send(second, "core.save.restore", ["snapshotId": checkpoint])
     let result = restored["operation"] as! Object
     precondition(result["restored"] as? Bool == true && result["fileCount"] as? Int == 2)
     let recovered = try Data(contentsOf: alternate)
     precondition(recovered == external)
     second.stop()
     try first.start()
-    let inventory = send(first, "core.save.list", compare: false)
+    let inventory = send(first, "core.save.list")
     let rows = inventory["snapshots"] as! [Object]
     precondition(rows.count == 2 && rows.allSatisfy { $0["valid"] as? Bool == true })
     _ = send(first, "save_editor_query", b, failure: "invalid_request")
     first.stop()
-    try JSONSerialization.data(withJSONObject: responses).write(to: directory.appendingPathComponent("responses.json"))
 }

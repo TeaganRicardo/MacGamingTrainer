@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from Tools.headless_worker import WorkerSession  # noqa: E402
-from reference_module_project import MODULE_ID, create_project, tool  # noqa: E402
+from reference_module_project import MODULE_ID, create_swift_project, tool  # noqa: E402
 from replay_trace import Replay, run_isolated  # noqa: E402
 
 
@@ -31,7 +31,7 @@ def receipt(reply):
 
 def run(base):
     project = base / "checkout"
-    module = create_project(project)
+    module = create_swift_project(project)
     adapter = module / "worker/ReferenceWorker.swift"
     source = adapter.read_text()
     alias = "typealias SelectedWorkerAdapter = ReferenceWorker"

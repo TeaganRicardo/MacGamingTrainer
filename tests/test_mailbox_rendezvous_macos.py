@@ -20,14 +20,14 @@ from unittest import TestCase, mock
 MGT_PLATFORM = "macos"
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Backend"))
+sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools")]
 
-from reference_module_project import MODULE_ID, create_project, tool  # noqa: E402
+from reference_module_project import MODULE_ID, create_swift_project, tool  # noqa: E402
+from macho_uuid import CPU_TYPE_ARM64, CPU_TYPE_X86_64, MH_DYLIB, macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
 from core.adapter import AdapterError  # noqa: E402
 from core.command_mailbox import CommandMailbox, INSTALL_FAILURE, Refusal, UnknownOutcome  # noqa: E402
-from core.macho import CPU_TYPE_ARM64, CPU_TYPE_X86_64, MH_DYLIB, macho_slice_uuid  # noqa: E402
 from core.mailbox_rendezvous import (  # noqa: E402
     MGT_RDV_OK,
     MGT_RDV_RESTART_REQUIRED,
@@ -586,7 +586,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-rdv-build-") as temp:
     # Use the worker's real build, router, JSONL transport and replay window.
     # Only the isolated copy gets the test adapter; no production test commands.
     checkout = tmp / "checkout"
-    module = create_project(checkout)
+    module = create_swift_project(checkout)
     shutil.copy2(ROOT / "tests/fixtures/swift/MailboxClient.swift", module / "worker/ReferenceWorker.swift")
     swift = tmp / "swift-client"
     tool(checkout, "build_swift_worker.py", MODULE_ID, "--output", swift)

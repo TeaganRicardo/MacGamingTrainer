@@ -82,7 +82,7 @@ jobs:
           cache: pip
           cache-dependency-path: Tools/python_static_requirements.txt
 
-      - name: Lint and type-check
+      - name: Lint and type-check host Python
         run: |
           python3 -m pip install --disable-pip-version-check -r Tools/python_static_requirements.txt
           selected="$(jq -er '.[]' <<< "$LANE_SCOPES")"

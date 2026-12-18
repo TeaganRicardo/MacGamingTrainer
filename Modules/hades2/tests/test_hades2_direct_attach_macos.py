@@ -25,12 +25,12 @@ sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
 
 import build_swift_worker  # noqa: E402
 from build_module_native import build_libraries, build_process_time_warp  # noqa: E402
-from core.macho import macho_slice_uuid  # noqa: E402
 from core.mailbox_rendezvous import (  # noqa: E402
     MailboxRendezvousClient,
     parse_uuid_bytes,
     slice_uuid_bytes,
 )
+from macho_uuid import macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
 EXPECTED_APP_UPDATE_PROLOGUE = "eb2bb86de923016dfc6f02a9fa6703a9"

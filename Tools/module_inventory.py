@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Discover buildable game modules in Modules/<id>."""
+
 from __future__ import annotations
 
 import json
@@ -15,7 +16,7 @@ class ModuleInventoryError(RuntimeError):
     pass
 
 
-def _module_id(manifest_path: Path, data) -> str:
+def _module_id(manifest_path: Path, data: object) -> str:
     if manifest_path.parent.parent != MODULES_RELATIVE:
         raise ModuleInventoryError(
             f"{manifest_path}: buildable module manifests must live directly under {MODULES_RELATIVE.as_posix()}/<id>/"
@@ -68,7 +69,7 @@ def discover_module_ids(root: Path = ROOT) -> tuple[str, ...]:
     return tuple(discover_module_manifests(root).keys())
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     import argparse
 
     argparse.ArgumentParser(description=__doc__).parse_args(argv)

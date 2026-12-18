@@ -1,263 +1,108 @@
 #!/usr/bin/env python3
-"""Lint, format-check and type-check the retained Python backend sources.
+"""Check active host scripts and test drivers without loading a runtime adapter.
 
-Targets come from the module inventory and each module.json, never from a list
-of games: the shared Backend packages and passive manifest contract, each module's backend.sourceDirectory,
-and every declared saveManagement.provider. CI and local runs use this script.
-In a Git checkout, sources come from the index, so stage new files first.
-
-  python3 Tools/python_static_checks.py           run every check
-  python3 Tools/python_static_checks.py --format  apply Ruff formatting
-  python3 Tools/python_static_checks.py --list    print the discovered targets
+Python sources come from Tools, shared tests, and each module's tools/tests.
+A Git checkout checks indexed files; a source export checks the available files.
 """
 
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
-import tempfile
 
-from manifest_contract import GameModuleManifest, ManifestError, module_backend_directory, read_module_manifest
+from build_inputs import source_tree_entries
 from module_inventory import ModuleInventoryError, discover_module_manifests
-from package_app import MANIFEST_CONTRACT_SOURCE
 
 ROOT = Path(__file__).resolve().parents[1]
-
-# Core modules held to the typed policy in pyproject.toml. Save providers are added from their manifests.
-TYPED_CORE_SOURCES = (
-    "Backend/core/cheats.py",
-    "Backend/core/save_editor.py",
-    "Backend/core/save_resolution.py",
-    "Backend/core/structured_save_edit.py",
-)
-
-class StaticCheckError(RuntimeError):
-    pass
+# The manifest reader was already subject to the old strict style/format policy.
+STRICT_HOST_SOURCES = ("Tools/manifest_contract.py",)
+TYPED_HOST_SOURCES = ("Tools/build_inputs.py", "Tools/module_inventory.py", "Tools/python_static_checks.py")
 
 
-@dataclass(frozen=True)
-class RuntimeModule:
-    id: str
-    manifest: Path
-    backend: Path
-    provider: str | None
-    provider_source: Path | None
-
-
-@dataclass(frozen=True)
-class Targets:
-    root: Path
-    scope: str
-    modules: tuple[RuntimeModule, ...]
-    sources: tuple[Path, ...]
-    typed: tuple[Path, ...]
-
-    def relative(self, path: Path) -> str:
-        return path.relative_to(self.root).as_posix()
-
-
-def _python_sources(root: Path, directory: Path) -> list[Path]:
-    if (root / ".git").exists():
-        listed = subprocess.run(
-            ["git", "--literal-pathspecs", "ls-files", "-z", "--", directory.relative_to(root).as_posix()],
-            cwd=root,
-            check=True,
-            capture_output=True,
-        ).stdout
-        paths = [root / os.fsdecode(path) for path in listed.split(b"\0") if path]
-    else:
-        paths = [path for path in directory.rglob("*") if "__pycache__" not in path.parts]
-    return sorted(path for path in paths if path.suffix in (".py", ".pyi"))
-
-
-def _provider_source(root: Path, manifest: Path, backend: Path, provider: str) -> Path:
-    """Map a games.<id>.<module>:<Class> declaration to its source in the module's backend package."""
-    parts = provider.partition(":")[0].split(".")[2:]
-    if parts and all(part.isidentifier() for part in parts):
-        module = backend.joinpath(*parts)
-        for source in (module / "__init__.py", module.parent / f"{module.name}.py"):
-            if source.is_file():
-                return source
-    raise StaticCheckError(
-        f"{manifest.relative_to(root)}: saveManagement.provider {provider!r} does not resolve to a module "
-        f"in {backend.relative_to(root)}."
+def discover(root: Path, scope: str) -> list[str]:
+    modules = discover_module_manifests(root)
+    if scope not in ("all", "core") and scope not in modules:
+        raise ValueError(f"Unknown static check scope: {scope!r}")
+    directories = [root / "Tools", root / "tests"] if scope in ("all", "core") else []
+    if scope != "core":
+        selected = modules.values() if scope == "all" else (modules[scope],)
+        directories.extend(manifest.parent / path for manifest in selected for path in ("tools", "tests"))
+    return sorted(
+        path.relative_to(root).as_posix()
+        for directory in directories
+        for path in source_tree_entries(root, directory)
+        if path.suffix in (".py", ".pyi") and "__pycache__" not in path.parts
     )
 
 
-def discover(root: Path = ROOT, scope: str = "all") -> Targets:
-    root = Path(root).resolve()
-    discovered = discover_module_manifests(root)
-    if scope not in ("all", "core") and scope not in discovered:
-        raise StaticCheckError(f"Unknown static check scope: {scope!r}")
-
-    selected_items = (
-        () if scope == "core" else (discovered.items() if scope == "all" else ((scope, discovered[scope]),))
-    )
-    modules = []
-    for game_id, manifest in selected_items:
-        try:
-            runtime = GameModuleManifest.load(manifest)
-            backend = module_backend_directory(manifest, read_module_manifest(manifest))
-        except ManifestError as error:
-            raise StaticCheckError(f"{manifest.relative_to(root)}: {error}") from error
-        provider = runtime.save_management.provider if runtime.save_management is not None else None
-        source = _provider_source(root, manifest, backend, provider) if provider is not None else None
-        modules.append(RuntimeModule(game_id, manifest, backend, provider, source))
-
-    sources: list[Path] = []
-    if scope in ("all", "core"):
-        sources.extend(_python_sources(root, root / "Backend"))
-        sources.append(root / MANIFEST_CONTRACT_SOURCE)
-    for module in modules:
-        backend_sources = _python_sources(root, module.backend)
-        if not backend_sources:
-            raise StaticCheckError(f"{module.backend.relative_to(root)} has no Python sources in the Git index.")
-        sources.extend(backend_sources)
-    typed: list[Path] = [root / path for path in TYPED_CORE_SOURCES] if scope in ("all", "core") else []
-    typed.extend(module.provider_source for module in modules if module.provider_source is not None)
-    return Targets(root, scope, tuple(modules), tuple(sources), tuple(typed))
-
-
-def _run(command: list[str], cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, cwd=cwd, env=env, text=True, capture_output=True)
-
-
-def _report(completed: subprocess.CompletedProcess[str], stdout: str | None = None) -> bool:
-    print(completed.stdout if stdout is None else stdout, end="")
-    print(completed.stderr, end="", file=sys.stderr)
-    return completed.returncode == 0
-
-
-def _ruff(targets: Targets, *arguments: str) -> bool:
-    files = [targets.relative(path) for path in targets.sources]
-    return _report(_run([sys.executable, "-m", "ruff", *arguments, *files], targets.root))
-
-
-def _swap_prefix(path: str, prefixes: dict[str, str]) -> str | None:
-    matches = [prefix for prefix in prefixes if path == prefix or path.startswith(prefix + "/")]
-    if not matches:
-        return None
-    prefix = max(matches, key=len)
-    return prefixes[prefix] + path[len(prefix) :]
-
-
-def _mypy(targets: Targets) -> bool:
-    """Type-check each target under the package name the runtime imports it as."""
-    with tempfile.TemporaryDirectory(prefix="mgt-static-view-") as temporary:
-        view = Path(temporary)
-        # The view lays out the runtime namespace: Backend's packages beside games/<id>,
-        # which the resolver maps to each module's backend.sourceDirectory.
-        sources = {}
-        backend = targets.root / "Backend"
-        for entry in backend.iterdir():
-            if entry.name != "games":
-                (view / entry.name).symlink_to(entry)
-                sources[entry.name] = targets.relative(entry)
-        (view / "manifest_contract.py").symlink_to(targets.root / MANIFEST_CONTRACT_SOURCE)
-        # Only the resolver ships from Backend/games; each game package is a module's backend.
-        (view / "games").mkdir()
-        (view / "games/__init__.py").symlink_to(backend / "games/__init__.py")
-        sources["games/__init__.py"] = "Backend/games/__init__.py"
-        contracts = {}
-        for module in targets.modules:
-            (view / "games" / module.id).symlink_to(module.backend)
-            sources[f"games/{module.id}"] = targets.relative(module.backend)
-            if module.provider is not None:
-                # Core constructs the declared class from a context and uses it as a SaveProvider.
-                module_name, _, class_name = module.provider.partition(":")
-                contract = f"mgt_save_provider_{module.id}.py"
-                (view / contract).write_text(
-                    "from typing import Callable\n\n"
-                    "from core.save_resolution import SaveProvider, SaveProviderContext\n"
-                    f"from {module_name} import {class_name} as declared_provider\n\n"
-                    "contract: Callable[[SaveProviderContext], SaveProvider] = declared_provider\n",
-                    encoding="utf-8",
-                )
-                contracts[contract] = f"{targets.relative(module.manifest)} saveManagement.provider"
-
-        views = {source: view_path for view_path, source in sources.items()}
-        files = [_swap_prefix(targets.relative(path), views) for path in targets.typed]
-        if not files and not contracts:
-            print("No typed targets in scope; skipping mypy.")
-            return True
-        completed = _run(
-            [sys.executable, "-m", "mypy", "--config-file", str(targets.root / "pyproject.toml"), *files, *contracts],
-            view,
-            {**os.environ, "MYPYPATH": str(view)},
-        )
-
-    def source_path(match: re.Match[str]) -> str:
-        path = match.group("path")
-        if path in contracts:
-            return contracts[path] + ":"
-        return (_swap_prefix(path, sources) or path) + match.group("line")
-
-    output = re.sub(r"(?m)^(?P<path>[^\s:]+\.pyi?)(?P<line>:\d+:)", source_path, completed.stdout)
-    return _report(completed, output)
+def run(root: Path, tool: str, arguments: list[str]) -> bool:
+    return subprocess.run([sys.executable, "-m", tool, *arguments], cwd=root).returncode == 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "--scope",
-        default=None,
-        help="check only 'all', 'core', or a single game module id (default: MGT_CI_SCOPE or 'all')",
-    )
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scope", help="all, core, or one module (default: MGT_CI_SCOPE or all)")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--list", action="store_true", help="print the discovered targets as JSON")
-    mode.add_argument("--format", action="store_true", help="apply Ruff formatting to the runtime sources")
+    mode.add_argument("--list", action="store_true", help="print the selected source files as JSON")
+    mode.add_argument("--format", action="store_true", help="format the strict and typed host tools")
     args = parser.parse_args(argv)
     scope = args.scope or os.environ.get("MGT_CI_SCOPE") or "all"
     try:
-        targets = discover(scope=scope)
-    except (ManifestError, ModuleInventoryError, StaticCheckError) as error:
+        sources = discover(ROOT, scope)
+    except (ModuleInventoryError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
+    strict = [path for path in STRICT_HOST_SOURCES if path in sources]
+    typed = [path for path in TYPED_HOST_SOURCES if path in sources]
+    formatted = [*strict, *typed]
     if args.list:
-        listing = {
-            "scope": targets.scope,
-            "sources": [targets.relative(path) for path in targets.sources],
-            "typed": [targets.relative(path) for path in targets.typed],
-            "saveProviders": {
-                module.id: {"target": module.provider, "source": targets.relative(module.provider_source)}
-                for module in targets.modules
-                if module.provider_source is not None
-            },
-        }
-        print(json.dumps(listing, indent=2))
+        print(json.dumps({"scope": scope, "sources": sources, "strict": strict, "typed": typed}, indent=2))
         return 0
     if args.format:
-        return 0 if _ruff(targets, "format") else 1
+        return 0 if not formatted or run(ROOT, "ruff", ["format", *formatted]) else 1
 
-    checks = (
-        ("ruff check", lambda: _ruff(targets, "check")),
-        ("ruff format --check", lambda: _ruff(targets, "format", "--check")),
-        ("mypy", lambda: _mypy(targets)),
-    )
+    # Check correctness in every active source without imposing new formatting
+    # rules on the existing drivers. Keep the legacy strict policy on its only
+    # previously covered active file, and type-check the typed build tooling.
     failed = []
-    for name, check in checks:
+    for name, passed in (
+        (
+            "ruff check",
+            lambda: (
+                (
+                    not sources
+                    or run(ROOT, "ruff", ["check", "--target-version", "py310", "--select", "E9,F63,F7,F82", *sources])
+                )
+                and (not strict or run(ROOT, "ruff", ["check", *strict]))
+            ),
+        ),
+        ("ruff format --check", lambda: not formatted or run(ROOT, "ruff", ["format", "--check", *formatted])),
+        (
+            "mypy",
+            lambda: (
+                not typed
+                or run(
+                    ROOT / "Tools",
+                    "mypy",
+                    ["--config-file", str(ROOT / "pyproject.toml"), *[Path(path).name for path in typed]],
+                )
+            ),
+        ),
+    ):
         print(f"==> {name}", flush=True)
-        try:
-            passed = check()
-        except StaticCheckError as error:
-            print(f"error: {error}", file=sys.stderr)
-            passed = False
-        if not passed:
+        if not passed():
             failed.append(name)
-        sys.stdout.flush()
     if failed:
         print("FAILED: " + ", ".join(failed), file=sys.stderr)
         return 1
-    print("python_static_checks_ok")
+    print("python_static_checks_ok", flush=True)
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

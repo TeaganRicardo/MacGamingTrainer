@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests/fixtures/lldb_worker"), str(ROOT / "tests")]
 
 from measure import HERE, beats, command, image_id, prepare, runtime, wait_for_beats  # noqa: E402
-from reference_module_project import MODULE_ID, create_project, tool  # noqa: E402
+from reference_module_project import MODULE_ID, create_swift_project, tool  # noqa: E402
 from core.adapter import AdapterError  # noqa: E402
 from core.runtime_recovery import ProcessLifetime, process_identity  # noqa: E402
 from core.sidecar import DEFAULT_MAX_LINE_BYTES, JsonLineSidecarClient  # noqa: E402
@@ -285,7 +285,7 @@ def build_consumer(root, game, *flags):
 
 def build_client(root, *, adapter=ROOT / "tests/fixtures/swift/MailboxClient.swift", sources=()):
     checkout = root / "checkout"
-    module = create_project(checkout)
+    module = create_swift_project(checkout)
     shutil.copy2(adapter, module / "worker/ReferenceWorker.swift")
     for name in sources:
         shutil.copy2(ROOT / "Modules/hades2/worker" / name, module / "worker" / name)

@@ -21,15 +21,14 @@ MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades2"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 import build_swift_worker  # noqa: E402
 from build_module_native import build_process_time_warp  # noqa: E402
-from core.macho import macho_slice_uuid  # noqa: E402
+from macho_uuid import MH_DYLIB, macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
 MH_EXECUTE = 2
-MH_DYLIB = 6
 EXPECTED_APP_UPDATE_PROLOGUE = "eb2bb86de923016dfc6f02a9fa6703a9"
 
 

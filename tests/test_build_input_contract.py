@@ -7,7 +7,7 @@ import sys
 import subprocess
 from tempfile import TemporaryDirectory
 
-from reference_module_project import MODULE_ID, create_project, stage_project, tool
+from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
@@ -52,49 +52,60 @@ def index_project(checkout):
     subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
 
 
+def declare_backend_data(module):
+    """Declare an inert data-only layout, not a Python fixture."""
+    declaration = module / "module.json"
+    raw = json.loads(declaration.read_text())
+    raw["backend"] = {"sourceDirectory": "backend", "adapter": f"games.{MODULE_ID}.adapter:UnusedAdapter"}
+    declaration.write_text(json.dumps(raw))
+    (module / "backend").mkdir()
+
+
 def test_indexed_file_replaced_by_directory():
     with TemporaryDirectory(prefix="mgt-input-file-type-") as temporary:
         base = Path(temporary).resolve()
         checkout = base / "checkout"
-        module = create_project(checkout)
+        module = create_swift_project(checkout)
+        declare_backend_data(module)
         paths = (
-            module / "backend/nested/fixture.py",
-            checkout / "Backend/core/nested/fixture.py",
+            module / "backend/nested/fixture.json",
+            checkout / "Resources/Extra/nested/fixture.json",
         )
         for path in paths:
-            path.parent.mkdir()
-            path.write_text("# synthetic fixture\n", encoding="utf-8")
+            path.parent.mkdir(parents=True)
+            path.write_text('{"fixture": true}\n', encoding="utf-8")
 
         # Real directories in a standalone source export are traversal nodes.
         resources = base / "Export.app/Contents/Resources"
         stage_project(checkout, resources)
-        assert (resources / "Modules" / MODULE_ID / "backend/nested/fixture.py").is_file()
-        assert (resources / "Backend/core/nested/fixture.py").is_file()
+        assert (resources / "Modules" / MODULE_ID / "backend/nested/fixture.json").is_file()
+        assert not (resources / "Backend").exists()
 
         index_project(checkout)
         paths[0].unlink()
         paths[0].mkdir()
         invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
         assert invalid.returncode == 2 and "regular file" in invalid.stderr, invalid.stderr
-        assert "nested/fixture.py" in invalid.stderr, invalid.stderr
+        assert "nested/fixture.json" in invalid.stderr, invalid.stderr
 
         paths[0].rmdir()
-        paths[0].write_text("# synthetic fixture\n", encoding="utf-8")
+        paths[0].write_text('{"fixture": true}\n', encoding="utf-8")
         paths[1].unlink()
         paths[1].mkdir()
         invalid = tool(
             checkout, "package_app.py", "stage-source-tree", checkout,
-            checkout / "Backend/core", base / "core", check=False,
+            checkout / "Resources/Extra", base / "export", check=False,
         )
         assert invalid.returncode == 1 and "regular file" in invalid.stderr, invalid.stderr
-        assert "nested/fixture.py" in invalid.stderr, invalid.stderr
+        assert "nested/fixture.json" in invalid.stderr, invalid.stderr
 
 
 def test_declared_lua_is_in_packaging_inventory():
     with TemporaryDirectory(prefix="mgt-input-declared-lua-") as temporary:
         base = Path(temporary).resolve()
         checkout = base / "checkout"
-        module = create_project(checkout)
+        module = create_swift_project(checkout)
+        declare_backend_data(module)
         manifest_path = module / "module.json"
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
         raw["buildRequirements"]["luaScripts"] = ["scripts/fixture.lua"]
@@ -129,7 +140,8 @@ def test_swift_build_data_does_not_require_a_python_package():
     with TemporaryDirectory(prefix="mgt-input-swift-data-") as temporary:
         base = Path(temporary).resolve()
         checkout = base / "checkout"
-        module = create_project(checkout)
+        module = create_swift_project(checkout)
+        declare_backend_data(module)
         backend = module / "backend"
         payload = backend / "fixture.json"
         payload.write_bytes(b'{"fixture": true}\n')
@@ -141,8 +153,8 @@ def test_swift_build_data_does_not_require_a_python_package():
         manifest_path.write_text(json.dumps(raw), encoding="utf-8")
 
         index_project(checkout)
-        (backend / "__init__.py").unlink()
-        (backend / "adapter.py").unlink()
+        raw["buildRequirements"]["swiftWorker"] = False
+        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
         legacy = tool(checkout, "product_support.py", MODULE_ID, check=False)
         assert legacy.returncode == 2 and "must be a Python package" in legacy.stderr, legacy.stderr
 
@@ -158,11 +170,13 @@ def test_swift_build_data_does_not_require_a_python_package():
         assert (shipped / payload.name).read_bytes() == payload.read_bytes()
         assert (shipped / lua.name).read_bytes() == lua.read_bytes()
 
-        # Marking a module Swift-only does not relax the actual Python importer.
+        # The legacy loader helper still requires a real package.
         importer = subprocess.run([
             sys.executable, "-I", "-B", "-c",
-            "import sys; sys.path.insert(0, sys.argv[1]); import games.reference_fixture",
-            str(checkout / "Backend"),
+            "import json, sys; from pathlib import Path; sys.path.insert(0, 'Tools'); "
+            "from manifest_contract import module_backend_directory; "
+            "p = Path(sys.argv[1]); module_backend_directory(p, json.loads(p.read_bytes()))",
+            str(manifest_path),
         ], cwd=checkout, text=True, capture_output=True)
         assert importer.returncode != 0 and "must be a Python package" in importer.stderr, importer.stderr
 
