@@ -23,6 +23,7 @@ PEER = r'''
 import json
 from pathlib import Path
 import sys
+import time
 
 slots = [{"rootId": "main", "relativePath": f"Slot{n}.json"} for n in (1, 2)]
 target = slots[0]
@@ -51,6 +52,12 @@ for line in sys.stdin:
     if command == "save_editor_inventory":
         result = {"sources": slots, "targets": slots, "defaultSource": slots[0]}
     elif command in ("save_editor_open", "save_editor_target"):
+        gate = Path(__file__).with_name("hold-target")
+        if command == "save_editor_target":
+            until = time.monotonic() + 6
+            while gate.exists() and time.monotonic() < until:
+                time.sleep(0.005)
+            assert not gate.exists()
         target = params["target"]
         result = {"workspaceId": workspace, "baselineGeneration": baseline,
                   "source": dict(slots[0], kind="live"), "sourceSHA256": "a" * 64, "target": target,
@@ -96,11 +103,56 @@ import SwiftUI
 
 @MainActor
 @main struct OfflineEditor {
+    static func ownership(_ model: TrainerSaveEditorModel, _ session: TrainerBackendSession, peer: URL) throws {
+        func wait(_ label: String, _ ready: () -> Bool) {
+            let end = Date().addingTimeInterval(6)
+            while !ready() && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+            precondition(ready(), "\(label): \(model.failures)")
+        }
+        let content = model.windowContent()
+        model.open(language: .en)
+        wait("initial document") { !model.busy && !model.queryLoading && model.rows.first?.name == "Amount" }
+        precondition(content.canClose() && content.approveClose(.window) { _ in preconditionFailure() })
+        precondition(content.approveClose(.application) { _ in preconditionFailure() })
+        let cleanRevision = content.closeRevision()
+
+        // Typing precedes a target click, but its debounce expires before the target reply.
+        let hold = peer.deletingLastPathComponent().appendingPathComponent("hold-target")
+        try Data().write(to: hold)
+        model.search = "old"
+        model.searchChanged()
+        model.selectTarget("main/Slot2.json", baseline: "original")
+        wait("search issued on the old target binding") { model.hasWorkspaceLock && model.queryLoading }
+        try FileManager.default.removeItem(at: hold)
+        wait("search restored without manual refresh") {
+            !model.busy && !model.queryLoading && model.selectedTargetID == "main/Slot2.json"
+                && model.search == "old" && model.rows.first?.name == "Obsolete"
+        }
+        // No stale issued request: this target switch must not fetch the page again.
+        model.selectTarget("main/Slot1.json", baseline: "original")
+        wait("idle retarget") { !model.busy && model.selectedTargetID == "main/Slot1.json" }
+
+        model.stage("amount", operation: "set", value: 46, workspace: model.workspaceID, baseline: "original")
+        var quit: Bool?
+        precondition(!content.canClose() && !content.approveClose(.application) { quit = $0 })
+        wait("quit sees newly staged edit") { model.confirmingClose && model.review.count == 1 }
+        precondition(quit == nil && content.closeRevision() != cleanRevision)
+        model.resolveClose(discard: false)
+        precondition(quit == false && model.canApply && model.review.actions.first?.value == .int(46))
+
+        var window: Bool?
+        quit = nil
+        precondition(!content.approveClose(.window) { window = $0 })
+        precondition(!content.approveClose(.application) { quit = $0 })
+        model.resolveClose(discard: true)
+        precondition(quit == true && window == nil && model.workspaceID == "editor")
+        content.onClose()
+        wait("discard releases only the workspace") { model.workspaceID == nil && !session.currentStatus.busy }
+        precondition(model.review.count == 0)
+        session.stop()
+    }
+
     static func main() throws {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited)
-        app.finishLaunching()
-        enableNativeAccessibility()
         let args = CommandLine.arguments
         let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-I", "-S"])
         let session = TrainerBackendSession(client: BackendClient(process: process))
@@ -112,14 +164,20 @@ import SwiftUI
             backendScriptURL: URL(fileURLWithPath: args[2]),
             applyPayload: { _ in }, resetGameState: {}, log: { _ in }
         )
+        if args.last == "--ownership" {
+            try ownership(TrainerSaveEditorModel(session: session), session, peer: URL(fileURLWithPath: args[2]))
+            return
+        }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        app.finishLaunching()
+        enableNativeAccessibility()
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.language = .en
         let model = TrainerSaveEditorModel(session: session)
         let windows = TrainerToolWindowStore()
         let window = windows.open(id: "offline", title: "Editor", localization: localization, theme: .standard) {
-            TrainerToolWindowContent(canClose: { !model.busy }, onClose: model.close) {
-                TrainerSaveEditorView(model: model)
-            }
+            model.windowContent()
         }
         let root = window.contentView!
         func wait(_ message: String, until ready: () -> Bool) {
@@ -224,6 +282,21 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
                          ROOT / "tests/fixtures/swift/NativeAccessibility.swift", harness],
         output=binary, cwd=ROOT,
     )
+    owner = base / "ownership"
+    owner.mkdir()
+    owner_peer = owner / "peer.py"
+    owner_peer.write_text(PEER)
+    launch_fixture(
+        [str(binary), FixtureWorker(sys.executable), str(owner_peer), "--ownership"],
+        journey="native.core_save_editor_ownership", provisional=True, check=True, cwd=owner,
+        env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(base)),
+    )
+    commands = [json.loads(line) for line in (owner / "commands.jsonl").read_text().splitlines()]
+    assert [r["params"]["query"] for r in commands if r["command"] == "save_editor_query"] == ["", "old", "old", "old"]
+    assert [r["command"] for r in commands if r["command"] in {
+        "save_editor_target", "save_editor_stage", "save_editor_apply", "save_editor_close",
+    }] == ["save_editor_target", "save_editor_target", "save_editor_stage", "save_editor_close"]
+    print("core_save_editor_ownership_macos_ok", flush=True)
     shutil.copytree(ROOT / "Resources/Localization/en.lproj", base / "en.lproj")
     launch_fixture(
         [str(binary), FixtureWorker(sys.executable), str(peer)],
