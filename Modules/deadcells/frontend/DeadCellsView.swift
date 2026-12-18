@@ -9,6 +9,7 @@ struct DeadCellsView: View {
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
+        @Bindable var profiles = model.profileSection
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
             DeadCellsValuesSection(model: model)
             DeadCellsCommonControlsSection(model: model)
@@ -21,8 +22,19 @@ struct DeadCellsView: View {
         .sheet(isPresented: $model.shortcutSettingsPresented) {
             DeadCellsShortcutSettingsView(model: model)
         }
-        .sheet(isPresented: $model.profilesPresented) {
-            DeadCellsProfileManagerView(model: model)
+        .sheet(isPresented: $profiles.isPresented) {
+            DeadCellsProfileManagerView(
+                section: profiles,
+                enabled: { model.hostActionsEnabled && model.canAcceptRuntimeAction },
+                loadEnabled: { model.unavailableReason(.loadProfile) == nil },
+                actions: .init(
+                    refresh: model.listProfiles,
+                    save: { name, completion in model.saveProfile(name, completion: completion) },
+                    load: model.loadProfile,
+                    delete: model.deleteProfile,
+                    dismiss: { profiles.isPresented = false }
+                )
+            )
         }
         .sheet(isPresented: $model.diagnosticsPresented) {
             DeadCellsDiagnosticsView(model: model)
@@ -31,7 +43,7 @@ struct DeadCellsView: View {
             TrainerGamePageVisibilityObserver { visible in
                 if !visible {
                     if model.shortcutSettingsPresented { model.shortcutSettingsPresented = false }
-                    if model.profilesPresented { model.profilesPresented = false }
+                    if profiles.isPresented { profiles.isPresented = false }
                     if model.diagnosticsPresented { model.diagnosticsPresented = false }
                 }
             }

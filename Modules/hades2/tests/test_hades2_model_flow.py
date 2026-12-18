@@ -2,6 +2,14 @@
 
 MGT_PLATFORM = "macos"
 
+# Needs a logged-in GUI (Aqua) session; passes on hosted runners. On the
+# self-hosted Mac's LaunchDaemon (user _mgtci, no GUI session) its Save Editor
+# journey timed out in pumpUntil while NSXPCSharedListener reported the
+# 'ClientCallsAuxiliary' connection interrupted (Mac worker run 50215539659).
+# The Mac worker leaves units that run it to their hosted twins
+# (Tools/test_platform.py windows_for_test).
+MGT_MACOS_WINDOWS = 'gui-session'
+
 import json
 import os
 import shutil
@@ -454,6 +462,13 @@ struct Main {
         default:
             break
         }
+        do {
+            let profileSection = Hades2ProfileSection()
+            profileSection.applyShortcutResult(.storageUnavailable)
+            check(profileSection.warning?.key == "host.hotkeys.layoutUnavailable",
+                  "Profile storage refusal warning was not projected")
+        }
+
         guard args.count == 3 else { fail("expected python + worker") }
         let python = URL(fileURLWithPath: args[1])
         let worker = URL(fileURLWithPath: args[2])

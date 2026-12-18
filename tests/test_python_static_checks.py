@@ -1,7 +1,6 @@
 """Static checks follow the module manifests: a third module is covered without editing any list.
 
-Needs the tools in Tools/python_static_requirements.txt and the LLDB-version
-Python (`xcrun python3` on macOS, MGT_LLDB_PYTHON elsewhere).
+Needs the tools in Tools/python_static_requirements.txt.
 """
 
 import json
@@ -153,13 +152,13 @@ with TemporaryDirectory(prefix="mgt-static-checks-") as temporary:
 
     clean = static_checks(checkout)
     assert clean.returncode == 0 and "python_static_checks_ok" in clean.stdout, (
-        "Install Tools/python_static_requirements.txt and the LLDB-version Python.\n" + clean.stdout + clean.stderr
+        "Install Tools/python_static_requirements.txt.\n" + clean.stdout + clean.stderr
     )
     assert "Cannot find implementation" not in clean.stdout
 
     # Deliberate faults in new files and in what the provider imports.
     (runtime / "undefined_name.py").write_text("def report():\n    return missing_value\n", encoding="utf-8")
-    (runtime / "lldb_syntax.py").write_text(
+    (runtime / "unsupported_syntax.py").write_text(
         "def kind(value):\n    match value:\n        case _:\n            return value\n", encoding="utf-8"
     )
     (runtime / "unformatted.py").write_text("VALUE=1\n", encoding="utf-8")
@@ -171,7 +170,7 @@ with TemporaryDirectory(prefix="mgt-static-checks-") as temporary:
         rf"F821 Undefined name `missing_value`\n\s*--> {synthetic}/undefined_name.py:2:12", report["ruff check"]
     ), report["ruff check"]
     assert re.search(
-        rf"Cannot use `match` statement on Python 3.9.*\n\s*--> {synthetic}/lldb_syntax.py:2:5", report["ruff check"]
+        rf"Cannot use `match` statement on Python 3.9.*\n\s*--> {synthetic}/unsupported_syntax.py:2:5", report["ruff check"]
     ), report["ruff check"]
     assert re.search(
         rf"File would be reformatted\n\s*--> {synthetic}/unformatted.py:", report["ruff format --check"]
@@ -179,9 +178,8 @@ with TemporaryDirectory(prefix="mgt-static-checks-") as temporary:
     assert f'{synthetic}/saves/provider.py:8: error: Unsupported operand types for > ("int" and "str")' in (
         report["mypy"]
     ), report["mypy"]
-    assert f"{synthetic}/lldb_syntax.py:2: invalid syntax" in report["Python 3.9 compile"], report
-    assert "FAILED: ruff check, ruff format --check, mypy, Python 3.9 compile" in broken.stderr, broken.stderr
-    for name in ("undefined_name.py", "lldb_syntax.py", "unformatted.py"):
+    assert "FAILED: ruff check, ruff format --check, mypy" in broken.stderr, broken.stderr
+    for name in ("undefined_name.py", "unsupported_syntax.py", "unformatted.py"):
         (runtime / name).unlink()
     (runtime / "save_rules.py").write_text("SLOT_LIMIT: int = 3\n", encoding="utf-8")
 
