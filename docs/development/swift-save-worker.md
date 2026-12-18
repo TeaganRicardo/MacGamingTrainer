@@ -53,8 +53,8 @@ to a game. A codec passing a case is not a product switch.
   with `python -I -S` and only a prebuilt Swift Host and fixture Worker. It checks
   mixed header, scalar and membership edits, hot rollback and retry, checkpoint
   bytes, generation rotation, and exact untouched data without the Python backend.
-  Run `python3 Modules/hades2/tests/test_hades2_offline_save_contracts.py` for
-  the retained synthetic offline comparison cases.
+  The [Hades II Save journeys](../../Modules/hades2/tests/test_hades2_save_journeys_macos.py)
+  also run the history scaling and pinned-baseline checks through the Swift worker.
   The retired `test_hades2_public_mutation_patches.py` checked the Python distinction
   between a clear, an unchanged field and repeated operation receipts. An equivalent
   complete Swift resident-session projection is not established by the codec tests.

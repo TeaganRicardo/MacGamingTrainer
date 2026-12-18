@@ -283,9 +283,15 @@ visits only the explicitly requested trait owner. The
 counts physical Lua visits for rows, entity query, exact lookup, Detail, Stage
 and Review across both size axes, with the former 2.2x + 100 bounds. It also
 checks literal bilingual identities, ambiguous owners and reopened sources.
-An open Swift workspace stays pinned when its source file changes; this is not
-the former mutable Python workspace's in-place edit/Review contract. The
-legacy scaling fixture retains that distinction. The independent
+The [last legacy history case](https://github.com/TeaganRicardo/MacGamingTrainer/blob/048c1d8343f37e9a22c307e480e17099f733e47c/tests/test_hades2_save_history_scaling.py#L142-L158)
+mutated the same internal Python Lua table after staging. That assertion is
+retired: [#551](https://github.com/TeaganRicardo/MacGamingTrainer/pull/551)
+defined a fixed source, and [#1466](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1466)
+explicitly preserves the captured source after disk replacement. Swift
+checks that an existing Review remains pinned, reopening refuses newly
+ambiguous owners, and successful Apply preserves the newer target bytes in
+its backup, rotates the baseline, rejects the old generation and reviews
+subsequent edits against the committed value. The independent
 [history mutations](../../../Modules/hades2/tests/hades2_save_history_mutations.py)
 exercise typed current and lifetime changes and verify the complete saved
 Lua payload and header. The

@@ -1,9 +1,11 @@
 """Measure physical Hades II Save history work and exact stored owners."""
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+from fixtures.hades2_journey_reader import read_save
 from fixtures.hades2_journey_setup import stage
 from fixtures.hades2_save import save_bytes
 from hades2_save_history import Records, fields, groups
@@ -75,6 +77,52 @@ def check_reopen_and_fresh_conflict(records):
     assert records.stage(entry, 12, ok=False)["code"] == "invalid_request"
     assert records.send("review")["count"] == 0
     assert records.source.read_bytes() == duplicate and records.target.read_bytes() == target
+    records.send("close")
+
+
+def check_apply_rotates_history_baseline(records):
+    sibling = records.target
+    sibling_bytes = sibling.read_bytes()
+    # Source and target intentionally refer to the same authored slot.
+    records = Records(records.session, records.source, records.source)
+    state = history_state(2, 2)
+    state["RunHistory"][1]["GameplayTime"] = 44
+    entry = "history:run:1:GameplayTime"
+    records.open(state)
+    original_scope = dict(records.owner)
+    records.stage(entry, 12)
+    pending = records.send("review")
+    staged, = pending["actions"]
+    assert (staged["id"], staged["before"], staged["after"]) == (entry, 44, 12)
+
+    state["RunHistory"][1] = list(state["RunHistory"][1].items()) + [("GameplayTime", 55)]
+    newer = save_bytes([{"GameState": {"Resources": {}, "Flags": {}} | state, "CurrentRun": {}}])
+    records.source.write_bytes(newer)
+    assert records.send("review") == pending
+    assert records.source.read_bytes() == newer
+
+    receipt = records.send("apply", allowRunning=False)
+    assert receipt["applied"] and receipt["verified"] and receipt["changeCount"] == 1
+    assert receipt["workspaceId"] == original_scope["workspaceId"]
+    assert receipt["baselineGeneration"] != original_scope["baselineGeneration"]
+    backup = records.source.parents[1] / "data/saves/snapshots" / receipt["previousSnapshotId"] / "files/main" / records.source.name
+    assert backup.read_bytes() == newer
+    installed = records.source.read_bytes()
+    assert receipt["installedSHA256"] == sha256(installed).hexdigest()
+    result = read_save(records.source).roots[0]["GameState"]["RunHistory"][1]
+    assert [value for key, value in result.pairs if key == "GameplayTime"] == [12]
+
+    records.owner["baselineGeneration"] = receipt["baselineGeneration"]
+    assert records.send("review")["count"] == 0
+    assert row(records.page(), "history:run:1", "GameplayTime")["value"] == 12
+    rejected = records.stage(entry, 18, ok=False, **original_scope)
+    assert rejected["presentation"] == "hades2.saveEditor.error.typedLuaConflict"
+    assert records.send("review")["count"] == 0
+    records.stage(entry, 18)
+    action, = records.send("review")["actions"]
+    assert (action["id"], action["before"], action["after"]) == (entry, 12, 18)
+    assert records.send("cancel")["count"] == 0
+    assert records.source.read_bytes() == installed and sibling.read_bytes() == sibling_bytes
     records.send("close")
 
 
@@ -177,6 +225,7 @@ def semantic_checks(worker, *, probe=False):
             def lookup(ids, language="en"):
                 return direct_lookups(worker, manifest, ids, language)
             check_reopen_and_fresh_conflict(records)
+            check_apply_rotates_history_baseline(records)
             check_ids_and_owners(records, lookup if probe else None)
             check_literal_identities(records, lookup if probe else None)
             print(f"history_owner_contracts_ok requests={len(session.steps)} direct_lookups={probe}", flush=True)
