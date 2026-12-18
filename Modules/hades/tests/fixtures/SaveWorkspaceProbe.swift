@@ -363,3 +363,79 @@ func saveWorkspaceConflicts() throws {
     try applyAndCapture("rename", rename)
     print("hades_swift_save_workspace_effective_header_projection_ok")
 }
+
+private struct HadesSaveCaptureObserver: SaveProvider {
+    let beforeInstall: ([SaveFile]) throws -> Void
+
+    func restoreBusy(files: [SaveFile]) throws -> Bool {
+        try beforeInstall(files)
+        return false
+    }
+}
+
+func saveWorkspaceCaptureRace() throws {
+    let base = WorkerConfiguration.manifestURL.deletingLastPathComponent()
+    let folder = base.appendingPathComponent("saves")
+    let source = SaveKey(rootID: "main", relativePath: "Profile12.sav")
+    let target = SaveKey(rootID: "main", relativePath: "Profile13.sav")
+    let sourceURL = folder.appendingPathComponent(source.relativePath)
+    let targetURL = folder.appendingPathComponent(target.relativePath)
+    let companionKey = SaveKey(rootID: "main", relativePath: "Profile13.sjson")
+    let companion = folder.appendingPathComponent(companionKey.relativePath)
+    let initialSettings = try Data(contentsOf: companion)
+    let original = try Data(contentsOf: sourceURL)
+    let previous = try Data(contentsOf: targetURL)
+    let foreign = try Data(contentsOf: base.appendingPathComponent("external-target-second.sav"))
+    let settings = Data("external companion edit".utf8)
+    let storage = base.appendingPathComponent("capture-race-trainer")
+    let snapshots = storage.appendingPathComponent("saves/snapshots")
+    var raced = false
+    let provider = HadesSaveCaptureObserver { files in
+        // Ignore the admission probe. Only act once the captured checkpoint
+        // is published and the replacement has not been staged or installed.
+        guard !raced, FileManager.default.fileExists(atPath: snapshots.path) else { return }
+        let entries = try FileManager.default.contentsOfDirectory(atPath: snapshots.path)
+        guard entries.contains(where: { $0.hasPrefix("snap-") }) else { return }
+        let live = try Data(contentsOf: targetURL)
+        precondition(files.contains { $0.key == target } && live == previous)
+        try foreign.write(to: targetURL, options: .atomic)
+        try settings.write(to: companion)
+        raced = true
+    }
+    let catalog = try HadesCatalog(directory: base.appendingPathComponent("data"))
+    let worker = try WorkerSave(dataDirectory: storage,
+                                codec: HadesSaveResources(catalog: catalog), provider: provider, running: { false })
+    let opened = try worker.hades("save_editor_open", params: ["source": source.identity, "target": target.identity])
+    let owner: SaveObject = ["workspaceId": opened["workspaceId"]!, "baselineGeneration": opened["baselineGeneration"]!]
+    let edit: SaveObject = ["entryId": "resource:MetaPoints", "operation": "set",
+                            "value": HadesLuaValue.number(bits: Double(55).bitPattern).typed]
+    let draft = try worker.hades("save_editor_stage", params: owner.merging(edit) { _, edit in edit })
+    do {
+        _ = try worker.hades("save_editor_apply", params: owner)
+        preconditionFailure("An Apply overwrote the selected file after its capture changed.")
+    } catch let failure as WorkerFailure {
+        precondition(raced && failure.code == "save_busy", "\(failure)")
+    }
+    let preserved = try Data(contentsOf: targetURL)
+    let untouchedSettings = try Data(contentsOf: companion)
+    let review = try worker.hades("save_editor_review", params: owner)
+    let expectedReview = try JSONSerialization.data(withJSONObject: draft, options: .sortedKeys)
+    let actualReview = try JSONSerialization.data(withJSONObject: review, options: .sortedKeys)
+    let state = try worker.service.listState()
+    let checkpoints = state["snapshots"] as! [SaveObject]
+    precondition(preserved == foreign && untouchedSettings == settings && actualReview == expectedReview)
+    precondition((state["recoveryPaths"] as! [String]).isEmpty && checkpoints.count == 1)
+    let firstID = checkpoints[0]["id"] as! String
+    let captured = try worker.service.read(target, snapshotID: firstID)
+    let capturedSettings = try worker.service.read(companionKey, snapshotID: firstID)
+    precondition(captured == previous && capturedSettings == initialSettings)
+
+    let retry = try worker.hades("save_editor_apply", params: owner)
+    let retryID = retry["previousSnapshotId"] as! String
+    let displaced = try worker.service.read(target, snapshotID: retryID)
+    let finalSource = try Data(contentsOf: sourceURL)
+    let finalSettings = try Data(contentsOf: companion)
+    precondition(retry["verified"] as? Bool == true && retryID != firstID && displaced == foreign)
+    precondition(finalSource == original && finalSettings == settings)
+    print("hades_swift_save_workspace_preserves_selected_target_changed_after_capture_ok")
+}

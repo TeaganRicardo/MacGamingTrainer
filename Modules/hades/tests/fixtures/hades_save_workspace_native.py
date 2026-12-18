@@ -45,6 +45,9 @@ def exercise(binary):
         (saves / "Profile11.sav").write_bytes(build_save(state={"GameState": {
             "DiscardEarlierSibling": 9, "ImportedCounter": 55,
         }}))
+        (saves / "Profile12.sav").write_bytes(build_save())
+        (saves / "Profile13.sav").write_bytes(build_save(90, "capture-target"))
+        (saves / "Profile13.sjson").write_bytes(b"initial companion")
         (base / "external-target.sav").write_bytes(build_save(999, "external-newer-target"))
         (base / "external-source.sav").write_bytes(build_save(88, "later-live-source"))
         (base / "external-target-second.sav").write_bytes(build_save(700, "do-not-rebase"))
@@ -68,4 +71,6 @@ def exercise(binary):
             struct.pack_into("<I", header, 12 + len(sized(b"RoomPreRun\xff")), completed)
             state = {"GameState": Entries([(cache, count) for count in values])}
             check_edited_save(base / f"header-{name}.sav", roots(state), header=bytes(header))
+        check_edited_save(saves / "Profile13.sav", roots(root_state(55)))
+        assert (saves / "Profile13.sjson").read_bytes() == b"external companion edit"
         assert (saves / "Profile1.sav").read_bytes() == (base / "external-source.sav").read_bytes()
