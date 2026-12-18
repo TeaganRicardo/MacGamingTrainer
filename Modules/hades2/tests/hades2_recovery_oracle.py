@@ -9,6 +9,7 @@ from games.hades2.adapter import Hades2Adapter
 from games.hades2.recovery import Hades2RecoveryJournal
 from hades2_adapter_fixture import hades2_adapter_context
 from hades2_durable_recovery_fixture import FixtureTransport
+from hades2_swift_diagnostic_oracle import expected_swift_reply
 from hades2_worker_recovery import change, failed_observation, receipt, replacement, snapshot
 
 
@@ -34,6 +35,7 @@ def python_outcome(root, key, result, *, lose_ack=False):
 
 
 def same_outcome(reply, expected):
+    expected = expected_swift_reply(expected)
     assert reply["ok"] is False and reply["error"] == expected["error"]
     assert reply["targetScope"] == expected["targetScope"] == {"kind": "process", "pid": 4242}
     for key in ("health", "pid", "status", "scene", "connected", "catalogGeneration", "recovery",
@@ -85,7 +87,8 @@ def compare_recovery(root, run, evidence):
     (root / "transcript.json").write_text(json.dumps(dict(pid=4242, identity="birth-A", frames=frames)))
     (root / "requests.json").write_text(json.dumps(queries))
     before = journal.read_bytes()
-    assert evidence["presence"] == run(root, "python")
+    expected_presence = [expected_swift_reply(reply) for reply in run(root, "python")]
+    assert evidence["presence"] == expected_presence
     assert journal.read_bytes() == before
     journal.unlink()
     print("Hades II recovery: five action outcomes, three durable records and four presence replies matched Python")

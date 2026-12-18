@@ -142,7 +142,7 @@ struct Hades2DetachedScan {
         let build = manifest.firstMatch(of: #/\"buildid\"\s+\"([0-9]+)\"/#).map { String($0.1) }
         guard let uuid = install.sliceUUID(cpu: CPU_TYPE_ARM64) else {
             throw WorkerFailure("invalid_request", "hades2.error.uuidLookupFailed",
-                                diagnostic: "找不到匹配架构的 Mach-O UUID（arm64）。", arguments: ["（arm64）"])
+                                diagnostic: "No Mach-O UUID matched the arm64 architecture.", arguments: [" (arm64)"])
         }
         let verified = version as? String == expectedVersion && build == expectedBuild && uuid == expectedUUID
         return BuildEvidence(rawVersion: version, build: build, uuid: uuid, verified: verified)

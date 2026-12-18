@@ -121,7 +121,7 @@ private final class SaveChange {
                 result[field] = path.path
             } catch {
                 // A failed capture on one side must not suppress the other.
-                failures.append("\(field): \(error)")
+                failures.append("\(field): \(SaveFailure.diagnostic(for: error))")
             }
         }
         return result
@@ -261,7 +261,7 @@ extension CoreSaveService {
             for change in installed.reversed() {
                 do {
                     if try !change.undo(checkpoint: checkpoint != nil) { concurrent = true }
-                } catch { failures.append(String(describing: error)) }
+                } catch { failures.append(SaveFailure.diagnostic(for: error)) }
             }
             if !failures.isEmpty {
                 // Leave the verified baseline, holding files, and the claim intact.
@@ -269,26 +269,26 @@ extension CoreSaveService {
                     let mutated = Set(installed.map(\.file.key))
                     try writeSaveJSON(recoveryMarker(paths: paths.filter { mutated.contains($0.key) },
                                                      baseline: baseline), at: marker)
-                } catch { failures.append(String(describing: error)) }
+                } catch { failures.append(SaveFailure.diagnostic(for: error)) }
                 let notes = changes.map { $0.recoveryNote(at: root, failures: &failures) }
                 do {
                     try writeSaveJSON(["reason": failures.joined(separator: "; "), "files": notes],
                                       at: root.appendingPathComponent("hot-files.json"))
-                } catch { failures.append(String(describing: error)) }
+                } catch { failures.append(SaveFailure.diagnostic(for: error)) }
                 throw SaveFailure.rollback(root, failures.joined(separator: "; "))
             }
             do { try cleanup() }
-            catch { NSLog("Save rollback cleanup failed: %@", String(describing: error)) }
+            catch { NSLog("Save rollback cleanup failed: %@", SaveFailure.diagnostic(for: error)) }
             if installed.isEmpty, let failure = error as? SaveFailure { throw failure }
             if concurrent && owned != nil { throw SaveFailure.changed("A newer live save was preserved.") }
-            throw SaveFailure.restore(String(describing: error))
+            throw SaveFailure.restore(SaveFailure.diagnostic(for: error))
         }
         do { try cleanup() }
         catch {
             result["maintenanceWarning"] = "rollback_cleanup_failed"
             do {
                 try writeSaveJSON(recoveryMarker(paths: paths, baseline: baseline, resolved: true), at: marker)
-            } catch { NSLog("Save cleanup marker failed: %@", String(describing: error)) }
+            } catch { NSLog("Save cleanup marker failed: %@", SaveFailure.diagnostic(for: error)) }
         }
         return result
     }

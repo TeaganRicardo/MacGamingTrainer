@@ -87,6 +87,21 @@ for value in [0, -0.0, 25, 0.1, 1.0000000000000002, Double(sign: .plus, exponent
 let integerJSON = TrainerJSONNumericInput.jsonText(from: ["signed": Int64.max, "unsigned": UInt64.max] as [String: Any])
 check(integerJSON.contains("9223372036854775807") && integerJSON.contains("18446744073709551615"),
       "JSON writer rounded native integer metadata through Double")
+// The system diagnostic is stable even when the OS or a caller localizes
+// its error message. A first-party parser explanation is still actionable.
+for localized in ["English diagnostic from the system", "系统错误详情"] {
+    let systemError = NSError(domain: NSCocoaErrorDomain, code: 3840,
+                              userInfo: [NSLocalizedDescriptionKey: localized])
+    check(BackendDiagnostic.detail(for: systemError) == "NSCocoaErrorDomain (code 3840)",
+          "localized system text leaked into an operator diagnostic")
+}
+do {
+    _ = try TrainerJSON.request(with: Data("[1,]".utf8))
+    fatalError("trailing comma accepted")
+} catch {
+    check(BackendDiagnostic.detail(for: error) == "Trailing comma in JSON request.",
+          "first-party parser diagnostic was discarded")
+}
 print("json_numeric_input_ok")
 '''.replace("__GREATEST_FINITE_INTEGER__", str(int(float.fromhex("0x1.fffffffffffffp+1023"))))
 

@@ -181,7 +181,7 @@ struct ProfileStore {
             do { rows.append(try read(url, listing: true)) }
             catch {
                 // One unavailable profile must not hide the rest of the inventory.
-                FileHandle.standardError.write(Data("Skipped profile \(url.lastPathComponent): \(error)\n".utf8))
+                FileHandle.standardError.write(Data("Skipped profile \(url.lastPathComponent): \(BackendDiagnostic.detail(for: error))\n".utf8))
             }
         }
         return rows.sorted {

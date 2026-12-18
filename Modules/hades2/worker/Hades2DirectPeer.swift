@@ -185,7 +185,7 @@ final class Hades2SessionProvider: Hades2SessionProviding {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.multipleProcesses",
-                diagnostic: "检测到多个 \(name) 进程，请保留一个。",
+                diagnostic: "More than one running instance of \(name) was found.",
                 arguments: [name]
             )
         } catch BackendTargetError.identityUnavailable, BackendTargetError.replaced {
@@ -197,7 +197,7 @@ final class Hades2SessionProvider: Hades2SessionProviding {
             throw WorkerFailure(
                 "not_running",
                 "hades2.error.gameNotRunning",
-                diagnostic: "请先启动 \(name) 并进入存档。",
+                diagnostic: "No active game session was found for \(name).",
                 arguments: [name]
             )
         }

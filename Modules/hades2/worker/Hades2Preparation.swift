@@ -72,7 +72,7 @@ struct Hades2Preparation {
             WorkerFailure(
                 "invalid_request",
                 "hades2.error.commandLaunchFailed",
-                diagnostic: "无法运行 /usr/bin/open：\(error)",
+                diagnostic: "Could not launch /usr/bin/open: \(BackendDiagnostic.detail(for: error))",
                 arguments: ["/usr/bin/open", String(describing: error)]
             )
         }
@@ -93,7 +93,7 @@ struct Hades2Preparation {
                 throw WorkerFailure(
                     "invalid_request",
                     "hades2.error.missingDebugPermission",
-                    diagnostic: "已准备文件缺少调试权限。"
+                    diagnostic: "Prepared file failed its entitlement check."
                 )
             }
             if existing["com.apple.security.cs.disable-library-validation"] as? Bool == true {
@@ -138,7 +138,7 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.noMatchingBackup",
-                diagnostic: "当前可执行文件已带调试权限，但没有匹配的原始备份；拒绝覆盖。"
+                diagnostic: "The executable is already modified and has no matching original backup. No files were overwritten."
             )
         }
 
@@ -224,7 +224,7 @@ struct Hades2Preparation {
         throw WorkerFailure(
             "invalid_request",
             "hades2.error.noOriginalBackup",
-            diagnostic: "没有与当前文件匹配的原始签名备份；游戏可能已更新，拒绝覆盖。"
+            diagnostic: "No original backup matches the current file. No files were overwritten."
         )
     }
 
@@ -236,7 +236,7 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.prepareWhileRunning",
-                diagnostic: "请先退出 \(name)；运行中不能修改签名或恢复存档。",
+                diagnostic: "Quit \(name) before this operation.",
                 arguments: [name]
             )
         }
@@ -268,8 +268,8 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.uuidLookupFailed",
-                diagnostic: "找不到匹配架构的 Mach-O UUID（arm64）。",
-                arguments: ["（arm64）"]
+                diagnostic: "No Mach-O UUID matched the arm64 architecture.",
+                arguments: [" (arm64)"]
             )
         }
         return uuid.uppercased()
@@ -286,7 +286,7 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.permissionsUnreadable",
-                diagnostic: "无法读取原始权限；未修改游戏。"
+                diagnostic: "Could not read the original permissions. No game files were changed."
             )
         }
         let xml = combined[startRange.lowerBound..<endRange.upperBound]
@@ -294,7 +294,7 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.permissionsUnreadable",
-                diagnostic: "无法读取原始权限；未修改游戏。"
+                diagnostic: "Could not read the original permissions. No game files were changed."
             )
         }
         return plist
@@ -337,7 +337,7 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.backupCorrupt",
-                diagnostic: "原始备份损坏或与记录不匹配；拒绝覆盖游戏。"
+                diagnostic: "The original backup is damaged or does not match the record. No game files were overwritten."
             )
         }
         guard let expectedUUID = record["uuid"] as? String,
@@ -347,7 +347,7 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.backupUUIDMismatch",
-                diagnostic: "备份 UUID 不匹配。"
+                diagnostic: "Backup UUID mismatch."
             )
         }
         return original
@@ -393,7 +393,7 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.signingVerificationFailed",
-                diagnostic: "调试签名校验失败；未修改游戏。"
+                diagnostic: "Prepared signature validation failed. No game files were changed."
             )
         }
         record["status"] = "staged"
@@ -427,7 +427,7 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.verificationFailed",
-                diagnostic: "独立验证副本校验失败；未修改游戏。"
+                diagnostic: "Verification copy validation failed. No game files were changed."
             )
         }
         if let originalSHA256, expectedSource == originalSHA256 {
@@ -435,7 +435,7 @@ struct Hades2Preparation {
                 throw WorkerFailure(
                     "invalid_request",
                     "hades2.error.restoreUUIDMismatch",
-                    diagnostic: "原始恢复副本 UUID 不匹配；未修改游戏。"
+                    diagnostic: "Restore copy UUID mismatch. No game files were changed."
                 )
             }
         } else if expectedSource == supportedOriginalSHA256 {
@@ -443,7 +443,7 @@ struct Hades2Preparation {
                 throw WorkerFailure(
                     "invalid_request",
                     "hades2.error.restoreUUIDMismatch",
-                    diagnostic: "原始恢复副本 UUID 不匹配；未修改游戏。"
+                    diagnostic: "Restore copy UUID mismatch. No game files were changed."
                 )
             }
         } else {
@@ -467,7 +467,7 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.stagedVerificationFailed",
-                diagnostic: "暂存文件校验失败；未修改游戏。"
+                diagnostic: "Staged file validation failed. No game files were changed."
             )
         }
         let handle = try FileHandle(forReadingFrom: staged)
@@ -479,7 +479,7 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.fileChangedDuringOperation",
-                diagnostic: "游戏文件在操作期间改变；拒绝覆盖。"
+                diagnostic: "The game file changed during the operation and was not overwritten."
             )
         }
         guard rename(staged.path, destination.path) == 0 else {
@@ -526,7 +526,7 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.commandLaunchFailed",
-                diagnostic: "无法运行 \(program)：\(error)",
+                diagnostic: "Could not launch \(program): \(BackendDiagnostic.detail(for: error))",
                 arguments: [program, String(describing: error)]
             )
         }
@@ -568,7 +568,7 @@ struct Hades2Preparation {
             throw WorkerFailure(
                 "invalid_request",
                 "hades2.error.commandFailed",
-                diagnostic: "\(program) 失败（\(status)）：\(reason)",
+                diagnostic: "\(program) failed (status \(status)): \(reason)",
                 arguments: [program, String(status), reason]
             )
         }

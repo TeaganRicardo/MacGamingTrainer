@@ -21,24 +21,24 @@ enum Hades2CommandValidation {
     }
 
     static let statRules: [String: StatRule] = [
-        "grasp": StatRule(min: 0, max: 999, integer: true, errorKey: "hades2.error.graspRange", diagnostic: "悟性上限必须是 0–999 的整数。"),
-        "dodge": StatRule(min: 0, max: 100, integer: false, errorKey: "hades2.error.percentRange", diagnostic: "概率必须为 0–100。"),
-        "crit": StatRule(min: 0, max: 100, integer: false, errorKey: "hades2.error.percentRange", diagnostic: "概率必须为 0–100。"),
-        "chargeSpeed": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.speedMultiplierRange", diagnostic: "速度倍率必须为 10–1000%。"),
-        "moveSpeed": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.speedMultiplierRange", diagnostic: "速度倍率必须为 10–1000%。"),
-        "sprintSpeed": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.speedMultiplierRange", diagnostic: "速度倍率必须为 10–1000%。"),
-        "dashSpeed": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.speedMultiplierRange", diagnostic: "速度倍率必须为 10–1000%。"),
-        "attackSpeed": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.speedMultiplierRange", diagnostic: "速度倍率必须为 10–1000%。"),
-        "castRadius": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.castRadiusRange", diagnostic: "法阵半径必须为 10–1000%。"),
-        "castDuration": StatRule(min: 0.3, max: 30, integer: false, errorKey: "hades2.error.castDurationRange", diagnostic: "法阵持续时间必须为 0.3–30 秒。"),
-        "attackRange": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.weaponAreaRange", diagnostic: "武器范围倍率必须为 10–1000%。"),
-        "specialRange": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.weaponAreaRange", diagnostic: "武器范围倍率必须为 10–1000%。"),
-        "dashInterval": StatRule(min: 0.05, max: 5, integer: false, errorKey: "hades2.error.dashIntervalRange", diagnostic: "冲刺间隔必须为 0.05–5 秒。"),
-        "manaCost": StatRule(min: 0, max: 1000, integer: false, errorKey: "hades2.error.manaCostRange", diagnostic: "Ω 魔力消耗倍率必须为 0–1000%。"),
-        "enemyProjectileSpeed": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.enemyProjectileSpeedRange", diagnostic: "敌方投射物速度必须为 10–1000%。"),
-        "manaRegen": StatRule(min: 0, max: 1000, integer: false, errorKey: "hades2.error.manaRegenRange", diagnostic: "额外魔力恢复必须为 0–1000/秒。"),
-        "enemyDamage": StatRule(min: 0, max: 1000, integer: false, errorKey: "hades2.error.enemyDamageRange", diagnostic: "敌人伤害倍率必须为 0–1000%。"),
-        "enemyHealth": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.enemyHealthRange", diagnostic: "敌人生命倍率必须为 10–1000%。"),
+        "grasp": StatRule(min: 0, max: 999, integer: true, errorKey: "hades2.error.graspRange", diagnostic: "Grasp must be an integer from 0 to 999."),
+        "dodge": StatRule(min: 0, max: 100, integer: false, errorKey: "hades2.error.percentRange", diagnostic: "Probability must be between 0 and 100."),
+        "crit": StatRule(min: 0, max: 100, integer: false, errorKey: "hades2.error.percentRange", diagnostic: "Probability must be between 0 and 100."),
+        "chargeSpeed": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.speedMultiplierRange", diagnostic: "Speed multiplier must be between 10% and 1000%."),
+        "moveSpeed": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.speedMultiplierRange", diagnostic: "Speed multiplier must be between 10% and 1000%."),
+        "sprintSpeed": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.speedMultiplierRange", diagnostic: "Speed multiplier must be between 10% and 1000%."),
+        "dashSpeed": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.speedMultiplierRange", diagnostic: "Speed multiplier must be between 10% and 1000%."),
+        "attackSpeed": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.speedMultiplierRange", diagnostic: "Speed multiplier must be between 10% and 1000%."),
+        "castRadius": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.castRadiusRange", diagnostic: "Cast radius multiplier must be between 10% and 1000%."),
+        "castDuration": StatRule(min: 0.3, max: 30, integer: false, errorKey: "hades2.error.castDurationRange", diagnostic: "Cast duration must be between 0.3 and 30 seconds."),
+        "attackRange": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.weaponAreaRange", diagnostic: "Weapon area multiplier must be between 10% and 1000%."),
+        "specialRange": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.weaponAreaRange", diagnostic: "Weapon area multiplier must be between 10% and 1000%."),
+        "dashInterval": StatRule(min: 0.05, max: 5, integer: false, errorKey: "hades2.error.dashIntervalRange", diagnostic: "Dash interval must be between 0.05 and 5 seconds."),
+        "manaCost": StatRule(min: 0, max: 1000, integer: false, errorKey: "hades2.error.manaCostRange", diagnostic: "Omega Magick cost multiplier must be between 0% and 1000%."),
+        "enemyProjectileSpeed": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.enemyProjectileSpeedRange", diagnostic: "Enemy projectile speed multiplier must be between 10% and 1000%."),
+        "manaRegen": StatRule(min: 0, max: 1000, integer: false, errorKey: "hades2.error.manaRegenRange", diagnostic: "Bonus Magick regeneration must be between 0 and 1000 per second."),
+        "enemyDamage": StatRule(min: 0, max: 1000, integer: false, errorKey: "hades2.error.enemyDamageRange", diagnostic: "Enemy damage multiplier must be between 0% and 1000%."),
+        "enemyHealth": StatRule(min: 10, max: 1000, integer: false, errorKey: "hades2.error.enemyHealthRange", diagnostic: "Enemy Life multiplier must be between 10% and 1000%."),
     ]
 
     static func boolValue(_ raw: Any?) -> Bool? {
@@ -60,76 +60,76 @@ enum Hades2CommandValidation {
         guard let vital = params["vital"] as? String, vitals.contains(vital),
               let field = params["field"] as? String, field == "current" || field == "max"
         else {
-            throw WorkerFailure("invalid_request", "hades2.error.vitalField", diagnostic: "局内数值字段无效。")
+            throw WorkerFailure("invalid_request", "hades2.error.vitalField", diagnostic: "Invalid current-run vital field.")
         }
         if vital == "armor" && field != "current" {
-            throw WorkerFailure("invalid_request", "hades2.error.armorNoMaximum", diagnostic: "护甲仅提供当前值，不存在可编辑上限。")
+            throw WorkerFailure("invalid_request", "hades2.error.armorNoMaximum", diagnostic: "Armor has a current value but no editable maximum.")
         }
         guard let value = finiteNumber(params["value"]), value >= 0, value <= Double(maxAmount) else {
             throw WorkerFailure("invalid_request", "hades2.error.vitalRange",
-                                diagnostic: "局内数值必须为 0–\(maxAmount)。", arguments: [String(maxAmount)])
+                                diagnostic: "Current-run vital must be between 0 and \(maxAmount).", arguments: [String(maxAmount)])
         }
         if vital == "health" && value < 1 {
-            throw WorkerFailure("invalid_request", "hades2.error.healthMinimum", diagnostic: "生命值必须至少为 1。")
+            throw WorkerFailure("invalid_request", "hades2.error.healthMinimum", diagnostic: "Life must be at least 1.")
         }
         return params
     }
 
     static func validateSetCounter(_ params: Object) throws -> Object {
         guard let counter = params["counter"] as? String, counter == "spellCharge" || counter == "biomeTime" else {
-            throw WorkerFailure("invalid_request", "hades2.error.unknownCounter", diagnostic: "未知局内计数器。")
+            throw WorkerFailure("invalid_request", "hades2.error.unknownCounter", diagnostic: "Unknown current-run counter.")
         }
         guard let value = finiteNumber(params["value"]), value >= 0, value <= Double(maxAmount) else {
             if counter == "biomeTime" {
-                throw WorkerFailure("invalid_request", "hades2.error.biomeTimeRange", diagnostic: "区域限时必须为 0–999999 秒。")
+                throw WorkerFailure("invalid_request", "hades2.error.biomeTimeRange", diagnostic: "Region countdown must be between 0 and 999999 seconds.")
             }
             throw WorkerFailure("invalid_request", "hades2.error.spellChargeRange",
-                                diagnostic: "巫咒充能必须为 0–\(maxAmount)。", arguments: [String(maxAmount)])
+                                diagnostic: "Hex charge must be between 0 and \(maxAmount).", arguments: [String(maxAmount)])
         }
         if counter == "biomeTime" && value.truncatingRemainder(dividingBy: 1) != 0 {
-            throw WorkerFailure("invalid_request", "hades2.error.biomeTimeWholeSeconds", diagnostic: "区域限时必须使用整数秒。")
+            throw WorkerFailure("invalid_request", "hades2.error.biomeTimeWholeSeconds", diagnostic: "Region countdown must use whole seconds.")
         }
         return params
     }
 
     static func validateLockBiomeTime(_ params: Object) throws -> Object {
         guard let locked = boolValue(params["locked"]) else {
-            throw WorkerFailure("invalid_request", "hades2.error.biomeTimeLockedBoolean", diagnostic: "区域限时锁定状态必须为布尔值。")
+            throw WorkerFailure("invalid_request", "hades2.error.biomeTimeLockedBoolean", diagnostic: "Region countdown lock state must be a Boolean.")
         }
         return ["locked": locked]
     }
 
     static func validateLockVital(_ params: Object) throws -> Object {
         guard let vital = params["vital"] as? String, vitals.contains(vital) else {
-            throw WorkerFailure("invalid_request", "hades2.error.unknownVital", diagnostic: "未知局内数值。")
+            throw WorkerFailure("invalid_request", "hades2.error.unknownVital", diagnostic: "Unknown current-run vital.")
         }
         guard boolValue(params["locked"]) != nil else {
-            throw WorkerFailure("invalid_request", "hades2.error.lockedBoolean", diagnostic: "锁定值必须为布尔值。")
+            throw WorkerFailure("invalid_request", "hades2.error.lockedBoolean", diagnostic: "Lock state must be a Boolean.")
         }
         return params
     }
 
     static func validateSetStat(_ params: Object) throws -> Object {
         guard let stat = params["stat"] as? String, let rule = statRules[stat] else {
-            throw WorkerFailure("invalid_request", "hades2.error.unknownStat", diagnostic: "未知属性。")
+            throw WorkerFailure("invalid_request", "hades2.error.unknownStat", diagnostic: "Unknown stat.")
         }
         let hasLocked = params["locked"] != nil
         let locked = boolValue(params["locked"])
         if hasLocked && locked == nil {
-            throw WorkerFailure("invalid_request", "hades2.error.lockedBoolean", diagnostic: "锁定值必须为布尔值。")
+            throw WorkerFailure("invalid_request", "hades2.error.lockedBoolean", diagnostic: "Lock state must be a Boolean.")
         }
         let hasPreserve = params["preserveValue"] != nil
         let preserveValue = hasPreserve ? boolValue(params["preserveValue"]) : false
         guard let preserveValue, !preserveValue || locked == false else {
-            throw WorkerFailure("invalid_request", "hades2.error.lockedBoolean", diagnostic: "锁定值必须为布尔值。")
+            throw WorkerFailure("invalid_request", "hades2.error.lockedBoolean", diagnostic: "Lock state must be a Boolean.")
         }
         let hasValue = params["value"] != nil
         if locked == false && hasValue {
-            throw WorkerFailure("invalid_request", "hades2.error.statUnlockValue", diagnostic: "解锁属性时不应携带属性值。")
+            throw WorkerFailure("invalid_request", "hades2.error.statUnlockValue", diagnostic: "Do not supply a stat value when unlocking a stat.")
         }
         if locked != false && !(locked == true && !hasValue) {
             guard let numeric = finiteNumber(params["value"]) else {
-                throw WorkerFailure("invalid_request", "hades2.error.statFinite", diagnostic: "属性值必须为有限数值。")
+                throw WorkerFailure("invalid_request", "hades2.error.statFinite", diagnostic: "Stat value must be a finite number.")
             }
             if rule.integer && intValue(params["value"]) == nil {
                 throw WorkerFailure("invalid_request", rule.errorKey, diagnostic: rule.diagnostic)
@@ -143,21 +143,21 @@ enum Hades2CommandValidation {
 
     static func validateSetElement(_ params: Object) throws -> Object {
         guard let element = params["element"] as? String, elements.contains(element) else {
-            throw WorkerFailure("invalid_request", "hades2.error.unknownElement", diagnostic: "未知元素。")
+            throw WorkerFailure("invalid_request", "hades2.error.unknownElement", diagnostic: "Unknown element.")
         }
         guard let amount = intValue(params["amount"]), (0...maxAmount).contains(amount) else {
             throw WorkerFailure("invalid_request", "hades2.error.elementRange",
-                                diagnostic: "元素数量必须为 0–\(maxAmount) 的整数。", arguments: [String(maxAmount)])
+                                diagnostic: "Element quantity must be an integer from 0 to \(maxAmount).", arguments: [String(maxAmount)])
         }
         return params
     }
 
     static func validateLockElement(_ params: Object) throws -> Object {
         guard let element = params["element"] as? String, elements.contains(element) else {
-            throw WorkerFailure("invalid_request", "hades2.error.unknownElement", diagnostic: "未知元素。")
+            throw WorkerFailure("invalid_request", "hades2.error.unknownElement", diagnostic: "Unknown element.")
         }
         guard boolValue(params["locked"]) != nil else {
-            throw WorkerFailure("invalid_request", "hades2.error.lockedBoolean", diagnostic: "锁定值必须为布尔值。")
+            throw WorkerFailure("invalid_request", "hades2.error.lockedBoolean", diagnostic: "Lock state must be a Boolean.")
         }
         return params
     }
@@ -165,20 +165,20 @@ enum Hades2CommandValidation {
     static func validateSetResource(_ params: Object) throws -> Object {
         guard let amount = intValue(params["amount"]), (0...maxAmount).contains(amount) else {
             throw WorkerFailure("invalid_request", "hades2.error.amountRange",
-                                diagnostic: "数量必须是 0–\(maxAmount) 的整数。", arguments: [String(maxAmount)])
+                                diagnostic: "Quantity must be an integer from 0 to \(maxAmount).", arguments: [String(maxAmount)])
         }
         guard let resource = params["resource"] as? String, !resource.isEmpty else {
-            throw WorkerFailure("invalid_request", "hades2.error.selectResource", diagnostic: "请选择资源。")
+            throw WorkerFailure("invalid_request", "hades2.error.selectResource", diagnostic: "Select a resource.")
         }
         return params
     }
 
     static func validateLockResource(_ params: Object) throws -> Object {
         guard let resource = params["resource"] as? String, !resource.isEmpty else {
-            throw WorkerFailure("invalid_request", "hades2.error.selectResource", diagnostic: "请选择资源。")
+            throw WorkerFailure("invalid_request", "hades2.error.selectResource", diagnostic: "Select a resource.")
         }
         guard boolValue(params["locked"]) != nil else {
-            throw WorkerFailure("invalid_request", "hades2.error.lockedBoolean", diagnostic: "锁定值必须为布尔值。")
+            throw WorkerFailure("invalid_request", "hades2.error.lockedBoolean", diagnostic: "Lock state must be a Boolean.")
         }
         return params
     }
@@ -186,14 +186,14 @@ enum Hades2CommandValidation {
     static func validateSetRerolls(_ params: Object) throws -> Object {
         guard let amount = intValue(params["amount"]), (0...maxAmount).contains(amount) else {
             throw WorkerFailure("invalid_request", "hades2.error.amountRange",
-                                diagnostic: "数量必须是 0–\(maxAmount) 的整数。", arguments: [String(maxAmount)])
+                                diagnostic: "Quantity must be an integer from 0 to \(maxAmount).", arguments: [String(maxAmount)])
         }
         return params
     }
 
     static func validateLockRerolls(_ params: Object) throws -> Object {
         guard boolValue(params["locked"]) != nil else {
-            throw WorkerFailure("invalid_request", "hades2.error.lockedBoolean", diagnostic: "锁定值必须为布尔值。")
+            throw WorkerFailure("invalid_request", "hades2.error.lockedBoolean", diagnostic: "Lock state must be a Boolean.")
         }
         return params
     }
@@ -203,12 +203,12 @@ enum Hades2CommandValidation {
     private static func validateAcquisition(_ params: Object) throws -> Object {
         if let rarity = params["rarity"] {
             guard let text = rarity as? String, !text.isEmpty else {
-                throw WorkerFailure("invalid_request", "hades2.error.exactRarityUnsupported", diagnostic: "获取稀有度无效。")
+                throw WorkerFailure("invalid_request", "hades2.error.exactRarityUnsupported", diagnostic: "Invalid requested rarity.")
             }
         }
         if let levelRaw = params["level"] {
             guard let level = intValue(levelRaw), (1...maxTraitLevel).contains(level) else {
-                throw WorkerFailure("invalid_request", "hades2.error.exactLevelUnsupported", diagnostic: "获取等级无效。")
+                throw WorkerFailure("invalid_request", "hades2.error.exactLevelUnsupported", diagnostic: "Invalid requested level.")
             }
         }
         return params
@@ -216,7 +216,7 @@ enum Hades2CommandValidation {
 
     static func validateSpawnReward(_ params: Object) throws -> Object {
         guard let reward = params["reward"] as? String, !reward.isEmpty else {
-            throw WorkerFailure("invalid_request", "hades2.error.selectReward", diagnostic: "请选择掉落物或祝福。")
+            throw WorkerFailure("invalid_request", "hades2.error.selectReward", diagnostic: "Select a drop or boon.")
         }
         if params["force"] != nil && boolValue(params["force"]) == nil {
             throw WorkerFailure("invalid_request", "hades2.error.forceEquipmentUnavailable",
@@ -228,12 +228,12 @@ enum Hades2CommandValidation {
     static func validateChaosPair(_ params: Object) throws -> Object {
         guard let blessing = params["blessing"] as? String, !blessing.isEmpty,
               let curse = params["curse"] as? String, !curse.isEmpty else {
-            throw WorkerFailure("invalid_request", "hades2.error.selectReward", diagnostic: "请选择掉落物或祝福。")
+            throw WorkerFailure("invalid_request", "hades2.error.selectReward", diagnostic: "Select a drop or boon.")
         }
         if let encountersRaw = params["encounters"] {
             guard let encounters = intValue(encountersRaw), (1...100).contains(encounters) else {
                 throw WorkerFailure("invalid_request", "hades2.error.chaosEncountersRange",
-                                    diagnostic: "遭遇战次数必须是 1–100 的整数。")
+                                    diagnostic: "Encounter count must be an integer from 1 to 100.")
             }
         }
         return try validateAcquisition(params)
@@ -242,7 +242,7 @@ enum Hades2CommandValidation {
     static func validateSpecialChoice(_ params: Object) throws -> Object {
         guard let source = params["source"] as? String, !source.isEmpty else {
             throw WorkerFailure("invalid_request", "hades2.error.selectChoiceSource",
-                                diagnostic: "请选择支持原生奖励选择界面的角色。")
+                                diagnostic: "Select a character that supports a reward choice.")
         }
         return params
     }
@@ -251,43 +251,43 @@ enum Hades2CommandValidation {
         let requiredStrings = ["generationId", "runId", "instanceId", "trait", "family"]
         for key in requiredStrings {
             guard let text = params[key] as? String, !text.isEmpty else {
-                throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "请选择当前局祝福。")
+                throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "Select a boon from the current run.")
             }
         }
         guard let expectedLevel = intValue(params["expectedLevel"]), expectedLevel >= 1 else {
-            throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "请选择当前局祝福。")
+            throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "Select a boon from the current run.")
         }
         guard let sameCount = intValue(params["expectedSameNameCount"]), sameCount >= 1 else {
-            throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "请选择当前局祝福。")
+            throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "Select a boon from the current run.")
         }
         guard params["expectedRarity"] is String else {
-            throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "请选择当前局祝福。")
+            throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "Select a boon from the current run.")
         }
         let remainingRaw = params["expectedRemainingUses"]
         let hasRemaining = remainingRaw != nil && !(remainingRaw is NSNull)
         if hasRemaining {
             guard let remaining = finiteNumber(remainingRaw), remaining >= 0 else {
-                throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "请选择当前局效果。")
+                throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "Select an effect from the current run.")
             }
         } else if command == "set_trait_remaining_uses" || command == "expire_trait" {
-            throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "请选择当前局效果。")
+            throw WorkerFailure("invalid_request", "hades2.error.selectCurrentTrait", diagnostic: "Select an effect from the current run.")
         }
         if command == "set_trait_level" {
             guard let targetLevel = intValue(params["targetLevel"]),
                   targetLevel > expectedLevel, targetLevel <= maxTraitLevel else {
                 throw WorkerFailure("invalid_request", "hades2.error.traitLevelTargetInvalid",
-                                    diagnostic: "目标等级必须高于当前等级。")
+                                    diagnostic: "The target level must exceed the current level.")
             }
         }
         if command == "set_trait_rarity" {
             guard let rarity = params["rarity"] as? String, boonRarityTargets.contains(rarity) else {
-                throw WorkerFailure("invalid_request", "hades2.error.invalidRarityTarget", diagnostic: "最低稀有度无效。")
+                throw WorkerFailure("invalid_request", "hades2.error.invalidRarityTarget", diagnostic: "Invalid minimum rarity.")
             }
         }
         if command == "set_trait_remaining_uses" {
             guard let targetUses = intValue(params["targetRemainingUses"]), (1...maxAmount).contains(targetUses) else {
                 throw WorkerFailure("invalid_request", "hades2.error.remainingUsesRange",
-                                    diagnostic: "剩余次数必须为 1–999999 的整数。")
+                                    diagnostic: "Remaining count must be an integer from 1 to 999999.")
             }
         }
         return params
@@ -308,11 +308,11 @@ enum Hades2CommandValidation {
 
     static func validateGenerateGathering(_ params: Object) throws -> Object {
         guard let family = params["family"] as? String, gatheringFamilies.contains(family) else {
-            throw WorkerFailure("invalid_request", "hades2.error.selectGatheringFamily", diagnostic: "请选择采集类型。")
+            throw WorkerFailure("invalid_request", "hades2.error.selectGatheringFamily", diagnostic: "Select a gathering type.")
         }
         guard let token = params["scopeToken"] as? String, (1...128).contains(token.unicodeScalars.count) else {
             throw WorkerFailure("invalid_request", "hades2.gathering.unavailable.stale",
-                                diagnostic: "请刷新当前房间后再生成采集点。")
+                                diagnostic: "Refresh the current room before requesting a gathering point.")
         }
         return ["family": family, "scopeToken": token]
     }
@@ -320,7 +320,7 @@ enum Hades2CommandValidation {
     static func validateGenerateChaosGate(_ params: Object) throws -> Object {
         guard let token = params["scopeToken"] as? String, (1...128).contains(token.unicodeScalars.count) else {
             throw WorkerFailure("invalid_request", "hades2.chaosGate.unavailable.stale",
-                                diagnostic: "请刷新当前房间后再生成混沌之门。")
+                                diagnostic: "Refresh the current room before requesting a Chaos Gate.")
         }
         return ["scopeToken": token]
     }
@@ -332,7 +332,7 @@ enum Hades2CommandValidation {
               let token = params["scopeToken"] as? String,
               (1...128).contains(token.unicodeScalars.count) else {
             throw WorkerFailure("invalid_request", "hades2.facility.unavailable.stale",
-                                diagnostic: "请刷新当前房间后再生成房间设施。")
+                                diagnostic: "Refresh the current room before requesting a room feature.")
         }
         return ["facility": facility, "scopeToken": token]
     }
@@ -346,7 +346,7 @@ enum Hades2CommandValidation {
 
     static func validateWorldOccurrenceApply(_ params: Object) throws -> Object {
         guard let target = params["target"] as? String, (1...128).contains(target.unicodeScalars.count) else {
-            throw WorkerFailure("invalid_request", "hades2.error.invalidNextOccurrence", diagnostic: "下一次遭遇目标无效。")
+            throw WorkerFailure("invalid_request", "hades2.error.invalidNextOccurrence", diagnostic: "Invalid next encounter target.")
         }
         return ["target": target]
     }

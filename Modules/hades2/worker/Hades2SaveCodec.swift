@@ -115,7 +115,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
         } catch POSIXError.ENOENT {
             return missing
         } catch {
-            return SaveFailure("save_unreadable", "hades2.saveEditor.error.sourceUnreadable", String(describing: error))
+            return SaveFailure("save_unreadable", "hades2.saveEditor.error.sourceUnreadable", SaveFailure.diagnostic(for: error))
         }
     }
 
@@ -184,7 +184,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
         } catch Hades2SaveHeader.Failure.unsupportedVersion {
             throw Self.unsupportedVersion
         } catch {
-            throw SaveFailure("save_invalid_format", "hades2.saveEditor.error.invalidFormat", String(describing: error))
+            throw SaveFailure("save_invalid_format", "hades2.saveEditor.error.invalidFormat", SaveFailure.diagnostic(for: error))
         }
     }
 
