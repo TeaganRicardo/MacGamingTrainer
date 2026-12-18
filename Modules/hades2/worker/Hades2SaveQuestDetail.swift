@@ -1,5 +1,49 @@
 import Foundation
 
+/// The search index follows the selected input names and their filesystem identities.
+private struct InvestigationInputs: Equatable {
+    struct Member: Equatable {
+        let owner, name: String
+        let url: URL
+        let stamp: Hades2InstalledSourceStamp?
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.owner == rhs.owner && lhs.name.utf8.elementsEqual(rhs.name.utf8)
+                && lhs.url == rhs.url && lhs.stamp == rhs.stamp
+        }
+    }
+    var roots = [String]()
+    var members = [Member]()
+
+    // Match pathlib's component order without Swift's canonical equivalence.
+    private static func sourceOrder(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.utf8.split(separator: 47).lexicographicallyPrecedes(rhs.utf8.split(separator: 47)) {
+            $0.lexicographicallyPrecedes($1)
+        }
+    }
+
+    init(_ installation: Hades2Installation) {
+        guard case let .selected(game, _) = installation, let (scripts, text) = Hades2SaveSources.roots(game) else { return }
+        roots = [scripts, text].map(\.savePhysicalPath)
+        let fs = FileManager.default
+        func add(_ owner: String, _ name: String, _ folder: URL) {
+            let url = folder.appendingPathComponent(name)
+            members.append(Member(owner: owner, name: name, url: url, stamp: Hades2InstalledSourceStamp(url.path)))
+        }
+        let names = (try? fs.contentsOfDirectory(atPath: scripts.path)) ?? []
+        for name in names.sorted(by: Self.sourceOrder) where name.hasSuffix(".lua") && !name.hasPrefix("._") {
+            add("Scripts", name, scripts)
+        }
+        for language in ["en", "zh-CN"] {
+            let folder = text.appendingPathComponent(language)
+            guard let files = fs.enumerator(atPath: folder.path) else { continue }
+            let paths = files.compactMap { $0 as? String }.filter {
+                $0.hasSuffix(".sjson") && !($0 as NSString).lastPathComponent.hasPrefix("._")
+            }.sorted(by: Self.sourceOrder)
+            for path in paths { add(language, path, folder) }
+        }
+    }
+}
+
 /// A deliberate Detail captures the selected source bytes anew. Unlike a
 /// reward proof this capture admits partial evidence and cannot authorize edits.
 private struct InvestigationEvidence {
@@ -212,6 +256,7 @@ private struct InvestigationEvidence {
 
     private var roots = [String]()
     private var inputs = [String]()
+    private var sourceIdentity = ""
     private var errors = [SaveObject]()
     private var reset: String?
     private var resetTargets = Set<Data>()
@@ -228,31 +273,14 @@ private struct InvestigationEvidence {
     // Use the same compact ASCII JSON tokens as Python's source manifest.
     private func quote(_ text: String) -> String { Hades2SaveAdvanced.Key.text(text).identity }
 
-    // Match pathlib's component order without Swift's canonical equivalence.
-    private static func sourceOrder(_ lhs: String, _ rhs: String) -> Bool {
-        lhs.utf8.split(separator: 47).lexicographicallyPrecedes(rhs.utf8.split(separator: 47)) {
-            $0.lexicographicallyPrecedes($1)
-        }
-    }
-
-    init(installation: Hades2Installation, expected: String, scope: Scope = .quests) {
+    init(_ files: InvestigationInputs, expected: String, scope: Scope = .quests, read: (URL) -> Data?) {
         self.expected = expected
         self.scope = scope
-        guard case let .selected(game, _) = installation, let (scripts, text) = Hades2SaveSources.roots(game) else { return }
-        roots = [scripts, text].map(\.savePhysicalPath)
-        let fs = FileManager.default
-        let names = (try? fs.contentsOfDirectory(atPath: scripts.path)) ?? []
-        for name in names.sorted(by: Self.sourceOrder) where name.hasSuffix(".lua") && !name.hasPrefix("._") {
-            capture("Scripts", name, scripts)
-        }
-        for language in ["en", "zh-CN"] {
-            let folder = text.appendingPathComponent(language)
-            guard let files = fs.enumerator(atPath: folder.path) else { continue }
-            let paths = files.compactMap { $0 as? String }.filter {
-                $0.hasSuffix(".sjson") && !($0 as NSString).lastPathComponent.hasPrefix("._")
-            }.sorted(by: Self.sourceOrder)
-            for path in paths { capture(language, path, folder) }
-        }
+        roots = files.roots
+        for member in files.members { capture(member, read: read) }
+        let manifest = #"{"roots":[\#(roots.map(quote).joined(separator: ","))],"inputs":[\#(inputs.joined(separator: ","))]}"#
+        sourceIdentity = saveHash(Data(manifest.utf8))
+        inputs.removeAll()
         if reset != expected {
             quests.removeAll()
             scenes = Hades2SaveScenes()
@@ -264,8 +292,9 @@ private struct InvestigationEvidence {
         sceneScripts.removeAll()
     }
 
-    private mutating func capture(_ owner: String, _ name: String, _ folder: URL) {
-        let data = FileManager.default.contents(atPath: folder.appendingPathComponent(name).path)
+    private mutating func capture(_ member: InvestigationInputs.Member, read: (URL) -> Data?) {
+        let (owner, name) = (member.owner, member.name)
+        let data = read(member.url)
         let digest = data.map(saveHash)
         inputs.append("[\(quote(owner)),\(quote(name)),\(digest.map(quote) ?? "null")]")
         if owner == "Scripts", name == "StoryResetData.lua" { reset = digest }
@@ -339,7 +368,6 @@ private struct InvestigationEvidence {
     }
 
     private var sourceContext: SaveObject {
-        let manifest = #"{"roots":[\#(roots.map(quote).joined(separator: ","))],"inputs":[\#(inputs.joined(separator: ","))]}"#
         let verification = reset == expected ? "matched" : (reset == nil ? "missing" : "mismatch")
         let provenance: SaveObject = [
             "roots": roots, "storyResetSHA256": reset as Any? ?? NSNull(), "expectedStoryResetSHA256": expected,
@@ -348,7 +376,7 @@ private struct InvestigationEvidence {
         ]
         return [
             "sourceStatus": verification == "matched" ? "available" : verification,
-            "sourceIdentity": saveHash(Data(manifest.utf8)), "sourceProvenance": provenance, "sourceErrors": errors,
+            "sourceIdentity": sourceIdentity, "sourceProvenance": provenance, "sourceErrors": errors,
         ]
     }
 
@@ -382,13 +410,27 @@ private struct InvestigationEvidence {
     }
 }
 
+/// Parsed source only. Save observations are projected from the current workspace on every query.
+struct Hades2InvestigationPageCache {
+    private var previous: (inputs: InvestigationInputs, expected: String, evidence: InvestigationEvidence)?
+
+    fileprivate mutating func evidence(_ installation: Hades2Installation, expected: String,
+                                       read: (URL) -> Data?) -> InvestigationEvidence {
+        let inputs = InvestigationInputs(installation)
+        if let previous, previous.expected == expected && previous.inputs == inputs { return previous.evidence }
+        let fresh = InvestigationEvidence(inputs, expected: expected, scope: .scenes(nil), read: read)
+        previous = (inputs, expected, fresh)
+        return fresh
+    }
+}
+
 extension Hades2SaveCodec {
     func investigationPage(_ file: Hades2SaveDocument, language: String, search: String, filter: String,
                            offset: Int, limit: Int, includeUnobserved: Bool = false) throws -> SaveObject {
         guard let expected = storyHash else {
             throw WorkerFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable")
         }
-        return InvestigationEvidence(installation: installation, expected: expected, scope: .scenes(nil))
+        return investigationPages.evidence(installation, expected: expected, read: readInvestigationFile)
             .page(file: file, language: language, search: search, filter: filter,
                   offset: offset, limit: limit, includeUnobserved: includeUnobserved)
     }
@@ -400,13 +442,14 @@ extension Hades2SaveCodec {
         }
         let scene = String(id.dropFirst("investigate:".count))
         if !scene.hasPrefix("quest:") {
-            return try InvestigationEvidence(installation: installation, expected: expected, scope: .scenes(scene))
+            return try InvestigationEvidence(InvestigationInputs(installation), expected: expected,
+                                             scope: .scenes(scene), read: readInvestigationFile)
                 .sceneDetail(scene, file: file, language: language)
         }
         let name = String(scene.dropFirst("quest:".count))
         guard Self.questIDs.contains(where: { $0.utf8.elementsEqual(name.utf8) }) else { throw Hades2SaveAdvanced.invalid }
         let title = text?.locationName(name, language) ?? (language == "zh-CN" ? "任务 · " : "Quest · ") + name
-        return try InvestigationEvidence(installation: installation, expected: expected)
+        return try InvestigationEvidence(InvestigationInputs(installation), expected: expected, read: readInvestigationFile)
             .questDetail(name, file: file, title: title, language: language)
     }
 }

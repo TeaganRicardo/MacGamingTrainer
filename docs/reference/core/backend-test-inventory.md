@@ -278,6 +278,10 @@ checks source conditions, duplicate record owners and the stored completion
 flag linked to a quest status change; it does not infer future game eligibility.
 The [portable Swift provider](../../../Modules/hades2/tests/test_hades2_worker_save_provider.py)
 keeps the 112-field pagination case in the Linux lane.
+The [native-source refresh](../../../Modules/hades2/tests/hades2_save_native_source_refresh.py)
+fixture counts actual file reads: unchanged typeahead reuses the parsed sources,
+file replacement or membership changes refresh them, and each explicit Detail
+rereads the sources. The index is independent of the selected save workspace.
 
 **Dead Cells (#1530, deferred).** `test_deadcells_{air_jump,legendary,traversal}`
 borrow a builder from `test_deadcells_head_selector`, which no longer imports

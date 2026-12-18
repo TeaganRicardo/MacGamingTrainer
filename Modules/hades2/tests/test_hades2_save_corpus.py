@@ -10,7 +10,6 @@ provider fixture verifies entity field pagination independently.
 
 from pathlib import Path
 import runpy
-import subprocess
 import sys
 import traceback
 from unittest.mock import patch
@@ -20,7 +19,6 @@ CASES = (
     "discovery",
     "edit_transaction",
     "investigation",
-    "native_source_refresh",
     "progression_workflows",
     "quest_rewards",
     "staged_actions",
@@ -31,11 +29,6 @@ LOCALIZATION_OVERRIDE_CASES = {"staged_actions", "workspace"}
 
 
 def run_case(case, path):
-    if case == "native_source_refresh":
-        # The cold/refresh test must start with the real process's empty cache.
-        subprocess.run([sys.executable, str(path)], check=True)
-        return
-
     sys.argv[:] = [str(path)]
     if case in LOCALIZATION_OVERRIDE_CASES:
         # These fixture scripts assign GAME_APP. Keep their overrides and

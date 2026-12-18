@@ -7,11 +7,15 @@ final class Hades2SaveCodec: SaveEditorCodec {
     var text: Hades2InstalledText? { installation.text }
 
     var sceneIndex = Hades2SaveScenes()
+    var investigationPages = Hades2InvestigationPageCache()
     private let reference: URL?
     var storyHash: String? { Hades2SaveSources.storyHash(reference) }
     var hasStoryDeclaration: Bool { storyHash != nil }
-    init(installation: Hades2Installation, manifest: SaveObject) {
+    let readInvestigationFile: (URL) -> Data?
+    init(installation: Hades2Installation, manifest: SaveObject,
+         readInvestigationFile: @escaping (URL) -> Data? = { FileManager.default.contents(atPath: $0.path) }) {
         self.installation = installation
+        self.readInvestigationFile = readInvestigationFile
         reference = Hades2SaveSources.reference(in: manifest)
     }
 
