@@ -126,6 +126,7 @@ for selection in ("hades", "all"):
         )
         backend = resources / "Modules/hades/backend"
         assert {path.name for path in backend.rglob("*") if path.is_file()} == {"symbols.json", "runtime.lua"}
+        assert (backend / "symbols.json").read_bytes() == (ROOT / "Modules/hades/runtime/symbols.json").read_bytes()
         data = backend.parent / "data"
         assert {path.name for path in data.iterdir()} == {
             "catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json",

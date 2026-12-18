@@ -122,6 +122,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-supported-build-") as name:
     should_reject(build_value={**build, "contentBuildInfo": "38284"})
     should_reject(build_value={**build, "referenceDirectory": "../other"})
     should_reject(symbol_data={"uuid": build["uuid"], "symbols": {}})
+    resource_symbols = module_dir / "runtime/symbols.json"
+    resource_symbols.parent.mkdir()
+    resource_row = {"source": "runtime/symbols.json", "destination": "backend/symbols.json"}
+    write(resources_value=[resource_row])
+    resource_symbols.write_text('{"symbols":{}}', encoding="utf-8")
+    assert validate_supported_build(module) == build
+    resource_symbols.write_text(json.dumps({"uuid": build["uuid"], "symbols": {}}), encoding="utf-8")
+    should_reject(resources_value=[resource_row])
+    should_reject(resources_value=[{**resource_row, "source": "../symbols.json"}])
+    resource_symbols.unlink()
+    should_reject(resources_value=[resource_row])
     should_reject(terms_value={"target": {"gameVersion": "1.43", "steamBuild": "123"}})
     should_reject(terms_value={"target": {"gameVersion": "1.42", "steamBuild": "456"}})
     should_reject(hashes_value={**valid_hashes, "target": {"gameVersion": "1.42", "steamBuild": "456"}})

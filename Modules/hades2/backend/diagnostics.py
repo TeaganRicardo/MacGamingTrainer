@@ -121,7 +121,7 @@ def build_diagnostics(adapter):
         game_dir,
         name_arguments=[DISPLAY_NAME],
     )
-    symbols = Path(__file__).with_name('symbols.json')
+    symbols = Path(__file__).parents[1] / 'runtime/symbols.json'
     add('symbols', 'hades2.diagnostics.check.symbols', symbols.is_file(), symbols)
     report.add_save_directory_check('hades2.diagnostics.check.saves', adapter.context.save_management)
     if identity is not None:

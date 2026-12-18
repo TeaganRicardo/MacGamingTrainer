@@ -49,6 +49,10 @@
   ],
   "appResources": [
     {
+      "source": "runtime/symbols.json",
+      "destination": "backend/symbols.json"
+    },
+    {
       "source": "@supportedBuild/ui_terminology.json",
       "destination": "ui_terminology.json"
     },

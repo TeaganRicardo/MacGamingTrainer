@@ -221,11 +221,11 @@ def check_supported_build_contract(game_id: str, *, c_sources: tuple[str, ...] =
     manifest_path = root / "Modules" / game_id / "module.json"
     declaration = json.loads(manifest_path.read_text(encoding="utf-8"))
     module_root = manifest_path.parent
-    backend_rel = declaration.get("backend", {}).get("sourceDirectory")
-    backend_dir = module_root / backend_rel if backend_rel else module_root
     supported = validate_supported_build(manifest_path)
     assert supported == declaration["supportedBuild"]
-    symbol_data = json.loads((backend_dir / "symbols.json").read_text(encoding="utf-8"))
+    resources = [item for item in declaration["appResources"] if item["destination"] == "backend/symbols.json"]
+    assert len(resources) == 1
+    symbol_data = json.loads((module_root / resources[0]["source"]).read_text(encoding="utf-8"))
     assert set(symbol_data).isdisjoint({"uuid", "steamBuildID", "architecture"})
     assert symbol_data["symbols"], game_id
     assert declaration["steamAppId"].isdigit()

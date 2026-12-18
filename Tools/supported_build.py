@@ -74,8 +74,19 @@ def validate_supported_build(module: Path, *, verify_generated: bool = True) -> 
     raw = json.loads(module.read_text(encoding="utf-8"))
     game_id = raw["id"]
     build = raw.get("supportedBuild")
-    backend = module_build_data_directory(module, raw)
-    symbols_path = backend / "symbols.json"
+    symbols_resource = next((
+        resource for resource in raw.get("appResources", [])
+        if isinstance(resource, dict) and resource.get("destination") == "backend/symbols.json"
+    ), None)
+    if symbols_resource is None:
+        symbols_path = module_build_data_directory(module, raw) / "symbols.json"
+    else:
+        relative = Path(resolved_resource_source(symbols_resource.get("source"), build))
+        if relative.is_absolute() or not relative.parts or ".." in relative.parts or "\\" in str(relative):
+            raise ValueError(f"{game_id}: symbol map source must be relative to the module")
+        symbols_path = module.parent / relative
+        if not symbols_path.is_file() or not symbols_path.resolve().is_relative_to(module.parent.resolve()):
+            raise ValueError(f"{game_id}: declared symbol map must exist inside the module")
     catalog_path = module.parent / "data/catalog.json"
     for path in (symbols_path, catalog_path):
         if path.is_symlink():

@@ -336,7 +336,7 @@ for selection in ("hades2", "all"):
         assert (resources / "Backend/core/server.py").exists() == bool(candidate.python_ids)
         assert not (resources / "Backend/debugger").exists()
         assert (resources / "Modules/hades2/backend/runtime/hades.lua").is_file()
-        assert (resources / "Modules/hades2/backend/symbols.json").is_file()
+        assert (resources / "Modules/hades2/backend/symbols.json").read_bytes() == (ROOT / "Modules/hades2/runtime/symbols.json").read_bytes()
         assert (resources / "Modules/hades2/ui_terminology.json").is_file()
         notice = "Modules/hades2/data/SAVE_FORMAT_NOTICE.md"
         assert (resources / notice).read_bytes() == (ROOT / notice).read_bytes()

@@ -70,6 +70,10 @@
   ],
   "appResources": [
     {
+      "source": "runtime/symbols.json",
+      "destination": "backend/symbols.json"
+    },
+    {
       "source": "data/catalog.json",
       "destination": "data/catalog.json"
     },
