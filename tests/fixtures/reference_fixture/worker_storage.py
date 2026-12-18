@@ -42,9 +42,6 @@ def transactions(base, run):
         if action == "killed":
             run(home, "retention-after-interruption")
     retention(base, run)
-    home = base / "retention-contracts"
-    (home / "fixture").mkdir(parents=True)
-    run(home, "retention-contracts")
 
 
 def retention(base, run):

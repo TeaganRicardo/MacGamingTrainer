@@ -2,13 +2,15 @@
 
 import json
 from pathlib import Path
+import shutil
 import sys
 import subprocess
 from tempfile import TemporaryDirectory
 
 from reference_module_project import MODULE_ID, create_project, stage_project, tool
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "Tools"))
 from package_app import app_build_identity
 
 
@@ -123,8 +125,117 @@ def test_declared_lua_is_in_packaging_inventory():
         assert invalid.returncode == 2 and "packaging inventory" in invalid.stderr, invalid.stderr
 
 
+def test_swift_build_data_does_not_require_a_python_package():
+    with TemporaryDirectory(prefix="mgt-input-swift-data-") as temporary:
+        base = Path(temporary).resolve()
+        checkout = base / "checkout"
+        module = create_project(checkout)
+        backend = module / "backend"
+        payload = backend / "fixture.json"
+        payload.write_bytes(b'{"fixture": true}\n')
+        lua = backend / "resident.lua"
+        lua.write_bytes(b"-- inert fixture\n")
+        manifest_path = module / "module.json"
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raw["buildRequirements"]["luaScripts"] = [lua.name]
+        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+
+        index_project(checkout)
+        (backend / "__init__.py").unlink()
+        (backend / "adapter.py").unlink()
+        legacy = tool(checkout, "product_support.py", MODULE_ID, check=False)
+        assert legacy.returncode == 2 and "must be a Python package" in legacy.stderr, legacy.stderr
+
+        raw["buildRequirements"]["swiftWorker"] = True
+        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+        tool(checkout, "validate_game_module.py", MODULE_ID)
+        plan = json.loads(tool(checkout, "product_support.py", MODULE_ID).stdout)
+        assert plan["pythonModuleIDs"] == [] and plan["swiftWorkerIDs"] == [MODULE_ID]
+        assert plan["modules"][0]["backend"]["files"] == [payload.name, lua.name]
+        resources = base / "Swift.app/Contents/Resources"
+        assert not stage_project(checkout, resources).exists()
+        shipped = resources / "Modules" / MODULE_ID / "backend"
+        assert (shipped / payload.name).read_bytes() == payload.read_bytes()
+        assert (shipped / lua.name).read_bytes() == lua.read_bytes()
+
+        # Marking a module Swift-only does not relax the actual Python importer.
+        importer = subprocess.run([
+            sys.executable, "-I", "-B", "-c",
+            "import sys; sys.path.insert(0, sys.argv[1]); import games.reference_fixture",
+            str(checkout / "Backend"),
+        ], cwd=checkout, text=True, capture_output=True)
+        assert importer.returncode != 0 and "must be a Python package" in importer.stderr, importer.stderr
+
+        payload.unlink()
+        invalid = tool(checkout, "product_support.py", MODULE_ID, check=False)
+        assert invalid.returncode == 2 and "regular file" in invalid.stderr, invalid.stderr
+        assert payload.name in invalid.stderr
+
+
+def test_command_codegen_without_legacy_backend() -> None:
+    """Run the generator with no Backend and no module adapter Python packages."""
+    with TemporaryDirectory(prefix="mgt-cmd-json-") as tmp:
+        bare = Path(tmp)
+        tools = bare / "Tools"
+        tools.mkdir()
+        for name in ("generate_module_commands.py", "module_inventory.py", "command_metadata.py"):
+            shutil.copyfile(ROOT / "Tools" / name, tools / name)
+        modules = bare / "Modules"
+        sources = [*sorted((ROOT / "Modules").glob("*/module.json")),
+                   ROOT / "ContractFixtures/reference_module/module.json"]
+        checked_in = {}
+        for manifest in sources:
+            raw = json.loads(manifest.read_text())
+            module = modules / raw["id"]
+            frontend = Path(raw["frontend"]["sourceDirectory"])
+            filename = raw["commandContract"]["enumName"] + ".generated.swift"
+            target = module / frontend / "Generated" / filename
+            target.parent.mkdir(parents=True)
+            checked_in[target] = (manifest.parent / frontend / "Generated" / filename).read_bytes()
+            shutil.copyfile(manifest, module / "module.json")
+            shutil.copyfile(manifest.with_name("commands.json"), module / "commands.json")
+            locale_files = {f'{raw["id"]}.{language}.json' for language in ("zh-CN", "en")}
+            for asset in raw.get("appResources", ()):
+                if asset["destination"] in locale_files:
+                    locale = Path(asset["source"])
+                    (module / locale).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(manifest.parent / locale, module / locale)
+        assert not (bare / "Backend").exists() and not list(modules.rglob("*.py"))
+
+        def generate(*args):
+            return subprocess.run([sys.executable, "-I", "-B", tools / "generate_module_commands.py", *args],
+                                  cwd=bare, capture_output=True, text=True)
+
+        result = generate("--all")
+        assert result.returncode == 0, result.stderr
+        assert {path: path.read_bytes() for path in checked_in} == checked_in
+        assert generate("--check").returncode == 0
+
+        # The synthetic Reference sentinel does not relax other module manifests.
+        other = next(path for path in modules.glob("*/module.json") if path.parent.name != MODULE_ID)
+        original = other.read_bytes()
+        raw = json.loads(original)
+        raw["commandContract"]["metadata"] = "commands.json"
+        other.write_text(json.dumps(raw), encoding="utf-8")
+        rejected = generate("--check")
+        assert rejected.returncode == 2 and "metadata must look like" in rejected.stderr, rejected
+        other.write_bytes(original)
+
+        metadata = modules / MODULE_ID / "commands.json"
+        rows = json.loads(metadata.read_text())
+        rows[0]["supportsOfflineIntent"] = True  # status is not trusted-target-only.
+        metadata.write_text(json.dumps(rows))
+        invalid = generate("--check")
+        assert invalid.returncode == 2 and "does not require a trusted target" in invalid.stderr, invalid
+        metadata.unlink()
+        missing = generate("--all")
+        assert missing.returncode == 2 and "commands.json" in missing.stderr, missing
+
+
 if __name__ == "__main__":
     test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
     test_declared_lua_is_in_packaging_inventory()
+    test_swift_build_data_does_not_require_a_python_package()
+    test_command_codegen_without_legacy_backend()
     print("build_input_contract_ok")

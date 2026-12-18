@@ -1,6 +1,6 @@
 # Swift Save worker boundary
 
-The Reference fixture uses `WorkerSave` over the existing Host commands. Hades I and II ship Swift Save workers; Dead Cells still uses the [packaged Python backend](../reference/core/shipped-python-footprint.md). A worker switch ends the old workspace session; it does not convert the snapshot store.
+The Reference fixture uses `WorkerSave` over the existing Host commands. Hades I, Hades II and Dead Cells use Swift Save workers. The [historical Python footprint](../reference/core/shipped-python-footprint.md) records the pre-switch builds. A worker switch ends the old workspace session; it does not convert the snapshot store.
 
 ## Porting a provider
 
@@ -12,33 +12,35 @@ Create **one** `WorkerSave(dataDirectory:codec:provider:)` per worker. Pass the 
 
 ## Switching workers and checking recovery
 
-Use disposable trees. Run `python3 tests/test_swift_worker_development.py` to exercise the Host pipes in both worker orders. It edits a different destination, reopens the pre-edit backup in the other worker, restores it and switches back. Run `python3 tests/test_swift_backend_save.py` for multi-file hot writes, staged claims, rollback and process loss.
+Use disposable trees. Run `python3 tests/test_reference_swift_worker.py` to exercise the Host pipes in both worker orders. It edits a different destination, reopens the pre-edit backup in the other worker, restores it and switches back. Run `python3 tests/test_swift_backend_save.py` for multi-file hot writes, staged claims, rollback and process loss.
 
 After an interrupted operation, inspect `recoveryPaths` and the physical target markers in `transactions/.rollback-*/unresolved-targets.json`. Both workers leave unresolved copies in place. Neither startup nor switching workers authorizes replay. A staged claim with an unknown outcome needs explicit reconciliation.
 
 For a large-file sample, compile the transaction journey in the second test with `-O -whole-module-optimization`, place a synthetic 64 MiB file at `<temp>/fixture/Slot1.json` and run `/usr/bin/time -l SaveProbe <temp> measure`. On the development Mac, one hot backup plus verified inventory took 220 ms in Swift (12.5 MB max RSS, 5.2 MB peak footprint) and 217 ms in Python 3.15 (35.4 MB max RSS, 22.7 MB peak footprint) on separate trees. This measures the file engine, not game decoding or Host startup.
 
-## Migration conformance corpus
+## Migration conformance evidence
 
-Run the existing Linux and macOS checks from `AGENTS.md`. The portable tests check
+This section records the migration evidence, including historical test names; it is not a list of current CI entrypoints. Run the existing Linux and macOS checks from `AGENTS.md` for the current suite. The portable tests check
 fixture-owned expectations; the macOS module tests also exercise the native codecs.
 These are generated inputs, not player data. No comparison needs two workers attached
 to a game. A codec passing a case is not a product switch.
 
-- **Core (#1367).** The portable `tests/test_swift_backend_save.py --offline-editor-only`
-  probe restores unmodified historical Python checkpoints containing both the
-  original bytes and the edited bytes. That includes a checkpoint produced when
-  Python restored a Swift-authored backup. Swift reads, restores, reopens and edits
-  both forms without a Python backend, preserving nested Gold, escapes, decimals
-  and whitespace; malformed saves refuse unchanged. The historical fixture records
-  the outcome of Python's same-request Apply replay, but the portable probe is not
-  an executable Python handoff or wire replay. The separate macOS Reference worker
-  contract still runs both real cross-language orders.
-- **State and recovery.** `tests/test_swift_backend_state.py` covers previous-version
-  preferences, future refusal and desired versus observed state.
-  `tests/test_swift_backend_save.py` and `tests/test_reference_offline_replay.py`
-  cover unresolved transactions and lost receipts. A repeated response in one
-  session does not authorize reissuing a write after restart.
+- **Core (#1367).** `tests/swift_worker_development_fixture.py` reuses its clean Reference
+  executable for `reference_save_conformance.py`. Starting with identical JSON in
+  separate homes, Python → Swift → Python and the reverse each stage one top-level
+  Gold edit, repeat Apply, reject an old generation, restore the other worker's
+  checkpoint and reopen. Compare the exact file including the nested Gold, escape,
+  decimal spelling and whitespace. Truncated, duplicate and future input must be
+  refused unchanged. Compare scopes, explicit nulls, editability, warning, typed
+  errors and repeated results. IDs and generations are local: compare their identity
+  within a journey, not their spelling across roots. Diagnostics may describe the
+  parser differently; error code and presentation must agree.
+- **State and recovery.** Run `python3 tests/test_swift_backend_save.py` for
+  transaction and portable Swift preference checks, including loading an earlier
+  settings format and refusing a newer one without changing its bytes. The
+  historical `test_swift_backend_state.py` and `test_reference_offline_replay.py`
+  supplied separate desired/observed state and lost-receipt evidence. A repeated
+  response in one session does not authorize reissuing a write after restart.
 - **Hades (#1370).** `test_hades_save_document.py` and
   `test_hades_worker_save_provider.py` compare decoded Lua streams to the independent
   writer in `fixtures/hades_save.py`. Preserve duplicate and type-distinct keys,
@@ -52,13 +54,14 @@ to a game. A codec passing a case is not a product switch.
   with `python -I -S` and only a prebuilt Swift Host and fixture Worker. It checks
   mixed header, scalar and membership edits, hot rollback and retry, checkpoint
   bytes, generation rotation, and exact untouched data without the Python backend.
-  The broader differential journey still runs alongside it.
-  `test_hades2_public_mutation_patches.py` checks the Python distinction
+  Run `python3 Modules/hades2/tests/test_hades2_offline_save_contracts.py` for
+  the retained synthetic offline comparison cases.
+  The retired `test_hades2_public_mutation_patches.py` checked the Python distinction
   between a clear, an unchanged field and repeated operation receipts. An equivalent
   complete Swift resident-session projection is not established by the codec tests.
-- **Dead Cells (#1372).** `test_deadcells_binary_editor.py` and
-  `test_deadcells_worker_binary.py` widen a profile scalar across its compact integer
-  boundary and compare every framed chunk, including an unsupported checkpoint and
+- **Dead Cells (#1372).** The independent codec case in
+  `test_deadcells_worker_save_provider.py` widens a profile scalar across its compact integer
+  boundary and compares every framed chunk, including an unsupported checkpoint and
   opaque future data. This does not establish live controls or Workshop Export parity.
 
 Unchanged documents must round-trip byte for byte. After edits, LZ4 or zlib may

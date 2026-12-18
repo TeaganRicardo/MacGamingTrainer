@@ -1,8 +1,10 @@
 name: Build 2 macOS
 
-# Hosted App and test jobs run independently. On an owner PR, one planned macOS
-# test shard and one standalone Hades diagnostic may each be handed to the
-# trusted Mac after a bounded pickup; anything not claimed runs hosted.
+# Hosted jobs run every planned App build and macOS test shard. On an owner PR
+# that is not full-ci, attempt 1 races each planned unit instead (the unified
+# App build, each diagnostic App, each test shard): a hosted twin job and the
+# trusted Mac's workers both try, and only the first to create the unit's claim
+# ref runs it. `build` reads the claims and requires every unit's winner.
 on:
   push:
     branches: [main]
@@ -14,6 +16,156 @@ on:
 env:
   MGT_PACKAGING_SDK: "27.2"
   MGT_CI_FULL: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
+  # The race units of a scope plan, in a fixed order. `race` and `build` both
+  # derive them from the same plan, so a unit can never drop out of the gate.
+  # Every "as" binding sits in its own parentheses: jq 1.8 changed how a binding
+  # parses after a binary operator (jqlang/jq#3053), and this must read the same
+  # on jq 1.6, 1.7 and 1.8.
+  MGT_RACE_UNITS_JQ: |
+    def ident: type == "string" and test("^[a-z][a-z0-9_]{0,39}$");
+    def shard: type == "string" and test("^[1-9]/[1-9]$");
+    (($diagnostics | fromjson) as $planned_diagnostics |
+     (($jobs | fromjson) as $planned_jobs |
+      if (($app == "true") or ($app == "false")) and
+         ($planned_diagnostics | type == "array" and length <= 8 and
+           all(.[]; ident and . != "app") and ((unique | length) == length)) and
+         ($planned_jobs | type == "array" and length <= 40 and
+           all(.[]; type == "object" and keys == ["scope", "shard"] and (.scope | ident) and (.shard | shard)) and
+           ((unique | length) == length))
+      then
+        (if $app == "true" then [{id: "app", kind: "app", diagnostics: ($planned_diagnostics | join(","))}]
+         else [$planned_diagnostics[] | {id: ("diagnostic-" + .), kind: "diagnostic", game: .}] end) +
+        [$planned_jobs[] | {id: ("tests-" + .scope + "-" + (.shard | sub("/"; "of"))), kind: "tests",
+                            scope: .scope, shard: .shard}]
+      else error("The planned macOS work is not eligible for the race.") end))
+  # Trusted Mac runner slots as {slot, id, name, label}. Slot 1 is mgt-mac-ci
+  # (id 22, label mgt-local-xcode-27-3). Slot N (2 or 3) is mgt-mac-ci-N with
+  # its own single label mgt-local-mac-N (Tools/ci_runner/add_mac_runner.sh),
+  # and counts only when vars.MGT_LOCAL_RUNNER_N_ID is a plain id (not 22, not
+  # another slot's) AND the code under test has the machine-wide window lock
+  # ($window_lock == "true", from MGT_WINDOW_LOCK_JQ). Nothing on main targets
+  # an mgt-local-mac-N label, so an extra runner idles until both hold.
+  MGT_TRUSTED_RUNNERS_JQ: |
+    ([{slot: 1, id: 22, name: "mgt-mac-ci", label: "mgt-local-xcode-27-3"}] +
+     (if $window_lock == "true" then
+        [[2, $runner_2], [3, $runner_3] |
+         select((.[1] | test("^[1-9][0-9]{0,18}$")) and .[1] != "22") |
+         {slot: .[0], id: (.[1] | tonumber), name: ("mgt-mac-ci-" + (.[0] | tostring)),
+          label: ("mgt-local-mac-" + (.[0] | tostring))}]
+      else [] end)) |
+    (reduce .[] as $runner ([]; if any(.[]; .id == $runner.id) then . else . + [$runner] end))
+  # Whether the code under test runs window-opening macOS tests under the
+  # machine-wide lock of the shared Mac: Tools/ci_runner/window_lock.py exists
+  # and Tools/run_macos_checks.sh calls it. $lock and $checks are the contents
+  # API answers for those paths at the merge commit (anything else: false).
+  # Without the lock, two runners on one Mac could open windows at once, so
+  # only slot 1 may run. Same text in macos-local-tests.yml.
+  MGT_WINDOW_LOCK_JQ: |
+    def text: (try (fromjson | select(type == "object" and .type == "file" and .encoding == "base64" and
+                                     (.content | type == "string")) | .content | gsub("\\s"; "") | @base64d)
+               catch null) // "";
+    (($lock | text) as $lock_text |
+     (($checks | text) as $checks_text |
+      ($lock_text | contains("fcntl.flock")) and
+      ($checks_text | contains("window_lock=(python3 Tools/ci_runner/window_lock.py run)"))))
+
+  # Decide each race unit from its claim record and its winner's real job:
+  # pass, fail or wait. `build` uses it in attempt 1 and `rerun_plan` after a
+  # failed-only rerun. See MGT_RACE_UNITS_JQ about the parentheses.
+  # A Mac worker that runs several units scores each one by its own result
+  # record (<unit>-result, beside the claim) when its claim says it writes one
+  # ("results"); a claim without that field comes from an older worker on main
+  # and is scored by the whole worker job, as before. Neither ever passes a
+  # unit unless the worker run is this run's, from main, on a trusted runner.
+  MGT_RACE_GATE_JQ: |
+    def headed($header):
+      ((if type == "string" then split("\n") else [] end) as $lines |
+       if ($lines | length) >= 2 and $lines[0] == $header
+       then ($lines[1] | fromjson? // null) else null end);
+    def record: headed("build2-race-claim v1");
+    def ok_step($name): any(.steps[]?; .name == $name and .conclusion == "success");
+    def work_step:
+      if .kind == "app" then "Build unified and planned diagnostic Apps"
+      elif .kind == "diagnostic" then "Build and verify diagnostic App"
+      else "Run macOS tests (" + .scope + " " + .shard + ")" end;
+    def verdict($state; $why): {state: $state, why: $why};
+    def trusted($runners):
+      (. as $job | $runners |
+       any(.id == $job.runner_id and .name == $job.runner_name and (.label as $wanted | any($job.labels[]?; . == $wanted))));
+    # No claim yet: its hosted twin (if listed) is still queued for a hosted Mac,
+    # or has a hosted Mac and is about to claim.
+    def unclaimed($twins):
+      if ($twins | any(.status == "completed")) then
+        verdict("fail"; "never claimed, and its hosted twin ended without claiming it")
+      elif ($twins | any(.status == "in_progress")) then verdict("wait"; "hosted Mac starting")
+      else verdict("wait"; "waiting for a hosted Mac") end;
+    def hosted($in; $unit; $claim; $twin_name; $twins):
+      if $claim.run != $in.parent or $claim.job != $twin_name or ($twins | length) > 1 then
+        verdict("fail"; "claimed by a hosted job that is not its twin")
+      elif ($twins | length) == 0 then verdict("wait"; "claimed hosted; reading its job")
+      elif $twins[0].status != "completed" then verdict("wait"; "running hosted")
+      elif $twins[0].conclusion == "success" and ($twins[0] | ok_step($unit | work_step)) then
+        verdict("pass"; "ran hosted")
+      else verdict("fail"; "claimed by its hosted twin, which did not succeed (" +
+                            ($twins[0].conclusion // "no conclusion") + ")") end;
+    def mac($in; $unit; $claim):
+      (($claim.run | tostring) as $child |
+       ($in.children[$child]) as $worker |
+       ([$worker.jobs[]? | select(.name == "Local macOS worker")]) as $mac |
+       ($unit.id + "-result") as $result_key |
+       ($in.claims[$result_key]) as $result_message |
+       ($result_message | headed("build2-race-result v1")) as $result |
+       if ($claim.run | type) != "number" or ($in.workers | index([$claim.run])) == null then
+         verdict("fail"; "claimed by a Mac worker that this run did not dispatch")
+       elif $worker == null then verdict("wait"; "claimed by the Mac; reading its worker")
+       elif ($worker.run | .id == $claim.run and .run_attempt == 1 and .event == "workflow_dispatch" and
+             .path == ".github/workflows/macos-local-tests.yml" and .head_branch == "main" and
+             .display_title == ("Local macOS worker for Build 2 run " + ($in.parent | tostring))) | not then
+         verdict("fail"; "claimed by a run that is not this run's Mac worker")
+       elif ($mac | length) != 1 then
+         (if $worker.run.status == "completed" then verdict("fail"; "its Mac worker ended without running it")
+          else verdict("wait"; "Mac worker starting") end)
+       elif ($claim | has("results")) | not then
+         # An older worker (main before per-unit results): the whole job decides.
+         (if $mac[0].status != "completed" then verdict("wait"; "running on the Mac")
+          elif $mac[0].conclusion == "success" and ($mac[0] | ok_step("Run claimed units")) and
+               ($mac[0] | trusted($in.runners)) then
+            verdict("pass"; "ran on the trusted Mac " + $mac[0].runner_name + " (Xcode 27.3)")
+          else verdict("fail"; "claimed by the Mac (worker run " + $child + "), which did not finish it successfully") end)
+       elif ($claim.results | type == "string" and test("^[a-f0-9]{32}$")) | not then
+         verdict("fail"; "its claim record names no usable result key")
+       elif ($in.claims | has($result_key)) | not then
+         (if $mac[0].status != "completed" then verdict("wait"; "running on the Mac")
+          else verdict("fail"; "claimed by the Mac (worker run " + $child + "), which ended without a result for it") end)
+       elif $result_message == null then verdict("wait"; "finished on the Mac; reading its result")
+       elif ($result | type) != "object" or $result.parent != $in.parent or $result.attempt != 1 or
+            $result.unit != $unit.id or $result.side != "mac" or $result.run != $claim.run or
+            $result.claim != $claim.results or $result.runner != $claim.runner or
+            $result.runner != $mac[0].runner_name then
+         verdict("fail"; "its Mac result record does not belong to this claim and worker")
+       elif ($mac[0] | trusted($in.runners)) | not then
+         verdict("fail"; "its Mac worker job did not run on a trusted Mac runner")
+       elif $result.result == "pass" then
+         verdict("pass"; "ran on the trusted Mac " + $mac[0].runner_name + " (Xcode 27.3)")
+       elif $result.result == "fail" then
+         verdict("fail"; "failed on the Mac (worker run " + $child + ")")
+       else verdict("fail"; "its Mac result record names no known result") end);
+    def judge($in):
+      (. as $unit |
+       ("race " + $unit.id) as $twin_name |
+       ([$in.jobs[]? | select(.name == $twin_name)]) as $twins |
+       ($in.claims[$unit.id]) as $message |
+       ($message | record) as $claim |
+       (if ($in.claims | has($unit.id)) | not then unclaimed($twins)
+        elif $message == null then verdict("wait"; "claimed; reading the claim record")
+        elif ($claim | type) != "object" or $claim.parent != $in.parent or $claim.attempt != 1 or
+             $claim.unit != $unit.id then
+          verdict("fail"; "its claim record does not belong to this run and unit")
+        elif $claim.side == "hosted" then hosted($in; $unit; $claim; $twin_name; $twins)
+        elif $claim.side == "mac" then mac($in; $unit; $claim)
+        else verdict("fail"; "its claim names no known side") end) |
+       {id: $unit.id} + .);
+    (. as $in | [$in.units[] | judge($in)])
 
 permissions:
   contents: read
@@ -52,17 +204,11 @@ jobs:
                changes="$(curl --fail --silent --show-error --max-time 10 --max-filesize 8000000 \
                  --header "Authorization: Bearer $GH_TOKEN" \
                  --header "Accept: application/vnd.github+json" \
-                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$GITHUB_SHA?per_page=1&page=1")" &&
-               jq -e --arg base "$BASE_SHA" '
-                 def ordinary_path:
-                   type == "string" and (ascii_downcase | . != ".github" and (startswith(".github/") | not));
-                 .merge_base_commit.sha == $base and
-                 (.files | type == "array" and length < 300 and all(.[];
-                   (.filename | ordinary_path) and
-                   (.previous_filename == null or (.previous_filename | ordinary_path))))
-               ' <<< "$changes" > /dev/null; then
-            # GitHub returns at most 300 files; at that limit or on any API
-            # error use hosted. A rename into Hades from outside is not eligible.
+                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$GITHUB_SHA?per_page=1&page=2")" &&
+               jq -e --arg base "$BASE_SHA" '.merge_base_commit.sha == $base' <<< "$changes" > /dev/null; then
+            # Any owner PR, of any size and including .github changes, may use
+            # the Mac. Page 2 omits the file list, so the PR's size never matters.
+            # On any API error use hosted.
             local_mac=true
           fi
           echo "local_mac=$local_mac" >> "$GITHUB_OUTPUT"
@@ -96,343 +242,386 @@ jobs:
           macos_jobs="$(jq -c '.macos_jobs' <<< "$plan")"
           reason="$(jq -r '.reason' <<< "$plan")"
           echo "macOS CI plan: run=$run app=$app diagnostics=$diagnostics macos_jobs=$macos_jobs ($reason)." >> "$GITHUB_STEP_SUMMARY"
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "app=$app" >> "$GITHUB_OUTPUT"
-          echo "diagnostics=$diagnostics" >> "$GITHUB_OUTPUT"
-          echo "macos_jobs=$macos_jobs" >> "$GITHUB_OUTPUT"
+          {
+            echo "run=$run"
+            echo "app=$app"
+            echo "diagnostics=$diagnostics"
+            echo "macos_jobs=$macos_jobs"
+          } >> "$GITHUB_OUTPUT"
 
-  # Only a planned standalone Hades diagnostic may borrow the Mac.
-  claim_local:
+      - name: Report candidate main scope without applying it
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          MGT_CI_FULL: '0'
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          {
+            printf '\n### Main CI routing shadow\n\nCurrent checks remain full. This candidate does not select jobs.\n\n'
+            if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+              echo "Fallback: full (checkout did not match the push head)."
+            elif [[ ! "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ || "$PUSH_BEFORE" == "$GITHUB_SHA" ]]; then
+              echo "Fallback: full (no comparable before SHA)."
+            elif ! git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null; then
+              echo "Fallback: full (before SHA unavailable or not an ancestor)."
+            elif plan="$(timeout 15s python3 Tools/ci_scope.py --base "$PUSH_BEFORE" --plan)"; then
+              printf 'Base `%s`, head `%s`:\n\n```json\n%s\n```\n' "$PUSH_BEFORE" "$GITHUB_SHA" "$plan"
+            else
+              echo "Fallback: full (scope planner failed or timed out)."
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Attempt 1 of an eligible owner PR races every planned unit. Forks, other
+  # authors, main pushes, workflow_dispatch, full-ci and re-run attempts skip
+  # this job, so the hosted `app`, `diagnostics` and `tests` jobs run everything
+  # (after "Re-run failed jobs", only the units `rerun_plan` lists).
+  race:
     needs: [scope, route]
     if: >-
       ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.local_mac == 'true' &&
           needs.scope.result == 'success' && needs.scope.outputs.run == 'true' &&
-          needs.scope.outputs.app != 'true' && needs.scope.outputs.diagnostics == '["hades"]' &&
           github.event_name == 'pull_request' && github.run_attempt == 1 &&
+          !contains(github.event.pull_request.labels.*.name, 'full-ci') &&
           vars.MGT_TRUSTED_MAC_RUNNER == '1' && github.repository_id == '1375794280' &&
           github.actor_id == '38710244' && github.triggering_actor == github.repository_owner &&
           github.event.pull_request.base.ref == 'main' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.event.pull_request.user.id == 38710244 }}
     runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      enabled: ${{ steps.units.outputs.enabled }}
+      units: ${{ steps.units.outputs.units }}
+      app: ${{ steps.units.outputs.app }}
+      diagnostics: ${{ steps.units.outputs.diagnostics }}
+      test_units: ${{ steps.units.outputs.test_units }}
+    steps:
+      - name: List the units the Mac may race for
+        id: units
+        env:
+          APP_PLANNED: ${{ needs.scope.outputs.app }}
+          DIAGNOSTICS_PLANNED: ${{ needs.scope.outputs.diagnostics }}
+          MACOS_JOBS_PLANNED: ${{ needs.scope.outputs.macos_jobs }}
+        shell: bash
+        run: |
+          # The plan comes from the PR's own scope script: anything not strictly
+          # shaped leaves the whole run hosted (enabled=false).
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+          [ "$MGT_CI_FULL" != 1 ] || { echo 'full-ci runs hosted.' >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          if ! units="$(jq -cn --arg app "$APP_PLANNED" --arg diagnostics "$DIAGNOSTICS_PLANNED" \
+                 --arg jobs "$MACOS_JOBS_PLANNED" "$MGT_RACE_UNITS_JQ" 2>/dev/null)" ||
+             ! jq -e 'type == "array" and length > 0' <<< "$units" >/dev/null; then
+            echo 'The planned macOS work is not eligible for the race; using hosted.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "enabled=true"
+            echo "units=$units"
+            echo "app=$(jq -r 'any(.[]; .kind == "app")' <<< "$units")"
+            echo "diagnostics=$(jq -c '[.[] | select(.kind == "diagnostic") | .game]' <<< "$units")"
+            echo "test_units=$(jq -c '[.[] | select(.kind == "tests")]' <<< "$units")"
+          } >> "$GITHUB_OUTPUT"
+          echo "Racing the trusted Mac and hosted runners for: $(jq -r 'map(.id) | join(", ")' <<< "$units")" >> "$GITHUB_STEP_SUMMARY"
+
+  # Dispatch one trusted Mac worker per trusted runner (at most one per unit),
+  # then publish the GO that names exactly those workers. A worker may start at
+  # any time while this run is active; it claims units one at a time, so the
+  # Mac only takes what no hosted twin has started.
+  offer_mac:
+    needs: race
+    if: ${{ !cancelled() && needs.race.result == 'success' && needs.race.outputs.enabled == 'true' && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
     timeout-minutes: 4
     permissions:
       actions: write
     outputs:
-      child: ${{ steps.commit.outputs.child }}
+      workers: ${{ steps.offer.outputs.workers }}
+      window_lock: ${{ steps.offer.outputs.window_lock }}
     steps:
-      - name: Offer the Mac a 60-second pickup window
+      - name: Dispatch trusted Mac workers
         id: offer
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          UNITS: ${{ needs.race.outputs.units }}
+          RUNNER_2_ID: ${{ vars.MGT_LOCAL_RUNNER_2_ID }}
+          RUNNER_3_ID: ${{ vars.MGT_LOCAL_RUNNER_3_ID }}
         shell: bash
         run: |
+          echo "workers=[]" >> "$GITHUB_OUTPUT"
+          echo "window_lock=false" >> "$GITHUB_OUTPUT"
           api() {
-            curl --fail --silent --show-error --max-time 3 --max-filesize 2000000 \
+            curl --fail --silent --show-error --max-time 5 --max-filesize 2000000 \
               --header "Authorization: Bearer $GH_TOKEN" \
               --header 'Accept: application/vnd.github+json' \
               --header 'X-GitHub-Api-Version: 2026-03-10' "$@"
           }
-          nonce="$(openssl rand -hex 32)"
-          started="$SECONDS"
-          deadline="$(( $(date +%s) + 60 ))"
-          request="$(jq -cn --arg parent "$GITHUB_RUN_ID" --arg pr "$PR" \
-            --arg attempt "$GITHUB_RUN_ATTEMPT" --arg base "$BASE" --arg sha "$GITHUB_SHA" \
-            --arg deadline "$deadline" --arg nonce "$nonce" \
-            '{ref:"main",inputs:{$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,row:"hades"}}')"
-          if ! response="$(api -X POST -H 'Content-Type: application/json' --data "$request" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/macos-native-diagnostic.yml/dispatches")" ||
-             ! child="$(jq -er '.workflow_run_id | select(type == "number" and . > 0)' <<< "$response")" ||
-             [[ ! "$child" =~ ^[1-9][0-9]{0,18}$ || "$child" == "$GITHUB_RUN_ID" ]]; then
-            # A lost dispatch response may leave a child, but never an exact GO.
-            echo 'Native dispatch not confirmed; using hosted.' >> "$GITHUB_STEP_SUMMARY"
+          # Extra runner slots only when the merge commit has the window lock.
+          window_lock=false
+          if [[ "$RUNNER_2_ID$RUNNER_3_ID" =~ [0-9] ]]; then
+            lock="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/Tools/ci_runner/window_lock.py?ref=$GITHUB_SHA" 2>/dev/null)" || lock=null
+            checks="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/Tools/run_macos_checks.sh?ref=$GITHUB_SHA" 2>/dev/null)" || checks=null
+            window_lock="$(jq -rn --arg lock "$lock" --arg checks "$checks" "$MGT_WINDOW_LOCK_JQ" 2>/dev/null)" || window_lock=false
+            [ "$window_lock" = true ] || window_lock=false
+            echo "Window lock at the merge commit: $window_lock (extra Mac runners need it)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "window_lock=$window_lock" >> "$GITHUB_OUTPUT"
+          runners="$(jq -cn --arg runner_2 "$RUNNER_2_ID" --arg runner_3 "$RUNNER_3_ID" --arg window_lock "$window_lock" \
+            "$MGT_TRUSTED_RUNNERS_JQ")"
+          # One worker per trusted slot, never more than the units or three; a
+          # worker's number is its slot, which fixes the runner label it targets.
+          slots="$(jq -r --argjson units "$UNITS" '.[:([length, ($units | length), 3] | min)] | .[].slot' <<< "$runners")"
+          # The dispatch answer's HTTP status; 000 when GitHub gave none.
+          dispatch() {
+            curl --silent --show-error --max-time 5 --max-filesize 2000000 \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header 'Accept: application/vnd.github+json' \
+              --header 'X-GitHub-Api-Version: 2026-03-10' \
+              --header 'Content-Type: application/json' --data "$1" \
+              --output "$RUNNER_TEMP/build2-race-dispatch.json" --write-out '%{http_code}' -X POST \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/macos-local-tests.yml/dispatches"
+          }
+          deadline="$(( $(date +%s) + 7200 ))"
+          workers='[]'
+          refused=''
+          archive_profile="$(jq -r 'if any(.[]; .kind == "app" or .kind == "diagnostic")
+            then "strict-python-lldb-v1" else "" end' <<< "$UNITS")"
+          for worker in $slots; do
+            nonce="$(openssl rand -hex 32)"
+            request="$(jq -cn --arg parent "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg pr "$PR" \
+              --arg base "$BASE" --arg sha "$GITHUB_SHA" --arg deadline "$deadline" --arg nonce "$nonce" \
+              --arg worker "$worker" --arg archive_profile "$archive_profile" '
+              {ref:"main",inputs:({$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,$worker} +
+                (if $archive_profile == "" then {} else {$archive_profile} end))}')"
+            # An older worker does not accept the archive profile input. No
+            # worker is authorized on refusal; the strict hosted twins run.
+            rm -f "$RUNNER_TEMP/build2-race-dispatch.json"
+            code="$(dispatch "$request" 2>/dev/null)" || true
+            [[ "$code" =~ ^[0-9]{3}$ ]] || code=000
+            if [[ "$code" =~ ^2[0-9][0-9]$ ]] &&
+               child="$(jq -er '.workflow_run_id | select(type == "number" and . > 0)' \
+                 "$RUNNER_TEMP/build2-race-dispatch.json" 2>/dev/null)" &&
+               [[ "$child" =~ ^[1-9][0-9]{0,18}$ && "$child" != "$GITHUB_RUN_ID" ]]; then
+              workers="$(jq -c --arg child "$child" --arg nonce "$nonce" --arg worker "$worker" \
+                '. + [{$child, $nonce, $worker}]' <<< "$workers")"
+              echo "Mac worker $worker: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$child" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Mac worker $worker was not dispatched (HTTP $code)." >> "$GITHUB_STEP_SUMMARY"
+              refused="$code"
+            fi
+          done
+          if [ "$workers" = '[]' ]; then
+            if [ "$refused" = 000 ]; then
+              why="GitHub did not answer the request to start Mac workers; this run uses hosted Macs only."
+            elif [[ "$refused" =~ ^2[0-9][0-9]$ ]]; then
+              why="GitHub started no Mac worker it could name (HTTP $refused); this run uses hosted Macs only."
+            elif [ -n "$refused" ]; then
+              why="GitHub refused to start Mac workers (HTTP $refused); this run uses hosted Macs only. On a PR that changes the worker workflow this is expected until it reaches main."
+            else
+              why="No Mac worker to start; this run uses hosted Macs only."
+            fi
+            [ -z "$refused" ] || echo "::warning title=No Mac workers::$why"
+            { echo "$why"; echo 'No Mac worker; hosted twins run every unit.'; } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          while (( SECONDS - started < 60 )) && [ "$(date +%s)" -lt "$deadline" ]; do
-            if jobs="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$child/attempts/1/jobs?per_page=20" 2>/dev/null)" &&
-               jq -e 'any(.jobs[]; .name == "Claim native Hades diagnostic" and
-                 .status == "in_progress" and .runner_id == 22 and .runner_name == "mgt-mac-ci" and
-                 (.labels | index("mgt-local-xcode-27-3") != null) and
-                 any(.steps[]; .name == "Ready before checkout" and .conclusion == "success"))' <<< "$jobs" >/dev/null &&
-               claimed_at="$(date +%s)" &&
-               (( SECONDS - started < 60 && claimed_at >= deadline - 60 && claimed_at < deadline )); then
-              # Only this in-window observation can authorize work. Artifact
-              # upload/finalization is a separate, bounded handshake.
-              jq -cn --arg parent "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
-                --arg pr "$PR" --arg sha "$GITHUB_SHA" --arg child "$child" \
-                --arg deadline "$deadline" --arg nonce "$nonce" --argjson claimed_at "$claimed_at" \
-                '{$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,$claimed_at,row:"hades"}' > "$RUNNER_TEMP/native-diagnostic-go.json"
-              echo "child=$child" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            sleep 1
-          done
-          api -X POST "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$child/cancel" >/dev/null 2>&1 || true
-          echo 'The Mac did not claim within 60 seconds; using hosted.' >> "$GITHUB_STEP_SUMMARY"
+          [ -z "$refused" ] || echo "::warning title=Fewer Mac workers::GitHub did not start every Mac worker (last HTTP $refused); the rest run on hosted Macs."
+          jq -cn --arg parent "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg pr "$PR" \
+            --arg base "$BASE" --arg sha "$GITHUB_SHA" --arg deadline "$deadline" \
+            --argjson workers "$workers" --argjson units "$UNITS" \
+            '{$parent,$attempt,$pr,$base,$sha,$deadline,$workers,$units}' > "$RUNNER_TEMP/build2-race-go.json"
+          echo "workers=$(jq -c 'map(.child | tonumber)' <<< "$workers")" >> "$GITHUB_OUTPUT"
 
-      - name: Authorize exactly the child that claimed the slot
-        id: grant
-        if: steps.offer.outputs.child != ''
+      # Only this run can upload this artifact. A worker runs nothing unless it
+      # finds itself, with its own dispatch nonce, in the GO of its parent run.
+      - name: Authorize exactly the dispatched workers
+        if: steps.offer.outputs.workers != '[]'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: native-hades-go-${{ github.run_attempt }}-${{ steps.offer.outputs.child }}
-          path: ${{ runner.temp }}/native-diagnostic-go.json
+          name: build2-race-go-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build2-race-go.json
           if-no-files-found: error
           retention-days: 1
 
-      - name: Verify the authorization artifact exists
-        id: commit
-        if: steps.offer.outputs.child != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHILD: ${{ steps.offer.outputs.child }}
-          ARTIFACT: ${{ steps.grant.outputs.artifact-id }}
-        shell: bash
-        run: |
-          # An ambiguous upload must fail the check, never start a second build.
-          [[ "$ARTIFACT" =~ ^[1-9][0-9]{0,18}$ ]]
-          auth="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 16000 \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header 'Accept: application/vnd.github+json' \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT")"
-          jq -e --arg expected "native-hades-go-$GITHUB_RUN_ATTEMPT-$CHILD" --arg id "$ARTIFACT" \
-            '.name == $expected and (.id | tostring) == $id and .expired == false' <<< "$auth" >/dev/null
-          # A real pickup never switches to hosted. The child independently
-          # enforces the GO handshake deadline, then reports the actual outcome.
-          echo "child=$CHILD" >> "$GITHUB_OUTPUT"
-          echo "Native Hades diagnostic claimed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CHILD" >> "$GITHUB_STEP_SUMMARY"
-
-  local_diagnostic_result:
-    needs: claim_local
-    if: ${{ !cancelled() && needs.claim_local.result == 'success' && needs.claim_local.outputs.child != '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 48
-    permissions:
-      actions: read
-    steps:
-      - name: Require the claimed diagnostic's real outcome
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHILD: ${{ needs.claim_local.outputs.child }}
-        shell: bash
-        run: |
-          [[ "$CHILD" =~ ^[1-9][0-9]{0,18}$ && "$CHILD" != "$GITHUB_RUN_ID" ]]
-          echo "Native run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CHILD" >> "$GITHUB_STEP_SUMMARY"
-          while :; do
-            if run="$(curl --fail --silent --show-error --max-time 5 --max-filesize 500000 \
-                --header "Authorization: Bearer $GH_TOKEN" \
-                --header 'Accept: application/vnd.github+json' \
-                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$CHILD/attempts/1" 2>/dev/null)" &&
-               jq -e --arg id "$CHILD" '(.id | tostring) == $id and .run_attempt == 1 and
-                 .event == "workflow_dispatch" and .path == ".github/workflows/macos-native-diagnostic.yml" and
-                 .head_branch == "main" and .status == "completed"' <<< "$run" >/dev/null; then
-              jq -r '"Native diagnostic outcome: " + (.conclusion // "missing")' <<< "$run" >> "$GITHUB_STEP_SUMMARY"
-              jq -e '.conclusion == "success"' <<< "$run" >/dev/null
-              jobs="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 500000 \
-                --header "Authorization: Bearer $GH_TOKEN" \
-                --header 'Accept: application/vnd.github+json' \
-                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$CHILD/attempts/1/jobs?per_page=20")"
-              jq -e 'any(.jobs[]; .name == "Claim native Hades diagnostic" and
-                .runner_id == 22 and .runner_name == "mgt-mac-ci" and .conclusion == "success" and
-                any(.steps[]; .name == "Build and verify diagnostic App" and .conclusion == "success"))' \
-                <<< "$jobs" >/dev/null
-              exit 0
-            fi
-            sleep 10
-          done
-
-  # Offer one planned macOS test shard to the Mac. The rest start hosted once
-  # this settles (at most ~60 seconds); an unclaimed shard stays hosted.
-  claim_tests:
-    needs: [scope, route]
+  # "Re-run failed jobs" after a race. GitHub keeps attempt 1's successful
+  # jobs (race and offer_mac with their outputs) and re-evaluates the rest; a
+  # kept job whose `if:` is false now (run_attempt == 1) reads as skipped in
+  # `needs`, and no twin or Mac worker runs again. This job judges every unit
+  # from attempt 1's records with MGT_RACE_GATE_JQ, exactly as the gate did:
+  # the claim and per-unit result refs if they still exist, else the commits
+  # that race_cleanup (which deletes the refs) or attempt 1's gate logged. A
+  # unit counts only if its winner verifiably succeeded, a Mac unit by its own
+  # result when the worker wrote one; every other unit runs hosted now.
+  # "Re-run all jobs" re-runs `race` as skipped, without outputs, so this job
+  # skips and the hosted jobs run the whole plan.
+  rerun_plan:
+    needs: [scope, race, offer_mac]
     if: >-
-      ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.local_mac == 'true' &&
-          needs.scope.result == 'success' && needs.scope.outputs.run == 'true' &&
-          needs.scope.outputs.macos_jobs != '[]' &&
-          github.event_name == 'pull_request' && github.run_attempt == 1 &&
-          vars.MGT_TRUSTED_MAC_RUNNER == '1' && github.repository_id == '1375794280' &&
-          github.actor_id == '38710244' && github.triggering_actor == github.repository_owner &&
-          github.event.pull_request.base.ref == 'main' &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          github.event.pull_request.user.id == 38710244 }}
+      ${{ !cancelled() && github.run_attempt != 1 && needs.race.outputs.enabled == 'true' &&
+          needs.scope.result == 'success' && needs.scope.outputs.run == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 4
-    permissions:
-      actions: write
-    outputs:
-      child: ${{ steps.commit.outputs.child }}
-      local_job: ${{ steps.offer.outputs.local_job }}
-      hosted_jobs: ${{ steps.offer.outputs.hosted_jobs }}
-    steps:
-      - name: Offer the Mac one test shard for 60 seconds
-        id: offer
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          MACOS_JOBS: ${{ needs.scope.outputs.macos_jobs }}
-        shell: bash
-        run: |
-          api() {
-            curl --fail --silent --show-error --max-time 3 --max-filesize 2000000 \
-              --header "Authorization: Bearer $GH_TOKEN" \
-              --header 'Accept: application/vnd.github+json' \
-              --header 'X-GitHub-Api-Version: 2026-03-10' "$@"
-          }
-          # Default: every planned shard runs hosted.
-          jq -ce 'type == "array" and length > 0' <<< "$MACOS_JOBS" >/dev/null
-          echo "hosted_jobs=$(jq -c . <<< "$MACOS_JOBS")" >> "$GITHUB_OUTPUT"
-          # Prefer a module shard; core carries window-focus fixtures best kept hosted.
-          job="$(jq -c '(map(select(.scope != "core")) + map(select(.scope == "core"))) | first' <<< "$MACOS_JOBS")"
-          scope="$(jq -r '.scope' <<< "$job")"
-          shard="$(jq -r '.shard' <<< "$job")"
-          if [[ ! "$scope" =~ ^[a-z][a-z0-9_]{0,39}$ || ! "$shard" =~ ^[1-9]/[1-9]$ ]]; then
-            echo 'Planned shard is not eligible; using hosted.' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          nonce="$(openssl rand -hex 32)"
-          started="$SECONDS"
-          deadline="$(( $(date +%s) + 60 ))"
-          request="$(jq -cn --arg parent "$GITHUB_RUN_ID" --arg pr "$PR" \
-            --arg attempt "$GITHUB_RUN_ATTEMPT" --arg base "$BASE" --arg sha "$GITHUB_SHA" \
-            --arg deadline "$deadline" --arg nonce "$nonce" --arg scope "$scope" --arg shard "$shard" \
-            '{ref:"main",inputs:{$parent,$attempt,$pr,$base,$sha,$deadline,$nonce,$scope,$shard}}')"
-          if ! response="$(api -X POST -H 'Content-Type: application/json' --data "$request" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/macos-local-tests.yml/dispatches")" ||
-             ! child="$(jq -er '.workflow_run_id | select(type == "number" and . > 0)' <<< "$response")" ||
-             [[ ! "$child" =~ ^[1-9][0-9]{0,18}$ || "$child" == "$GITHUB_RUN_ID" ]]; then
-            # A lost dispatch response may leave a child, but never an exact GO.
-            echo 'Local test dispatch not confirmed; using hosted.' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          while (( SECONDS - started < 60 )) && [ "$(date +%s)" -lt "$deadline" ]; do
-            if jobs="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$child/attempts/1/jobs?per_page=20" 2>/dev/null)" &&
-               jq -e 'any(.jobs[]; .name == "Claim local macOS tests" and
-                 .status == "in_progress" and .runner_id == 22 and .runner_name == "mgt-mac-ci" and
-                 (.labels | index("mgt-local-xcode-27-3") != null) and
-                 any(.steps[]; .name == "Ready before checkout" and .conclusion == "success"))' <<< "$jobs" >/dev/null &&
-               claimed_at="$(date +%s)" &&
-               (( SECONDS - started < 60 && claimed_at >= deadline - 60 && claimed_at < deadline )); then
-              # Only this in-window observation can authorize work. From here the
-              # claimed shard is local only: a failed handoff fails the check.
-              jq -cn --arg parent "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
-                --arg pr "$PR" --arg sha "$GITHUB_SHA" --arg child "$child" \
-                --arg deadline "$deadline" --arg nonce "$nonce" --argjson claimed_at "$claimed_at" \
-                --arg scope "$scope" --arg shard "$shard" \
-                '{$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,$claimed_at,$scope,$shard}' > "$RUNNER_TEMP/local-tests-go.json"
-              echo "child=$child" >> "$GITHUB_OUTPUT"
-              echo "local_job=$job" >> "$GITHUB_OUTPUT"
-              echo "hosted_jobs=$(jq -c --argjson job "$job" 'map(select(. != $job))' <<< "$MACOS_JOBS")" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            sleep 1
-          done
-          api -X POST "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$child/cancel" >/dev/null 2>&1 || true
-          echo 'The Mac did not claim the test shard within 60 seconds; using hosted.' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Authorize exactly the child that claimed the shard
-        id: grant
-        if: steps.offer.outputs.child != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: local-tests-go-${{ github.run_attempt }}-${{ steps.offer.outputs.child }}
-          path: ${{ runner.temp }}/local-tests-go.json
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Verify the authorization artifact exists
-        id: commit
-        if: steps.offer.outputs.child != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHILD: ${{ steps.offer.outputs.child }}
-          ARTIFACT: ${{ steps.grant.outputs.artifact-id }}
-          LOCAL_JOB: ${{ steps.offer.outputs.local_job }}
-        shell: bash
-        run: |
-          # An ambiguous upload must fail the check, never start a second run.
-          [[ "$ARTIFACT" =~ ^[1-9][0-9]{0,18}$ ]]
-          auth="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 16000 \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header 'Accept: application/vnd.github+json' \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT")"
-          jq -e --arg expected "local-tests-go-$GITHUB_RUN_ATTEMPT-$CHILD" --arg id "$ARTIFACT" \
-            '.name == $expected and (.id | tostring) == $id and .expired == false' <<< "$auth" >/dev/null
-          echo "child=$CHILD" >> "$GITHUB_OUTPUT"
-          echo "Local macOS tests $LOCAL_JOB claimed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CHILD" >> "$GITHUB_STEP_SUMMARY"
-
-  local_tests_result:
-    needs: claim_tests
-    if: ${{ !cancelled() && needs.claim_tests.result == 'success' && needs.claim_tests.outputs.child != '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 10
     permissions:
       actions: read
+      contents: read
+    outputs:
+      passed: ${{ steps.plan.outputs.passed }}
+      app: ${{ steps.plan.outputs.app }}
+      diagnostics: ${{ steps.plan.outputs.diagnostics }}
+      macos_jobs: ${{ steps.plan.outputs.macos_jobs }}
     steps:
-      - name: Require the claimed shard's real outcome
+      - name: Keep the units attempt 1 verifiably finished
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          CHILD: ${{ needs.claim_tests.outputs.child }}
-          LOCAL_JOB: ${{ needs.claim_tests.outputs.local_job }}
+          APP_PLANNED: ${{ needs.scope.outputs.app }}
+          DIAGNOSTICS_PLANNED: ${{ needs.scope.outputs.diagnostics }}
+          MACOS_JOBS_PLANNED: ${{ needs.scope.outputs.macos_jobs }}
+          RACE_UNITS: ${{ needs.race.outputs.units }}
+          WORKERS: ${{ needs.offer_mac.outputs.workers }}
+          WINDOW_LOCK: ${{ needs.offer_mac.outputs.window_lock }}
+          RUNNER_2_ID: ${{ vars.MGT_LOCAL_RUNNER_2_ID }}
+          RUNNER_3_ID: ${{ vars.MGT_LOCAL_RUNNER_3_ID }}
         shell: bash
         run: |
-          [[ "$CHILD" =~ ^[1-9][0-9]{0,18}$ && "$CHILD" != "$GITHUB_RUN_ID" ]]
-          scope="$(jq -er '.scope' <<< "$LOCAL_JOB")"
-          shard="$(jq -er '.shard' <<< "$LOCAL_JOB")"
-          echo "Local macOS tests ($scope $shard): $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CHILD" >> "$GITHUB_STEP_SUMMARY"
-          while :; do
-            if run="$(curl --fail --silent --show-error --max-time 5 --max-filesize 500000 \
-                --header "Authorization: Bearer $GH_TOKEN" \
-                --header 'Accept: application/vnd.github+json' \
-                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$CHILD/attempts/1" 2>/dev/null)" &&
-               jq -e --arg id "$CHILD" '(.id | tostring) == $id and .run_attempt == 1 and
-                 .event == "workflow_dispatch" and .path == ".github/workflows/macos-local-tests.yml" and
-                 .head_branch == "main" and .status == "completed"' <<< "$run" >/dev/null; then
-              jq -r '"Local test outcome: " + (.conclusion // "missing")' <<< "$run" >> "$GITHUB_STEP_SUMMARY"
-              jq -e --arg title "Local macOS tests $scope $shard for Build 2 run $GITHUB_RUN_ID" \
-                '.conclusion == "success" and .display_title == $title' <<< "$run" >/dev/null
-              jobs="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 500000 \
-                --header "Authorization: Bearer $GH_TOKEN" \
-                --header 'Accept: application/vnd.github+json' \
-                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$CHILD/attempts/1/jobs?per_page=20")"
-              jq -e 'any(.jobs[]; .name == "Claim local macOS tests" and
-                .runner_id == 22 and .runner_name == "mgt-mac-ci" and .conclusion == "success" and
-                any(.steps[]; .name == "Run macOS tests" and .conclusion == "success"))' \
-                <<< "$jobs" >/dev/null
-              exit 0
-            fi
-            sleep 10
+          expected="$(jq -cn --arg app "$APP_PLANNED" --arg diagnostics "$DIAGNOSTICS_PLANNED" \
+            --arg jobs "$MACOS_JOBS_PLANNED" "$MGT_RACE_UNITS_JQ")"
+          jq -en --argjson expected "$expected" --argjson units "$RACE_UNITS" \
+            '$expected == $units and ($units | length) > 0' >/dev/null || { echo "Race units differ from the plan."; exit 1; }
+          workers="$(jq -c 'if type == "array" and all(.[]; type == "number") then . else [] end' <<< "${WORKERS:-[]}" 2>/dev/null)" ||
+            workers='[]'
+          runners="$(jq -cn --arg runner_2 "$RUNNER_2_ID" --arg runner_3 "$RUNNER_3_ID" --arg window_lock "${WINDOW_LOCK:-false}" \
+            "$MGT_TRUSTED_RUNNERS_JQ")"
+          api() {
+            curl --fail --silent --show-error --max-time 10 --retry 3 --retry-delay 2 --retry-all-errors \
+              --max-filesize 8000000 \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header 'Accept: application/vnd.github+json' \
+              --header 'X-GitHub-Api-Version: 2022-11-28' \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
+          }
+          state="$RUNNER_TEMP/build2-rerun"
+          mkdir -p "$state"
+          # Attempt 1's jobs: the twins, and its gate. Unreadable fails this job (re-run it).
+          : > "$state/jobs.ndjson"
+          for page in 1 2 3; do
+            listing="$(api "actions/runs/$GITHUB_RUN_ID/attempts/1/jobs?per_page=100&page=$page")"
+            jq -c '.jobs[]? | select(.run_attempt == 1)' <<< "$listing" >> "$state/jobs.ndjson"
+            [ "$(jq '.total_count // 0' <<< "$listing")" -gt $(( page * 100 )) ] || break
           done
+          # The claims and per-unit Mac results (<unit>-result): name -> commit.
+          # Refs first; race_cleanup normally deleted them, so then the SHAs it
+          # logged just before, else the last ones attempt 1's gate logged.
+          # None of these leaves every unit unverified, so all of them run hosted.
+          prefix="ci-claims/build2/$GITHUB_RUN_ID-1"
+          shas='{}'
+          source=none
+          if refs="$(api "git/matching-refs/$prefix")" &&
+             shas="$(jq -ce --arg prefix "refs/$prefix/" '
+               [.[] | select(.ref | startswith($prefix)) | {key: (.ref | ltrimstr($prefix)), value: .object.sha}] |
+               select(length > 0) | from_entries' <<< "$refs")"; then
+            source=refs
+          else
+            shas='{}'
+            for job in race_cleanup build; do
+              id="$(jq -r --arg job "$job" 'select(.name == $job) | .id' "$state/jobs.ndjson" | head -n 1)"
+              if [[ "$id" =~ ^[1-9][0-9]{0,18}$ ]] &&
+                 curl --fail --silent --show-error --location --max-time 30 --retry 3 --retry-delay 2 --retry-all-errors \
+                   --max-filesize 50000000 --header "Authorization: Bearer $GH_TOKEN" \
+                   --header 'Accept: application/vnd.github+json' \
+                   "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$state/$job.log" &&
+                 logged="$(sed -n -E 's/^[^ ]*[0-9]Z MGT_RACE_CLAIMS (\{.*\})\r?$/\1/p' "$state/$job.log" | tail -n 1)" &&
+                 [ -n "$logged" ] && shas="$(jq -ce 'select(type == "object")' <<< "$logged")"; then
+                if [ "$job" = build ]; then source="attempt 1 gate log"; else source="attempt 1 cleanup log"; fi
+                break
+              fi
+              shas='{}'
+            done
+          fi
+          # Only well-formed unit names and commit SHAs; each record is read once.
+          shas="$(jq -c 'with_entries(select((.key | test("^[a-z][a-z0-9_-]{0,59}$")) and
+                   (.value | type == "string" and test("^[a-f0-9]{40}$"))))' <<< "$shas")"
+          echo '{}' > "$state/claims.json"
+          for unit in $(jq -r 'keys[]' <<< "$shas"); do
+            sha="$(jq -r --arg unit "$unit" '.[$unit]' <<< "$shas")"
+            message=null
+            if commit="$(api "git/commits/$sha")"; then message="$(jq -c '.message // null' <<< "$commit")"; fi
+            jq -c --arg unit "$unit" --argjson message "$message" '.[$unit] = $message' \
+              "$state/claims.json" > "$state/claims.next" && mv "$state/claims.next" "$state/claims.json"
+          done
+          echo '{}' > "$state/children.json"
+          for child in $(jq -r '.[]' <<< "$workers"); do
+            if run="$(api "actions/runs/$child/attempts/1")" &&
+               child_jobs="$(api "actions/runs/$child/attempts/1/jobs?per_page=20")"; then
+              jq -c --arg child "$child" --argjson run "$run" --argjson jobs "$child_jobs" \
+                '.[$child] = {run: $run, jobs: ($jobs.jobs // [])}' "$state/children.json" > "$state/children.next" &&
+                mv "$state/children.next" "$state/children.json"
+            fi
+          done
+          verdicts="$(jq -n --argjson parent "$GITHUB_RUN_ID" --argjson units "$RACE_UNITS" \
+            --slurpfile claims "$state/claims.json" --slurpfile jobs "$state/jobs.ndjson" \
+            --slurpfile children "$state/children.json" --argjson workers "$workers" --argjson runners "$runners" \
+            '{parent: $parent, units: $units, claims: $claims[0], jobs: $jobs, children: $children[0],
+              workers: $workers, runners: $runners}' | jq -c "$MGT_RACE_GATE_JQ")"
+          {
+            echo "Claims from: $source"
+            jq -r '.[] | "\(.id): \(if .state == "pass" then "kept from attempt 1" else "runs hosted" end) (\(.state), \(.why))"' <<< "$verdicts"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          # Anything but a verified pass (fail, or still waiting) runs hosted now.
+          rest="$(jq -c --argjson verdicts "$verdicts" \
+            '[.[] | select(.id as $id | ($verdicts | any(.[]; .id == $id and .state == "pass")) | not)]' <<< "$RACE_UNITS")"
+          {
+            echo "passed=$(jq -c '[.[] | select(.state == "pass") | .id]' <<< "$verdicts")"
+            echo "app=$(jq -r 'any(.[]; .kind == "app")' <<< "$rest")"
+            echo "diagnostics=$(jq -c '[.[] | select(.kind == "diagnostic") | .game]' <<< "$rest")"
+            echo "macos_jobs=$(jq -c '[.[] | select(.kind == "tests") | {scope, shard}]' <<< "$rest")"
+          } >> "$GITHUB_OUTPUT"
 
+  # The hosted jobs. They run everything whenever this run does not race, and
+  # after a failed-only rerun of a race exactly the units `rerun_plan` lists
+  # (those without a verified winner in attempt 1); their steps (anchored
+  # below) are the race twins' steps too. In a twin that
+  # lost its unit's claim the claim step sets MGT_RACE_LOST and every later step
+  # skips; nothing sets it here, so the guard is a no-op in these jobs.
   app:
-    needs: scope
+    needs: [scope, race, rerun_plan]
     if: >-
-      ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' && needs.scope.outputs.app == 'true' }}
+      ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' &&
+          ((needs.race.outputs.enabled != 'true' && needs.scope.outputs.app == 'true') ||
+           (github.run_attempt != 1 && needs.race.outputs.enabled == 'true' &&
+            needs.rerun_plan.result == 'success' && needs.rerun_plan.outputs.app == 'true')) }}
     runs-on: xcode-27
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       DIAGNOSTICS_JSON: ${{ needs.scope.outputs.diagnostics }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - &checkout
+        if: env.MGT_RACE_LOST != '1'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/macos-python
+      - &python
+        if: env.MGT_RACE_LOST != '1'
+        uses: ./.github/actions/macos-python
 
-      - name: Restore Lua 5.2
-        if: runner.environment == 'github-hosted'
+      - &restore_lua
+        name: Restore Lua 5.2
+        if: runner.environment == 'github-hosted' && env.MGT_RACE_LOST != '1'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/ci-prerequisites
           key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
 
-      - name: Install Lua 5.2
+      - &install_lua
+        name: Install Lua 5.2
+        if: env.MGT_RACE_LOST != '1'
         run: bash Tools/ci_prerequisites/lua52.sh
 
-      - name: Build unified and planned diagnostic Apps
+      - &build_app
+        name: Build unified and planned diagnostic Apps
+        if: env.MGT_RACE_LOST != '1'
         shell: bash
         run: |
           started=$SECONDS
@@ -448,12 +637,14 @@ jobs:
           ./build.sh --all | tee -a "$build_log"
           # Verify a fresh extraction of the ZIP; the next step uploads this file unchanged.
           archive="$RUNNER_TEMP/MacGamingTrainer.zip"
-          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers
+          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
           shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
           for game in $(jq -r '.[]' <<< "$DIAGNOSTICS_JSON"); do
             echo "==> Diagnostic App ($game)"
             ./build.sh "$game" | tee -a "$build_log"
-            python3 Tools/verify_module_build.py "$game" --linked-sdk "$MGT_PACKAGING_SDK"
+            diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$game.zip"
+            python3 Tools/verify_module_build.py "$game" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
+            shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
           done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -464,53 +655,47 @@ jobs:
           retention-days: 14
 
   diagnostics:
-    needs: [scope, claim_local]
+    needs: [scope, race, rerun_plan]
     if: >-
-      ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' && needs.scope.outputs.app != 'true' &&
-          (needs.claim_local.result == 'skipped' ||
-            (needs.claim_local.result == 'success' && needs.claim_local.outputs.child == '')) &&
-          needs.scope.outputs.diagnostics != '[]' }}
+      ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' &&
+          ((needs.race.outputs.enabled != 'true' && needs.scope.outputs.app != 'true' &&
+            needs.scope.outputs.diagnostics != '[]') ||
+           (github.run_attempt != 1 && needs.race.outputs.enabled == 'true' &&
+            needs.rerun_plan.result == 'success' && needs.rerun_plan.outputs.diagnostics != '[]')) }}
     runs-on: xcode-27
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        game: ${{ fromJSON(needs.scope.outputs.diagnostics) }}
+        game: ${{ fromJSON(needs.rerun_plan.outputs.diagnostics || needs.scope.outputs.diagnostics) }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       MGT_DIAGNOSTIC_GAME: ${{ matrix.game }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
+      - *checkout
+      - *python
+      - *restore_lua
+      - *install_lua
 
-      - uses: ./.github/actions/macos-python
-
-      - name: Restore Lua 5.2
-        if: runner.environment == 'github-hosted'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/ci-prerequisites
-          key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
-
-      - name: Install Lua 5.2
-        run: bash Tools/ci_prerequisites/lua52.sh
-
-      - name: Build and verify diagnostic App
+      - &build_diagnostic
+        name: Build and verify diagnostic App
+        if: env.MGT_RACE_LOST != '1'
         run: |
+          # shellcheck disable=SC2034 # read by the trap
           started=$SECONDS
           trap 'echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           ./build.sh "$MGT_DIAGNOSTIC_GAME"
-          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --linked-sdk "$MGT_PACKAGING_SDK"
+          diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$MGT_DIAGNOSTIC_GAME.zip"
+          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
+          shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
 
   tests:
-    needs: [scope, claim_tests]
-    # A shard claimed by the Mac is removed here; claim_tests is skipped (empty
-    # output) whenever the PR is not eligible, so the full plan runs hosted.
+    needs: [scope, race, rerun_plan]
     if: >-
       ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run == 'true' &&
-          (needs.claim_tests.result == 'skipped' || needs.claim_tests.result == 'success') &&
-          (needs.claim_tests.outputs.hosted_jobs || needs.scope.outputs.macos_jobs) != '[]' }}
+          ((needs.race.outputs.enabled != 'true' && needs.scope.outputs.macos_jobs != '[]') ||
+           (github.run_attempt != 1 && needs.race.outputs.enabled == 'true' &&
+            needs.rerun_plan.result == 'success' && needs.rerun_plan.outputs.macos_jobs != '[]')) }}
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
@@ -518,20 +703,19 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        job: ${{ fromJSON(needs.claim_tests.outputs.hosted_jobs || needs.scope.outputs.macos_jobs) }}
+        job: ${{ fromJSON(needs.rerun_plan.outputs.macos_jobs || needs.scope.outputs.macos_jobs) }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       # tests/macos_fixture_policy.py checks this against its hosted profile.
       MGT_MACOS_RUNNER_LABEL: macos-26
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
+      - *checkout
+      - *python
 
-      - uses: ./.github/actions/macos-python
-
-      - name: Configure Swift test cache
+      - &configure_swift_cache
+        name: Configure Swift test cache
         id: swift-cache
+        if: env.MGT_RACE_LOST != '1'
         env:
           TARGET_SCOPE: ${{ matrix.job.scope }}
           TARGET_SHARD: ${{ matrix.job.shard }}
@@ -559,8 +743,9 @@ jobs:
           ' "$TARGET_SCOPE")"
           echo "scope=$scope_hash" >> "$GITHUB_OUTPUT"
 
-      - name: Restore compiled Swift test modules
-        if: runner.environment == 'github-hosted'
+      - &restore_swift_tests
+        name: Restore compiled Swift test modules
+        if: runner.environment == 'github-hosted' && env.MGT_RACE_LOST != '1'
         id: swift-restore
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -571,26 +756,32 @@ jobs:
             mgt-swift-tests-v3-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.scope }}-${{ steps.swift-cache.outputs.shard_id }}-
             mgt-swift-tests-v3-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.scope }}-
 
-      - name: Restore Lua 5.2
-        if: runner.environment == 'github-hosted' && matrix.job.scope != 'core'
+      - &restore_lua_tests
+        name: Restore Lua 5.2
+        if: runner.environment == 'github-hosted' && matrix.job.scope != 'core' && env.MGT_RACE_LOST != '1'
         id: lua-restore
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/ci-prerequisites
           key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
 
-      - name: Install Lua 5.2
-        if: matrix.job.scope != 'core'
+      - &install_lua_tests
+        name: Install Lua 5.2
+        if: matrix.job.scope != 'core' && env.MGT_RACE_LOST != '1'
         run: bash Tools/ci_prerequisites/lua52.sh
 
-      - name: Run macOS tests (${{ matrix.job.scope }} ${{ matrix.job.shard }})
+      - &run_tests
+        name: Run macOS tests (${{ matrix.job.scope }} ${{ matrix.job.shard }})
+        if: env.MGT_RACE_LOST != '1'
         run: |
+          # shellcheck disable=SC2034 # read by the trap
           started=$SECONDS
           trap 'echo "macOS test (${{ matrix.job.scope }} ${{ matrix.job.shard }}) duration: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           bash Tools/run_macos_checks.sh --scope "${{ matrix.job.scope }}" --shard "${{ matrix.job.shard }}"
 
-      - name: Report test cache restores
-        if: always()
+      - &report_test_caches
+        name: Report test cache restores
+        if: always() && env.MGT_RACE_LOST != '1'
         env:
           SWIFT_HIT: ${{ steps.swift-restore.outputs.cache-hit }}
           LUA_HIT: ${{ steps.lua-restore.outputs.cache-hit }}
@@ -598,16 +789,222 @@ jobs:
           echo "Swift exact cache hit: ${SWIFT_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
           echo "Lua exact cache hit: ${LUA_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
 
-  # The required check. It passes only when every planned test and App build passes,
-  # or for documentation-only changes.
+  # The race twins: each claims its unit as its first step, before checkout.
+  # If the Mac (or nobody else) holds the claim already, the twin does no work
+  # and ends green within seconds of getting a runner. `build` does not wait for
+  # these jobs; it waits for each unit's winner through the claims.
+  race_app:
+    name: race app
+    needs: [scope, race]
+    if: >-
+      ${{ !cancelled() && needs.race.result == 'success' && needs.race.outputs.enabled == 'true' &&
+          github.run_attempt == 1 && needs.race.outputs.app == 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DIAGNOSTICS_JSON: ${{ needs.scope.outputs.diagnostics }}
+      MGT_RACE_UNIT: app
+    steps:
+      - &race_claim
+        name: Claim this unit before the Mac
+        env:
+          MGT_RACE_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 -I - <<'PY'
+          # --- race claim helper: keep identical in build2-macos.yml and macos-local-tests.yml ---
+          import json
+          import os
+          import re
+          import secrets
+          import time
+          from http.client import HTTPException
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          UNIT = re.compile(r"^[a-z][a-z0-9_-]{0,59}$")
+          SHA = re.compile(r"^[a-f0-9]{40}$")
+          CLAIM_HEADER = "build2-race-claim v1"
+
+
+          class ClaimUnknown(Exception):
+              """A claim may exist but its holder is unknown: the unit must neither run nor pass."""
+
+
+          class Race:
+              """At most one claimant per unit: GitHub creates refs/<prefix>/<unit> only once."""
+
+              def __init__(self, token, prefix, pause=2.0):
+                  self.token, self.prefix, self.pause, self.tree = token, prefix, pause, None
+
+              def api(self, method, path, body=None):
+                  url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/{path}"
+                  data = None if body is None else json.dumps(body).encode()
+                  request = Request(url, data=data, method=method)
+                  request.add_unredirected_header("Authorization", f"Bearer {self.token}")
+                  request.add_header("Accept", "application/vnd.github+json")
+                  request.add_header("X-GitHub-Api-Version", "2022-11-28")
+                  if data is not None:
+                      request.add_header("Content-Type", "application/json")
+                  try:
+                      with urlopen(request, timeout=10) as response:
+                          return response.status, json.loads(response.read(2_000_000) or b"null")
+                  except HTTPError as error:
+                      return error.code, None
+                  except (HTTPException, OSError, ValueError):
+                      return 0, None
+
+              def holder(self, unit):
+                  """The commit holding the unit's claim, or None while nobody holds it."""
+                  name = f"refs/{self.prefix}/{unit}"
+                  for _ in range(3):
+                      status, ref = self.api("GET", f"git/ref/{self.prefix}/{unit}")
+                      if status == 404:
+                          return None
+                      target = ref.get("object") if isinstance(ref, dict) else None
+                      if (status == 200 and isinstance(target, dict) and ref.get("ref") == name
+                              and SHA.match(str(target.get("sha")))):
+                          return target["sha"]
+                      time.sleep(self.pause)
+                  raise ClaimUnknown(f"Cannot read the claim for {unit}.")
+
+              def claim(self, unit, merge_sha, record):
+                  """True: this caller holds the unit. False: another does. None: nothing was created."""
+                  if not UNIT.match(unit) or not SHA.match(merge_sha):
+                      raise ValueError(f"Not a race unit or commit: {unit!r} {merge_sha!r}")
+                  if self.tree is None:
+                      status, commit = self.api("GET", f"git/commits/{merge_sha}")
+                      tree = commit.get("tree") if isinstance(commit, dict) else None
+                      if status != 200 or not isinstance(tree, dict) or not SHA.match(str(tree.get("sha"))):
+                          return None
+                      self.tree = tree["sha"]
+                  # The record names the claimant; its nonce makes this commit (and so the ref's target) ours alone.
+                  body = {**record, "unit": unit, "nonce": secrets.token_hex(16)}
+                  message = CLAIM_HEADER + "\n" + json.dumps(body, sort_keys=True, separators=(",", ":")) + "\n"
+                  mine = None
+                  for _ in range(3):
+                      status, commit = self.api("POST", "git/commits", {"message": message, "tree": self.tree, "parents": []})
+                      if status == 201 and isinstance(commit, dict) and SHA.match(str(commit.get("sha"))):
+                          mine = commit["sha"]
+                          break
+                      time.sleep(self.pause)
+                  if mine is None:
+                      return None
+                  for _ in range(3):
+                      # Creating a ref that exists fails (422): this is the atomic step.
+                      status, _ = self.api("POST", "git/refs", {"ref": f"refs/{self.prefix}/{unit}", "sha": mine})
+                      if status == 201:
+                          return True
+                      # Taken, or a lost answer to our own create: the ref's target decides.
+                      held = self.holder(unit)
+                      if held is not None:
+                          return held == mine
+                      time.sleep(self.pause)
+                  raise ClaimUnknown(f"Cannot tell whether {unit} was claimed.")
+          # --- end race claim helper ---
+
+
+          unit = os.environ["MGT_RACE_UNIT"]
+          parent, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
+          race = Race(os.environ.pop("MGT_RACE_TOKEN"), f"ci-claims/build2/{parent}-{attempt}")
+          record = {"parent": parent, "attempt": attempt, "side": "hosted", "run": parent, "job": f"race {unit}"}
+          won = race.claim(unit, os.environ["GITHUB_SHA"], record)
+          if won is None:
+              raise SystemExit(f"Could not create a claim for {unit}; failing so that build cannot pass without it.")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              if won:
+                  summary.write(f"This hosted job claimed {unit} and runs it.\n")
+              else:
+                  summary.write(f"{unit} was claimed first elsewhere; this hosted twin does no work.\n")
+          if not won:
+              with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+                  env.write("MGT_RACE_LOST=1\n")
+          PY
+
+      - *checkout
+      - *python
+      - *restore_lua
+      - *install_lua
+      - *build_app
+
+  race_diagnostics:
+    name: race diagnostic-${{ matrix.game }}
+    needs: [scope, race]
+    if: >-
+      ${{ !cancelled() && needs.race.result == 'success' && needs.race.outputs.enabled == 'true' &&
+          github.run_attempt == 1 && needs.race.outputs.diagnostics != '[]' }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        game: ${{ fromJSON(needs.race.outputs.diagnostics) }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      MGT_DIAGNOSTIC_GAME: ${{ matrix.game }}
+      MGT_RACE_UNIT: diagnostic-${{ matrix.game }}
+    steps:
+      - *race_claim
+      - *checkout
+      - *python
+      - *restore_lua
+      - *install_lua
+      - *build_diagnostic
+
+  race_tests:
+    name: race ${{ matrix.job.id }}
+    needs: [scope, race]
+    if: >-
+      ${{ !cancelled() && needs.race.result == 'success' && needs.race.outputs.enabled == 'true' &&
+          github.run_attempt == 1 && needs.race.outputs.test_units != '[]' }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        job: ${{ fromJSON(needs.race.outputs.test_units) }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      MGT_MACOS_RUNNER_LABEL: macos-26
+      MGT_RACE_UNIT: ${{ matrix.job.id }}
+    steps:
+      - *race_claim
+      - *checkout
+      - *python
+      - *configure_swift_cache
+      - *restore_swift_tests
+      - *restore_lua_tests
+      - *install_lua_tests
+      - *run_tests
+      - *report_test_caches
+
+  # The required check. Without a race it passes only when every planned hosted
+  # job passed (or for documentation-only changes). With a race it re-derives
+  # the units from the plan and passes only once every unit is claimed and its
+  # winner, hosted twin or trusted Mac worker, actually ran it successfully. It
+  # never waits for a twin that lost (it may still sit in the hosted queue).
   build:
-    needs: [scope, app, diagnostics, tests, claim_local, local_diagnostic_result, claim_tests, local_tests_result]
+    needs: [scope, race, offer_mac, rerun_plan, app, diagnostics, tests]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # A race waits for its slowest unit, hosted Mac queue time included, so it
+    # gets GitHub's maximum job time (360 minutes); otherwise it takes seconds.
+    timeout-minutes: 360
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Require every macOS job
         env:
+          GH_TOKEN: ${{ github.token }}
           SCOPE: ${{ needs.scope.result }}
           RUN: ${{ needs.scope.outputs.run }}
           APP_PLANNED: ${{ needs.scope.outputs.app }}
@@ -616,42 +1013,212 @@ jobs:
           APP: ${{ needs.app.result }}
           TESTS: ${{ needs.tests.result }}
           DIAGNOSTICS: ${{ needs.diagnostics.result }}
-          CLAIM: ${{ needs.claim_local.result }}
-          LOCAL_CHILD: ${{ needs.claim_local.outputs.child }}
-          LOCAL_DIAGNOSTIC: ${{ needs.local_diagnostic_result.result }}
-          CLAIM_TESTS: ${{ needs.claim_tests.result }}
-          LOCAL_TEST_CHILD: ${{ needs.claim_tests.outputs.child }}
-          LOCAL_TEST_JOB: ${{ needs.claim_tests.outputs.local_job }}
-          HOSTED_JOBS: ${{ needs.claim_tests.outputs.hosted_jobs }}
-          LOCAL_TESTS: ${{ needs.local_tests_result.result }}
+          RACE: ${{ needs.race.result }}
+          RACE_ENABLED: ${{ needs.race.outputs.enabled }}
+          RACE_UNITS: ${{ needs.race.outputs.units }}
+          WORKERS: ${{ needs.offer_mac.outputs.workers }}
+          WINDOW_LOCK: ${{ needs.offer_mac.outputs.window_lock }}
+          RUNNER_2_ID: ${{ vars.MGT_LOCAL_RUNNER_2_ID }}
+          RUNNER_3_ID: ${{ vars.MGT_LOCAL_RUNNER_3_ID }}
+          RERUN_PLAN: ${{ needs.rerun_plan.result }}
+          RERUN_PASSED: ${{ needs.rerun_plan.outputs.passed }}
+          RERUN_APP: ${{ needs.rerun_plan.outputs.app }}
+          RERUN_DIAGNOSTICS: ${{ needs.rerun_plan.outputs.diagnostics }}
+          RERUN_MACOS_JOBS: ${{ needs.rerun_plan.outputs.macos_jobs }}
+          MGT_RACE_POLL_SECONDS: '30'
+        shell: bash
         run: |
-          echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS claim=$CLAIM local_diagnostic=$LOCAL_DIAGNOSTIC claim_tests=$CLAIM_TESTS local_tests=$LOCAL_TESTS"
+          echo "scope=$SCOPE run=$RUN race=$RACE enabled=$RACE_ENABLED app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS"
           [ "$SCOPE" = success ] || exit 1
           [ "$RUN" = true ] || { echo "Only non-build documentation changed."; exit 0; }
-          [ "$CLAIM_TESTS" = skipped ] || [ "$CLAIM_TESTS" = success ] || exit 1
-          if [ -n "$LOCAL_TEST_CHILD" ]; then
-            # Every planned shard ran exactly once: the claimed one locally, the rest hosted.
-            [ "$LOCAL_TESTS" = success ] || exit 1
-            jq -en --argjson planned "$MACOS_JOBS_PLANNED" --argjson local "$LOCAL_TEST_JOB" --argjson hosted "$HOSTED_JOBS" \
-              '($planned | index([$local])) != null and ($hosted + [$local] | sort) == ($planned | sort) and
-               ($hosted | length) == ($planned | length) - 1' >/dev/null || exit 1
-            echo "Local Mac ran macOS tests: $LOCAL_TEST_JOB"
-            if [ "$HOSTED_JOBS" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
-          elif [ "$MACOS_JOBS_PLANNED" != '[]' ]; then
-            [ "$LOCAL_TESTS" = skipped ] && [ "$TESTS" = success ] || exit 1
-            # Without a claim the hosted matrix must be the whole plan.
-            [ -z "$HOSTED_JOBS" ] || jq -en --argjson planned "$MACOS_JOBS_PLANNED" --argjson hosted "$HOSTED_JOBS" \
-              '$hosted == $planned' >/dev/null || exit 1
-          else
-            [ "$TESTS" = skipped ] || exit 1
+          if [ "$RACE" = success ] && [ "$RACE_ENABLED" = true ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            # Every planned unit, exactly as planned, and nothing ran outside the race.
+            expected="$(jq -cn --arg app "$APP_PLANNED" --arg diagnostics "$DIAGNOSTICS_PLANNED" \
+              --arg jobs "$MACOS_JOBS_PLANNED" "$MGT_RACE_UNITS_JQ")" || exit 1
+            jq -en --argjson expected "$expected" --argjson units "$RACE_UNITS" \
+              '$expected == $units and ($units | length) > 0' >/dev/null || { echo "Race units differ from the plan."; exit 1; }
+            [ "$APP" = skipped ] && [ "$DIAGNOSTICS" = skipped ] && [ "$TESTS" = skipped ] || exit 1
+            workers="$(jq -c 'if type == "array" and all(.[]; type == "number") then . else [] end' <<< "${WORKERS:-[]}" 2>/dev/null)" ||
+              workers='[]'
+            runners="$(jq -cn --arg runner_2 "$RUNNER_2_ID" --arg runner_3 "$RUNNER_3_ID" --arg window_lock "${WINDOW_LOCK:-false}" \
+              "$MGT_TRUSTED_RUNNERS_JQ")"
+            prefix="ci-claims/build2/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            api() {
+              curl --fail --silent --show-error --max-time 10 --max-filesize 8000000 \
+                --header "Authorization: Bearer $GH_TOKEN" \
+                --header 'Accept: application/vnd.github+json' \
+                --header 'X-GitHub-Api-Version: 2022-11-28' \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
+            }
+            state="$RUNNER_TEMP/build2-race"
+            mkdir -p "$state"
+            echo '{}' > "$state/records.json"
+            echo '{}' > "$state/children.json"
+            failed_reads=0
+            while :; do
+              # One read of the claims; records are immutable, so each is read once.
+              if refs="$(api "git/matching-refs/$prefix")" &&
+                 jq -e 'type == "array"' <<< "$refs" >/dev/null; then
+                for sha in $(jq -r --arg prefix "refs/$prefix/" --slurpfile known "$state/records.json" '
+                    [.[] | select(.ref | startswith($prefix)) | .object.sha | select(type == "string" and test("^[a-f0-9]{40}$"))] |
+                    unique | .[] | select(. as $sha | $known[0] | has($sha) | not)' <<< "$refs"); do
+                  if commit="$(api "git/commits/$sha")"; then
+                    jq -c --arg sha "$sha" --argjson commit "$commit" '.[$sha] = ($commit.message // "")' \
+                      "$state/records.json" > "$state/records.next" && mv "$state/records.next" "$state/records.json"
+                  fi
+                done
+                jq -c --arg prefix "refs/$prefix/" --slurpfile records "$state/records.json" '
+                  [.[] | select(.ref | startswith($prefix)) |
+                   {key: (.ref | ltrimstr($prefix)), value: ($records[0][.object.sha] // null)}] | from_entries' \
+                  <<< "$refs" > "$state/claims.json"
+                # Log each new set of claim commits: after race_cleanup deletes
+                # the refs, a failed-only rerun reads the last one (rerun_plan).
+                logged="$(jq -c --arg prefix "refs/$prefix/" '
+                  [.[] | select(.ref | startswith($prefix)) | {key: (.ref | ltrimstr($prefix)), value: .object.sha}] |
+                  from_entries' <<< "$refs")"
+                if [ "$logged" != "${last_logged:-}" ]; then
+                  echo "MGT_RACE_CLAIMS $logged"
+                  last_logged="$logged"
+                fi
+                # This attempt's jobs (twins included) and each Mac worker until it completes.
+                jobs_ok=true
+                : > "$state/jobs.ndjson"
+                for page in 1 2 3; do
+                  if listing="$(api "actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100&page=$page")"; then
+                    jq -c '.jobs[]?' <<< "$listing" >> "$state/jobs.ndjson"
+                    [ "$(jq '.total_count // 0' <<< "$listing")" -gt $(( page * 100 )) ] || break
+                  else
+                    jobs_ok=false
+                    break
+                  fi
+                done
+                for child in $(jq -r '.[]' <<< "$workers"); do
+                  if ! jq -e --arg child "$child" '.[$child].run.status == "completed"' "$state/children.json" >/dev/null &&
+                     run="$(api "actions/runs/$child/attempts/1")" &&
+                     child_jobs="$(api "actions/runs/$child/attempts/1/jobs?per_page=20")"; then
+                    jq -c --arg child "$child" --argjson run "$run" --argjson jobs "$child_jobs" \
+                      '.[$child] = {run: $run, jobs: ($jobs.jobs // [])}' "$state/children.json" > "$state/children.next" &&
+                      mv "$state/children.next" "$state/children.json"
+                  fi
+                done
+                if [ "$jobs_ok" = true ]; then
+                  failed_reads=0
+                  verdicts="$(jq -n --argjson parent "$GITHUB_RUN_ID" --argjson units "$RACE_UNITS" \
+                    --slurpfile claims "$state/claims.json" --slurpfile jobs "$state/jobs.ndjson" \
+                    --slurpfile children "$state/children.json" --argjson workers "$workers" --argjson runners "$runners" \
+                    '{parent: $parent, units: $units, claims: $claims[0], jobs: $jobs, children: $children[0],
+                      workers: $workers, runners: $runners}' | jq -c "$MGT_RACE_GATE_JQ")"
+                  if jq -e 'any(.[]; .state == "fail")' <<< "$verdicts" >/dev/null ||
+                     jq -e 'all(.[]; .state == "pass")' <<< "$verdicts" >/dev/null; then
+                    jq -r '.[] | "\(.id): \(.state), \(.why)"' <<< "$verdicts" | tee -a "$GITHUB_STEP_SUMMARY"
+                    jq -e 'all(.[]; .state == "pass")' <<< "$verdicts" >/dev/null || {
+                      echo "A unit failed or was never run. Re-run failed jobs runs only the units without a verified winner, hosted; Re-run all jobs runs everything hosted." | tee -a "$GITHUB_STEP_SUMMARY"
+                      exit 1
+                    }
+                    exit 0
+                  fi
+                  jq -r '[.[] | select(.state == "wait") | "\(.id) (\(.why))"] | "Waiting for: " + join(", ")' <<< "$verdicts"
+                else
+                  failed_reads=$(( failed_reads + 1 ))
+                fi
+              else
+                failed_reads=$(( failed_reads + 1 ))
+              fi
+              # GitHub API trouble for ~10 minutes fails closed rather than passing anything.
+              [ "$failed_reads" -lt 20 ] || { echo "Cannot read the race state from GitHub."; exit 1; }
+              sleep "$MGT_RACE_POLL_SECONDS"
+            done
           fi
-          [ "$CLAIM" = skipped ] || [ "$CLAIM" = success ] || exit 1
-          if [ -n "$LOCAL_CHILD" ]; then
-            [ "$APP_PLANNED" != true ] && [ "$DIAGNOSTICS_PLANNED" = '["hades"]' ] &&
-              [ "$DIAGNOSTICS" = skipped ] && [ "$LOCAL_DIAGNOSTIC" = success ]
-          elif [ "$APP_PLANNED" = true ]; then
-            [ "$APP" = success ] && [ "$DIAGNOSTICS" = skipped ]
+          if [ "$RACE_ENABLED" = true ] && [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+            # A failed-only rerun of a race (see rerun_plan): units with a verified
+            # winner in attempt 1 count; exactly the others ran hosted now and passed.
+            [ "$RERUN_PLAN" = success ] || {
+              echo "Cannot tell which raced units still need to run; use Re-run all jobs to run everything hosted."
+              exit 1
+            }
+            expected="$(jq -cn --arg app "$APP_PLANNED" --arg diagnostics "$DIAGNOSTICS_PLANNED" \
+              --arg jobs "$MACOS_JOBS_PLANNED" "$MGT_RACE_UNITS_JQ")" || exit 1
+            jq -en --argjson expected "$expected" --argjson units "$RACE_UNITS" \
+              '$expected == $units and ($units | length) > 0' >/dev/null || { echo "Race units differ from the plan."; exit 1; }
+            # The hosted remainder is exactly the units not kept: none dropped, none twice.
+            jq -en --argjson units "$RACE_UNITS" --argjson passed "${RERUN_PASSED:-null}" --arg app "$RERUN_APP" \
+              --argjson diagnostics "${RERUN_DIAGNOSTICS:-null}" --argjson jobs "${RERUN_MACOS_JOBS:-null}" '
+              (($units | map(.id)) as $ids |
+               ($passed | type == "array" and all(.[]; type == "string") and (unique | length) == length) and
+               ($passed | all(.[]; . as $id | $ids | index([$id]) != null)) and
+               ([$units[] | select(.id as $id | ($passed | index([$id])) == null)] as $rest |
+                ($app == (if any($rest[]; .kind == "app") then "true" else "false" end)) and
+                ($diagnostics == [$rest[] | select(.kind == "diagnostic") | .game]) and
+                ($jobs == [$rest[] | select(.kind == "tests") | {scope, shard}])))' >/dev/null || {
+              echo "The rerun plan does not cover the raced units exactly."
+              exit 1
+            }
+            if [ "$RERUN_APP" = true ]; then [ "$APP" = success ]; else [ "$APP" = skipped ]; fi || exit 1
+            if [ "$RERUN_DIAGNOSTICS" != '[]' ]; then [ "$DIAGNOSTICS" = success ]; else [ "$DIAGNOSTICS" = skipped ]; fi || exit 1
+            if [ "$RERUN_MACOS_JOBS" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
+            echo "Kept from attempt 1 (verified winners): $RERUN_PASSED"
+            echo "Ran hosted in attempt $GITHUB_RUN_ATTEMPT: app=$RERUN_APP diagnostics=$RERUN_DIAGNOSTICS tests=$RERUN_MACOS_JOBS"
+            exit 0
+          fi
+          # A race attempt whose race job did not finish cleanly never passes hosted.
+          [ "$RACE_ENABLED" != true ] || { echo "This run raced the Mac; use Re-run all jobs to run everything hosted."; exit 1; }
+          if [ "$MACOS_JOBS_PLANNED" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
+          if [ "$APP_PLANNED" = true ]; then
+            [ "$APP" = success ] && [ "$DIAGNOSTICS" = skipped ] || exit 1
+            echo "Built hosted with Xcode 27.2: unified App and diagnostics $DIAGNOSTICS_PLANNED"
           else
             [ "$APP" = skipped ] || exit 1
-            if [ "$DIAGNOSTICS_PLANNED" != '[]' ]; then [ "$DIAGNOSTICS" = success ]; else [ "$DIAGNOSTICS" = skipped ]; fi
+            if [ "$DIAGNOSTICS_PLANNED" != '[]' ]; then [ "$DIAGNOSTICS" = success ]; else [ "$DIAGNOSTICS" = skipped ]; fi || exit 1
+            [ "$DIAGNOSTICS_PLANNED" = '[]' ] || echo "Built hosted with Xcode 27.2: diagnostic Apps $DIAGNOSTICS_PLANNED"
           fi
+
+  # After every twin and the gate: mark the race closed, stop Mac workers that
+  # never started, log the final claims and per-unit results (for a failed-only
+  # rerun), and delete this run's claim and result refs. Best effort; it never
+  # affects `build`. Workers check the closed marker before each claim.
+  race_cleanup:
+    needs: [race, offer_mac, race_app, race_diagnostics, race_tests, build]
+    if: ${{ always() && needs.race.result == 'success' && needs.race.outputs.enabled == 'true' && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - name: Close the race and delete its claims
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKERS: ${{ needs.offer_mac.outputs.workers }}
+        shell: bash
+        run: |
+          set +e
+          api() {
+            curl --fail --silent --show-error --max-time 10 --max-filesize 2000000 \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header 'Accept: application/vnd.github+json' \
+              --header 'X-GitHub-Api-Version: 2022-11-28' "$@"
+          }
+          repo="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"
+          prefix="ci-claims/build2/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          api -X POST -H 'Content-Type: application/json' \
+            --data "$(jq -cn --arg ref "refs/$prefix-closed" --arg sha "$GITHUB_SHA" '{$ref,$sha}')" "$repo/git/refs" >/dev/null
+          for child in $(jq -r 'if type == "array" then .[] | select(type == "number") else empty end' <<< "${WORKERS:-[]}" 2>/dev/null); do
+            if status="$(api "$repo/actions/runs/$child" | jq -r '.status')" && [ "$status" != completed ] && [ "$status" != in_progress ]; then
+              api -X POST "$repo/actions/runs/$child/cancel" >/dev/null && echo "Cancelled Mac worker run $child ($status)."
+            fi
+          done
+          deleted=0
+          refs="$(api "$repo/git/matching-refs/$prefix")" || refs='[]'
+          # The final claims and per-unit results, logged before they go: a
+          # failed-only rerun reads this (rerun_plan), as it reads the gate's log.
+          if logged="$(jq -ce --arg prefix "refs/$prefix/" '
+               [.[] | select(.ref | startswith($prefix)) | {key: (.ref | ltrimstr($prefix)), value: .object.sha}] |
+               select(length > 0) | from_entries' <<< "$refs" 2>/dev/null)"; then
+            echo "MGT_RACE_CLAIMS $logged"
+          fi
+          for ref in $(jq -r --arg prefix "refs/$prefix/" '.[]? | .ref | select(startswith($prefix))' <<< "$refs" 2>/dev/null); do
+            api -X DELETE "$repo/git/refs/${ref#refs/}" >/dev/null && deleted=$((deleted + 1))
+          done
+          api -X DELETE "$repo/git/refs/$prefix-closed" >/dev/null
+          echo "Deleted $deleted claim and result refs." >> "$GITHUB_STEP_SUMMARY"
+          exit 0

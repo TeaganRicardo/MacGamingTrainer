@@ -1,26 +1,24 @@
-"""Exercise atomic Save recovery and marker interchange on synthetic trees only."""
+"""Exercise Save recovery, marker interchange and Swift preference versions on synthetic trees."""
 
-import argparse
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
-# The standalone Swift editor path also runs under -I -S.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+from macos_fixture_watchdog_reporting import main as check_watchdog_reporting
 from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
-from reference_save_vectors import ORIGINAL, UPDATED
+
+sys.path.insert(0, str(ROOT / "Backend"))
+from core.module_manifest import SaveManagementSpec, SaveRootSpec
+from core.save_service import CoreSaveService
+from core.save_editor import CatalogSaveWorkspace, SaveDomainSpec, SaveEditorSpec, SaveFieldCatalog, SaveFieldSpec
+from core.structured_save_edit import StructuredSaveEligibility
 
 MGT_PLATFORM = "both"
 
 
 def service(home):
-    # Only the retained historical Python/Swift transaction checks need Backend.
-    sys.path.insert(0, str(ROOT / "Backend"))
-    from core.module_manifest import SaveManagementSpec, SaveRootSpec
-    from core.save_service import CoreSaveService
-
     spec = SaveManagementSpec(
         (SaveRootSpec("main", str(home / "fixture"), ("*.json", "extras/*.json")),),
         provider=None, hot_backup=True, restore_policy="stoppedOnly", staged_restore=True,
@@ -28,95 +26,110 @@ def service(home):
     return CoreSaveService("reference_fixture", spec, home / "data", lambda: False)
 
 
-def check_reference_editor(root, run):
-    fixture = ROOT / "ContractFixtures/reference_module"
-    home = root / "reference-editor"
-    slot = home / "ReferenceFixture/Saves/Slot1.json"
-    slot.parent.mkdir(parents=True)
-    slot.write_bytes(ORIGINAL)
-    expected = home / "expected.json"
-    expected.write_bytes(UPDATED)
-    run(home, "reference-editor", args=(fixture / "module.json", expected))
-    assert slot.read_bytes() == ORIGINAL
+def compare_paired_drafts(root, run):
+    class Codec:
+        def encode(self, doc):
+            if doc["life"] > doc["maxLife"] or doc["active"] > doc["absorbed"]:
+                raise ValueError("Invalid paired values")
+            return json.dumps(doc, sort_keys=True).encode()
 
+        def decode(self, raw):
+            return json.loads(raw)
 
-def check_paired_drafts(root, run):
-    home = root / "paired-drafts"
-    (home / "fixture").mkdir(parents=True)
-    (home / "fixture/Slot1.json").write_text(json.dumps(dict(life=70, mirror=42, maxLife=100, active=0, absorbed=0)))
+        def load(self, path):
+            return self.decode(path.read_bytes())
+
+    def write_life(doc, value):
+        doc["life"] = doc["mirror"] = value
+
+    fields = tuple(
+        SaveFieldSpec(key, "player", (key,), {"en": key}, "stats", {"en": "Stats"},
+                      "hero", {"en": "Hero"}, "integer", write=write_life if key == "life" else None)
+        for key in ("life", "maxLife", "active", "absorbed")
+    )
+    source = {"rootId": "main", "relativePath": "Slot1.json"}
+    spec = SaveEditorSpec(
+        Codec(), StructuredSaveEligibility(editor_files=lambda _: [source], is_source=lambda _: True),
+        SaveFieldCatalog((SaveDomainSpec("player", {"en": "Player"}, icon="bag"),), fields),
+    )
+    old, new = root / "python", root / "swift"
+    for home in (old, new):
+        (home / "fixture").mkdir(parents=True)
+        (home / "fixture/Slot1.json").write_bytes(Codec().encode(
+            dict(life=70, mirror=42, maxLife=100, active=0, absorbed=0)
+        ))
+    editor = CatalogSaveWorkspace.registry(lambda: service(old), spec).handle
+    opened = editor("open", {"source": source})
+    identity = {k: opened[k] for k in ("workspaceId", "baselineGeneration")}
 
     def stage(key, value):
         return dict(command="stage", entryId=key, operation="set", value=value)
 
     review = {"command": "review"}
     unstage = dict(command="unstage", entryId="maxLife")
-    # Same ordered actions/refusals as the previous Python comparison. The
-    # expectations are explicit, including the retained draft after a refusal.
-    cases = [
-        (stage("life", 70), []),
-        (stage("maxLife", 200), ["maxLife=200"]),
-        (stage("life", 150), ["maxLife=200", "life=150"]),
-        (stage("maxLife", 220), ["maxLife=220", "life=150"]),
-        (stage("maxLife", 120), ["failure"]),
-        (review, ["maxLife=220", "life=150"]),
-        (stage("life", 160), ["maxLife=220", "life=160"]),
-        (unstage, ["failure"]),
-        (review, ["maxLife=220", "life=160"]),
-        (stage("life", 70), ["maxLife=220"]),
-        (unstage, []),
-        ({"command": "cancel"}, []),
-        (stage("absorbed", 3), ["absorbed=3"]),
-        (stage("active", 2), ["absorbed=3", "active=2"]),
-        (stage("absorbed", 1), ["failure"]),
-        (review, ["absorbed=3", "active=2"]),
-        (stage("active", 3), ["absorbed=3", "active=3"]),
-        (stage("active", 0), ["absorbed=3"]),
-        (stage("absorbed", 0), []),
-        (review, []),
-        (stage("life", False), ["failure"]),
-        (stage("life", 70.0), ["failure"]),
-        (stage("absorbed", False), ["failure"]),
-        (review, []),
+    plan = [
+        stage("life", 70), stage("maxLife", 200), stage("life", 150), stage("maxLife", 220),
+        stage("maxLife", 120), review, stage("life", 160), unstage, review, stage("life", 70),
+        unstage, {"command": "cancel"}, stage("absorbed", 3), stage("active", 2),
+        stage("absorbed", 1), review, stage("active", 3), stage("active", 0), stage("absorbed", 0),
+        review, stage("life", False), stage("life", 70.0), stage("absorbed", False), review,
     ]
-    plan, expected = map(list, zip(*cases, strict=True))
-    (home / "plan.json").write_text(json.dumps(plan))
-    run(home, "paired")
-    actual = json.loads((home / "answers.json").read_text())
-    assert len(actual) == len(expected)
-    for request, observed, answer in zip(plan, actual, expected, strict=True):
-        assert observed == answer, (request, observed, answer)
+    expected = []
+    for request in plan:
+        params = identity | request
+        try:
+            result = editor(params.pop("command"), params)
+            expected.append([a["id"] + "=" + a["after"] for a in result["actions"]])
+        except ValueError:
+            expected.append(["failure"])
+    assert expected[2] == ["maxLife=200", "life=150"] and expected[13] == ["absorbed=3", "active=2"]
+    (new / "plan.json").write_text(json.dumps(plan))
+    run(new, "paired")
+    actual = json.loads((new / "answers.json").read_text())
+    assert actual == expected, [(q, a, b) for q, a, b in zip(plan, actual, expected) if a != b]
 
 
-def main(*, offline_editor_only=False):
+def main():
     with tempfile.TemporaryDirectory(prefix="mgt-save-worker-") as temporary:
         root = Path(temporary).resolve()
         binary = root / "SaveProbe"
         subprocess.run([
             "swiftc", "-swift-version", "6", *LINUX_FLAGS, ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
             ROOT / "Sources/Backend/State/BackendFiles.swift",
+            ROOT / "Sources/Backend/State/VersionedDocumentStore.swift",
             ROOT / "Sources/Backend/State/LinuxSHA256.swift",
             *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
             ROOT / "ContractFixtures/reference_module/worker/Save/ReferenceSaveCodec.swift",
-            ROOT / "tests/fixtures/reference_fixture/ReferenceSaveJourney.swift",
+            ROOT / "tests/fixtures/reference_fixture/AdditionalSaveRetention.swift",
+            ROOT / "tests/fixtures/reference_fixture/HistoricalReferenceSave.swift",
             ROOT / "tests/fixtures/reference_fixture/PairedSaveDraft.swift",
             ROOT / "tests/fixtures/reference_fixture/SaveTransactionJourney.swift", "-o", binary,
         ], check=True, timeout=90)
 
-        def run(home, action, expected=0, *, args=()):
-            result = launch_worker_fixture([str(binary), str(home), action, *args], journey="native.swift_save_transactions",
-                                    budgets={"native.swift_save_transactions": 20.0})
+        def run(home, action, expected=0, *, operands=()):
+            result = launch_worker_fixture(
+                [str(binary), str(home), action, *map(str, operands)],
+                journey="native.swift_save_transactions",
+                budgets={"native.swift_save_transactions": 20.0},
+            )
             assert result.returncode == expected, (action, result.returncode)
 
-        check_reference_editor(root, run)
-        check_paired_drafts(root, run)
-        if offline_editor_only:
-            return
-
-        launch_worker_fixture(
-            [sys.executable, "-I", "-S", str(ROOT / "tests/fixtures/reference_fixture/worker_storage.py"),
-             "transactions", str(binary)], cwd=root, check=True, journey="native.swift_storage_transactions",
-            budgets={"native.swift_storage_transactions": 30.0},
+        run(
+            root / "reference-history",
+            "reference-history",
+            operands=(
+                ROOT / "tests/fixtures/reference_fixture/historical_reference_save",
+                ROOT / "ContractFixtures/reference_module/module.json",
+            ),
         )
+        run(root / "retention-contracts", "retention-contracts")
+        for mode, seconds in (("transactions", 30.0), ("versions", 15.0)):
+            journey = f"native.swift_storage_{mode}"
+            launch_worker_fixture(
+                [sys.executable, "-I", "-S", str(ROOT / "tests/fixtures/reference_fixture/worker_storage.py"),
+                 mode, str(binary)], cwd=root, check=True, journey=journey, budgets={journey: seconds},
+            )
+        compare_paired_drafts(root, run)
         home = root / "main"
         run(home, "normal")
         previous = service(home)
@@ -195,6 +208,8 @@ def main(*, offline_editor_only=False):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--offline-editor-only", action="store_true")
-    main(offline_editor_only=parser.parse_args().offline_editor_only)
+    try:
+        watchdog_status = check_watchdog_reporting()
+    finally:
+        main()
+    sys.exit(watchdog_status)

@@ -45,12 +45,14 @@ profile markers have fixed expectations for membership, editor variants and
 bilingual slot labels. Twenty-two SGB1 inputs cover literal and match-based
 LZ4, exact header-only edits, ordered Lua bytes after mutation, raw strings
 and numeric bits, depth and size bounds, bad headers and checksums. Malformed
-documents must emit their exact refusal and produce no edited copy. The old
-Python comparison runs separately over the same outputs.
+documents must emit their exact refusal and produce no edited copy. This
+provider and codec entry now uses the independent byte oracle alone. Hades
+snapshot naming is Swift-only; the shared Python transaction fixture still
+checks verified backup/restore and the legacy editor still has separate tests.
 
-The Swift editor tests `test_hades_worker_save_reward.py` and
-`test_hades_worker_save_progress.py` now check the written SGB1 header, checksum
-and complete decompressed Lua bytes without the Python backend (#1728).
+The Swift editor progression and reward cases, run separately by
+`test_hades_worker_save_replay.py` after a shared compile, check the written SGB1
+header, checksum and complete decompressed Lua bytes without the Python backend (#1728).
 The synthetic writer supplies the expected quest status, reward balances,
 lifetime totals, permanent traits and companion ranks. The comparison preserves
 duplicate and unknown entries and checks the current run stays untouched.
@@ -86,11 +88,10 @@ their children. Tooling can still build the executables before this boundary.
 | Behavior retained | Independent check |
 | --- | --- |
 | Startup, malformed replies, late and mismatched IDs, missing or incomplete receipts | Run `test_backend_host_lifecycle.py` (client reliability, reply callbacks and session recovery) with just Swift Host sources, descriptor stub, receipt vectors, Reference command binding, compiler helper and `Tools/swift_module_layout.py`. Named cases share one build from `portable_runtime_core_module`, not the product layout subprocess, and launch separate processes with independent temporary roots. A worker exit after a disposable local write leaves an unknown result and does not replay the write or interrupt a held sibling read. |
-| Large data, malformed JSONL, numeric types, duplicate request correlation | The optimized Reference journey in `test_swift_worker_development.py` hands the original raw controls to `worker_framing.py`. Two equal requests must yield separate file frames with identical reply bytes. This retains the transport assertions of `test_backend_file_framing.py` and the large-message case in `test_backend_host_lifecycle.py` independently of Python's file session. |
+| Large data, malformed JSONL, numeric types, duplicate request correlation | `test_reference_swift_worker.py` now hands the original raw controls to `worker_framing.py`. Two equal requests must yield separate file frames with identical reply bytes. This retains the transport assertions of `test_backend_file_framing.py` and the large-message case in `test_backend_host_lifecycle.py` independently of Python's file session. |
 | Explicit null vs omission, unresolved receipt after replacement, one restore per new owner, no duplicate effect | `test_development_worker_restart.py` → `worker_recovery.py` checks exact replies, journal bytes and synthetic effect counts across fresh workers; it also covers a late receipt in the original worker, a normal refusal without a disk write, and an independent live peer root. Keep `reference_replay.py` and the headless runner as differential tooling, not as the oracle. |
 | Versioned preferences, interrupted Save, refusal to overwrite unresolved data | `test_swift_backend_state.py` and `test_swift_backend_save.py` → `worker_storage.py` seed independent v1/v3 documents and assert upgrade, preservation, recovery marker, original backup and untouched sibling bytes after both abrupt loss and rollback failure. |
-| Automatic backup retention | The same portable Save probe checks default and configured limits, unreadable/malformed/future policy, actual and unknown storage usage, protected and unclassified snapshots, staged restore pins, and the verified floor. It covers failed verification, corrupt checkpoints, unresolved peer edits, and monotonic legacy recovery after restart. The four Python-only cases for UTF-16/32 policy recognition, replacement during policy staging, and cleanup faults remain in the existing `test_core_save_committed_feedback.py` gate; the standalone retention entry is retired. |
-| Reference Save Editor and paired draft | `test_swift_backend_save.py --offline-editor-only` runs the production Reference codec and Core editor with no Python Backend. It checks Chinese Gold, exact byte preservation, a failed installed-file readback with rollback, successful hot Apply/checkpoint/restore, and all 24 ordered paired-draft outcomes. The legacy cross-language rollback and UI comparisons remain separate. |
+| Automatic backup retention | The same portable Save probe checks future-policy refusal and unchanged policy bytes, the verified floor with a staged restore pin, and a failed edit that must not evict older backups. The next verified edit prunes only the eligible older copy. The Python retention and fault-injection cases remain. |
 | Generic Save Editor refusal, recovery and stale replies | `test_core_save_editor_offline_macos.py` drives the SwiftUI editor with a stdlib-only peer. A changed target retains the draft; unresolved recovery blocks Apply but not editing or retargeting. Check the localized notices, discarded query, request sequence and verified readback. Keep `test_core_generic_save_editor_macos.py` for the real codec, disk and broader UI comparisons. |
 
 The three prebuilt Python drivers above live in `tests/fixtures/reference_fixture/`
@@ -154,9 +155,10 @@ and range expectations instead of deleting comparisons when files move.
 Lua-only drivers can remain. Report gaps before #1509.
 
 **Hades II physical Save codec (#1728).** `hades2_raw_corpus.py` is a stdlib-only fixture. The macOS test copies it
-beside the compiled Swift codec and runs with `-I -S`. Five hand-built
-valid containers cover both header versions, an empty root, 255 roots,
-and the exact decoded-size limit. Twenty-three named refusals cover the
+beside the compiled Swift codec and runs with `-I -S`. Seven hand-built
+valid containers cover both header versions, named header fields and the
+version-specific cosmetics slot, an empty root, 255 roots, and the exact
+decoded-size limit. Twenty-three named refusals cover the
 signature, checksum, size, LZ4, and Lua structure boundaries. The v17/v18
 physical edit changes one number while preserving duplicate keys, binary
 strings, negative zero, NaN payload bytes, other roots and unrelated header
@@ -177,55 +179,59 @@ Workshop output ownership and exact large integers into #1517's evidence.
 
 `test_deadcells_worker_offline_contract.py` is a separate macOS entry. It
 builds the Swift Host and Worker without top-level `Backend/`, stages declared
-`appResources` instead of the Python runtime, and runs the unchanged
+`appResources` instead of the Python runtime, and runs the independent
 `fixtures/offline_contract.py` with `-I -S`, the binaries, manifest and data.
 The build still inventories `Modules/deadcells/backend/` but the driver
-receives no backend tree. `test_deadcells_worker_offline.py` uses the same
-build helper and keeps the Python differential and runtime packaging checks.
+receives no backend tree. This independent Host/Worker contract is unchanged
+by retiring the Python Save provider. The standalone Save provider case
+below verifies Steam Apply, reopened and checkpoint receipts against
+independently authored bytes. The mixed parity entry remains scheduled.
 
 | Legacy-backed coverage kept | Independent Swift Host assertion |
 | --- | --- |
 | Same-basename slot selection and automatic checkpoint | Distinguish local and two accounts, edit only the selected slot, verify the physical slot and opaque chunks, and open the pre-edit snapshot. |
 | Settings retarget and disappeared account (#1605) | Keep the selected settings destination and draft after a cross-family refusal. Reject explicitly selected missing slot, options and preset, even with a local default. |
 | Corrupt members, restore and checkpoint | Truncated members refuse. Denying write access to a later restore root leaves the damaged baseline intact; retry restores exact membership and bytes and preserves the damaged set in its checkpoint. |
+| Swift whole-save backup membership | Only live slots, presets and options of this app in numeric Steam accounts are backed up; five lookalikes stay out. Restore rewrites exactly those four members, leaves the lookalikes alone and checkpoints the replaced bytes. |
 | Interrupted-transaction ownership | A synthetic unresolved rollback claim survives worker restart, blocks Apply for the claimed Steam slot without replay, and permits writes to equal basenames in the local root and a different Steam account. Reinstating the captured bytes clears the block without deleting the claim or its capture. |
 | Workshop ownership and precision (#1602) | Two input archive versions yield exact large integers and output bytes. A replay yields one folder, existing files stay unchanged, and a failed metadata write leaves neither an export nor staging. |
 | Workshop rule composition and refusal (#1467, #1602, #1433) | One hand-computed export preserves exact mixed-width array values, adds across Int.max, clears only the selected low bits of both signed wide gates, and distinguishes explicit null, false and absent difficulty fields. Invalid nested null and re-clearing the exported fields refuse without a new folder or source change. |
 | Workshop numeric operands (#1602) | With a wide integer first in the array, check both catalog entries and compare whole exports for exact doubling and binary64 halving, ties to even, the positive floor and offsets up to and beyond Int.max. Boolean scaling and fractional addition each refuse the whole request even alongside a valid edit. |
 | Detached profile compatibility | Hand-authored historical partial profiles load with the old speed bounds normalized and originals unchanged. Three unknown versions, including versions larger than signed and unsigned machine integers, list their exact version and refuse load, overwrite and deletion. A Unicode schema-1 profile with shortcuts reloads after a fresh worker starts. Diagnostics count valid and future rows without treating a corrupt profile as available. |
 | Data item descriptions and corrupt archive refusals | Resolve generated per-ID bilingual text from little- and big-endian MO catalogs. Check markup cleanup and shown-value rules, omit missing translations and excluded IDs, and distinguish missing assets from invalid bytes without writing the source. |
-| `test_deadcells_save_backup` membership | Only live slots, presets and options of this app in numeric Steam accounts are backed up; five lookalikes stay out. Restore rewrites exactly those four members, leaves the lookalikes alone and checkpoints the replaced bytes. |
 | `test_deadcells_backend` settings and profiles | Hand-written defaults for all 25 settings. A fresh worker accepts only a complete snapshot; partial, one-shot and wrong-type seeds and six bad edits refuse with their own error keys and leave the settings alone. Profiles save, reset, load and refuse a missing name. An unreadable profile refuses without replacing current settings or rewriting the file, then loads after repair. Diagnostics order and warning. |
-| `test_deadcells_workshop` export rules | Ten rules give hand-computed CastleDB values in one verified `data.cdb`. A no-op value, an unknown rule and a rule with nothing to change refuse with no output and an unchanged source. |
+| Swift Workshop catalog and export parity | The standalone passive case checks 49 results, including 18 complete archive hashes across two PAK layouts, plus exact destination collision and in-memory NaN refusal without a new file or source change. The retained mixed parity and independent offline Host checks cover request IDs, duplicate replay and interrupted export. |
+| Shared Python archive and catalog readers | The existing `test_deadcells_workshop` retains ranged exclusions, pinned blueprint and outfit rules, and corrupt archive refusal. It does not call the retired Python exporter. |
 
-The original differential, binary and profile checks remain in place. This does
-not make the build legacy-free or cover the post-#1359 connected lifecycle and
-real-game acceptance needed for #1517.
+The independent Save receipt and profile checks remain in place. Item
+descriptions, Workshop catalog and Workshop export use the Swift path.
+The shared CastleDB parser is retained for other Python data readers.
+This does not make the build legacy-free or cover post-#1359 connected
+lifecycle and real-game acceptance needed for #1517.
 
 ### Dead Cells Save codec vectors (#1530)
 
 `deadcells_save_vectors.py` builds slot and settings inputs with only the
 stdlib and states each outcome by hand: exact refusal text, catalog rows, and
-the edited chunk bytes or JSON. `test_deadcells_worker_binary.py` replays it
-with `-I -S` against the prebuilt Swift codec probe, then keeps the Python
-comparison on the same inputs. Tests that need slot bytes now take them from
-this file instead of `test_deadcells_binary_editor`, which imports the backend.
+the edited chunk bytes or JSON. The `test_codec` case in the existing
+`test_deadcells_worker_save_provider.py` entry replays it with `-I -S` against
+the Swift codec probe. Tests that need independent slot bytes use this builder.
 
 | Legacy-backed coverage kept | Independent codec assertion |
 | --- | --- |
 | `test_deadcells_binary_editor` codec cases | Widening keeps unknown chunks. A checkpoint edit rewrites both copies and keeps the scene suffix; profile edits leave both copies alone. Rune and Boss Cell order, hidden tier 0 and duplicate tiers. Refusals for unknown runes, tiers and blueprints, ordered pairs, bounds and checksums. |
 | `test_deadcells_settings_codec` codec cases | Saved and current assist paths edit separately; unknown values survive. Type, range and unknown-field refusals. Malformed, duplicate, non-finite and unrecognized documents refuse. Each owned field accepts its upper bound. |
-| `test_deadcells_worker_binary` comparison | The same container, HXS and settings inputs, plus nine taken from the two tests above. |
-
-All three tests remain. Editor queries and Core hot Apply have a separate
-provider replay below.
+The codec and provider are separate named cases. They share the same
+standalone Swift probe and use distinct temporary data. The provider case also
+checks hot backup and restore receipts and the replaced bytes using a simulated
+running state, without starting a game.
 
 ### Dead Cells Save provider (#1530)
 
-`test_deadcells_worker_save_provider.py` keeps its Python comparison and also
-runs `deadcells_editor_vectors.py` with `-I -S` against the same Swift probe
-in a fresh home. Only the slot builder, manifest and three JSON resources
-accompany the driver. No expected label or owner comes from those resources.
+The `test_provider` case runs `deadcells_editor_vectors.py` with `-I -S`
+against the same Swift probe in a fresh home. Only the slot builder, manifest
+and three JSON resources accompany the driver. No expected label or owner
+comes from those resources.
 
 | Existing assertion | Independent replay |
 | --- | --- |
@@ -302,13 +308,13 @@ borrow the head-selector builder load no backend module.
 
 These tests still import `Modules/deadcells/backend`:
 
-- `test_deadcells_backend`, `test_deadcells_save_backup` and
-  `test_deadcells_workshop` test the Python adapter, which still ships. The
-  offline contract above covers their Swift-implemented parts. Not replayed: a
+- The Python adapter still contains non-Save services. The offline contract
+  above covers their Swift-implemented parts. Not replayed: a
   profile listing that fails after a successful decode (Python's listing skips
-  an unreadable profile folder, so there is no shared vector), the
-  staging-name collision, NaN values, and the ranged-weapon and Blueprint
-  discovery catalogs, which exist only in the Python runtime.
+  an unreadable profile folder, so there is no shared vector). The
+  ranged-weapon and Blueprint discovery catalogs remain separate Python
+  reader checks in `test_deadcells_workshop`; the standalone Swift Workshop
+  fixture covers collision and NaN refusals.
 - `test_deadcells_module_contracts` and `test_deadcells_standard_controls`
   check what is generated from the command contract and cheat catalog. Both
   are defined only in the backend, and the Worker build renders its command

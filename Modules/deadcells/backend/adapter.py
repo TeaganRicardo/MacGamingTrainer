@@ -1,15 +1,13 @@
-"""Dead Cells launch-owned live commands, profiles, Save Editor and Workshop."""
+"""Dead Cells launch-owned live commands, profiles and Workshop."""
 
+from dataclasses import replace
 import json
 import math
-from pathlib import Path
 
 from core.adapter import AdapterError, GameAdapter
 from core.diagnostics import DiagnosticReportBuilder
 from core.persistence import ProfileStore, utc_iso_timestamp
 from core.reply_target import ScopedReply, observation_target
-
-from .editor import make_settings_editor
 
 from .cheats import DEAD_CELLS_CHEAT_CATALOG
 from .runtime.fields import CELL_DROP_MULTIPLIER_MAX, DROP_CHANCES, PREFERENCE_FLAGS, PREFERENCE_MULTIPLIERS
@@ -87,14 +85,17 @@ class DeadCellsAdapter(GameAdapter):
     _wardrobe_owner = None
 
     def __init__(self, context):
-        super().__init__(context)
+        # Offline Save is Swift-only. No spec means Core also refuses the
+        # legacy generic backup/restore commands instead of using a wider glob.
+        metadata = dict(context.public_metadata)
+        metadata.pop("saveManagement", None)
+        super().__init__(replace(context, public_metadata=metadata, save_management=None))
         self.desired = dict(DESIRED_DEFAULTS)
         self.preferences_pending = False
         self._live_error_state = None
         self.game_directory = context.home / 'Library/Application Support/Steam/steamapps/common/Dead Cells'
         self._live = None
         self._live_catalog = {}
-        self.save_workspaces = make_settings_editor(lambda: self.save_service)
         self.profiles = ProfileStore(
             context.data_dir / 'profiles',
             schema_version=_PROFILE_SCHEMA_VERSION,
@@ -167,26 +168,8 @@ class DeadCellsAdapter(GameAdapter):
         if command == 'delete_profile':
             _name, profiles = self.profiles.delete(params.get('name'))
             return {'profiles': profiles}
-        if command.startswith('save_editor_'):
-            try:
-                return self.dispatch_save_editor(command, params)
-            except ValueError as error:
-                raise _invalid_value() from error
         if command.startswith('live_'):
             return self._live_command(command, params)
-        if command == 'item_description_catalog' and not params:
-            from .workshop.item_descriptions import read_item_descriptions
-
-            archive = self.game_directory / 'res.pak'
-            try:
-                descriptions = read_item_descriptions(archive)
-            except FileNotFoundError:
-                descriptions = {}
-            return ScopedReply({'itemDescriptions': descriptions}, {'kind': 'independent'})
-        if command == 'workshop_catalog':
-            return self._workshop_catalog(params)
-        if command == 'export_workshop':
-            return self._export_workshop(params)
         if command == 'diagnostics':
             report = DiagnosticReportBuilder()
             report.add(
@@ -527,34 +510,6 @@ class DeadCellsAdapter(GameAdapter):
         ):
             raise AdapterError('affix_unavailable', 'deadcells.live.affixUnavailable')
         return self.live.affix(action, slot, token, identifier)
-
-    @staticmethod
-    def _workshop_catalog(params):
-        from .workshop import WorkshopError, catalog
-
-        source = params.get('source')
-        if not isinstance(source, str):
-            raise _invalid_value()
-        try:
-            return catalog(Path(source))
-        except (WorkshopError, OSError) as error:
-            raise AdapterError(
-                'workshop_read_failed', 'deadcells.workshop.readFailed', diagnostic=str(error)
-            ) from error
-
-    @staticmethod
-    def _export_workshop(params):
-        from .workshop import WorkshopError, export
-
-        source, destination, changes = (params.get(key) for key in ('source', 'destination', 'changes'))
-        if not isinstance(source, str) or not isinstance(destination, str) or not isinstance(changes, dict):
-            raise _invalid_value()
-        try:
-            return export(Path(source), Path(destination), changes)
-        except (WorkshopError, OSError) as error:
-            raise AdapterError(
-                'workshop_export_failed', 'deadcells.workshop.exportFailed', diagnostic=str(error)
-            ) from error
 
     def close(self):
         if self._live is not None:

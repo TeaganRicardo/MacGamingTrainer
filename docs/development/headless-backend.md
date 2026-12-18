@@ -34,7 +34,7 @@ PYTHONPATH=tests python3 -B -c 'from reference_module_project import create_proj
 python3 "$scratch/project/Tools/build_swift_worker.py" reference_fixture --output "$scratch/reference-worker"
 python3 Tools/run_backend.py --implementation swift --worker "$scratch/reference-worker" --scenario reference-smoke
 python3 Tools/run_backend.py --implementation swift --worker "$scratch/reference-worker" --scenario reference-save
-python3 tests/test_headless_backend.py "$scratch/reference-worker"
+python3 tests/headless_backend_fixture.py "$scratch/reference-worker"
 ```
 
 A development build at the same output path works without changing the runner.
@@ -106,7 +106,7 @@ the duration. A divergence stops the case at the first request and reports the
 expected and observed values. Expected refusals count as a match, not a CLI error.
 
 - Reference builds a temporary binding around the real Swift adapter, router,
-  target session and recovery journal using a development build. A synthetic target keeps its own values
+  target session and recovery journal. A synthetic target keeps its own values
   and send history across worker restarts. The lost one-shot changes gold once.
   A read, a late receipt from an old binding and a new worker cannot clear the
   unknown outcome. The second context remains independent. A replacement with

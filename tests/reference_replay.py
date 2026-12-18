@@ -42,8 +42,7 @@ def run(base):
         source.replace(alias, "typealias SelectedWorkerAdapter = ReplayAdapter") + "\n" + fixture.read_text()
     )
     worker = base / "worker"
-    # Scenario assertions compare receipts, not optimized-worker timing.
-    tool(project, "build_swift_worker.py", MODULE_ID, "--development", "--output", worker)
+    tool(project, "build_swift_worker.py", MODULE_ID, "--output", worker)
     manifest = module / "module.json"
 
     def session_for(home):

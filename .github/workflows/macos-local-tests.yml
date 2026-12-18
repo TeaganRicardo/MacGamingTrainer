@@ -1,10 +1,15 @@
-name: Local macOS tests
-run-name: Local macOS tests ${{ inputs.scope }} ${{ inputs.shard }} for Build 2 run ${{ inputs.parent }}
+name: Local macOS worker
+run-name: Local macOS worker for Build 2 run ${{ inputs.parent }}
 
-# Build 2 offers one planned macOS test shard of an owner PR to the trusted Mac.
-# Like the native Hades diagnostic, this workflow only ever runs from main: it
-# re-verifies the parent run and PR, claims, waits for the parent's exact GO,
-# and only then checks out and runs the PR's merge commit.
+# Build 2 races each planned unit of an owner PR (the unified App build, each
+# diagnostic App, each macOS test shard) between hosted twin jobs and the
+# trusted Mac. This worker only ever runs from main: it re-verifies the parent
+# run and PR, checks it runs on a trusted runner, finds itself in the parent's
+# GO, and only then checks out the PR's merge commit. It then claims unclaimed
+# units one at a time (refs/ci-claims/build2/<run>-<attempt>/<unit>; creating
+# a ref is atomic) and runs each one it wins, until none is left. After each
+# unit it records that unit's own outcome in <unit>-result beside the claim, so
+# Build 2's gate scores every unit on its own.
 on:
   workflow_dispatch:
     inputs:
@@ -15,8 +20,8 @@ on:
       sha: {type: string, required: true}
       deadline: {type: string, required: true}
       nonce: {type: string, required: true}
-      scope: {type: string, required: true}
-      shard: {type: string, required: true}
+      worker: {type: string, required: true}
+      archive_profile: {type: string, required: false, default: ''}
 
 permissions: {}
 
@@ -27,8 +32,27 @@ env:
   BASE: ${{ inputs.base }}
   MERGE_SHA: ${{ inputs.sha }}
   DEADLINE: ${{ inputs.deadline }}
-  TEST_SCOPE: ${{ inputs.scope }}
-  TEST_SHARD: ${{ inputs.shard }}
+  WORKER: ${{ inputs.worker }}
+  MGT_ARCHIVE_PROFILE: ${{ inputs.archive_profile }}
+  # Same as Build 2's MGT_TRUSTED_RUNNERS_JQ: this worker's number is its slot.
+  MGT_TRUSTED_RUNNERS_JQ: |
+    ([{slot: 1, id: 22, name: "mgt-mac-ci", label: "mgt-local-xcode-27-3"}] +
+     (if $window_lock == "true" then
+        [[2, $runner_2], [3, $runner_3] |
+         select((.[1] | test("^[1-9][0-9]{0,18}$")) and .[1] != "22") |
+         {slot: .[0], id: (.[1] | tonumber), name: ("mgt-mac-ci-" + (.[0] | tostring)),
+          label: ("mgt-local-mac-" + (.[0] | tostring))}]
+      else [] end)) |
+    (reduce .[] as $runner ([]; if any(.[]; .id == $runner.id) then . else . + [$runner] end))
+  # Same as Build 2's MGT_WINDOW_LOCK_JQ.
+  MGT_WINDOW_LOCK_JQ: |
+    def text: (try (fromjson | select(type == "object" and .type == "file" and .encoding == "base64" and
+                                     (.content | type == "string")) | .content | gsub("\\s"; "") | @base64d)
+               catch null) // "";
+    (($lock | text) as $lock_text |
+     (($checks | text) as $checks_text |
+      ($lock_text | contains("fcntl.flock")) and
+      ($checks_text | contains("window_lock=(python3 Tools/ci_runner/window_lock.py run)"))))
 
 jobs:
   authorize:
@@ -43,25 +67,30 @@ jobs:
       actions: read
       contents: read
       pull-requests: read
+    outputs:
+      window_lock: ${{ steps.parent.outputs.window_lock }}
     steps:
       - name: Verify the exact trusted parent without checking out PR code
+        id: parent
         env:
           GH_TOKEN: ${{ github.token }}
+          RUNNER_2_ID: ${{ vars.MGT_LOCAL_RUNNER_2_ID }}
+          RUNNER_3_ID: ${{ vars.MGT_LOCAL_RUNNER_3_ID }}
         shell: bash
         run: |
           [[ "$PARENT" =~ ^[1-9][0-9]{0,18}$ && "$PARENT" != "$GITHUB_RUN_ID" &&
              "$PR" =~ ^[1-9][0-9]{0,9}$ && "$BASE" =~ ^[a-f0-9]{40}$ && "$MERGE_SHA" =~ ^[a-f0-9]{40}$ &&
-             "$DEADLINE" =~ ^[1-9][0-9]{9}$ &&
-             "$TEST_SCOPE" =~ ^[a-z][a-z0-9_]{0,39}$ && "$TEST_SHARD" =~ ^[1-9]/[1-9]$ ]]
+             "$DEADLINE" =~ ^[1-9][0-9]{9}$ && "$WORKER" =~ ^[1-3]$ ]]
+          [[ -z "$MGT_ARCHIVE_PROFILE" || "$MGT_ARCHIVE_PROFILE" == strict-python-lldb-v1 ]]
           now="$(date +%s)"
-          (( now < DEADLINE && DEADLINE - now <= 60 ))
+          (( now < DEADLINE && DEADLINE - now <= 7200 ))
           # Read the nonce from the event file only, never from logged step env.
           jq -e '.inputs.nonce | test("^[a-f0-9]{64}$")' "$GITHUB_EVENT_PATH" >/dev/null
           api() {
             curl --fail --silent --show-error --max-time 4 --max-filesize 8000000 \
               --header "Authorization: Bearer $GH_TOKEN" \
               --header 'Accept: application/vnd.github+json' \
-              --header 'X-GitHub-Api-Version: 2026-03-10' \
+              --header "X-GitHub-Api-Version: ${2:-2026-03-10}" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
           }
           # Active means "queued" or "in_progress": a run reads "queued" whenever any of
@@ -76,37 +105,51 @@ jobs:
             (all(.pull_requests[]?; (.number | tostring) == $pr))' <<< "$parent" >/dev/null
           head="$(jq -er '.head_sha | select(test("^[a-f0-9]{40}$"))' <<< "$parent")"
           branch="$(jq -er '.head_branch | select(type == "string" and length > 0)' <<< "$parent")"
-          pr="$(api "pulls/$PR")"
+          # The PR identity check needs merge_commit_sha, omitted in newer API versions.
+          pr="$(api "pulls/$PR" 2022-11-28)"
           jq -e --arg repo "$GITHUB_REPOSITORY" --arg head "$head" --arg branch "$branch" \
             --arg base "$BASE" --arg merge "$MERGE_SHA" '
             .state == "open" and .user.id == 38710244 and
             .head.sha == $head and .head.ref == $branch and .head.repo.full_name == $repo and
             .base.ref == "main" and .base.repo.full_name == $repo and .base.sha == $base and
             .merge_commit_sha == $merge' <<< "$pr" >/dev/null
-          # A PR that touches .github would run its own parent workflow and its
-          # own composite actions; those always stay hosted. Renames count on
-          # both sides, and at GitHub's 300-file listing limit nothing is local.
-          api "compare/$BASE...$MERGE_SHA?per_page=1&page=1" | jq -e --arg base "$BASE" '
-            def ordinary_path:
-              type == "string" and (ascii_downcase | . != ".github" and (startswith(".github/") | not));
-            .merge_base_commit.sha == $base and
-            (.files | type == "array" and length > 0 and length < 300 and all(.[]; (.filename | ordinary_path) and
-              (.previous_filename == null or (.previous_filename | ordinary_path))))' >/dev/null
+          # Any size of owner PR, .github changes included, may run here: its
+          # parent workflow and composite actions are the owner's own code. This
+          # file and its gates always run from main. Page 2 omits the file list.
+          api "compare/$BASE...$MERGE_SHA?per_page=1&page=2" |
+            jq -e --arg base "$BASE" '.merge_base_commit.sha == $base' >/dev/null
+          # This worker's slot must be trusted now: slot 1 always; slot 2 or 3
+          # only with its runner id variable set and the window lock in the
+          # merge commit (the parent checked the same before dispatching).
+          window_lock=false
+          if [ "$WORKER" != 1 ]; then
+            lock="$(api "contents/Tools/ci_runner/window_lock.py?ref=$MERGE_SHA" 2>/dev/null)" || lock=null
+            checks="$(api "contents/Tools/run_macos_checks.sh?ref=$MERGE_SHA" 2>/dev/null)" || checks=null
+            window_lock="$(jq -rn --arg lock "$lock" --arg checks "$checks" "$MGT_WINDOW_LOCK_JQ" 2>/dev/null)" || window_lock=false
+            [ "$window_lock" = true ] || window_lock=false
+          fi
+          jq -en --arg runner_2 "$RUNNER_2_ID" --arg runner_3 "$RUNNER_3_ID" --arg window_lock "$window_lock" \
+            --argjson slot "$WORKER" "$MGT_TRUSTED_RUNNERS_JQ"' | any(.[]; .slot == $slot)' >/dev/null || {
+            echo "Worker slot $WORKER is not a trusted Mac runner for this commit." >&2
+            exit 1
+          }
+          echo "window_lock=$window_lock" >> "$GITHUB_OUTPUT"
           [ "$(date +%s)" -lt "$DEADLINE" ]
 
-  tests:
+  work:
     needs: authorize
-    name: Claim local macOS tests
-    runs-on: mgt-local-xcode-27-3
-    timeout-minutes: 45
+    name: Local macOS worker
+    # Fixed per slot: 1 is mgt-mac-ci, 2 and 3 are mgt-mac-ci-2/-3, each with a
+    # label of its own (authorize already rejected any other worker number).
+    runs-on: ${{ (inputs.worker == '2' && 'mgt-local-mac-2') || (inputs.worker == '3' && 'mgt-local-mac-3') || 'mgt-local-xcode-27-3' }}
+    # Several units in a row; each has its own limit inside "Run claimed units".
+    timeout-minutes: 240
     permissions:
       actions: read
-      contents: read
+      # Claims are refs: creating one needs contents: write.
+      contents: write
     env:
       DEVELOPER_DIR: ${{ vars.MGT_LOCAL_XCODE_DEVELOPER_DIR || '/Applications/Xcode.app/Contents/Developer' }}
-      # tests/macos_fixture_policy.py resolves the self-hosted watchdog profile from this.
-      MGT_MACOS_RUNNER_LABEL: mgt-local-xcode-27-3
-      HEAD_SHA: ${{ inputs.sha }}
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - name: Ready before checkout
@@ -115,56 +158,157 @@ jobs:
           RUNNER_NAME_EXACT: ${{ runner.name }}
         shell: bash
         run: |
-          [[ "$RUNNER_KIND" == self-hosted && "$RUNNER_NAME_EXACT" == mgt-mac-ci &&
+          expected=mgt-mac-ci
+          [ "$WORKER" = 1 ] || expected="mgt-mac-ci-$WORKER"
+          [[ "$RUNNER_KIND" == self-hosted && "$RUNNER_NAME_EXACT" == "$expected" &&
              "$(uname -m)" == arm64 && "$(date +%s)" -lt "$DEADLINE" ]]
+          echo "MGT_RACE_UNITS=$RUNNER_TEMP/build2-race-units.json" >> "$GITHUB_ENV"
+
+      # GitHub's own record of this job's runner, read before any PR code runs.
+      - name: Verify this job runs on a trusted Mac runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_NAME_EXACT: ${{ runner.name }}
+          RUNNER_2_ID: ${{ vars.MGT_LOCAL_RUNNER_2_ID }}
+          RUNNER_3_ID: ${{ vars.MGT_LOCAL_RUNNER_3_ID }}
+          WINDOW_LOCK: ${{ needs.authorize.outputs.window_lock }}
+        shell: bash
+        run: |
+          runners="$(jq -cn --arg runner_2 "$RUNNER_2_ID" --arg runner_3 "$RUNNER_3_ID" --arg window_lock "${WINDOW_LOCK:-false}" \
+            "$MGT_TRUSTED_RUNNERS_JQ")"
+          jobs="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 500000 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/1/jobs?per_page=20")"
+          # Exactly this worker's slot: its runner id, name and label, no other slot's.
+          jq -e --arg name "$RUNNER_NAME_EXACT" --argjson runners "$runners" --argjson slot "$WORKER" '
+            (([$runners[] | select(.slot == $slot)]) as $mine |
+             ([.jobs[] | select(.name == "Local macOS worker" and .status == "in_progress")]) as $jobs |
+             ($mine | length) == 1 and ($jobs | length) == 1 and
+             ($jobs[0] | .runner_name == $name and .runner_name == $mine[0].name and .runner_id == $mine[0].id and
+               any(.labels[]?; . == $mine[0].label)))' <<< "$jobs" >/dev/null
 
       - name: Wait for authenticated GO before checking out or running PR code
         env:
           GH_TOKEN: ${{ github.token }}
+          # The GO must be this parent's, name this worker with its own dispatch
+          # nonce, and carry only strictly shaped units (Build 2's
+          # MGT_RACE_UNITS_JQ output). Every "as" binding and alternative sits in
+          # its own parentheses so that jq 1.6, 1.7 and 1.8 read it alike.
+          MGT_RACE_GO_JQ: |
+            def ident: type == "string" and test("^[a-z][a-z0-9_]{0,39}$");
+            def unit:
+              type == "object" and
+              ((.kind == "app" and keys == ["diagnostics", "id", "kind"] and .id == "app" and
+                 (.diagnostics | type == "string" and test("^([a-z][a-z0-9_]{0,39}(,[a-z][a-z0-9_]{0,39}){0,7})?$"))) or
+               (.kind == "diagnostic" and keys == ["game", "id", "kind"] and (.game | ident) and .game != "app" and
+                 .id == ("diagnostic-" + .game)) or
+               (.kind == "tests" and keys == ["id", "kind", "scope", "shard"] and (.scope | ident) and
+                 (.shard | type == "string" and test("^[1-9]/[1-9]$")) and
+                 .id == ("tests-" + .scope + "-" + (.shard | sub("/"; "of")))));
+            type == "object" and
+            .parent == $parent and .attempt == $attempt and .pr == $pr and .base == $base and .sha == $sha and
+            .deadline == $deadline and
+            (.workers | type == "array" and length >= 1 and length <= 3 and
+              ([.[] | select(type == "object" and .child == $child and .nonce == $nonce and .worker == $worker)] | length) == 1) and
+            (.units | type == "array" and length > 0 and length <= 49 and all(.[]; unit) and
+              ((map(.id) | unique | length) == length))
         shell: bash
         run: |
           api() {
-            curl --fail --silent --show-error --max-time 4 --max-filesize 32768 \
+            curl --fail --silent --show-error --max-time 4 --max-filesize 65536 \
               --header "Authorization: Bearer $GH_TOKEN" \
               --header 'Accept: application/vnd.github+json' \
               --header 'X-GitHub-Api-Version: 2026-03-10' "$@"
           }
           nonce="$(jq -er '.inputs.nonce | select(test("^[a-f0-9]{64}$"))' "$GITHUB_EVENT_PATH")"
-          name="local-tests-go-$PARENT_ATTEMPT-$GITHUB_RUN_ID"
-          zip="$(mktemp "$RUNNER_TEMP/local-tests-go.XXXXXXXX")"
-          trap 'rm -f "$zip"' EXIT
-          # The parent must have observed Ready in the original 60s. Give that
-          # pickup a separate 30s after the cutoff to complete the GO handoff.
-          handoff_deadline="$(( DEADLINE + 30 ))"
-          while [ "$(date +%s)" -lt "$handoff_deadline" ]; do
+          name="build2-race-go-$PARENT_ATTEMPT"
+          zip="$(mktemp "$RUNNER_TEMP/build2-race-go.XXXXXXXX")"
+          go="$(mktemp "$RUNNER_TEMP/build2-race-go-json.XXXXXXXX")"
+          trap 'rm -f "$zip" "$go"' EXIT
+          # The parent uploads the GO right after dispatching; a worker that starts
+          # first waits for it a few minutes, never past the deadline.
+          wait_until="$(( $(date +%s) + 300 ))"
+          while [ "$(date +%s)" -lt "$wait_until" ] && [ "$(date +%s)" -lt "$DEADLINE" ]; do
             if listing="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$PARENT/artifacts?name=$name&per_page=2" 2>/dev/null)" &&
                id="$(jq -er --arg name "$name" '
-                 [.artifacts[] | select(.name == $name and .expired == false and .size_in_bytes < 8192)] |
+                 [.artifacts[] | select(.name == $name and .expired == false and .size_in_bytes < 32768)] |
                  select(length == 1) | first | .id' <<< "$listing")" &&
                [[ "$id" =~ ^[1-9][0-9]{0,18}$ ]] &&
                api --location "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$zip" &&
-               unzip -p "$zip" local-tests-go.json | head -c 1024 |
-                 jq -e --arg parent "$PARENT" --arg attempt "$PARENT_ATTEMPT" --arg pr "$PR" \
-                   --arg sha "$MERGE_SHA" --arg child "$GITHUB_RUN_ID" --arg deadline "$DEADLINE" \
-                   --arg nonce "$nonce" --arg scope "$TEST_SCOPE" --arg shard "$TEST_SHARD" \
-                   '(.claimed_at | type == "number" and . == floor and
-                     . >= (($deadline | tonumber) - 60) and . < ($deadline | tonumber)) and
-                    . == {$parent,$attempt,$pr,$sha,$child,$deadline,$nonce,claimed_at:.claimed_at,$scope,$shard}' >/dev/null &&
+               unzip -p "$zip" build2-race-go.json | head -c 65536 > "$go" &&
+               jq -e --arg parent "$PARENT" --arg attempt "$PARENT_ATTEMPT" --arg pr "$PR" --arg base "$BASE" \
+                 --arg sha "$MERGE_SHA" --arg deadline "$DEADLINE" --arg child "$GITHUB_RUN_ID" \
+                 --arg nonce "$nonce" --arg worker "$WORKER" "$MGT_RACE_GO_JQ" "$go" >/dev/null &&
                parent="$(api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$PARENT/attempts/1" 2>/dev/null)" &&
                jq -e --arg id "$PARENT" '(.id | tostring) == $id and .run_attempt == 1 and
-                 (.status == "queued" or .status == "in_progress")' <<< "$parent" >/dev/null &&
-               [ "$(date +%s)" -lt "$handoff_deadline" ]; then
+                 (.status == "queued" or .status == "in_progress")' <<< "$parent" >/dev/null; then
+              jq -c '.units' "$go" > "$MGT_RACE_UNITS"
               exit 0
             fi
-            sleep 2
+            sleep 5
           done
-          echo 'No matching, timely authorization for this child.' >&2
+          echo 'No matching, timely authorization for this worker.' >&2
           exit 1
+
+      # Build only product modules that the exact merge commit declares, read as
+      # data: "app" builds the unified App plus every product diagnostic, a
+      # diagnostic unit exactly one product module. Other build units are left
+      # to their hosted twins; test units always stay eligible.
+      - name: Keep build units that match the merge commit's app.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          units="$(cat "$MGT_RACE_UNITS")"
+          modules="$(curl --fail --silent --show-error --max-time 5 --retry 2 --max-filesize 200000 \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header 'Accept: application/vnd.github+json' \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/app.json?ref=$MERGE_SHA" |
+            jq -ec 'select(.type == "file" and .encoding == "base64" and (.content | type == "string")) |
+              (.content | gsub("\\s"; "") | @base64d | fromjson | .modules) |
+              select(type == "array" and length > 0 and length <= 8 and
+                all(.[]; type == "string" and test("^[a-z][a-z0-9_]{0,39}$") and . != "app") and
+                ((unique | length) == length))' 2>/dev/null)" || modules=null
+          jq -c --argjson modules "$modules" '[.[] | select(.kind == "tests" or
+              ($modules != null and
+               ((.kind == "app" and ((.diagnostics | split(",")) == $modules)) or
+                (.kind == "diagnostic" and (.game as $game | $modules | index([$game])) != null))))]' \
+            <<< "$units" > "$MGT_RACE_UNITS"
+          jq -r '"Units this Mac may claim: " + (map(.id) | join(", "))' "$MGT_RACE_UNITS" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Skip setup when hosted twins already hold every unit
+        id: pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          prefix="ci-claims/build2/$PARENT-$PARENT_ATTEMPT"
+          api() {
+            curl --silent --show-error --max-time 5 --max-filesize 2000000 \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header 'Accept: application/vnd.github+json' \
+              --header 'X-GitHub-Api-Version: 2022-11-28' \
+              --output "$2" --write-out '%{http_code}' "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
+          }
+          work=true
+          refs="$RUNNER_TEMP/build2-race-refs.json"
+          if [ "$(api "git/ref/$prefix-closed" /dev/null)" = 200 ]; then
+            work=false
+          elif [ "$(api "git/matching-refs/$prefix" "$refs")" = 200 ] &&
+               jq -e --arg prefix "refs/$prefix/" --slurpfile units "$MGT_RACE_UNITS" '
+                 ([.[]? | .ref | select(startswith($prefix)) | ltrimstr($prefix)]) as $claimed |
+                 all($units[0][]; (.id as $id | ($claimed | index([$id])) != null))' "$refs" >/dev/null; then
+            work=false
+          fi
+          echo "work=$work" >> "$GITHUB_OUTPUT"
+          [ "$work" = true ] || echo 'Nothing left to claim; this worker does no work.' >> "$GITHUB_STEP_SUMMARY"
 
       # Recheck the exact parent between bootstrap phases. The bounded phase
       # already in progress can finish or time out before a stale job yields.
       - &require_active_parent
         name: Require the exact parent attempt to remain active
+        if: steps.pending.outputs.work == 'true'
         timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
@@ -178,25 +322,27 @@ jobs:
             (.id | tostring) == $id and (.run_attempt | tostring) == $attempt and
             .workflow_id == 361592077 and .path == ".github/workflows/build2-macos.yml" and
             (.status == "queued" or .status == "in_progress")' <<< "$parent" >/dev/null; then
-            echo 'Parent attempt is no longer confirmed active; skipping local tests.' >&2
+            echo 'Parent attempt is no longer confirmed active; this worker claims nothing.' >&2
             exit 1
           fi
 
       - name: Verify Xcode and macOS SDK 27.3
+        if: steps.pending.outputs.work == 'true'
         timeout-minutes: 2
         shell: bash
         run: |
           xcodebuild -version | grep -Fx 'Xcode 27.3'
           test "$(xcrun --sdk macosx --show-sdk-version)" = '27.3'
           {
-            printf 'Tests: %s %s\nCommit: %s\nRunner: %s (arm64)\n' "$TEST_SCOPE" "$TEST_SHARD" "$MERGE_SHA" "$RUNNER_NAME"
+            printf 'Worker %s for Build 2 run %s\nCommit: %s\nRunner: %s (arm64)\n' "$WORKER" "$PARENT" "$MERGE_SHA" "$RUNNER_NAME"
             xcodebuild -version
-            printf 'SDK: %s\n' "$(xcrun --sdk macosx --show-sdk-version)"
+            printf 'SDK: %s\nRequired linked SDK for builds: 27.3\n' "$(xcrun --sdk macosx --show-sdk-version)"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - *require_active_parent
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.pending.outputs.work == 'true'
         timeout-minutes: 4
         with:
           ref: ${{ inputs.sha }}
@@ -205,50 +351,215 @@ jobs:
       - *require_active_parent
 
       - uses: ./.github/actions/macos-python
+        if: steps.pending.outputs.work == 'true'
         timeout-minutes: 5
 
       # Its own step: lua52.sh publishes MGT_LUA52 through GITHUB_ENV for later steps.
       - name: Install Lua 5.2
-        if: inputs.scope != 'core'
+        if: steps.pending.outputs.work == 'true'
         timeout-minutes: 10
         shell: bash
         run: bash Tools/ci_prerequisites/lua52.sh
 
-      - name: Run macOS tests
+      - *require_active_parent
+
+      # Claim, run, record, repeat. Each claim says that this worker records a
+      # per-unit result, and after each unit it writes
+      # refs/ci-claims/build2/<run>-<attempt>/<unit>-result: pass or fail for
+      # that unit alone, bound to the claim. `build` passes a Mac-claimed unit
+      # only on its own "pass" record from this trusted job; a claimed unit
+      # without a record once the job ended fails. One failed unit does not stop
+      # the worker, but two failures in a row do (a broken Mac must not swallow
+      # the remaining units), and any failure fails this step at the end.
+      # Without a logged-in GUI session the worker leaves test units that select
+      # a test declaring MGT_MACOS_WINDOWS = 'gui-session' to their hosted twins.
+      - name: Run claimed units
+        if: steps.pending.outputs.work == 'true'
         env:
-          MGT_PARENT_STATUS_TOKEN: ${{ github.token }}
+          MGT_RACE_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$MERGE_SHA"
+          # A logged-in GUI session: launchd names the caller's session "Aqua" only
+          # inside a GUI login (a LaunchDaemon reads "System", a LaunchAgent outside
+          # a GUI login "Background"), and its user must own the console, or no app
+          # of ours can become active (fast user switching, login window). Anything
+          # else, an error included, counts as no GUI session.
+          gui_manager="$(launchctl managername 2>/dev/null)" || gui_manager=
+          gui_console="$(stat -f %Su /dev/console 2>/dev/null)" || gui_console=
+          gui_user="$(id -un 2>/dev/null)" || gui_user=
+          MGT_MAC_GUI_SESSION=0
+          if [ "$gui_manager" = Aqua ] && [ -n "$gui_user" ] && [ "$gui_console" = "$gui_user" ]; then
+            MGT_MAC_GUI_SESSION=1
+          fi
+          export MGT_MAC_GUI_SESSION MGT_MAC_GUI_MANAGER="$gui_manager" MGT_MAC_GUI_CONSOLE="$gui_console"
+          export MGT_BUILD_SWIFT_CACHE_DIR="$RUNNER_TEMP/app-swift-cache"
           export MGT_SWIFT_TEST_CACHE_DIR="$RUNNER_TEMP/swift-test-cache"
-          started=$SECONDS
-          trap 'echo "macOS test ($TEST_SCOPE $TEST_SHARD) on the local Mac: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          export MGT_LOCAL_ARCHIVE="$RUNNER_TEMP/MacGamingTrainer.zip"
           python3 -I - <<'PY'
+          # --- race claim helper: keep identical in build2-macos.yml and macos-local-tests.yml ---
           import json
           import os
-          import signal
-          import subprocess
+          import re
+          import secrets
           import time
           from http.client import HTTPException
+          from urllib.error import HTTPError
           from urllib.request import Request, urlopen
 
-          parent = int(os.environ["PARENT"])
-          attempt = int(os.environ["PARENT_ATTEMPT"])
-          token = os.environ.pop("MGT_PARENT_STATUS_TOKEN")
-          api, repo = os.environ["GITHUB_API_URL"], os.environ["GITHUB_REPOSITORY"]
-          request = Request(f"{api}/repos/{repo}/actions/runs/{parent}/attempts/{attempt}")
-          request.add_unredirected_header("Authorization", f"Bearer {token}")
-          request.add_header("Accept", "application/vnd.github+json")
+          UNIT = re.compile(r"^[a-z][a-z0-9_-]{0,59}$")
+          SHA = re.compile(r"^[a-f0-9]{40}$")
+          CLAIM_HEADER = "build2-race-claim v1"
 
-          def parent_finished():
-              try:
-                  with urlopen(request, timeout=4) as response:
-                      run = json.loads(response.read(65536))
-              except (HTTPException, OSError, ValueError):
-                  # A network error or unreadable response is not cancellation.
-                  return False
-              return (isinstance(run, dict) and run.get("id") == parent
-                      and run.get("run_attempt") == attempt and run.get("status") == "completed")
+
+          class ClaimUnknown(Exception):
+              """A claim may exist but its holder is unknown: the unit must neither run nor pass."""
+
+
+          class Race:
+              """At most one claimant per unit: GitHub creates refs/<prefix>/<unit> only once."""
+
+              def __init__(self, token, prefix, pause=2.0):
+                  self.token, self.prefix, self.pause, self.tree = token, prefix, pause, None
+
+              def api(self, method, path, body=None):
+                  url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/{path}"
+                  data = None if body is None else json.dumps(body).encode()
+                  request = Request(url, data=data, method=method)
+                  request.add_unredirected_header("Authorization", f"Bearer {self.token}")
+                  request.add_header("Accept", "application/vnd.github+json")
+                  request.add_header("X-GitHub-Api-Version", "2022-11-28")
+                  if data is not None:
+                      request.add_header("Content-Type", "application/json")
+                  try:
+                      with urlopen(request, timeout=10) as response:
+                          return response.status, json.loads(response.read(2_000_000) or b"null")
+                  except HTTPError as error:
+                      return error.code, None
+                  except (HTTPException, OSError, ValueError):
+                      return 0, None
+
+              def holder(self, unit):
+                  """The commit holding the unit's claim, or None while nobody holds it."""
+                  name = f"refs/{self.prefix}/{unit}"
+                  for _ in range(3):
+                      status, ref = self.api("GET", f"git/ref/{self.prefix}/{unit}")
+                      if status == 404:
+                          return None
+                      target = ref.get("object") if isinstance(ref, dict) else None
+                      if (status == 200 and isinstance(target, dict) and ref.get("ref") == name
+                              and SHA.match(str(target.get("sha")))):
+                          return target["sha"]
+                      time.sleep(self.pause)
+                  raise ClaimUnknown(f"Cannot read the claim for {unit}.")
+
+              def claim(self, unit, merge_sha, record):
+                  """True: this caller holds the unit. False: another does. None: nothing was created."""
+                  if not UNIT.match(unit) or not SHA.match(merge_sha):
+                      raise ValueError(f"Not a race unit or commit: {unit!r} {merge_sha!r}")
+                  if self.tree is None:
+                      status, commit = self.api("GET", f"git/commits/{merge_sha}")
+                      tree = commit.get("tree") if isinstance(commit, dict) else None
+                      if status != 200 or not isinstance(tree, dict) or not SHA.match(str(tree.get("sha"))):
+                          return None
+                      self.tree = tree["sha"]
+                  # The record names the claimant; its nonce makes this commit (and so the ref's target) ours alone.
+                  body = {**record, "unit": unit, "nonce": secrets.token_hex(16)}
+                  message = CLAIM_HEADER + "\n" + json.dumps(body, sort_keys=True, separators=(",", ":")) + "\n"
+                  mine = None
+                  for _ in range(3):
+                      status, commit = self.api("POST", "git/commits", {"message": message, "tree": self.tree, "parents": []})
+                      if status == 201 and isinstance(commit, dict) and SHA.match(str(commit.get("sha"))):
+                          mine = commit["sha"]
+                          break
+                      time.sleep(self.pause)
+                  if mine is None:
+                      return None
+                  for _ in range(3):
+                      # Creating a ref that exists fails (422): this is the atomic step.
+                      status, _ = self.api("POST", "git/refs", {"ref": f"refs/{self.prefix}/{unit}", "sha": mine})
+                      if status == 201:
+                          return True
+                      # Taken, or a lost answer to our own create: the ref's target decides.
+                      held = self.holder(unit)
+                      if held is not None:
+                          return held == mine
+                      time.sleep(self.pause)
+                  raise ClaimUnknown(f"Cannot tell whether {unit} was claimed.")
+          # --- end race claim helper ---
+
+          import signal
+          import subprocess
+
+          # The hosted jobs' recipes. Unit fields reach them through env only.
+          COMMANDS = {
+              "app": """
+          ./build.sh --all
+          if [ "$MGT_ARCHIVE_PROFILE" = strict-python-lldb-v1 ]; then
+            python3 Tools/verify_module_build.py all --archive "$MGT_LOCAL_ARCHIVE" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
+          else
+            python3 Tools/verify_module_build.py all --archive "$MGT_LOCAL_ARCHIVE" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers
+          fi
+          shasum -a 256 "$MGT_LOCAL_ARCHIVE" >> "$GITHUB_STEP_SUMMARY"
+          IFS=, read -ra games <<< "$MGT_RACE_DIAGNOSTICS"
+          for game in "${games[@]}"; do
+            echo "==> Diagnostic App ($game)"
+            ./build.sh "$game"
+            if [ "$MGT_ARCHIVE_PROFILE" = strict-python-lldb-v1 ]; then
+              diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$game.zip"
+              python3 Tools/verify_module_build.py "$game" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
+              shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
+            else
+              python3 Tools/verify_module_build.py "$game" --linked-sdk "$MGT_PACKAGING_SDK"
+            fi
+          done
+          """,
+              "diagnostic": """
+          ./build.sh "$MGT_DIAGNOSTIC_GAME"
+          if [ "$MGT_ARCHIVE_PROFILE" = strict-python-lldb-v1 ]; then
+            diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$MGT_DIAGNOSTIC_GAME.zip"
+            python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
+            shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
+          else
+            python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --linked-sdk "$MGT_PACKAGING_SDK"
+          fi
+          """,
+              "tests": """
+          bash Tools/run_macos_checks.sh --scope "$TEST_SCOPE" --shard "$TEST_SHARD"
+          """,
+          }
+          LIMIT_MINUTES = {"app": 60, "diagnostic": 45, "tests": 45}
+          RESULT_HEADER = "build2-race-result v1"
+          # Stop claiming after this many failed units in a row: likely the Mac, not the PR.
+          MAX_FAILURES_IN_A_ROW = 2
+
+
+          def preference(unit):
+              # Builds first (the longest hosted jobs), then module shards; core
+              # carries window-focus fixtures and goes last.
+              if unit["kind"] != "tests":
+                  return 0
+              return 2 if unit["scope"] == "core" else 1
+
+
+          def unit_env(unit):
+              env = dict(os.environ)
+              if unit["kind"] == "tests":
+                  # tests/macos_fixture_policy.py resolves the self-hosted watchdog profile from this.
+                  env.update(MGT_MACOS_RUNNER_LABEL="mgt-local-xcode-27-3", TEST_SCOPE=unit["scope"], TEST_SHARD=unit["shard"])
+              else:
+                  env.update(MGT_PACKAGING_SDK="27.3", MGT_RACE_DIAGNOSTICS=unit.get("diagnostics", ""),
+                             MGT_DIAGNOSTIC_GAME=unit.get("game", ""))
+              return env
+
+
+          def note(line):
+              print(line, flush=True)
+              summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary:
+                  with open(summary, "a", encoding="utf-8") as out:
+                      out.write(line + "\n")
+
 
           def stop_group(work):
               # Only our newly created process session, never the listener or another job.
@@ -270,27 +581,177 @@ jobs:
                   pass
               work.wait()
 
-          if parent_finished():
-              raise SystemExit("Parent PR attempt already finished; not starting the tests.")
 
           def terminate(signum, _frame):
               raise SystemExit(128 + signum)
 
-          signal.signal(signal.SIGTERM, terminate)
-          # Same command as the hosted tests job; scope and shard come from env only.
-          work = subprocess.Popen(["/bin/bash", "-ec", """
-          bash Tools/run_macos_checks.sh --scope "$TEST_SCOPE" --shard "$TEST_SHARD"
-          """], start_new_session=True)
-          try:
-              while True:
+
+          def needs_gui_session(units):
+              """Test units this runner must leave to their hosted twins, as {id: reason}.
+
+              Only without a logged-in GUI session. The merge commit's own
+              Tools/test_platform.py names the tests of a unit (scope and shard,
+              as Tools/run_macos_checks.sh selects them) that declare
+              MGT_MACOS_WINDOWS = 'gui-session'. A unit it cannot answer for is
+              left too.
+              """
+              if os.environ.get("MGT_MAC_GUI_SESSION") == "1":
+                  return {}
+              note("No logged-in GUI session on this runner (launchd session: "
+                   f"{os.environ.get('MGT_MAC_GUI_MANAGER') or 'unknown'}, console user: "
+                   f"{os.environ.get('MGT_MAC_GUI_CONSOLE') or 'unknown'}); test units with tests that "
+                   "need one stay with their hosted twins.")
+              skipped = {}
+              for unit in units:
+                  if unit["kind"] != "tests":
+                      continue
                   try:
-                      result = work.wait(timeout=10)
-                      raise SystemExit(result if result >= 0 else 128 - result)
-                  except subprocess.TimeoutExpired:
-                      if parent_finished():
+                      query = subprocess.run(
+                          ["python3", "Tools/test_platform.py", "macos", "--scope", unit["scope"],
+                           "--shard", unit["shard"], "--needs-gui-session"],
+                          capture_output=True, text=True, timeout=120)
+                  except (OSError, subprocess.SubprocessError):
+                      query = None
+                  if query is None or query.returncode != 0:
+                      skipped[unit["id"]] = "could not tell which of its tests need one"
+                  elif query.stdout.split():
+                      skipped[unit["id"]] = ", ".join(query.stdout.split())
+              return skipped
+
+
+          def main():
+              parent, attempt = int(os.environ["PARENT"]), int(os.environ["PARENT_ATTEMPT"])
+              child, merge = int(os.environ["GITHUB_RUN_ID"]), os.environ["MERGE_SHA"]
+              prefix = f"ci-claims/build2/{parent}-{attempt}"
+              race = Race(os.environ.pop("MGT_RACE_TOKEN"), prefix, float(os.environ.get("MGT_RACE_PAUSE", "2")))
+              poll = float(os.environ.get("MGT_RACE_POLL", "30"))
+              with open(os.environ["MGT_RACE_UNITS"], encoding="utf-8") as units_file:
+                  units = sorted(json.load(units_file), key=preference)
+              gui_skipped = needs_gui_session(units)
+              for unit_id, reason in gui_skipped.items():
+                  note(f"Skipping {unit_id}: needs a logged-in GUI session, which this runner lacks ({reason}).")
+
+              def parent_finished():
+                  status, run = race.api("GET", f"actions/runs/{parent}/attempts/{attempt}")
+                  # A network error or unreadable answer is not cancellation.
+                  return (status == 200 and isinstance(run, dict) and run.get("id") == parent
+                          and run.get("run_attempt") == attempt and run.get("status") == "completed")
+
+              def closed():
+                  return race.api("GET", f"git/ref/{prefix}-closed")[0] == 200
+
+              def run(unit):
+                  for command in (["git", "clean", "-ffdxq"], ["git", "reset", "--hard", "--quiet", merge]):
+                      subprocess.run(command, check=True)
+                  head = subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+                  if head.stdout.strip() != merge:
+                      return 1
+                  limit = time.monotonic() + LIMIT_MINUTES[unit["kind"]] * 60
+                  work = subprocess.Popen(["/bin/bash", "-ec", COMMANDS[unit["kind"]]], env=unit_env(unit),
+                                          start_new_session=True)
+                  try:
+                      while True:
+                          try:
+                              result = work.wait(timeout=poll)
+                              return result if result >= 0 else 128 - result
+                          except subprocess.TimeoutExpired:
+                              if parent_finished():
+                                  note(f"{unit['id']}: the parent run finished; stopped it.")
+                                  return 1
+                              if time.monotonic() > limit:
+                                  note(f"{unit['id']}: exceeded {LIMIT_MINUTES[unit['kind']]} minutes; stopped it.")
+                                  return 1
+                  finally:
+                      if work.poll() is None:
                           stop_group(work)
-                          raise SystemExit("Parent PR attempt finished; stopped these tests.")
-          finally:
-              if work.poll() is None:
-                  stop_group(work)
+
+              def record_result(unit_id, key, passed, seconds):
+                  """Write <unit>-result once: True only when the ref holds this worker's record."""
+                  body = {"parent": parent, "attempt": attempt, "side": "mac", "run": child, "runner": runner,
+                          "unit": unit_id, "claim": key, "result": "pass" if passed else "fail",
+                          "seconds": seconds, "nonce": secrets.token_hex(16)}
+                  message = RESULT_HEADER + "\n" + json.dumps(body, sort_keys=True, separators=(",", ":")) + "\n"
+                  mine = None
+                  for _ in range(3):
+                      status, commit = race.api("POST", "git/commits", {"message": message, "tree": race.tree, "parents": []})
+                      if status == 201 and isinstance(commit, dict) and SHA.match(str(commit.get("sha"))):
+                          mine = commit["sha"]
+                          break
+                      time.sleep(race.pause)
+                  if mine is None:
+                      return False
+                  for _ in range(3):
+                      status, _ = race.api("POST", "git/refs", {"ref": f"refs/{prefix}/{unit_id}-result", "sha": mine})
+                      if status == 201:
+                          return True
+                      try:
+                          held = race.holder(f"{unit_id}-result")
+                      except ClaimUnknown:
+                          return False
+                      if held is not None:
+                          return held == mine
+                      time.sleep(race.pause)
+                  return False
+
+              signal.signal(signal.SIGTERM, terminate)
+              runner = os.environ.get("RUNNER_NAME", "")
+              ran, failed, in_a_row = [], [], 0
+              for unit in units:
+                  if unit["id"] in gui_skipped:
+                      continue
+                  if parent_finished() or closed():
+                      note("The parent run finished or closed its race; claiming nothing more.")
+                      break
+                  try:
+                      if race.holder(unit["id"]) is not None:
+                          continue
+                  except ClaimUnknown as error:
+                      note(f"{error} Leaving the rest to the hosted twins.")
+                      break
+                  # "results" tells the gate to expect <unit>-result, which must repeat this key.
+                  key = secrets.token_hex(16)
+                  record = {"parent": parent, "attempt": attempt, "side": "mac", "run": child,
+                            "runner": runner, "results": key}
+                  try:
+                      won = race.claim(unit["id"], merge, record)
+                  except ClaimUnknown as error:
+                      raise SystemExit(f"{error} Failing so that build cannot pass without it.") from None
+                  if won is None:
+                      note(f"Could not create a claim for {unit['id']}; leaving the rest to the hosted twins.")
+                      break
+                  if not won:
+                      continue
+                  started = time.monotonic()
+                  result = run(unit)
+                  seconds = int(time.monotonic() - started)
+                  passed = result == 0
+                  if parent_finished() or closed():
+                      # The gate is done: a record now would only outlive the race's cleanup.
+                      note(f"{unit['id']}: the race closed before its result could count; claiming nothing more.")
+                      failed.append(unit["id"])
+                      break
+                  if not record_result(unit["id"], key, passed, seconds):
+                      note(f"{unit['id']}: could not record its result, so build counts it as failed; claiming nothing more.")
+                      failed.append(unit["id"])
+                      break
+                  if passed:
+                      note(f"{unit['id']} on the Mac: passed in {seconds}s.")
+                      ran.append(unit["id"])
+                      in_a_row = 0
+                      continue
+                  note(f"{unit['id']} on the Mac: FAILED after {seconds}s (exit {result}).")
+                  failed.append(unit["id"])
+                  in_a_row += 1
+                  if in_a_row >= MAX_FAILURES_IN_A_ROW:
+                      note(f"{in_a_row} units failed in a row on the Mac; claiming nothing more.")
+                      break
+              note("Mac worker passed: " + (", ".join(ran) or "nothing") +
+                   ("; failed: " + ", ".join(failed) if failed else "") +
+                   ("; left to hosted twins (no GUI session): " + ", ".join(gui_skipped) if gui_skipped else "") +
+                   ("" if ran or failed or gui_skipped else " (hosted twins claimed every unit first)."))
+              if failed:
+                  raise SystemExit("Failed on the Mac: " + ", ".join(failed) + ".")
+
+
+          main()
           PY

@@ -6,16 +6,33 @@ import Foundation
         if try !test() { fatalError(label) }
     }
 
+    static func verifyPreferenceVersions(_ home: URL) throws {
+        let settings = VersionedDocumentStore(path: home.appendingPathComponent("settings.json"), versions: 1...2)
+        let old = try settings.load()!
+        try require(old.version == 1 && old.document["enabled"] as? Bool == true, "old preference did not load")
+        try settings.save(["enabled": false])
+        let before = try Data(contentsOf: settings.path)
+        do {
+            try BackendFiles.write(Data("oops".utf8), to: settings.path) { throw BackendStorageError.fileChanged }
+            fatalError("published a refused preference update")
+        } catch BackendStorageError.fileChanged {}
+        try require(try Data(contentsOf: settings.path) == before, "refused publication changed the preferences")
+        let future = VersionedDocumentStore(path: home.appendingPathComponent("future.json"), versions: 1...2)
+        do { try future.save([:]); fatalError("overwrote future preferences") }
+        catch BackendStorageError.unsupportedVersion(3) {}
+    }
+
     static func main() throws {
         let home = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let action = CommandLine.arguments[2]
-        if action == "reference-editor" {
-            return try exerciseReferenceSave(
-                home: home,
-                manifest: URL(fileURLWithPath: CommandLine.arguments[3]),
-                expected: URL(fileURLWithPath: CommandLine.arguments[4])
+        if action == "reference-history" {
+            return try exerciseHistoricalReferenceSaves(
+                home: home, fixture: URL(fileURLWithPath: CommandLine.arguments[3]),
+                manifest: URL(fileURLWithPath: CommandLine.arguments[4])
             )
         }
+        if action == "retention-contracts" { return try checkAdditionalRetention(home) }
+        if action == "versions" { return try verifyPreferenceVersions(home) }
         let root = home.appendingPathComponent("fixture")
         let spec = SaveManagement(roots: [.init(id: "main", path: root.path, include: ["*.json", "extras/*.json"])],
                                   hotBackup: true, restorePolicy: "stoppedOnly", stagedRestore: true)
@@ -81,7 +98,6 @@ import Foundation
             try require(service.read(key, snapshotID: latest) == value(12), "lost verified recovery floor")
             return
         }
-        if action == "retention-contracts" { return try checkAdditionalRetention(home) }
         if action == "claim" || action == "indeterminate" {
             hot = false
             let result = try service.applyStaged(expected: nil)
@@ -258,295 +274,5 @@ import Foundation
         try checkTag()
         #endif
         print("save-transaction-ok")
-    }
-}
-
-private extension SaveTransactionJourney {
-    struct LocalizedBackupName: SaveProvider {
-        func describeSnapshot(files: [SaveFile], createdAt: String) throws -> SaveObject? {
-            ["defaultName": "Before edit", "localizedPresentation": ["en": ["name": "Before edit", "details": []]]]
-        }
-    }
-
-    struct RetentionFixture {
-        let home: URL
-        let service: CoreSaveService
-        let key = SaveKey(rootID: "main", relativePath: "Slot1.json")
-        let peer = SaveKey(rootID: "main", relativePath: "Slot2.json")
-
-        init(_ base: URL, _ name: String, hot: Bool = false, provider: any SaveProvider = DefaultSaveProvider()) throws {
-            home = base.appendingPathComponent(name, isDirectory: true)
-            let root = home.appendingPathComponent("fixture", isDirectory: true)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            let spec = SaveManagement(roots: [.init(id: "main", path: root.path, include: ["*.json"])],
-                                      hotBackup: true, restorePolicy: "stoppedOnly", stagedRestore: true)
-            service = try CoreSaveService(gameID: "reference_fixture", spec: spec,
-                                          dataDirectory: home.appendingPathComponent("data/reference_fixture"),
-                                          home: home, provider: provider, running: { hot })
-            try value(1).write(to: service.live(key).url)
-            try value(2).write(to: service.live(peer).url)
-        }
-
-        func value(_ gold: Int) -> Data { Data("{\"formatVersion\":1,\"gold\":\(gold)}".utf8) }
-        var policy: URL { service.saveRoot.appendingPathComponent("automatic-backup-policy.json") }
-
-        func configure(_ count: Int = 1, _ bytes: Int = 1_048_576) throws {
-            _ = try service.configureRetention(["maxCount": count, "maxBytes": bytes])
-        }
-
-        func replace(_ gold: Int, at destination: SaveKey? = nil, verify: () throws -> Void = {}) throws -> SaveObject {
-            let selected = destination ?? key
-            return try service.replace([selected: value(gold)], expectedPaths: [selected: service.live(selected).physicalPath],
-                                       verify: verify)
-        }
-
-        func rows() throws -> [String: SaveObject] {
-            try Dictionary(uniqueKeysWithValues: service.snapshotRows().map { ($0["id"] as! String, $0) })
-        }
-
-        func assertNoStagedPolicy() throws {
-            let names = try FileManager.default.contentsOfDirectory(atPath: service.saveRoot.path)
-            try require(!names.contains { $0.hasPrefix(".automatic-backup-policy.json.") }, "policy staging residue")
-        }
-    }
-
-    static func expectSaveFailure(_ code: String, _ body: () throws -> Void) throws {
-        do {
-            try body()
-            fatalError("expected \(code)")
-        } catch let failure as SaveFailure {
-            try require(failure.code == code, "expected \(code), got \(failure)")
-        }
-    }
-
-    static func checkAdditionalRetention(_ home: URL) throws {
-        do {
-            let f = try RetentionFixture(home, "default-cap")
-            var latest = ""
-            for gold in 11...32 { latest = try f.replace(gold)["previousSnapshotId"] as! String }
-            let rows = try f.rows()
-            try require(rows.count == 20 && rows[latest] != nil, "default retention cap")
-            try require(rows.values.allSatisfy {
-                $0["valid"] as? Bool == true && $0["origin"] as? String == "automaticPreEdit"
-                    && $0["retentionEligible"] as? Bool == true
-            }, "default retention eligibility")
-            try require(f.service.read(f.key, snapshotID: latest) == f.value(31), "newest checkpoint bytes")
-        }
-        do {
-            let f = try RetentionFixture(home, "configure")
-            for gold in 11...13 { _ = try f.replace(gold) }
-            try f.configure()
-            try require(f.rows().count == 3, "configuring pruned before a verified edit")
-            let reloaded = try CoreSaveService(gameID: f.service.gameID, spec: f.service.spec,
-                                               dataDirectory: f.service.dataDirectory, home: f.home, running: { false })
-            try require((reloaded.listState()["retention"] as? SaveObject)?["maxCount"] as? Int == 1, "policy reload")
-            _ = try f.replace(14)
-            try require(f.rows().count == 1, "next verified edit did not apply policy")
-            let previous = try Data(contentsOf: f.policy)
-            for (count, size) in [(0, 10), (true, 10), (1, 0), (1, false)] as [(Any, Any)] {
-                try expectSaveFailure("invalid_request") {
-                    _ = try f.service.configureRetention(["maxCount": count, "maxBytes": size])
-                }
-            }
-            try require(Data(contentsOf: f.policy) == previous, "invalid policy changed saved bytes")
-            try "{invalid".write(to: f.policy, atomically: true, encoding: .utf8)
-            let written = try f.replace(15)
-            try require(f.rows().count == 2, "malformed policy authorized pruning")
-            try require((written["retention"] as? SaveObject)?["warning"] as? String == "policy_invalid",
-                        "invalid policy warning")
-            try require((f.service.listState()["retention"] as? SaveObject)?["policyValid"] as? Bool == false,
-                        "malformed policy reported valid")
-            try f.configure(3, 4096)
-            let repaired = try f.service.listState()["retention"] as! SaveObject
-            try require(repaired["policyValid"] as? Bool == true && repaired["maxCount"] as? Int == 3
-                        && repaired["maxBytes"] as? Int == 4096, "explicit repair")
-            if geteuid() != 0 {
-                let original = try Data(contentsOf: f.policy)
-                guard chmod(f.policy.path, 0) == 0 else { throw savePOSIXError() }
-                defer { _ = chmod(f.policy.path, 0o600) }
-                do {
-                    try f.configure()
-                    fatalError("replaced an unreadable policy")
-                } catch POSIXError.EACCES {}
-                guard chmod(f.policy.path, 0o600) == 0 else { throw savePOSIXError() }
-                try require(Data(contentsOf: f.policy) == original, "denied read changed the policy")
-                try f.assertNoStagedPolicy()
-                try f.configure(2, 8192)
-                try require((f.service.listState()["retention"] as? SaveObject)?["maxCount"] as? Int == 2,
-                            "policy was not writable after access recovered")
-            }
-        }
-        do {
-            let f = try RetentionFixture(home, "snapshot-protection", provider: LocalizedBackupName())
-            let manual = try f.service.backup()
-            try require(manual.row["automaticName"] as? Bool == true, "provider did not supply an automatic name")
-            let legacy = try f.service.backup()
-            _ = try f.service.updateSnapshot(legacy.id) {
-                for field in ["origin", "protected", "retentionEligible", "createdAtNs"] { $0.removeValue(forKey: field) }
-            }
-            let automatic = try f.replace(11)["previousSnapshotId"] as! String
-            _ = try f.service.manage("core.save.rename", params: ["snapshotId": automatic, "name": "Keep checkpoint"])
-            let named = try f.service.createSnapshot(hot: false, origin: "automaticPreEdit", name: "Explicit") {
-                try f.service.resolve()
-            }
-            _ = try f.service.updateSnapshot(named.id) { $0["retentionEligible"] = true }
-            try f.configure()
-            _ = try f.replace(12)
-            let latest = try f.replace(13)["previousSnapshotId"] as! String
-            let rows = try f.rows()
-            try require(Set(rows.keys) == [manual.id, legacy.id, automatic, named.id, latest], "pruned a protected copy")
-            try require(rows[manual.id]?["origin"] as? String == "manual"
-                        && rows[legacy.id]?["origin"] as? String == "unclassified", "name inferred snapshot origin")
-            try require(rows[automatic]?["origin"] as? String == "automaticPreEdit"
-                        && rows[automatic]?["protected"] as? Bool == true
-                        && rows[named.id]?["protected"] as? Bool == true, "rename or explicit name did not protect")
-            _ = try f.service.manage("core.save.protect", params: ["snapshotId": automatic, "protected": false])
-            _ = try f.replace(14)
-            try require(f.rows()[automatic] == nil && f.rows()[named.id] != nil, "explicit unprotect changed the wrong copy")
-        }
-        do {
-            let f = try RetentionFixture(home, "byte-floor")
-            try f.configure(1, 1)
-            _ = try f.replace(11)
-            let latest = try f.replace(12)["previousSnapshotId"] as! String
-            let state = try f.service.listState()
-            try require(Set(f.rows().keys) == [latest], "byte budget removed the recovery floor")
-            try require((state["retention"] as? SaveObject)?["overBudget"] as? Bool == true
-                        && ((state["storageUsage"] as? SaveObject)?["automaticBytes"] as? Int ?? 0) > 1,
-                        "underreported the recovery floor")
-            try require(f.service.read(f.key, snapshotID: latest) == f.value(11), "unverified byte-budget checkpoint")
-        }
-        do {
-            let f = try RetentionFixture(home, "indeterminate-claim", hot: true)
-            try f.configure()
-            let pinned = try f.replace(11)["previousSnapshotId"] as! String
-            try require(f.service.restore(pinned, preserve: true)["staged"] as? Bool == true, "not staged")
-            let latest = try f.replace(12)["previousSnapshotId"] as! String
-            try require(Set(f.rows().keys) == [pinned, latest], "pruned a staged input")
-            let marker = f.service.saveRoot.appendingPathComponent("staged-restore.json")
-            let claim = marker.deletingLastPathComponent().appendingPathComponent(".staged-restore-applying-fixture.json")
-            try FileManager.default.moveItem(at: marker, to: claim)
-            let written = try f.replace(13)
-            try require((written["retention"] as? SaveObject)?["warning"] as? String == "recovery_pending"
-                        && f.rows().count == 3 && FileManager.default.fileExists(atPath: claim.path),
-                        "indeterminate claim permitted eviction")
-        }
-        do {
-            let f = try RetentionFixture(home, "rollback-retention", hot: true)
-            try f.configure()
-            let prior = try f.replace(11)["previousSnapshotId"] as! String
-            try expectSaveFailure("rollback_failed") {
-                _ = try f.replace(81) {
-                    let folder = try f.service.live(f.key).url.deletingLastPathComponent()
-                    let held = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-                        .first { $0.lastPathComponent.hasPrefix(".trainer-hot-save-") }!
-                    try FileManager.default.removeItem(at: held)
-                    throw FailedVerification()
-                }
-            }
-            let before = try Set(f.rows().keys)
-            let recovery = try f.service.recoveryFolders()
-            try require(recovery.count == 1, "retention lost rollback evidence")
-            try expectSaveFailure("rollback_failed") { _ = try f.replace(99) }
-            let sibling = try f.replace(22, at: f.peer)
-            let peerID = sibling["previousSnapshotId"] as! String
-            try require(sibling["replaced"] as? Bool == true
-                        && (sibling["retention"] as? SaveObject)?["warning"] as? String == "recovery_pending",
-                        "unresolved target blocked the peer or authorized pruning")
-            try require(f.service.live(f.key).data() == f.value(81)
-                        && f.service.live(f.peer).data() == f.value(22)
-                        && before.isSubset(of: Set(f.rows().keys)), "unresolved target or retained copy changed")
-            let baseline = recovery[0].appendingPathComponent("files/main/Slot1.json")
-            try Data(contentsOf: baseline).write(to: f.service.live(f.key).url)
-            let next = try f.replace(33)
-            let outcome = next["retention"] as! SaveObject
-            try require(outcome["warning"] as? String == ""
-                        && Set(outcome["deletedIds"] as! [String]) == [prior, peerID],
-                        "verified recovery did not restore normal retention")
-            try require(before.subtracting([prior]).isSubset(of: Set(f.rows().keys))
-                        && f.service.recoveryFolders() == recovery
-                        && Data(contentsOf: baseline) == f.value(11), "pruned failed backup or resolved recovery")
-        }
-        do {
-            let f = try RetentionFixture(home, "legacy-recovery")
-            try f.configure()
-            let folder = f.service.transactions.appendingPathComponent(".rollback-legacy/files/main")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let baseline = folder.appendingPathComponent("Slot1.json")
-            try f.value(1).write(to: baseline)
-            try f.value(2).write(to: folder.appendingPathComponent("Slot2.json"))
-            try f.value(99).write(to: f.service.live(f.key).url)
-            try expectSaveFailure("rollback_failed") { _ = try f.replace(11) }
-            try Data(contentsOf: baseline).write(to: f.service.live(f.key).url)
-            let first = try f.replace(11)["previousSnapshotId"] as! String
-            let reloaded = try CoreSaveService(gameID: f.service.gameID, spec: f.service.spec,
-                                               dataDirectory: f.service.dataDirectory, home: f.home, running: { false })
-            let live = try reloaded.live(f.key)
-            let next = try reloaded.replace([f.key: f.value(12)], expectedPaths: [f.key: live.physicalPath], verify: {})
-            let outcome = next["retention"] as! SaveObject
-            try require(outcome["warning"] as? String == "" && outcome["deletedIds"] as? [String] == [first]
-                        && live.data() == f.value(12) && Data(contentsOf: baseline) == f.value(1),
-                        "restart reopened a resolved pre-marker recovery")
-        }
-        do {
-            let f = try RetentionFixture(home, "unverified-checkpoint")
-            try f.configure()
-            let first = try f.replace(11)["previousSnapshotId"] as! String
-            let result = try f.replace(12) {
-                let latest = try f.service.inventory().first { $0.lastPathComponent != first }!
-                try f.value(99).write(to: latest.appendingPathComponent("files/main/Slot1.json"))
-            }
-            try require(result["replaced"] as? Bool == true
-                        && (result["retention"] as? SaveObject)?["warning"] as? String == "cleanup_failed"
-                        && f.rows().count == 2 && f.service.live(f.key).data() == f.value(12),
-                        "corrupt checkpoint authorized eviction or hid the committed edit")
-        }
-        do {
-            let f = try RetentionFixture(home, "inventory")
-            let backup = try f.service.backup()
-            let malformed = try f.service.backup()
-            _ = try f.service.updateSnapshot(malformed.id) { $0["origin"] = ["automaticPreEdit"] }
-            let corrupted = Data("larger corrupt payload".utf8)
-            let extra = Data("additional bytes".utf8)
-            let outside = f.home.appendingPathComponent("outside")
-            try Data(repeating: 0, count: 10_000).write(to: outside)
-            try corrupted.write(to: backup.directory.appendingPathComponent("files/main/Slot1.json"))
-            try extra.write(to: backup.directory.appendingPathComponent("extra"))
-            try FileManager.default.createSymbolicLink(at: backup.directory.appendingPathComponent("link"), withDestinationURL: outside)
-            let rows = try f.rows()
-            let expected = corrupted.count + extra.count + f.value(2).count + outside.path.utf8.count
-                + (try Data(contentsOf: backup.directory.appendingPathComponent("manifest.json"))).count
-            let bad = rows[backup.id]!
-            try require(bad["valid"] as? Bool == false && bad["origin"] as? String == "unclassified"
-                        && bad["storageBytes"] as? Int == expected && expected < 10_000,
-                        "invalid backup ignored bytes or followed an external link")
-            let wrongOrigin = rows[malformed.id]!
-            try require(wrongOrigin["valid"] as? Bool == false && wrongOrigin["origin"] as? String == "unclassified",
-                        "malformed origin became eligible")
-            let summed = rows.values.compactMap { $0["storageBytes"] as? Int }.reduce(0, +)
-            try require((f.service.listState()["storageUsage"] as? SaveObject)?["snapshotBytes"] as? Int == summed,
-                        "inventory did not count invalid copies")
-        }
-        if geteuid() != 0 {
-            let f = try RetentionFixture(home, "unknown-size")
-            try f.configure()
-            _ = try f.replace(11)
-            var denied = [URL]()
-            defer { for url in denied { _ = chmod(url.path, 0o700) } }
-            let result = try f.replace(12) {
-                for copy in try f.service.inventory() {
-                    let hidden = copy.appendingPathComponent("unreadable", isDirectory: true)
-                    try FileManager.default.createDirectory(at: hidden, withIntermediateDirectories: false)
-                    guard chmod(hidden.path, 0) == 0 else { throw savePOSIXError() }
-                    denied.append(hidden)
-                }
-            }
-            let state = try f.service.listState()
-            try require((result["retention"] as? SaveObject)?["warning"] as? String == "usage_unavailable"
-                        && (state["storageUsage"] as? SaveObject)?["unknownSnapshotSizes"] as? Int == 2
-                        && (state["retention"] as? SaveObject)?["usageComplete"] as? Bool == false
-                        && f.rows().count == 2, "unknown backup size treated as zero or permitted eviction")
-        }
-        print("save-retention-contracts-ok")
     }
 }
