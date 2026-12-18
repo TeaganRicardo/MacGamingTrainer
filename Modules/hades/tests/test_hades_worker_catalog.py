@@ -1,6 +1,7 @@
 """Replay the shipping Hades catalog through a real isolated Swift worker, including file framing."""
 
 from datetime import datetime
+from hashlib import sha256
 import json
 import os
 import platform
@@ -27,8 +28,9 @@ from games.hades.schema import ONE_SHOT_COMMANDS
 from package_app import stage_runtime
 from product_support import load_selection
 from macos_fixture_policy import FixtureWorker, launch_fixture
+from manifest_contract import HOST_PROTOCOL_VERSION
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
-from hades_catalog_contract import HadesCatalogContract
+from hades_catalog_contract import HadesCatalogContract, independent_reply
 from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_profiles import check_profile_worker, preference_records
 from hades_worker_legacy_settings_backup import check_legacy_settings_backup
@@ -58,6 +60,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     print(f"mgt_hades_catalog_compile build=shipping-worker wall_seconds={perf_counter() - started:.3f}", flush=True)
     manifest = config.MODULE_MANIFEST  # The mixed diagnostic and recovery fixtures still need the historical adapter.
     catalog_contract = HadesCatalogContract(manifest.source_path.parent / "data")
+    identity = {"gameID": manifest.id, "protocolVersion": HOST_PROTOCOL_VERSION,
+                "moduleProtocolVersion": manifest.module_protocol_version}
     source = root / "main.swift"
     source.write_text("import Foundation\n" + main_actor_entrypoint(r"""
     let args = CommandLine.arguments
@@ -186,10 +190,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         adapter = HadesAdapter(context, runtime=runtime, locate_process=lambda: None)
         router = JsonlRequestRouter(adapter, save_data_root=home / "save", target_running_probe=lambda: False)
         if preferences:
-            adapter.profiles.root.mkdir()
+            profile_root = context.data_dir / "profiles"
+            profile_root.mkdir()
             for name, fields in records.items():
                 document = {"gameID": "hades", "name": name, "updatedAt": "2026-12-12", **fields}
-                adapter.profiles.path(name).write_text(json.dumps(document))
+                (profile_root / (sha256(name.encode()).hexdigest() + ".json")).write_text(json.dumps(document))
         save_root = home / "Library/Application Support/Supergiant Games/Hades"
         if selected:
             save_root.mkdir(parents=True)
@@ -206,7 +211,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             adapter.locate_process = lambda: (host_result["pid"], str(launcher))
             # Replay the same in-place version change in the Python oracle.
             text.write_text("synthetic-build")
-        catalog_requests = {}
         for request, actual in zip(batch, host_result["replies"], strict=True):
             if request["id"] == "refresh-diagnose":
                 text.write_text("changed-build")
@@ -219,21 +223,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             ):
                 if request["command"] == "catalog":
                     rid, params = request["id"], request["params"]
-                    previous = catalog_requests.setdefault(rid, request)
-                    if request != previous:
-                        expected = router.core_error_reply(
-                            rid, "duplicate_conflict", "request id was reused with different content"
-                        )
-                    elif any(value is None for value in params.values()):
+                    if params["query"] is None:
+                        # Only the target state in these mixed batches still
+                        # depends on the historical observation comparison.
                         expected = router.error_reply(
                             rid, "invalid_value", "hades.error.invalidValue", router._state_for_error()
                         )
                     else:
-                        expected = {
-                            **router._envelope(rid, True),
-                            "targetScope": {"kind": "independent"},
-                            "result": catalog_contract.result(params),
-                        }
+                        expected = independent_reply(identity, rid, catalog_contract.result(params))
+                elif request["command"] == "list_profiles":
+                    expected = independent_reply(identity, request["id"], {"profiles": profile_rows})
                 else:
                     expected = router.handle(request)
             if request["id"].endswith("diagnose"):
@@ -292,6 +291,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         )
 
     records = preference_records()
+    # Passive roster for the authored fixtures: Invalid is skipped, Future
+    # is visible but marked newer, and no row exposes its shortcut payload.
+    profile_rows = [
+        {"id": sha256(name.encode()).hexdigest(), "name": name, "updatedAt": "2026-12-12",
+         **({"newerSchemaVersion": "11"} if name == "Future" else {})}
+        for name in ("2", "3", "4", "5", "6", "7", "8", "9", "Current", "Future", "旧版")
+    ]
     unknown = {"pid": 77, "identity": "synthetic", "method": "set_feature"}
     confirmed = dict(unknown, schemaVersion=2, outcome="confirmed", receipt={"requestId": "a", "value": None})
     disconnect = {"id": "disconnect", "command": "disconnect"}
