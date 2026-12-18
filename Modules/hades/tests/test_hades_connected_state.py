@@ -6,7 +6,6 @@ import tempfile
 import traceback
 from pathlib import Path
 
-MGT_PLATFORM = "both"
 
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades"
