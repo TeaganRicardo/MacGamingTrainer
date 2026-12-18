@@ -19,12 +19,19 @@ def check_durable_rules():
         binding = work / "SelectedCommand.swift"
         binding.write_text(render_commands("hades2", worker=True) + "\ntypealias SelectedWorkerCommand = Hades2Command\n")
         core = ROOT / "Sources/Core/Runtime"
+        backend = ROOT / "Sources/Backend"
         binary = work / "preferences"
-        compile_swift_test(modules=[], output=binary, harness_sources=[
-            core / "BackendWire.swift", core / "TrainerJSON.swift", ROOT / "Sources/Backend/WorkerAdapter.swift",
+        flags = ["-parse-as-library"]
+        if sys.platform == "linux":
+            flags += ["-I", str(ROOT / "Native/LinuxWorker")]
+        compile_swift_test(modules=[], flags=flags, output=binary, harness_sources=[
+            core / "BackendWire.swift", core / "TrainerJSON.swift", backend / "WorkerAdapter.swift",
+            *(backend / "State" / f"{name}.swift" for name in (
+                "BackendFiles", "VersionedDocumentStore", "ProfileStore", "OpaqueProfile", "LinuxSHA256",
+            )),
             ROOT / "Modules/hades2/worker/Hades2Preferences.swift", binding, TESTS / "fixtures/Hades2PreferenceRules.swift",
         ])
-        subprocess.run([str(binary)], check=True)
+        subprocess.run([str(binary), str(work)], check=True)
 
 
 def check_connected_schema():

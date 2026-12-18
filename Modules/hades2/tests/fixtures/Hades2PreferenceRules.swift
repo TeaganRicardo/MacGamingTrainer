@@ -48,5 +48,57 @@ import Foundation
         let enabled = try Hades2Preferences.applying(.setDesired, ["feature": "infiniteMoney", "value": true], to: old)
         let rerolls = try Hades2Preferences.applying(.setDesired, ["feature": "infiniteRerolls", "value": true], to: enabled)
         precondition(NSDictionary(dictionary: rerolls).isEqual(to: current))
+
+        try checkRetiredWorldFields(URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
+    }
+
+    static func checkRetiredWorldFields(_ directory: URL) throws {
+        let retired = [
+            "nextRoomReward": "WeaponUpgrade", "nextRoomRewardToken": "reward-token",
+            "nextOccurrenceTarget": "npc:Nemesis", "nextOccurrenceToken": "occurrence-token",
+        ]
+        func clean(_ fields: Fields) -> Bool {
+            Set(fields.keys).isDisjoint(with: retired.keys) && fields["gameSpeed"] as? Double == 1.75
+        }
+        let versions = Hades2Preferences.versions
+        let defaults = Hades2Preferences.normalize([:], versions.upperBound)
+        precondition(Set(defaults.keys).isDisjoint(with: retired.keys))
+
+        var payload: Fields = retired
+        payload["gameSpeed"] = 1.75
+        let desired = VersionedDocumentStore(path: directory.appendingPathComponent("desired-state.json"), versions: versions)
+        for version in [3, 4, 8, 9, 11, 12, 13, versions.upperBound] {
+            var raw = payload
+            raw["schemaVersion"] = version
+            let bytes = try JSONSerialization.data(withJSONObject: raw) + Data("\r\n".utf8)
+            try bytes.write(to: desired.path)
+            let opened = try desired.load()!
+            let unchanged = try Data(contentsOf: desired.path)
+            precondition(opened.version == version && unchanged == bytes)
+            let normalized = Hades2Preferences.normalize(opened.document, opened.version)
+            precondition(clean(normalized), "Desired schema \(version) kept obsolete world intent or lost game speed")
+            try desired.save(normalized)
+            let saved = try desired.load()!
+            precondition(saved.version == versions.upperBound && clean(saved.document))
+        }
+
+        let profiles = ProfileStore(root: directory.appendingPathComponent("profiles"),
+            versions: 3...7, payloadKey: "desired", slugLength: 24,
+            payloadVersion: ("desiredSchemaVersion", versions.upperBound), normalize: Hades2Preferences.normalize)
+        _ = try profiles.save("current", payload: payload)
+        let written = try BackendFiles.json(Data(contentsOf: profiles.path("current")))
+        precondition(written["schemaVersion"] as? Int == 7 && written["desiredSchemaVersion"] as? Int == versions.upperBound)
+        let current = try profiles.load("current")
+        precondition(clean(written["desired"] as! Fields) && clean(current["desired"] as! Fields))
+
+        let path = profiles.path("legacy")
+        let legacy: Fields = ["schemaVersion": 6, "desiredSchemaVersion": 11, "name": "legacy",
+                              "updatedAt": "2026-11-09T00:00:00Z", "desired": payload]
+        let bytes = try JSONSerialization.data(withJSONObject: legacy) + Data("\r\n".utf8)
+        try bytes.write(to: path)
+        let loaded = try profiles.load("legacy")
+        let unchanged = try Data(contentsOf: path)
+        precondition(clean(loaded["desired"] as! Fields) && unchanged == bytes)
+        print("Hades II offline world fields: defaults, eight desired versions, current profile and unchanged legacy profile")
     }
 }
