@@ -94,6 +94,9 @@ enum ResidentScene {
                 continue
             }
             let observed = source.connection.observed!
+            if index == 0 && CommandLine.arguments.dropFirst(3).contains("--trait-contracts") {
+                try verifyTraitContracts(catalog: source.catalog, observed: observed)
+            }
             let policy = HadesScenePolicy(scene: observed.scene)
             let owned = !observed.heroID.isEmpty
             let traits = observed.fields["traits"] as? [[String: Any]] ?? []
@@ -114,5 +117,47 @@ enum ResidentScene {
         let refusal = try BackendFiles.json(fresh.route(["id": "fresh", "command": "status"]))
         precondition(restarted.connection.observed == nil && restarted.trace.isEmpty)
         try emit(["trace": source.trace, "restart": refusal])
+    }
+
+    private static func verifyTraitContracts(catalog: HadesCatalog, observed: HadesColdConnect.Observation) throws {
+        // The corresponding game effects still run in the individual Lua fixtures.
+        for id in ["TemporaryDoorHealTrait_Patroclus", "TemporaryImprovedWeaponTrait_Patroclus",
+                   "UpgradedTemporaryLastStandHealTrait"] {
+            let params: [String: Any] = ["trait": id, "rarity": "Common", "level": 1]
+            let grant = try HadesTraitEdit(grant: .addTrait, params: params, previous: observed, catalog: catalog)
+            precondition(Set(grant.values.keys) == Set(params.keys) &&
+                         grant.values["trait"] as? String == id &&
+                         grant.values["rarity"] as? String == "Common" &&
+                         grant.values["level"] as? Int == 1, id)
+        }
+
+        let pair: [String: Any] = ["blessing": "ChaosBlessingMeleeTrait", "curse": "ChaosCurseNoMoneyTrait",
+                                   "rarity": "Rare", "encounters": 3]
+        let grant = try HadesTraitEdit(grant: .addChaosPair, params: pair, previous: observed, catalog: catalog)
+        precondition(Set(grant.values.keys) == Set(pair.keys) &&
+                     grant.values["blessing"] as? String == "ChaosBlessingMeleeTrait" &&
+                     grant.values["curse"] as? String == "ChaosCurseNoMoneyTrait" &&
+                     grant.values["rarity"] as? String == "Rare" && grant.values["encounters"] as? Int == 3)
+        var wrongPair = pair
+        wrongPair["blessing"] = "ZeusWeaponTrait"
+        let curse: [String: Any] = ["trait": "ChaosCurseNoMoneyTrait", "rarity": "Common", "level": 1]
+        for (action, parameters) in [(SelectedWorkerCommand.addChaosPair, wrongPair), (.addTrait, curse)] {
+            do {
+                _ = try HadesTraitEdit(grant: action, params: parameters, previous: observed, catalog: catalog)
+                fatalError("Accepted invalid grant: \(action.rawValue)")
+            } catch let error as WorkerFailure { precondition(error.code == "invalid_value") }
+        }
+
+        var fields = observed.fields
+        fields["traits"] = [["instanceId": "effect:1", "name": "TemporaryDoorHealTrait_Patroclus", "canSetUses": true]]
+        let bytes = try JSONSerialization.data(withJSONObject: [
+            "__mgtReceipt": ["id": "combat", "method": "status"], "result": fields,
+        ])
+        let trait = try HadesColdConnect.Observation(bytes, id: "combat", read: .status, pid: observed.pid)
+        do {
+            _ = try HadesTraitEdit(.setTraitUses, params: ["instanceId": "effect:1", "uses": -1],
+                                   previous: trait, catalog: catalog)
+            fatalError("Accepted negative remaining uses")
+        } catch let error as WorkerFailure { precondition(error.code == "invalid_value") }
     }
 }

@@ -32,7 +32,7 @@ These are not counts of assertions or estimates of porting effort.
 
 | Existing evidence | What must survive without the old implementation |
 | --- | --- |
-| `test_hades_scene_replay.py` has **no** direct match. The launcher is independent, but the `hades_scene_replay.py` child uses the old router, adapter and `hades_lua_fixture`. #1523's `test_hades_resident_scene.py` also builds expectations from that journey. | Keep the disposable Lua inputs and the differential run while available. Capture independently reviewed owner, warning, language, ordered catalog and action expectations for the selected Swift worker. Require a clear, not a stale chamber, on an unnamed House; check polling and slot replacement without new effects (#1493). Two matching old runs alone are not a new oracle. |
+| `test_hades_resident_scene.py` supersedes the retired `hades_scene_replay.py` adapter-dependent journey. | Fourteen disposable, shipped-Lua observations pass through the Swift Connect/status route. Independently check owner and visible scene, bilingual catalog and diagnostics, no stale chamber on an unnamed House, no effects from polling, and fresh ownership when another slot reuses the object ID. The connected-state fixture checks repeated mutating requests without a second submission. |
 | `test_hades_cold_connect.py`, `hades_worker_recovery.py`, `test_hades_worker_mailbox_clock.py` and the embedded child in `test_hades_recovery.py` | Preserve unsupported-build refusal, first ready vs mere reply, confirmed vs unknown, reconnect, stale responses, speed reset and zero duplicate effects after replacement (#1492, #1497). Keep portable replay distinct from owned macOS/Rosetta runs. Retire LLDB-specific discovery assertions only with the corresponding consumer, not the failure behavior. |
 | `test_hades_worker_catalog.py` calls `hades_worker_profiles.py` and `hades_worker_saves.py`. The synthetic SGB1 writer in `hades_save.py` is stdlib-only; comparison suites opt into `hades_save_comparison.py` separately. | Separate input construction from interpretation. Keep safe byte generators; verify preference migration, profile selection, hot Apply, interrupted writes, backup/restore and unchanged companion bytes against fixed independent inputs (#1498). Preserve rejected, accepted and uncertain outcomes separately. |
 | `test_hades_save_error_presentation.py` passes three real Swift Save decode errors through the Host's Hades resolver in English and Simplified Chinese. The frontend and workbench peers use standalone Python. | Keep the independent localized Save errors and the frontend's sparse late-recovery reply. The macOS time-scale rendezvous still has legacy imports. |
@@ -70,20 +70,33 @@ payloads, and the untouched source at depths 169 to 249.
 Shared Hades consumers for #1528 (names under `tests/` and
 `Modules/hades/tests/`, suffix `.py` omitted):
 
-- `portable_worker_fixture` → `test_hades_cold_connect`, `test_hades_resident_scene`,
-  `test_hades_scene_replay`. Launch/watchdog and valid fixture exchanges no
-  longer import the old framing module. The raw controls below still cover
-  malformed frames and duplicate request correlation.
+- `test_hades_cold_connect` uses independent receipt scenarios and checks the
+  persisted unknown/confirmed journals directly. `test_hades_resident_scene`
+  uses native Lua without a Python adapter. The existing Lua-only ownership,
+  world, combat, fishing, projectile, effect and runtime cases use passive
+  fixtures; the three Patroclus grant arguments are checked by the active
+  Swift planner, with the native acquisitions still checked in Lua.
+  Trove keeps its native eligibility/effect cases. The cold-connect fixture
+  checks correlated chamber refusals and unresolved journals on the active
+  Swift receipt path; the retired LLDB expression-text parser is no longer
+  exercised.
 - `lua_recovery_contract_helper` → `test_hades_runtime_recovery_contract`;
   `mailbox_rendezvous_control_fixture` → `test_hades_rendezvous_control_failures`.
   Retain durable unknown after restart, explicit clears and no resend.
 - `persistence_test_helpers` → `test_hades_persistence_and_profiles`;
   `save_transaction_fixture` → `test_hades_save_workspace` / `check_recovery`.
   Exercise older/newer schemas, interruption, recovery copies and exact disk state.
-- `module_contract_helpers` keeps the static layout, localization and isolation
-  checks separate from `legacy_module_contract_helpers`. Module contract tests
-  explicitly opt into the retained Python adapter resolution and budget
-  comparisons; static helper imports no longer load a Python adapter.
+- Hades module contracts test the active Swift command flags and timeouts,
+  every offline Save Editor route, supported-image metadata, and the staged
+  Swift-only App. The retired adapter import and sidecar budget formulas are
+  no longer Hades acceptance criteria. Other legacy contract comparisons are
+  still tracked separately.
+- Hades's old catalog and combat request parity checks use the active Swift
+  catalog, grant planner and preferences worker. Fixed vectors preserve the
+  complete catalog order, all historical preference versions, the original
+  minimal v1 format, aliases and shortcuts, future bytes, lock-clearing and the
+  valid/invalid Chaos and trait-use arguments. The native Lua combat cases run
+  unchanged against the declared resident asset.
 - `swift_test_compiler` can start a separate interpreter to derive the layout.
   Check `test_hades_{profile_shortcuts,run_log_watcher,save_editor_frontend,shortcut_semantics}`
   even though none imports a backend directly. Verify which call actually asks

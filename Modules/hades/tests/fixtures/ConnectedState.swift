@@ -8,6 +8,7 @@ enum ConnectedState {
         case "preferences": try ConnectedPreferences.main()
         case "locks": try ConnectedLocks.main()
         case "hero-values": try HeroValues.main()
+        case "preference-versions": try PreferenceVersions.main()
         default: fatalError("unknown connected-state case")
         }
     }

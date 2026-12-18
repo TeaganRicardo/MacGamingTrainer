@@ -1,4 +1,4 @@
-"""Replay the shipping configure observation behind a scripted release and Ping."""
+"""Check Hades cold Connect with independent observations and exact journal bytes."""
 
 import json
 from pathlib import Path
@@ -6,37 +6,27 @@ import subprocess
 import sys
 import tempfile
 
-from hades_lua_fixture import HadesLLDBWorker, PersistentGameLua
-from games.hades.recovery import HadesRecoveryJournal
-from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
-
-sys.path.insert(0, str(ROOT / "Tools"))
+ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = Path(__file__).parent / "fixtures"
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(FIXTURES)]
 from build_swift_worker import worker_inputs  # noqa: E402
+from hades_connected_vectors import observation, receipt  # noqa: E402
+from portable_worker_fixture import LINUX_FLAGS, launch_worker_fixture  # noqa: E402
 
 
-
-class Captured(PersistentGameLua):
-    def execute(self, source, *, mutating=False):
-        assert mutating
-        reply = super().execute(source, mutating=mutating)
-        self.raw = json.loads(json.dumps(reply))
-        return reply
-
-
-scenes = {
-    "house": "CurrentRun.Hero.IsDead = true; CurrentDeathAreaRoom = { Name = 'DeathArea' }",
-    "courtyard": "CurrentDeathAreaRoom = { Name = 'RoomPreRun' }",
-    "run": "CurrentRun.CurrentRoom = { Name = 'RoomOpening' }",
-    "loading": "CurrentRun.Hero.ObjectId = nil",
-    "death": "CurrentRun.CurrentRoom = { Name = 'RoomOpening' }; CurrentRun.Hero.IsDead = true; CurrentRun.Hero.HandlingDeath = true",
+house = observation("house")
+court = dict(observation("house"), scene="courtyard", roomName="RoomPreRun")
+run = observation("run")
+retained = {key: value for key, value in run.items() if key not in ("world", "roomName")}
+loading = dict(retained, scene="loading", status="waiting", heroId="", heroReady=False,
+               health=0, maxHealth=0, money=0, rerolls=0)
+death = dict(retained, scene="loading", status="waiting", roomName="RoomOpening")
+observations = {
+    "house": house, "courtyard": court, "run": run, "loading": loading, "death": death,
+    "validOverrides": dict(house, roomName=None, chaosGateChance=None, fishingChance=0.25,
+                           resourceLocks={"Gems": 1.0}, boonRarityTarget="Rare"),
 }
-observations, raw = {}, {}
-for name, native in scenes.items():
-    game = Captured()
-    game.native("RoomSetData = {}; " + native)
-    observations[name] = HadesLLDBWorker(game).dispatch("connect", {"pid": game.pid, "executable": "/fixture"})
-    raw[name] = game.raw
-assert {row["scene"] for row in observations.values()} == {"house", "courtyard", "run", "loading"}
+raw = {name: receipt("configure", state) for name, state in observations.items()}
 
 # Perturb the same observed House envelope that the shipping worker parses.
 # Each rejection must remain unknown, not a successful ACK with a ready Hero.
@@ -50,18 +40,7 @@ malformed = {
     "badStatus": {"status": False}, "badScene": {"scene": 1}, "badBootstrap": {"needsBootstrap": False},
 }
 for name, changes in malformed.items():
-    envelope = dict(raw["house"], result={**raw["house"]["result"], **changes})
-    try:
-        HadesLLDBWorker._unwrap_direct_receipt(envelope, command_id=envelope["__mgtReceipt"]["id"],
-                                              method="configure", allow_bootstrap=False)
-    except ValueError:
-        raw[name] = envelope
-    else:
-        raise AssertionError(f"Python accepted {name}")
-valid = dict(raw["house"]["result"], roomName=None, chaosGateChance=None, fishingChance=0.25,
-             resourceLocks={"Gems": 1.0}, boonRarityTarget="Rare")
-raw["validOverrides"] = dict(raw["house"], result=valid)
-observations["validOverrides"] = HadesLLDBWorker._validate_status_payload(valid)
+    raw[name] = receipt("configure", house | changes)
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
@@ -75,7 +54,7 @@ with tempfile.TemporaryDirectory() as tmp:
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
         backend / "WorkerAdapter.swift", *sorted((backend / "State").glob("*.swift")),
         binding, ROOT / "Modules/hades/worker/HadesPreferences.swift",
-        ROOT / "Modules/hades/worker/HadesColdConnect.swift", Path(__file__).parent / "fixtures/ColdConnect.swift",
+        ROOT / "Modules/hades/worker/HadesColdConnect.swift", FIXTURES / "ColdConnect.swift",
         "-o", binary,
     ], check=True, timeout=90)
     launch_worker_fixture([str(binary), "--contract", str(root / "independent")], journey="hades.connect_contract",
@@ -100,12 +79,13 @@ with tempfile.TemporaryDirectory() as tmp:
         expected = observations.get(mode, {})
         assert row["ready"] == (expected.get("status") == "ready"), row
         assert row["hero"] == expected.get("heroId") and row["scene"] == expected.get("scene"), row
-        journal = HadesRecoveryJournal(root / mode).describe()
-        if code == "outcome_unknown":
-            assert journal["outcome"] == "unknown" and journal["method"] == "connect" and journal["receipt"] is None
-        elif mode in ("lostAck", "staleAck"):
-            assert journal["outcome"] == "confirmed" and journal["receipt"] == dict(
-                ackId=row["ackID"], ackSequence=17, connected=True, method="connect", heroId=observations["house"]["heroId"])
-        else:
-            assert journal is None
+        journal = root / mode
+        marker = {"pid": 42, "identity": "fixture-owner", "method": "connect"}
+        if mode in ("lostAck", "staleAck"):
+            marker.update(schemaVersion=2, outcome="confirmed", receipt=dict(
+                ackId=row["ackID"], ackSequence=17, connected=True, method="connect", heroId=house["heroId"]))
+        elif code != "outcome_unknown":
+            assert not journal.exists(), mode
+            continue
+        assert journal.read_bytes() == json.dumps(marker, sort_keys=True, separators=(",", ":")).encode(), mode
     print(f"hades_cold_connect_ok: {len(results)} cases")

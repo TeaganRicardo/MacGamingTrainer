@@ -7,6 +7,8 @@ from functools import lru_cache
 import inspect
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -14,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from core.reply_target import reply_target  # noqa: E402
-from games.hades2 import error_presentation, localization, operation_budgets as budgets, preparation  # noqa: E402
+from games.hades2 import localization, operation_budgets as budgets, preparation  # noqa: E402
 from games.hades2.command_contract import Hades2CommandContract, command_metadata  # noqa: E402
 from games.hades2.reply_projection import Hades2ReplyProjection  # noqa: E402
 from games.hades2.transport_client import Hades2LuaTransport  # noqa: E402
@@ -77,16 +79,29 @@ assert {lang: tables["hades2"][lang]["hades2.gameSpeed.a11y"] for lang in ("zh-C
     "en": "Game Speed",
 }
 
-hades2_keys = set(tables["hades2"]["en"])
-for key in {rule["key"] for rule in error_presentation.REGISTRY} | {error_presentation.RUNTIME_FALLBACK_KEY}:
-    assert key in hades2_keys, f"Hades II backend key {key} is not localized"
-
 sys.path.insert(0, str(ROOT / "Modules/hades2/tools"))
 import generate_hades2_runtime_errors as runtime_error_codegen  # noqa: E402
 
-assert runtime_error_codegen.OUTPUT.read_text(encoding="utf-8") == runtime_error_codegen.render(), (
-    "Hades2RuntimeErrorPresentation.generated.swift is out of date with error_presentation.py"
-)
+registry = runtime_error_codegen.load_registry()
+for key in {rule["key"] for rule in registry["rules"]} | {registry["fallbackKey"]}:
+    for language in ("en", "zh-CN"):
+        assert key in tables["hades2"][language], f"Hades II runtime key {key} is not localized in {language}"
+
+with tempfile.TemporaryDirectory(prefix="mgt-hades2-runtime-errors-") as temporary:
+    module = Path(temporary) / "hades2"
+    inputs = {
+        "tools/generate_hades2_runtime_errors.py": Path(runtime_error_codegen.__file__),
+        "data/runtime_error_registry.json": runtime_error_codegen.REGISTRY,
+        "worker/Hades2RuntimeErrorPresentation.generated.swift": runtime_error_codegen.OUTPUT,
+    }
+    for relative, source in inputs.items():
+        copy = module / relative
+        copy.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copy2(source, copy)
+    subprocess.run(
+        [sys.executable, "-I", "-B", "-S", str(module / "tools/generate_hades2_runtime_errors.py"), "--check"],
+        cwd=module, check=True,
+    )
 
 for raw, expected in {
     "(#Echo) 回声祝福": "回声祝福",
