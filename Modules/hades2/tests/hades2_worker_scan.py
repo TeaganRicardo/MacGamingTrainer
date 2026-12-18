@@ -15,6 +15,7 @@ from core.target_probe import AmbiguousTargetError, LocatedTarget
 from games.hades2 import config, diagnostics, preparation, transport_client
 from games.hades2.adapter import Hades2Adapter
 from hades2_adapter_fixture import FakeTimeWarpController, hades2_adapter_context
+from hades2_swift_diagnostic_oracle import expected_swift_reply
 
 
 def compare_report(root, expected, actual, stale):
@@ -45,7 +46,6 @@ def compare_report(root, expected, actual, stale):
     expected["passed"] = sum(row["ok"] for row in expected["checks"])
 
 
-
 def expected_swift_scan_reply(reply, command, unreadable_plist):
     """Project only the intentional diagnostic differences in this detached oracle."""
     error = reply.get("error")
@@ -69,13 +69,11 @@ def expected_swift_scan_reply(reply, command, unreadable_plist):
         expected["diagnostic"] = f"Quantity must be an integer from 0 to {limit}."
     elif identity == ("set_resource", "invalid_request", "hades2.error.selectResource"):
         expected["diagnostic"] = "Select a resource."
-    elif identity == ("set_resource", "disconnected", "hades2.error.notConnected") and error.get("diagnostic"):
-        expected["diagnostic"] = "The game is not connected."
     elif identity == ("scan", "operation_failed", "host.backend.error.operationFailed"):
         assert str(unreadable_plist()) in error["diagnostic"], error
         expected["diagnostic"] = "NSCocoaErrorDomain (code 257)"
     else:
-        return reply
+        return expected_swift_reply(reply)
     return {**reply, "error": expected}
 
 
