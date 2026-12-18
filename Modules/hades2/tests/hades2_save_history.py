@@ -1,6 +1,7 @@
 """Physical Hades II history projection and draft boundaries in the offline Swift worker."""
 import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 
 from fixtures.hades2_journey_reader import read_save
@@ -177,3 +178,8 @@ def exercise(worker):
             check_ownership(records)
             check_labels(records)
     print("hades2_swift_save_history_projection_paging_bilingual_ambiguity_and_cancel_ok", flush=True)
+
+
+def exercise_visits(worker):
+    subprocess.run([worker, Path(worker).with_name("unused-manifest.json"), "history-visits"],
+                   check=True, timeout=30)

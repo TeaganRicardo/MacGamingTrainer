@@ -6,6 +6,9 @@ extension SelectedWorkerAdapter {
             switch mode {
             case "investigation-evidence": try checkInvestigation()
             case "reward-evidence": try checkRewards()
+            #if HADES2_HISTORY_VISITS
+            case "history-visits": try Hades2HistoryVisitProbe.exercise()
+            #endif
             default: return 64
             }
             return 0

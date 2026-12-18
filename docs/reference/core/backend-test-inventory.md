@@ -276,7 +276,10 @@ and unknown fields that must remain available only in Advanced.
 The [history projection](../../../Modules/hades2/tests/hades2_save_history.py)
 checks owner-local pages, bilingual history search, stored zero versus absence,
 malformed and duplicate owners, and unchanged slot bytes after cancelling.
-The legacy history-scaling and mutation cases are tracked separately. The
+A compiled History probe counts physical TraitCache visits for a selected
+Run Result across both fixture sizes. It stays at zero; a mixed selection
+visits only the explicitly requested trait owner. The remaining legacy
+history-scaling and mutation cases are tracked separately. The
 [quest lifecycle](../../../Modules/hades2/tests/hades2_save_quest_workflow.py)
 checks source conditions, duplicate record owners and the stored completion
 flag linked to a quest status change; it does not infer future game eligibility.
