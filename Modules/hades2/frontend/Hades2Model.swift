@@ -387,14 +387,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     var profiles: [TrainerProfileEntry] = []
     var diagnostics: [TrainerDiagnosticCheck] = []
     var resources: [MaterialResource] = []
-    // Only a versioned native snapshot provides definitions for detached browsing.
-    private var cachedMaterialDefinitions: [MaterialResource.Definition] = []
-    @ObservationIgnored private var materialDefinitionsVersion: String?
-    @ObservationIgnored private var materialObservationVersion: String?
-    var materialDefinitions: [MaterialResource.Definition] {
-        if connected && !resources.isEmpty { return resources.map(\.definition) }
-        return cachedMaterialDefinitions
-    }
+    let materialDisplay = Hades2MaterialDisplayCatalog()
     private var shortcutStore: Hades2ShortcutStore
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
     private(set) var profileShortcutWarning: TrainerTextToken?
@@ -1043,7 +1036,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         runtimeIssuePresentations = []
         runtimeFeatureErrors = [:]
         runtimeFeaturePresentationTokens = [:]
-        materialObservationVersion = nil
+        materialDisplay.retireObservation()
         retireLiveBoonCatalog()
         retireObservedValues()
     }
@@ -1177,7 +1170,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         if patch.pid.isPresent { pid = patch.pid.value }
         if patch.connected == false || targetChanged {
             resources = []
-            materialObservationVersion = nil
+            materialDisplay.retireObservation()
             retireRoomActionTargets()
             retireLiveBoonCatalog()
         } else if !connected {
@@ -1203,12 +1196,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         }
         if payload.keys.contains("recovery") { applyRecoveryPatch(payload["recovery"]) }
         if let value = patch.version {
-            if connected && !value.isEmpty { materialObservationVersion = value }
-            if !value.isEmpty, let cached = materialDefinitionsVersion, cached != value {
-                cachedMaterialDefinitions = []
-                materialDefinitionsVersion = nil
-                resources = []
-            }
+            if materialDisplay.observeVersion(value, connected: connected) { resources = [] }
             version = value
         }
         // Disconnect replies may echo decoded rows; those are not current observations.
@@ -1402,11 +1390,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         if let observed = patch.elements { elements = ElementCount.inDisplayOrder(observed) }
         if let observed = patch.resources {
             resources = observed
-            if connected, let materialObservationVersion, !observed.isEmpty {
-                materialDefinitionsVersion = materialObservationVersion
-                let definitions = observed.map(\.definition)
-                if cachedMaterialDefinitions != definitions { cachedMaterialDefinitions = definitions }
-            }
+            materialDisplay.observeRows(observed, connected: connected)
         }
     }
 
