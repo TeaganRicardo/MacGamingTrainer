@@ -1636,7 +1636,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             var freshProfile: Bool?
             model.saveProfile("Independent Profile") { freshProfile = $0 }
             wait("independent profile reply settled") {
-                freshProfile == true && model.profiles.contains { $0.name == "Independent Profile" }
+                freshProfile == true && model.profileSection.entries.contains { $0.name == "Independent Profile" }
             }
             print("hades_speed_drag_transition_ok")
             stopBackend()
@@ -1914,6 +1914,35 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             resolver: HadesGameModule.presentationText)
 
         if journey == "model_controls" {
+            // The section projects ordinary replies without changing Profile command admission.
+            let section = HadesProfileSection()
+            section.isPresented = true
+            func reply(_ payload: [String: Any]) throws {
+                try section.applyReply(payload, applyShortcuts: { _ in .invalidLayoutVersion }, installShortcuts: {
+                    fatalError("invalid profile shortcut layout installed")
+                })
+            }
+            try reply(["profiles": [["id": "preset-id", "name": "Preset"], ["name": "Legacy"]]])
+            check(section.entries.map(\.id) == ["preset-id", "Legacy"], "Profile rows did not retain legacy IDs")
+            do {
+                try reply(["profiles": [["id": "missing-name"]], "shortcuts": ["_layoutVersion": "bad"]])
+                fatalError("malformed Profile rows did not propagate the original decode error")
+            } catch {
+                check(section.entries.map(\.name) == ["Preset", "Legacy"] && section.warning == nil,
+                      "malformed Profile rows cleared data or applied shortcuts after the failure")
+            }
+            try reply(["profiles": [], "shortcuts": ["_layoutVersion": "bad"]])
+            check(section.entries.isEmpty && section.isPresented && section.warning?.key == "host.hotkeys.profileLayoutInvalid",
+                  "empty Profile rows did not clear or a shortcut warning changed presentation")
+            var busyStatus = TrainerBackendStatus()
+            busyStatus.error = "hades.fixture.profileError"
+            busyStatus.errorArguments = ["Preset"]
+            let error = HadesProfileSection.Activity(busy: true, status: busyStatus, observationIssue: nil)
+            let issue = TrainerTextToken(key: "hades.fixture.otherObservationError")
+            check(error.busy && error.error?.arguments == ["Preset"]
+                  && HadesProfileSection.Activity(busy: false, status: busyStatus, observationIssue: issue).error == issue,
+                  "Profile busy or error precedence changed")
+
             // Hold a real adapter error envelope at the worker boundary until
             // the Host's process monitor has retired its originating target.
             let stateBeforeExit = try Data(contentsOf: stateURL)
@@ -2691,8 +2720,8 @@ private func pump(_ seconds: TimeInterval = 0.05) {
         if journey == "model_workbench" {
             // 2. Profiles, diagnostics, catalog search, and shortcut store.
             model.listProfiles()
-            wait("list_profiles reply") { !model.busy && model.profiles.count == 1 }
-            check(model.connected && model.health == 50 && model.profiles[0].id == "fixture" && model.profiles[0].name == "Fixture",
+            wait("list_profiles reply") { !model.busy && model.profileSection.entries.count == 1 }
+            check(model.connected && model.health == 50 && model.profileSection.entries[0].id == "fixture" && model.profileSection.entries[0].name == "Fixture",
                   "profile inventory erased runtime state or failed decode")
             model.runDiagnostics()
             wait("diagnostics reply") { !model.busy && model.diagnostics.count == 1 }
@@ -2766,8 +2795,8 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             check(menuContext.managementGroups(localization: localization).flatMap(\.actions).map(\.id) == menuCatalog.groups.flatMap(\.actions).map(\.id),
                   "Hades App menu actions diverged from Management groups")
             menuCatalog.profiles?.perform()
-            wait("profile menu routed") { !menuModel.busy && menuModel.profilesPresented && commands().last?["command"] as? String == "list_profiles" }
-            menuModel.profilesPresented = false
+            wait("profile menu routed") { !menuModel.busy && menuModel.profileSection.isPresented && commands().last?["command"] as? String == "list_profiles" }
+            menuModel.profileSection.isPresented = false
             menuCatalog.diagnostics?.perform()
             wait("diagnostics menu routed") { !menuModel.busy && menuModel.diagnosticsPresented && commands().last?["command"] as? String == "diagnostics" }
             menuModel.diagnosticsPresented = false
@@ -2784,18 +2813,18 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                   && docCatalog.diagnostics?.isEnabled == false && docCatalog.disableAll?.isEnabled == false
                   && !model.canAcceptRuntimeAction,
                   "per-action gates misclassified in-flight request")
-            wait("slow profile save reply") { !model.busy && model.profiles.contains { $0.name == "Closing while saving" } }
+            wait("slow profile save reply") { !model.busy && model.profileSection.entries.contains { $0.name == "Closing while saving" } }
             model.deleteProfile("Closing while saving")
-            wait("gate fixture profile removed") { !model.busy && model.profiles.map(\.name) == ["Fixture"] }
+            wait("gate fixture profile removed") { !model.busy && model.profileSection.entries.map(\.name) == ["Fixture"] }
             menuSession.stop()
-            model.profilesPresented = false; model.diagnosticsPresented = false
-            menuModel.profilesPresented = false; menuModel.diagnosticsPresented = false
+            model.profileSection.isPresented = false; model.diagnosticsPresented = false
+            menuModel.profileSection.isPresented = false; menuModel.diagnosticsPresented = false
             let afterShutdown = commands().count
             wait("captured Hades commands disabled after backend shutdown") {
                 menuCatalog.refresh?.isEnabled == false && menuCatalog.profiles?.isEnabled == false && menuCatalog.diagnostics?.isEnabled == false
             }
             menuCatalog.refresh?.perform(); menuCatalog.profiles?.perform(); menuCatalog.diagnostics?.perform(); pump()
-            check(commands().count == afterShutdown && !menuModel.profilesPresented && !menuModel.diagnosticsPresented,
+            check(commands().count == afterShutdown && !menuModel.profileSection.isPresented && !menuModel.diagnosticsPresented,
                   "captured Hades commands crossed retired backend lifetime")
 
             // 4. Workbench sections, shortcut catalog order/search, rarity, speed, locks, spawn queue.
