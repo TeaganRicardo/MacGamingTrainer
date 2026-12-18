@@ -5,6 +5,44 @@ A Swift test can still require the old Python implementation before its first
 assertion. Start with Hades and its shared helpers, not a rewrite of the Python
 test drivers. No test or product selection changes here.
 
+## Phase 5.3 closeout (#1729)
+
+Status at `145d25fc`. The shipped Swift Apps and the Swift Reference
+template do not include a Python worker or an LLDB payload. The Reference C
+mailbox is synthetic; these checks are not a real-game qualification.
+
+| Landed work | Evidence |
+| --- | --- |
+| Swift product signing and runtime asset ownership | [#1854](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1854) (`6c30074c`); [macOS App check](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50323812218). |
+| Swift-only Reference, Headless Host tooling and strict delivered ZIP verification | [#1855](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1855) (`2406bc82`); [Linux](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50325796821) and [macOS, including Core/Reference and the signed archive](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50325796804). |
+| Independent Hades I/II Save and connected-state fixtures; Dead Cells offline and Swift host-flow fixtures | [#1856](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1856) (`48daaed6`) and [#1857](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1857) (`145d25fc`); [Hades macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50326359598) and [Dead Cells macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50337647707). |
+
+The shipping manifests still declare compatibility layout fields, and the
+top-level `Backend/` and three game `backend/` trees remain tracked. Remaining
+consumers include the Hades II synthetic replay, Core Save comparison cases,
+and Dead Cells connected legacy lifecycle cases. The Reference tree does not
+have a Python backend. Distinguish source trees from the packaged
+`Contents/Resources/Backend/MODULE_LAYOUT` marker and from `Sources/Backend/`,
+which is active Swift worker code.
+
+[#1727](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1727) owns
+the remaining manifest/layout decoupling. [#1728](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1728)
+owns the remaining callers and physical source deletion. The CI planner and
+build-input discovery already route active source and fixture paths; no
+legacy-root rules need a separate removal there at this revision.
+[#1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) is
+complete for the [historical measured baseline](../../development/worker-loop.md).
+Shard weights are estimates, not pass criteria; refresh them from
+representative successful post-cleanup shards, not from queue or cancellation
+times. The hosted checks above establish behavior, not new timing baselines.
+
+Of the predecessor trackers listed in #1729, #1499, #1509 and #1530 remain
+open. The merged fixture replacements do not close their remaining scope.
+[#1729](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729) and
+its parent [#1718](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1718)
+stay open while the remaining cleanup is tracked. The inventory below is
+historical where it cites earlier revisions or superseded controls.
+
 ## Snapshot
 
 The first two numeric columns count tracked Python files and the subset discovered by

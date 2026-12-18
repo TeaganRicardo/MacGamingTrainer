@@ -2,7 +2,7 @@
 
 [Tracking issue #1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) · [migration #1360](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1360)
 
-**Historical #1393 result:** the Reference module fit the local edit and offline case targets at the measured revision. The hosted Core job took longer with the extra coverage. This is not a post-cleanup baseline or a CI deadline.
+**Historical #1393 result:** the Reference module fit the local edit and offline case targets at the measured revision. The hosted Core job took longer with the extra coverage. This is not a post-cleanup baseline or a CI deadline. See the [cleanup status and hosted receipts](../reference/core/backend-test-inventory.md#phase-53-closeout-1729) for the current layout.
 
 ## Reproduce the offline run
 
@@ -76,4 +76,4 @@ All six Mac and the first three Linux jobs had exact Swift test-cache hits. The 
 
 For example, on `67b0725`, the six newly portable Core entrypoints took about 84 s from Linux log timestamps: development build 36, replay 21, Reference worker 17, Save 6, state 3 and headless CLI 2 (rounded individually). On macOS only the development and replay entrypoints were new, at 61 and 20 s. Core build/test owners should profile repeated fixture compilation before sharing any artifacts; preserve independent worker inputs and cold-build assertions. Module-only scopes should not inherit these Core tests.
 
-For a repeat comparison, use `gh api repos/TeaganRicardo/MacGamingTrainer/actions/runs/RUN_ID/jobs` for job and step timestamps; check the runner logs for the executed counts and `SWIFT_HIT`. Match event, scope, shard, cache state and test set. Module owners should rerun with a representative port after its first usable offline journey and again at [#1373](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1373); do not extrapolate Reference measurements to product startup or packaging.
+For a repeat comparison, use `gh api repos/TeaganRicardo/MacGamingTrainer/actions/runs/RUN_ID/jobs` for job and step timestamps; check the runner logs for the executed counts and `SWIFT_HIT`. Match event, scope, shard, cache state and test set. Use a representative product port when comparing product behavior. Do not extrapolate Reference measurements to product startup or packaging, or compare a queued job that never ran with a completed test duration.
