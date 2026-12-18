@@ -25,7 +25,7 @@ struct SaveSnapshot {
             "localizedPresentation": verified["localizedPresentation"] ?? SaveObject(),
             "namingWarning": verified["namingWarning"] ?? "", "hot": saveBool(metadata["hot"]) ?? false,
             "path": root.savePhysicalPath, "valid": error == nil,
-            "error": error.map(String.init(describing:)) ?? ""
+            "error": error.map(SaveFailure.diagnostic(for:)) ?? ""
         ]
     }
 
@@ -192,7 +192,7 @@ extension CoreSaveService {
         do {
             let metadata = try BackendFiles.json(SaveDirectory(root: root).read("manifest.json"))
             return try SaveSnapshot(directory: root, gameID: gameID, metadata: metadata)
-        } catch { throw SaveFailure.invalid(String(describing: error)) }
+        } catch { throw SaveFailure.invalid(SaveFailure.diagnostic(for: error)) }
     }
 
     func sourceFiles(snapshotID: String?) throws -> [SaveFile] {

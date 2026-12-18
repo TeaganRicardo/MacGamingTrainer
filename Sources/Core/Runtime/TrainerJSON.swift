@@ -1,5 +1,22 @@
 import Foundation
 
+/// The operator output boundary never asks Foundation to localize a system error.
+package enum BackendDiagnostic {
+    private static let fixedMessageKey = "MacGamingTrainer.FixedDiagnostic"
+
+    static func fixedError(_ message: String, domain: String, code: Int) -> NSError {
+        NSError(domain: domain, code: code, userInfo: [
+            NSLocalizedDescriptionKey: message,
+            fixedMessageKey: message,
+        ])
+    }
+
+    package static func detail(for error: Error) -> String {
+        let error = error as NSError
+        return error.userInfo[fixedMessageKey] as? String ?? "\(error.domain) (code \(error.code))"
+    }
+}
+
 /// Foundation validates JSON structure and strings while numeric tokens retain
 /// their integer identity or directly decoded IEEE value.
 enum TrainerJSON {
@@ -45,8 +62,7 @@ enum TrainerJSON {
                 guard token.range(of: #"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$"#,
                                   options: .regularExpression) != nil,
                       let value = number(token) else {
-                    throw NSError(domain: NSCocoaErrorDomain, code: 3840,
-                                  userInfo: [NSLocalizedDescriptionKey: "Invalid JSON number."])
+                    throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
                 }
                 result.append(contentsOf: "{\"n\":\"\(numbers.count)\"}".utf8)
                 numbers.append(value)
@@ -57,8 +73,7 @@ enum TrainerJSON {
                     var next = index + 1
                     while next < bytes.count && [9, 10, 13, 32].contains(bytes[next]) { next += 1 }
                     if next < bytes.count && (bytes[next] == 93 || bytes[next] == 125) {
-                        throw NSError(domain: NSCocoaErrorDomain, code: 3840,
-                                      userInfo: [NSLocalizedDescriptionKey: "Trailing comma in JSON request."])
+                        throw BackendDiagnostic.fixedError("Trailing comma in JSON request.", domain: NSCocoaErrorDomain, code: 3840)
                     }
                 }
                 result.append(byte); index += 1

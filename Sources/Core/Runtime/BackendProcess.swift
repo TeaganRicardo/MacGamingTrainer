@@ -213,7 +213,7 @@ final class BackendProcess {
                         owner.consume(data, onMessage: onMessage, onProtocolError: onProtocolError)
                     }
                 } catch {
-                    owner.reportProtocolError("后端 stdout 读取失败：\(error.localizedDescription)", callback: onProtocolError)
+                    owner.reportProtocolError("Failed to read backend stdout: \(BackendDiagnostic.detail(for: error))", callback: onProtocolError)
                 }
                 owner.drainStderrPipeLocked(stderr.fileHandleForReading)
                 owner.payloadQueue.async { DispatchQueue.main.async(execute: finish) }
@@ -319,7 +319,7 @@ final class BackendProcess {
 
     func send(_ object: [String: Any], completion: @escaping (SendFailure?) -> Void) {
         guard let input, let task = process, let session = fileSession, task.isRunning else {
-            completion(SendFailure(error: BackendFileSession.failure("后端进程未运行。"), terminal: true))
+            completion(SendFailure(error: BackendFileSession.failure("Backend process is not running."), terminal: true))
             return
         }
         writeQueue.async {
@@ -441,7 +441,7 @@ final class BackendProcess {
             try drainPipeLocked(handle, onData: enqueueStderrLocked)
         } catch {
             if let pipeErrorCallback {
-                reportProtocolError("后端 stderr 读取失败：\(error.localizedDescription)", callback: pipeErrorCallback)
+                reportProtocolError("Failed to read backend stderr: \(BackendDiagnostic.detail(for: error))", callback: pipeErrorCallback)
             }
         }
     }
@@ -466,7 +466,7 @@ final class BackendProcess {
                 if ready < 0 {
                     if errno == EINTR { continue }
                     let error = NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                    self?.reportProtocolError("后端 pipe 等待失败：\(error.localizedDescription)", callback: onProtocolError)
+                    self?.reportProtocolError("Backend pipe wait failed: \(BackendDiagnostic.detail(for: error))", callback: onProtocolError)
                     return
                 }
                 guard let owner = self else { return }
@@ -476,7 +476,7 @@ final class BackendProcess {
                     }
                     if descriptors[0].revents & Int16(POLLHUP) != 0 || descriptors[1].revents != 0 { return }
                 } catch {
-                    owner.reportProtocolError("后端 pipe 读取失败：\(error.localizedDescription)", callback: onProtocolError)
+                    owner.reportProtocolError("Failed to read backend pipe: \(BackendDiagnostic.detail(for: error))", callback: onProtocolError)
                     return
                 }
             }
@@ -547,13 +547,13 @@ final class BackendProcess {
             cursor = buffer.index(after: newline)
             guard !line.isEmpty else { continue }
             guard line.count <= maxStdoutBufferBytes else {
-                reportProtocolError("后端 stdout 单行超过 \(maxStdoutBufferBytes) bytes。", callback: onProtocolError)
+                reportProtocolError("Backend stdout line exceeds \(maxStdoutBufferBytes) bytes.", callback: onProtocolError)
                 continue
             }
             do {
                 let decodeStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
                 guard let envelope = try TrainerJSON.object(with: line) as? [String: Any] else {
-                    reportProtocolError("后端 stdout 包含非对象 JSON。", callback: onProtocolError)
+                    reportProtocolError("Backend stdout contains a non-object JSON value.", callback: onProtocolError)
                     continue
                 }
                 let session = fileSession
@@ -576,11 +576,11 @@ final class BackendProcess {
                             onMessage(object)
                         }
                     } catch {
-                        DispatchQueue.main.async { onProtocolError("后端私有消息无效：\(error.localizedDescription)") }
+                        DispatchQueue.main.async { onProtocolError("Invalid private backend message: \(BackendDiagnostic.detail(for: error))") }
                     }
                 }
             } catch {
-                reportProtocolError("后端 stdout 包含无效 JSON：\(error.localizedDescription)", callback: onProtocolError)
+                reportProtocolError("Backend stdout contains invalid JSON: \(BackendDiagnostic.detail(for: error))", callback: onProtocolError)
             }
         }
         if cursor > buffer.startIndex {
@@ -589,7 +589,7 @@ final class BackendProcess {
 
         if buffer.count > maxStdoutBufferBytes {
             buffer.removeAll(keepingCapacity: false)
-            reportProtocolError("后端 stdout 缓冲区超过 \(maxStdoutBufferBytes) bytes 且没有换行。", callback: onProtocolError)
+            reportProtocolError("Backend stdout buffer exceeded \(maxStdoutBufferBytes) bytes without a newline.", callback: onProtocolError)
         }
     }
 
@@ -657,7 +657,7 @@ private final class BackendFileSession: BackendFileChannel {
         try data.withUnsafeBytes { raw in
             var offset = 0
             while offset < raw.count {
-                guard !isCancelled, process.isRunning else { throw Self.failure("后端请求已取消。") }
+                guard !isCancelled, process.isRunning else { throw Self.failure("Backend request was canceled.") }
                 var writable = pollfd(fd: input.fileDescriptor, events: Int16(POLLOUT), revents: 0)
                 let ready = poll(&writable, 1, 100)
                 if ready < 0 {
@@ -665,7 +665,7 @@ private final class BackendFileSession: BackendFileChannel {
                     throw Self.posixError()
                 }
                 if ready == 0 { continue }
-                guard !isCancelled, process.isRunning else { throw Self.failure("后端请求已取消。") }
+                guard !isCancelled, process.isRunning else { throw Self.failure("Backend request was canceled.") }
                 #if canImport(Darwin)
                 let count = Darwin.write(input.fileDescriptor, raw.baseAddress!.advanced(by: offset), raw.count - offset)
                 #else

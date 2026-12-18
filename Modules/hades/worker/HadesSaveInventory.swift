@@ -111,7 +111,7 @@ extension WorkerSave where Codec == HadesSaveResources {
                 issues.append(sourceIssue(file.key, Self.missingSource))
             } catch {
                 issues.append(sourceIssue(file.key, SaveFailure("save_unreadable",
-                    "hades.saveEditor.error.sourceUnreadable", String(describing: error))))
+                    "hades.saveEditor.error.sourceUnreadable", SaveFailure.diagnostic(for: error))))
             }
         }
         if snapshotID != nil {
@@ -154,7 +154,7 @@ extension HadesSaveResources {
             }
             return (SaveFailure("save_invalid_format", failure.presentation, failure.description), true)
         } catch {
-            return (SaveFailure("save_unreadable", "hades.saveEditor.error.sourceUnreadable", String(describing: error)), false)
+            return (SaveFailure("save_unreadable", "hades.saveEditor.error.sourceUnreadable", SaveFailure.diagnostic(for: error)), false)
         }
     }
 

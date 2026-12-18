@@ -75,7 +75,7 @@ enum HadesPreferences {
     static func preserveLegacySettings(in home: URL, code: String) throws {
         do { try HadesLegacySettingsBackup.preserve(in: home) }
         catch {
-            throw WorkerFailure(code, "hades.error.legacySettingsBackupFailed", diagnostic: String(describing: error))
+            throw WorkerFailure(code, "hades.error.legacySettingsBackupFailed", diagnostic: BackendDiagnostic.detail(for: error))
         }
     }
 
@@ -92,7 +92,7 @@ enum HadesPreferences {
             return WorkerFailure("preferences_unsupported_schema", "hades.error.preferencesNewerFormat")
         }
         return WorkerFailure("preferences_failed", writing ? "hades.error.preferencesFailed" : "hades.error.preferencesReadFailed",
-                             diagnostic: String(describing: error))
+                             diagnostic: BackendDiagnostic.detail(for: error))
     }
 
     private static func shape(_ keys: Set<String>, _ version: Int) -> Bool {

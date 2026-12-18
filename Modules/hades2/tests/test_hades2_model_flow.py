@@ -986,7 +986,7 @@ struct Main {
         logSink.flush()
         guard logSink.currentSessionURL() != nil else { fail("startup did not open a target log session") }
         let startupLog = try String(contentsOf: logSink.currentLogURL(), encoding: .utf8)
-        check(startupLog.contains("请求 scan · "), "startup request was not recorded in the target session")
+        check(startupLog.contains("request scan · "), "startup request was not recorded in the target session")
 
         // Runtime refresh is event-driven. A connected, idle model sends no
         // background requests. One observed reset/ready cycle in the game log

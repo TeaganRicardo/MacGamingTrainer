@@ -80,12 +80,12 @@ final class Hades2Presence {
         do { return try probe.observedApplication() }
         catch BackendTargetError.ambiguous {
             throw WorkerFailure("invalid_request", "hades2.error.multipleProcesses",
-                                diagnostic: "检测到多个 \(name) 进程，请保留一个。", arguments: [name])
+                                diagnostic: "More than one running instance of \(name) was found.", arguments: [name])
         } catch {
             let cause = error as NSError
             let code = cause.domain == NSPOSIXErrorDomain ? String(cause.code) : "error"
             throw WorkerFailure("invalid_request", "hades2.error.processQueryFailed",
-                                diagnostic: "查询 \(name) 进程失败（\(code)）：\(cause.localizedDescription)",
+                                diagnostic: "Could not query \(name): \(BackendDiagnostic.detail(for: cause))",
                                 arguments: [name, code, cause.localizedDescription])
         }
     }

@@ -77,7 +77,7 @@ def snapshot(slot):
     if slot is None:
         return {"defaultName": None, "nameDetails": []}
     zh, en = f"存档 {slot}", f"Save Slot {slot}"
-    return {"defaultName": f"2026-12-13 03:45 · {zh}", "nameDetails": [zh],
+    return {"defaultName": f"2026-12-13 03:45 · {en}", "nameDetails": [en],
             "localizedPresentation": {
                 "zh-CN": {"name": f"2026-12-13 03:45 · {zh}", "details": [zh]},
                 "en": {"name": f"2026-12-13 03:45 · {en}", "details": [en]},

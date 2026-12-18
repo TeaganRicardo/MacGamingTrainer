@@ -54,7 +54,7 @@ struct Hades2LegacyData {
 
     private mutating func report(_ error: Error) {
         warning = true
-        fputs("Hades II legacy data migration: \(error)\n", stderr)
+        fputs("Hades II legacy data migration: \(BackendDiagnostic.detail(for: error))\n", stderr)
     }
 
     private static func kind(_ path: URL) throws -> FileAttributeType? {

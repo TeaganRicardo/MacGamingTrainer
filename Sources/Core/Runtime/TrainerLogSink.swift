@@ -1001,7 +1001,7 @@ package final class TrainerLogSink {
             throw NSError(
                 domain: NSPOSIXErrorDomain,
                 code: Int(errno),
-                userInfo: [NSLocalizedDescriptionKey: "无法以追加模式打开日志。"]
+                userInfo: [NSLocalizedDescriptionKey: "Could not open the log for appending."]
             )
         }
 
@@ -1040,7 +1040,7 @@ package final class TrainerLogSink {
             throw NSError(
                 domain: "TrainerLogSink",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "非法日志 session ID。"]
+                userInfo: [NSLocalizedDescriptionKey: "Invalid log session ID."]
             )
         }
         let encoder = JSONEncoder()

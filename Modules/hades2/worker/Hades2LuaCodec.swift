@@ -30,7 +30,7 @@ enum Hades2LuaCodec {
             if objCType == "f" || objCType == "d" {
                 let d = number.doubleValue
                 guard d.isFinite else {
-                    throw WorkerFailure("invalid_request", "hades2.error.statFinite", diagnostic: "必须输入有限数值。")
+                    throw WorkerFailure("invalid_request", "hades2.error.statFinite", diagnostic: "Input must be a finite number.")
                 }
                 return String(d)
             }
@@ -52,7 +52,7 @@ enum Hades2LuaCodec {
             let items = try array.map { try encode($0) }
             return "{\(items.joined(separator: ","))}"
         }
-        throw WorkerFailure("invalid_request", "hades2.error.invalidParamsObject", diagnostic: "参数类型不支持。")
+        throw WorkerFailure("invalid_request", "hades2.error.invalidParamsObject", diagnostic: "Unsupported parameter type.")
     }
 
     static func mutationSource(

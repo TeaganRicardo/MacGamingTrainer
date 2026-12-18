@@ -173,7 +173,7 @@ extension CoreSaveService {
         defer {
             if !published {
                 do { try FileManager.default.removeItem(at: stage) }
-                catch { NSLog("Save snapshot staging cleanup failed: %@", error.localizedDescription) }
+                catch { NSLog("Save snapshot staging cleanup failed: %@", SaveFailure.diagnostic(for: error)) }
             }
         }
         let capture = try SaveCapture(at: stage, files: current, refresh: resolve)

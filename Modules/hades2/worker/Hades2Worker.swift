@@ -303,7 +303,7 @@ final class Hades2Worker: WorkerAdapter {
             return WorkerReply(try saves.worker.hades2(command, params: params))
         }
         guard let action = SelectedWorkerCommand(rawValue: command) else {
-            throw WorkerFailure("invalid_request", "hades2.error.invalidCommand", diagnostic: "未知命令。")
+            throw WorkerFailure("invalid_request", "hades2.error.invalidCommand", diagnostic: "Unknown command.")
         }
         if action == .connect, connection != nil || provider != nil {
             for key in ["probeRuntime", "recoverLostAttach"] {
@@ -386,7 +386,7 @@ final class Hades2Worker: WorkerAdapter {
             switch session {
             case .waiting, .observed:
                 throw WorkerFailure("invalid_request", "hades2.error.disconnectBeforePrepare",
-                                    diagnostic: "请断开连接并退出游戏后操作。")
+                                    diagnostic: "Disconnect and quit the game before this operation.")
             case .restartRequired, nil: break
             }
             previous = nil
@@ -681,7 +681,7 @@ final class Hades2Worker: WorkerAdapter {
             guard let reader else {
                 previous = nil
                 errorState = profiles?.disconnected(refreshRecoveryFrom: presence)
-                throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
+                throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "The game is not connected.")
             }
             var observedRaw: WorkerReply?
             do {
@@ -776,7 +776,7 @@ final class Hades2Worker: WorkerAdapter {
                 } else {
                     errorState = profiles?.disconnected(refreshRecoveryFrom: presence)
                 }
-                throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
+                throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "The game is not connected.")
             }
         }
         var activeReader = reader
@@ -819,7 +819,7 @@ final class Hades2Worker: WorkerAdapter {
                 }
             } else {
                 guard let profiles else {
-                    throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
+                    throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "The game is not connected.")
                 }
                 if let provider {
                     let refreshed = try profiles.refresh(presence)
@@ -876,12 +876,12 @@ final class Hades2Worker: WorkerAdapter {
                 } else {
                     previous = nil
                     errorState = profiles.disconnected(refreshRecoveryFrom: presence)
-                    throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
+                    throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "The game is not connected.")
                 }
             }
         }
         guard let activeReader else {
-            throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
+            throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "The game is not connected.")
         }
         if !activeReader.allowsTimeWarp {
             do {
@@ -1036,7 +1036,7 @@ final class Hades2Worker: WorkerAdapter {
             }
             validatedParams = validated
             guard let reader else {
-                throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "请先连接游戏。")
+                throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "The game is not connected.")
             }
             let rawReply: WorkerReply
             if action == .setResource && profiles == nil {
@@ -1110,7 +1110,7 @@ final class Hades2Worker: WorkerAdapter {
         // WorkerMain calls this on the serial request thread at EOF. Never retry
         // an uncertain release; the existing recovery journal owns its outcome.
         do { try retire() }
-        catch { FileHandle.standardError.write(Data("Hades II resident release failed: \(error)\n".utf8)) }
+        catch { FileHandle.standardError.write(Data("Hades II resident release failed: \(BackendDiagnostic.detail(for: error))\n".utf8)) }
     }
 }
 
@@ -1468,7 +1468,7 @@ final class Hades2SnapshotReader {
         if let connectionError { return connectionError }
         source.tainted = true
         return WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric",
-                             diagnostic: "游戏调用结果不明，未自动重试；请检查游戏并重启。")
+                             diagnostic: "The game operation outcome is unknown and was not retried.")
     }
 
     private func accept(_ wire: Object, receiptSpec: ReceiptSpec? = nil,

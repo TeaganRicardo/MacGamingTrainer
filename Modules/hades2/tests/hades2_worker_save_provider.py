@@ -64,7 +64,12 @@ def exercise(binary):
                     os.utime(path, ns=(stamp, stamp))
                     files.append(ResolvedSaveFile(key, name, path))
             members = tuple(item for item in files if item.root_id == "main")
-            expected.append({"source": editor_default_source(files), "snapshot": provider.describe_snapshot(members, created)})
+            snapshot = provider.describe_snapshot(members, created)
+            # The shipped worker uses English for the unlocalized manifest fields.
+            if "localizedPresentation" in snapshot:
+                english = snapshot["localizedPresentation"]["en"]
+                snapshot.update(defaultName=english["name"], nameDetails=english["details"])
+            expected.append({"source": editor_default_source(files), "snapshot": snapshot})
         result = launch_fixture([binary, cases, created], journey="hades2_worker_save_provider",
                                 provisional=True, check=True, capture_output=True)
         actual = json.loads(result.stdout)

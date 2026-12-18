@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime
+import errno
 import fcntl
 from hashlib import sha256
 import json
@@ -42,6 +43,12 @@ def check_profiles(root, run):
             params["name"] = name
         return {"command": command, "params": params}
 
+    def machine_reply(reply):
+        if "error" not in reply:
+            return reply
+        error = {key: value for key, value in reply["error"].items() if key != "diagnostic"}
+        return {**reply, "error": error}
+
     def compare(*batch):
         nonlocal total
         total += len(batch)
@@ -62,9 +69,7 @@ def check_profiles(root, run):
                     assert datetime.fromisoformat(stamp).tzinfo
                     adapter.profile_service._store._timestamp = lambda stamp=stamp: stamp
                 expected = router.handle(item)
-                for reply in (result, expected):
-                    if "error" in reply:
-                        reply["error"].pop("diagnostic", None)
+                result, expected = machine_reply(result), machine_reply(expected)
                 assert result == expected, (item, {k: (result.get(k), expected.get(k)) for k in result.keys() | expected.keys()
                                                    if result.get(k) != expected.get(k)})
         assert not session.calls and not adapter.time_warp.calls
@@ -201,8 +206,13 @@ def check_desired(contexts, request, compare, desired, wide):
         lock.unlink()
         lock.mkdir()
     failures = compare(request("reload_preferences"), setting("gameSpeed", 4), request("reset_desired"))
-    assert all(row["error"]["code"] == "persistence_failed" and row["state"] == failures[0]["result"]
-               for row in failures[1:])
+    assert all(
+        row["error"]["code"] == "persistence_failed"
+        and row["error"]["presentation"] == "hades2.error.localWriteFailed"
+        and row["error"].get("diagnostic") == f"NSPOSIXErrorDomain (code {errno.EISDIR})"
+        and row["state"] == failures[0]["result"]
+        for row in failures[1:]
+    )
     for context in contexts:
         (context.data_dir / "desired-state.json.lock").rmdir()
 

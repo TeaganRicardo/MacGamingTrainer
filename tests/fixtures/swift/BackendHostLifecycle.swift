@@ -600,10 +600,10 @@ private func checkSessionRecovery(args: [String]) throws {
             || rejectedFailure?.outcomeUnknown != false {
             fail("gate refusal did not direct a game restart for unsent work: \(String(describing: rejectedFailure))")
         }
-        if hostLogs.contains(where: { $0.contains("后端退出 status=") }) {
+        if hostLogs.contains(where: { $0.contains("Backend exited status=") }) {
             fail("backend termination evidence leaked into the Host stream")
         }
-        if !backendLogs.contains(where: { $0.contains("后端退出 status=7") }) {
+        if !backendLogs.contains(where: { $0.contains("Backend exited status=7") }) {
             fail("backend termination evidence did not reach the Backend stream")
         }
         var ping: Bool? = nil

@@ -18,6 +18,7 @@ from build_inputs import runtime_source_files
 from games.hades2 import config, operation_budgets
 from hades2_owned_mailbox import verify_owned_mailbox
 from hades2_session_contract import fixture_text, run
+from hades2_swift_diagnostic_oracle import expected_swift_reply
 from hades2_worker_scenes import scene_replies
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 
@@ -235,6 +236,7 @@ def check_observations(root):
         # source exactly once, without another resident read or ACK.
         assert json.loads(closed.read_bytes()) == dict(calls=1, frames=len(frames), allowSpeedReset=allow_reset)
         for index, (left, right) in enumerate(zip(expected, actual, strict=True)):
+            left = expected_swift_reply(left)
             assert left == right, (index, left, right)
         assert (journal.read_text() if journal.exists() else None) == raw
         n += len(actual)
@@ -295,6 +297,7 @@ if __name__ == "__main__":
         fixture(root)
         expected, actual = run(root, "python"), run(root, "swift")
         for index, (left, right) in enumerate(zip(expected, actual, strict=True)):
+            left = expected_swift_reply(left)
             assert left == right, (index, str(left)[:250], str(right)[:250])
         assert actual[2]["targetScope"] == {"kind": "process", "pid": 4242}
         assert actual[2]["result"]["resources"][0]["officialDescription"]["en"]["text"] == "Root 🌱"

@@ -103,7 +103,7 @@ package final class TrainerBackendSession {
         // ID or quote an untrusted field from an invalid response.
         func logClientFailure(_ label: String, _ failure: BackendFailure) {
             let message = "\(label) [\(failure.code)]"
-            backendLog(descriptor.swiftWorker ? message : "\(message)：\(failure.diagnostic ?? failure.presentation)")
+            backendLog(descriptor.swiftWorker ? message : "\(message): \(failure.diagnostic ?? failure.presentation)")
         }
     }
 
@@ -357,7 +357,7 @@ package final class TrainerBackendSession {
             return
         }
         guard !requiresTrustedTarget || untrustedTargetLifetimeID != targetLifetimeID else {
-            configuration?.log("目标进程的操作结果尚未确认；等待新的目标进程后再执行 \(command)。")
+            configuration?.log("The previous operation outcome is unknown. Wait for a new target before sending \(command).")
             failed?(BackendFailure(code: "backend_cancelled", presentation: "host.backend.error.targetRestartRequired",
                 diagnostic: nil, recoveryPath: nil, presentationArguments: []))
             completion?(false)
@@ -511,7 +511,7 @@ package final class TrainerBackendSession {
         let failure = BackendFailure(
             code: "backend_start_failed",
             presentation: "host.backend.error.startFailed",
-            diagnostic: error.localizedDescription,
+            diagnostic: BackendDiagnostic.detail(for: error),
             recoveryPath: nil,
             presentationArguments: []
         )
@@ -521,7 +521,7 @@ package final class TrainerBackendSession {
         next.errorCode = failure.code
         next.error = failure.presentation
         publishStatus(next)
-        log("后端启动失败 [\(failure.code)]：\(failure.diagnostic ?? failure.presentation)")
+        log("Backend startup failed [\(failure.code)]: \(failure.diagnostic ?? failure.presentation)")
     }
 
     private func resolveScriptURL(_ descriptor: GameModuleDescriptor, _ backendScriptURL: URL?) throws -> URL {
@@ -529,32 +529,32 @@ package final class TrainerBackendSession {
         if let packagedWorker {
             guard descriptor.swiftWorker, packagedWorker.id == descriptor.id,
                   FileManager.default.isExecutableFile(atPath: packagedWorker.executable.path) else {
-                throw NSError(domain: "TrainerBackendSession", code: 4, userInfo: [
-                    NSLocalizedDescriptionKey: "Packaged worker is unavailable for \(descriptor.id): \(packagedWorker.executable.path)"
-                ])
+                throw BackendDiagnostic.fixedError(
+                    "Packaged worker is unavailable for \(descriptor.id): \(packagedWorker.executable.path)",
+                    domain: "TrainerBackendSession", code: 4)
             }
             scriptURL = packagedWorker.manifest
         } else if descriptor.swiftWorker {
-            throw NSError(domain: "TrainerBackendSession", code: 4, userInfo: [
-                NSLocalizedDescriptionKey: "No Swift worker configured for \(descriptor.id)."
-            ])
+            throw BackendDiagnostic.fixedError("No Swift worker configured for \(descriptor.id).",
+                                               domain: "TrainerBackendSession", code: 4)
         } else if let backendScriptURL {
             scriptURL = backendScriptURL
         } else {
             guard let resourceURL = Bundle.main.resourceURL else {
-                throw NSError(domain: "TrainerBackendSession", code: 1, userInfo: [NSLocalizedDescriptionKey: "App Resources directory is unavailable."])
+                throw BackendDiagnostic.fixedError("App Resources directory is unavailable.", domain: "TrainerBackendSession", code: 1)
             }
             scriptURL = resourceURL.appendingPathComponent("Backend/core/server.py")
         }
         guard FileManager.default.fileExists(atPath: scriptURL.path) else {
-            throw NSError(domain: "TrainerBackendSession", code: 2, userInfo: [NSLocalizedDescriptionKey: "Backend entrypoint is missing: \(scriptURL.path)"])
+            throw BackendDiagnostic.fixedError("Backend entrypoint is missing: \(scriptURL.path)",
+                                               domain: "TrainerBackendSession", code: 2)
         }
         return scriptURL
     }
 
     private func startClient(clearStatus: Bool, recoveryNotice: String?) throws {
         guard let configuration else {
-            throw NSError(domain: "TrainerBackendSession", code: 3, userInfo: [NSLocalizedDescriptionKey: "Backend session has no start configuration."])
+            throw BackendDiagnostic.fixedError("Backend session has no start configuration.", domain: "TrainerBackendSession", code: 3)
         }
         guard !terminationRequested, !client.isStarted else { return }
         suppressTerminationError = false
@@ -655,7 +655,7 @@ package final class TrainerBackendSession {
                         let diagnostic = failure.diagnostic ?? failure.presentation
                         let write = epochMatches && accepted ? configuration.backendLog
                             : (configuration.unscopedBackendLog ?? configuration.backendLog)
-                        write("\(reply.operation.key)失败 [\(failure.code)]：\(diagnostic)")
+                        write("\(reply.operation.key) failed [\(failure.code)]: \(diagnostic)")
                     }
                 }
             },
@@ -669,7 +669,7 @@ package final class TrainerBackendSession {
                     $0.errorCode = failure.code
                     $0.error = "host.backend.error.protocolMismatch"
                 }
-                configuration.logClientFailure("协议不兼容", failure)
+                configuration.logClientFailure("Protocol mismatch", failure)
             },
             onStderr: { clean in configuration.backendLog(clean) },
             onLog: configuration.log,
@@ -680,7 +680,7 @@ package final class TrainerBackendSession {
                 guard let self else { return }
                 self.preserveUnknownOutcome(failure)
                 if terminal {
-                    configuration.logClientFailure("后端通信终止", failure)
+                    configuration.logClientFailure("Backend communication ended", failure)
                     let recoveryOwned = self.client.isStarted
                         || self.recoveryWorkItem != nil
                         || self.restartPending
@@ -705,7 +705,7 @@ package final class TrainerBackendSession {
                         }
                     }
                 } else {
-                    configuration.logClientFailure("后端通信错误", failure)
+                    configuration.logClientFailure("Backend communication error", failure)
                     self.updateStatus {
                         $0.busy = self.client.hasInFlightRequest
                         $0.errorCode = failure.code
@@ -764,7 +764,7 @@ package final class TrainerBackendSession {
         }
         configuration.resetGameState()
         configuration.backendLog(
-            "后端退出 status=\(exitStatus) recovery=\(willRecover)"
+            "Backend exited status=\(exitStatus) recovery=\(willRecover)"
         )
 
         suppressTerminationError = false
@@ -786,7 +786,7 @@ package final class TrainerBackendSession {
             do {
                 try self.startClient(clearStatus: false, recoveryNotice: manual ? "host.backend.notice.restarted" : "host.backend.notice.recovered")
             } catch {
-                self.configuration?.log("后端恢复启动失败：\(error.localizedDescription)")
+                self.configuration?.log("Backend recovery startup failed: \(BackendDiagnostic.detail(for: error))")
                 if !manual && self.automaticRecoveryAttempts < self.maximumAutomaticRecoveryAttempts {
                     self.scheduleRecovery(manual: false)
                 } else {

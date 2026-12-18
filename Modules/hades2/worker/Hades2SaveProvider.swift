@@ -62,8 +62,8 @@ struct Hades2SaveProvider: SaveProvider {
             let fear = en ? "Fear \(header.shrinePoints)" : "恐惧 \(header.shrinePoints)"
             return ["name": "\(time) · \(night) · \(location)", "details": [night, location, grasp, fear]]
         }
-        let primary = label("zh-CN")
+        let primary = label("en")
         return ["defaultName": primary["name"]!, "nameDetails": primary["details"]!,
-                "localizedPresentation": ["zh-CN": primary, "en": label("en")]]
+                "localizedPresentation": ["zh-CN": label("zh-CN"), "en": primary]]
     }
 }
