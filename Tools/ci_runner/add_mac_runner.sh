@@ -258,12 +258,15 @@ add_one() {
 
   say "Copying runner binaries from $SOURCE_DIR (no credentials, work, log or update folders)"
   install -d -o "$RUNNER_USER" -g "$RUNNER_USER" -m 0700 "$dir" "$dir/tmp"
-  local entry base
+  local entry base backups=skip
+  # bin.<version> and externals.<version> are self-update backups, skipped
+  # only while bin and externals are real folders (not links to them).
+  if [ -L "$SOURCE_DIR/bin" ] || [ -L "$SOURCE_DIR/externals" ]; then backups=copy; fi
   while IFS= read -r -d '' entry; do
     base="${entry##*/}"
     case "$base" in
-      # bin.<version> and externals.<version> are self-update backups.
-      .*|_work|_diag|_update|tmp|*.log|bin.*|externals.*) continue ;;
+      .*|_work|_diag|_update|tmp|*.log) continue ;;
+      bin.*|externals.*) [ "$backups" = copy ] || continue ;;
     esac
     ditto "$entry" "$dir/$base"
   done < <(find "$SOURCE_DIR" -mindepth 1 -maxdepth 1 -print0)
@@ -272,6 +275,10 @@ add_one() {
     [ ! -e "$dir/$leftover" ] || die "unexpected $leftover copied into $dir"
   done
   [ -x "$dir/config.sh" ] && [ -f "$dir/runsvc.sh" ] || die "$dir is missing config.sh or runsvc.sh after the copy"
+  [ -d "$dir/bin" ] && [ -d "$dir/externals" ] || die "$dir is missing the runner's bin or externals folder after the copy"
+  if [ -e "$SOURCE_DIR/bin/Runner.Listener" ]; then
+    [ -x "$dir/bin/Runner.Listener" ] || die "$dir/bin/Runner.Listener is missing after the copy"
+  fi
 
   say "Registering $name with the single label $label (no default labels)"
   config_as_runner \

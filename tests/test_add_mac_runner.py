@@ -129,6 +129,8 @@ def fake_mac(base: Path) -> tuple[Path, dict]:
     live = base / "ci" / "runner-live"
     for sub in ("bin", "externals", "_work", "_diag", "bin.2.320.0", "externals.2.320.0"):
         (live / sub).mkdir(parents=True)
+    (live / "bin" / "Runner.Listener").write_text("#!/bin/sh\n")
+    (live / "bin" / "Runner.Listener").chmod(0o755)
     for name in (".runner", ".credentials", ".credentials_rsaparams", ".path", ".env", "run.sh", "runsvc.sh", "x.log"):
         (live / name).write_text(name + "\n")
     # The runner's config.sh: records its arguments and environment, and registers.
@@ -255,5 +257,26 @@ with tempfile.TemporaryDirectory(prefix="mgt-fake-mac-") as temporary:
     assert (ci / "runner-live" / "config.sh").exists() and (base / "daemons" / "com.mgt.actions.macos.plist").exists()
     assert not any(TOKEN in line for line in calls(base))
     assert "gh variable delete MGT_LOCAL_RUNNER_2_ID" in result.stdout
+
+# When bin and externals are links into versioned folders, those folders are copied too.
+with tempfile.TemporaryDirectory(prefix="mgt-fake-mac-") as temporary:
+    base = Path(temporary)
+    script, env = fake_mac(base)
+    live = base / "ci" / "runner-live"
+    for name in ("bin", "externals"):
+        shutil.rmtree(live / name)
+        (live / name).symlink_to(f"{name}.2.320.0")
+    (live / "bin.2.320.0" / "Runner.Listener").write_text("#!/bin/sh\n")
+    (live / "bin.2.320.0" / "Runner.Listener").chmod(0o755)
+    result = run("2", script=script, env=env, stdin=TOKEN + "\n")
+    assert result.returncode == 0, result
+    copied = base / "ci" / "runner-2"
+    assert (copied / "bin.2.320.0").is_dir() and (copied / "bin" / "Runner.Listener").exists()
+    # A copy without the listener stops before registering.
+    (live / "bin.2.320.0" / "Runner.Listener").unlink()
+    (live / "bin.2.320.0" / "Runner.Listener").write_text("x")
+    result = run("3", script=script, env=env, stdin=TOKEN + "\n")
+    assert result.returncode == 1 and "Runner.Listener is missing" in result.stderr and "--remove 3" in result.stderr, result
+    assert (base / "config.args").read_text().count("--name") == 1
 
 print("add_mac_runner_ok")
