@@ -425,16 +425,17 @@ def run_context_journey(*, state_only=True):
             shutil.copy2(ROOT / "Resources/Localization" / f"{language}.lproj/Host.strings", localized / "Host.strings")
         modules = []
         for word, name in (("First", "first_fixture"), ("Second", "second_fixture")):
+            localization_prefix = word.lower() + "Fixture."
             module = project / "Modules" / name
             backend_package = module / "backend"
             shutil.copytree(FIXTURE / "backend", backend_package)
             cheats = backend_package / "cheats.py"
-            cheats.write_text(cheats.read_text().replace("referenceFixture.", word.lower() + "Fixture."))
+            cheats.write_text(cheats.read_text().replace("referenceFixture.", localization_prefix))
             adapter = backend_package / "adapter.py"
             adapter.write_text(
                 "import os\n"
                 + adapter.read_text()
-                .replace("referenceFixture.", word.lower() + "Fixture.")
+                .replace("referenceFixture.", localization_prefix)
                 .replace(
                     "        if command == 'status':\n            return self._state_payload()\n",
                     "        if command == 'status':\n            return self._state_payload(workerPID=os.getpid())\n",
@@ -451,13 +452,18 @@ def run_context_journey(*, state_only=True):
             manifest["id"] = name
             manifest["displayName"] = word + " Fixture"
             manifest["backend"]["adapter"] = f"games.{name}.adapter:ReferenceFixtureAdapter"
-            if "commandContract" in manifest:
-                manifest["commandContract"]["metadata"] = f"games.{name}.command_contract:command_metadata"
-                manifest["commandContract"]["enumName"] = f"{word}FixtureCommand"
+            # These peers use the retagged checked-in Swift commands below.
+            manifest.pop("commandContract", None)
             manifest["frontend"]["swiftModule"] = word + "Fixture"
             manifest["frontend"]["moduleType"] = word + "FixtureGameModule"
             manifest["targetApplication"]["processName"] = word + "InertTarget"
             manifest["targetApplication"]["bundleIdentifier"] = "test." + name
+            commands = next(resource for resource in manifest["appResources"] if resource["destination"] == "commands.json")
+            command_source = commands["source"]
+            (module / command_source).write_text(
+                (FIXTURE / command_source).read_text(encoding="utf-8").replace("referenceFixture.", localization_prefix),
+                encoding="utf-8",
+            )
             manifest["appResources"] = [
                 {
                     "source": f"frontend/Localization/{name}.{language}.json",
@@ -465,13 +471,14 @@ def run_context_journey(*, state_only=True):
                 }
                 for language in ("zh-CN", "en")
             ]
+            manifest["appResources"].append(commands)
             manifest.pop("app", None)
             (module / "module.json").write_text(json.dumps(manifest))
             frontend_dir = module / "frontend"
             (frontend_dir / "Localization").mkdir(parents=True)
             for language in ("zh-CN", "en"):
                 raw_table = (FIXTURE / f"frontend/Presentation/Localization/reference_fixture.{language}.json").read_text(encoding="utf-8")
-                table = json.loads(raw_table.replace("referenceFixture.", word.lower() + "Fixture."))
+                table = json.loads(raw_table.replace("referenceFixture.", localization_prefix))
                 (frontend_dir / "Localization" / f"{name}.{language}.json").write_text(
                     json.dumps(table, ensure_ascii=False), encoding="utf-8"
                 )
@@ -482,7 +489,7 @@ def run_context_journey(*, state_only=True):
                 source.parent.mkdir(parents=True, exist_ok=True)
                 fixture_source = (
                     original.read_text()
-                    .replace("referenceFixture.", word.lower() + "Fixture.")
+                    .replace("referenceFixture.", localization_prefix)
                     .replace("reference_fixture", name)
                     .replace("ReferenceFixture", word + "Fixture")
                     .replace(
