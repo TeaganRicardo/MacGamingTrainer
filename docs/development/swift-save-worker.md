@@ -1,6 +1,6 @@
 # Swift Save worker boundary
 
-The Reference fixture uses `WorkerSave` over the existing Host commands. Hades I, Hades II and Dead Cells use Swift Save workers. The [historical Python footprint](../reference/core/shipped-python-footprint.md) records the pre-switch builds. A worker switch ends the old workspace session; it does not convert the snapshot store.
+The Reference fixture uses `WorkerSave` over the existing Host commands. Hades I, Hades II and Dead Cells use Swift Save workers. The [historical Python footprint](../reference/core/shipped-python-footprint.md) records the pre-switch builds. Restarting a worker ends its workspace session without converting the snapshot store.
 
 ## Porting a provider
 
@@ -10,7 +10,7 @@ Create **one** `WorkerSave(dataDirectory:codec:provider:)` per worker. Pass the 
 - `SaveEditorCodec` supplies eligible sources/destinations, the preferred source, byte round trips, semantic rows, warnings and edits. Use a value document so reviewing a draft cannot mutate its baseline. Preserve unknown data and keep round-trippable values editable. Validate the complete draft before Apply.
 - Core owns physical destination checks, generations, retention, protected backups, restore claims and recovery. A changed destination **content** is captured at Apply; the selected destination **path** must still match. The verified disk receipt carries `runtimeReloaded: false`.
 
-## Switching workers and checking recovery
+## Restarting a worker and checking recovery
 
 Use disposable trees. Run `python3 tests/test_swift_backend_save.py` for multi-file hot writes, staged claims, rollback and process loss. `python3 tests/test_reference_swift_worker.py` also exercises reopening and restoring a checkpoint across separate Swift worker lifetimes.
 
@@ -68,6 +68,5 @@ choose different matches, so compare the entire decompressed stream instead of
 the compressed representation. Compressed sizes and integrity fields must validate
 against the new bytes. Negative controls remove an unknown JSON field, coalesce
 duplicate Lua keys and omit a real null patch; each must fail the normal comparator.
-Keep the fixture bytes and expected effects independent of product encoders when
-the Python workers retire. Each module still needs its own end-to-end evidence
-for its switch; none of these fixtures proves rendered App or real-game behavior.
+Keep fixture bytes and expected effects independent of product encoders. These
+fixtures verify file and protocol behavior, not rendered App or real-game behavior.

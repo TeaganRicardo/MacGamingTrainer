@@ -64,7 +64,7 @@ offline. The CLI never starts a product Python backend.
   intervening commands, excluding build, fixture creation, startup and teardown.
   Per-step `elapsedMs` measures the exchange through the control frame. These
   replace `startupThroughHelloSeconds`, `warmSeconds` and per-step `seconds`.
-- Python also reports available correlated `phases`. Host and worker
+- The CLI includes correlated `phases` when the worker supplies profiling records. Host and worker
   `OperationProfile` records use schema 2 with `elapsed_ms`; archived schema 1
   records used `seconds`. The CLI normalizes old phases on read. Nested intervals
   are not additive. Timings are diagnostic, not machine-specific test gates.

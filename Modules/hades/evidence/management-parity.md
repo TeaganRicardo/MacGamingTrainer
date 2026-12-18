@@ -89,8 +89,8 @@ kept its own desired preference and committed gameplay time 100→123. Each writ
 module’s save byte-identical; both companion files and active-profile selectors also stayed unchanged.
 Hades II kept the same session lifecycle ID and still listed its preset and opened its save while Hades I was stopped.
 
-The existing reusable Host seam is [`test_packaged_swift_workers.py`](../../../tests/test_packaged_swift_workers.py),
-which checks concurrently selected mock helpers and rejects a mismatched sibling. The run above
+The Host seam at that revision was [`test_packaged_swift_workers.py`](https://github.com/TeaganRicardo/MacGamingTrainer/blob/e9776c471495c610b01c54261f36c224c8d06510/tests/test_packaged_swift_workers.py),
+which checked concurrently selected mock helpers and rejected a mismatched sibling. The run above
 used the actual packaged workers and the existing Hades I and Hades II synthetic save fixtures.
 It is not a rendered unified UI or live mixed-game acceptance run; it does not qualify diagnostic
 builds, live recovery, or release performance. The [Hades II version rollback](../../hades2/evidence/offline-release-rollback.md)
