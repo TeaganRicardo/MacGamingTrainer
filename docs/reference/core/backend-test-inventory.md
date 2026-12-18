@@ -146,8 +146,12 @@ Shared Hades consumers for #1528 (names under `tests/` and
   Swift-only App. The retired adapter import and sidecar budget formulas are
   no longer Hades acceptance criteria. Other legacy contract comparisons are
   still tracked separately.
-- Hades's old catalog and combat request parity checks use the active Swift
-  catalog, grant planner and preferences worker. Fixed vectors preserve the
+- Hades's catalog and combat contracts use the active Swift catalog, grant
+  planner and preferences worker. The existing macOS Host entry checks the
+  detached catalog, large reply replay, reused request ID, explicit nulls and
+  the moved package in an isolated interpreter without the Python adapter.
+  Mixed diagnostics, error target state and recovery retain their differential
+  checks. Fixed vectors preserve the
   complete catalog order, all historical preference versions, the original
   minimal v1 format, aliases and shortcuts, future bytes, lock-clearing and the
   valid/invalid Chaos and trait-use arguments. The native Lua combat cases run
