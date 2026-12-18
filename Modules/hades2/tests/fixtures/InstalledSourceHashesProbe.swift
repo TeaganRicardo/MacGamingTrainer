@@ -39,7 +39,8 @@ func installedSourceHashes() throws {
     let staged = Hades2SaveSources.reference(in: manifest)!
     let expectedResource = WorkerConfiguration.manifestURL.deletingLastPathComponent()
         .appendingPathComponent("hades2.installed_source_hashes.json")
-    precondition(staged == expectedResource, "the declaration, not the source layout, chooses the resource")
+    precondition(staged.resolvingSymlinksInPath() == expectedResource.resolvingSymlinksInPath(),
+                 "the declaration, not the source layout, chooses the resource")
     precondition(Hades2SaveSources.storyHash(staged) == CommandLine.arguments[3])
     precondition(Hades2SaveSources.reference(in: ["appResources": []]) == nil)
     let declarations = manifest["appResources"] as! [SaveObject]
@@ -82,6 +83,8 @@ func installedSourceHashes() throws {
     precondition(Hades2SaveSources.resetNames(resetScript + "\nStoryResetData = {}").isEmpty)
     precondition(Hades2SaveSources.resetNames("StoryResetData = { TextLines = {'A'}, TextLines = {'B'} }").isEmpty)
     precondition(Hades2SaveSources.resetNames("Other = { StoryResetData = { TextLines = {'Nested'} } }").isEmpty)
+    precondition(Hades2SaveSources.resetNames("function unused() StoryResetData = { TextLines = {'Nested'} } end").isEmpty)
+    precondition(Hades2SaveSources.resetNames(resetScript + "\nStoryResetData.TextLines = {}").isEmpty)
     let reward = try sources.reward(for: "QuestCatchFish")
     precondition(reward.resource == "MetaCurrency" && reward.amount == 7 && reward.ignoreLast)
     precondition(reward.callbackPaths.isEmpty && reward.evidence["owners"] == expected)

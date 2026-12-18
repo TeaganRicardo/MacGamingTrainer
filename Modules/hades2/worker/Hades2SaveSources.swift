@@ -206,15 +206,25 @@ struct Hades2SaveSources {
     /// are targets. Comments, other owners, nested tables and dynamic values are not.
     static func resetNames(_ source: String) -> Set<Data> {
         let tokens = words(source)
-        var depth = 0, roots = 0, lists = 0
+        var depth = 0, blocks = 0, roots = 0, lists = 0
         var rootLevel: Int?, listLevel: Int?
         var ids = Set<Data>()
         for i in tokens.indices {
             let word = tokens[i]
-            if word == "{" {
-                if depth == 0, i >= 2, tokens[i - 2] == "StoryResetData", tokens[i - 1] == "=",
-                   i == 2 || ![".", ":", "local"].contains(tokens[i - 3]) {
+            if ["if", "function", "do", "repeat"].contains(word) { blocks += 1 }
+            else if word == "end" || word == "until" { blocks -= 1 }
+            if depth == 0, blocks == 0, word == "StoryResetData", i + 1 < tokens.count,
+               i == 0 || ![".", ":", "local"].contains(tokens[i - 1]) {
+                if tokens[i + 1] == "=" {
                     roots += 1
+                    guard i + 2 < tokens.count, tokens[i + 2] == "{" else { return [] }
+                } else if i + 3 < tokens.count, tokens[(i + 1)...(i + 3)].elementsEqual([".", "TextLines", "="]) {
+                    return [] // A later replacement is not the captured literal list.
+                }
+            }
+            if word == "{" {
+                if depth == 0, blocks == 0, i >= 2, tokens[i - 2] == "StoryResetData", tokens[i - 1] == "=",
+                   i == 2 || ![".", ":", "local"].contains(tokens[i - 3]) {
                     rootLevel = depth + 1
                 } else if rootLevel == depth, i >= 3, ["{", ",", ";"].contains(tokens[i - 3]),
                           tokens[i - 2] == "TextLines", tokens[i - 1] == "=" {
@@ -234,7 +244,7 @@ struct Hades2SaveSources {
                 ids.insert(Data(word.dropFirst().dropLast().utf8))
             }
         }
-        return roots == 1 && lists == 1 && depth == 0 ? ids : []
+        return roots == 1 && lists == 1 && depth == 0 && blocks == 0 ? ids : []
     }
 
     private static func scalar(_ token: String) -> String {
