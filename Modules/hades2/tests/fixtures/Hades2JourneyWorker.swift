@@ -22,8 +22,19 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         let installation = Hades2Installation.selected(bundle: game, text: Hades2InstalledText(game: game))
         let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
         codec = Hades2SaveCodec(installation: installation, manifest: manifest)
-        saves = try WorkerSave(dataDirectory: base.appendingPathComponent("data"), codec: codec,
-                               provider: installation.provider, running: { false })
+        let root = base
+        let fs = FileManager.default
+        saves = try WorkerSave(dataDirectory: root.appendingPathComponent("data"), codec: codec,
+                               provider: installation.provider, running: {
+            let running = root.appendingPathComponent(".target-running")
+            let launch = root.appendingPathComponent(".launch-after-staging")
+            if fs.fileExists(atPath: launch.path),
+               try fs.contentsOfDirectory(atPath: root.appendingPathComponent("saves").path)
+                   .contains(where: { $0.hasPrefix(".trainer-hot-save-") }) {
+                try fs.moveItem(at: launch, to: running)
+            }
+            return fs.fileExists(atPath: running.path)
+        })
         let log = base.appendingPathComponent("commands.jsonl")
         FileManager.default.createFile(atPath: log.path, contents: nil)
         commands = try FileHandle(forWritingTo: log)
