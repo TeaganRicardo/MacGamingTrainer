@@ -368,15 +368,9 @@ def test_archive_cli_only_publishes_verified_bytes():
             pack.assert_not_called()
             check.assert_not_called()
 
-        legacy = SimpleNamespace(
-            python_ids=(),
-            modules=(SimpleNamespace(id="legacy", requirements=SimpleNamespace(lldb_python=True)),),
-        )
+        legacy = SimpleNamespace(python_ids=("legacy",))
         with patch.object(verify_module_build, "load_selection", return_value=legacy), \
              patch.object(verify_module_build, "write_archive") as pack, redirect_stderr(io.StringIO()) as diagnostic:
-            assert verify_module_build.main([*command, "--require-lldb-free"]) == 2
-            assert "still requires LLDB for: legacy" in diagnostic.getvalue()
-            legacy.python_ids = ("legacy",)
             assert verify_module_build.main(command) == 2
             assert "still requires Python for: legacy" in diagnostic.getvalue()
             pack.assert_not_called()

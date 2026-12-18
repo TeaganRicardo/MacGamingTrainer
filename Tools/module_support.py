@@ -53,7 +53,6 @@ class AppBuildSpec:
 
 @dataclass(frozen=True)
 class BuildRequirements:
-    lldb_python: bool
     debugger_entitlement: bool
     entitlements: str
     test_prerequisites: tuple = ()
@@ -295,12 +294,12 @@ def load_manifest(game_id: str) -> BuildManifest:
     if not isinstance(req, dict):
         raise ManifestError('buildRequirements must be an object.')
     swift_worker = req.get('swiftWorker', False)
-    lldb_python = req.get('lldbPython', False)
+    if 'lldbPython' in req:
+        raise ManifestError('buildRequirements.lldbPython is no longer supported.')
     debugger_entitlement = req.get('debuggerEntitlement', False)
     process_time_warp = req.get('processTimeWarp', False)
     if (
         type(swift_worker) is not bool
-        or type(lldb_python) is not bool
         or type(debugger_entitlement) is not bool
         or type(process_time_warp) is not bool
     ):
@@ -368,7 +367,6 @@ def load_manifest(game_id: str) -> BuildManifest:
             raise ManifestError('entitlements must exist inside the selected game module.')
         entitlements = entitlement_path.relative_to(resolved_root).as_posix()
     requirements = BuildRequirements(
-        lldb_python,
         debugger_entitlement,
         entitlements,
         tuple(test_prerequisites),
@@ -461,7 +459,6 @@ def normalized_manifest(manifest: BuildManifest) -> dict:
         },
         'buildRequirements': {
             'swiftWorker': manifest.requirements.swift_worker,
-            'lldbPython': manifest.requirements.lldb_python,
             'processTimeWarp': manifest.requirements.process_time_warp,
             'debuggerEntitlement': manifest.requirements.debugger_entitlement,
             'entitlements': manifest.requirements.entitlements,

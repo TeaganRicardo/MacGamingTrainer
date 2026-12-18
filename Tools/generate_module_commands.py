@@ -142,11 +142,10 @@ def render_manifest_commands(path: Path, manifest: dict, spec: CommandContractSp
 
 
 def render_contract(spec: CommandContractSpec, rows: list[dict], *, worker: bool = False) -> str:
-    module_ref = spec.metadata.split(":", 1)[0]
     default_timeout = float(spec.default_timeout_seconds)
 
     lines = [
-        f"// Generated from {module_ref}. Do not edit.",
+        f"// Generated from {spec.metadata}. Do not edit.",
         "import Foundation",
         *([] if worker else ["import TrainerCore"]),
         "",
