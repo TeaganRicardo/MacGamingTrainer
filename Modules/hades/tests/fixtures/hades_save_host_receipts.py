@@ -1,0 +1,62 @@
+"""Run the prebuilt Swift Host and Save worker on one independently staged module."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+# -I -S leaves only this explicit fixture directory on the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hades_save_all import check_all
+from hades_save_aspects import check_aspects
+from hades_save_backups import check_backups
+from hades_save_balances import check_balances
+from hades_save_browse import check_browse
+from hades_save_mirror import check_mirror
+from hades_save_narrative import check_narrative
+from hades_save_records import check_records
+from hades_save_relationships import check_relationships
+from hades_save_resource_editor import check_resource_editor
+from hades_save_runs import check_runs
+from hades_save_scalar import check_scalar
+
+
+def main(host, worker, module):
+    assert not (module / "backend").exists() and not (module.parents[1] / "Backend").exists()
+    manifest = module / "module.json"
+
+    def request(label, command="save_editor_inventory", **params):
+        return {"id": label, "command": command, "params": params}
+
+    for case in (
+        check_all, check_aspects, check_backups, check_balances, check_browse, check_mirror,
+        check_narrative, check_records, check_relationships, check_resource_editor, check_runs, check_scalar,
+    ):
+        home = module.parents[1] / "homes" / case.__name__
+        saves = home / "saves"
+        saves.mkdir(parents=True)
+        snapshots = home / "Library/Application Support/MacGamingTrainer/hades/saves/snapshots"
+
+        def run(*batch, stopped=False):
+            inputs, outputs = home / "requests.json", home / "replies.json"
+            inputs.write_text(json.dumps(batch))
+            if outputs.exists():
+                outputs.unlink()
+            subprocess.run([host, worker, manifest, inputs, outputs], cwd=home, check=True, timeout=35,
+                           env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
+                                    MGT_TEST_HADES_RUNNING="0" if stopped else "1"))
+            rows = json.loads(outputs.read_bytes())
+            assert [row["id"] for row in rows] == [item["id"] for item in batch]
+            assert all(row["gameID"] == "hades" for row in rows)
+            return rows
+
+        if case is check_all:
+            case(saves, request, run)
+        else:
+            case(saves, snapshots, request, run)
+    assert not any(name.partition(".")[0] in {"core", "games", "debugger"} for name in sys.modules)
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))

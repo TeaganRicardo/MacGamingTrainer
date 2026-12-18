@@ -5,7 +5,9 @@ func saveDeep() throws {
     let catalog = try HadesCatalog(directory: base.appendingPathComponent("data"))
     let worker = try WorkerSave(dataDirectory: base.appendingPathComponent("trainer"),
                                 codec: HadesSaveResources(catalog: catalog), provider: HadesSaveProvider(), running: { false })
-    for depth in CommandLine.arguments.dropFirst(3) {
+    let depths = try JSONDecoder().decode([Int].self,
+        from: Data(contentsOf: base.appendingPathComponent("depths.json")))
+    for depth in depths {
         let source = "Profile\(depth).sav", destination = "Profile\(depth)_Temp.sav"
         let input = try Data(contentsOf: base.appendingPathComponent("saves/\(source)"))
         let roundTrip = try HadesSaveDocument(decoding: input).encoded()
