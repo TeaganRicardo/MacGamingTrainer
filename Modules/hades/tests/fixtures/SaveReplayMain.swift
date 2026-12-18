@@ -106,6 +106,8 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                 try saveWorkspaceConflicts()
                 try saveWorkspaceCaptureRace()
                 try saveWorkspaceMarkerRotation()
+                try saveWorkspaceRecovery()
+            case "workspace-restart": try saveWorkspaceRecoveryAfterRestart()
             default: fatalError("Unknown Hades Save case: \(mode)")
             }
             return 0

@@ -8,6 +8,7 @@ import struct
 import tempfile
 
 from hades_save import Entries, build_save, check_edited_save, container, root_state, roots, sized
+from hades_save_evidence import verified_checkpoint
 from macos_fixture_policy import launch_fixture
 
 
@@ -49,12 +50,37 @@ def exercise(binary):
         (saves / "activeProfile").write_bytes(b"SGB1" + sized("Profile12"))
         (saves / "Profile13.sav").write_bytes(build_save(90, "capture-target"))
         (saves / "Profile13.sjson").write_bytes(b"initial companion")
+        concurrent_target = saves / "Profile14.sav"
+        concurrent_target.write_bytes(build_save(91, "post-verify-target"))
+        concurrent_target.chmod(0o600)
+        (saves / "Profile14.sjson").write_bytes(b"original-unrelated-settings")
+        interrupted_target = saves / "Profile15.sav"
+        interrupted_before = build_save(92, "lost-ack-target")
+        interrupted_target.write_bytes(interrupted_before)
+        external_after_verify = build_save(777, "concurrent-target-writer")
+        (base / "post-verify-newer.sav").write_bytes(external_after_verify)
         (base / "external-target.sav").write_bytes(build_save(999, "external-newer-target"))
         (base / "external-source.sav").write_bytes(build_save(88, "later-live-source"))
         (base / "external-target-second.sav").write_bytes(build_save(700, "do-not-rebase"))
 
         launch_fixture([binary, base, "workspace"], journey="hades.save_workspace", provisional=True,
                        env=dict(os.environ, HOME=str(base)), check=True)
+        target_inode = interrupted_target.stat().st_ino
+        launch_fixture([binary, base, "workspace-restart"], journey="hades.save_workspace", provisional=True,
+                       env=dict(os.environ, HOME=str(base)), check=True)
+        assert interrupted_target.stat().st_ino == target_inode
+        check_edited_save(interrupted_target, roots(root_state(55)))
+        assert concurrent_target.read_bytes() == external_after_verify and concurrent_target.stat().st_mode & 0o777 == 0o600
+        assert (saves / "Profile14.sjson").read_bytes() == b"concurrent-unrelated-settings"
+        storage = base / "failed-rollback-trainer/saves"
+        recovery, = (storage / "transactions").glob(".rollback-*")
+        marker = json.loads((recovery / "unresolved-targets.json").read_bytes())
+        (identity,) = marker["targets"]
+        assert identity["relativePath"] == "Profile15.sav" and identity["resolved"] is False
+        assert (recovery / "files/main/Profile15.sav").read_bytes() == interrupted_before
+        snapshot, = (storage / "snapshots").iterdir()
+        files = verified_checkpoint(snapshot.parent, snapshot.name)
+        assert (files / "main/Profile15.sav").read_bytes() == interrupted_before
         check_edited_save(base / "first-write.sav", roots(root_state(18)))
         for name, balance in (("second-write", 18), ("cold-write", 19), ("hot-retry", 32)):
             continued = root_state(balance)

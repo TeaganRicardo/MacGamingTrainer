@@ -84,6 +84,7 @@ def main():
             fixtures / "SaveProgressProbe.swift",
             fixtures / "SaveRewardProbe.swift",
             fixtures / "SaveWorkspaceProbe.swift",
+            fixtures / "SaveWorkspaceRecoveryProbe.swift",
             fixtures / "SaveReplayMain.swift",
         ])
         compile_swift_test(modules=[portable_runtime_core_module(ROOT)], output=host,
