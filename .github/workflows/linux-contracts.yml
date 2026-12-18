@@ -68,6 +68,9 @@ jobs:
       matrix:
         lane: ${{ fromJSON(needs.scope.outputs.lanes) }}
     env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      LANGUAGE: en
       LANE_SCOPES: ${{ toJSON(matrix.lane.scopes) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
