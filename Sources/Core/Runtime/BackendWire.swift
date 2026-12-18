@@ -122,6 +122,18 @@ class BackendFileChannel {
         }
     }
 
+    /// Read no more than the declared payload and one EOF probe. File reads
+    /// may return a partial chunk, even if the complete payload is available.
+    private static func readPayload(expectedBytes: Int, using read: (Int) throws -> Data?) rethrows -> Data? {
+        var payload = Data()
+        while payload.count < expectedBytes {
+            guard let chunk = try read(expectedBytes - payload.count), !chunk.isEmpty else { break }
+            payload.append(chunk)
+        }
+        guard payload.count == expectedBytes, try read(1)?.isEmpty != false else { return nil }
+        return payload
+    }
+
     func decode(_ envelope: [String: Any], using parse: (Data) throws -> Any = TrainerJSON.object(with:)) throws -> [String: Any] {
         guard envelope["type"] as? String == "mgt.file" else { return envelope }
         guard Set(envelope.keys) == ["id", "type", "file", "bytes"],
@@ -144,8 +156,7 @@ class BackendFileChannel {
         guard metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), metadata.st_size == off_t(bytes) else {
             throw Self.failure("Invalid private message file type or length.")
         }
-        let payload = try handle.readToEnd() ?? Data()
-        guard payload.count == bytes,
+        guard let payload = try Self.readPayload(expectedBytes: bytes, using: handle.read(upToCount:)),
               let object = try parse(payload) as? [String: Any],
               let actual = object["id"] as? String, actual.utf8.elementsEqual(id.utf8) else {
             throw Self.failure("Invalid private message body or request ID.")
