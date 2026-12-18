@@ -41,6 +41,12 @@ def staged_app(project, dist, selection):
             native = resources / "Modules" / module.id / "native" / library.filename
             native.parent.mkdir(parents=True, exist_ok=True)
             native.write_bytes(b"fixture library")
+    # build.sh sets these modes after staging. Without this the result depends on the
+    # checkout's umask: the Mac runners check out with 077, so sources arrive as 0600.
+    for name in ("Backend", "Modules"):
+        for path in (resources / name).rglob("*"):
+            if path.is_file():
+                path.chmod(0o644)
     executable = app / "Contents/MacOS" / selection.app.executable
     executable.parent.mkdir()
     shutil.copyfile("/usr/bin/true", executable)
@@ -125,10 +131,12 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
             prior.write_bytes(b"previous")
             prior.chmod(0o600)
             with patch.object(verify_module_build, "WorkerSession", wraps=verify_module_build.WorkerSession) as session:
-                assert verify_delivery(dist, prior) == (0, "")
+                outcome = verify_delivery(dist, prior)
+                assert outcome == (0, ""), outcome
                 assert stat.S_IMODE(prior.stat().st_mode) == 0o600
                 session.assert_not_called()
-                assert verify_delivery(dist, root / "probed.zip", probe=True) == (0, "")
+                outcome = verify_delivery(dist, root / "probed.zip", probe=True)
+                assert outcome == (0, ""), outcome
                 session.assert_called_once()
                 (argv,) = session.call_args.args
                 resources = argv[0].parents[3]
@@ -191,7 +199,8 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
             executable = app / "Contents/MacOS" / selection.app.executable
             compile_executable(executable, selection, sdk_path, selection.minimum_macos)
             sign(app)
-            assert verify_delivery(dist, root / "sdk-ok.zip", linked_sdk=sdk_version) == (0, "")
+            outcome = verify_delivery(dist, root / "sdk-ok.zip", linked_sdk=sdk_version)
+            assert outcome == (0, ""), outcome
 
             # Another validly signed App may still have incorrect Mach-O metadata.
             # Patch the compiled fixture to the linked-SDK regression (SDK equals deployment target).
