@@ -364,4 +364,24 @@ explicit_null = projection.publish({"connected": True, "pid": None, "health": 82
 assert "pid" in explicit_null and reply_target(explicit_null) == {"kind": "process", "pid": None}
 assert reply_target(projection.publish({"profiles": []}, "independent")) == {"kind": "independent"}
 
+def test_hades2_management_views_contract() -> None:
+    # Hades2ManagementViews Profile manager binds TrainerProfileManagerView and shortcut warnings.
+    hades2 = (ROOT / "Modules/hades2/frontend/Views/Hades2ManagementViews.swift").read_text(encoding="utf-8")
+    adapter_slice = hades2[hades2.index("struct Hades2ProfileManagerView") : hades2.index("struct Hades2DiagnosticsView")]
+    assert "TrainerProfileManagerView(" in adapter_slice
+    assert "Picker(" not in adapter_slice and "TrainerSheetScaffold(" not in adapter_slice
+    workbench = (ROOT / "Modules/hades2/frontend/Hades2View.swift").read_text(encoding="utf-8")
+    sheet = workbench[workbench.index(".sheet(isPresented: $profiles") : workbench.index(".sheet(isPresented: $model.diagnostics")]
+    for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile", "model.manageNewerProfile"):
+        assert command in sheet
+    assert "enabled: { model.canUseLocalManagement }" in sheet
+    assert "loadEnabled: { model.canEditDesired }" in sheet
+    assert "entries: section.entries" in adapter_slice
+    assert "activity.error.map" in adapter_slice
+    assert "section.warning.map" in adapter_slice
+    assert ".onDisappear { section.clearWarning() }" in adapter_slice
+
+
+test_hades2_management_views_contract()
+
 print("hades2_module_contracts_ok")

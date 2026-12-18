@@ -462,6 +462,13 @@ struct Main {
         default:
             break
         }
+        do {
+            let profileSection = Hades2ProfileSection()
+            profileSection.applyShortcutResult(.storageUnavailable)
+            check(profileSection.warning?.key == "host.hotkeys.layoutUnavailable",
+                  "Profile storage refusal warning was not projected")
+        }
+
         guard args.count == 3 else { fail("expected python + worker") }
         let python = URL(fileURLWithPath: args[1])
         let worker = URL(fileURLWithPath: args[2])
