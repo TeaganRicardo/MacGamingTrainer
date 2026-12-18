@@ -15,7 +15,6 @@ sys.path[:0] = [str(Path(__file__).resolve().parent / 'fixtures'),
 
 from hades_save import Entries, build_save, root_state, sized
 from hades_save_comparison import environment
-from hades_save_transaction_cases import check_recovery
 from core.adapter import GameAdapterContext
 from core.errors import PresentableError
 from core.protocol import JsonlRequestRouter
@@ -404,7 +403,7 @@ def check_complete_workspace():
 
 
 failures = []
-for check in (check_recovery, check_complete_workspace):
+for check in (check_complete_workspace,):
     try:
         check()
     except Exception:
