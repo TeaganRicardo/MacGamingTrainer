@@ -15,7 +15,7 @@ MODULE = ROOT / "Modules/hades2"
 sys.path.insert(0, str(ROOT / "tests"))
 from hades2_raw_corpus import header, original  # noqa: E402
 from macos_fixture_policy import launch_fixture  # noqa: E402
-from swift_test_compiler import compile_swift_test  # noqa: E402
+from hades2_save_fixture_build import compile_save_fixture  # noqa: E402
 
 HARNESS = r'''
 import Foundation
@@ -322,20 +322,7 @@ if __name__ == "__main__":
             os.utime(saves / name, ns=(stamp, stamp))
         main, binary = base / "main.swift", base / "save-selection"
         main.write_text(HARNESS)
-        backend = ROOT / "Sources/Backend"
-        runtime = ROOT / "Sources/Core/Runtime"
-        worker = MODULE / "worker"
-        compile_swift_test(modules=[], flags=(), output=binary, harness_sources=[
-            *(runtime / f"{name}.swift" for name in ("TrainerJSON", "BackendWire", "TrainerTargetExecutable")),
-            backend / "WorkerAdapter.swift", backend / "WorkerSave.swift",
-            *(backend / "State" / f"{name}.swift" for name in (
-                "BackendFiles", "BackendTargetProbe", "RuntimeRecovery", "SteamBundleInstall",
-            )),
-            *sorted((backend / "Save").glob("*.swift")),
-            *(worker / f"{name}.swift" for name in ("Hades2Installation", "Hades2InstalledText", "Hades2TextIndex", "Hades2TextRendering")),
-            *sorted(worker.glob("Hades2Save*.swift")),
-            main,
-        ])
+        compile_save_fixture(binary, [main])
         launch_fixture(
             [binary, base, hashlib.sha256(valid).hexdigest(), hashlib.sha256(files["Profile2.sav"]).hexdigest()],
             journey="hades2.save_source_classification", provisional=True,
