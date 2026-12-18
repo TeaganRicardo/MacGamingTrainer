@@ -354,12 +354,16 @@ jobs:
         if: steps.pending.outputs.work == 'true'
         timeout-minutes: 5
 
+      - *require_active_parent
+
       # Its own step: lua52.sh publishes MGT_LUA52 through GITHUB_ENV for later steps.
       - name: Install Lua 5.2
         if: steps.pending.outputs.work == 'true'
         timeout-minutes: 10
         shell: bash
-        run: bash Tools/ci_prerequisites/lua52.sh
+        run: |
+          test "$(git rev-parse HEAD)" = "$MERGE_SHA"
+          bash Tools/ci_prerequisites/lua52.sh
 
       - *require_active_parent
 

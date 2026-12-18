@@ -201,12 +201,21 @@ order = [WORKER_TEXT.index(marker) for marker in (
     "- name: Ready before checkout", "- name: Verify this job runs on a trusted Mac runner",
     "- name: Wait for authenticated GO", "- name: Keep build units that match",
     "- name: Skip setup when hosted twins", "- name: Verify Xcode and macOS SDK 27.3",
-    "uses: actions/checkout@", "uses: ./.github/actions/macos-python", "run: bash Tools/ci_prerequisites/lua52.sh",
+    "uses: actions/checkout@", "uses: ./.github/actions/macos-python", "- name: Install Lua 5.2",
     "- name: Run claimed units")]
 assert order == sorted(order), order
 checkout = WORKER_TEXT[WORKER_TEXT.index("uses: actions/checkout@"):][:300]
 assert "ref: ${{ inputs.sha }}" in checkout and "persist-credentials: false" in checkout
-assert WORKER_TEXT.count("- *require_active_parent") == 3
+lua_setup = step_script(WORKER, "Install Lua 5.2")
+assert lua_setup.splitlines() == [
+    'test "$(git rev-parse HEAD)" = "$MERGE_SHA"',
+    "bash Tools/ci_prerequisites/lua52.sh",
+]
+python_at, lua_at, claim_at = order[-3:]
+assert WORKER_TEXT[python_at:lua_at].count("- *require_active_parent") == 1
+lua_end = WORKER_TEXT.index(lua_setup.splitlines()[-1], lua_at) + len(lua_setup.splitlines()[-1])
+assert WORKER_TEXT[lua_end:claim_at].lstrip().startswith("- *require_active_parent")
+assert WORKER_TEXT.count("- *require_active_parent") == 4
 assert "name: Local macOS worker\n" in job_block(WORKER, "work")
 # Slot 1 is mgt-mac-ci under mgt-local-xcode-27-3; slots 2 and 3 have labels of their own.
 assert ("runs-on: ${{ (inputs.worker == '2' && 'mgt-local-mac-2') || (inputs.worker == '3' && 'mgt-local-mac-3') || "
