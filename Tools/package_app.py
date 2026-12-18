@@ -18,8 +18,6 @@ TOOLS_DIR = Path(__file__).resolve().parent
 ROOT = TOOLS_DIR.parent
 
 HOST_LANGUAGES = ("en", "zh-CN")
-MANIFEST_CONTRACT_SOURCE = "Tools/manifest_contract.py"
-MANIFEST_CONTRACT_RUNTIME = "Backend/manifest_contract.py"
 
 
 def manifest_field(manifest_path: Path, field_path: str) -> str:
@@ -182,17 +180,8 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
     if modules_resources.exists() or modules_resources.is_symlink():
         raise ValueError(f"Runtime staging requires a fresh Modules directory: {modules_resources}")
 
-    # Reference and legacy packaging fixtures still stage Python adapters.
-    # The shipping App build rejects these selections before staging.
     if selection["pythonModuleIDs"]:
-        backend.mkdir(parents=True, exist_ok=True)
-        stage_source_tree(root, _runtime_source(root, "Backend/core"), backend / "core")
-        (backend / "MODULE_LAYOUT").write_bytes(b"packaged\n")
-        _copy_runtime_file(_runtime_source(root, MANIFEST_CONTRACT_SOURCE), resources / MANIFEST_CONTRACT_RUNTIME)
-        games = backend / "games"
-        _copy_runtime_file(_runtime_source(root, "Backend/games/__init__.py"), games / "__init__.py")
-        # Stage the canonical parser where legacy adapters already import it.
-        _copy_runtime_file(_runtime_source(root, "Tools/macho_uuid.py"), backend / "core/macho.py")
+        raise ValueError("Runtime staging requires a Swift worker for every selected module.")
 
     host_localization = _runtime_source(root, "Resources/Localization")
     for language in HOST_LANGUAGES:

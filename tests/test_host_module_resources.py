@@ -22,11 +22,8 @@ def test_per_module_app_resource_namespacing() -> None:
         root = Path(tmp)
         for mod_id, dest in (("alpha", "Shared.json"), ("beta", "shared.json")):
             mod_dir = root / "Modules" / mod_id
-            backend = mod_dir / "backend"
-            backend.mkdir(parents=True)
-            (backend / "__init__.py").touch()
             frontend_dir = mod_dir / "frontend"
-            frontend_dir.mkdir()
+            frontend_dir.mkdir(parents=True)
             (frontend_dir / "Module.swift").write_text("// stub\n", encoding="utf-8")
             res = mod_dir / "resource.json"
             res.write_text("{}\n", encoding="utf-8")
@@ -38,7 +35,7 @@ def test_per_module_app_resource_namespacing() -> None:
                         "id": mod_id,
                         "displayName": mod_id.capitalize(),
                         "protocolVersion": 1,
-                        "backend": {"adapter": f"games.{mod_id}.adapter:Adapter"},
+                        "buildRequirements": {"swiftWorker": True},
                         "frontend": {
                             "sourceDirectory": "frontend",
                             "swiftModule": mod_id.capitalize(),
@@ -72,10 +69,7 @@ def test_per_module_app_resource_namespacing() -> None:
         )
         (root / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "TestApp"}))
         shutil.copytree(ROOT / "Tools", root / "Tools")
-        shutil.copytree(ROOT / "Backend/core", root / "Backend/core")
         shutil.copytree(ROOT / "Resources/Localization", root / "Resources/Localization")
-        (root / "Backend/games").mkdir()
-        shutil.copy2(ROOT / "Backend/games/__init__.py", root / "Backend/games/__init__.py")
         result = subprocess.run(
             [sys.executable, str(root / "Tools/product_support.py"), "all"],
             cwd=root,
@@ -84,6 +78,7 @@ def test_per_module_app_resource_namespacing() -> None:
         )
         assert result.returncode == 0, result.stdout + result.stderr
         normalized = json.loads(result.stdout)
+        assert normalized["swiftWorkerIDs"] == ["alpha", "beta"] and normalized["pythonModuleIDs"] == []
         destinations = [item["destination"] for item in normalized["appResources"]]
         assert destinations == [
             "Modules/alpha/Shared.json", "Modules/alpha/commands.json",
@@ -100,6 +95,7 @@ def test_per_module_app_resource_namespacing() -> None:
         stage_runtime(json.loads(selected.stdout), root, resources)
         assert (resources / "Modules/alpha/commands.json").read_bytes() == (root / "Modules/alpha/commands.json").read_bytes()
         assert not (resources / "Modules/beta/commands.json").exists()
+        assert not (resources / "Backend").exists()
 
         # Intra-module case-insensitive collision must still fail.
         dup_manifest = root / "Modules/alpha/module.json"

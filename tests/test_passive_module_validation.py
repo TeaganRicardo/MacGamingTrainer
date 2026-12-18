@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from reference_module_project import MODULE_ID, ROOT, create_swift_project, stage_project
+from reference_module_project import MODULE_ID, ROOT, create_swift_project, tool
 
 sys.path.insert(0, str(ROOT / "Tools"))
 from build_inputs import runtime_source_files
@@ -126,24 +126,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     result = validate(checkout, module_id)
     assert result.returncode == 2 and "protocolVersion must be a positive integer." in result.stderr, result
 
-# Check the compatibility copy without restoring the Reference Python peer.
-# The relocated Swift worker hello and version are covered by the packaging contract.
+# Staging must reject an obsolete selection without reading Python runtime sources
+# or writing a partial App tree. Real Swift staging runs in the packaging contract.
 with tempfile.TemporaryDirectory(prefix="mgt-passive-legacy-stage-") as temporary:
     root = Path(temporary)
     project = root / "source"
-    module = create_swift_project(project)
-    manifest = module / "module.json"
-    raw = json.loads(manifest.read_bytes())
-    raw["buildRequirements"] = {}
-    raw["backend"] = {"sourceDirectory": "backend", "adapter": f"games.{MODULE_ID}.adapter:UnusedAdapter"}
-    manifest.write_text(json.dumps(raw), encoding="utf-8")
-    (module / "backend").mkdir()
-    (module / "backend/__init__.py").touch()
-    shutil.copytree(ROOT / "Backend/core", project / "Backend/core", ignore=shutil.ignore_patterns("__pycache__"))
-    (project / "Backend/games").mkdir()
-    shutil.copy2(ROOT / "Backend/games/__init__.py", project / "Backend/games")
-    backend = stage_project(project, root / "Legacy.app/Contents/Resources")
-    assert (backend / "manifest_contract.py").read_bytes() == (project / "Tools/manifest_contract.py").read_bytes()
-    assert (backend / "core/macho.py").read_bytes() == (project / "Tools/macho_uuid.py").read_bytes()
+    create_swift_project(project)
+    selection = json.loads(tool(project, "product_support.py", MODULE_ID).stdout)
+    selection["pythonModuleIDs"] = [MODULE_ID]
+    selection["swiftWorkerIDs"] = []
+    plan = root / "legacy-plan.json"
+    plan.write_text(json.dumps(selection), encoding="utf-8")
+    resources = root / "Legacy.app/Contents/Resources"
+    rejected = tool(project, "package_app.py", "stage-runtime", plan, project, resources, check=False)
+    assert rejected.returncode != 0 and "requires a Swift worker" in rejected.stderr, rejected
+    assert not resources.exists()
 
 print("passive_module_validation_without_backend_ok")
