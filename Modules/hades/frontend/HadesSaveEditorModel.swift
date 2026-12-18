@@ -391,6 +391,7 @@ final class HadesSaveEditorModel: ObservableObject {
     @Published private var readyGeneration: String?
     @Published private var activeEdits: Set<String> = []
     @Published private var failedDrafts: Set<String> = []
+    private var pendingDraftCleanup: [String: UUID] = [:]
     @Published private(set) var textDrafts: [String: String] = [:] {
         didSet { if oldValue != textDrafts { closeRevision &+= 1 } }
     }
@@ -492,6 +493,7 @@ final class HadesSaveEditorModel: ObservableObject {
         let key = draftKey(id, baseline)
         if active {
             guard baseline == baselineGeneration, canEditRows else { return }
+            pendingDraftCleanup.removeValue(forKey: id)
             activeEdits.insert(key)
         } else { activeEdits.remove(key) }
     }
@@ -550,7 +552,7 @@ final class HadesSaveEditorModel: ObservableObject {
             self.updateRecovery(summary)
             self.failures = [:]; self.editRevision += 1; self.typedEntries = []
             self.activeEdits = []; self.failedDrafts = []; self.textDrafts = [:]; self.retiredDrafts = []
-            self.knownEntryNames = [:]; self.receipt = nil
+            self.pendingDraftCleanup = [:]; self.knownEntryNames = [:]; self.receipt = nil
             self.client.releasePreviousWorkspace(oldWorkspace, capturedGeneration: oldGeneration)
             self.query()
         }
@@ -715,11 +717,23 @@ final class HadesSaveEditorModel: ObservableObject {
               baseline: row.baselineGeneration, typed: true, accepted: accepted)
         return true
     }
+    /// A delayed receipt still updates Review, but cannot discard a newer local edit.
+    private func draftCleanupOnReceipt(_ id: String, baseline: String) -> () -> Void {
+        let owner = UUID()
+        pendingDraftCleanup[id] = owner
+        return { [weak self] in
+            guard let self, self.pendingDraftCleanup[id] == owner else { return }
+            self.pendingDraftCleanup.removeValue(forKey: id)
+            self.failedDrafts.remove(self.draftKey(id, baseline))
+            self.textDrafts.removeValue(forKey: id)
+        }
+    }
     func stage(_ id: String, operation: String, value: [String: Any]? = nil, workspace captured: String?, baseline: String,
                typed: Bool = false, accepted: @escaping (Bool) -> Void = { _ in }) {
         guard ownsMutation(captured, baseline), let workspaceID else { stale(id); accepted(false); return }
         var params: [String: Any] = ["entryId": id, "operation": operation, "language": language.rawValue]
         if let value { params["value"] = value }
+        let clearAcknowledgedDraft = draftCleanupOnReceipt(id, baseline: baseline)
         perform("stage", params: params, scope: id, workspace: workspaceID, baseline: baseline, lock: .entry(id),
                 failed: { [weak self] _ in
                     guard let self else { return }; self.failedDrafts.insert(self.draftKey(id, baseline)); accepted(false)
@@ -728,19 +742,19 @@ final class HadesSaveEditorModel: ObservableObject {
             guard self.applyReview(result, scope: id) else {
                 self.failedDrafts.insert(self.draftKey(id, baseline)); accepted(false); return
             }
-            self.failedDrafts.remove(self.draftKey(id, baseline))
-            self.textDrafts.removeValue(forKey: id)
+            clearAcknowledgedDraft()
             if typed { self.typedEntries.insert(id) } else { self.typedEntries.remove(id) }
             self.editRevision += 1; self.query(offset: self.offset); accepted(true)
         }
     }
     func unstage(_ id: String, baseline: String, accepted: @escaping (Bool) -> Void = { _ in }) {
         guard ownsMutation(workspaceID, baseline), let workspaceID else { return }
+        let clearAcknowledgedDraft = draftCleanupOnReceipt(id, baseline: baseline)
         perform("unstage", params: ["entryId": id, "language": language.rawValue], scope: id, workspace: workspaceID, baseline: baseline, lock: .entry(id),
                 failed: { _ in accepted(false) }) { [weak self] result in
             guard let self else { return }
             guard self.applyReview(result, scope: id) else { accepted(false); return }
-            self.failedDrafts.remove(self.draftKey(id, baseline)); self.textDrafts.removeValue(forKey: id); self.typedEntries.remove(id)
+            clearAcknowledgedDraft(); self.typedEntries.remove(id)
             self.editRevision += 1; self.query(offset: self.offset); accepted(true)
         }
     }
@@ -807,6 +821,7 @@ final class HadesSaveEditorModel: ObservableObject {
         failures["apply"] = TrainerTextToken(key: "host.save.error.applyUnconfirmed")
     }
     private func invalid(_ row: HadesSaveEditorRow) {
+        pendingDraftCleanup.removeValue(forKey: row.id)
         failedDrafts.insert(draftKey(row.id, row.baselineGeneration))
         failures[row.id] = TrainerTextToken(key: "hades.saveEditor.invalidValue")
     }
@@ -824,7 +839,7 @@ final class HadesSaveEditorModel: ObservableObject {
         quitAfterSave = nil
         clearExitRequest()?(false)
         review = .empty; activeEdits = []; failedDrafts = []
-        textDrafts = [:]; retiredDrafts = []; knownEntryNames = [:]
+        pendingDraftCleanup = [:]; textDrafts = [:]; retiredDrafts = []; knownEntryNames = [:]
         client.retireAndClose()
         recovery = HadesSaveRecoveryDraft()
     }
