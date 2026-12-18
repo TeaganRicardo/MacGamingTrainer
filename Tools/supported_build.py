@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-from manifest_contract import module_build_data_directory
 from manifest_contract import resolved_resource_source as resolved_resource_source
 from module_inventory import ModuleInventoryError, discover_module_manifests, find_module_manifest
 
@@ -79,7 +78,7 @@ def validate_supported_build(module: Path, *, verify_generated: bool = True) -> 
         if isinstance(resource, dict) and resource.get("destination") == "backend/symbols.json"
     ), None)
     if symbols_resource is None:
-        symbols_path = module_build_data_directory(module, raw) / "symbols.json"
+        symbols_path = module.parent / "symbols.json"
     else:
         relative = Path(resolved_resource_source(symbols_resource.get("source"), build))
         if relative.is_absolute() or not relative.parts or ".." in relative.parts or "\\" in str(relative):

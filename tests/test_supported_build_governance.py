@@ -34,10 +34,7 @@ for invalid in ("@supportedBuild/../secrets", "@supportedBuild//etc/passwd", "@s
 with tempfile.TemporaryDirectory(prefix="mgt-supported-build-") as name:
     root = Path(name)
     module_dir = root / "Modules/example"
-    backend_dir = module_dir / "backend"
     reference_dir = module_dir / "evidence/1.42-123"
-    backend_dir.mkdir(parents=True)
-    (backend_dir / "__init__.py").touch()
     reference_dir.mkdir(parents=True)
     build = {
         "architecture": "arm64",
@@ -49,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-supported-build-") as name:
         "nativeUUIDHeader": "native/SupportedBuildIdentity.h",
     }
     module = module_dir / "module.json"
-    symbols = backend_dir / "symbols.json"
+    symbols = module_dir / "symbols.json"
     generated = module_dir / "native/SupportedBuildIdentity.h"
     generated.parent.mkdir()
     terms_path = reference_dir / "ui_terminology.json"
@@ -77,7 +74,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-supported-build-") as name:
                 {
                     "id": "example",
                     "displayName": "Example",
-                    "backend": {},
                     "supportedBuild": value,
                     "appResources": packaged_hashes if resources_value is None else resources_value,
                 }
@@ -149,10 +145,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-supported-build-") as name:
 with tempfile.TemporaryDirectory(prefix="mgt-nonsteam-build-") as nonsteam_tmp:
     root = Path(nonsteam_tmp)
     module_dir = root / "Modules/standalone"
-    backend_dir = module_dir / "backend"
     reference_dir = module_dir / "evidence/2.4.1-gog"
-    backend_dir.mkdir(parents=True)
-    (backend_dir / "__init__.py").touch()
     reference_dir.mkdir(parents=True)
     nonsteam_build = {
         "architecture": "arm64",
@@ -163,7 +156,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-nonsteam-build-") as nonsteam_tmp:
     }
     module = module_dir / "module.json"
     module.write_text(
-        json.dumps({"id": "standalone", "displayName": "Standalone", "backend": {}, "supportedBuild": nonsteam_build}),
+        json.dumps({"id": "standalone", "displayName": "Standalone", "supportedBuild": nonsteam_build}),
         encoding="utf-8",
     )
     assert validate_supported_build(module) == nonsteam_build
@@ -192,8 +185,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-nonsteam-build-") as nonsteam_tmp:
         assert validate_supported_build(module) == nonsteam_build
 
     for invalid_payload in (
-        {"id": "standalone", "displayName": "Standalone", "backend": {}, "supportedBuild": {**nonsteam_build, "bundleVersion": "241"}},
-        {"id": "standalone", "displayName": "Standalone", "backend": {}, "steamAppId": "123456", "supportedBuild": nonsteam_build},
+        {"id": "standalone", "displayName": "Standalone", "supportedBuild": {**nonsteam_build, "bundleVersion": "241"}},
+        {"id": "standalone", "displayName": "Standalone", "steamAppId": "123456", "supportedBuild": nonsteam_build},
     ):
         module.write_text(json.dumps(invalid_payload), encoding="utf-8")
         try:

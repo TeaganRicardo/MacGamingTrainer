@@ -27,5 +27,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-swift-template-") as temporary:
     raw["buildRequirements"].pop("swiftWorker")
     (module / "module.json").write_text(json.dumps(raw))
     rejected = tool(checkout, "product_support.py", MODULE_ID, check=False)
-    assert rejected.returncode == 2 and "backend.adapter" in rejected.stderr
+    assert rejected.returncode == 2 and "swiftWorker" in rejected.stderr
 print("swift_reference_template_ok")

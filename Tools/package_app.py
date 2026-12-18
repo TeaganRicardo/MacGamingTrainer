@@ -195,15 +195,7 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
             raise ValueError(f"Invalid runtime module directory: {module_dir}")
         module_source = _runtime_source(root, module["moduleDirectory"])
         _copy_runtime_file(_runtime_source(root, module["manifestPath"]), module_dir / "module.json")
-        if "backend" in module:  # Explicit legacy packaging fixtures only.
-            source = _runtime_source(root, module["backend"]["sourceDirectory"])
-            package = module_dir / source.relative_to(module_source)
-            package.mkdir(parents=True, exist_ok=True)
-            for relative in module["backend"]["files"]:
-                _copy_runtime_file(_runtime_source(source, relative), package / relative)
-            _copy_directory_metadata(source, package)
-        else:
-            _copy_directory_metadata(module_source, module_dir)
+        _copy_directory_metadata(module_source, module_dir)
     _package_app_resources(selection, root, resources)
 
 
