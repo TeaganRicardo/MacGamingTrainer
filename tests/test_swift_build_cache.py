@@ -14,6 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 
+import build_swift_worker
 from swift_build_cache import CACHE_DIR_ENV, KEY_FILE, compile_executable, toolchain_identity
 
 HELPER = ROOT / "Tools/swift_build_cache.py"
@@ -198,6 +199,36 @@ class SwiftBuildCacheTests(unittest.TestCase):
         header.write_text("int native(int);\n", encoding="utf-8")
         self.assertEqual(link("header")[1], 6)
         self.assertEqual(link("unchanged")[1], 6)
+
+    def test_worker_is_rebuilt_when_an_imported_header_changes(self):
+        native = self.root / "Native"
+        client = native / "SwiftClient"
+        client.mkdir(parents=True)
+        # Like MailboxClient.h, the imported header includes one from the parent directory.
+        (client / "Client.h").write_text('#include "../Protocol.h"\n', encoding="utf-8")
+        (client / "module.modulemap").write_text('module Client { header "Client.h" }\n', encoding="utf-8")
+        protocol = native / "Protocol.h"
+        protocol.write_text("#define PROTOCOL 1\n", encoding="utf-8")
+        compiler = self.root / "swiftc"
+        compiler.write_text(f"#!{sys.executable}\n{FAKE_LINKER}", encoding="utf-8")
+        compiler.chmod(0o755)
+
+        def build(run):
+            with (
+                mock.patch.dict(os.environ, self.env, SDKROOT="/example/SDK"),
+                mock.patch.multiple(build_swift_worker, ROOT=self.root, NATIVE_ROOT=native),
+                mock.patch.object(build_swift_worker, "worker_inputs", lambda _: ([self.repo_source], "binding")),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                build_swift_worker.build_worker("example", self.root / run, compiler=str(compiler), cache=self.cache)
+            return len(self.journal.read_text().splitlines())
+
+        self.assertEqual(build("worker"), 1)
+        self.assertEqual(build("worker"), 1)
+        for count, header in enumerate((protocol, client / "Client.h", client / "module.modulemap"), start=2):
+            with self.subTest(header=header.name):
+                header.write_text(header.read_text() + "// changed\n", encoding="utf-8")
+                self.assertEqual(build("worker"), count)
 
     def test_unset_cache_runs_compiler_without_creating_entries(self):
         env = dict(self.env)
