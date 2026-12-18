@@ -105,6 +105,11 @@ private func checkProvider() throws {
     func stage(_ doc: SaveObject, _ id: String, _ value: Any) throws -> SaveObject {
         try run("stage", doc, ["entryId": id, "operation": "set", "value": value])
     }
+    func requireSameJSON(_ lhs: Any, _ rhs: Any) throws {
+        let left = try JSONSerialization.data(withJSONObject: lhs, options: [.sortedKeys])
+        let right = try JSONSerialization.data(withJSONObject: rhs, options: [.sortedKeys])
+        precondition(left == right)
+    }
     // A Steam destination can disappear after staging. Its return must not
     // silently authorize a write, even when the path and bytes match again.
     do {
@@ -149,7 +154,7 @@ private func checkProvider() throws {
         try checkFiles(targetBytes: originals[target]!)
 
         let selected = try command("target", ["target": target.identity])
-        precondition((selected["review"] as! NSDictionary).isEqual(to: staged))
+        try requireSameJSON(selected["review"]!, staged)
         let receipt = try command("apply")
         precondition(receipt["verified"] as? Bool == true && receipt["target"] as? [String:String] == target.identity)
         precondition(receipt["hot"] as? Bool == true && receipt["runtimeReloaded"] as? Bool == false)
@@ -194,7 +199,7 @@ private func checkProvider() throws {
             let selected = [rows.last!["id"] as! String, "unknown"]
             let staged = bound.stagedRows(source, entryIDs: selected, generation: doc["baselineGeneration"] as! String,
                                           language: language)
-            precondition((staged as NSArray).isEqual([rows.last!]))
+            try requireSameJSON(staged, [rows.last!])
         }
         for other in [slot,options,custom] where other != expected {
             try expect("invalid_request") { try run("target", doc, ["target": other]) }
