@@ -5,6 +5,7 @@ MGT_PLATFORM = "macos"
 import contextlib
 import io
 import json
+import os
 import plistlib
 import shutil
 import stat
@@ -29,7 +30,7 @@ def sign(app):
     subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(app)], check=True, capture_output=True)
 
 
-def staged_app(project, dist, selection):
+def staged_app(project, dist, selection, sdk_path):
     """Stage a small App with the real Reference Swift worker."""
     app = dist / f"{selection.app.display_name}.app"
     resources = app / "Contents/Resources"
@@ -63,7 +64,9 @@ def staged_app(project, dist, selection):
     plan = project / "delivered-selection.json"
     plan.write_text(json.dumps(selection.normalized()), encoding="utf-8")
     compiler = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True).strip()
-    tool(project, "package_app.py", "build-swift-workers", plan, app / "Contents", compiler)
+    # Like build.sh, give explicit-target swiftc the selected SDK for imports and linking.
+    with patch.dict(os.environ, SDKROOT=sdk_path):
+        tool(project, "package_app.py", "build-swift-workers", plan, app / "Contents", compiler)
     tool(project, "package_app.py", "sign-swift-workers", plan, app / "Contents")
     return app
 
@@ -115,7 +118,8 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
         try:
             selection = product_support.load_selection(MODULE_ID)
             dist = root / "dist"
-            app = staged_app(project, dist, selection)
+            sdk_path = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+            app = staged_app(project, dist, selection, sdk_path)
             clean_signing_metadata(app, dist)
             sign(app)
             prior = root / "delivered.zip"
@@ -184,7 +188,6 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
                 else:
                     assert not archive.exists()
 
-            sdk_path = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
             sdk_version = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True).strip()
             executable = app / "Contents/MacOS" / selection.app.executable
             compile_executable(executable, selection, sdk_path, selection.minimum_macos)
