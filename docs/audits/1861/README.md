@@ -49,4 +49,4 @@ These are explicit coverage follow-ups under #1861, not proven product failures 
 
 ## Integration status
 
-This source branch carries independently reviewed fixes and offline regressions. The normal PR planner selects the unified App, diagnostics and all four macOS scopes for shared save changes. The public evidence and source-only branch do not claim completion of those builds, waive either required check, or change any mainline merge gate. Follow #1861 for final disposition.
+This source branch carries independently reviewed fixes and offline regressions. For ordinary pull requests, the planner selects the unified App and all four macOS test scopes for shared Save changes; it does not select separate diagnostic Apps. The public evidence and source-only branch do not claim completion of those builds, waive either required check, or change any mainline merge gate. Follow #1861 for final disposition.
