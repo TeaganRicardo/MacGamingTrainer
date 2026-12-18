@@ -51,6 +51,9 @@ def check_wire_errors(saves, snapshots, request, run):
 
     actual = {row["id"]: row for row in run(
         opened("err-open"),
+        edit("apply-unselected", "apply"),
+        request("missing-generation", "save_editor_stage", workspaceId="$err-open", entryId="resource:MetaPoints",
+                operation="set", value={"luaType": "number", "value": 8}),
         edit("bad-query", "detail", entryId="unknown:missing"),
         edit("req-adv", "query", domain="resources", parentId=physical(game, unknown)),
         edit("bad-mut", "stage", entryId="resource:MetaPoints", operation="delete"),
@@ -72,6 +75,14 @@ def check_wire_errors(saves, snapshots, request, run):
 
     for label in ("err-open", "sel-target", "stage-1", "retained"):
         assert actual[label]["ok"], actual[label]
+    assert actual["err-open"]["result"]["target"] is None
+    assert not actual["apply-unselected"]["ok"]
+    missing_generation = actual["missing-generation"]
+    assert not missing_generation["ok"], missing_generation
+    stale = missing_generation["error"]
+    assert (stale["code"], stale["presentation"]) == ("stale_baseline", "host.saveEditor.staleBaseline")
+    assert "arguments" not in stale
+    assert actual["apply-unselected"]["error"] == actual["no-changes"]["error"]
     assert actual["retained"]["result"] == actual["stage-1"]["result"]
     assert actual["retained"]["result"]["count"] == 1
     assert source_file.read_bytes() == original and target_file.read_bytes() == before_target

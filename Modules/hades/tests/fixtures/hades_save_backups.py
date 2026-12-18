@@ -67,8 +67,8 @@ def check_backups(saves, snapshots, request, run):
     os.utime(saves / "Profile1_Temp.sav", ns=(stamp + 2, stamp + 2))
     validator = saves / "Profile1.v.sav"
 
-    def check_default_open(name):
-        opened, = run(request("open-default", "save_editor_open"))
+    def check_default_open(name, **params):
+        opened, = run(request("open-default", "save_editor_open", **params))
         assert opened["ok"], opened
         selection = {"kind": "currentFile", "rootId": "main", "relativePath": name}
         assert opened["result"]["source"] == selection
@@ -90,6 +90,7 @@ def check_backups(saves, snapshots, request, run):
     check_default_open("Profile1.sav")
     validator.write_bytes(files[validator.name])
     os.utime(validator, ns=(stamp, stamp + 1))
+    check_default_open("Profile1.sav", source={"rootId": "main", "relativePath": "Profile1.sav"})
 
     backup = request("backup", "core.save.backup")
     receipt, replay = run(backup, backup)

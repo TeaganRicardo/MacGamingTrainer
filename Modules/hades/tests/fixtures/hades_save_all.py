@@ -94,7 +94,7 @@ def check_ordinary_owner_pages(saves, request, run):
 
     responses = run(
         request("owners", "save_editor_open", source=source),
-        *(page(domain, domain, language="zh-CN") for domain in domains),
+        *(page(domain, domain, language="zh-CN") for domain in (*domains, "advanced")),
         page("equipment-all", "equipment", language="en", limit=200),
         page("equipment-one", "equipment", language="en", limit=1),
     )
@@ -106,7 +106,7 @@ def check_ordinary_owner_pages(saves, request, run):
         return reply["result"]
 
     assert result("owners")["domains"] == [*domains, "advanced"]
-    for domain in domains:
+    for domain in (*domains, "advanced"):
         rows = result(domain)["rows"]
         assert rows and all(row["editable"] and row["ownerId"] and row["groupId"] and "set" in row["operations"]
                             for row in rows), domain

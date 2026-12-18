@@ -44,6 +44,8 @@ def check_resource_editor(saves, snapshots, request, run):
     apply = edit("apply", baselineGeneration="$open", draftEntryIds=drafts)
     batch = [
         request("open", "save_editor_open", snapshotId=sid, target=target),
+        request("live", "save_editor_open", source=source),
+        request("live-before", "save_editor_review", workspaceId="$live"),
         edit("query", language="zh-CN", domain="resources"),
         edit("detail", entryId="resource:GiftPoints"),
         stage("absent-zero", "Gems", 0), stage("same", "MetaPoints", 12),
@@ -52,6 +54,7 @@ def check_resource_editor(saves, snapshots, request, run):
         ieee("create", "0000000000000080"), stage("negative", "MetaPoints", -1), stage("boolean", "MetaPoints", True),
         stage("fraction", "MetaPoints", 1.5), stage("overflow", "MetaPoints", 9007199254740992),
         stage("unknown", "UnknownFutureField", 10), edit("review", language="zh-CN"),
+        request("live-after", "save_editor_review", workspaceId="$live"),
         edit("target", baselineGeneration="$open", target=dict(target, relativePath="Profile3.sav")),
         apply, apply, stage("stale", "MetaPoints", 88), edit("close"), dict(edit("review"), id="closed"),
     ]
@@ -60,13 +63,20 @@ def check_resource_editor(saves, snapshots, request, run):
     by_id = {r["id"]: r for r in replies}
     for name in ("malformed", "nonfinite", "negative", "boolean", "fraction", "overflow", "unknown", "stale", "closed"):
         assert not by_id[name]["ok"], by_id[name]
-    assert by_id["stale"]["error"]["code"] == "stale_baseline"
+    stale, closed = (by_id[name]["error"] for name in ("stale", "closed"))
+    assert (stale["code"], stale["presentation"]) == ("stale_baseline", "host.saveEditor.staleBaseline")
+    assert (closed["code"], closed["presentation"]) == ("invalid_request", "host.save.error.workspaceExpired")
+    assert "arguments" not in stale and "arguments" not in closed
     assert by_id["target"]["error"]["code"] == "save_editor_invalid"
     results = {k: r["result"] for k, r in by_id.items() if r["ok"]}
     opened = results["open"]
     assert opened["source"] == dict(source, snapshotId=sid, kind="managedBackup")
     assert opened["domains"] == ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history", "advanced"]
     assert opened["target"] == target
+    assert results["live"]["workspaceId"] != opened["workspaceId"]
+    assert results["live"]["source"] == dict(source, kind="currentFile")
+    assert results["live"]["sourceSHA256"] == sha256(before[saves / "Profile1.sav"]).hexdigest() != opened["sourceSHA256"]
+    assert results["live-before"] == results["live-after"] and results["live-after"]["count"] == 0
     baseline = opened["baselineGeneration"]
     assert results["absent-zero"]["count"] == results["same"]["count"] == 0
 

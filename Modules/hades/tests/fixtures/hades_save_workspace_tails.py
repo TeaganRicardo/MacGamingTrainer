@@ -160,6 +160,7 @@ def check_workspace_tails(saves, snapshots, request, run, *, worker, manifest):
     assert {path.name for path in snapshots.iterdir()} == checkpoint_ids
     print("Hades Swift Save: path rejection, typed append after Apply, both Mirror conflict orders and live worker isolation")
     check_external_mixed_apply(saves.parent / "external-mixed-worker", request, worker, manifest)
+    check_duplicate_physical_members(saves, snapshots, request, run)
 
 
 def check_external_mixed_apply(home, request, worker, manifest):
@@ -260,3 +261,40 @@ def check_external_mixed_apply(home, request, worker, manifest):
         assert source.read_bytes() == original and marker.read_bytes() == b"SGB1" + sized("Profile2")
         assert target.stat().st_mode & 0o777 == 0o600
     print("Hades Swift Save: one pinned workspace preserves both mixed Apply rounds across external target writes")
+
+
+def check_duplicate_physical_members(saves, snapshots, request, run):
+    state = root_state()
+    game = state["GameState"]
+    game["UnknownFutureField"] = Entries([
+        ("Duplicate", 1), ("Duplicate", 2), (True, "bool"), (1, "numeric"), ("Last", 3),
+    ])
+    game["WeaponUnlocks"] = {"SwordWeapon": Entries([(2, 1), (2, 2), (3, "malformed")])}
+    raw, previous = build_save(state=state), build_save(935)
+    source, target = (saves / key["relativePath"] for key in (SOURCE, TARGET))
+    source.write_bytes(raw)
+    target.write_bytes(previous)
+    table = occurrence(state, "GameState", "UnknownFutureField").replace("$open", "$duplicate-open")
+    opened, equipment, *edits, applied = run(
+        request("duplicate-open", "save_editor_open", source=SOURCE, target=TARGET),
+        request("duplicate-equipment", "save_editor_query", workspaceId="$duplicate-open", domain="equipment"),
+        request("unset-first", "save_editor_stage", workspaceId="$duplicate-open", baselineGeneration="$duplicate-open",
+                entryId=table + "/1", operation="unset"),
+        request("replace-second", "save_editor_stage", workspaceId="$duplicate-open", baselineGeneration="$duplicate-open",
+                entryId=table + "/3", operation="set", value=typed_counter(17)),
+        request("replace-binary", "save_editor_stage", workspaceId="$duplicate-open", baselineGeneration="$duplicate-open",
+                entryId=table + "/9", operation="set",
+                value={"luaType": "string", "encoding": "base64", "value": "/wA="}),
+        request("duplicate-apply", "save_editor_apply", workspaceId="$duplicate-open", baselineGeneration="$duplicate-open"),
+    )
+    assert result(opened)["source"] == dict(SOURCE, kind="currentFile")
+    assert not any(row["id"] == "aspectRank:SwordWeapon:2" for row in result(equipment)["rows"])
+    assert [result(edit)["count"] for edit in edits] == [1, 2, 3]
+    receipt = result(applied)
+    assert receipt["verified"] and receipt["hot"] and receipt["changeCount"] == 3
+    archive = verified_checkpoint(snapshots, receipt["previousSnapshotId"])
+    assert (archive / "main" / target.name).read_bytes() == previous
+    game["UnknownFutureField"] = Entries([("Duplicate", 17), (True, "bool"), (1, "numeric"), ("Last", b"\xff\x00")])
+    check_edited_save(target, roots(state))
+    assert source.read_bytes() == raw
+    print("Hades Swift Save: mixed physical removal and edits preserve distinct boolean, numeric and binary entries")
