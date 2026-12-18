@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -10,12 +9,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
-from package_app import build_python_runtime_metadata, smoke_packaged_adapters, verify_python_runtime_metadata  # noqa: E402
 from reference_module_project import MODULE_ID, create_project, stage_project, tool  # noqa: E402
 
 
@@ -336,32 +333,8 @@ assert CheatLabel.from_host('host.fixture.label') == CheatLabel(zh_cn=f'zh-CN {l
             )
 
 
-def test_packaged_module_runtime_staging_and_debugger_imports() -> None:
+def test_packaged_module_runtime_staging() -> None:
     fixture = ROOT / "ContractFixtures/reference_module"
-    runtime_source = json.loads((ROOT / "Tools/python_runtime.json").read_text())
-    architecture = next(iter(runtime_source["distributions"]))
-    runtime_metadata = build_python_runtime_metadata(runtime_source, [architecture])
-    assert verify_python_runtime_metadata(runtime_source, runtime_metadata) == runtime_metadata
-    for field in ("schemaVersion", "provider", "release", "version"):
-        invalid = deepcopy(runtime_source)
-        del invalid[field]
-        try:
-            build_python_runtime_metadata(invalid, [architecture])
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"missing runtime {field} was accepted")
-    for field, value in (("target", ""), ("url", ""), ("sha256", "invalid")):
-        invalid = deepcopy(runtime_source)
-        invalid["distributions"][architecture][field] = value
-        copied_invalid = {**runtime_metadata, "distributions": {architecture: invalid["distributions"][architecture]}}
-        try:
-            verify_python_runtime_metadata(invalid, copied_invalid)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"invalid matching runtime {field} was accepted")
-
     with tempfile.TemporaryDirectory(prefix="mgt-packaged-module-") as temporary:
         package = Path(temporary) / "MacGamingTrainer.app/Contents/Resources"
         backend = package / "Backend"
@@ -376,17 +349,6 @@ def test_packaged_module_runtime_staging_and_debugger_imports() -> None:
         shutil.copy2(fixture / "module.json", reference / "module.json")
         for resource in json.loads((reference / "module.json").read_text())["appResources"]:
             shutil.copy2(fixture / resource["source"], reference / resource["destination"])
-
-        empty_backend = Path(temporary) / "empty-backend"
-        empty_backend.mkdir()
-        with patch.dict(os.environ, {"HOME": str(Path(temporary) / "smoke-home")}):
-            smoke_packaged_adapters(backend, False, ["reference_fixture"])
-            try:
-                smoke_packaged_adapters(empty_backend, False, ["reference_fixture"])
-            except ValueError as error:
-                assert "core" in str(error)
-            else:
-                raise AssertionError("empty staged backend reused the preceding adapter imports")
 
         shadow = Path(temporary) / "shadow/core"
         shadow.mkdir(parents=True)
@@ -487,68 +449,8 @@ def test_packaged_module_runtime_staging_and_debugger_imports() -> None:
                 proc.kill()
                 proc.wait(timeout=5)
 
-    with tempfile.TemporaryDirectory(prefix="mgt-packaged-debugger-") as temporary:
-        project = Path(temporary) / "project"
-        create_project(project)
-        shutil.copytree(
-            ROOT / "Backend/debugger", project / "Backend/debugger", ignore=shutil.ignore_patterns("__pycache__")
-        )
-        app_data = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))
-        app_data["modules"] = [MODULE_ID]
-        (project / "app.json").write_text(json.dumps(app_data), encoding="utf-8")
-        manifest_path = project / "Modules" / MODULE_ID / "module.json"
-        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        manifest_data["buildRequirements"]["lldbPython"] = True
-        manifest_data["buildRequirements"]["processTimeWarp"] = True
-        manifest_path.write_text(json.dumps(manifest_data), encoding="utf-8")
-        contents = Path(temporary) / "Contents"
-        backend = contents / "Resources/Backend"
-        source = (ROOT / "build.sh").read_text()
-        stage_line = '"$PYTHON" "$PACKAGE_APP" stage-runtime "$NORMALIZED_MANIFEST" "$ROOT" "${CONTENTS}/Resources"'
-        assert stage_line in source, "build.sh must stage backend through Tools/package_app.py stage-runtime"
-        selection_manifest = Path(temporary) / "selection.json"
-        selection_json = subprocess.check_output(
-            [sys.executable, str(project / "Tools/product_support.py"), MODULE_ID],
-            cwd=project,
-            text=True,
-        )
-        selection_manifest.write_text(selection_json, encoding="utf-8")
-        subprocess.run(
-            ["bash", "-eu", "-c", stage_line],
-            env={
-                **os.environ,
-                "PYTHON": sys.executable,
-                "PACKAGE_APP": str(project / "Tools/package_app.py"),
-                "NORMALIZED_MANIFEST": str(selection_manifest),
-                "ROOT": str(project),
-                "CONTENTS": str(contents),
-            },
-            check=True,
-        )
-        imported = subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                "-c",
-                """
-import pathlib, sys
-backend = pathlib.Path(sys.argv[1]).resolve()
-sys.path.insert(0, str(backend))
-import debugger.lldb_time_warp as driver
-assert pathlib.Path(driver.__file__).resolve() == backend / 'debugger/lldb_time_warp.py'
-assert 'lldb' not in sys.modules, 'Importing a packaged driver should not attach or load LLDB'
-""",
-                str(backend),
-            ],
-            cwd=temporary,
-            text=True,
-            capture_output=True,
-        )
-        assert imported.returncode == 0, imported.stdout + "\n" + imported.stderr
-
-
 if __name__ == "__main__":
     test_reference_module_manifest_bindings_and_purity()
-    test_packaged_module_runtime_staging_and_debugger_imports()
+    test_packaged_module_runtime_staging()
     test_host_copy_uses_the_explicit_runtime_layout()
     print("core_module_packaging_contract_ok")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Importable packaging helpers and shared Python runtime metadata schema owner."""
+"""Importable packaging helpers for the Swift App."""
 from __future__ import annotations
 
 import argparse
@@ -12,13 +12,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Iterable, Sequence
-from urllib.parse import urlparse
+from typing import Sequence
 
 TOOLS_DIR = Path(__file__).resolve().parent
 ROOT = TOOLS_DIR.parent
 
-SUPPORTED_RUNTIME_ARCHITECTURES = ("arm64", "x86_64")
 HOST_LANGUAGES = ("en", "zh-CN")
 MANIFEST_CONTRACT_SOURCE = "Tools/manifest_contract.py"
 MANIFEST_CONTRACT_RUNTIME = "Backend/manifest_contract.py"
@@ -97,101 +95,6 @@ def sign_swift_workers(selection: dict, contents: Path, root: Path) -> None:
         flags = ["--entitlements", root / entitlements] if entitlements else []
         subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none",
                         "--identifier", identifier, *flags, worker], check=True)
-
-
-def build_python_runtime_metadata(source: dict, architectures: Iterable[str]) -> dict:
-    """Construct the canonical packaged `Python/runtime.json` payload for `architectures`."""
-    if not isinstance(source, dict):
-        raise ValueError("Python runtime source manifest must be an object")
-    if type(source.get('schemaVersion')) is not int or source['schemaVersion'] != 1:
-        raise ValueError('Python runtime schemaVersion must be 1')
-    for field in ('provider', 'release', 'version'):
-        if not isinstance(source.get(field), str) or not source[field].strip():
-            raise ValueError(f'Python runtime {field} must be a non-empty string')
-    arch_list = list(architectures)
-    if (
-        not arch_list
-        or any(not isinstance(arch, str) or not arch for arch in arch_list)
-        or len(set(arch_list)) != len(arch_list)
-    ):
-        raise ValueError("packaged Python runtime architectures are invalid")
-    distributions = source.get("distributions")
-    if not isinstance(distributions, dict):
-        raise ValueError("Python runtime distributions must be objects")
-    selected = {}
-    for arch in arch_list:
-        declaration = distributions.get(arch)
-        if not isinstance(declaration, dict):
-            raise ValueError(f"packaged Python runtime architecture is not declared: {arch}")
-        if not isinstance(declaration.get('target'), str) or not declaration['target'].strip():
-            raise ValueError(f'Python runtime target is missing for {arch}')
-        url = declaration.get('url')
-        if not isinstance(url, str) or urlparse(url).scheme != 'https' or not urlparse(url).netloc:
-            raise ValueError(f'Python runtime URL is invalid for {arch}')
-        digest = declaration.get('sha256')
-        if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', digest):
-            raise ValueError(f'Python runtime SHA-256 is invalid for {arch}')
-        selected[arch] = declaration
-    if any(arch not in SUPPORTED_RUNTIME_ARCHITECTURES for arch in arch_list):
-        raise ValueError(f"Python runtime has unsupported target architecture: {arch_list}")
-    return {
-        "schemaVersion": source.get("schemaVersion"),
-        "provider": source.get("provider"),
-        "release": source.get("release"),
-        "version": source.get("version"),
-        "architectures": arch_list,
-        "distributions": selected,
-    }
-
-
-def verify_python_runtime_metadata(
-    source: dict,
-    packaged: dict,
-    *,
-    expected_architectures: Sequence[str] | None = None,
-) -> dict:
-    """Validate a packaged `Python/runtime.json` mapping against the tracked `python_runtime.json` declaration."""
-    if not isinstance(source, dict):
-        raise ValueError("Python runtime source manifest must be an object")
-    if not isinstance(packaged, dict):
-        raise ValueError("packaged Python runtime manifest must be an object")
-    for field in ("schemaVersion", "provider", "release", "version"):
-        if packaged.get(field) != source.get(field):
-            raise ValueError(f"packaged Python runtime {field} differs from tracked declaration")
-    architectures = packaged.get("architectures")
-    if (
-        not isinstance(architectures, list)
-        or not architectures
-        or any(not isinstance(arch, str) or not arch for arch in architectures)
-        or len(set(architectures)) != len(architectures)
-    ):
-        raise ValueError("packaged Python runtime architectures are invalid")
-    if expected_architectures is not None:
-        expected_list = list(expected_architectures)
-        if any(arch not in SUPPORTED_RUNTIME_ARCHITECTURES for arch in expected_list):
-            raise ValueError(f"Python runtime has unsupported target architecture: {expected_list}")
-    source_distributions = source.get("distributions")
-    packaged_distributions = packaged.get("distributions")
-    if not isinstance(source_distributions, dict) or not isinstance(packaged_distributions, dict):
-        raise ValueError("Python runtime distributions must be objects")
-    target_arches = list(expected_architectures) if expected_architectures is not None else architectures
-    expected = build_python_runtime_metadata(source, target_arches)
-    if packaged_distributions != expected["distributions"]:
-        raise ValueError("packaged Python runtime distributions differ from tracked declaration")
-    if packaged != expected:
-        raise ValueError("Python runtime metadata differs from pinned build input")
-    return expected
-
-
-def write_python_runtime_metadata(source_path: Path, output_path: Path, architectures: Sequence[str]) -> dict:
-    """Write `Python/runtime.json` for the selected architectures."""
-    source = json.loads(Path(source_path).read_text(encoding="utf-8"))
-    metadata = build_python_runtime_metadata(source, architectures)
-    Path(output_path).write_text(
-        json.dumps(metadata, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    return metadata
 
 
 def verify_host_localization(
@@ -280,13 +183,7 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
     # The shipping App build rejects these selections before staging.
     if selection["pythonModuleIDs"]:
         backend.mkdir(parents=True, exist_ok=True)
-        shared = ["core"]
-        if selection["buildRequirements"]["lldbPython"]:
-            shared.append("debugger")
-        for package in shared:
-            source = _runtime_source(root, f"Backend/{package}")
-            destination = backend / package
-            stage_source_tree(root, source, destination)
+        stage_source_tree(root, _runtime_source(root, "Backend/core"), backend / "core")
         (backend / "MODULE_LAYOUT").write_bytes(b"packaged\n")
         _copy_runtime_file(_runtime_source(root, MANIFEST_CONTRACT_SOURCE), resources / MANIFEST_CONTRACT_RUNTIME)
         games = backend / "games"
@@ -335,18 +232,6 @@ def _package_app_resources(manifest: dict, root: Path, resources: Path) -> None:
         _copy_runtime_file(source, destination)
         if not destination.is_file():
             raise ValueError(f"App resource was not packaged: {item['destination']}")
-
-
-def smoke_packaged_adapters(
-    backend_dir: Path, requires_lldb: bool, game_ids: Sequence[str], *, precompile: bool = False,
-) -> None:
-    """Use a fresh process so build-tool imports never enter the startup profile."""
-    result = subprocess.run([
-        sys.executable, "-I", "-B", "-u", Path(__file__).with_name("startup_bytecode.py"),
-        backend_dir, str(int(requires_lldb)), str(int(precompile)), *game_ids,
-    ], capture_output=True, text=True)
-    if result.returncode:
-        raise ValueError(f'Packaged adapter smoke failed: {result.stderr.strip()}')
 
 
 def write_game_modules_marker(manifest_path: Path, output_path: Path) -> None:

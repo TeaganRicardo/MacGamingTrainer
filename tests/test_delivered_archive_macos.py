@@ -4,6 +4,7 @@ MGT_PLATFORM = "macos"
 
 import contextlib
 import io
+import json
 import plistlib
 import shutil
 import stat
@@ -11,7 +12,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from shlex import quote
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,10 +20,9 @@ sys.path.insert(0, str(ROOT / "Tools"))
 import module_support
 import package_app
 import product_support
-from startup_bytecode import compile_startup
 import verify_module_build
 from clean_signing_metadata import clean_signing_metadata
-from reference_module_project import MODULE_ID, create_project
+from reference_module_project import MODULE_ID, create_project, tool
 
 
 def sign(app):
@@ -31,7 +30,7 @@ def sign(app):
 
 
 def staged_app(project, dist, selection):
-    """Stage a small App with an optional Reference Python adapter."""
+    """Stage a small App with the real Reference Swift worker."""
     app = dist / f"{selection.app.display_name}.app"
     resources = app / "Contents/Resources"
     package_app.stage_runtime(selection.normalized(), project, resources)
@@ -61,20 +60,11 @@ def staged_app(project, dist, selection):
             }
         )
     )
-    if not selection.python_ids:
-        return app
-    python = resources / "Python"
-    python.mkdir()
-    package_app.write_python_runtime_metadata(
-        project / "Tools/python_runtime.json", python / "runtime.json", selection.architectures
-    )
-    for architecture in selection.architectures:
-        interpreter = python / architecture / "bin/python3"
-        interpreter.parent.mkdir(parents=True)
-        # The fixture has no bundled CPython. Forward the extracted worker's exact argv.
-        interpreter.write_text(f'#!/bin/sh\nexec {quote(sys.executable)} "$@"\n', encoding="utf-8")
-        interpreter.chmod(0o755)
-    compile_startup(resources, [Path("Modules") / MODULE_ID / "backend/adapter.py"])
+    plan = project / "delivered-selection.json"
+    plan.write_text(json.dumps(selection.normalized()), encoding="utf-8")
+    compiler = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True).strip()
+    tool(project, "package_app.py", "build-swift-workers", plan, app / "Contents", compiler)
+    tool(project, "package_app.py", "sign-swift-workers", plan, app / "Contents")
     return app
 
 
@@ -85,9 +75,10 @@ def verify_delivery(dist, archive, delivered_app=None, *, linked_sdk=None, probe
     with patch.object(verify_module_build, "write_archive", side_effect=lambda app, path: write(delivered_app or app, path)), (
         contextlib.redirect_stderr(stderr)
     ), contextlib.redirect_stdout(io.StringIO()):
-        args = [MODULE_ID, "--dist-dir", str(dist), "--archive", str(archive)]
+        args = [MODULE_ID, "--dist-dir", str(dist), "--archive", str(archive),
+                "--require-python-free", "--require-lldb-free"]
         if probe:
-            args.append("--probe-local-workers")
+            args.append("--probe-local-swift-workers")
         if linked_sdk is not None:
             args += ["--linked-sdk", linked_sdk]
         status = verify_module_build.main(args)
@@ -116,7 +107,11 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
     ), patch.object(verify_module_build, "_verify_native_library_architectures"):
         root = Path(temporary)
         project = root / "project"
-        create_project(project)
+        module = create_project(project)
+        manifest = module / "module.json"
+        declaration = json.loads(manifest.read_text())
+        declaration.setdefault("buildRequirements", {})["swiftWorker"] = True
+        manifest.write_text(json.dumps(declaration), encoding="utf-8")
         orig_roots = (module_support.ROOT, product_support.ROOT, verify_module_build.ROOT)
         module_support.ROOT = project
         product_support.ROOT = project
@@ -139,11 +134,12 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
                 assert outcome == (0, ""), outcome
                 session.assert_called_once()
                 (argv,) = session.call_args.args
-                resources = argv[0].parents[3]
+                resources = argv[1].parents[2]
                 assert not resources.is_relative_to(dist.resolve())
                 assert argv == [
-                    resources / "Python" / selection.architectures[0] / "bin/python3", "-I", "-B", "-u",
-                    resources / "Backend/core/server.py", "--game", MODULE_ID,
+                    resources.parent / f"Helpers/{MODULE_ID}-worker",
+                    resources / "Modules" / MODULE_ID / "module.json",
+                    "--game", MODULE_ID,
                 ]
                 assert session.call_args.kwargs["manifest"] == resources / "Modules" / MODULE_ID / "module.json"
                 assert not session.call_args.kwargs["home"].exists()
@@ -160,21 +156,19 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
                 status, diagnostic = verify_delivery(dist, root / "bad-hello.zip", probe=True)
                 assert status == 2 and "hello did not identify" in diagnostic, diagnostic
 
-            module = selection.modules[0]
-            backend_file = (
-                verify_module_build._packaged_backend(module, Path("Contents/Resources/Modules") / module.id)
-                / sorted(module.backend_files)[0]
-            )
-            interpreter = Path("Contents/Resources/Python") / selection.architectures[0] / "bin/python3"
+            app_resource = Path("Contents/Resources/Modules") / MODULE_ID / "commands.json"
+
+            def alter_signed_plist(copy):
+                info = copy / "Contents/Info.plist"
+                data = plistlib.loads(info.read_bytes())
+                data["FixtureSignatureTamper"] = True
+                info.write_bytes(plistlib.dumps(data))
+
             defects = (
-                ("missing", lambda copy: (copy / backend_file).unlink(), True, "missing: ["),
-                ("corrupt", lambda copy: (copy / backend_file).write_bytes(b"# corrupt\n"), True, "packaged backend file differs from source"),
-                (
-                    "signature",
-                    lambda copy: (copy / interpreter).write_text("#!/bin/sh\nexit 1\n", encoding="utf-8"),
-                    False,
-                    "failed strict signature verification",
-                ),
+                ("missing", lambda copy: (copy / app_resource).unlink(), True, "missing: ["),
+                ("corrupt", lambda copy: (copy / app_resource).write_bytes(b"{}"), True,
+                 "Declared module app resource is missing or differs from source"),
+                ("signature", alter_signed_plist, False, "failed strict signature verification"),
             )
             prior_bytes = prior.read_bytes()
             for name, damage, resign, reason in defects:
