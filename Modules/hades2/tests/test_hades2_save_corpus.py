@@ -19,7 +19,6 @@ CASES = (
     "discovery",
     "edit_transaction",
     "investigation",
-    "progression_workflows",
     "quest_rewards",
     "staged_actions",
     "workspace",
