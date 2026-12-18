@@ -140,6 +140,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-fallback-") as temporary:
     tool(project, "package_app.py", "stage-runtime", plan, project, resources)
     contract = resources / "Backend/manifest_contract.py"
     assert contract.read_bytes() == (project / "Tools/manifest_contract.py").read_bytes()
+    assert (resources / "Backend/core/macho.py").read_bytes() == (project / "Tools/macho_uuid.py").read_bytes()
     shutil.copy2(project / "Info.plist", contents / "Info.plist")
     version = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleShortVersionString"]
     declaration = project / "Modules" / MODULE_ID / "module.json"

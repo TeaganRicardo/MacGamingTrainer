@@ -294,6 +294,8 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
         _copy_runtime_file(_runtime_source(root, MANIFEST_CONTRACT_SOURCE), resources / MANIFEST_CONTRACT_RUNTIME)
         games = backend / "games"
         _copy_runtime_file(_runtime_source(root, "Backend/games/__init__.py"), games / "__init__.py")
+        # Stage the canonical parser where legacy adapters already import it.
+        _copy_runtime_file(_runtime_source(root, "Tools/macho_uuid.py"), backend / "core/macho.py")
 
     host_localization = _runtime_source(root, "Resources/Localization")
     for language in HOST_LANGUAGES:

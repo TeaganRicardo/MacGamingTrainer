@@ -22,12 +22,11 @@ import zlib
 MODULE = Path(__file__).resolve().parents[2]
 ROOT = MODULE.parents[1]
 FIXTURES = Path(__file__).resolve().parent
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests"), str(FIXTURES)]
-from core.macho import macho_slice_uuid  # noqa: E402
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(FIXTURES)]
+from macho_uuid import CPU_TYPE_X86_64, macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import read_fixture_line  # noqa: E402
 from offline_contract import translations_mo  # noqa: E402
 
-CPU_TYPE_X86_64 = 0x01000007
 RESOURCES = ("workshop/rules.json", "editor/labels.json", "editor/settings_fields.json",
              "editor/binary/enum_layouts.json")
 

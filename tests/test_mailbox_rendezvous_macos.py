@@ -20,14 +20,14 @@ from unittest import TestCase, mock
 MGT_PLATFORM = "macos"
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Backend"))
+sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools")]
 
 from reference_module_project import MODULE_ID, create_project, tool  # noqa: E402
+from macho_uuid import CPU_TYPE_ARM64, CPU_TYPE_X86_64, MH_DYLIB, macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
 from core.adapter import AdapterError  # noqa: E402
 from core.command_mailbox import CommandMailbox, INSTALL_FAILURE, Refusal, UnknownOutcome  # noqa: E402
-from core.macho import CPU_TYPE_ARM64, CPU_TYPE_X86_64, MH_DYLIB, macho_slice_uuid  # noqa: E402
 from core.mailbox_rendezvous import (  # noqa: E402
     MGT_RDV_OK,
     MGT_RDV_RESTART_REQUIRED,
