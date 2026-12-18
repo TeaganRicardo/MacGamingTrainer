@@ -74,6 +74,15 @@ def expected_swift_scan_reply(reply, command, unreadable_plist):
     return {**reply, "error": expected}
 
 
+def expected_file_diagnostic(reference, **changes):
+    """Only the affected file rows may differ from the detached reference."""
+    report = reference["result"]
+    assert changes.keys() <= {row["id"] for row in report["checks"]}
+    checks = [{**row, **changes.get(row["id"], {})} for row in report["checks"]]
+    result = {**report, "checks": checks, "passed": sum(row["ok"] for row in checks)}
+    return {**reference, "id": "1", "result": result}
+
+
 def check_scan(sandbox, run):
     with tempfile.TemporaryDirectory(prefix="h2-scan-", dir="/tmp") as directory:
         root = Path(directory).resolve()
@@ -230,7 +239,8 @@ def check_scan(sandbox, run):
 
         report = {"command": "diagnostics"}
 
-        missing = checks(compare([], report)[1])
+        file_scan, missing_report = compare([], report)
+        missing = checks(missing_report)
         assert missing["gameBuild"]["ok"] and missing["officialText"]["status"] == "warning"
         assert not missing["symbols"]["ok"] and not missing["saves"]["ok"]
         saves = root / expected["saveManagement"]["roots"][0]["path"].removeprefix("~/")
@@ -252,6 +262,25 @@ def check_scan(sandbox, run):
         assert checks(replies[8])["gameBuild"]["status"] == "warning" and not checks(replies[8])["officialText"]["ok"]
         assert checks(replies[10])["gameBuild"]["ok"] and "detailArguments" not in checks(replies[10])["process"]
         assert replies[1] == replies[11]
+        file_report = replies[10]
+        file_replies = 0
+
+        def compare_files(scan, **changes):
+            nonlocal file_replies
+            # A fresh worker, as in the old comparison: no connected reader
+            # or cached Save-root resource values carried from another case.
+            scanned, diagnosed = native_reports([{}], "scan", "diagnostics")
+            assert scanned == {**scan, "id": "0"}, scanned
+            expected_report = expected_file_diagnostic(file_report, **changes)
+            assert diagnosed == expected_report, diagnosed
+            file_replies += 2
+
+        def build_warning(version, steam_build):
+            return {
+                "ok": False, "status": "warning", "detail": "hades2.error.unverifiedBuildWarning",
+                "detailArguments": [version, steam_build, build["uuid"].upper()],
+            }
+
         # A newly selected incompatible bundle does have fresh evidence: do not
         # replace it with either the previous successful scan or an unknown.
         cold, _, failed, latest = native_reports(
@@ -290,10 +319,10 @@ def check_scan(sandbox, run):
         shutil.rmtree(pinned)
         saves.rmdir()
         saves.symlink_to(root)
-        assert not checks(compare([], report)[1])["saves"]["ok"]
+        compare_files(file_scan, saves={"ok": False})
         saves.unlink()
         saves.write_text("not a directory")
-        assert not checks(compare([], report)[1])["saves"]["ok"]
+        compare_files(file_scan, saves={"ok": False})
         saves.unlink()
 
         # Python inspects the expected bundle paths even when discovery falls
@@ -354,12 +383,14 @@ def check_scan(sandbox, run):
             install(steam, version, build["steamBuildID"])
             changed, _, noop = compare([], {"command": "reload_preferences"}, set_money)
             assert changed["result"]["warnings"] == [key] and noop["result"] == {}
-            assert checks(compare([], report)[1])["gameBuild"]["status"] == "warning"
+            label = "—" if version in (0, "") else str(version)
+            compare_files(changed, saves={"ok": False}, gameBuild=build_warning(label, build["steamBuildID"]))
         install(steam, build["bundleVersion"], build["steamBuildID"])
         (steam / f"appmanifest_{config.STEAM_APP_ID}.acf").unlink()
         fallback, noop = compare([], set_money)
         assert fallback["result"]["steamBuild"] is None and noop["result"] == {}
-        assert checks(compare([], report)[1])["gameBuild"]["detailArguments"][1] == "—"
+        compare_files(fallback, saves={"ok": False}, gameBuild=build_warning(build["bundleVersion"], "—"))
         (primary / "Contents/Info.plist").write_bytes(b"invalid")
         assert compare([])[0]["state"]["status"] == "incompatible"
-        print(f"Hades II detached scan: {total} Python-paired Host replies + 9 native installation evidence replies")
+        print(f"Hades II detached scan: {total} Python-paired Host replies + "
+              f"{9 + file_replies} native installation and file evidence replies")
