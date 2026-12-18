@@ -5,10 +5,8 @@
 [tool.ruff]
 # Only explicitly passed files are checked.
 include = []
-# Backend scripts imported by LLDB/Hades workers execute under Xcode's Python
-# 3.9, so keep the Ruff syntax target at py39 even though mypy requires >=3.10
-# and CI workflows use the interpreter declared by Tools/python_runtime.json.
-# The static checks also compile every runtime source with that Python version.
+# Keep the existing Python 3.9 syntax baseline for retained backend sources.
+# CI runs the linters under the Python version in Tools/python_runtime.json.
 target-version = "py39"
 line-length = 120
 

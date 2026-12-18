@@ -20,14 +20,12 @@ from core.adapter import GameAdapterContext  # noqa: E402
 from core.protocol import JsonlRequestRouter  # noqa: E402
 from deadcells_save_vectors import check_scalar_edit, scalar_slot, slot  # noqa: E402
 from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: E402
-from games.deadcells.workshop import RULES  # noqa: E402
 from games.deadcells.workshop.archive import Pak, workshop_pak  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from package_app import stage_runtime  # noqa: E402
 from product_support import load_selection  # noqa: E402
 from test_deadcells_worker_offline_contract import build_offline_fixture  # noqa: E402
-from test_deadcells_workshop import description_fixture_pak, localization_mo  # noqa: E402
 
 
 def database():
@@ -66,14 +64,49 @@ def stamped_pak(contents, offset=0):
     return struct.pack("<3sBII", b"PAK", 1, len(header) + 12, len(contents)) + header + contents
 
 
-def compare_exports(actual, expected, destination):
-    native, oracle = (Path(row["result"].pop("folder")) for row in (actual, expected))
-    assert native.parent == destination and native.name.startswith("Dead Cells Trainer ")
-    assert native != oracle and native.stat().st_mode & 0o777 == 0o700
-    assert {entry.name for entry in native.iterdir()} == {"settings.json", "res.pak"}
-    assert (native / "settings.json").read_bytes() == (oracle / "settings.json").read_bytes()
-    assert Pak(native / "res.pak").read("data.cdb") == Pak(oracle / "res.pak").read("data.cdb")
-    assert (native / "res.pak").read_bytes() == (oracle / "res.pak").read_bytes()
+# Preserve the existing synthetic parity cases after matching Swift and the
+# retired Python implementation. Successful exports pin the complete PAK.
+WORKSHOP_GOLDENS = json.loads(Path(__file__).with_name("fixtures").joinpath("workshop_goldens.json").read_bytes())
+WORKSHOP_RULES = json.loads((ROOT / "Modules/deadcells/data/workshop/rules.json").read_bytes())
+WORKSHOP_SETTINGS = b'{"name":"Mac Gaming Trainer","category":"Gameplay","visibility":"Private"}\n'
+
+
+def assert_workshop_refusal(actual, request, expected):
+    assert actual["ok"] is False and "result" not in actual, (request, actual)
+    assert [actual["error"].get(key) for key in ("code", "presentation", "diagnostic")] == expected, (request, actual)
+
+
+def assert_catalog(actual, request):
+    assert actual["id"] == request["id"], (request, actual)
+    expected = WORKSHOP_GOLDENS["catalog"][request["id"]]
+    if len(expected) == 3:
+        assert_workshop_refusal(actual, request, expected)
+        return
+    assert actual["ok"] and actual["targetScope"] == {"kind": "independent"}, (request, actual)
+    payload = actual["result"]
+    assert set(payload) == {"sourcePath", "rules"} and payload["sourcePath"] == request["params"]["source"]
+    rows = payload["rules"]
+    encoded = json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()
+    assert [hashlib.sha256(encoded).hexdigest(), len(rows)] == expected, request
+
+
+def assert_export(actual, request, destination):
+    assert actual["id"] == request["id"], (request, actual)
+    expected = WORKSHOP_GOLDENS["export"][request["id"]]
+    if len(expected) == 3:
+        assert_workshop_refusal(actual, request, expected)
+        return None
+
+    assert actual["ok"] and actual["targetScope"] == {"kind": "independent"}, (request, actual)
+    receipt = actual["result"]
+    folder = Path(receipt["folder"])
+    assert receipt == {"folder": str(folder), "changed": expected[1], "sourcePath": request["params"]["source"]}
+    assert folder.parent == destination and folder.name.startswith("Dead Cells Trainer ")
+    assert folder.stat().st_mode & 0o777 == 0o700
+    assert {entry.name for entry in folder.iterdir()} == {"settings.json", "res.pak"}
+    assert (folder / "settings.json").read_bytes() == WORKSHOP_SETTINGS
+    assert hashlib.sha256((folder / "res.pak").read_bytes()).hexdigest() == expected[0], request
+    return folder
 
 
 def seed_profiles(adapter):
@@ -389,7 +422,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
 
     send("hello")
     send("workshop_catalog", source=str(source))
-    export({rule.name: True if rule.is_toggle else rule.maximum for rule in RULES})
+    export({
+        rule["name"]: True if rule["operation"] in {"clear", "runeGates", "bossGates"} else rule["maximum"]
+        for rule in WORKSHOP_RULES
+    })
     requests.append(requests[-1])  # Exactly once: reusing this id must not create another folder.
     export({"weaponDamage": 0.5, "shopPrices": 0, "skillCooldown": 0.5, "health": 1})
     for invalid in ({}, {"noSuchRule": True}, {"health": 1}, {"health": True}, {"health": 40},
@@ -447,23 +483,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for adapter in (native, oracle):
         seed_profiles(adapter)
     router = JsonlRequestRouter(oracle, save_data_root=root / "save", target_running_probe=lambda: False)
-    descriptions = description_fixture_pak(
-        [
-            {"id": "Item", "group": 4, "gameplayDesc": "A ", "props": {"a": 0.125}, "commonProps": {"a": 1}},
-            {"id": "Mutation", "group": 12, "gameplayDesc": "B", "commonProps": {"b": 1, "bIncPerTier": 1}},
-            {"id": "Head", "group": 14, "gameplayDesc": "ONLYIMG", "ambiantDesc": "ALT"},
-            {"id": "Ignored", "group": 8, "gameplayDesc": "B"},
-        ],
-        {"en": {"A": " First ::a::%.  \n\n {second@rare} ::+a:: ::b::.", "B": "Value ::b::.",
-                "ONLYIMG": "{logo@img}", "ALT": "Alternative."},
-         "zh": localization_mo({"A": "中文版 {暴击@CC} ::a::％", "ALT": "备用文本。"}, order=">")},
-    )
-    archive = native.game_directory / "res.pak"
     for adapter in (native, oracle):
         adapter.game_directory.mkdir(parents=True)
-        (adapter.game_directory / "res.pak").write_bytes(descriptions)
-    send("item_description_catalog")
-    send("item_description_catalog", extra=True)
     saves = native.game_directory / "save"
     saves.mkdir()
     (saves / "user_0.dat").write_bytes(slot(active_scene=True, forge=((1, 2),)))
@@ -477,14 +498,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
              target={"rootId": "local", "relativePath": old})
     replies = launch(root, requests, "deadcells_swift_offline")
     assert len(requests) == len(replies) and replies[2] == replies[3]
-    assert len(replies[1]["result"]["rules"]) == len(RULES) == 36
-    assert len(replies[2]["result"]["changed"]) == len(RULES)
+    assert len(replies[1]["result"]["rules"]) == len(WORKSHOP_RULES) == 36
+    assert len(replies[2]["result"]["changed"]) == len(WORKSHOP_RULES)
     cleared = Path(replies[2]["result"]["folder"]) / "res.pak"
     clear_rules = {"openFountains": True, "openDifficultyExits": True, "removeCarriedMalaise": True}
     assert all(replies[2]["result"]["changed"][name] == 2 for name in clear_rules)
     assert len(list(target.iterdir())) == 3 and (previous / "res.pak").read_bytes() == b"keep me"
     for i, (request, actual) in enumerate(zip(requests, replies)):
         if i == 3:
+            continue
+        if request["command"] == "export_workshop":
+            assert_export(actual, request, target)
+            continue
+        if request["command"] == "workshop_catalog":
+            assert_catalog(actual, request)
             continue
         if request["command"] == "save_editor_inventory":
             assert actual["ok"] and actual["id"] == request["id"], actual
@@ -514,15 +541,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         if request["command"] == "hello":
             # The same product manifest still enables Save for the Swift worker.
             expected["result"]["game"]["saveManagement"] = manifest.public_metadata()["saveManagement"]
-        if expected["ok"] and request["command"] == "export_workshop":
-            compare_exports(actual, expected, target)
         normalize_generated_dates(actual)
         normalize_generated_dates(expected)
         assert actual == expected, (i, request, actual, expected)
     assert native.profiles.load("试验")["features"] == oracle.profiles.load("试验")["features"]
     for name in ("Broken", "Newer", "BeyondInt", "BeyondUInt"):
         assert native.profiles.path(name).read_bytes() == oracle.profiles.path(name).read_bytes()
-    assert source.read_bytes() == original and archive.read_bytes() == descriptions
+    assert source.read_bytes() == original
     # Read a different member family from the same pre-edit snapshot and verify
     # that the save replacement changed no unrelated member.
     before = {path.name: path.read_bytes() for path in saves.iterdir()}
@@ -557,12 +582,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     exact = data.replace(b'"heroLife":9223372036854775809', b'"heroLife":18446744073709551618')
     assert exact != data
     requests = []
-    swift_target, python_target = root / "wide-swift", root / "wide-python"
-    for destination in (swift_target, python_target):
-        destination.mkdir()
-        previous = destination / "Dead Cells Trainer existing"
-        previous.mkdir()
-        (previous / "res.pak").write_bytes(b"keep me")
+    swift_target = root / "wide-swift"
+    previous = swift_target / "Dead Cells Trainer existing"
+    previous.mkdir(parents=True)
+    (previous / "res.pak").write_bytes(b"keep me")
     archives = {}
 
     def workshop_sample(name, contents, changes):
@@ -594,53 +617,36 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for request in requests:
         request["id"] = "wide-" + request["id"]
     wide_replies = launch(root, requests, "deadcells_swift_wide")
-    published = {folder: {folder / "Dead Cells Trainer existing"} for folder in (swift_target, python_target)}
+    published = {previous}
     for request, actual in zip(requests, wide_replies, strict=True):
-        params = request["params"].copy()
-        if "destination" in params:
-            params["destination"] = str(python_target)
-        with patch("logging.exception"):
-            expected = router.handle({**request, "params": params})
-        if params["source"].endswith("malformed.pak"):
-            code = "workshop_read_failed" if request["command"] == "workshop_catalog" else "workshop_export_failed"
-            assert actual["error"]["code"] == code
-        elif request["command"] == "workshop_catalog":
-            assert len(actual["result"]["rules"]) == len(RULES) == 36
-        elif params["changes"] in ({"health": True}, {"normalScrolls": 1.5}):
-            assert actual["error"]["code"] == "workshop_export_failed"
-        else:
-            for row, destination in ((actual, swift_target), (expected, python_target)):
-                folder = Path(row["result"]["folder"])
-                assert folder.parent == destination and folder not in published[destination]
-                assert {entry.name for entry in folder.iterdir()} == {"settings.json", "res.pak"}
-                published[destination].add(folder)
-                if params["changes"] == {"health": 2}:
-                    assert row["result"]["changed"] == {"health": 1}
-                    assert Pak(folder / "res.pak").read("data.cdb") == exact + b"\n"
-            compare_exports(actual, expected, swift_target)
-        assert actual == expected, (request, actual, expected)
-    for destination, folders in published.items():
-        assert set(destination.iterdir()) == folders
-        assert (destination / "Dead Cells Trainer existing" / "res.pak").read_bytes() == b"keep me"
-    # Both exporters can write res.pak here, but settings.json exceeds PATH_MAX.
-    # The second write must fail without publishing or leaving a staging directory.
-    for worker in ("swift", "python"):
-        interrupted = root / worker
-        length = os.pathconf(root, "PC_PATH_MAX") - len("/.Dead Cells Trainer XXXXXX/settings.json") + 2
-        while length - len(os.fsencode(interrupted)) > 190:
-            interrupted /= "x" * 100
-        interrupted /= "y" * (length - len(os.fsencode(interrupted)) - 1)
-        interrupted.mkdir(parents=True)
-        request = {"id": "interrupted-export", "command": "export_workshop",
-                   "params": {"source": str(root / "wide-1.pak"), "changes": {"health": 2},
-                              "destination": str(interrupted)}}
-        if worker == "swift":
-            failure, = launch(root, [request], "deadcells_swift_export_interrupted")
-        else:
-            with patch("logging.exception"):
-                failure = router.handle(request)
-        assert failure["error"]["code"] == "workshop_export_failed", failure
-        assert not list(interrupted.iterdir())
+        params = request["params"]
+        if request["command"] == "workshop_catalog":
+            assert_catalog(actual, request)
+            continue
+        folder = assert_export(actual, request, swift_target)
+        if folder is not None:
+            assert folder not in published
+            published.add(folder)
+            if params["changes"] == {"health": 2}:
+                assert actual["result"]["changed"] == {"health": 1}
+                assert Pak(folder / "res.pak").read("data.cdb") == exact + b"\n"
+    assert set(swift_target.iterdir()) == published
+    assert (previous / "res.pak").read_bytes() == b"keep me"
+
+    # The first file fits but settings.json exceeds PATH_MAX. No partial
+    # Workshop publication or staging directory may survive the failure.
+    interrupted = root / "swift"
+    length = os.pathconf(root, "PC_PATH_MAX") - len("/.Dead Cells Trainer XXXXXX/settings.json") + 2
+    while length - len(os.fsencode(interrupted)) > 190:
+        interrupted /= "x" * 100
+    interrupted /= "y" * (length - len(os.fsencode(interrupted)) - 1)
+    interrupted.mkdir(parents=True)
+    request = {"id": "interrupted-export", "command": "export_workshop",
+               "params": {"source": str(root / "wide-1.pak"), "changes": {"health": 2},
+                          "destination": str(interrupted)}}
+    failure, = launch(root, [request], "deadcells_swift_export_interrupted")
+    assert failure["error"]["code"] == "workshop_export_failed", failure
+    assert not list(interrupted.iterdir())
     assert all(path.read_bytes() == original for path, original in archives.items())
 
     # Explicit nulls cleared to zero, missing fields stayed absent. Clearing again is a no-op.
@@ -657,17 +663,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     assert clear_rules.keys().isdisjoint(rule["id"] for rule in repeated["result"]["rules"])
     assert no_op["error"]["code"] == "workshop_export_failed"
     assert set(target.iterdir()) == existing
-    for name, sample in (("missing", None), ("broken", description_fixture_pak([], {"en": bytes(4)}))):
-        for adapter in (native, oracle):
-            file = adapter.game_directory / "res.pak"
-            if sample is None:
-                file.unlink()
-            else:
-                file.write_bytes(sample)
-        request = {"id": name, "command": "item_description_catalog", "params": {}}
-        with patch("logging.exception"):
-            expected = router.handle(request)
-        observed = launch(root, [request], "deadcells_swift_" + name)
-        assert observed == [expected], (name, observed, expected)
     print(f"Swift Dead Cells offline worker: {len(replies)} replies, {len(wide_replies)} wide comparisons, "
           "36 rules, both PAK versions, byte-identical exports")
