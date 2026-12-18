@@ -274,7 +274,7 @@ def _compile_fixture(root: Path) -> dict[str, Any]:
             "-",
             "--timestamp=none",
             "--entitlements",
-            str(MODULE / "backend/trainer-entitlements.plist"),
+            str(MODULE / "signing/trainer-entitlements.plist"),
             str(worker),
         ],
         check=True,

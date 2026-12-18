@@ -183,7 +183,7 @@ def check_module_layout(
     assert root / build.backend_source_directory == module / "backend"
     assert root / build.frontend.source_directory == module / "frontend"
     assert build.frontend.swift_module == expected_swift_module
-    assert root / build.requirements.entitlements == module / "backend/trainer-entitlements.plist"
+    assert root / build.requirements.entitlements == module / "signing/trainer-entitlements.plist"
     assert build.requirements.lua_scripts == expected_lua
     for lua_rel in expected_lua:
         assert (module / "backend" / lua_rel).is_file()

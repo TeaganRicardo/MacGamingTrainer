@@ -22,7 +22,7 @@
   "buildRequirements": {
     "swiftWorker": true,
     "debuggerEntitlement": true,
-    "entitlements": "backend/trainer-entitlements.plist",
+    "entitlements": "signing/trainer-entitlements.plist",
     "luaScripts": [
       "runtime.lua"
     ]

@@ -43,7 +43,7 @@ assert ROOT / manifest.frontend.source_directory == ROOT / "Modules/deadcells/fr
 assert manifest.frontend.swift_module == "DeadCells"
 assert manifest.requirements.swift_worker is True
 assert manifest.requirements.debugger_entitlement is True
-assert manifest.requirements.entitlements == "Modules/deadcells/backend/trainer-entitlements.plist"
+assert manifest.requirements.entitlements == "Modules/deadcells/signing/trainer-entitlements.plist"
 assert (ROOT / manifest.requirements.entitlements).is_file()
 selection = product_support.load_selection("deadcells")
 assert selection.swift_ids == ("deadcells",) and selection.python_ids == (), selection
