@@ -336,8 +336,8 @@ enum LifecycleJourney {
             applyPayload: { _ in },
             resetGameState: {},
             log: { message in
-                if message.hasPrefix("请求 core.save.delete ·") { dispatchedDeletes += 1 }
-                if message.hasPrefix("请求 core.save.apply_staged ·") { dispatchedApplyStaged += 1 }
+                if message.hasPrefix("request core.save.delete ·") { dispatchedDeletes += 1 }
+                if message.hasPrefix("request core.save.apply_staged ·") { dispatchedApplyStaged += 1 }
             }
         )
         let model = TrainerSaveManagerModel(session: session)

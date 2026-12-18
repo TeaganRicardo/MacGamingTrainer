@@ -77,7 +77,7 @@ final class Hades2Profiles {
             return Self.schema("desired-state", version, desired.versions.upperBound)
         }
         return WorkerFailure("persistence_failed", reading ? "hades2.error.preferenceWriteBlocked" : "hades2.error.localWriteFailed",
-                             diagnostic: String(describing: error))
+                             diagnostic: BackendDiagnostic.detail(for: error))
     }
 
     func reload() {
@@ -200,7 +200,7 @@ final class Hades2Profiles {
             let reading = action == .loadProfile || action == .listProfiles ||
                 (action == .manageNewerProfile && params["action"] as? String == "export")
             return WorkerFailure("persistence_failed", reading ? "hades2.error.profileReadFailed" : "hades2.error.localWriteFailed",
-                                 diagnostic: String(describing: error))
+                                 diagnostic: BackendDiagnostic.detail(for: error))
         }
     }
 

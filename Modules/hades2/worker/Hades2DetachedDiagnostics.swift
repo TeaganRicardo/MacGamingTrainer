@@ -31,7 +31,7 @@ extension Hades2DetachedScan {
             } catch let failure as WorkerFailure {
                 add("runtimeRefresh", failure.diagnostic ?? failure.presentation, ok: false)
             } catch {
-                add("runtimeRefresh", String(describing: error), ok: false)
+                add("runtimeRefresh", BackendDiagnostic.detail(for: error), ok: false)
             }
         } else {
             add("runtimeRefresh", "hades2.diagnostics.detail.residentDisconnected", status: "unknown")
@@ -70,7 +70,7 @@ extension Hades2DetachedScan {
             } catch let error as WorkerFailure {
                 add("gameBuild", error.presentation, status: "warning", arguments: error.presentationArguments)
             } catch {
-                add("gameBuild", error.localizedDescription, status: "warning")
+                add("gameBuild", BackendDiagnostic.detail(for: error), status: "warning")
             }
             // A diagnostic needs fresh names from all sources, not just the
             // description files watched by the shared Save text index.
