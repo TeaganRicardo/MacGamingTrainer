@@ -49,7 +49,7 @@ Promote one lane only after successful measured local and hosted controls plus d
 
 ## More runners on the same Mac
 
-The Mac can run two or three runner instances under the one label `mgt-local-xcode-27-3`, so the trusted routing above can hand it several jobs at once (see the race design in this document for which jobs go there). This section covers only the Mac side.
+The Mac can run up to three runner instances: `mgt-mac-ci` (id 22, label `mgt-local-xcode-27-3`) plus `mgt-mac-ci-2` and `mgt-mac-ci-3`, each with a single label of its own, `mgt-local-mac-2` / `mgt-local-mac-3`, and no default labels. Only Build 2's race targets those labels: a worker's slot fixes its label and the one runner it accepts, and slot 2 or 3 is used only when the repository variable `MGT_LOCAL_RUNNER_N_ID` holds that runner's id and the merge commit has the window lock below (see **Runner slots** in the race design). Every other workflow targets `mgt-local-xcode-27-3` or hosted labels, so an extra instance never takes a job before the window lock exists. This section covers the Mac side.
 
 ### What the instances share, and the window lock
 
@@ -64,28 +64,39 @@ So `Tools/run_macos_checks.sh` runs each macOS test that may open windows under 
 
 ### Add or remove instances (owner, with sudo)
 
-On the Mac, in a checkout of this repository that includes the script, with a registration token from **Settings > Actions > Runners > New self-hosted runner** (valid one hour, enough for both):
+`Tools/ci_runner/add_mac_runner.sh` reads no other repository file, so it can run from a checkout or from a copy fetched at a pinned commit. With a registration token (from **Settings > Actions > Runners > New self-hosted runner**, or `gh api -X POST repos/TeaganRicardo/MacGamingTrainer/actions/runners/registration-token --jq .token`; valid one hour):
 
 ```sh
-sudo bash Tools/ci_runner/add_mac_runner.sh 2 3
+gh api -X POST repos/TeaganRicardo/MacGamingTrainer/actions/runners/registration-token --jq .token |
+  sudo bash Tools/ci_runner/add_mac_runner.sh 2 --allow-debugging
+gh variable set MGT_LOCAL_RUNNER_2_ID -R TeaganRicardo/MacGamingTrainer --body \
+  "$(gh api repos/TeaganRicardo/MacGamingTrainer/actions/runners --jq '.runners[] | select(.name == "mgt-mac-ci-2") | .id')"
 ```
 
-It prompts for the token without echoing it (or reads `MGT_RUNNER_TOKEN` if already exported), never puts it on a command line or on disk, and for each instance N: refuses if `/private/var/mgt-ci/runner-N`, `/Library/LaunchDaemons/com.mgt.actions.macos.N.plist` or `/private/var/log/mgt-ci-service-N` exists or the job is loaded; copies the runner binaries from `runner-live` (no credentials, `_work` or `_diag`); registers `mgt-mac-ci-N` with only the label `mgt-local-xcode-27-3`; writes the LaunchDaemon from the existing `com.mgt.actions.macos.plist`, changing only its label, paths and `TMPDIR`; and leaves it **stopped** (launchd job disabled, also across reboots). It never changes `runner-live` or `com.mgt.actions.macos`. Start the instances once the workflows accept them (below), and stop them again the same way:
+The token comes from `MGT_RUNNER_TOKEN` if exported, else one line of standard input when that is not a terminal (as above), else a hidden prompt. It is never a command-line argument and never written to disk; anything that does not look like a token stops the script before it changes anything. For each instance N the script refuses if `/private/var/mgt-ci/runner-N`, `/Library/LaunchDaemons/com.mgt.actions.macos.N.plist` or `/private/var/log/mgt-ci-service-N` exists or the job is loaded (checked for every N before any change); creates the shared lock directory `/private/var/mgt-ci/locks` if missing; copies the runner binaries from `runner-live` (no credentials, `_work`, `_diag`, logs or self-update backups `bin.*`/`externals.*`); registers `mgt-mac-ci-N` with `--labels mgt-local-mac-N --no-default-labels`; writes the LaunchDaemon from the existing `com.mgt.actions.macos.plist`, changing only its label, paths and `TMPDIR`; and **starts** it (`--no-start` leaves it installed but disabled). It idles until the variable and the window lock let Build 2 use it. It never changes `runner-live` or `com.mgt.actions.macos`. Stop and start again with:
 
 ```sh
-sudo bash Tools/ci_runner/add_mac_runner.sh --start 2 3
-sudo bash Tools/ci_runner/add_mac_runner.sh --stop 2 3
+sudo bash Tools/ci_runner/add_mac_runner.sh --stop 2
+sudo bash Tools/ci_runner/add_mac_runner.sh --start 2
 ```
 
-Undo, for one or both:
+Undo:
 
 ```sh
-sudo bash Tools/ci_runner/add_mac_runner.sh --remove 2 3
+sudo bash Tools/ci_runner/add_mac_runner.sh --remove 2
+gh variable delete MGT_LOCAL_RUNNER_2_ID -R TeaganRicardo/MacGamingTrainer
 ```
 
-This stops and deletes the LaunchDaemon, unregisters the runner with a removal token from the runner's page on GitHub (leave the prompt empty to delete it there by hand instead), and deletes `runner-N` and its log folder.
+`--remove` stops and deletes the LaunchDaemon, unregisters the runner with a removal token read the same way as the registration token (`gh api -X POST repos/TeaganRicardo/MacGamingTrainer/actions/runners/remove-token --jq .token | sudo bash ... --remove 2`; an empty token skips this, then delete it on the runner's page on GitHub), and deletes `runner-N` and its log folder. Without the variable, Build 2 stops using slot N at once, even while the instance still runs.
 
-Before the routing uses the new instances, the workflows must accept them: today the local children and the parent's checks pin `runner.name == mgt-mac-ci` and runner id 22 (`build2-macos.yml`, `macos-local-tests.yml`, `macos-native-diagnostic.yml`, `local-macos-pilot.yml`). A running extra instance would pick up jobs meant for `mgt-mac-ci` and fail their runner check, so the instances stay stopped until then. Find the new ids with `gh api repos/TeaganRicardo/MacGamingTrainer/actions/runners --jq '.runners[] | [.id, .name, .status] | @tsv'` (needs repository admin).
+### Debugging permission for LLDB tests
+
+The Hades II tests run LLDB against their own fixture processes. A LaunchDaemon job has no login session in which macOS could ask for permission, so they fail with "non-interactive debug session, cannot get permission to debug processes" unless developer mode is on and the runner user is in the `_developer` group (DevToolsSecurity(8)). `--allow-debugging` (alone, or with the runners to add) does both, idempotently, and prints what it changed:
+
+- `DevToolsSecurity -enable` if `DevToolsSecurity -status` is not already enabled. Undo: `sudo DevToolsSecurity -disable` (only if the script turned it on).
+- `dseditgroup -o edit -a _mgtci -t user _developer` if `_mgtci` is not already a member. Undo: `sudo dseditgroup -o edit -d _mgtci -t user _developer`.
+
+A daemon gets the group when it starts, so instances added in the same run have it. A runner that is already running gets it at its next restart; the script never restarts one mid-job. `sudo bash Tools/ci_runner/add_mac_runner.sh --restart-idle 1` restarts `mgt-mac-ci` (or `2`, `3`) only if no `Runner.Worker` runs under its daemon, and otherwise says to try again later.
 
 ### How many
 
