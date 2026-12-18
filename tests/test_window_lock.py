@@ -180,11 +180,21 @@ def check_unsafe_lock_path(work):
     target = work / "elsewhere"
     target.write_text("keep")
     (lock_dir / "macos-window.lock").symlink_to(target)
-    result = subprocess.run(wrapped(sys.executable, "-c", "print('ran anyway')"),
-                            env=environment(lock_dir), capture_output=True, text=True)
-    # One runner never clashes with itself: a broken lock path warns and runs.
-    assert result.returncode == 0 and "ran anyway" in result.stdout, result
-    assert "::warning title=macOS window lock unavailable::" in result.stdout, result.stdout
+    # With two runners sharing a broken lock, neither window test may run.
+    markers = [work / f"unlocked-{name}" for name in (2, 3)]
+    command = "from pathlib import Path; import sys; Path(sys.argv[1]).touch()"
+    jobs = [
+        subprocess.Popen(
+            wrapped(sys.executable, "-c", command, str(marker)),
+            env=environment(lock_dir, RUNNER_NAME=f"mgt-mac-ci-{name}"),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for name, marker in zip((2, 3), markers, strict=True)
+    ]
+    for job in jobs:
+        out = job.communicate(timeout=10)[0]
+        assert job.returncode == window_lock.EXIT_LOCK_UNAVAILABLE, out
+        assert "::error title=macOS window lock unavailable::" in out and "not running" in out, out
+    assert not any(marker.exists() for marker in markers)
     assert target.read_text() == "keep"
 
 

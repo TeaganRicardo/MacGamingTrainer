@@ -47,6 +47,7 @@ DEFAULT_WAIT_SECONDS = 1800.0
 DEFAULT_MAX_HOLD_SECONDS = 2400.0
 DEFAULT_REPORT_SECONDS = 60.0
 TERMINATE_GRACE_SECONDS = 10.0
+EXIT_LOCK_UNAVAILABLE = 73  # EX_CANTCREAT: the shared lock cannot be opened.
 EXIT_WAIT_TIMEOUT = 75  # EX_TEMPFAIL: the lock was not free in time.
 EXIT_HOLD_TIMEOUT = 124  # Same as timeout(1): the test held the lock too long.
 
@@ -202,11 +203,9 @@ def run(command: list[str], test: str | None, label: str, environ=os.environ) ->
     try:
         fd = open_lock(directory)
     except OSError as error:
-        # One runner never clashes with itself, so a broken lock path must not
-        # fail the lane; it is reported loudly instead.
-        print(f"::warning title=macOS window lock unavailable::{error}; running {label} without the lock",
+        print(f"::error title=macOS window lock unavailable::{error}; not running {label}",
               flush=True)
-        return call(command)
+        return EXIT_LOCK_UNAVAILABLE
     try:
         waited = acquire(fd, label, wait, report)
         if waited is None:

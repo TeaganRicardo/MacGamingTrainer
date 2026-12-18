@@ -59,7 +59,7 @@ So `Tools/run_macos_checks.sh` runs each macOS test that may open windows under 
 
 - Lock file: `/private/var/mgt-ci/locks/macos-window.lock` (directory mode 700, owned by `_mgtci`; every instance runs as that user). Override with `MGT_MAC_LOCK_DIR`; `MGT_MAC_WINDOW_LOCK=0` turns it off. It is active only on a self-hosted macOS runner (or when `MGT_MAC_LOCK_DIR` is set); hosted runners and developer machines skip it.
 - It is a kernel `flock`: a holder that exits or is killed (job cancelled, runner restarted) releases it at once, so it never goes stale. A holder that is alive but stuck stops its own test after `MGT_MAC_LOCK_MAX_HOLD_SECONDS` (default 2400, below the 45-minute job timeout) and fails it.
-- A waiter logs who holds it every minute and gives up after `MGT_MAC_LOCK_WAIT_SECONDS` (default 1800), failing that test with exit 75. If the lock directory cannot be used, the test runs without it and the job shows a warning annotation.
+- A waiter logs who holds it every minute and gives up after `MGT_MAC_LOCK_WAIT_SECONDS` (default 1800), failing that test with exit 75. If the lock cannot be opened, the window test does not run and the job reports exit 73.
 - `python3 Tools/ci_runner/window_lock.py status` (as `_mgtci`) shows the holder.
 
 ### Add or remove instances (owner, with sudo)
