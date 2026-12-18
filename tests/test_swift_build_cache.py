@@ -220,10 +220,10 @@ class SwiftBuildCacheTests(unittest.TestCase):
                 )
             return output, stdout.getvalue(), len(self.journal.read_text().splitlines())
 
-        first, first_out, first_count = link("run-a", "hades2-worker-unsigned")
+        first, first_out, first_count = link("run-a", "example-worker-unsigned")
         second, second_out, second_count = link("run-b", "worker")
         self.assertIn(" miss ", first_out)
-        self.assertIn("module=hades2-worker-unsigned", first_out)
+        self.assertIn("module=example-worker-unsigned", first_out)
         self.assertIn(" hit ", second_out)
         self.assertIn("module=worker", second_out)
         self.assertEqual((first_count, second_count), (1, 1))
