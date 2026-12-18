@@ -157,7 +157,7 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     check_browse(home, saves, request, run)
     check_scalar(home, saves, router.save_service, request, run)
     check_mirror(saves, context.data_dir / "saves/snapshots", request, run)
-    check_aspects(home, saves, router.save_service, request, run)
+    check_aspects(saves, context.data_dir / "saves/snapshots", request, run)
     check_relationships(saves, context.data_dir / "saves/snapshots", request, run)
     check_narrative(saves, context.data_dir / "saves/snapshots", request, run)
     check_runs(home, saves, router.save_service, request, run)
