@@ -1,7 +1,7 @@
 """Portable legacy Hades II Save checks for history and Arcana.
 
-The retained legacy cases protect behavior not yet covered by an independent
-Swift oracle, including structural scaling and owner ambiguity.
+Retain physical scaling and access-count checks until the independent Swift
+Save lane verifies those bounds.
 """
 
 from pathlib import Path
@@ -17,7 +17,6 @@ sys.path.insert(0, str(ROOT / "Backend"))
 # Use one interpreter and fresh case namespaces. Each case retains its own
 # disposable input saves, and a failure does not suppress the other families.
 CASES = (
-    ("history_mutations", "HistoryMutationTests"),
     ("history_scaling", "HistoryScalingTests"),
 )
 
