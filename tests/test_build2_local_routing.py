@@ -722,7 +722,7 @@ def confirm_go(responses, go_name, *, time_left=4, advance_clock=False, build=Fa
         "ARTIFACT": str(artifact_id), "CHILD": str(child_id), "GO_NAME": go_name, "GO_PAYLOAD": str(go),
         "CLAIM_SUMMARY": "Claim accepted", "RUNNER_TEMP": str(work), "GITHUB_SERVER_URL": "https://github.example.test",
         "FAKE_GO_CLOCK": str(clock) if advance_clock else "",
-        "ROW": "app" if build else "", "DIAGNOSTICS": "deadcells,hades,hades2" if build else "",
+        "ROW": "app" if build else "", "DIAGNOSTICS": "alpha,beta,gamma" if build else "",
     }, {artifact_endpoint: responses})
 
 
@@ -740,7 +740,7 @@ for prefix in go_prefixes:
     ok, output, calls = confirm_go([not_visible, (200, receipt)], go_name, build=build)
     expected = f"child={child_id}\n"
     if build:
-        expected += "row=app\ndiagnostics=deadcells,hades,hades2\n"
+        expected += "row=app\ndiagnostics=alpha,beta,gamma\n"
     assert ok and output == expected and calls == [artifact_url] * 2, (prefix, output, calls)
     for forbidden in (403, 500):
         ok, output, calls = confirm_go([(forbidden, {}), (200, receipt)], go_name, build=build)
