@@ -1,0 +1,24 @@
+{
+  "automaticName": false,
+  "createdAt": "2026-12-17T15:28:13",
+  "createdAtNs": "1797521293542752000",
+  "displayName": "2026-12-17 15-28-13",
+  "files": [
+    {
+      "relativePath": "Slot1.json",
+      "rootId": "main",
+      "sha256": "9e04d6760ce95e98a3388303e16cb37ac7375068fac8b614dafe34a4066d31a1",
+      "size": 89
+    }
+  ],
+  "gameId": "reference_fixture",
+  "hot": false,
+  "localizedPresentation": {},
+  "nameDetails": [],
+  "namingWarning": "",
+  "origin": "automaticPreEdit",
+  "protected": false,
+  "retentionEligible": true,
+  "schemaVersion": 1,
+  "snapshotId": "snap-20261217-152813-ea68941a"
+}

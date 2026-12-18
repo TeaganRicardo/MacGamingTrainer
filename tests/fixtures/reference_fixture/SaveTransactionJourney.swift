@@ -25,6 +25,13 @@ import Foundation
     static func main() throws {
         let home = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let action = CommandLine.arguments[2]
+        if action == "reference-history" {
+            return try exerciseHistoricalReferenceSaves(
+                home: home, fixture: URL(fileURLWithPath: CommandLine.arguments[3]),
+                manifest: URL(fileURLWithPath: CommandLine.arguments[4])
+            )
+        }
+        if action == "retention-contracts" { return try checkAdditionalRetention(home) }
         if action == "versions" { return try verifyPreferenceVersions(home) }
         let root = home.appendingPathComponent("fixture")
         let spec = SaveManagement(roots: [.init(id: "main", path: root.path, include: ["*.json", "extras/*.json"])],
@@ -159,6 +166,25 @@ import Foundation
             try require(try file.data() == value(81), "automatic replay")
             do { _ = try replace(99); fatalError("overwrote recovery target") }
             catch let failure as SaveFailure { precondition(failure.code == "rollback_failed") }
+            return
+        }
+        if action == "retention-after-interruption" {
+            let failed = try service.snapshotRows()
+            try require(failed.count == 1 && failed[0]["retentionEligible"] as? Bool == false,
+                        "an interrupted edit qualified its checkpoint for eviction")
+            let recovery = try service.recoveryFolders()
+            try require(recovery.count == 1, "interrupted edit lost its original recovery")
+            let baseline = recovery[0].appendingPathComponent("files/main/Slot1.json")
+            let original = try Data(contentsOf: baseline)
+            try original.write(to: file.url)
+            _ = try service.configureRetention(["maxCount": 1, "maxBytes": 1_048_576])
+            for gold in 91...93 { _ = try replace(gold) }
+            let retained = try service.snapshotRows()
+            try require(retained.count == 2 && retained.contains {
+                $0["id"] as? String == failed[0]["id"] as? String && $0["retentionEligible"] as? Bool == false
+            }, "later verified edits evicted an interrupted checkpoint")
+            try require(service.recoveryFolders() == recovery && Data(contentsOf: baseline) == original,
+                        "later retention changed the original recovery")
             return
         }
         if action == "measure" {

@@ -1,0 +1,25 @@
+{
+  "sourceRevision": "1119f5240dd543137e66a6a10862dcc1ead17345",
+  "pythonApply": {
+    "id": "snap-20261217-152813-ea68941a",
+    "manifestSHA256": "6fff2081d3dee8cc9320ae919d1f6a5df759dd2f049e19667740996c8c87001f",
+    "memberSHA256": "9e04d6760ce95e98a3388303e16cb37ac7375068fac8b614dafe34a4066d31a1",
+    "command": "save_editor_apply",
+    "sameRequestIdReceiptEqual": true,
+    "checkpointsAfterRepeat": 1,
+    "installedSHA256": "0c6c1d790a27b91d15a3381492c8b107fbeae6ed8ca614ca68d1a42771aeedb8",
+    "staleBaseline": {
+      "code": "stale_baseline",
+      "presentation": "host.saveEditor.staleBaseline"
+    }
+  },
+  "pythonRestoreOfSwift": {
+    "id": "snap-20261217-152817-cc52f312",
+    "manifestSHA256": "f71ebdf15d53c2c9ebdbf8d7d05f44254743350cf388fc274ee97e12f10ee13c",
+    "memberSHA256": "0c6c1d790a27b91d15a3381492c8b107fbeae6ed8ca614ca68d1a42771aeedb8",
+    "command": "core.save.restore",
+    "restored": true,
+    "checkpointsAfterRestore": 2,
+    "restoredSHA256": "9e04d6760ce95e98a3388303e16cb37ac7375068fac8b614dafe34a4066d31a1"
+  }
+}
