@@ -11,13 +11,11 @@ from textwrap import indent
 import traceback
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(Path(__file__).parent / "fixtures"))
 
-from games.hades.save_document import encode_lua
-from games.hades.save_values import from_typed
-from hades_save_deep_details import HARNESS as DEEP_DETAILS, run_deep_details
+from hades_save import Entries, RawNumber
+from hades_save_deep_details import HARNESS as DEEP_DETAILS, run_deep_details, wire
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
 
 SWIFTC = shutil.which('swiftc')
@@ -110,37 +108,30 @@ print(String(data: wire, encoding: .utf8)!)
 
 
 def run_wire(binary):
-    wire = subprocess.check_output([str(binary)], text=True)
-    samples = {item['name']: item['value'] for item in json.loads(wire)}
-    large_bytes = struct.pack('<d', float(2 ** 100))
-    for name in ('direct', 'scalar-prefill', 'typed-input', 'typed-prefill'):
-        assert struct.pack('<d', from_typed(samples[name])) == large_bytes, name
-    for name in ('negative-zero', 'typed-negative-zero', 'null-negative-zero'):
-        assert struct.pack('<d', from_typed(samples[name])) == bytes.fromhex('0000000000000080'), name
-    assert from_typed(samples['null-nil']) is None
-    assert from_typed(samples['null-boolean']) is False
-    assert from_typed(samples['null-number']) == 1
-    assert from_typed(samples['null-string']) == 'abc'
-    assert from_typed(samples['null-table']).entries() == (('key', None),)
-    assert from_typed(samples['tag-base64']).encode('utf-8', errors='surrogateescape') == b'\xff\x00'
-    assert from_typed(samples['tag-ieee754']).raw == bytes.fromhex('010000000000f07f')
-    assert from_typed(samples['node-extra']) == 1
+    output = subprocess.check_output([str(binary)], text=True)
+    samples = {item["name"]: item["value"] for item in json.loads(output)}
+    large = 2 ** 100
+    negative_zero = RawNumber("0000000000000080")
+    raw = RawNumber("010000000000f07f")
+    for name in ("direct", "scalar-prefill", "typed-input", "typed-prefill"):
+        number = samples[name]
+        assert number == wire(large), name
+        assert struct.pack("<d", number["value"]) == struct.pack("<d", large), name
+    for name in ("negative-zero", "typed-negative-zero", "null-negative-zero"):
+        assert samples[name] == wire(negative_zero), name
 
-    table = from_typed(samples['table'])
-    assert table.array_size == 0 and table.hash_size == 6
-    assert [key for key, _ in table.entries()] == ['big', 'zero', 'raw', '\udcff\x00', float(2 ** 100), 'other']
-    assert struct.pack('<d', table['big']) == large_bytes
-    assert table['zero'].raw == bytes.fromhex('0000000000000080')
-    assert table['raw'].raw == bytes.fromhex('010000000000f07f')
-    assert table['\udcff\x00'].encode('utf-8', errors='surrogateescape') == b'\xfe\x00'
-    assert table[float(2 ** 100)] == 'large numeric key'
-    assert table['other'] is True
-    assert encode_lua([from_typed(samples['table-prefill'])]) == encode_lua([table])
-    changed = from_typed(samples['table-edited'])
-    assert [key for key, _ in changed.entries()[:-1]] == [key for key, _ in table.entries()[:-1]]
-    assert encode_lua([value for _, value in changed.entries()[:-1]]) == encode_lua([value for _, value in table.entries()[:-1]])
-    assert changed.entries()[-1] == ('changed', True)
-    assert changed.array_size == table.array_size and changed.hash_size == table.hash_size
+    assert samples["null-nil"] == wire(None)
+    assert samples["null-boolean"] == wire(False) and samples["null-boolean"]["value"] is False
+    assert samples["null-number"] == samples["node-extra"] == wire(1)
+    assert samples["null-string"] == wire("abc")
+    assert samples["null-table"] == wire(Entries([("key", None)]))
+    assert samples["tag-base64"] == wire(b"\xff\x00")
+    assert samples["tag-ieee754"] == wire(raw)
+
+    table = [("big", large), ("zero", negative_zero), ("raw", raw), (b"\xff\x00", b"\xfe\x00"),
+             (large, "large numeric key"), ("other", True)]
+    assert samples["table"] == samples["table-prefill"] == wire(Entries(table))
+    assert samples["table-edited"] == wire(Entries([*table[:-1], ("changed", True)]))
     print('hades_save_value_wire_precision_and_prefill_ok')
 
 

@@ -57,6 +57,12 @@ The synthetic writer supplies the expected quest status, reward balances,
 lifetime totals, permanent traits and companion ranks. The comparison preserves
 duplicate and unknown entries and checks the current run stays untouched.
 
+The typed-value and deep-details case now uses a stdlib wire oracle, not a
+legacy workspace. The existing Swift Save replay also reads and applies those
+same deep values through the worker and checks every decompressed Lua byte.
+This retains duplicate physical keys, raw byte strings, negative zero, NaN
+payloads, and the untouched source at depths 169 to 249.
+
 Shared Hades consumers for #1528 (names under `tests/` and
 `Modules/hades/tests/`, suffix `.py` omitted):
 
