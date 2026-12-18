@@ -35,13 +35,34 @@ PYTHON_RUNTIME_PATH = re.compile(
     r'(?:^|/)(?:libpython[^/]*|python(?:[23]\d*(?:\.\d+)*)?(?:\.framework|\.zip)?)(?=/|$)', re.I,
 )
 PYTHON_FILE_SUFFIXES = {'.py', '.pyc', '.pyo', '.pyw', '.pyz', '.pyzw'}
+LLDB_RUNTIME_PATH = re.compile(
+    r'(?:^|/)(?:liblldb[\w.+-]*\.(?:dylib|a|so(?:\.\d+)*|dll)'
+    r'|(?:lldb|lldbrpc|debuggerlldbservice)\.framework'
+    r'|_lldb(?:\.cpython-[a-z0-9]+-darwin|\.abi3)?\.so'
+    r'|lldb(?:\.py[co]?|-(?:argdumper|dap|mcp|mi|rpc-server|server|vscode))?'
+    r'|debugserver)(?=/|$)', re.I,
+)
+MACHO_THIN = frozenset(bytes.fromhex(magic) for magic in ('feedface', 'cefaedfe', 'feedfacf', 'cffaedfe'))
+MACHO_FAT = {
+    bytes.fromhex(magic): (byte_order, arch_size) for magic, byte_order, arch_size in (
+        ('cafebabe', 'big', 20), ('bebafeca', 'little', 20),
+        ('cafebabf', 'big', 32), ('bfbafeca', 'little', 32),
+    )
+}
+OTOOL_LINK = re.compile(
+    r'\t(.+) \(compatibility version \d+(?:\.\d+)*, current version \d+(?:\.\d+)*(?:, [^()]*)?\)',
+)
 
 
-def expected_app_path(game_id, dist_dir, *, swift_worker=None, require_python_free=False):
+def expected_app_path(game_id, dist_dir, *, swift_worker=None, require_python_free=False, require_lldb_free=False):
     manifest = load_selection(game_id, swift_worker=swift_worker)
     if require_python_free and manifest.python_ids:
         consumers = ', '.join(manifest.python_ids)
         raise ValueError(f'{game_id} still requires Python for: {consumers}')
+    if require_lldb_free:
+        consumers = ', '.join(module.id for module in manifest.modules if module.requirements.lldb_python)
+        if consumers:
+            raise ValueError(f'{game_id} still requires LLDB for: {consumers}')
     return Path(dist_dir).resolve() / f'{manifest.app.display_name}.app', manifest
 
 
@@ -257,19 +278,79 @@ def _verify_no_python_payload(app):
             raise ValueError(f'Unexpected Python payload in Swift-only App: {relative}')
 
 
-def _verify_no_python_linkage(binary):
-    # Inspect the submitted Mach-O, not the builder's libraries or PATH.
-    dependencies = subprocess.run(
+def _verify_no_lldb_payload(app):
+    for path in app.rglob('*'):
+        relative = path.relative_to(app)
+        if LLDB_RUNTIME_PATH.search(relative.as_posix()):
+            raise ValueError(f'Unexpected LLDB payload in App: {relative}')
+
+
+def _macho_shape(binary):
+    with binary.open('rb') as stream:
+        prefix = stream.read(8)
+        magic = prefix[:4]
+        if magic in MACHO_THIN:
+            return False, 1
+        if magic in MACHO_FAT:
+            byte_order, arch_size = MACHO_FAT[magic]
+            count = int.from_bytes(prefix[4:], byte_order)
+            if len(prefix) != 8 or not 0 < count <= (os.fstat(stream.fileno()).st_size - 8) // arch_size:
+                raise ValueError(f'Invalid Mach-O architecture table: {binary}')
+            return True, count
+    return None
+
+
+def _verify_runtime_linkage(binary, *, shape, forbidden_linkage):
+    # Inspect every slice in the submitted Mach-O, not the builder's libraries or PATH.
+    result = subprocess.run(
         ['xcrun', 'otool', '-arch', 'all', '-L', str(binary)],
         check=True, capture_output=True, text=True,
-    ).stdout
-    for line in dependencies.splitlines():
-        library, version, _ = line.strip().partition(' (compatibility version ')
-        if version and PYTHON_RUNTIME_PATH.search(library):
-            raise ValueError(f'Unexpected Python linkage in Swift-only App: {binary}: {library}')
+    )
+    fat, count = shape
+    arch_header = re.compile(re.escape(str(binary)) + r' \(architecture ([\w.+-]+)\):')
+    architectures = set()
+    if result.stderr.strip():
+        raise ValueError(f'Cannot inspect Mach-O linkage: {binary}: {result.stderr.strip()}')
+    for line in result.stdout.splitlines():
+        if fat:
+            header = arch_header.fullmatch(line)
+            architecture = header[1] if header else None
+        else:
+            architecture = 'thin' if line == f'{binary}:' else None
+        if architecture is not None and architecture not in architectures:
+            architectures.add(architecture)
+            continue
+        dependency = OTOOL_LINK.fullmatch(line)
+        if not architectures or not dependency:
+            raise ValueError(f'Unexpected Mach-O linkage output: {binary}: {line}')
+        library = dependency[1]
+        for name, pattern in forbidden_linkage:
+            if pattern.search(library):
+                raise ValueError(f'Unexpected {name} linkage in App: {binary}: {library}')
+    if len(architectures) != count:
+        raise ValueError(f'Incomplete Mach-O linkage output: {binary}: expected {count} architecture sections')
 
 
-def _verify_swift_workers(contents, manifest, linked_sdk, *, require_python_free=False):
+def _verify_app_linkage(app, expected_images, forbidden_linkage):
+    def fail_walk(error):
+        raise error
+
+    remaining = set(expected_images)
+    for directory, subdirectories, filenames in os.walk(app, followlinks=False, onerror=fail_walk):
+        subdirectories.sort()
+        for filename in sorted(filenames):
+            binary = Path(directory) / filename
+            if not stat.S_ISREG(binary.lstat().st_mode):
+                continue
+            shape = _macho_shape(binary)
+            if shape is not None:
+                _verify_runtime_linkage(binary, shape=shape, forbidden_linkage=forbidden_linkage)
+                remaining.discard(binary)
+    if remaining:
+        raise ValueError(f'Expected regular Mach-O file(s): {sorted(map(str, remaining))}')
+
+
+def _verify_swift_workers(contents, manifest, linked_sdk):
     helpers = contents / 'Helpers'
     if helpers.is_symlink() or (helpers.exists() and not helpers.is_dir()):
         raise ValueError(f'Unsafe packaged helper directory: {helpers}')
@@ -284,10 +365,9 @@ def _verify_swift_workers(contents, manifest, linked_sdk, *, require_python_free
             raise ValueError(f'Expected an executable Swift worker: {worker}')
         _verify_native_library_architectures(worker, manifest.architectures)
         _verify_worker_signature(worker, manifest, module)
-        if require_python_free:
-            _verify_no_python_linkage(worker)
         if linked_sdk is not None:
             _verify_executable_build_version(worker, manifest, linked_sdk, worker.name)
+    return tuple(expected)
 
 
 def _verify_swift_only_host_layout(app, executable):
@@ -363,10 +443,16 @@ def _verify_python_backend(resources, manifest):
     return verify_startup_bytecode(resources, version, manifest.architectures, backend_sources)
 
 
-def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None, require_python_free=False):
+def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None,
+                        require_python_free=False, require_lldb_free=False):
     app, manifest = expected_app_path(
         game_id, dist_dir, swift_worker=swift_worker, require_python_free=require_python_free,
+        require_lldb_free=require_lldb_free,
     )
+    forbidden_linkage = tuple((name, pattern) for name, pattern, required in (
+        ('Python', PYTHON_RUNTIME_PATH, require_python_free),
+        ('LLDB', LLDB_RUNTIME_PATH, require_lldb_free),
+    ) if required)
     if app.is_symlink() or not app.is_dir():
         raise ValueError(f'Expected built app is missing or not a real app directory: {app}')
     contents = app / 'Contents'
@@ -393,7 +479,8 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
         _verify_swift_only_host_layout(app, executable)
     if require_python_free:
         _verify_no_python_payload(app)
-        _verify_no_python_linkage(executable)
+    if require_lldb_free:
+        _verify_no_lldb_payload(app)
     if linked_sdk is not None:
         _verify_executable_build_version(executable, manifest, linked_sdk)
     if game_marker.read_text(encoding='utf-8').strip() != manifest.selection_id:
@@ -410,7 +497,7 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
     marker = resources / 'GAME_MODULES.json'
     if manifest.product and (not marker.is_file() or json.loads(marker.read_text()) != list(manifest.ids)):
         raise ValueError(f'Packaged module set differs from product: {marker}')
-    _verify_swift_workers(contents, manifest, linked_sdk, require_python_free=require_python_free)
+    expected_images = [executable, *_verify_swift_workers(contents, manifest, linked_sdk)]
     caches = _verify_python_backend(resources, manifest)
     time_warp_native = resources / 'Backend/core/native'
     if any(module.requirements.process_time_warp for module in manifest.modules):
@@ -438,8 +525,7 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
                 raise ValueError(
                     f'Process Time Warp helper failed target-slice verification for {architecture}: {helper}\n{detail}'
                 ) from error
-        if require_python_free:
-            _verify_no_python_linkage(helper)
+        expected_images.append(helper)
     elif any((time_warp_native / name).exists() or (time_warp_native / name).is_symlink()
              for name in ('libMGTTimeWarp.dylib', 'LICENSE.fishhook')):
         raise ValueError(f'Unrequested Process Time Warp artifacts were packaged: {time_warp_native}')
@@ -454,8 +540,7 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
                 raise ValueError(f'Declared module native library is missing or unsafe: {native}')
             architectures = library.architectures or ((supported_architecture,) if supported_architecture else ())
             _verify_native_library_architectures(native, architectures)
-            if require_python_free:
-                _verify_no_python_linkage(native)
+            expected_images.append(native)
         for resource in module.app_resources:
             packaged = module_dir / resource.destination
             expected_source = ROOT / resource.source
@@ -469,6 +554,8 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
     unexpected_roots = {entry.name for entry in resources.iterdir()} - HOST_RESOURCE_ROOTS
     if unexpected_roots:
         raise ValueError(f'Unexpected packaged resource roots: {sorted(unexpected_roots)}')
+    if forbidden_linkage:
+        _verify_app_linkage(app, expected_images, forbidden_linkage)
     return app
 
 
@@ -513,12 +600,13 @@ def _probe_local_workers(app, selection, *, swift_only=False):
 
 
 def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=False,
-                   probe_local_swift_workers=False, swift_worker=None, require_python_free=False):
+                   probe_local_swift_workers=False, swift_worker=None,
+                   require_python_free=False, require_lldb_free=False):
     """Verify the App that a fresh extraction of the delivered ZIP yields."""
     with tempfile.TemporaryDirectory(prefix='mgt-delivered-') as extraction:
         subprocess.run(['ditto', '-x', '-k', str(archive), extraction], check=True)
         app = verify_module_build(game_id, extraction, linked_sdk=linked_sdk, swift_worker=swift_worker,
-                                  require_python_free=require_python_free)
+                                  require_python_free=require_python_free, require_lldb_free=require_lldb_free)
         signature = subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)],
                                    capture_output=True, text=True)
         if signature.returncode:
@@ -544,7 +632,9 @@ def main(argv=None):
     parser.add_argument('game_id')
     parser.add_argument('--swift-worker', metavar='ID', help='require a declared packaged Swift worker for ID')
     parser.add_argument('--require-python-free', action='store_true',
-                        help='refuse Python selections, nested Python payloads and Python linkages in declared Mach-O files')
+                        help='refuse Python selections, nested Python payloads and Python linkages in all bundled Mach-O files')
+    parser.add_argument('--require-lldb-free', action='store_true',
+                        help='refuse LLDB selections, nested LLDB payloads and LLDB linkages in all bundled Mach-O files')
     parser.add_argument('--dist-dir', type=Path, default=Path('dist'))
     parser.add_argument('--archive', type=Path,
                         help='verify a fresh ZIP extraction, including its strict code signature, '
@@ -567,7 +657,8 @@ def main(argv=None):
     try:
         if args.archive:
             app, _manifest = expected_app_path(args.game_id, args.dist_dir, swift_worker=args.swift_worker,
-                                               require_python_free=args.require_python_free)
+                                               require_python_free=args.require_python_free,
+                                               require_lldb_free=args.require_lldb_free)
             # Keep the previous artifact intact until fresh-extraction verification
             # succeeds. Stage beside it so publishing is a same-filesystem rename.
             _archive_destination_permissions(args.archive)
@@ -577,7 +668,7 @@ def main(argv=None):
                 verify_archive(args.game_id, candidate, linked_sdk=args.linked_sdk,
                                probe_local_workers=args.probe_local_workers,
                                probe_local_swift_workers=args.probe_local_swift_workers, swift_worker=args.swift_worker,
-                               require_python_free=args.require_python_free)
+                               require_python_free=args.require_python_free, require_lldb_free=args.require_lldb_free)
                 permissions = _archive_destination_permissions(args.archive)
                 if permissions is not None:
                     candidate.chmod(permissions)
@@ -586,11 +677,14 @@ def main(argv=None):
         else:
             verified = verify_module_build(args.game_id, args.dist_dir, linked_sdk=args.linked_sdk,
                                            swift_worker=args.swift_worker,
-                                           require_python_free=args.require_python_free)
+                                           require_python_free=args.require_python_free,
+                                           require_lldb_free=args.require_lldb_free)
     except (ModuleInventoryError, ManifestError, OSError, ValueError, subprocess.CalledProcessError) as error:
         print(str(error), file=sys.stderr)
         return 2
-    result = 'verified Python-free' if args.require_python_free else 'verified'
+    policies = [name for name, required in (('Python-free', args.require_python_free),
+                                            ('LLDB-free', args.require_lldb_free)) if required]
+    result = ' '.join(('verified', *policies))
     print(f'{args.game_id}: {result} {verified}')
     return 0
 

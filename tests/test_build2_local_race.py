@@ -287,10 +287,10 @@ assert decided(verdicts({**HOSTED, "tests-zeta-1of1": HOSTED["app"]}, all_twins_
 # own outcome to <unit>-result; a claim with "results" promises one, bound by
 # that key. One failed unit no longer fails the units that passed beside it.
 KEY = "a" * 32
-DEADCELLS, HADES, HADES2 = ({"scope": "deadcells", "shard": "1/1"}, {"scope": "hades", "shard": "1/1"},
-                            {"scope": "hades2", "shard": "1/1"})
-TRIO = units_for("true", [], [DEADCELLS, HADES])
-assert [u["id"] for u in TRIO] == ["app", "tests-deadcells-1of1", "tests-hades-1of1"]
+CEDAR, ELM, FIR = ({"scope": "cedar", "shard": "1/1"}, {"scope": "elm", "shard": "1/1"},
+                            {"scope": "fir", "shard": "1/1"})
+TRIO = units_for("true", [], [CEDAR, ELM])
+assert [u["id"] for u in TRIO] == ["app", "tests-cedar-1of1", "tests-elm-1of1"]
 
 
 def mac_claim(unit: str, run: int = 501, key: object = KEY, runner: str = "mgt-mac-ci") -> str:
@@ -306,25 +306,25 @@ def mac_result(unit: str, outcome: str, run: int = 501, key: str = KEY, runner: 
 
 TRIO_CLAIMS = {u["id"]: mac_claim(u["id"]) for u in TRIO}
 TRIO_RESULTS = {"app-result": mac_result("app", "pass"),
-                "tests-deadcells-1of1-result": mac_result("tests-deadcells-1of1", "pass"),
-                "tests-hades-1of1-result": mac_result("tests-hades-1of1", "fail")}
+                "tests-cedar-1of1-result": mac_result("tests-cedar-1of1", "pass"),
+                "tests-elm-1of1-result": mac_result("tests-elm-1of1", "fail")}
 red_worker = {"501": worker(501, conclusion="failure", step="failure")}
-# The live case of #1827: App and Dead Cells passed on the Mac, Hades failed one
-# test, so the worker job is red. Only Hades fails; the others pass on their own.
+# A synthetic multi-unit worker can be red even when the App and one shard passed.
+# Only the failed shard is red; credit the successful units on their own.
 assert verdicts({**TRIO_CLAIMS, **TRIO_RESULTS}, [], red_worker, units=TRIO) == {
-    "app": "pass", "tests-deadcells-1of1": "pass", "tests-hades-1of1": "fail"}
+    "app": "pass", "tests-cedar-1of1": "pass", "tests-elm-1of1": "fail"}
 # Losing twins that ended green in seconds without running anything change nothing.
 lost = [twin(u, "completed", "success", ran=False) for u in TRIO]
-assert verdicts({**TRIO_CLAIMS, **TRIO_RESULTS}, lost, red_worker, units=TRIO)["tests-deadcells-1of1"] == "pass"
+assert verdicts({**TRIO_CLAIMS, **TRIO_RESULTS}, lost, red_worker, units=TRIO)["tests-cedar-1of1"] == "pass"
 # A unit's pass counts as soon as it is recorded, while the worker runs on.
 running = {"501": worker(501, "in_progress", None, step="in_progress")}
 assert verdicts({**TRIO_CLAIMS, "app-result": TRIO_RESULTS["app-result"]}, [], running, units=TRIO) == {
-    "app": "pass", "tests-deadcells-1of1": "wait", "tests-hades-1of1": "wait"}
+    "app": "pass", "tests-cedar-1of1": "wait", "tests-elm-1of1": "wait"}
 # A result whose ref is listed but whose commit is not read yet: wait.
 assert verdicts({**TRIO_CLAIMS, **TRIO_RESULTS, "app-result": None}, [], red_worker, units=TRIO)["app"] == "wait"
 
 
-def trio_why(claims: dict, children: dict, unit: str = "tests-hades-1of1") -> str:
+def trio_why(claims: dict, children: dict, unit: str = "tests-elm-1of1") -> str:
     result = jq(GATE_JQ, data={"parent": PARENT, "units": TRIO, "claims": claims, "jobs": [],
                                "children": children, "workers": [501], "runners": RUNNERS})
     assert result.returncode == 0, result.stderr
@@ -336,23 +336,23 @@ assert trio_why({**TRIO_CLAIMS, **TRIO_RESULTS}, red_worker, "app") == (
     "pass: ran on the trusted Mac mgt-mac-ci (Xcode 27.3)")
 # The worker ended without a result for a unit it claimed (died, timed out, or
 # could not record it): that unit fails, whatever the job's conclusion.
-no_hades = {k: v for k, v in TRIO_RESULTS.items() if k != "tests-hades-1of1-result"}
+no_elm = {k: v for k, v in TRIO_RESULTS.items() if k != "tests-elm-1of1-result"}
 for ended in (red_worker, {"501": worker(501)}, {"501": worker(501, conclusion="cancelled", step="cancelled")}):
-    assert trio_why({**TRIO_CLAIMS, **no_hades}, ended) == (
+    assert trio_why({**TRIO_CLAIMS, **no_elm}, ended) == (
         "fail: claimed by the Mac (worker run 501), which ended without a result for it"), ended
-    assert trio_why({**TRIO_CLAIMS, **no_hades}, ended, "tests-deadcells-1of1").startswith("pass"), ended
-assert trio_why({**TRIO_CLAIMS, **no_hades}, running) == "wait: running on the Mac"
+    assert trio_why({**TRIO_CLAIMS, **no_elm}, ended, "tests-cedar-1of1").startswith("pass"), ended
+assert trio_why({**TRIO_CLAIMS, **no_elm}, running) == "wait: running on the Mac"
 # Forged or mismatched result records never pass: another claim key, worker run,
 # runner, unit, parent, attempt or side; a wrong header, broken JSON, an unknown
 # outcome, or a record copied from another unit.
-for bad in (mac_result("tests-hades-1of1", "pass", key="b" * 32), mac_result("tests-hades-1of1", "pass", run=502),
-            mac_result("tests-hades-1of1", "pass", runner="mgt-mac-ci-2"), mac_result("app", "pass"),
-            mac_result("tests-hades-1of1", "pass", parent=PARENT + 1), mac_result("tests-hades-1of1", "pass", attempt=2),
-            mac_result("tests-hades-1of1", "pass", side="hosted"),
-            mac_result("tests-hades-1of1", "pass", header="build2-race-claim v1"),
-            "build2-race-result v1\n{broken\n", "pass", mac_result("tests-hades-1of1", "maybe"),
-            mac_result("tests-hades-1of1", "PASS")):
-    assert trio_why({**TRIO_CLAIMS, **TRIO_RESULTS, "tests-hades-1of1-result": bad}, red_worker).startswith("fail"), bad
+for bad in (mac_result("tests-elm-1of1", "pass", key="b" * 32), mac_result("tests-elm-1of1", "pass", run=502),
+            mac_result("tests-elm-1of1", "pass", runner="mgt-mac-ci-2"), mac_result("app", "pass"),
+            mac_result("tests-elm-1of1", "pass", parent=PARENT + 1), mac_result("tests-elm-1of1", "pass", attempt=2),
+            mac_result("tests-elm-1of1", "pass", side="hosted"),
+            mac_result("tests-elm-1of1", "pass", header="build2-race-claim v1"),
+            "build2-race-result v1\n{broken\n", "pass", mac_result("tests-elm-1of1", "maybe"),
+            mac_result("tests-elm-1of1", "PASS")):
+    assert trio_why({**TRIO_CLAIMS, **TRIO_RESULTS, "tests-elm-1of1-result": bad}, red_worker).startswith("fail"), bad
 # A genuine pass record still needs this run's worker, from main, on a trusted runner.
 all_pass = {**TRIO_CLAIMS, **{f"{u['id']}-result": mac_result(u["id"], "pass") for u in TRIO}}
 assert decided(verdicts(all_pass, [], red_worker, units=TRIO)) == "pass"
@@ -536,12 +536,14 @@ USER = subprocess.run(["id", "-un"], check=True, capture_output=True, text=True)
 def session_tools(manager: str | None, console: str | None) -> Path:
     """Fake launchctl and stat: the launchd session name and the console's owner, or no such tool."""
     tools = Path(tempfile.mkdtemp(prefix="mgt-worker-session-", dir=TOOLS))
-    if manager is not None:
-        (tools / "launchctl").write_text(
-            f'#!/bin/bash\n[ "$*" = managername ] || exit 64\necho {manager}\n', encoding="utf-8")
-    if console is not None:
-        (tools / "stat").write_text(
-            f'#!/bin/bash\n[ "$*" = "-f %Su /dev/console" ] || exit 64\necho {console}\n', encoding="utf-8")
+    # Shadow the host's real tools even for unavailable fake inputs. On a
+    # logged-in developer Mac, falling through can report a real GUI session.
+    (tools / "launchctl").write_text(
+        '#!/bin/bash\nexit 127\n' if manager is None else
+        f'#!/bin/bash\n[ "$*" = managername ] || exit 64\necho {manager}\n', encoding="utf-8")
+    (tools / "stat").write_text(
+        '#!/bin/bash\nexit 127\n' if console is None else
+        f'#!/bin/bash\n[ "$*" = "-f %Su /dev/console" ] || exit 64\necho {console}\n', encoding="utf-8")
     for tool in tools.iterdir():
         tool.chmod(0o755)
     return tools
@@ -552,7 +554,7 @@ GUI_SESSION = session_tools("Aqua", USER)  # a LaunchAgent in the runner user's 
 
 def run_worker(github: FakeGitHub, repo: Path, merge: str, units: list, *, fail_on: str = "-",
                child: int = 501, parent_status: str = "in_progress",
-               session: Path = GUI_SESSION) -> tuple[int, str, str]:
+               session: Path = GUI_SESSION, archive_profile: str = "") -> tuple[int, str, str]:
     work = Path(tempfile.mkdtemp(prefix="mgt-worker-", dir=TOOLS))
     (work / "units.json").write_text(json.dumps(units), encoding="utf-8")
     github.runs[f"actions/runs/{PARENT}/attempts/1"] = {"id": PARENT, "run_attempt": 1, "status": parent_status}
@@ -560,7 +562,7 @@ def run_worker(github: FakeGitHub, repo: Path, merge: str, units: list, *, fail_
            "PARENT": str(PARENT), "PARENT_ATTEMPT": "1", "MERGE_SHA": merge, "MGT_RACE_TOKEN": "secret-token",
            "MGT_RACE_UNITS": str(work / "units.json"), "MGT_RACE_PAUSE": "0.01", "MGT_RACE_POLL": "0.2",
            "RUNNER_TEMP": str(work), "RUNNER_NAME": "mgt-mac-ci", "GITHUB_STEP_SUMMARY": str(work / "summary"),
-           "FAIL_ON": fail_on}
+           "FAIL_ON": fail_on, "MGT_ARCHIVE_PROFILE": archive_profile}
     env["PATH"] = f"{session}{os.pathsep}{env.get('PATH', os.defpath)}"
     result = subprocess.run(["bash", "-eo", "pipefail", "-c", WORKER_PROGRAM], cwd=repo, env=env, text=True,
                             capture_output=True, timeout=120)
@@ -620,24 +622,44 @@ for unit in ("app", "tests-core-1of2"):
         "parent": PARENT, "attempt": 1, "side": "mac", "run": 501, "runner": "mgt-mac-ci", "unit": unit}
 assert result_of(github, "tests-alpha-1of1") is None  # the hosted twin's unit
 
+# A strict-capable worker verifies a fresh ZIP for each package before it succeeds.
+github.close()
+github = FakeGitHub(head)
+os.environ["GITHUB_API_URL"] = github.url
+log.write_text("", encoding="utf-8")
+strict_plan = [*plan[:1], {"id": "diagnostic-gamma", "kind": "diagnostic", "game": "gamma"}]
+code, out, _ = run_worker(github, repo, head, strict_plan, archive_profile="strict-python-lldb-v1")
+assert code == 0, out
+verifier_calls = [line for line in log.read_text(encoding="utf-8").splitlines() if line.startswith("verify ")]
+for call, name in zip(verifier_calls, ("all", "beta", "alpha", "gamma"), strict=True):
+    assert call.startswith(f"verify {name} --archive "), call
+    assert ("MacGamingTrainer.zip" if name == "all" else f"MacGamingTrainer-{name}.zip") in call, call
+    assert call.endswith("--require-python-free --require-lldb-free sdk=27.3"), call
+assert claimed_by(github, "app") == 501 and claimed_by(github, "diagnostic-gamma") == 501
+strict_records = {ref.rsplit("/", 1)[1]: github.commits[sha]["message"] for ref, sha in github.refs.items()}
+assert decided(verdicts(strict_records, [], {"501": worker(501)}, workers=[501], units=strict_plan)) == "pass"
+without_app_result = {key: value for key, value in strict_records.items() if key != "app-result"}
+assert decided(verdicts(without_app_result, [], {"501": worker(501, step="failure")}, workers=[501],
+                        units=strict_plan)) == "fail"
+
 # One unit fails: the worker records it, keeps claiming and running the rest,
 # and fails the step at the end (live runs 50214745488 and 50215461251).
 github.close()
 github = FakeGitHub(head)
 os.environ["GITHUB_API_URL"] = github.url
 log.write_text("", encoding="utf-8")
-quad = units_for("true", [], [DEADCELLS, HADES, HADES2])
-code, out, _ = run_worker(github, repo, head, quad, fail_on="hades")
-assert code != 0 and "tests-hades-1of1 on the Mac: FAILED" in out and "Failed on the Mac: tests-hades-1of1." in out, out
-assert log.read_text(encoding="utf-8").splitlines()[-1] == "run_macos_checks.sh --scope hades2 --shard 1/1"
+quad = units_for("true", [], [CEDAR, ELM, FIR])
+code, out, _ = run_worker(github, repo, head, quad, fail_on="elm")
+assert code != 0 and "tests-elm-1of1 on the Mac: FAILED" in out and "Failed on the Mac: tests-elm-1of1." in out, out
+assert log.read_text(encoding="utf-8").splitlines()[-1] == "run_macos_checks.sh --scope fir --shard 1/1"
 assert {u["id"]: claimed_by(github, u["id"]) for u in quad} == {u["id"]: 501 for u in quad}
 assert {u["id"]: result_of(github, u["id"])["result"] for u in quad} == {
-    "app": "pass", "tests-deadcells-1of1": "pass", "tests-hades-1of1": "fail", "tests-hades2-1of1": "pass"}
+    "app": "pass", "tests-cedar-1of1": "pass", "tests-elm-1of1": "fail", "tests-fir-1of1": "pass"}
 assert "token leaked" not in log.read_text(encoding="utf-8")
 # What the gate makes of exactly these records with the red worker job.
 WORKER_REFS = {ref.rsplit("/", 1)[1]: github.commits[sha]["message"] for ref, sha in github.refs.items()}
 assert verdicts(WORKER_REFS, [twin(u, "completed", "success", ran=False) for u in quad], red_worker, units=quad) == {
-    "app": "pass", "tests-deadcells-1of1": "pass", "tests-hades-1of1": "fail", "tests-hades2-1of1": "pass"}
+    "app": "pass", "tests-cedar-1of1": "pass", "tests-elm-1of1": "fail", "tests-fir-1of1": "pass"}
 # Two failures in a row stop the claiming: the rest stays for hosted twins.
 github.close()
 github = FakeGitHub(head)
@@ -700,28 +722,28 @@ github.close()
 # Without a logged-in GUI session (the Mac's LaunchDaemon) the worker leaves every
 # test unit that selects a test declaring MGT_MACOS_WINDOWS = 'gui-session' to its
 # hosted twin, asking the merge commit's own Tools/test_platform.py per scope and
-# shard (live runs 50215539659 and 50218333089 failed hades and hades2 there).
+# shard. The fake checkout has one all-GUI shard and one mixed pair.
 GUI_TEST = "MGT_PLATFORM = 'macos'\nMGT_MACOS_WINDOWS = 'gui-session'\n"
 PLAIN_TEST = "MGT_PLATFORM = 'macos'\n"
 classified, classified_head = worker_repo(log, {
     "Tools/test_platform.py": (Path(__file__).resolve().parents[1] / "Tools/test_platform.py").read_text(encoding="utf-8"),
     "tests/test_core_plain.py": PLAIN_TEST,
     "tests/test_core_linux.py": "",
-    **{f"Modules/{game}/module.json": "{}\n" for game in ("deadcells", "hades", "hades2")},
-    "Modules/deadcells/tests/test_deadcells_plain.py": PLAIN_TEST,
-    "Modules/hades/tests/test_hades_frontend.py": GUI_TEST,
-    "Modules/hades/tests/test_hades_plain.py": PLAIN_TEST,
+    **{f"Modules/{game}/module.json": "{}\n" for game in ("cedar", "elm", "fir")},
+    "Modules/cedar/tests/test_cedar_plain.py": PLAIN_TEST,
+    "Modules/elm/tests/test_elm_frontend.py": GUI_TEST,
+    "Modules/elm/tests/test_elm_plain.py": PLAIN_TEST,
     # Two shards of equal weight: the GUI test lands in 1/2 (sorted first), the plain one in 2/2.
-    "Modules/hades2/tests/test_hades2_a_gui.py": GUI_TEST,
-    "Modules/hades2/tests/test_hades2_b_plain.py": PLAIN_TEST,
+    "Modules/fir/tests/test_fir_a_gui.py": GUI_TEST,
+    "Modules/fir/tests/test_fir_b_plain.py": PLAIN_TEST,
 })
-mixed = units_for("true", [], [{"scope": "core", "shard": "1/1"}, DEADCELLS, HADES,
-                              {"scope": "hades2", "shard": "1/2"}, {"scope": "hades2", "shard": "2/2"}])
+mixed = units_for("true", [], [{"scope": "core", "shard": "1/1"}, CEDAR, ELM,
+                              {"scope": "fir", "shard": "1/2"}, {"scope": "fir", "shard": "2/2"}])
 MIXED_IDS = [u["id"] for u in mixed]
-assert MIXED_IDS == ["app", "tests-core-1of1", "tests-deadcells-1of1", "tests-hades-1of1",
-                     "tests-hades2-1of2", "tests-hades2-2of2"], MIXED_IDS
-NO_GUI_SKIPS = {"tests-hades-1of1": "Modules/hades/tests/test_hades_frontend.py",
-                "tests-hades2-1of2": "Modules/hades2/tests/test_hades2_a_gui.py"}
+assert MIXED_IDS == ["app", "tests-core-1of1", "tests-cedar-1of1", "tests-elm-1of1",
+                     "tests-fir-1of2", "tests-fir-2of2"], MIXED_IDS
+NO_GUI_SKIPS = {"tests-elm-1of1": "Modules/elm/tests/test_elm_frontend.py",
+                "tests-fir-1of2": "Modules/fir/tests/test_fir_a_gui.py"}
 for session in (session_tools("System", USER),           # a LaunchDaemon: launchd's system session
                 session_tools("Background", USER),       # a LaunchAgent outside any GUI login
                 session_tools("Aqua", f"not-{USER}"),    # a GUI login, but another user owns the console
@@ -739,11 +761,11 @@ for session in (session_tools("System", USER),           # a LaunchDaemon: launc
         assert claimed_by(github, unit) is None and result_of(github, unit) is None
     assert "No logged-in GUI session on this runner" in summary, summary
     assert {u: claimed_by(github, u) for u in MIXED_IDS if u not in NO_GUI_SKIPS} == {
-        "app": 501, "tests-core-1of1": 501, "tests-deadcells-1of1": 501, "tests-hades2-2of2": 501}, out
+        "app": 501, "tests-core-1of1": 501, "tests-cedar-1of1": 501, "tests-fir-2of2": 501}, out
     assert [c for c in log.read_text(encoding="utf-8").splitlines() if c.startswith("run_macos_checks.sh")] == [
-        "run_macos_checks.sh --scope deadcells --shard 1/1", "run_macos_checks.sh --scope hades2 --shard 2/2",
+        "run_macos_checks.sh --scope cedar --shard 1/1", "run_macos_checks.sh --scope fir --shard 2/2",
         "run_macos_checks.sh --scope core --shard 1/1"]
-    assert "left to hosted twins (no GUI session): tests-hades-1of1, tests-hades2-1of2" in summary, summary
+    assert "left to hosted twins (no GUI session): tests-elm-1of1, tests-fir-1of2" in summary, summary
 # The skipped units stay free for their hosted twins.
 twin_side = Race("secret-token", PREFIX, pause=0.01)
 assert all(twin_side.claim(unit, classified_head, {"side": "hosted", "run": PARENT}) is True for unit in NO_GUI_SKIPS)
@@ -759,11 +781,11 @@ assert {u: claimed_by(github, u) for u in MIXED_IDS} == {u: 501 for u in MIXED_I
 github.close()
 github = FakeGitHub(classified_head)
 os.environ["GITHUB_API_URL"] = github.url
-hades_only = units_for("true", [], [HADES])
+elm_only = units_for("true", [], [ELM])
 assert hosted.claim("app", classified_head, {"side": "hosted", "run": PARENT}) is True
-code, out, summary = run_worker(github, classified, classified_head, hades_only, session=session_tools("System", USER))
-assert code == 0 and "Mac worker passed: nothing; left to hosted twins (no GUI session): tests-hades-1of1" in out, out
-assert "claimed every unit first" not in out and claimed_by(github, "tests-hades-1of1") is None
+code, out, summary = run_worker(github, classified, classified_head, elm_only, session=session_tools("System", USER))
+assert code == 0 and "Mac worker passed: nothing; left to hosted twins (no GUI session): tests-elm-1of1" in out, out
+assert "claimed every unit first" not in out and claimed_by(github, "tests-elm-1of1") is None
 # A merge commit that cannot say which tests need a GUI session (no classifier
 # here): every test unit stays with its hosted twin, build units still run.
 github.close()
@@ -852,7 +874,7 @@ for changes in ({"RUNNER_2_ID": "31"}, {"RUNNER_2_ID": "31", "WINDOW_LOCK": "fal
     assert not ok and "app: fail" in out, (changes, out)
 
 # The attempt-1 gate logs each new set of claim commits for a later rerun.
-assert f"MGT_RACE_CLAIMS " in out
+assert "MGT_RACE_CLAIMS " in out
 ok, out, _ = gate(api_fixtures(mixed_claims, mixed_jobs, {"501": worker(501)}))
 logged_lines = [line for line in out.splitlines() if line.startswith("MGT_RACE_CLAIMS ")]
 assert len(logged_lines) == 1, out
@@ -864,12 +886,12 @@ assert [line.split(" ", 1)[1] for line in out.splitlines() if line.startswith("M
 # The polling step with per-unit Mac results: the worker's records are read like
 # claims, each unit scored on its own, and the logged set includes the results.
 TRIO_ENV = {"RACE_UNITS": json.dumps(TRIO), "APP_PLANNED": "true", "DIAGNOSTICS_PLANNED": "[]",
-            "MACOS_JOBS_PLANNED": json.dumps([DEADCELLS, HADES])}
+            "MACOS_JOBS_PLANNED": json.dumps([CEDAR, ELM])}
 ok, out, _ = gate(api_fixtures({**TRIO_CLAIMS, **TRIO_RESULTS}, lost, red_worker), **TRIO_ENV)
 assert not ok, out
 for line in ("app: pass, ran on the trusted Mac mgt-mac-ci (Xcode 27.3)",
-             "tests-deadcells-1of1: pass, ran on the trusted Mac mgt-mac-ci (Xcode 27.3)",
-             "tests-hades-1of1: fail, failed on the Mac (worker run 501)"):
+             "tests-cedar-1of1: pass, ran on the trusted Mac mgt-mac-ci (Xcode 27.3)",
+             "tests-elm-1of1: fail, failed on the Mac (worker run 501)"):
     assert line in out, (line, out)
 logged = json.loads([line for line in out.splitlines() if line.startswith("MGT_RACE_CLAIMS ")][-1].split(" ", 1)[1])
 assert set(logged) == set(TRIO_CLAIMS) | set(TRIO_RESULTS), logged
@@ -884,7 +906,7 @@ def only_refs(fixtures: dict, names: set) -> dict:
 every = api_fixtures(all_pass, lost, running)
 trio_phases = [only_refs(every, set(TRIO_CLAIMS)), only_refs(every, set(TRIO_CLAIMS) | {"app-result"}), every]
 ok, out, _ = gate(trio_phases, **TRIO_ENV)
-assert ok and out.count("Waiting for:") == 2 and "Waiting for: tests-deadcells-1of1 (running on the Mac)" in out, out
+assert ok and out.count("Waiting for:") == 2 and "Waiting for: tests-cedar-1of1 (running on the Mac)" in out, out
 
 
 # ------------------------------------------- "Re-run failed jobs" after a race
@@ -990,19 +1012,19 @@ assert not rerun_plan(attempt_one(mixed_claims, won, {"501": worker(501)}), RACE
 # Per-unit Mac results: only the unit that failed on the Mac reruns hosted; the
 # ones that passed beside it are kept, from the refs or from the logged records.
 TRIO_RERUN = {"RACE_UNITS": json.dumps(TRIO), "APP_PLANNED": "true", "DIAGNOSTICS_PLANNED": "[]",
-              "MACOS_JOBS_PLANNED": json.dumps([DEADCELLS, HADES])}
-HADES_ONLY = {"passed": '["app","tests-deadcells-1of1"]', "app": "false", "diagnostics": "[]",
-              "macos_jobs": json.dumps([HADES], separators=(",", ":"))}
+              "MACOS_JOBS_PLANNED": json.dumps([CEDAR, ELM])}
+ELM_ONLY = {"passed": '["app","tests-cedar-1of1"]', "app": "false", "diagnostics": "[]",
+              "macos_jobs": json.dumps([ELM], separators=(",", ":"))}
 trio_records = {**TRIO_CLAIMS, **TRIO_RESULTS}
 for fixtures in (attempt_one(trio_records, lost, red_worker),
                  attempt_one(trio_records, lost, red_worker, refs=False, log=gate_log(trio_records))):
     ok, plan, text, _ = rerun_plan(fixtures, **TRIO_RERUN)
-    assert ok and plan == HADES_ONLY, (plan, text)
+    assert ok and plan == ELM_ONLY, (plan, text)
 # The worker's last results came after the gate stopped: race_cleanup's log has
 # them (it logs the final records before deleting the refs), and wins over the gate's.
 CLEANUP_JOB_ID = 778
 shas = {unit: f"{index:040x}" for index, (unit, _) in enumerate(sorted(trio_records.items()))}
-early = {k: v for k, v in shas.items() if k != "tests-deadcells-1of1-result"}
+early = {k: v for k, v in shas.items() if k != "tests-cedar-1of1-result"}
 late = attempt_one(trio_records, lost, red_worker, refs=False,
                    log=f"2026-12-18T03:31:00.0000000Z MGT_RACE_CLAIMS {json.dumps(early, separators=(',', ':'))}\n")
 late[JOBS_KEY]["jobs"].append({"name": "race_cleanup", "id": CLEANUP_JOB_ID, "run_attempt": 1, "status": "completed",
@@ -1013,10 +1035,10 @@ assert ok and plan["passed"] == '["app"]' and "attempt 1 gate log" in text, (pla
 late[f"actions/jobs/{CLEANUP_JOB_ID}/logs"] = {
     "raw": f"2026-12-18T03:58:00.0000000Z MGT_RACE_CLAIMS {json.dumps(shas, separators=(',', ':'))}\n"}
 ok, plan, text, _ = rerun_plan(late, **TRIO_RERUN)
-assert ok and plan == HADES_ONLY and "attempt 1 cleanup log" in text, (plan, text)
+assert ok and plan == ELM_ONLY and "attempt 1 cleanup log" in text, (plan, text)
 # A claimed unit whose result never came: reruns hosted.
-ok, plan, text, _ = rerun_plan(attempt_one({**TRIO_CLAIMS, **no_hades}, lost, red_worker), **TRIO_RERUN)
-assert ok and plan == HADES_ONLY, (plan, text)
+ok, plan, text, _ = rerun_plan(attempt_one({**TRIO_CLAIMS, **no_elm}, lost, red_worker), **TRIO_RERUN)
+assert ok and plan == ELM_ONLY, (plan, text)
 
 # The gate after a failed-only rerun: kept units plus exactly the hosted rest.
 RERUN_GATE = {**RACE_ENV, "GITHUB_RUN_ATTEMPT": "2", "RACE": "skipped", "RERUN_PLAN": "success"}
@@ -1058,10 +1080,10 @@ assert not rerun_gate(MAC_FAILED, APP="success", TESTS="success", RACE_UNITS=jso
 ok, plan, _, _ = rerun_plan(attempt_one(mixed_claims, won, dead_mac, refs=False, log=gate_log(mixed_claims)))
 assert ok and rerun_gate(plan, APP="success", TESTS="success")[0]
 assert not rerun_gate(plan, APP="success", TESTS="skipped")[0]
-# And for per-unit Mac results: only the Hades shard ran hosted, and that passes.
-assert rerun_gate(HADES_ONLY, **TRIO_RERUN, TESTS="success")[0]
-assert not rerun_gate(HADES_ONLY, **TRIO_RERUN, TESTS="failure")[0]
-assert not rerun_gate(HADES_ONLY, **TRIO_RERUN, TESTS="success", APP="success")[0]
+# And for per-unit Mac results: only the elm shard ran hosted, and that passes.
+assert rerun_gate(ELM_ONLY, **TRIO_RERUN, TESTS="success")[0]
+assert not rerun_gate(ELM_ONLY, **TRIO_RERUN, TESTS="failure")[0]
+assert not rerun_gate(ELM_ONLY, **TRIO_RERUN, TESTS="success", APP="success")[0]
 # "Re-run all jobs": race re-runs as skipped without outputs; the whole plan runs hosted.
 full = {**RACE_ENV, "GITHUB_RUN_ATTEMPT": "2", "RACE": "skipped", "RACE_ENABLED": "", "RACE_UNITS": "",
         "WORKERS": "", "RERUN_PLAN": "skipped", "APP": "success", "TESTS": "success"}
@@ -1103,7 +1125,8 @@ assert out["workers"] == "[501]" and out["window_lock"] == "false", out
 assert len(log) == 1 and not any("/contents/" in c["url"] for c in log), log
 request = json.loads(log[0]["data"])
 assert request["ref"] == "main" and set(request["inputs"]) == {
-    "parent", "attempt", "pr", "base", "sha", "deadline", "nonce", "worker"}
+    "parent", "attempt", "pr", "base", "sha", "deadline", "nonce", "worker", "archive_profile"}
+assert request["inputs"]["archive_profile"] == "strict-python-lldb-v1"
 go = json.loads((temp / "build2-race-go.json").read_text(encoding="utf-8"))
 assert go["units"] == APP_PLAN and go["workers"] == [{"child": "501", "nonce": request["inputs"]["nonce"], "worker": "1"}]
 # The GO the parent writes is exactly what that worker accepts, and no other.
@@ -1133,15 +1156,25 @@ for fixtures in ({DISPATCH: STARTED},
 # The gate and rerun_plan rebuild the slots from offer_mac's window_lock output.
 assert PARENT_TEXT.count("WINDOW_LOCK: ${{ needs.offer_mac.outputs.window_lock }}") == 2
 assert PARENT_TEXT.count('--arg window_lock "${WINDOW_LOCK:-false}"') == 2
+# A tests-only plan does not require a newer worker.
+tests_only = [unit for unit in APP_PLAN if unit["kind"] == "tests"]
+_, out, log, temp = offer({DISPATCH: STARTED}, UNITS=json.dumps(tests_only))
+assert out["workers"] == "[501]"
+assert "archive_profile" not in json.loads(log[0]["data"])["inputs"]
+assert json.loads((temp / "build2-race-go.json").read_text(encoding="utf-8"))["units"] == tests_only
 # main's worker refuses the dispatch (it predates the race): no GO, hosted twins
 # run everything, and the run says so in a warning instead of silently.
 REFUSED = "GitHub refused to start Mac workers (HTTP 422); this run uses hosted Macs only."
 _, out, log, temp = offer({DISPATCH: {"status": 422, "body": {"message": "Unexpected inputs provided"}}})
+assert json.loads(log[0]["data"])["inputs"]["archive_profile"] == "strict-python-lldb-v1"
 assert out["workers"] == "[]" and not (temp / "build2-race-go.json").exists()
 assert f"::warning title=No Mac workers::{REFUSED}" in OFFER_TEXT[0], OFFER_TEXT[0]
 # GitHub did not answer at all: hosted only, with its own warning.
 _, out, log, temp = offer({})
+assert json.loads(log[0]["data"])["inputs"]["archive_profile"] == "strict-python-lldb-v1"
 assert out["workers"] == "[]" and not (temp / "build2-race-go.json").exists()
+assert decided(verdicts(MAC, [], {"501": worker(501)}, workers=json.loads(out["workers"]))) == "fail"
+assert decided(verdicts(HOSTED, all_twins_won, workers=json.loads(out["workers"]))) == "pass"
 assert "::warning title=No Mac workers::GitHub did not answer" in OFFER_TEXT[0], OFFER_TEXT[0]
 # A success answer that names no usable worker run (or names this run) starts nothing.
 for body in ({"workflow_run_id": PARENT}, None, {}):

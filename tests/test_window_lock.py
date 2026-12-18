@@ -181,13 +181,11 @@ def check_declarations(work):
         first.wait(10)
 
 
-# Tests seen failing only without a logged-in GUI session (the self-hosted Mac's
-# LaunchDaemon; Mac worker runs 50215539659 and 50218333089) declare it, so the
-# Mac worker leaves their units to hosted twins. Units it may still claim select none.
+# Tests marked GUI-session require the logged-in user; unrelated shards may still run.
 GUI_SESSION_TESTS = [
-    "Modules/hades/tests/test_hades_frontend.py",
-    "Modules/hades2/tests/test_hades2_model_flow.py",
-    "Modules/hades2/tests/test_hades2_save_journeys_macos.py",
+    "Modules/elm/tests/test_elm_frontend.py",
+    "Modules/fir/tests/test_fir_model_flow.py",
+    "Modules/fir/tests/test_fir_save_journeys_macos.py",
 ]
 
 
@@ -195,22 +193,39 @@ def check_gui_session_classification(work):
     sys.path.insert(0, str(ROOT / "Tools"))
     from test_platform import needs_gui_session, select_tests, windows_for_test
 
+    fixture = work / "gui-session-planner"
+    (fixture / "Tools").mkdir(parents=True)
+    shutil.copy2(ROOT / "Tools" / "test_platform.py", fixture / "Tools" / "test_platform.py")
+    for scope in ("cedar", "elm", "fir"):
+        module = fixture / "Modules" / scope
+        module.mkdir(parents=True)
+        (module / "module.json").write_text("{}\n", encoding="utf-8")
+    plain_tests = ("tests/test_core_plain.py", "Modules/cedar/tests/test_cedar_plain.py",
+                   "Modules/elm/tests/test_elm_plain.py", "Modules/fir/tests/test_fir_plain.py")
+    for test in (*GUI_SESSION_TESTS, *plain_tests):
+        path = fixture / test
+        path.parent.mkdir(parents=True, exist_ok=True)
+        marker = "MGT_MACOS_WINDOWS = 'gui-session'\n" if test in GUI_SESSION_TESTS else ""
+        path.write_text("MGT_PLATFORM = 'macos'\n" + marker, encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(fixture)], check=True)
+    subprocess.run(["git", "-C", str(fixture), "add", "."], check=True)
+
     for test in GUI_SESSION_TESTS:
-        assert windows_for_test(ROOT / test) == "gui-session", test
-    every = select_tests("macos", root=ROOT, scope="all")
-    assert needs_gui_session(every, root=ROOT) == sorted(GUI_SESSION_TESTS, key=every.index), every
+        assert windows_for_test(fixture / test) == "gui-session", test
+    every = select_tests("macos", root=fixture, scope="all")
+    assert needs_gui_session(every, root=fixture) == sorted(GUI_SESSION_TESTS, key=every.index), every
 
     def gui_tests(*args):
-        query = subprocess.run([sys.executable, str(ROOT / "Tools/test_platform.py"), "macos", *args,
-                                "--needs-gui-session"], cwd=ROOT, capture_output=True, text=True)
+        query = subprocess.run([sys.executable, "Tools/test_platform.py", "macos", *args,
+                                "--needs-gui-session"], cwd=fixture, capture_output=True, text=True)
         assert query.returncode == 0, query
         return query.stdout.split()
 
-    assert gui_tests("--scope", "hades", "--shard", "1/1") == GUI_SESSION_TESTS[:1]
-    assert gui_tests("--scope", "hades2", "--shard", "1/1") == GUI_SESSION_TESTS[1:]
-    assert sorted(gui_tests("--scope", "hades2", "--shard", "1/2") +
-                  gui_tests("--scope", "hades2", "--shard", "2/2")) == GUI_SESSION_TESTS[1:]
-    for scope in ("core", "deadcells"):
+    assert gui_tests("--scope", "elm", "--shard", "1/1") == GUI_SESSION_TESTS[:1]
+    assert gui_tests("--scope", "fir", "--shard", "1/1") == GUI_SESSION_TESTS[1:]
+    assert sorted(gui_tests("--scope", "fir", "--shard", "1/2") +
+                  gui_tests("--scope", "fir", "--shard", "2/2")) == GUI_SESSION_TESTS[1:]
+    for scope in ("core", "cedar"):
         assert gui_tests("--scope", scope) == [], scope
         assert gui_tests("--scope", scope, "--shard", "1/2") == gui_tests("--scope", scope, "--shard", "2/2") == []
     # A malformed declaration is an error, never "needs none" (the worker then skips the unit).
