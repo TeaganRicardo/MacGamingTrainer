@@ -50,3 +50,58 @@ Keep job authorization and result acceptance in trusted code outside the PR. Sam
 Keep the claim-then-GO handshake for every unit; do not let an ordinary PR enqueue self-hosted work directly. After a claim, exactly one side runs the unit and its result is final for the attempt: a local failure, cancellation or missing receipt stays a failed required check, not a hidden hosted retry, and ambiguous claims must not start two copies. A manual **Re-run all jobs** sends every unit hosted; **Re-run failed jobs** keeps only units whose winner verifiably passed and runs the rest hosted. Reject stale attempts, mismatched unit inventories, skipped planned units and unverifiable winners; surface actual execution on the final gate.
 
 Promote one lane only after successful measured local and hosted controls plus dry comparisons of busy/missing runner, wrong SHA, superseded attempt, and failed build/test. Do not change the required job names. Track capacity savings and semantic coverage separately from the reduced test-entry count.
+
+## More runners on the same Mac
+
+The Mac can run up to three runner instances: `mgt-mac-ci` (id 22, label `mgt-local-xcode-27-3`) plus `mgt-mac-ci-2` and `mgt-mac-ci-3`, each with a single label of its own, `mgt-local-mac-2` / `mgt-local-mac-3`, and no default labels. Only Build 2's race targets those labels: a worker's slot fixes its label and the one runner it accepts, and slot 2 or 3 is used only when the repository variable `MGT_LOCAL_RUNNER_N_ID` holds that runner's id and the merge commit has the window lock below (see **Runner slots** in the race design). Every other workflow targets `mgt-local-xcode-27-3` or hosted labels, so an extra instance never takes a job before the window lock exists. This section covers the Mac side.
+
+### What the instances share, and the window lock
+
+All instances run as the hidden user `_mgtci` from LaunchDaemons in the system domain, with no login (Aqua) session: windows that tests create never appear on the owner's screen. They share one window server connection policy, accessibility and focus state, and one process table, in which the Host finds game processes system-wide by name (`Sources/Backend/State/BackendTargetProbe.swift`), so two fixture "games" with the same name at once would make discovery ambiguous. Builds and caches are safe to share: `Tools/run_macos_checks.sh` gives every lane a private `HOME` and `TMPDIR`, the Swift library cache lives under each runner's `RUNNER_TEMP` and locks entries with `flock`, the pinned Python runtime download is written atomically, and nothing uses Xcode DerivedData or simulators.
+
+So `Tools/run_macos_checks.sh` runs each macOS test that may open windows under a machine-wide lock, `Tools/ci_runner/window_lock.py`, one test at a time across all instances; checkout, setup, builds and tests that declare `MGT_MACOS_WINDOWS = 'none'` run in parallel. A test may declare that only if it, and everything it starts, opens no window, panel or menu, activates no app, needs no focus and starts no fixture game process that the Host discovers by name. Undeclared tests take the lock, so today every test does; declaring tests is how parallel test time is gained.
+
+- Lock file: `/private/var/mgt-ci/locks/macos-window.lock` (directory mode 700, owned by `_mgtci`; every instance runs as that user). Override with `MGT_MAC_LOCK_DIR`; `MGT_MAC_WINDOW_LOCK=0` turns it off. It is active only on a self-hosted macOS runner (or when `MGT_MAC_LOCK_DIR` is set); hosted runners and developer machines skip it.
+- It is a kernel `flock`: a holder that exits or is killed (job cancelled, runner restarted) releases it at once, so it never goes stale. A holder that is alive but stuck stops its own test after `MGT_MAC_LOCK_MAX_HOLD_SECONDS` (default 2400, below the 45-minute job timeout) and fails it.
+- A waiter logs who holds it every minute and gives up after `MGT_MAC_LOCK_WAIT_SECONDS` (default 1800), failing that test with exit 75. If the lock cannot be opened, the window test does not run and the job reports exit 73.
+- `python3 Tools/ci_runner/window_lock.py status` (as `_mgtci`) shows the holder.
+
+### Add or remove instances (owner, with sudo)
+
+`Tools/ci_runner/add_mac_runner.sh` reads no other repository file, so it can run from a checkout or from a copy fetched at a pinned commit. With a registration token (from **Settings > Actions > Runners > New self-hosted runner**, or `gh api -X POST repos/TeaganRicardo/MacGamingTrainer/actions/runners/registration-token --jq .token`; valid one hour):
+
+```sh
+gh api -X POST repos/TeaganRicardo/MacGamingTrainer/actions/runners/registration-token --jq .token |
+  sudo bash Tools/ci_runner/add_mac_runner.sh 2 --allow-debugging
+gh variable set MGT_LOCAL_RUNNER_2_ID -R TeaganRicardo/MacGamingTrainer --body \
+  "$(gh api repos/TeaganRicardo/MacGamingTrainer/actions/runners --jq '.runners[] | select(.name == "mgt-mac-ci-2") | .id')"
+```
+
+The token comes from `MGT_RUNNER_TOKEN` if exported, else one line of standard input when that is not a terminal (as above), else a hidden prompt. It is never a command-line argument and never written to disk; anything that does not look like a token stops the script before it changes anything. For each instance N the script refuses if `/private/var/mgt-ci/runner-N`, `/Library/LaunchDaemons/com.mgt.actions.macos.N.plist` or `/private/var/log/mgt-ci-service-N` exists or the job is loaded (checked for every N before any change); creates the shared lock directory `/private/var/mgt-ci/locks` if missing; copies the runner binaries from `runner-live` (no credentials, `_work`, `_diag`, logs or self-update backups `bin.*`/`externals.*` unless `bin` links to one); registers `mgt-mac-ci-N` with `--labels mgt-local-mac-N --no-default-labels`; writes the LaunchDaemon from the existing `com.mgt.actions.macos.plist`, changing only its label, paths and `TMPDIR`; and **starts** it (`--no-start` leaves it installed but disabled). It idles until the variable and the window lock let Build 2 use it. It never changes `runner-live` or `com.mgt.actions.macos`. Stop and start again with:
+
+```sh
+sudo bash Tools/ci_runner/add_mac_runner.sh --stop 2
+sudo bash Tools/ci_runner/add_mac_runner.sh --start 2
+```
+
+Undo:
+
+```sh
+sudo bash Tools/ci_runner/add_mac_runner.sh --remove 2
+gh variable delete MGT_LOCAL_RUNNER_2_ID -R TeaganRicardo/MacGamingTrainer
+```
+
+`--remove` stops and deletes the LaunchDaemon, unregisters the runner with a removal token read the same way as the registration token (`gh api -X POST repos/TeaganRicardo/MacGamingTrainer/actions/runners/remove-token --jq .token | sudo bash ... --remove 2`; an empty token skips this, then delete it on the runner's page on GitHub), and deletes `runner-N` and its log folder. Without the variable, Build 2 stops using slot N at once, even while the instance still runs.
+
+### Debugging permission for LLDB tests
+
+The Hades II tests run LLDB against their own fixture processes. A LaunchDaemon job has no login session in which macOS could ask for permission, so they fail with "non-interactive debug session, cannot get permission to debug processes" unless developer mode is on and the runner user is in the `_developer` group (DevToolsSecurity(8)). `--allow-debugging` (alone, or with the runners to add) does both, idempotently, and prints what it changed:
+
+- `DevToolsSecurity -enable` if `DevToolsSecurity -status` is not already enabled. Undo: `sudo DevToolsSecurity -disable` (only if the script turned it on).
+- `dseditgroup -o edit -a _mgtci -t user _developer` if `_mgtci` is not already a member. Undo: `sudo dseditgroup -o edit -d _mgtci -t user _developer`.
+
+A daemon gets the group when it starts, so instances added in the same run have it. A runner that is already running gets it at its next restart; the script never restarts one mid-job. `sudo bash Tools/ci_runner/add_mac_runner.sh --restart-idle 1` restarts `mgt-mac-ci` (or `2`, `3`) only if no `Runner.Worker` runs under its daemon, and otherwise says to try again later.
+
+### How many
+
+The Mac is an M1 Max with 10 cores (8 performance, 2 efficiency), 32 GB of memory and about 1.2 TB free. Swift builds use most performance cores, and today every test takes the window lock, so a second instance mostly overlaps one job's build and setup with another's tests. Start with two (`mgt-mac-ci` and `mgt-mac-ci-2`); add a third once tests declare `MGT_MACOS_WINDOWS = 'none'` and the measured wait on the lock is low.
