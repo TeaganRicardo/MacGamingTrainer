@@ -8,7 +8,7 @@
     "adapter": "games.reference_fixture.adapter:ReferenceFixtureAdapter"
   },
   "commandContract": {
-    "metadata": "games.reference_fixture.command_contract:command_metadata",
+    "metadata": "commands.json",
     "enumName": "ReferenceFixtureCommand",
     "defaultTimeoutSeconds": 6.0
   },
@@ -51,6 +51,10 @@
     {
       "source": "frontend/Presentation/Localization/reference_fixture.en.json",
       "destination": "reference_fixture.en.json"
+    },
+    {
+      "source": "commands.json",
+      "destination": "commands.json"
     }
   ]
 }

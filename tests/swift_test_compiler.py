@@ -816,5 +816,9 @@ def compile_swift_test(
                 / resource["destination"]
             )
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(resource["source"], destination)
+            source = Path(resource["source"])
+            # A resource already in its fixture destination needs no copy,
+            # including through macOS's /var and /private/var aliases.
+            if not destination.exists() or not source.samefile(destination):
+                shutil.copy2(source, destination)
     return output_path

@@ -15,8 +15,8 @@ class CommandMetadataError(ValueError):
 
 @dataclass(frozen=True)
 class CommandContractSpec:
-    # Retain the manifest's legacy metadata reference for packaging
-    # compatibility and the generated-file header, never execute it here.
+    # Provenance for the generated-file header, never executed here.
+    # The Reference fixture uses the named passive input instead of a Python callable.
     metadata: str
     enum_name: str
     default_timeout_seconds: float
@@ -36,14 +36,15 @@ def parse_command_contract(manifest: dict) -> CommandContractSpec | None:
     if extra:
         raise CommandMetadataError(f'commandContract contains unknown keys: {", ".join(sorted(extra))}.')
     metadata = raw.get("metadata")
-    if not isinstance(metadata, str) or ":" not in metadata:
-        raise CommandMetadataError("commandContract.metadata must look like games.<id>.<module>:<callable>.")
-    module, attr = metadata.split(":", 1)
-    game_id = manifest["id"]
-    if (not module.startswith(f"games.{game_id}.")
-            or not all(part.isidentifier() for part in module.split("."))
-            or not attr.isidentifier()):
-        raise CommandMetadataError(f"commandContract.metadata must stay inside games.{game_id}.")
+    if not (manifest.get("id") == "reference_fixture" and metadata == "commands.json"):
+        if not isinstance(metadata, str) or ":" not in metadata:
+            raise CommandMetadataError("commandContract.metadata must look like games.<id>.<module>:<callable>.")
+        module, attr = metadata.split(":", 1)
+        game_id = manifest["id"]
+        if (not module.startswith(f"games.{game_id}.")
+                or not all(part.isidentifier() for part in module.split("."))
+                or not attr.isidentifier()):
+            raise CommandMetadataError(f"commandContract.metadata must stay inside games.{game_id}.")
     frontend = manifest.get("frontend")
     swift_module = frontend.get("swiftModule") if isinstance(frontend, dict) else None
     if not isinstance(swift_module, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", swift_module):

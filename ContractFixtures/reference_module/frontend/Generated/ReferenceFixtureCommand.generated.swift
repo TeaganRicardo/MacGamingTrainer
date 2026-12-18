@@ -1,4 +1,4 @@
-// Generated from games.reference_fixture.command_contract. Do not edit.
+// Generated from commands.json. Do not edit.
 import Foundation
 import TrainerCore
 

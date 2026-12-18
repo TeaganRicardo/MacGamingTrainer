@@ -30,6 +30,7 @@ def test_per_module_app_resource_namespacing() -> None:
             (frontend_dir / "Module.swift").write_text("// stub\n", encoding="utf-8")
             res = mod_dir / "resource.json"
             res.write_text("{}\n", encoding="utf-8")
+            (mod_dir / "commands.json").write_text(json.dumps([{"name": mod_id}]), encoding="utf-8")
             (mod_dir / "module.json").write_text(
                 json.dumps(
                     {
@@ -50,7 +51,8 @@ def test_per_module_app_resource_namespacing() -> None:
                             "bundleIdentifier": f"com.example.{mod_id}",
                         },
                         "appResources": [
-                            {"source": "resource.json", "destination": dest}
+                            {"source": "resource.json", "destination": dest},
+                            {"source": "commands.json", "destination": "commands.json"},
                         ],
                     }
                 ),
@@ -71,6 +73,9 @@ def test_per_module_app_resource_namespacing() -> None:
         (root / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "TestApp"}))
         shutil.copytree(ROOT / "Tools", root / "Tools")
         shutil.copytree(ROOT / "Backend/core", root / "Backend/core")
+        shutil.copytree(ROOT / "Resources/Localization", root / "Resources/Localization")
+        (root / "Backend/games").mkdir()
+        shutil.copy2(ROOT / "Backend/games/__init__.py", root / "Backend/games/__init__.py")
         result = subprocess.run(
             [sys.executable, str(root / "Tools/product_support.py"), "all"],
             cwd=root,
@@ -80,7 +85,21 @@ def test_per_module_app_resource_namespacing() -> None:
         assert result.returncode == 0, result.stdout + result.stderr
         normalized = json.loads(result.stdout)
         destinations = [item["destination"] for item in normalized["appResources"]]
-        assert destinations == ["Modules/alpha/Shared.json", "Modules/beta/shared.json"], destinations
+        assert destinations == [
+            "Modules/alpha/Shared.json", "Modules/alpha/commands.json",
+            "Modules/beta/shared.json", "Modules/beta/commands.json",
+        ], destinations
+
+        selected = subprocess.run(
+            [sys.executable, str(root / "Tools/product_support.py"), "alpha"],
+            cwd=root, capture_output=True, text=True, check=True,
+        )
+        from package_app import stage_runtime
+
+        resources = root / "Alpha.app/Contents/Resources"
+        stage_runtime(json.loads(selected.stdout), root, resources)
+        assert (resources / "Modules/alpha/commands.json").read_bytes() == (root / "Modules/alpha/commands.json").read_bytes()
+        assert not (resources / "Modules/beta/commands.json").exists()
 
         # Intra-module case-insensitive collision must still fail.
         dup_manifest = root / "Modules/alpha/module.json"

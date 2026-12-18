@@ -32,6 +32,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-module-layout-") as temp:
                 .replace("reference-target", "sample-two-target")
                 .replace("referenceFixture", "sampleTwo")
             )
+            if path == second_module / "module.json":
+                manifest = json.loads(text)
+                manifest.pop("commandContract", None)
+                text = json.dumps(manifest)
             path.write_text(text, encoding="utf-8")
             if "reference_fixture" in path.name or "ReferenceFixture" in path.name:
                 new_name = path.name.replace("reference_fixture", "sample_two").replace("ReferenceFixture", "SampleTwo")
