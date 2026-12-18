@@ -7,46 +7,40 @@ from pathlib import Path
 import tempfile
 from unittest.mock import patch
 
-from hades_lua_fixture import PersistentGameLua, adapter_for
-from games.hades.recovery import HadesRecoveryJournal
-from games.hades.schema import default_preferences
+from hades_connected_vectors import defaults, host_state, observation, receipt
 from portable_worker_fixture import launch_worker_fixture
 
-class Recorded(PersistentGameLua):
-    def execute(self, source, *, mutating=False):
-        reply = super().execute(source, mutating=mutating)
-        self.rows.append(copy.deepcopy(reply))
-        return reply
+
+def scenarios():
+    cases, expected = {}, {}
+    for scene in ("house", "run"):
+        start = observation(scene)
+        resources = {"Gems": 3} if scene == "house" else {}
+        restored = dict(start, health=28, healthLock={"current": 28, "max": 50}, healthLocked=True,
+                        money=75, moneyLock=75, moneyLocked=True, rerolls=0, rerollsLock=0, rerollsLocked=True,
+                        resourceLocks=resources, resources=start["resources"] | resources)
+        cleared = dict(start, health=28, money=75, rerolls=0, resources=restored["resources"])
+        prefs = defaults(healthLock={"current": 28, "max": 50}, moneyLock=75, rerollsLock=0, resourceLocks=resources)
+        apply = {"health": {"current": 28, "max": 50}, "money": 75, "rerolls": 0}
+        clear = dict.fromkeys(("health", "money", "rerolls"))
+        if scene == "house":
+            apply["resourceLocks"], clear["resourceLocks"] = resources, {}
+        for step, initial, result, desired, sent in (
+            ("restore", start, restored, prefs, [apply]),
+            ("retained", restored, restored, prefs, []),
+            ("clear", restored, cleared, defaults(), [clear]),
+        ):
+            name = scene + step
+            cases[name] = {"desired": desired, "initial": receipt("configure", initial),
+                           "reply": receipt("configure_locks", result)}
+            expected[name] = (host_state(result), sent)
+    return cases, expected
 
 
-def baseline(home, scene):
-    game = Recorded()
-    game.native("RoomSetData = {}; " + ("CurrentDeathAreaRoom = { Name = 'DeathArea' }" if scene == "house"
-                                       else "CurrentRun.CurrentRoom = { Name = 'RoomOpening' }"))
-    adapter, runtime, _, store = adapter_for(home, game)
-    desired = dict(default_preferences(), healthLock=dict(current=28, max=50), moneyLock=75,
-                   rerollsLock=0, resourceLocks={"Gems": 3} if scene == "house" else {})
-    try:
-        for step, values in (("restore", desired), ("retained", desired), ("clear", default_preferences())):
-            store.save(values)
-            game.rows = []
-            with patch.object(runtime, "command", wraps=runtime.command) as commands:
-                state = adapter.dispatch("connect", {}, step)
-            assert state["scene"] == scene and store.load() == values
-            assert [c.args[0] for c in commands.call_args_list] == ([] if step == "retained" else ["configure_locks"])
-            cases[scene + step] = dict(desired=values, initial=game.rows[0], reply=game.rows[-1])
-            expected[scene + step] = (state, [c.args[1] for c in commands.call_args_list])
-            adapter.dispatch("disconnect", {}, "detach")
-    finally:
-        adapter.close()
-
-
-cases, expected = {}, {}
 def run(binary):
     with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp):
         root = Path(tmp)
-        for scene in ("house", "run"):
-            baseline(root / scene, scene)
+        cases, expected = scenarios()
         # Change the returned observation, not the saved document. A partial
         # handshake, stale owner or lost ACK must not retire the pending row.
         failures = {"lost": "outcome_unknown", "lostAck": "restart_required", "wrongHero": "outcome_unknown",
@@ -77,7 +71,8 @@ def run(binary):
         outputs = {row["name"]: row for row in map(json.loads, result.stdout.splitlines())}
         assert outputs.keys() == cases.keys()
         for name, row in outputs.items():
-            marker = HadesRecoveryJournal(root / name).describe()
+            marker_file = root / name
+            marker = json.loads(marker_file.read_bytes()) if marker_file.exists() else None
             assert row["error"] == failures.get(name), row
             if name in expected:
                 state, sent = expected[name]
@@ -96,7 +91,11 @@ def run(binary):
             else:
                 assert not row["ack"] and row["state"] is None and len(row["sent"]) == 1
                 assert marker["method"] == "configure_locks"
-                assert marker["outcome"] == ("confirmed" if name == "lostAck" else "unknown")
+                assert marker.get("outcome", "unknown") == ("confirmed" if name == "lostAck" else "unknown")
+                if name == "lostAck":
+                    assert marker["schemaVersion"] == 2 and marker["receipt"]["ackId"]
+                else:
+                    assert set(marker) == {"pid", "identity", "method"}
                 continue
             assert marker is None
         print("hades_connected_locks_ok", len(outputs))

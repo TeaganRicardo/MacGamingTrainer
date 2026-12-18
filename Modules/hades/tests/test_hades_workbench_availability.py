@@ -14,7 +14,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+ROOT = Path(__file__).resolve().parents[3]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
+from manifest_contract import HOST_PROTOCOL_VERSION
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test
 
@@ -25,9 +27,6 @@ if arguments not in ([], ["--compare-edit-timing"]):
     raise SystemExit(f"Usage: {Path(__file__).name} [--compare-edit-timing]")
 compare_edit_timing = bool(arguments)
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
-from core.protocol import HOST_PROTOCOL_VERSION
 MODULE_VERSION = json.loads((ROOT / "Modules/hades/module.json").read_text())["protocolVersion"]
 
 WORKER = r'''
