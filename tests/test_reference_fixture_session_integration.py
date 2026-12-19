@@ -175,7 +175,7 @@ func logContents(_ sink: TrainerLogSink) -> String {
 }
 
 let missingSession = TrainerBackendSession(
-    client: BackendClient(process: BackendProcess(executableURL: testPythonURL))
+    client: BackendClient(process: BackendProcess(executableURL: testPythonURL, argumentsPrefix: ["-u"]))
 )
 let missingLog = testLog("missing.log")
 let missingContext = TrainerGameContext<ReferenceFixtureGameModule>(
@@ -208,7 +208,7 @@ if missingContext.backendRestartAllowed || missingContext.connectionStatusCard(o
 // of this read-only case; the unconfirmed Gold write is exercised below.
 let exitingScript = URL(fileURLWithPath: temporaryHome).appendingPathComponent("mgt-exiting-backend.py")
 let exhaustedSession = TrainerBackendSession(
-    client: BackendClient(process: BackendProcess(executableURL: testPythonURL))
+    client: BackendClient(process: BackendProcess(executableURL: testPythonURL, argumentsPrefix: ["-u"]))
 )
 let exhaustedContext = TrainerGameContext<ReferenceFixtureGameModule>(
     session: exhaustedSession, backendScriptURL: exitingScript, logSink: testLog("exhausted.log"),

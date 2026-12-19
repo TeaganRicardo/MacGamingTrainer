@@ -172,6 +172,21 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             return result
         }
         var verb = command
+        if command == "save_editor_stage", let id = input["entryId"] as? String, id.hasPrefix("dialogueReset:") {
+            guard input["operation"] as? String == "set", saveBool(input["value"]) == false else {
+                throw Hades2SaveSources.invalid("Save Editor dialogue reset requires an explicit false value.")
+            }
+            let name = String(id.dropFirst("dialogueReset:".count))
+            // Installed evidence cannot turn an unknown ID into a native reset;
+            // keep that specific refusal even if the installation is unavailable.
+            guard Hades2SaveNarrative.storyIDs.contains(Data(name.utf8)) else {
+                throw Hades2SaveDialogueReset.Denial.notResettable.failure
+            }
+            guard let source = try? codec.rewardSources() else { throw Hades2SaveDialogueReset.Denial.sourceUnavailable.failure }
+            guard source.resetTargets.contains(Data(name.utf8)) else { throw Hades2SaveDialogueReset.Denial.notResettable.failure }
+            _ = try Hades2SaveDialogueReset.resolve(name, Hades2SaveDialogueReset.capture(document.file)).mapError(\.failure).get()
+            input["value"] = Hades2SaveDialogueReset.Intent(sourceHash: source.verifiedStoryHash)
+        }
         if command == "save_editor_stage", let id = input["entryId"] as? String,
            Hades2SaveHistory.owns(id) || Hades2SaveNarrative.Entry(id) != nil {
             let rows = try codec.stagedRows(document, entryIDs: [id], generation: baseline, language: language)
@@ -250,8 +265,17 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                         return [:]
                     })
                 }
-                if edit.unchanged { verb = "save_editor_unstage" }
-                else { input["value"] = edit }
+                if edit.unchanged {
+                    let prior = try dispatch("save_editor_review", params: input)
+                    for action in prior["actions"] as! [SaveObject] {
+                        let id = action["id"] as! String
+                        if id.hasPrefix("dialogueReset:") {
+                            try Hades2SaveDialogueReset.check(String(id.dropFirst("dialogueReset:".count)),
+                                raw: .init(edit.rootLeaves ?? [edit]))
+                        }
+                    }
+                    verb = "save_editor_unstage"
+                } else { input["value"] = edit }
             } else {
                 let edit = try Hades2SaveAdvanced.HeaderEdit(row: row, header: document.file.header,
                                                              operation: operation, input: input["value"])
@@ -380,6 +404,19 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             change["hostName"] = row["hostName"] ?? NSNull()
             change["effects"] = [SaveObject]()
             return change
+        }
+        let resetAuthority = actions.contains { ($0["id"] as! String).hasPrefix("dialogueReset:") }
+            ? Hades2SaveDialogueReset.capture(document.file) : nil
+        if let resetAuthority {
+            for i in actions.indices {
+                let id = actions[i]["id"] as! String
+                guard id.hasPrefix("dialogueReset:") else { continue }
+                let name = String(id.dropFirst("dialogueReset:".count))
+                let plan = try Hades2SaveDialogueReset.resolve(name, resetAuthority).mapError(\.failure).get()
+                let links = plan.effects(zh: language == "zh-CN")
+                changes += links.map(\.raw)
+                actions[i]["effects"] = links.map(\.localized)
+            }
         }
         for (i, field) in quests where !ids.contains(field.completionID) {
             if let (raw, localized) = field.effect(actions[i]["after"] as! String,

@@ -368,69 +368,41 @@ def test_archive_cli_only_publishes_verified_bytes():
             pack.assert_not_called()
             check.assert_not_called()
 
-        legacy = SimpleNamespace(
-            python_ids=(),
-            modules=(SimpleNamespace(id="legacy", requirements=SimpleNamespace(lldb_python=True)),),
-        )
+        legacy = SimpleNamespace(python_ids=("legacy",))
         with patch.object(verify_module_build, "load_selection", return_value=legacy), \
              patch.object(verify_module_build, "write_archive") as pack, redirect_stderr(io.StringIO()) as diagnostic:
-            assert verify_module_build.main([*command, "--require-lldb-free"]) == 2
-            assert "still requires LLDB for: legacy" in diagnostic.getvalue()
-            legacy.python_ids = ("legacy",)
             assert verify_module_build.main(command) == 2
             assert "still requires Python for: legacy" in diagnostic.getvalue()
             pack.assert_not_called()
 
 
 def test_shipped_module_lua_paths_are_verified_against_source():
-    synthetic = SimpleNamespace(
-        id="fixture",
-        module_directory="Modules/fixture",
-        backend_source_directory="Modules/fixture/backend",
-        requirements=SimpleNamespace(lua_scripts=("runtime.lua", "custom/resident.lua")),
-    )
-
+    paths = [("runtime/first.lua", "scripts/first.lua"), ("resident/custom.lua", "scripts/nested.lua")]
     with tempfile.TemporaryDirectory(prefix="mgt-runtime-lua-") as temporary:
         project = Path(temporary)
-        observed = []
-        original_root = verify_module_build.ROOT
-        verify_module_build.ROOT = project
-        try:
-            module_dir = project / "package/Modules" / synthetic.id
-            for relative in synthetic.requirements.lua_scripts:
-                source_root = project / synthetic.backend_source_directory
-                source = source_root / relative
-                packaged = module_dir / "backend" / relative
-                source.parent.mkdir(parents=True, exist_ok=True)
-                packaged.parent.mkdir(parents=True, exist_ok=True)
-                source.write_text("return { valid = true }\n", encoding="utf-8")
-                packaged.write_bytes(source.read_bytes())
-            with patch.object(verify_module_build, "_verify_lua_syntax", side_effect=lambda path: observed.append(path)):
-                verify_module_build._verify_shipped_runtime(synthetic, module_dir)
-            expected_packaged = module_dir / "backend" / synthetic.requirements.lua_scripts[-1]
-            assert observed[-1] == expected_packaged
-
-            backend_source = project / synthetic.backend_source_directory / "custom/resident.lua"
-            relocated_source = project / synthetic.module_directory / "runtime/resident.lua"
-            relocated_source.parent.mkdir()
-            backend_source.rename(relocated_source)
-            synthetic.app_resources = (
-                SimpleNamespace(source=relocated_source.relative_to(project).as_posix(),
-                                destination="backend/custom/resident.lua"),
-            )
-            observed.clear()
-            with patch.object(verify_module_build, "_verify_lua_syntax", side_effect=lambda path: observed.append(path)):
-                verify_module_build._verify_shipped_runtime(synthetic, module_dir)
-            assert observed[-1] == expected_packaged
-            expected_packaged.write_text("return { invalid = true }\n", encoding="utf-8")
+        module_dir = project / "package/Modules/fixture"
+        module = SimpleNamespace(
+            id="fixture",
+            requirements=SimpleNamespace(lua_scripts=tuple(dest for _, dest in paths)),
+            app_resources=[SimpleNamespace(source=src, destination=dest) for src, dest in paths],
+        )
+        for src, dest in paths:
+            source = project / src
+            packaged = module_dir / dest
+            source.parent.mkdir(parents=True, exist_ok=True)
+            packaged.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text("return { valid = true }\n", encoding="utf-8")
+            packaged.write_bytes(source.read_bytes())
+        with patch.object(verify_module_build, "ROOT", project), patch.object(verify_module_build, "_verify_lua_syntax") as syntax:
+            verify_module_build._verify_shipped_runtime(module, module_dir)
+            assert [call.args[0] for call in syntax.call_args_list] == [module_dir / dest for _, dest in paths]
+            (module_dir / paths[-1][1]).write_text("return { invalid = true }\n", encoding="utf-8")
             try:
-                verify_module_build._verify_shipped_runtime(synthetic, module_dir)
+                verify_module_build._verify_shipped_runtime(module, module_dir)
             except ValueError as error:
                 assert "differs from source" in str(error)
             else:
-                raise AssertionError(f"modified {synthetic.id} resident Lua passed package verification")
-        finally:
-            verify_module_build.ROOT = original_root
+                raise AssertionError("modified resident Lua passed package verification")
 
 
 def test_lua_syntax_verifier_checks_the_packaged_file():

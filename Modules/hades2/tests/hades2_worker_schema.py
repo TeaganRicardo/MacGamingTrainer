@@ -1,0 +1,116 @@
+"""Verify desired and profile on-disk schema boundaries through a detached Swift worker."""
+
+from hashlib import sha256
+import json
+
+from portable_worker_fixture import worker_exchange
+
+
+def check_schema(root, worker, manifest):
+    def data(home):
+        return home / "Library/Application Support/MacGamingTrainer/hades2"
+
+    def send(home, *commands):
+        requests = [{"id": str(index), "command": name, "params": params}
+                    for index, (name, params) in enumerate(commands)]
+        rows = worker_exchange(worker, manifest, home, requests)
+        assert [row["id"] for row in rows] == [request["id"] for request in requests]
+        return rows
+
+    reload = ("reload_preferences", {})
+    write = ("set_desired", {"feature": "invincibility", "value": True})
+    legacy = {"godMode": True, "nextRoomReward": "RoomRewardMoney", "gardenQoL": True,
+              "boonRarity": {"target": "Epic", "allowLegendary": True, "allowDuo": False}}
+
+    # Reading compatible history does not rewrite it; explicitly saving emits
+    # only the current durable fields, with the version's historic alias rules.
+    for version in (None, 2):
+        home = root / f"desired-{version}"
+        prefs = data(home) / "desired-state.json"
+        prefs.parent.mkdir(parents=True)
+        doc = legacy if version is None else dict(legacy, schemaVersion=version)
+        original = (json.dumps(doc) + "\r\n").encode()
+        prefs.write_bytes(original)
+        read, = send(home, reload)
+        assert read["ok"] and read["result"]["invincibility"], read
+        rarity = {"target": "Epic", "multiplier": 100, "forceLegendary": version == 2, "forceDuo": False}
+        assert read["result"]["boonRarity"] == rarity and prefs.read_bytes() == original
+        edited, = send(home, write)
+        assert edited["ok"], edited
+        upgraded = json.loads(prefs.read_bytes())
+        assert upgraded["schemaVersion"] == 14 and upgraded["invincibility"] and upgraded["boonRarity"] == rarity
+        assert not {"godMode", "gardenQoL", "nextRoomReward", "nextRoomRewardToken", "boonChoiceCount"} & upgraded.keys()
+
+    home = root / "future"
+    directory = data(home)
+    directory.mkdir(parents=True)
+    prefs = directory / "desired-state.json"
+    original = b'{"schemaVersion":15, "godMode":true,"unowned":123456789012345678901}\r\n'
+    prefs.write_bytes(original)
+    read, set_result, reset = send(home, reload, write, ("reset_desired", {}))
+    assert read["ok"] and not read["result"]["invincibility"], read
+    for row in (set_result, reset):
+        assert not row["ok"] and row["error"]["code"] == "unsupported_schema", row
+        assert row["error"]["presentation"] == "hades2.error.preferenceNewerFormat", row
+    assert prefs.read_bytes() == original and not list(directory.glob("desired-state.json.corrupt-*"))
+
+    # Invalid declarations are corruption, not a newer schema. Preserve the
+    # exact bytes (including whitespace) in the quarantine file on first load.
+    for label, version in (("string", "1"), ("null", None), ("bool", True)):
+        home = root / ("invalid-" + label)
+        prefs = data(home) / "desired-state.json"
+        prefs.parent.mkdir(parents=True)
+        original = (json.dumps(dict(legacy, schemaVersion=version)) + "\r\n").encode()
+        prefs.write_bytes(original)
+        read, = send(home, reload)
+        quarantined, = prefs.parent.glob("desired-state.json.corrupt-*")
+        assert read["ok"] and not read["result"]["invincibility"] and not prefs.exists()
+        assert quarantined.read_bytes() == original
+
+    home = root / "profiles"
+    directory = data(home)
+    profiles = directory / "profiles"
+    profiles.mkdir(parents=True)
+    def file(name):
+        return profiles / (sha256(name.encode()).hexdigest()[:24] + ".json")
+
+    chord = {"keyCode": 5, "modifiers": 6144, "keyLabel": "G"}
+    raw = {"gardenQoL": True, "statLocks": {"grasp": 30.0, "enemyHealth": 9},
+           "elementLocks": {"Fire": "oops", "Water": 4.0},
+           "resourceLocks": {"Money": "oops", "MetaCurrency": 12.0}}
+    def seed(name, fields):
+        original = (json.dumps({"name": name, "desired": raw, **fields}) + "\r\n").encode()
+        file(name).write_bytes(original)
+        return original
+
+    seed("normalized", {"schemaVersion": 7, "desiredSchemaVersion": 14, "updatedAt": "2026-12-13",
+                        "shortcuts": {"_layoutVersion": 1, "infiniteHealth": chord, "gardenQoL": chord}})
+    opened, = send(home, ("load_profile", {"name": "normalized"}))
+    assert opened["ok"] and opened["result"]["loadedProfile"] == "normalized", opened
+    assert opened["result"]["shortcuts"] == {"_layoutVersion": 1, "infiniteHealth": chord}
+    disk = json.loads((directory / "desired-state.json").read_bytes())
+    assert disk["statLocks"] == {"grasp": 30} and disk["elementLocks"] == {"Water": 4}
+    assert disk["resourceLocks"] == {"MetaCurrency": 12} and "gardenQoL" not in disk
+
+    old = seed("old", {"updatedAt": ""})
+    future = seed("future", {"schemaVersion": 8, "updatedAt": "2026-12-13", "opaque": [True, 9]})
+    bad = {name: seed(name, {"schemaVersion": version}) for name, version in (("bool", True), ("null", None))}
+    listed, old_load, *refused = send(home, ("list_profiles", {}), ("load_profile", {"name": "old"}),
+        *((command, {"name": "future"}) for command in ("load_profile", "save_profile", "delete_profile")))
+    visible = {row["name"]: row for row in listed["result"]["profiles"]}
+    assert set(visible) == {"future", "normalized"} and visible["future"]["newerSchemaVersion"]
+    assert file("old").read_bytes() == old and not old_load["ok"] and old_load["error"]["code"] == "unsupported_schema"
+    assert all(not row["ok"] and row["error"]["code"] == "unsupported_schema" for row in refused)
+    assert file("future").read_bytes() == future
+    for name, content in bad.items():
+        quarantined, = profiles.glob(file(name).name + ".corrupt-*")
+        assert not file(name).exists() and quarantined.read_bytes() == content
+
+    saved, deleted = send(home, ("save_profile", {"name": "old", "shortcuts": {"infiniteHealth": chord}}),
+        ("manage_newer_profile", {"action": "delete", "profileId": file("future").stem}))
+    assert saved["ok"] and deleted["ok"] and not file("future").exists()
+    assert {row["name"] for row in deleted["result"]["profiles"]} == {"normalized", "old"}
+    current = json.loads(file("old").read_bytes())
+    assert current["schemaVersion"] == 7 and current["desiredSchemaVersion"] == 14
+    assert current["shortcuts"] == {"infiniteHealth": chord}
+    assert "gardenQoL" not in current["desired"] and "mature_garden" not in current["desired"]

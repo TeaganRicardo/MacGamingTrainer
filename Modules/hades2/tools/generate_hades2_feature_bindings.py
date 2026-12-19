@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Generate durable Hades feature projections from the authoritative schema."""
+"""Generate durable Hades II feature projections from data/feature_bindings.json."""
 import argparse
+import json
 import re
-import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
-
-from games.hades2.schema import MULTIPLIER_RULES, TOGGLES
+_BINDINGS = json.loads((Path(__file__).resolve().parents[1] / "data/feature_bindings.json").read_text(encoding="utf-8"))
+TOGGLES = tuple(_BINDINGS["toggles"])
+MULTIPLIER_RULES = _BINDINGS["multipliers"]
 
 LUA_STATE_BEGIN = "    -- BEGIN GENERATED DURABLE FEATURE STATE"
 LUA_STATE_END = "    -- END GENERATED DURABLE FEATURE STATE"
@@ -60,7 +59,7 @@ def _validated_multipliers():
 def render_swift():
     rows = _validated_multipliers()
     lines = [
-        "// Generated from Modules/hades2/backend/schema.py. Do not edit.",
+        "// Generated from Modules/hades2/data/feature_bindings.json. Do not edit.",
         "import Foundation",
         "",
         "enum Hades2FeatureKey: String, CaseIterable, Hashable {",

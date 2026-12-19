@@ -80,7 +80,7 @@ manifest_field() {
 
 MODULE_IDS="$(manifest_field moduleIDs)"
 if [[ -z "$MODULE_IDS" || "$(manifest_field swiftWorkerIDs)" != "$MODULE_IDS" ||
-      -n "$(manifest_field pythonModuleIDs)" || "$(manifest_field buildRequirements.lldbPython)" != 0 ]]; then
+      -n "$(manifest_field pythonModuleIDs)" ]]; then
     echo "The App build requires a Swift worker for every selected module and cannot package Python or LLDB." >&2
     exit 1
 fi

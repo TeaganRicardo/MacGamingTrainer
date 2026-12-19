@@ -20,7 +20,7 @@ private func waitUntil(_ predicate: () -> Bool) -> Bool {
 
 @MainActor
 func checkPipeLifetime(python: String, worker: String) throws {
-    let process = BackendProcess(executableURL: URL(fileURLWithPath: python), forceKillDelay: 0.1)
+    let process = BackendProcess(executableURL: URL(fileURLWithPath: python), argumentsPrefix: ["-u"], forceKillDelay: 0.1)
     var inheritedChildren = [Int32]()
     defer { for child in inheritedChildren { _ = kill(child, SIGKILL) } }
 
@@ -90,7 +90,7 @@ func checkStdoutOrdering(python: String, worker: String) throws {
     for seconds in [0, 0.000125, 1.25] {
         BackendOperationProfile.emit("host.units", id: "units", seconds: seconds, log: { print($0) })
     }
-    let process = BackendProcess(executableURL: URL(fileURLWithPath: python))
+    let process = BackendProcess(executableURL: URL(fileURLWithPath: python), argumentsPrefix: ["-u"])
     for mode in ["valid-invalid", "invalid-valid", "valid-valid", "file-invalid"] {
         var events: [String] = []
         try process.start(scriptURL: URL(fileURLWithPath: worker), gameID: mode,

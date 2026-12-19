@@ -1,4 +1,4 @@
-// Generated from games.deadcells.command_contract. Do not edit.
+// Generated from commands.json. Do not edit.
 import Foundation
 import TrainerCore
 

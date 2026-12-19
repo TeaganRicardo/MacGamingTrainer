@@ -49,15 +49,11 @@ OTOOL_LINK = re.compile(
 )
 
 
-def expected_app_path(game_id, dist_dir, *, swift_worker=None, require_python_free=False, require_lldb_free=False):
+def expected_app_path(game_id, dist_dir, *, swift_worker=None):
     manifest = load_selection(game_id, swift_worker=swift_worker)
     if manifest.python_ids:
         consumers = ', '.join(manifest.python_ids)
         raise ValueError(f'{game_id} still requires Python for: {consumers}')
-    if require_lldb_free:
-        consumers = ', '.join(module.id for module in manifest.modules if module.requirements.lldb_python)
-        if consumers:
-            raise ValueError(f'{game_id} still requires LLDB for: {consumers}')
     return Path(dist_dir).resolve() / f'{manifest.app.display_name}.app', manifest
 
 
@@ -121,15 +117,8 @@ def _verify_native_library_architectures(path, architectures):
             ) from error
 
 
-def _packaged_backend(module, module_dir):
-    """The App keeps the backend package where the source module keeps it."""
-    return module_dir / Path(module.backend_source_directory).relative_to(module.module_directory)
-
-
 def _verify_module_files(module, module_dir):
-    packaged_backend = _packaged_backend(module, module_dir)
-    package = packaged_backend.relative_to(module_dir).as_posix()
-    expected = {'module.json', *(f'{package}/{relative}' for relative in module.backend_files)}
+    expected = {'module.json'}
     expected.update(f'native/{library.filename}' for library in module.native_libraries)
     expected.update(resource.destination for resource in module.app_resources)
     actual = set()
@@ -146,41 +135,17 @@ def _verify_module_files(module, module_dir):
             f'(missing: {sorted(expected - actual)}, extra: {sorted(actual - expected)})'
         )
 
-    source_root = ROOT / module.backend_source_directory
-    if source_root.is_symlink() or not source_root.is_dir():
-        raise ValueError(f'{module.id}: backend source directory is missing or unsafe: {source_root}')
-    for relative in module.backend_files:
-        relative_path = Path(relative)
-        source = source_root / relative_path
-        packaged = packaged_backend / relative_path
-        if (
-            source.is_symlink()
-            or not source.is_file()
-            or packaged.is_symlink()
-            or not packaged.is_file()
-            or source.read_bytes() != packaged.read_bytes()
-        ):
-            raise ValueError(f'{module.id}: packaged backend file differs from source: {packaged}')
-
-    source_directories = {Path('.')}
-    for relative in module.backend_files:
-        source_directories.update(Path(relative).parents)
-    for relative in source_directories:
-        source = source_root if relative == Path('.') else source_root / relative
-        packaged = packaged_backend if relative == Path('.') else packaged_backend / relative
-        if source.is_symlink() or not source.is_dir() or packaged.is_symlink() or not packaged.is_dir():
-            raise ValueError(f'{module.id}: packaged backend directory is missing or unsafe: {packaged}')
-        if stat.S_IMODE(source.stat().st_mode) != stat.S_IMODE(packaged.stat().st_mode):
-            raise ValueError(f'{module.id}: packaged backend directory mode differs from source: {packaged}')
+    source_root = ROOT / module.module_directory
+    if (source_root.is_symlink() or not source_root.is_dir() or module_dir.is_symlink()
+            or not module_dir.is_dir() or stat.S_IMODE(source_root.stat().st_mode) != stat.S_IMODE(module_dir.stat().st_mode)):
+        raise ValueError(f'{module.id}: packaged module directory is missing or differs from source: {module_dir}')
 
 
 def _verify_shipped_runtime(module, module_dir):
-    lua_scripts = getattr(getattr(module, 'requirements', None), 'lua_scripts', ())
-    resources = {resource.destination: resource.source for resource in getattr(module, 'app_resources', ())}
-    for relative in lua_scripts:
-        packaged = _packaged_backend(module, module_dir) / relative
-        resource_source = resources.get(packaged.relative_to(module_dir).as_posix())
-        source = ROOT / resource_source if resource_source is not None else ROOT / module.backend_source_directory / relative
+    resources = {resource.destination: resource.source for resource in module.app_resources}
+    for relative in module.requirements.lua_scripts:
+        packaged = module_dir / relative
+        source = ROOT / resources[relative]
         if (source.is_symlink() or not source.is_file() or packaged.is_symlink()
                 or not packaged.is_file() or packaged.read_bytes() != source.read_bytes()):
             raise ValueError(f'Packaged resident Lua is missing, unsafe, or differs from source: {packaged}')
@@ -374,10 +339,7 @@ def _verify_no_python_backend(resources, manifest):
 
 def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None,
                         require_python_free=False, require_lldb_free=False):
-    app, manifest = expected_app_path(
-        game_id, dist_dir, swift_worker=swift_worker, require_python_free=require_python_free,
-        require_lldb_free=require_lldb_free,
-    )
+    app, manifest = expected_app_path(game_id, dist_dir, swift_worker=swift_worker)
     forbidden_linkage = tuple((name, pattern) for name, pattern, required in (
         ('Python', PYTHON_RUNTIME_PATH, require_python_free),
         ('LLDB', LLDB_RUNTIME_PATH, require_lldb_free),
@@ -550,7 +512,7 @@ def main(argv=None):
     parser.add_argument('--require-python-free', action='store_true',
                         help='refuse Python selections, nested Python payloads and Python linkages in all bundled Mach-O files')
     parser.add_argument('--require-lldb-free', action='store_true',
-                        help='refuse LLDB selections, nested LLDB payloads and LLDB linkages in all bundled Mach-O files')
+                        help='refuse nested LLDB payloads and LLDB linkages in all bundled Mach-O files')
     parser.add_argument('--dist-dir', type=Path, default=Path('dist'))
     parser.add_argument('--archive', type=Path,
                         help='verify a fresh ZIP extraction, including its strict code signature, '
@@ -572,9 +534,7 @@ def main(argv=None):
         parser.error('--linked-sdk must be a macOS SDK version, such as 27.2')
     try:
         if args.archive:
-            app, _manifest = expected_app_path(args.game_id, args.dist_dir, swift_worker=args.swift_worker,
-                                               require_python_free=args.require_python_free,
-                                               require_lldb_free=args.require_lldb_free)
+            app, _manifest = expected_app_path(args.game_id, args.dist_dir, swift_worker=args.swift_worker)
             # Keep the previous artifact intact until fresh-extraction verification
             # succeeds. Stage beside it so publishing is a same-filesystem rename.
             _archive_destination_permissions(args.archive)

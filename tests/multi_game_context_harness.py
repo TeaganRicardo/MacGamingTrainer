@@ -461,9 +461,6 @@ def run_context_journey(*, state_only=True):
             manifest["id"] = name
             manifest["displayName"] = word + " Fixture"
             manifest["commandContract"]["enumName"] = word + "FixtureCommand"
-            # Non-Reference IDs still require this declaration spelling; the
-            # builder reads sibling commands.json, not a Python module.
-            manifest["commandContract"]["metadata"] = f"games.{name}.contract:commands"
             manifest["frontend"]["swiftModule"] = word + "Fixture"
             manifest["frontend"]["moduleType"] = word + "FixtureGameModule"
             manifest["targetApplication"]["processName"] = word + "InertTarget"

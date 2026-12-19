@@ -135,7 +135,7 @@ final class BackendClient {
     private var onTermination: ((Int32, String) -> Void)?
     private var onClientError: ((BackendFailure, Bool) -> Void)?
 
-    init(process: BackendProcess = BackendProcess(), maxQueueDepth: Int = 64) {
+    init(process: BackendProcess, maxQueueDepth: Int = 64) {
         self.process = process
         self.maxQueueDepth = max(1, maxQueueDepth)
     }

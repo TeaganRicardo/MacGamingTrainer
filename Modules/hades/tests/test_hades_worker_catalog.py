@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "Backend"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
 from build_swift_worker import build_worker
 from core.adapter import GameAdapterContext
+from core.module_manifest import GameModuleManifest
 from core.protocol import JsonlRequestRouter
 from games.hades.adapter import HadesAdapter
 from games.hades.client import HadesRuntimeClient
@@ -71,6 +72,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     build_worker("hades", binary, optimize=False)
     print(f"mgt_hades_catalog_compile build=shipping-worker wall_seconds={perf_counter() - started:.3f}", flush=True)
     manifest = load_manifest("hades").runtime
+    oracle_manifest = GameModuleManifest.load(manifest.source_path, layout="source")
     catalog_contract = HadesCatalogContract(manifest.source_path.parent / "data")
     requests = [{"id": "hi", "command": "hello", "params": {}}]
     requests += [{"id": str(i), "command": "catalog", "params": query} for i, query in enumerate(queries())]
@@ -179,7 +181,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
 
     def run(index, batch, preferences=None, journal=None, *, installed=False, selected=False):
         home = root / str(index)
-        context = GameAdapterContext.from_manifest(manifest, home=home)
+        context = GameAdapterContext.from_manifest(oracle_manifest, home=home)
         context.data_dir.mkdir(parents=True)
         marker = context.data_dir / "runtime-request.json"
         if journal is not None:
@@ -359,11 +361,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         run(version + 3, read, records[str(version)], installed=True)
     symbols.write_text(json.dumps({"symbols": {"changed": 2, "also": 1}}))
     run(11, [*read, *detached], records["Current"], installed=True, selected=True)
-    check_recovery_worker(root, manifest, host, invoke, suffix)
-    check_profile_worker(root, manifest, host, invoke, records)
+    check_recovery_worker(root, oracle_manifest, host, invoke, suffix)
+    check_profile_worker(root, oracle_manifest, host, invoke, records)
     check_legacy_settings_backup(root, host, invoke)
-    check_save_worker(root, manifest, host, binary, fixture, suffix)
-    check_interrupted_apply(root, host, manifest, fixture, invoke, binary)
+    check_save_worker(root, oracle_manifest, host, binary, fixture, suffix)
+    check_interrupted_apply(root, host, oracle_manifest, fixture, invoke, binary)
 
     # On Apple Silicon exercise a universal file without launching Rosetta.
     # The native Host still runs; the inert Intel slice supplies the expected UUID.

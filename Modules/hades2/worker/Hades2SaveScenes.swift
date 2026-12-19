@@ -196,7 +196,7 @@ struct Hades2SaveScenes {
 
     // Detail and paginated searches must agree on status, speaker and why
     // this observation cannot authorize a reset. Keys retain save-byte identity.
-    func investigation(file: Hades2SaveDocument, language: String, source: SaveObject, selected: String? = nil,
+    func investigation(file: Hades2SaveDocument, language: String, source: SaveObject, resetTargets: Set<Data>, selected: String? = nil,
                        search: String = "", filter: String = "all", offset: Int = 0, limit: Int = 1,
                        includeUnobserved: Bool = false) -> (items: [SaveObject], total: Int) {
         let state = try? file.gameState()
@@ -241,6 +241,7 @@ struct Hades2SaveScenes {
             if $0.order != $1.order { return $0.order.lexicographicallyPrecedes($1.order) }
             return $0.key.lexicographicallyPrecedes($1.key)
         }
+        let authority = Hades2SaveDialogueReset.capture(file)
         let items = matches.dropFirst(offset).prefix(limit).map { match -> SaveObject in
             let key = match.key, status = match.status
             let scene = String(decoding: key, as: UTF8.self)
@@ -250,7 +251,8 @@ struct Hades2SaveScenes {
             let label = speaker ?? person
             let english = lines["en"]?[npc]?.first ?? person
             let content = orderedCues(key).flatMap { lines[language]?[Data($0.utf8)] ?? [] }
-            let block = Self.block(status, available: source["sourceStatus"] as? String == "available", state: state)
+            let block = Self.block(status, name: scene, available: source["sourceStatus"] as? String == "available",
+                                   target: resetTargets.contains(key), authority: authority)
             return [
                 "id": "investigate:" + scene, "domain": "investigate", "rawId": scene,
                 "path": ["GameState", "TextLinesRecord", scene],
@@ -261,8 +263,8 @@ struct Hades2SaveScenes {
                 "entityName": speaker as Any? ?? NSNull(), "status": status, "snippet": content.first ?? "",
                 "sourceStatus": source["sourceStatus"]!, "content": content.map(Hades2TextRendering.clean),
                 "playbackKnown": playbackKnown(key),
-                "sourceIdentity": source["sourceIdentity"]!, "reason": block.1, "blockReasonCode": block.0,
-                "canStage": false, "stageID": "",
+                "sourceIdentity": source["sourceIdentity"]!, "reason": block.1, "blockReasonCode": block.0 as Any? ?? NSNull(),
+                "canStage": block.0 == nil, "stageID": block.0 == nil ? "dialogueReset:" + scene : "",
             ]
         }
         return (items, matches.count)
@@ -281,18 +283,20 @@ struct Hades2SaveScenes {
         return lines[language]?[npc]?.first ?? person
     }
 
-    private static func block(_ status: String, available: Bool, state: LuaValue?) -> (String, String) {
+    private static func block(_ status: String, name: String, available: Bool,
+                              target: Bool, authority: Result<Hades2SaveDialogueReset.Authority, Hades2SaveDialogueReset.Denial>) -> (String?, String) {
         switch status {
         case _ where !available:
-            return ("sourceUnavailable", "Game source missing or reset-manifest mismatch; native context unavailable.")
+            let reason = Hades2SaveDialogueReset.Denial.sourceUnavailable
+            return (reason.rawValue, reason.reason)
         case "recorded":
-            // The Swift reader cannot authorize a reset or infer that a complete
-            // companion history is safe to edit from the playback flag alone.
-            if case .table? = try? state?.child("GiftTextLinesOrderRecord"),
-               case .table? = try? state?.child("TextLinesChoiceRecord") {
-                return ("invalidOwner", "The native dialogue owner was not validated for a standalone reset.")
-            } else {
-                return ("companionMissing", "Save Editor dialogue companion history is unavailable.")
+            guard target else {
+                let denied = Hades2SaveDialogueReset.Denial.notResettable
+                return (denied.rawValue, denied.reason)
+            }
+            switch Hades2SaveDialogueReset.resolve(name, authority) {
+            case .success: return (nil, "Native dialogue reset and companion owners validated.")
+            case .failure(let reason): return (reason.rawValue, reason.reason)
             }
         case "notRecorded":
             return ("notPlayed", "No cold-save record: absence is not proof an event never occurred.")
@@ -323,7 +327,7 @@ struct Hades2SaveScenes {
     }
 
     mutating func present(_ rows: [SaveObject], state: LuaValue, source: Hades2SaveSources,
-                          search: String, language: String) throws -> [SaveObject] {
+                          search: String, language: String, file: Hades2SaveDocument? = nil) throws -> [SaveObject] {
         refresh(source)
         let zh = language == "zh-CN"
         let narrative = Hades2SaveNarrative(zh: zh)
@@ -353,6 +357,7 @@ struct Hades2SaveScenes {
 
         // Within each NPC, recorded scenes precede the other scene IDs. Keep
         // saved field order, then unique spoken cues, then absent playbacks.
+        let authority = file.map(Hades2SaveDialogueReset.capture)
         let ordered = matches.keys.sorted {
             if played.contains($0) != played.contains($1) { return played.contains($0) }
             return $0.lexicographicallyPrecedes($1)
@@ -381,7 +386,8 @@ struct Hades2SaveScenes {
             guard !text.isEmpty else { continue }
             func present(_ row: inout SaveObject) {
                 let playback = (row["id"] as! String).hasPrefix("dialogue:")
-                let title = playback ? ("已播放", "Played") : ("选择记录", "Choice record")
+                let reset = (row["id"] as! String).hasPrefix("dialogueReset:")
+                let title = playback ? ("已播放", "Played") : reset ? ("重置剧情", "Reset scene") : ("选择记录", "Choice record")
                 row["entityId"] = entity
                 row["entityName"] = name
                 row["name"] = zh ? title.0 : title.1
@@ -392,6 +398,11 @@ struct Hades2SaveScenes {
                 row["_search"] = [search]
             }
             for index in indices[key] ?? [] { present(&result[index]) }
+            if played.contains(key), source.resetTargets.contains(key), let authority, case .success = Hades2SaveDialogueReset.resolve(id, authority) {
+                var field = Hades2SaveDialogueReset.row(id, played: true, editable: true, zh: zh)
+                present(&field)
+                result.append(field)
+            }
             if !saved.contains(key), var field = try narrative.absentPlayback(id, state: state) {
                 present(&field)
                 absent.append(field)

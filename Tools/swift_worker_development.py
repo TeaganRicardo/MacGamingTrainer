@@ -63,10 +63,7 @@ def compile_objects(command: list) -> list[str]:
 def runtime_snapshot(game_id: str) -> dict[Path, bytes]:
     """Keep the Swift worker's JSON inputs in their validated module layout."""
     module = load_manifest(game_id)
-    backend = Path(module.backend_source_directory)
-    relative = backend.relative_to(module.module_directory)
     files = {Path("module.json"): Path(module.manifest_relative_path)}
-    files.update((relative / name, backend / name) for name in module.backend_files if name.endswith(".json"))
     files.update((Path(item.destination), Path(item.source)) for item in module.app_resources
                  if item.destination.endswith(".json"))
     return {path: (ROOT / source).read_bytes() for path, source in files.items()}

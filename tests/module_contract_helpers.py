@@ -153,14 +153,10 @@ def check_module_localization(
     paths = set(frontend.rglob("*.swift"))
     if manifest.requirements.swift_worker:
         paths.update((module / "worker").rglob("*.swift"))
-    if "backend" in manifest.raw:
-        backend = root / manifest.backend_source_directory
-        paths.update(path for path in backend.rglob("*") if path.suffix in (".swift", ".py", ".lua"))
     # Runtime Lua can live outside the old layout. Scan only its declared
     # source, never a tests/ tree or other directory beside a Swift manifest.
     paths.update(root / resource.source for resource in manifest.app_resources
                  if Path(resource.source).suffix == ".lua")
-    paths.update(root / manifest.backend_source_directory / lua for lua in manifest.requirements.lua_scripts)
     verify_source_keys(sorted(path for path in paths if path.is_file()), tables, root=root)
     if check_swift_cjk:
         check_swift_no_cjk(root / manifest.frontend.source_directory, root=root)
@@ -187,13 +183,13 @@ def check_module_layout(
     assert find_module_manifest(game_id, root=root) == manifest_path
 
     build = load_manifest(game_id)
-    assert root / build.backend_source_directory == module / "backend"
+    assert "backend" not in build.raw
     assert root / build.frontend.source_directory == module / "frontend"
     assert build.frontend.swift_module == expected_swift_module
     assert root / build.requirements.entitlements == module / "signing/trainer-entitlements.plist"
     assert build.requirements.lua_scripts == expected_lua
     for lua_rel in expected_lua:
-        resource = next(resource for resource in build.app_resources if resource.destination == f"backend/{lua_rel}")
+        resource = next(resource for resource in build.app_resources if resource.destination == lua_rel)
         assert (root / resource.source).is_file()
     assert (module / "native/SupportedBuildIdentity.h").is_file()
     assert (module / "native/CommandMailbox.c").is_file()

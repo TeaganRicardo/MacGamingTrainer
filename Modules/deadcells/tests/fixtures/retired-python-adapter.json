@@ -1,0 +1,6 @@
+{
+  "backend": {
+    "sourceDirectory": "backend",
+    "adapter": "games.deadcells.adapter:DeadCellsAdapter"
+  }
+}

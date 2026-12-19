@@ -121,9 +121,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-localization-roots-") as temporary:
         require_missing(module / "worker/Probe.swift", "referenceFixture.workerMissing", 'let label = "{key}"')
         require_missing(declared, "referenceFixture.luaMissing", 'return "{key}"')
         (module / "legacy").mkdir()
-        raw["backend"] = {"sourceDirectory": "legacy", "adapter": f"games.{MODULE_ID}.adapter:Fixture"}
-        manifest.write_text(json.dumps(raw), encoding="utf-8")
-        require_missing(module / "legacy/adapter.py", "referenceFixture.legacyMissing", 'KEY = "{key}"')
+        (module / "legacy/adapter.py").write_text('KEY = "referenceFixture.retiredAdapter"', encoding="utf-8")
         scan()
 
 

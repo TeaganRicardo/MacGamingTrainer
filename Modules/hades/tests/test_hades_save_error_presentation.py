@@ -93,7 +93,6 @@ if __name__ == "__main__":
         (directory / "format").write_bytes(b"BAD!" + valid[4:])
         harness, binary = directory / "main.swift", directory / "save-error-presentation"
         harness.write_text(HARNESS, encoding="utf-8")
-        # Build the source directly: the product layout loader still imports Backend/core.
         core = [path for path in source_tree_entries(ROOT, ROOT / "Sources/Core") if path.suffix == ".swift"]
         compile_swift_test(
             modules=[SwiftModule(SWIFT_CORE_MODULE, core)],

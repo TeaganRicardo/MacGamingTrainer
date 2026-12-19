@@ -117,7 +117,7 @@ private struct KeyboardActionProbe: View {
         phase("startup")
         var feedback: [TrainerHotkeyFeedback] = []
         let session = TrainerBackendSession(
-            client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1)),
+            client: BackendClient(process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.1)),
             acquireTargetOwnership: occupied ? { .occupied(ownerPID: 100) } : nil
         )
         let model = makeFixtureModel(HadesGameModule.self, session: session, logSink: TrainerLogSink(url: hostLog),
@@ -139,7 +139,7 @@ private struct KeyboardActionProbe: View {
                                               resolver: HadesGameModule.presentationText)
         localization.language = .en
         let search = HadesGameModule.workbenchSearch(model: model)!
-        let coldModel = makeFixtureModel(HadesGameModule.self, session: TrainerBackendSession(),
+        let coldModel = makeFixtureModel(HadesGameModule.self, session: TrainerBackendSession(bundledFor: HadesGameModule.descriptor),
             logSink: TrainerLogSink(url: hostLog)) {
             HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
                 runLogDirectoryURL: worker.deletingLastPathComponent())
@@ -207,7 +207,7 @@ private struct KeyboardActionProbe: View {
             let observationLog = observationWorker.deletingPathExtension().appendingPathExtension("commands.jsonl")
             var shortcutResponses: [TrainerHotkeyFeedback] = []
             let observationSession = TrainerBackendSession(
-                client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1), maxQueueDepth: 1))
+                client: BackendClient(process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.1), maxQueueDepth: 1))
             let observationLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
             observationLocalization.language = .en
             let context = TrainerGameContext<HadesGameModule>(

@@ -1,4 +1,4 @@
-// Generated from Modules/hades2/backend/schema.py. Do not edit.
+// Generated from Modules/hades2/data/feature_bindings.json. Do not edit.
 import Foundation
 
 enum Hades2FeatureKey: String, CaseIterable, Hashable {

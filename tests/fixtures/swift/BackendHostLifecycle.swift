@@ -313,7 +313,7 @@ private func checkReplyCallbacks(args: [String]) throws {
 
     func checkUnconfirmedReceipt(_ name: String, _ receipt: [String: Any],
                                  requiresTrustedTarget: Bool = true, recover: Bool = false) throws {
-        let fixtureProcess = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), forceKillDelay: 0.10)
+        let fixtureProcess = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"], forceKillDelay: 0.10)
         let fixture = TrainerBackendSession(client: BackendClient(process: fixtureProcess))
         defer {
             fixture.stop()
@@ -473,6 +473,21 @@ private func checkSessionRecovery(args: [String]) throws {
                 try fm.copyItem(at: URL(fileURLWithPath: args[0]), to: helper)
             } else {
                 try "owned".write(to: manifest, atomically: true, encoding: .utf8)
+            }
+        }
+        // Neither a packaged module without a Swift binding nor an injected client without
+        // its explicit entrypoint may discover another worker.
+        let unbound = TrainerBackendSession(bundledFor: descriptor, contentsURL: contents)
+        let injected = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: helper)))
+        for (candidate, entry) in [(unbound, Optional(URL(fileURLWithPath: worker))), (injected, nil)] {
+            do {
+                try candidate.start(descriptor: descriptor, backendScriptURL: entry, applyPayload: { _ in },
+                                    resetGameState: {}, log: { _ in })
+                fail("unconfigured session unexpectedly selected a worker")
+            } catch {
+                guard candidate.currentStatus.isStartFailure, !candidate.isStarted else {
+                    fail("unconfigured session did not publish startup failure")
+                }
             }
         }
         try startSelected()
@@ -840,7 +855,7 @@ private func checkSessionRecovery(args: [String]) throws {
         let nonOwner = TrainerBackendSession(
             client: BackendClient(process: BackendProcess(
                 executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
-                forceKillDelay: 0.10)),
+                argumentsPrefix: ["-u"], forceKillDelay: 0.10)),
             acquireTargetOwnership: { .occupied(ownerPID: nil) })
         try nonOwner.start(descriptor: descriptor, backendScriptURL: URL(fileURLWithPath: worker), applyPayload: { _ in },
             resetGameState: {}, log: { _ in })
@@ -859,7 +874,7 @@ private func checkSessionRecovery(args: [String]) throws {
 
     // An exit already scheduled for recovery cannot resurrect a terminating context.
     let quitting = TrainerBackendSession(client: BackendClient(process: BackendProcess(
-        executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!), forceKillDelay: 0.10)))
+        executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!), argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
     quitting.observeStatus { _, state in
         if !state.backendAvailable && state.busy { quitting.beginTermination() }
     }

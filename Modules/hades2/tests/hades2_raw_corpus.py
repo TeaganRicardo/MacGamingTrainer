@@ -234,19 +234,20 @@ def refused():
     yield "over-decoded-limit", bounded_document(MAX_DECODED_BYTES + 1)
 
 
-def replay(binary, root):
+def unpack_lz4(block, limit):
     import ctypes
-    import subprocess
 
     decode = ctypes.CDLL("/usr/lib/libcompression.dylib").compression_decode_buffer
     decode.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t,
                        ctypes.c_void_p, ctypes.c_int]
     decode.restype = ctypes.c_size_t
+    buffer = ctypes.create_string_buffer(limit)
+    count = decode(buffer, limit, block, len(block), None, 0x101)  # COMPRESSION_LZ4_RAW
+    return buffer.raw[:count]
 
-    def unpack(block, limit):
-        buffer = ctypes.create_string_buffer(limit)
-        count = decode(buffer, limit, block, len(block), None, 0x101)  # COMPRESSION_LZ4_RAW
-        return buffer.raw[:count]
+
+def replay(binary, root):
+    import subprocess
 
     tests = 0
     for name, data in accepted():
@@ -258,16 +259,16 @@ def replay(binary, root):
         refusals += 1
     subprocess.run([binary.resolve(), root], cwd=root, check=True, timeout=15)
     for version in (17, 18):
-        check_edit(version, (root / f"physical-{version}.edited").read_bytes(), decompress=unpack)
+        check_edit(version, (root / f"physical-{version}.edited").read_bytes(), decompress=unpack_lz4)
         edited = (root / f"edit-{version}.edited").read_bytes()
         assert len(edited) < 5000, "structured edit did not keep the Unicode payload compressed"
-        _check_lua_edit(edited, edit_header(version), edit_payload(1.25, 53), decompress=unpack)
+        _check_lua_edit(edited, edit_header(version), edit_payload(1.25, 53), decompress=unpack_lz4)
     for filename, lua in (
         ("ordered-edit.edited", ordered_payload(999.0)),
         ("partition-edit.array-edited", partition_payload(array_key=False)),
         ("partition-edit.hash-edited", partition_payload(array_key=False, hash_key=False)),
     ):
-        _check_lua_edit((root / filename).read_bytes(), header(18), lua, decompress=unpack)
+        _check_lua_edit((root / filename).read_bytes(), header(18), lua, decompress=unpack_lz4)
     print(f"Hades II independent SGB1: {tests} valid, {refusals} refused; v17/v18 exact edits and Lua partitions")
 
 

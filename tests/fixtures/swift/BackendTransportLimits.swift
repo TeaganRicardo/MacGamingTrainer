@@ -16,7 +16,7 @@ private func wait(_ message: String, seconds: TimeInterval = 8, until condition:
 @MainActor
 func checkLargeMessageLifecycle(args: [String]) throws {
     let folder = URL(fileURLWithPath: args[2])
-    let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), forceKillDelay: 0.1)
+    let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"], forceKillDelay: 0.1)
     let client = BackendClient(process: process)
     var terminated = 0
     var terminalErrors = 0
