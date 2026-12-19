@@ -3,9 +3,11 @@ import Foundation
 typealias SelectedWorkerAdapter = DaveTheDiverWorker
 
 final class DaveTheDiverWorker: WorkerAdapter {
+    private let live: DaveLive
     private let saves: CoreSaveService
 
     init(dataDirectory: URL) throws {
+        live = try DaveLive(directory: dataDirectory)
         saves = try CoreSaveService(dataDirectory: dataDirectory, provider: DaveTheDiverSaves())
     }
 
@@ -14,15 +16,26 @@ final class DaveTheDiverWorker: WorkerAdapter {
             if command.hasPrefix("core.save.") {
                 return WorkerReply(try saves.manage(command, params: params))
             }
-            guard let action = SelectedWorkerCommand(rawValue: command), params.isEmpty else {
+            guard let action = SelectedWorkerCommand(rawValue: command), params.isEmpty || action == .setFeature else {
                 throw WorkerFailure.invalid("Unsupported command or parameters.")
             }
-            let checks = DaveTheDiverSaves.inventory(try saves.resolve())
             switch action {
-            case .status:
-                return WorkerReply(["connected": false, "saveSources": checks])
-            case .diagnostics:
-                return WorkerReply(["connected": false, "diagnostics": ["checks": checks]])
+            case .connect: return try live.connect()
+            case .disconnect: return try live.change(params: params, requestID: requestID, disconnect: true)
+            case .setFeature: return try live.change(params: params, requestID: requestID)
+            case .status, .diagnostics:
+                let checks = DaveTheDiverSaves.inventory(try saves.resolve())
+                let status = live.status()
+                var payload = status.payload
+                if action == .diagnostics {
+                    var report = payload
+                    report.removeValue(forKey: "pid")
+                    report["checks"] = checks
+                    payload["diagnostics"] = report
+                } else {
+                    payload["saveSources"] = checks
+                }
+                return WorkerReply(payload, target: status.target)
             }
         } catch let error as SaveFailure {
             throw WorkerFailure(error.code, error.presentation, diagnostic: error.description,
@@ -30,5 +43,5 @@ final class DaveTheDiverWorker: WorkerAdapter {
         }
     }
 
-    func close() {}
+    func close() { live.close() }
 }

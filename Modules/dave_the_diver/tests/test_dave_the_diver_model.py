@@ -2,9 +2,12 @@
 
 MGT_PLATFORM = "macos"
 
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -14,7 +17,9 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from build_swift_worker import build_worker
 from macos_fixture_policy import FixtureWorker, launch_fixture
+from macho_uuid import macho_slice_uuid
 from portable_worker_fixture import worker_exchange
+from supported_build import native_header
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint
 
 
@@ -28,6 +33,81 @@ import SwiftUI
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
     precondition(predicate(), text)
+}
+"""
+
+LIVE = r"""
+if CommandLine.arguments.count == 4 {
+    let step = serveDaveFixture()
+    let args = CommandLine.arguments
+    let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+        executableURL: URL(fileURLWithPath: args[2]), argumentsPrefix: [])))
+    let monitor = TrainerTargetProcessMonitor(snapshot: {
+        TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: getpid())
+    })
+    let context = TrainerGameContext<DaveTheDiverGameModule>(
+        session: session, backendScriptURL: URL(fileURLWithPath: args[1]),
+        logSink: TrainerLogSink(url: URL(fileURLWithPath: args[3])),
+        targetMonitor: monitor, localization: TrainerLocalizationStore(defaults: InMemoryDefaults())
+    )
+    defer { session.stop() }
+    let model = context.model
+    waitFor("live discovery") { model.liveAvailable && model.hostActionsEnabled }
+    precondition(model.connectionMode == .attachable)
+    if !model.connected { context.performConnectionAction() }
+    waitFor("verified connection") { model.connected && model.hostActionsEnabled }
+    let oxygen = DaveTheDiverGameModule.features.first { $0.id == "oxygen" }!
+    let ammo = DaveTheDiverGameModule.features.first { $0.id == "ammo" }!
+    model.toggle(oxygen)
+    precondition(model.active.isEmpty)
+    waitFor("readback") { model.active == ["oxygen"] && model.hostActionsEnabled }
+    precondition(step(0) == 900410)
+    model.toggle(ammo)
+    waitFor("ammo enabled") { model.active.contains("ammo") && model.hostActionsEnabled }
+    precondition(step(1) == 900410 && step(2) == 900110)
+    model.refreshFromHost()
+    waitFor("weapon change") { model.active == ["oxygen"] && model.hostActionsEnabled }
+    let slow = DaveTheDiverGameModule.features.first { $0.id == "slow" }!
+    model.toggle(slow)
+    waitFor("half speed") { model.active.contains("slow") && model.hostActionsEnabled }
+    precondition(step(0) == 900105)
+    let fast = DaveTheDiverGameModule.features.first { $0.id == "fast" }!
+    model.toggle(fast)
+    waitFor("one speed at a time") { model.active == ["oxygen", "fast"] && model.hostActionsEnabled }
+    precondition(step(0) == 900115 && step(3) == 900100 && step(6) == 100 && step(4) == 200110)
+    model.refreshFromHost()
+    waitFor("pause and replacement") { model.active.isEmpty && model.hostActionsEnabled }
+    model.toggle(oxygen)
+    waitFor("new diver opts in") { model.active == ["oxygen"] && model.hostActionsEnabled }
+    precondition(step(4) == 200110)
+    model.refreshFromHost()
+    waitFor("dive lock retired") { model.active.isEmpty && model.hostActionsEnabled }
+    model.toggle(slow)
+    waitFor("before disconnect") { model.active.contains("slow") && model.hostActionsEnabled }
+    context.performConnectionAction()
+    waitFor("disconnect") { !model.connected && model.active.isEmpty && model.hostActionsEnabled }
+    precondition(step(0) == 200110)
+    model.refreshFromHost()
+    waitFor("manual disconnect sticks") { !model.connected && model.hostActionsEnabled }
+    context.performConnectionAction()
+    waitFor("manual reconnect") { model.connected && model.hostActionsEnabled }
+    precondition(model.active.isEmpty)
+    // The engine changes scale but returns after the worker deadline.
+    precondition(step(5) == 200110)
+    model.toggle(slow)
+    waitFor("unknown blocks writes") { model.backendStatus.requiresTargetRestart && !model.connected }
+    precondition(model.featureReason("oxygen") != nil && model.canRefreshFromHost)
+    precondition(context.backendRestartAllowed)
+    context.restartBackend()
+    waitFor("backend restart after unknown") { model.backendStatus.backendAvailable && !model.backendStatus.busy }
+    waitFor("inventory after unknown") { model.sources.count == 2 }
+    waitFor("persisted restart block") {
+        model.liveAvailable && model.canRefreshFromHost && model.sources.count == 2
+    }
+    precondition(model.connectionDetailText.key == "daveTheDiver.live.restart")
+    precondition(!model.connected && !model.hostActionsEnabled && model.featureReason("oxygen") != nil)
+    precondition(step(0) == 200110)
+    return
 }
 """
 
@@ -167,10 +247,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     declaration["targetApplication"] = dict(processName="DaveAbsent", bundleIdentifier="com.example.dave-absent")
     manifest.write_text(json.dumps(declaration))
     harness = directory / "main.swift"
-    harness.write_text(HARNESS + main_actor_entrypoint(JOURNEY))
+    harness.write_text(HARNESS + main_actor_entrypoint(LIVE + JOURNEY))
     binary = directory / "DaveHost"
     compile_swift_test(games=(MODULE.name,), output=binary,
-                       harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift", harness])
+                       harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+                                        MODULE / "tests/fixtures/DaveGame.swift", harness])
     launch_fixture(
         [str(binary), str(manifest), FixtureWorker(str(worker)), str(home / "dave.log"), str(changed), str(removed)],
         env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)), check=True,
@@ -196,3 +277,29 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
         if file not in (changed, removed):
             assert file.read_bytes() == originals[file], file
     print("dave_the_diver_offline_saves_ok")
+    declaration["targetApplication"] = dict(processName=binary.name, bundleIdentifier="",
+                                             executablePathSuffix=f"{directory.name}/{binary.name}")
+    declaration["supportedBuild"]["originalExecutableSHA256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
+    build = declaration["supportedBuild"]
+    build["uuid"] = macho_slice_uuid(binary, architecture="arm64", require_filetype=2)
+    native = directory / "native"
+    native.mkdir()
+    for name in ("CommandMailbox.c", "DaveRuntime.h"):
+        shutil.copyfile(MODULE / "native" / name, native / name)
+    (native / "SupportedBuildIdentity.h").write_text(native_header(build, game_name=declaration["displayName"]))
+    subprocess.run([
+        "xcrun", "clang", "-dynamiclib", "-arch", "arm64", "-std=c11", "-Wall", "-Wextra",
+        "-I", ROOT / "Native/CommandMailbox", "-I", native, native / "CommandMailbox.c",
+        MODULE / "tests/fixtures/DaveGame.c", "-o", native / "libMGTCommandMailbox.dylib",
+    ], check=True)
+    reference = directory / "dave_the_diver.installed_source_hashes.json"
+    reference.write_text(json.dumps({"files": {f"{directory.name}/{binary.name}": build["originalExecutableSHA256"]}}))
+    manifest.write_text(json.dumps(declaration))
+    with tempfile.TemporaryDirectory(prefix="mgt-dave-", dir="/private/tmp") as rendezvous:
+        launch_fixture(
+            [str(binary), str(manifest), FixtureWorker(str(worker)), str(home / "live.log")],
+            env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
+                     MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous), check=True,
+            journey="dave_the_diver.live", budgets={"dave_the_diver.live": 45.0},
+        )
+    print("dave_the_diver_live_ok")

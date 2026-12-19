@@ -43,7 +43,18 @@
     "restorePolicy": "stoppedOnly",
     "stagedRestore": false
   },
+  "nativeLibraries": [
+    {
+      "source": "native/CommandMailbox.c",
+      "filename": "libMGTCommandMailbox.dylib",
+      "architectures": ["arm64"]
+    }
+  ],
   "appResources": [
+    {
+      "source": "@supportedBuild/installed_source_hashes.json",
+      "destination": "dave_the_diver.installed_source_hashes.json"
+    },
     {
       "source": "frontend/Presentation/Localization/dave_the_diver.en.json",
       "destination": "dave_the_diver.en.json"
@@ -63,6 +74,7 @@
     "steamBuildID": "27054572",
     "uuid": "6C0464A1-7BC1-3804-A76B-1493D9845F54",
     "originalExecutableSHA256": "255d5581c4d74fa3e8eb51c3d1eae3ffee684c5ad455086294967e23cbb32a81",
+    "nativeUUIDHeader": "native/SupportedBuildIdentity.h",
     "referenceDirectory": "evidence/v1.0.6.790.mac-27054572"
   }
 }

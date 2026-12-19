@@ -23,8 +23,9 @@ root. Use `--steamapps` to select a different Steam library. Steam's installed
 `buildid` determines the comparison. A queued `TargetBuildID` is reported
 separately. The tool returns 0 for a match, 1 for changed inputs and 2 if a
 comparison cannot be made. It never updates the reference. A match establishes
-file identity only. The module uses Core's offline mode and has no runtime
-attachment, native offsets or editor codec. A new build does not block backups.
+file identity only. The [ARM64 Direct checks](native-direct.md) are independent
+of save discovery and backup. A new build does not block backups. The module
+has no save editor codec.
 
 The first comparison after a Steam update reported a changed Steam build,
 short version, launcher UUID and digest, both libraries, and metadata. The

@@ -20,6 +20,19 @@ struct DaveTheDiverGameModule: TrainerGameModule {
         DaveTheDiverView(model: model)
     }
 
+    static let live = TrainerWorkbenchSectionItem(
+        id: "\(descriptor.id)-workbench-live", titleKey: "daveTheDiver.section.live", icon: .waves
+    )
+    static let features: [TrainerCheatDefinition] = [
+        feature("oxygen", .bottle), feature("ammo", .charges), feature("slow", .hourglass), feature("fast", .speedometer)
+    ]
+
+    private static func feature(_ id: String, _ icon: TrainerSemanticIcon) -> TrainerCheatDefinition {
+        .init(id: id, kind: .toggle, label: .key("daveTheDiver.live.\(id)"),
+              help: .key("daveTheDiver.live.\(id).help"), icon: icon,
+              action: .init(command: DaveTheDiverCommand.setFeature.rawValue))
+    }
+
     static let saves = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-saves", titleKey: "daveTheDiver.section.saves", icon: .folder
     )
@@ -29,7 +42,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     )
 
     static func workbenchSections(model: DaveTheDiverModel) -> [TrainerWorkbenchSectionItem] {
-        [saves, management]
+        [live, saves, management]
     }
 
     static func workbenchSearch(model: DaveTheDiverModel) -> TrainerWorkbenchSearchCatalog? {
@@ -43,7 +56,9 @@ struct DaveTheDiverGameModule: TrainerGameModule {
                       icon: icon, sectionID: section.id, isAvailable: reason == nil,
                       unavailableReason: reason.map { localization.string($0) }, onNavigate: {})
             }
-            let entries = [
+            let entries = features.map {
+                entry($0.label.rawKey, live, $0.icon, reason: model.featureReason($0.id))
+            } + [
                 entry("daveTheDiver.saves.local", saves, .folder),
                 entry("daveTheDiver.saves.steam", saves, .folder),
                 entry("host.saveManagement", management, .archive,
@@ -66,7 +81,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     ) -> TrainerManagementCatalog? {
         TrainerManagementCatalog(
             refresh: .init(.refreshStatus, localization: localization,
-                           enabled: { model.hostActionsEnabled }, action: model.refreshFromHost),
+                           enabled: { model.canRefreshFromHost }, action: model.refreshFromHost),
             diagnostics: .init(id: "diagnostics", title: localization.string("daveTheDiver.diagnostics.export"),
                                icon: .diagnostics, enabled: { model.unavailableReason(.diagnostics) == nil },
                                action: { model.exportDiagnostics() })

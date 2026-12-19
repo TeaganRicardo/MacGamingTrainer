@@ -82,8 +82,14 @@ def check_inventory(root):
     worker = root / "worker"
     build_worker(MODULE.name, worker, optimize=False)
 
+    # Inventory checks must not discover a real running game.
+    manifest = root / "module.json"
+    declaration = json.loads((MODULE / "module.json").read_text())
+    declaration["targetApplication"] = dict(processName="DaveAbsent", bundleIdentifier="com.example.dave-absent")
+    manifest.write_text(json.dumps(declaration))
+
     def exchange(*commands):
-        return worker_exchange(worker, MODULE / "module.json", home,
+        return worker_exchange(worker, manifest, home,
                                [dict(command=name, id=str(i)) for i, name in enumerate(commands)])
 
     hello, status, connect, edit = exchange("hello", "status", "connect", "save_editor_apply")
@@ -93,6 +99,14 @@ def check_inventory(root):
     assert not status["result"]["connected"]
     assert [item["status"] for item in status["result"]["saveSources"]] == ["unknown", "unknown"]
     assert not connect["ok"] and not edit["ok"]
+    assert not status["result"]["liveAvailable"]
+    invalid, unknown, offline = worker_exchange(worker, manifest, home, [
+        dict(id="numeric", command="set_feature", params=dict(feature="oxygen", enabled=1)),
+        dict(id="other", command="set_feature", params=dict(feature="coins", enabled=True)),
+        dict(id="offline", command="set_feature", params=dict(feature="ammo", enabled=True)),
+    ])
+    assert invalid["error"]["code"] == unknown["error"]["code"] == "invalid_request"
+    assert offline["error"]["code"] == "runtime_unavailable"
     local = home / "Library/Application Support/com.nexon.dave/SteamSData/910001"
     local.mkdir(parents=True)
     for name in ("GameSave_02_GD.sav", "GameSave_02_PZ.sav", "GameSave_02_PZ_o.sav", "GameSave_02_PZ.sav.old"):
