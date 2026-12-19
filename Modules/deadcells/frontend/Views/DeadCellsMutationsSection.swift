@@ -39,12 +39,12 @@ private struct DeadCellsMutationControls: View {
             mutation.category.flatMap { Group(rawValue: $0.lowercased()) } ?? .general
         }
         let groups = Group.allCases.filter { byGroup[$0] != nil }
-        let selected = candidates.first { $0.id == model.selectedMutationToAdd }
+        let selected = candidates.first { $0.id == model.runSelection.selectedMutationToAdd }
         let group = selected.map { $0.category.flatMap { Group(rawValue: $0.lowercased()) } ?? .general }
             ?? selectedGroup.flatMap { groups.contains($0) ? $0 : nil } ?? groups.first
         let available = group.flatMap { byGroup[$0] } ?? []
-        let removal = current.first { $0.id == model.selectedMutationToRemove }
-        let addition = available.first { $0.id == model.selectedMutationToAdd }
+        let removal = current.first { $0.id == model.runSelection.selectedMutationToRemove }
+        let addition = available.first { $0.id == model.runSelection.selectedMutationToAdd }
 
         VStack(spacing: 1) {
             TrainerLabeledControlRow(
@@ -62,7 +62,7 @@ private struct DeadCellsMutationControls: View {
                 ) { id in
                     guard generation == model.runGeneration,
                           model.liveMutations.contains(where: { $0.id == id }) else { return }
-                    model.selectedMutationToRemove = id
+                    model.runSelection.selectedMutationToRemove = id
                 }
                 TrainerShortcutBadgeSlot(text: nil)
                 TrainerSecondaryActionButton(
@@ -112,7 +112,7 @@ private struct DeadCellsMutationControls: View {
                 ) { id in
                     guard generation == model.runGeneration else { return }
                     selectedGroup = Group(rawValue: id)
-                    model.selectedMutationToAdd = nil
+                    model.runSelection.selectedMutationToAdd = nil
                 }
                 .trainerPicker(.layoutAllocated, state: groups.isEmpty ? .unavailable : .interactive)
             } secondPicker: {
@@ -125,7 +125,7 @@ private struct DeadCellsMutationControls: View {
                 ) { id in
                     guard generation == model.runGeneration,
                           model.liveMutationChoices.contains(where: { $0.id == id }) else { return }
-                    model.selectedMutationToAdd = id
+                    model.runSelection.selectedMutationToAdd = id
                 }
             } shortcut: {
                 TrainerShortcutBadgeSlot(text: nil)
@@ -159,7 +159,7 @@ private struct DeadCellsMutationControls: View {
                     label: TrainerPopupLabel(primary: name(mutation)),
                     enabled: true,
                     selected: mutation.id == selectedID,
-                    toolTip: model.officialItemDescription(mutation.id, language: localization.language)
+                    toolTip: model.equipment.officialItemDescription(mutation.id, language: localization.language)
                 )
             },
             accessibilityLabel: text(labelKey),

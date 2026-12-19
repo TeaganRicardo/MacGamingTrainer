@@ -5,7 +5,7 @@ import TrainerCore
 /// model state it shows, so a change redraws that section, not the page. The
 /// page itself reads only the sheet flags from the model.
 struct DeadCellsView: View {
-    @Bindable var model: DeadCellsModel
+    let model: DeadCellsModel
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
@@ -19,7 +19,7 @@ struct DeadCellsView: View {
             DeadCellsProgressionSection(model: model)
             DeadCellsManagementSection()
         }
-        .sheet(isPresented: $model.shortcutSettingsPresented) {
+        .sheet(isPresented: Bindable(model.management).shortcutSettingsPresented) {
             DeadCellsShortcutSettingsView(model: model)
         }
         .sheet(isPresented: $profiles.isPresented) {
@@ -36,15 +36,15 @@ struct DeadCellsView: View {
                 )
             )
         }
-        .sheet(isPresented: $model.diagnosticsPresented) {
+        .sheet(isPresented: Bindable(model.management).diagnosticsPresented) {
             DeadCellsDiagnosticsView(model: model)
         }
         .background {
             TrainerGamePageVisibilityObserver { visible in
                 if !visible {
-                    if model.shortcutSettingsPresented { model.shortcutSettingsPresented = false }
+                    if model.management.shortcutSettingsPresented { model.management.shortcutSettingsPresented = false }
                     if profiles.isPresented { profiles.isPresented = false }
-                    if model.diagnosticsPresented { model.diagnosticsPresented = false }
+                    if model.management.diagnosticsPresented { model.management.diagnosticsPresented = false }
                 }
             }
         }
