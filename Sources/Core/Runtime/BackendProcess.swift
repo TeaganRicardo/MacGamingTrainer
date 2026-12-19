@@ -200,10 +200,10 @@ final class BackendProcess {
         let child = current.process
         guard child.isRunning else { return }
         child.terminate()
-        let deadline = ContinuousClock.now + .seconds(forceKillDelay)
+        let deadline = SuspendingClock.now + .seconds(forceKillDelay)
         // An unresponsive UI must not leave a worker ignoring SIGTERM alive.
         worker?.escalation = Task.detached(priority: .utility) {
-            do { try await Task.sleep(until: deadline, clock: .continuous) }
+            do { try await Task.sleep(until: deadline, clock: .suspending) }
             catch { return }
             guard !Task.isCancelled, child.isRunning else { return }
             _ = kill(child.processIdentifier, SIGKILL)

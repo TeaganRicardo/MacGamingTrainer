@@ -783,9 +783,9 @@ package final class TrainerBackendSession {
         if !manual { automaticRecoveryAttempts += 1 }
         let attempt = automaticRecoveryAttempts
         let delay: TimeInterval = manual ? 0.05 : (attempt <= 1 ? 0.25 : 0.8)
-        let deadline = ContinuousClock.now + .seconds(delay)
+        let deadline = SuspendingClock.now + .seconds(delay)
         recoveryTask = Task { [weak self] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) }
+            do { try await Task.sleep(until: deadline, clock: .suspending) }
             catch { return }
             guard !Task.isCancelled, let self, !self.terminationRequested else { return }
             self.recoveryTask = nil

@@ -476,11 +476,11 @@ final class BackendClient {
     private func scheduleTimeout(for request: Request) {
         cancelCurrentTimeout()
         // The deadline starts at dispatch, even if the actor has not yet
-        // scheduled the timer. Do not retain the request payload or callbacks.
-        let deadline = ContinuousClock.now + .seconds(request.timeout)
+        // scheduled the timer. Like DispatchTime, exclude system sleep.
+        let deadline = SuspendingClock.now + .seconds(request.timeout)
         let id = request.id
         timeoutTask = Task { [weak self] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) }
+            do { try await Task.sleep(until: deadline, clock: .suspending) }
             catch { return }
             guard !Task.isCancelled else { return }
             self?.requestTimedOut(id: id)
