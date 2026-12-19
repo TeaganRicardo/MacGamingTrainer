@@ -26,6 +26,14 @@ comparison cannot be made. It never updates the reference. A match establishes
 file identity only. The module uses Core's offline mode and has no runtime
 attachment, native offsets or editor codec. A new build does not block backups.
 
+The first comparison after a Steam update reported a changed Steam build,
+short version, launcher UUID and digest, both libraries, and metadata. The
+new build differed from the one previously queued. The installed bundle
+passed strict signature verification. Independent checks with `plutil`,
+`dwarfdump --uuid` and `shasum -a 256` agreed with the new capture. Each
+snapshot directory retains its own library and metadata digests. The original
+launcher identity remains in the corresponding Git revision of the manifest.
+
 ## File scope
 
 The local SteamSData tree and Steam's on-disk remote cache had different file
