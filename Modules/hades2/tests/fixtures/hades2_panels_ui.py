@@ -280,7 +280,7 @@ enum ChaosGateJourney {
         }
 
         wait { model.backendAvailable && !model.busy && model.protocolCompatible }
-        check(model.chaosGateProbability == nil, "default is not Native")
+        check(model.rooms.chaosGateProbability == nil, "default is not Native")
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
             Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
@@ -292,26 +292,26 @@ enum ChaosGateJourney {
         check(model.completeTextEdit(.chaosGate, text: "", changed: false, generation: generation).isEmpty,
               "Native did not remain an empty optional value after focus/blur")
         model.setChaosGateProbability(0)
-        wait { !model.busy && model.chaosGateProbability == 0 }
+        wait { !model.busy && model.rooms.chaosGateProbability == 0 }
         model.setChaosGateProbability(25.5)
-        wait { !model.busy && model.chaosGateProbability == 25.5 }
+        wait { !model.busy && model.rooms.chaosGateProbability == 25.5 }
         model.setChaosGateProbability(100)
-        wait { !model.busy && model.chaosGateProbability == 100 }
+        wait { !model.busy && model.rooms.chaosGateProbability == 100 }
         for invalid in [101.0, -1.0, .nan, .infinity] { model.setChaosGateProbability(invalid) }
         for invalid in ["101", "-1", "nan", "inf", ""] {
             check(model.completeTextEdit(.chaosGate, text: invalid, generation: generation) == "100",
                   "invalid edit did not restore the previous explicit override")
         }
         model.refreshFromHost(); wait { !model.busy }
-        check(model.chaosGateProbability == 100, "sparse status erased accepted setting")
-        check(model.gatheringProbabilities[.mining] == 25, "Chaos setting erased Gathering state")
+        check(model.rooms.chaosGateProbability == 100, "sparse status erased accepted setting")
+        check(model.rooms.gatheringProbabilities[.mining] == 25, "Chaos setting erased Gathering state")
         check(localization.string("hades2.chaosGate.title") == "混沌之门", "HealthGate Chinese identity drift")
         localization.language = .en
         check(localization.string("hades2.chaosGate.title") == "Chaos Gate", "HealthGate English identity drift")
         let explanation = localization.string("hades2.chaosGate.explanation")
         check(explanation.contains("newly created") && explanation.contains("0%") && explanation.contains("100%"), "conditional/future-room bounds missing")
         model.setChaosGateProbability(nil)
-        wait { !model.busy && model.chaosGateProbability == nil }
+        wait { !model.busy && model.rooms.chaosGateProbability == nil }
         let trace = try String(contentsOf: worker.deletingPathExtension().appendingPathExtension("trace"), encoding: .utf8)
         let requests = trace.split(separator: "\n").map { try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any] }
         let sets = requests.filter { $0["command"] as? String == "set_chaos_gate_desired" }
@@ -371,7 +371,7 @@ enum ForceEnableRerollsJourney {
         }
 
         wait { model.backendAvailable && !model.busy }
-        check(!model.forceEnableRerolls, "force rerolls unexpectedly enabled")
+        check(!model.settings.forceEnableRerolls, "force rerolls unexpectedly enabled")
         check(ShortcutAction.forceEnableRerolls.featureKey == .forceEnableRerolls,
               "shortcut identity does not route to the durable feature")
 
@@ -394,13 +394,13 @@ enum ForceEnableRerollsJourney {
         ) == "Force Enable Rerolls", "English product label drifted")
 
         model.feature(.forceEnableRerolls, value: true)
-        wait { !model.busy && model.forceEnableRerolls
-            && model.activeFeatures["forceEnableRerolls"] == true }
-        check(model.rerolls == 10, "feature enablement changed observed reroll currency")
+        wait { !model.busy && model.settings.forceEnableRerolls
+            && model.settings.activeFeatures["forceEnableRerolls"] == true }
+        check(model.values.rerolls == 10, "feature enablement changed observed reroll currency")
 
         model.feature(.forceEnableRerolls, value: false)
-        wait { !model.busy && !model.forceEnableRerolls
-            && model.activeFeatures["forceEnableRerolls"] == false }
+        wait { !model.busy && !model.settings.forceEnableRerolls
+            && model.settings.activeFeatures["forceEnableRerolls"] == false }
 
         let trace = try String(
             contentsOf: worker.deletingPathExtension().appendingPathExtension("trace"),
@@ -451,7 +451,7 @@ enum GatheringJourney {
         }
 
         wait { model.backendAvailable && !model.busy && model.canGenerateGathering(.flora) }
-        check(model.gatheringProbabilities.isEmpty && model.gatheringTargets.count == 5, "Native defaults or five observed targets missing")
+        check(model.rooms.gatheringProbabilities.isEmpty && model.rooms.gatheringTargets.count == 5, "Native defaults or five observed targets missing")
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
             Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
@@ -460,11 +460,11 @@ enum GatheringJourney {
         host.frame = NSRect(x: 0, y: 0, width: 1100, height: 2200)
         host.layoutSubtreeIfNeeded()
 
-        check(model.canMatureGarden && model.gardenScopeToken == "observed-garden", "observed garden must enable its explicit action")
+        check(model.canMatureGarden && model.rooms.gardenScopeToken == "observed-garden", "observed garden must enable its explicit action")
         model.performShortcut(.matureGarden)
         model.performShortcut(.matureGarden)
         wait { !model.busy && !model.canMatureGarden }
-        check(model.gardenScopeToken == nil, "native maturity must clear the obsolete target")
+        check(model.rooms.gardenScopeToken == nil, "native maturity must clear the obsolete target")
         let requests = try String(contentsOf: worker.deletingPathExtension().appendingPathExtension("trace"), encoding: .utf8)
         check(requests.split(separator: "\n").filter { $0.contains("mature_garden") }.count == 1, "pending garden shortcut must not duplicate the one-shot")
         check(model.noticeText.key == "hades2.receipt.completed"
@@ -475,18 +475,18 @@ enum GatheringJourney {
               "Native focus/blur changed the display into an implied 100%")
         check(model.completeTextEdit(.gathering(.flora), text: "100", generation: generation) == "100",
               "explicit 100% was not accepted from Native")
-        wait { !model.busy && model.gatheringProbabilities[.flora] == 100 }
+        wait { !model.busy && model.rooms.gatheringProbabilities[.flora] == 100 }
         model.setGatheringProbability(.flora, probability: nil)
-        wait { !model.busy && model.gatheringProbabilities[.flora] == nil }
+        wait { !model.busy && model.rooms.gatheringProbabilities[.flora] == nil }
         model.setGatheringProbability(.mining, probability: 0)
-        wait { !model.busy && model.gatheringProbabilities[.mining] == 0 }
+        wait { !model.busy && model.rooms.gatheringProbabilities[.mining] == 0 }
         model.setGatheringProbability(.mining, probability: 25.5)
-        wait { !model.busy && model.gatheringProbabilities[.mining] == 25.5 }
+        wait { !model.busy && model.rooms.gatheringProbabilities[.mining] == 25.5 }
         model.setGatheringProbability(.mining, probability: 101)
         pump(0.1)
-        check(model.gatheringProbabilities[.mining] == 25.5, "invalid percentage replaced accepted configuration")
+        check(model.rooms.gatheringProbabilities[.mining] == 25.5, "invalid percentage replaced accepted configuration")
         model.setGatheringProbability(.mining, probability: nil)
-        wait { !model.busy && model.gatheringProbabilities.isEmpty }
+        wait { !model.busy && model.rooms.gatheringProbabilities.isEmpty }
         model.generateGathering(.flora)
         wait { !model.busy && model.feedbackNotice?.text.key == "hades2.receipt.completed" }
         check(!model.canGenerateGathering(.flora), "completed generation retained stale target")
@@ -525,7 +525,7 @@ enum GatheringJourney {
         check(model.canEditDesired && !model.canGenerateGathering(.mining),
               "missing room owner also blocked durable probability editing")
         model.setGatheringProbability(.mining, probability: 70)
-        wait { !model.busy && model.gatheringProbabilities[.mining] == 70 }
+        wait { !model.busy && model.rooms.gatheringProbabilities[.mining] == 70 }
         session.stop(suppressTerminationError: true)
 
         // Start a real Context with an offline model. The worker holds the
@@ -546,7 +546,7 @@ enum GatheringJourney {
         defer { preferenceSession.stop() }
         let offlineModel = context.model
         wait("offline preferences did not load") {
-            !offlineModel.connected && !offlineModel.busy && offlineModel.chaosGateProbability == 35
+            !offlineModel.connected && !offlineModel.busy && offlineModel.rooms.chaosGateProbability == 35
         }
         let preferenceTrace = preferenceWorker.deletingPathExtension().appendingPathExtension("trace")
         let preferenceRelease = preferenceWorker.deletingPathExtension().appendingPathExtension("release")
@@ -565,31 +565,31 @@ enum GatheringJourney {
         offlineModel.runDiagnostics()
         try Data().write(to: preferenceRelease)
         wait("offline acknowledgments did not complete") { !offlineModel.busy }
-        check(offlineModel.gatheringProbabilities == [.mining: 55, .fishing: 70] && offlineModel.chaosGateProbability == nil,
+        check(offlineModel.rooms.gatheringProbabilities == [.mining: 55, .fishing: 70] && offlineModel.rooms.chaosGateProbability == nil,
               "target discovery discarded an acknowledged offline desired probability")
-        check(offlineModel.desiredLocks.vitals["health"] == ["current": 60, "max": 100]
-                && offlineModel.desiredLocks.rerolls == 3 && offlineModel.desiredLocks.resources["Money"] == 41
-                && offlineModel.desiredLocks.biomeTime && offlineModel.desiredLocks.stats["grasp"] == 30,
+        check(offlineModel.values.desiredLocks.vitals["health"] == ["current": 60, "max": 100]
+                && offlineModel.values.desiredLocks.rerolls == 3 && offlineModel.values.desiredLocks.resources["Money"] == 41
+                && offlineModel.values.desiredLocks.biomeTime && offlineModel.values.desiredLocks.stats["grasp"] == 30,
               "target discovery discarded a pending durable profile lock")
-        check(!offlineModel.healthLocked && !offlineModel.rerollsLocked && offlineModel.rerolls == nil
-                && !offlineModel.moneyLocked && offlineModel.money == nil && !offlineModel.biomeTimeLocked
-                && !offlineModel.graspLocked && offlineModel.graspValue == nil,
+        check(!offlineModel.values.healthLocked && !offlineModel.values.rerollsLocked && offlineModel.values.rerolls == nil
+                && !offlineModel.values.moneyLocked && offlineModel.values.money == nil && !offlineModel.values.biomeTimeLocked
+                && !offlineModel.values.graspLocked && offlineModel.values.graspValue == nil,
               "an independent desired acknowledgement created live lock observations")
-        check(offlineModel.resources.isEmpty && offlineModel.elements.map(\.id) == ElementCount.ids
-                && offlineModel.elements.allSatisfy { $0.count == nil && !$0.locked }
-                && offlineModel.desiredLocks.resources["MetaCurrency"] == 52 && offlineModel.desiredLocks.elements["Fire"] == 10,
+        check(offlineModel.materials.resources.isEmpty && offlineModel.values.elements.map(\.id) == ElementCount.ids
+                && offlineModel.values.elements.allSatisfy { $0.count == nil && !$0.locked }
+                && offlineModel.values.desiredLocks.resources["MetaCurrency"] == 52 && offlineModel.values.desiredLocks.elements["Fire"] == 10,
               "resource or element lock intent became an observation or lost its pending target")
-        check(offlineModel.status == "disconnected" && offlineModel.health == nil && offlineModel.biomeTime == nil
-                && offlineModel.dodgeValue == nil && offlineModel.gardenScopeToken == nil,
+        check(offlineModel.status == "disconnected" && offlineModel.values.health == nil && offlineModel.values.biomeTime == nil
+                && offlineModel.values.dodgeValue == nil && offlineModel.rooms.gardenScopeToken == nil,
               "a durable acknowledgment restored runtime data from the prior observation")
-        check(offlineModel.diagnostics.filter(\.ok).count == 1 && offlineModel.diagnostics.first?.name.key == "Worker verified",
+        check(offlineModel.management.diagnostics.filter(\.ok).count == 1 && offlineModel.management.diagnostics.first?.name.key == "Worker verified",
               "a diagnostics reply was discarded while its worker had no verified target baseline")
         offlineModel.refreshFromHost()
         wait("a current full detached snapshot was rejected") {
             !offlineModel.busy && offlineModel.warning == "verified detached snapshot"
         }
-        check(offlineModel.resources.map(\.id) == ["MetaCurrency"]
-                && offlineModel.elements.filter { $0.count != nil }.map(\.id) == ["Fire"],
+        check(offlineModel.materials.resources.map(\.id) == ["MetaCurrency"]
+                && offlineModel.values.elements.filter { $0.count != nil }.map(\.id) == ["Fire"],
               "unobserved resource or element appeared as zero in the detached snapshot")
         print("hades2_gathering_frontend_ok")
     }

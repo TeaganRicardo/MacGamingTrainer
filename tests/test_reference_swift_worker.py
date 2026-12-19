@@ -66,6 +66,7 @@ func wait(_ condition: () -> Bool) {
     precondition(condition(), "missing Host callback")
 }
 
+@MainActor
 final class Context {
     let worker: BackendProcess
     let entry: URL
@@ -104,6 +105,13 @@ func exercise(_ executable: String, _ entry: String) throws {
     try a.start()
     try b.start()
     let payload = String(repeating: "合法\n", count: 27000)
+    let exact = "-18446744073709551617"
+    let rawDecimal = NSDecimalNumber(string: exact, locale: Locale(identifier: "en_US_POSIX"))
+    let framed = try BackendRequest(id: "decimal", command: "save_editor_stage",
+                                    params: ["value": BackendValue(rawDecimal)]).encoded()
+    precondition(String(decoding: framed, as: UTF8.self).contains(#""value":"# + exact),
+                 "Foundation decimal must reach the Save codec without losing integer digits")
+
     a.send("1", "hello")
     a.send("2", "status")
     a.send("3", "set_gold", ["value": 5])

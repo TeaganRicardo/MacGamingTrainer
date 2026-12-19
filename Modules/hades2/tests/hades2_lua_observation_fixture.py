@@ -1,10 +1,10 @@
 """A live Lua 5.2 resident behind the real Python session JSON boundary."""
-import ast
 import subprocess
 import tempfile
 from pathlib import Path
 
 from core.adapter import AdapterError
+from fixtures.reroll_base import HARNESS
 from core.resident_source import resident_source
 from games.hades2.resident_session import lua_value
 from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
@@ -16,12 +16,7 @@ MODULE = TESTS.parent
 
 class LuaObservationTransport:
     def __init__(self):
-        tree = ast.parse((TESTS / "test_hades2_force_enable_rerolls.py").read_text())
-        fixture = next(ast.literal_eval(node.value) for node in tree.body
-                       if isinstance(node, ast.Assign)
-                       and any(isinstance(target, ast.Name) and target.id == 'HARNESS'
-                               for target in node.targets))
-        fixture = fixture[:fixture.index("assert(CurrentRun.NumRerolls == 10)")]
+        fixture = HARNESS[:HARNESS.index("assert(CurrentRun.NumRerolls == 10)")]
         fixture += r'''
 UpdateHealthUI = function() end
 UpdateWeaponMana = function() end

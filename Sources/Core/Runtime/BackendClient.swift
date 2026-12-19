@@ -42,12 +42,14 @@ package struct BackendReply {
 /// Game-agnostic request lifecycle around BackendProcess. It owns JSONL request
 /// IDs, one-at-a-time ordering, queue coalescing, timeouts and host/module
 /// protocol verification. A game model only interprets the opaque result/state.
+@MainActor
 final class BackendClient {
     private struct Request {
         let id: String
         let admittedAt: TimeInterval
         let command: String
-        let frame: (BackendFileChannel) throws -> Data
+        let params: [String: Any]
+        let typedParameters: BackendTypedParameters?
         let operation: String
         let operationArguments: [String]
         let coalesceKey: String?
@@ -101,7 +103,7 @@ final class BackendClient {
     private var expectation: BackendProtocolExpectation?
     private var current: Request?
     private var queue: [Request] = []
-    private var currentTimeoutWorkItem: DispatchWorkItem?
+    private var timeoutTask: Task<Void, Never>?
     private var deliveringReply = false
     private var terminalFailureReported = false
     private var stderrTail = ""
@@ -212,12 +214,8 @@ final class BackendClient {
             id: id,
             admittedAt: admissionStarted,
             command: command,
-            frame: { session in
-                if let typedParameters {
-                    return try session.frame(typedParameters.encode(id, command), id: id)
-                }
-                return try session.encode(BackendRequest(id: id, command: command, params: params.mapValues(BackendValue.init)))
-            },
+            params: params,
+            typedParameters: typedParameters,
             operation: operation,
             operationArguments: operationArguments,
             coalesceKey: coalesceKey,
@@ -309,7 +307,8 @@ final class BackendClient {
         let sendStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
         scheduleTimeout(for: request)
         onLog?("request \(request.command) · \(request.id) · timeout=\(String(format: "%.1f", request.timeout))s")
-        process.send(frame: request.frame) { [weak self] failure in
+        process.send(id: request.id, command: request.command, params: request.params,
+                     typedParameters: request.typedParameters) { [weak self] failure in
             guard let self, self.current?.id == request.id, !self.terminalFailureReported else { return }
             BackendOperationProfile.emit("host.request_encode_write", id: request.id, command: request.command,
                 seconds: BackendOperationProfile.now() - sendStarted, log: self.onLog)
@@ -463,11 +462,16 @@ final class BackendClient {
 
     private func scheduleTimeout(for request: Request) {
         cancelCurrentTimeout()
-        let item = DispatchWorkItem { [weak self] in
-            self?.requestTimedOut(id: request.id)
+        // The deadline starts at dispatch, even if the actor has not yet
+        // scheduled the timer. Like DispatchTime, exclude system sleep.
+        let deadline = SuspendingClock.now + .seconds(request.timeout)
+        let id = request.id
+        timeoutTask = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .suspending) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            self?.requestTimedOut(id: id)
         }
-        currentTimeoutWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + request.timeout, execute: item)
     }
 
     private func requestTimedOut(id: String) {
@@ -535,8 +539,8 @@ final class BackendClient {
     }
 
     private func cancelCurrentTimeout() {
-        currentTimeoutWorkItem?.cancel()
-        currentTimeoutWorkItem = nil
+        timeoutTask?.cancel()
+        timeoutTask = nil
     }
 
     private func takeQueuedRequests() -> [Request] {

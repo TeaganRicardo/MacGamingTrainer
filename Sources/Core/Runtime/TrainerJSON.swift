@@ -4,7 +4,7 @@ import Foundation
 package enum BackendDiagnostic {
     private static let fixedMessageKey = "MacGamingTrainer.FixedDiagnostic"
 
-    static func fixedError(_ message: String, domain: String, code: Int) -> NSError {
+    package static func fixedError(_ message: String, domain: String, code: Int) -> NSError {
         NSError(domain: domain, code: code, userInfo: [
             NSLocalizedDescriptionKey: message,
             fixedMessageKey: message,
@@ -19,20 +19,20 @@ package enum BackendDiagnostic {
 
 /// Foundation validates JSON structure and strings while numeric tokens retain
 /// their integer identity or directly decoded IEEE value.
-enum TrainerJSON {
-    static func object(with data: Data) throws -> Any {
+package enum TrainerJSON {
+    package static func object(with data: Data) throws -> Any {
         try object(with: data, number: wireNumber)
     }
 
     /// Request parity with Python: an integer -0 is 0, whereas floating
     /// signed zero in Host observations must retain its sign.
-    static func request(with data: Data) throws -> Any {
+    package static func request(with data: Data) throws -> Any {
         try object(with: data, rejectTrailingCommas: true) { token in
             token == "-0" ? NSNumber(value: 0) : wireNumber(token)
         }
     }
 
-    static func object(with data: Data, rejectTrailingCommas: Bool = false,
+    package static func object(with data: Data, rejectTrailingCommas: Bool = false,
                        numberRange: ((Range<Int>) -> Void)? = nil,
                        number: (String) -> NSNumber?) throws -> Any {
         let bytes = Array(data)
@@ -127,7 +127,7 @@ enum TrainerJSON {
 
     /// Builds the integer from IEEE bits; decimal formatters can round large
     /// integers even when asked for zero fractional digits.
-    static func exactIntegerDecimal(_ value: Double) -> String? {
+    package static func exactIntegerDecimal(_ value: Double) -> String? {
         if value == 0 { return "0" }
         let bits = value.bitPattern
         let exponentBits = Int((bits >> 52) & 0x7ff)

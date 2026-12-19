@@ -69,11 +69,14 @@ struct BackendRequest<Parameters: Codable>: Codable {
     let params: Parameters
 }
 
-/// Erases only the concrete Codable parameter type, not its fields or numeric kinds.
-package struct BackendTypedParameters {
-    let encode: (String, String) throws -> Data
+/// Encodes typed parameters in the existing JSON request envelope.
+/// Core Save fields are strings, booleans and exact integers. Generic JSONEncoder
+/// does not preserve the floating spelling of integral Doubles; use the
+/// BackendFields encoder when the wire must distinguish 1.0 from 1.
+package struct BackendTypedParameters: Sendable {
+    let encode: @Sendable (String, String) throws -> Data
 
-    init<Fields: Codable>(_ fields: Fields) {
+    init<Fields: Codable & Sendable>(_ fields: Fields) {
         encode = { id, command in try JSONEncoder().encode(BackendRequest(id: id, command: command, params: fields)) }
     }
 }
@@ -84,11 +87,12 @@ struct BackendHello: Codable {
     let game: BackendFields
 }
 
-/// Open module data stays JSON, with no lossy conversion through Double.
-/// The request tokenizer preserves numeric kinds even for 1.0 and 1e0.
+/// Open module data retains signed and unsigned 64-bit integers without a Double round trip.
+/// The request tokenizer also distinguishes integer tokens from 1.0 and 1e0.
 typealias BackendFields = [String: BackendValue]
 enum BackendValue: Codable, Equatable {
     case null, bool(Bool), integer(Int64), unsigned(UInt64), real(Double)
+    case decimal(Decimal)
     case string(String), object(BackendFields), array([Self])
 
     init(from decoder: Decoder) throws {
@@ -111,6 +115,7 @@ enum BackendValue: Codable, Equatable {
         case .integer(let number): try field.encode(number)
         case .unsigned(let number): try field.encode(number)
         case .real(let number): try field.encode(number)
+        case .decimal(let number): try field.encode(number)
         case .string(let text): try field.encode(text)
         case .array(let items): try field.encode(items)
         case .object(let fields): try field.encode(fields)
@@ -125,10 +130,11 @@ enum BackendValue: Codable, Equatable {
             let token = decimal.stringValue
             if let value = Int64(token) { self = .integer(value) }
             else if let value = UInt64(token) { self = .unsigned(value) }
-            else if let value = Double(token), value.isFinite,
-                    Decimal(string: String(value), locale: Locale(identifier: "en_US_POSIX")) == decimal.decimalValue {
-                self = .real(value)
-            } else { throw CocoaError(.propertyListWriteInvalid) }
+            // Keep Foundation decimals exact across the compatibility
+            // boundary. The owning Save codec decides whether a wide integer
+            // is admissible, not the Host's transport encoder.
+            else if !decimal.decimalValue.isNaN { self = .decimal(decimal.decimalValue) }
+            else { throw CocoaError(.propertyListWriteInvalid) }
         case let number as NSNumber:
             if CFGetTypeID(number) == CFBooleanGetTypeID() { self = .bool(number.boolValue) }
             else if CFNumberIsFloatType(unsafeBitCast(number, to: CFNumber.self)) { self = .real(number.doubleValue) }
@@ -150,6 +156,7 @@ enum BackendValue: Codable, Equatable {
         case .integer(let value): return NSNumber(value: value)
         case .unsigned(let value): return NSNumber(value: value)
         case .real(let value): return NSNumber(value: value)
+        case .decimal(let value): return NSDecimalNumber(decimal: value)
         case .string(let text): return text
         case .array(let array): return array.map(\.foundation)
         case .object(let fields): return fields.mapValues(\.foundation)
@@ -158,8 +165,8 @@ enum BackendValue: Codable, Equatable {
 }
 
 extension BackendRequest where Parameters == BackendFields {
-    /// JSONEncoder prints integral doubles as integers. Mark only those
-    /// tokens, preserving the actual encoded key order and all string bytes.
+    /// JSONEncoder can write integral doubles as JSON integers. Mark only
+    /// those tokens, preserving the encoded key order and all string bytes.
     func encoded() throws -> Data {
         let bytes = try JSONEncoder().encode(self)
         func needsKind(_ value: BackendValue) -> Bool {
@@ -336,7 +343,7 @@ struct BackendResult<Body: Codable>: Codable {
 
 /// The Host creates the private directory. The selected worker opens that same
 /// directory. Both endpoints use identical atomic publication and consumption.
-class BackendFileChannel {
+final class BackendFileChannel: Sendable {
     let directory: URL
     let inlineBytes: Int
     private let descriptor: Int32

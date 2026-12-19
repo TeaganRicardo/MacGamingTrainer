@@ -262,8 +262,7 @@ jobs:
         run: |
           echo "scope=$SCOPE run=$RUN checks=$CHECKS"
           [ "$SCOPE" = success ] || exit 1
-          if [ "$RUN" = true ]; then
-            [ "$CHECKS" = success ] || exit 1
-          else
-            [ "$CHECKS" = skipped ] || exit 1
-          fi
+          case "$RUN:$CHECKS" in
+            true:success|false:skipped) ;;
+            *) exit 1 ;;
+          esac

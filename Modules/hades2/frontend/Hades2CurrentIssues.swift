@@ -8,11 +8,11 @@ extension Hades2TrainerModel {
             guard !text.key.isEmpty else { return }
             issues.append(TrainerCurrentIssue(id: id, text: text, title: title))
         }
-        if let result = receivedActionResultText { append("result", result) }
+        if let result = notices.receivedActionResultText { append("result", result) }
         append("operation", errorText)
         if let local = localErrorToken, local != errorText { append("local", local) }
-        if !runtimeIssuePresentations.isEmpty {
-            for issue in runtimeIssuePresentations {
+        if !settings.runtimeIssuePresentations.isEmpty {
+            for issue in settings.runtimeIssuePresentations {
                 let title: TrainerTextToken?
                 switch issue.featureID {
                 case "gameSpeed":
@@ -57,9 +57,9 @@ extension Hades2TrainerModel {
                 title: title
             ))
         }
-        for (id, target) in desiredLocks.stats.sorted(by: { $0.key < $1.key }) {
+        for (id, target) in values.desiredLocks.stats.sorted(by: { $0.key < $1.key }) {
             let stat = Hades2BoonStat(rawValue: id)
-            if connected && isStatLocked(id) && observedStatTargets[id] == target { continue }
+            if connected && isStatLocked(id) && values.observedStatTargets[id] == target { continue }
             let title = TrainerTextToken(key: "hades2.stat.\(id)")
             if stat?.usesSeconds == true {
                 append("stat.\(id)", title: title, value: number(target), key: "hades2.lock.pendingSeconds")
@@ -69,25 +69,25 @@ extension Hades2TrainerModel {
             }
         }
         let vitals: [String: (Bool, Double?, Double?)] = [
-            "health": (healthLocked, health, maxHealth), "mana": (manaLocked, mana, maxMana),
-            "armor": (armorLocked, armor, nil),
+            "health": (values.healthLocked, values.health, values.maxHealth), "mana": (values.manaLocked, values.mana, values.maxMana),
+            "armor": (values.armorLocked, values.armor, nil),
         ]
-        for (id, target) in desiredLocks.vitals.sorted(by: { $0.key < $1.key }) {
+        for (id, target) in values.desiredLocks.vitals.sorted(by: { $0.key < $1.key }) {
             guard let current = target["current"] else { continue }
             let actual = vitals[id]
             if connected && actual?.0 == true && actual?.1 == current && actual?.2 == target["max"] { continue }
             let value = target["max"].map { number(current) + " / " + number($0) } ?? number(current)
             append("vital.\(id)", title: TrainerTextToken(key: "hades2.vital.\(id)"), value: value)
         }
-        for (id, target) in desiredLocks.resources.sorted(by: { $0.key < $1.key }) {
-            let actual = resources.first { $0.id == id }
-            let active = id == "Money" ? moneyLocked : actual?.locked == true
-            let count = id == "Money" ? money : actual?.count
+        for (id, target) in values.desiredLocks.resources.sorted(by: { $0.key < $1.key }) {
+            let actual = materials.resources.first { $0.id == id }
+            let active = id == "Money" ? values.moneyLocked : actual?.locked == true
+            let count = id == "Money" ? values.money : actual?.count
             if connected && active && count == target { continue }
             let title: TrainerTextToken
             if id == "Money" {
                 title = TrainerTextToken(key: "hades2.vital.runGold")
-            } else if let definition = materialDisplay.definitions(connected: connected, observed: resources)
+            } else if let definition = materials.display.definitions(connected: connected, observed: materials.resources)
                 .first(where: { $0.id == id }) ?? actual?.definition {
                 title = TrainerTextToken(key: "hades2.lock.resource", arguments: [definition.name, definition.englishName])
             } else {
@@ -95,15 +95,15 @@ extension Hades2TrainerModel {
             }
             append("resource.\(id)", title: title, value: number(target))
         }
-        for (id, target) in desiredLocks.elements.sorted(by: { $0.key < $1.key }) {
-            let actual = elements.first { $0.id == id }
+        for (id, target) in values.desiredLocks.elements.sorted(by: { $0.key < $1.key }) {
+            let actual = values.elements.first { $0.id == id }
             if connected && actual?.locked == true && actual?.count == target { continue }
             append("element.\(id)", title: TrainerTextToken(key: "hades2.element.\(id)"), value: number(target))
         }
-        if let target = desiredLocks.rerolls, !connected || !rerollsLocked || rerolls != target {
+        if let target = values.desiredLocks.rerolls, !connected || !values.rerollsLocked || values.rerolls != target {
             append("rerolls", title: TrainerTextToken(key: "hades2.metric.rerolls"), value: number(target))
         }
-        if desiredLocks.biomeTime && (!connected || !biomeTimeLocked) {
+        if values.desiredLocks.biomeTime && (!connected || !values.biomeTimeLocked) {
             issues.append(TrainerCurrentIssue(id: "pendingLock.biomeTime",
                 text: TrainerTextToken(key: "hades2.lock.pendingFreeze"),
                 title: TrainerTextToken(key: "hades2.metric.biomeTime")))

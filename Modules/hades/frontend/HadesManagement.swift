@@ -51,13 +51,13 @@ struct HadesDiagnosticsView: View {
         TrainerDiagnosticsView(
             labels: .init(title: text("hades.manage.diagnostics"), explanation: text("hades.diagnostics.explanation"),
                 refresh: text("hades.diagnostics.rerun"), export: text("hades.diagnostics.export")),
-            checks: model.diagnostics.map {
+            checks: model.management.diagnostics.map {
                 TrainerDiagnosticEntry(check: $0, localization: localization)
             },
             busy: model.busy, canRefresh: enabled, canExport: enabled,
             error: hadesManagementError(model, localization: localization),
             actions: .init(refresh: model.runDiagnostics, export: { model.exportDiagnostics() },
-                dismiss: { model.diagnosticsPresented = false })
+                dismiss: { model.management.diagnosticsPresented = false })
         )
     }
 }
@@ -70,12 +70,13 @@ private func hadesManagementError(_ model: HadesTrainerModel, localization: Trai
 }
 
 struct HadesShortcutSettingsView: View {
-    @Bindable var model: HadesTrainerModel
+    let model: HadesTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
+        @Bindable var management = model.management
         TrainerShortcutSettingsView(
-            isPresented: $model.shortcutSettingsPresented,
+            isPresented: $management.shortcutSettingsPresented,
             entries: HadesWorkbenchCatalog.orderedShortcutActions.map { action in
                 TrainerShortcutSettingsEntry(
                     id: action.rawValue,
@@ -85,7 +86,7 @@ struct HadesShortcutSettingsView: View {
                     isEditable: action != .disableAll
                 )
             },
-            registrationFailure: model.shortcutRegistrationFailure,
+            registrationFailure: model.management.shortcutRegistrationFailure,
             editingUnavailableReason: model.shortcutEditingUnavailableKey.map { localization.localized($0) },
             resetTitle: localization.localized("host.hotkeys.resetDefaults"),
             onReset: model.resetShortcuts,

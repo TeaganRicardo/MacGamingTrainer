@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -25,27 +26,19 @@ struct BackendOperationProfile {
     }
 }
 
-/// Game-agnostic JSONL worker process. It knows nothing about any specific game or
-/// trainer command schema; game modules own request semantics and state decode.
+/// Process ownership and request callbacks share the client’s actor. Each
+/// launch has its own pipe buffers, payload FIFO and private file session.
+@MainActor
 final class BackendProcess {
-    private var process: Process?
-    private var input: FileHandle?
-    private var output: FileHandle?
-    private var errorOutput: FileHandle?
-    private let readQueue = DispatchQueue(label: "com.gao.macgamingtrainer.backend-process")
-    private let writeQueue = DispatchQueue(label: "com.gao.macgamingtrainer.backend-write")
-    private let payloadQueue = DispatchQueue(label: "com.gao.macgamingtrainer.backend-payload")
-    private var fileSession: BackendFileSession?
-    private var buffer = Data()
-    private var stderrBuffer = Data()
-    private var stderrDroppedBytes = 0
-    private var stderrDeliveryScheduled = false
-    private var stdoutHandlerEnabled = false
-    private var stderrHandlerEnabled = false
-    private var stderrCallback: ((String) -> Void)?
-    private var profileLog: ((String) -> Void)?
-    private var pipeErrorCallback: ((String) -> Void)?
+    private struct Worker {
+        let process: Process
+        let input: FileHandle
+        let pipes: BackendPipes
+        var escalation: Task<Void, Never>?
+    }
 
+    private var worker: Worker?
+    private let writeQueue = DispatchQueue(label: "com.gao.macgamingtrainer.backend-write")
     private let executableURL: URL
     private let argumentsPrefix: [String]
     private let maxStdoutBufferBytes: Int
@@ -66,133 +59,49 @@ final class BackendProcess {
         self.forceKillDelay = max(0.1, forceKillDelay)
     }
 
-    var isRunning: Bool { process?.isRunning == true }
-    var isStarted: Bool { process != nil }
+    var isRunning: Bool { worker?.process.isRunning == true }
+    var isStarted: Bool { worker != nil }
 
     func start(
         scriptURL: URL,
         gameID: String,
-        onMessage: @escaping ([String: Any]) -> Void,
-        onProtocolError: @escaping (String) -> Void,
-        onStderr: @escaping (String) -> Void,
-        onTermination: @escaping (Int32) -> Void,
-        onProfile: ((String) -> Void)? = nil
+        onMessage: @escaping @MainActor @Sendable ([String: Any]) -> Void,
+        onProtocolError: @escaping @MainActor @Sendable (String) -> Void,
+        onStderr: @escaping @MainActor @Sendable (String) -> Void,
+        onTermination: @escaping @MainActor @Sendable (Int32) -> Void,
+        onProfile: (@MainActor @Sendable (String) -> Void)? = nil
     ) throws {
-        guard process == nil else { return }
-        profileLog = onProfile
-        stderrCallback = onStderr
-        readQueue.sync {
-            buffer.removeAll(keepingCapacity: false)
-            stderrBuffer.removeAll(keepingCapacity: false)
-            stderrDroppedBytes = 0
-            stderrDeliveryScheduled = false
-            stdoutHandlerEnabled = true
-            stderrHandlerEnabled = true
-        }
-
+        guard worker == nil else { return }
         let task = Process()
         let session = try BackendFileSession(inlineBytes: min(65_536, maxStdoutBufferBytes))
-        fileSession = session
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         task.executableURL = executableURL
         task.arguments = argumentsPrefix + [scriptURL.path, "--game", gameID]
         var environment = ProcessInfo.processInfo.environment
         environment["MGT_GAME_ID"] = gameID
-        environment["MGT_JSONL_SESSION_V1"] = session.directory.path
+        environment["MGT_JSONL_SESSION_V1"] = session.channel.directory.path
         task.environment = environment
         task.standardInput = stdin
         task.standardOutput = stdout
         task.standardError = stderr
 
-        input = stdin.fileHandleForWriting
-        output = stdout.fileHandleForReading
-        errorOutput = stderr.fileHandleForReading
-        pipeErrorCallback = onProtocolError
-
-        #if os(Linux)
-        // FileHandle read-source teardown races epoll delivery on Linux
-        // (swift-corelibs-libdispatch#949). Keep these pipes off that event loop.
-        let readers = DispatchGroup()
-        let cancellation = Pipe()
-        #else
-        // Drain before returning a level-triggered notification. Deferring the
-        // read queues repeated callbacks for the same bytes and starves delivery.
-        stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            self?.readQueue.sync { [weak self] in
-                guard let self, self.stdoutHandlerEnabled, self.output === handle,
-                      let data = self.readPipeIfReadableLocked(handle) else { return }
-                self.consume(data, onMessage: onMessage, onProtocolError: onProtocolError)
-            }
-        }
-        stderr.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            self?.readQueue.sync { [weak self] in
-                guard let self, self.stderrHandlerEnabled, self.errorOutput === handle else { return }
-                self.readStderrIfReadableLocked(handle)
-            }
-        }
-        #endif
-        let cleanupQueue = writeQueue
-        task.terminationHandler = { [weak self] task in
-            let status = task.terminationStatus
-            #if os(Linux)
-            // A descendant may still own a writer after this process exits.
-            // Wake both readers to drain available bytes without waiting for EOF.
-            try? cancellation.fileHandleForWriting.close()
-            #endif
-            guard let owner = self else {
-                cleanupQueue.async { session.removeFiles() }
-                #if os(Linux)
-                readers.notify(queue: .main) { onTermination(status) }
-                #else
-                DispatchQueue.main.async { onTermination(status) }
-                #endif
-                return
-            }
-            let finish = {
-                owner.flushStderr { message in
-                    onStderr(message)
-                }
-                owner.pipeErrorCallback = nil
-                #if !os(Linux)
-                owner.output?.readabilityHandler = nil
-                owner.errorOutput?.readabilityHandler = nil
-                #endif
-                owner.input = nil
-                owner.output = nil
-                owner.errorOutput = nil
-                owner.stderrCallback = nil
-                owner.process = nil
-                owner.fileSession = nil
-                owner.writeQueue.async { session.removeFiles() }
-                owner.readQueue.sync {
-                    owner.buffer.removeAll(keepingCapacity: false)
-                    owner.stderrBuffer.removeAll(keepingCapacity: false)
-                    owner.stderrDroppedBytes = 0
-                    owner.stderrDeliveryScheduled = false
-                    owner.stdoutHandlerEnabled = false
-                    owner.stderrHandlerEnabled = false
-                }
+        let pipes = BackendPipes(output: stdout.fileHandleForReading, errorOutput: stderr.fileHandleForReading,
+            session: session, maxStdoutBufferBytes: maxStdoutBufferBytes, maxStderrBufferBytes: maxStderrBufferBytes,
+            onMessage: onMessage, onProtocolError: onProtocolError, onStderr: onStderr, onProfile: onProfile)
+        let writer = writeQueue
+        task.terminationHandler = { [weak self] child in
+            let status = child.terminationStatus
+            Task { @MainActor [weak self] in
+                // Keep the slot occupied until every complete line and the
+                // final stderr fragment have reached their original owner.
+                async let writes: Void = Self.finishWrites(on: writer)
+                await pipes.finish()
+                await writes
+                self?.worker?.escalation?.cancel()
+                self?.worker = nil
+                writer.async { session.removeFiles() }
                 onTermination(status)
             }
-            #if os(Linux)
-            readers.notify(queue: owner.payloadQueue) { DispatchQueue.main.async(execute: finish) }
-            #else
-            stdout.fileHandleForReading.readabilityHandler = nil
-            stderr.fileHandleForReading.readabilityHandler = nil
-            owner.readQueue.async {
-                owner.stdoutHandlerEnabled = false
-                owner.stderrHandlerEnabled = false
-                do {
-                    try owner.drainPipeLocked(stdout.fileHandleForReading) { data in
-                        owner.consume(data, onMessage: onMessage, onProtocolError: onProtocolError)
-                    }
-                } catch {
-                    owner.reportProtocolError("Failed to read backend stdout: \(BackendDiagnostic.detail(for: error))", callback: onProtocolError)
-                }
-                owner.drainStderrPipeLocked(stderr.fileHandleForReading)
-                owner.payloadQueue.async { DispatchQueue.main.async(execute: finish) }
-            }
-            #endif
         }
 
         do {
@@ -206,83 +115,27 @@ final class BackendProcess {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
             #endif
-            #if os(Linux)
-            for handle in [stdout.fileHandleForReading, stderr.fileHandleForReading] {
-                let flags = fcntl(handle.fileDescriptor, F_GETFL)
-                guard flags >= 0, fcntl(handle.fileDescriptor, F_SETFL, flags | O_NONBLOCK) == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
-            }
-            startLinuxReader(stdout.fileHandleForReading, cancellation: cancellation.fileHandleForReading,
-                             readers: readers, onProtocolError: onProtocolError) { [weak self] data in
-                self?.consume(data, onMessage: onMessage, onProtocolError: onProtocolError)
-            }
-            startLinuxReader(stderr.fileHandleForReading, cancellation: cancellation.fileHandleForReading,
-                             readers: readers, onProtocolError: onProtocolError) { [weak self] data in
-                self?.enqueueStderrLocked(data)
-            }
-            #endif
+            try pipes.start()
             try task.run()
-            process = task
+            worker = Worker(process: task, input: stdin.fileHandleForWriting, pipes: pipes)
         } catch {
-            #if os(Linux)
-            try? cancellation.fileHandleForWriting.close()
-            readers.wait()
-            #else
-            stdout.fileHandleForReading.readabilityHandler = nil
-            stderr.fileHandleForReading.readabilityHandler = nil
-            #endif
-            pipeErrorCallback = nil
+            pipes.abort()
             try? stdin.fileHandleForWriting.close()
-            input = nil
-            output = nil
-            errorOutput = nil
-            stderrCallback = nil
-            readQueue.sync {
-                stderrBuffer.removeAll(keepingCapacity: false)
-                stderrDroppedBytes = 0
-                stderrDeliveryScheduled = false
-                stdoutHandlerEnabled = false
-                stderrHandlerEnabled = false
-            }
-            process = nil
-            fileSession = nil
-            writeQueue.async { session.removeFiles() }
+            writer.async { session.removeFiles() }
             throw error
         }
     }
 
-    /// Deliver all stderr already read or available from the worker without
-    /// blocking on an empty pipe. Normal stderr delivery is coalesced and bounded
-    /// so a burst cannot enqueue an unbounded number of main-thread callbacks.
-    func flushStderr(_ onMessage: @escaping (String) -> Void) {
-        guard let handle = errorOutput else { return }
-        #if !os(Linux)
-        handle.readabilityHandler = nil
-        #endif
-        readQueue.sync {
-            stderrHandlerEnabled = false
-            drainStderrPipeLocked(handle)
+    // A completed write can still have a callback pending on the actor.
+    // Join that FIFO alongside stdout before allowing a replacement launch.
+    private nonisolated static func finishWrites(on writer: DispatchQueue) async {
+        await withCheckedContinuation { continuation in
+            writer.async { DispatchQueue.main.async { continuation.resume() } }
         }
+    }
 
-        let message = readQueue.sync {
-            takeStderrBufferLocked()
-        }
-        if let message {
-            onMessage(message)
-        }
-
-        #if !os(Linux)
-        readQueue.sync {
-            stderrHandlerEnabled = true
-        }
-        handle.readabilityHandler = { [weak self] handle in
-            self?.readQueue.sync { [weak self] in
-                guard let self, self.stderrHandlerEnabled, self.errorOutput === handle else { return }
-                self.readStderrIfReadableLocked(handle)
-            }
-        }
-        #endif
+    func flushStderr(_ onMessage: (String) -> Void) {
+        worker?.pipes.flushStderr(onMessage)
     }
 
     struct SendFailure: Error {
@@ -291,19 +144,43 @@ final class BackendProcess {
         var outcomeUnknown = false
     }
 
-    func send(_ object: [String: Any], completion: @escaping (SendFailure?) -> Void) {
-        send(frame: { try $0.encode(object) }, completion: completion)
+    func send(_ object: [String: Any], completion: @escaping @MainActor @Sendable (SendFailure?) -> Void) {
+        send(preparingFrame: {
+            let snapshot = try object.mapValues(Self.snapshot)
+            return { try $0.encode(snapshot) }
+        }, completion: completion)
     }
 
-    func send(frame: @escaping (BackendFileChannel) throws -> Data, completion: @escaping (SendFailure?) -> Void) {
-        guard let input, let task = process, let session = fileSession, task.isRunning else {
-            completion(SendFailure(error: BackendFileSession.failure("Backend process is not running."), terminal: true))
+    func send(id: String, command: String, params: [String: Any], typedParameters: BackendTypedParameters?,
+              completion: @escaping @MainActor @Sendable (SendFailure?) -> Void) {
+        if let typedParameters {
+            send(preparingFrame: { { try $0.frame(typedParameters.encode(id, command), id: id) } }, completion: completion)
+        } else {
+            send(["id": id, "command": command, "params": params], completion: completion)
+        }
+    }
+
+    private typealias Frame = @Sendable (BackendFileChannel) throws -> Data
+
+    private func send(preparingFrame: () throws -> Frame, completion: @escaping @MainActor @Sendable (SendFailure?) -> Void) {
+        guard let worker, worker.process.isRunning else {
+            completion(SendFailure(error: BackendFileChannel.failure("Backend process is not running."), terminal: true))
             return
         }
+        let frame: Frame
+        do {
+            frame = try preparingFrame()
+        } catch {
+            writeQueue.async {
+                DispatchQueue.main.async { completion(SendFailure(error: error, terminal: false)) }
+            }
+            return
+        }
+        let input = worker.input, task = worker.process, session = worker.pipes.session
         writeQueue.async {
             let data: Data
             do {
-                data = try frame(session)
+                data = try frame(session.channel)
             } catch {
                 DispatchQueue.main.async { completion(SendFailure(error: error, terminal: false)) }
                 return
@@ -319,82 +196,237 @@ final class BackendProcess {
         }
     }
 
-    /// Gracefully terminates the worker and escalates to SIGKILL if it ignores
-    /// termination. The Process instance remains owned until terminationHandler
-    /// runs, preventing a new backend from racing the old one.
-    func stop() {
-        let task = process
-        let oldInput = input
-        fileSession?.cancel()
-        writeQueue.async { try? oldInput?.close() }
-        #if !os(Linux)
-        output?.readabilityHandler = nil
-        errorOutput?.readabilityHandler = nil
-        #endif
-        readQueue.sync {
-            stdoutHandlerEnabled = false
-            stderrHandlerEnabled = false
+    /// Freeze Foundation containers on the owner before encoding elsewhere.
+    /// Preserve NSNumber's integer width, Boolean identity and floating bits.
+    private nonisolated static func snapshot(_ value: Any) throws -> any Sendable {
+        switch value {
+        case let value as String: return value
+        case let value as NSNumber: return value
+        case is NSNull: return NSNull()
+        case let object as [String: Any]: return try object.mapValues(snapshot)
+        case let array as [Any]: return try array.map(snapshot)
+        default: throw BackendFileChannel.failure("Backend request contains an unencodable JSON value.")
         }
-        guard let task, task.isRunning else { return }
+    }
 
-        task.terminate()
-        let pid = task.processIdentifier
-        let delay = forceKillDelay
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) {
-            guard task.isRunning else { return }
-            #if canImport(Darwin) || canImport(Glibc)
-            _ = kill(pid, SIGKILL)
+    func stop() {
+        guard let current = worker, current.escalation == nil else { return }
+        current.pipes.session.cancel()
+        let input = current.input
+        writeQueue.async { try? input.close() }
+        current.pipes.stopReading()
+        let child = current.process
+        guard child.isRunning else { return }
+        child.terminate()
+        let deadline = SuspendingClock.now + .seconds(forceKillDelay)
+        // An unresponsive UI must not leave a worker ignoring SIGTERM alive.
+        worker?.escalation = Task.detached(priority: .utility) {
+            do { try await Task.sleep(until: deadline, clock: .suspending) }
+            catch { return }
+            guard !Task.isCancelled, child.isRunning else { return }
+            _ = kill(child.processIdentifier, SIGKILL)
+        }
+    }
+}
+
+/// FileHandle callbacks and explicit flushes can race. Only the byte buffers
+/// are shared: a synchronous drain must work even when the main actor is busy.
+/// Keep blocking pipe waits, file decoding and writes off cooperative executors.
+private final class BackendPipes: Sendable {
+    private struct Buffers {
+        var stdout = Data()
+        var stderr = Data()
+        var dropped = 0
+        var scheduled = false
+        var reading = true
+    }
+
+    private let buffers = Mutex(Buffers())
+    private let payloadQueue = DispatchQueue(label: "com.gao.macgamingtrainer.backend-payload")
+    private let output: FileHandle
+    private let errorOutput: FileHandle
+    let session: BackendFileSession
+    private let maxStdoutBufferBytes: Int
+    private let maxStderrBufferBytes: Int
+    private let onMessage: @MainActor @Sendable ([String: Any]) -> Void
+    private let onProtocolError: @MainActor @Sendable (String) -> Void
+    private let onStderr: @MainActor @Sendable (String) -> Void
+    private let onProfile: (@MainActor @Sendable (String) -> Void)?
+    #if os(Linux)
+    private let readers = DispatchGroup()
+    private let cancellation = Pipe()
+    #endif
+
+    init(output: FileHandle, errorOutput: FileHandle, session: BackendFileSession,
+         maxStdoutBufferBytes: Int, maxStderrBufferBytes: Int,
+         onMessage: @escaping @MainActor @Sendable ([String: Any]) -> Void,
+         onProtocolError: @escaping @MainActor @Sendable (String) -> Void,
+         onStderr: @escaping @MainActor @Sendable (String) -> Void,
+         onProfile: (@MainActor @Sendable (String) -> Void)?) {
+        self.output = output
+        self.errorOutput = errorOutput
+        self.session = session
+        self.maxStdoutBufferBytes = maxStdoutBufferBytes
+        self.maxStderrBufferBytes = maxStderrBufferBytes
+        self.onMessage = onMessage
+        self.onProtocolError = onProtocolError
+        self.onStderr = onStderr
+        self.onProfile = onProfile
+    }
+
+    func start() throws {
+        #if os(Linux)
+        // FileHandle read-source teardown races epoll delivery on Linux
+        // (swift-corelibs-libdispatch#949). Keep these pipes off that event loop.
+        for handle in [output, errorOutput] {
+            let flags = fcntl(handle.fileDescriptor, F_GETFL)
+            guard flags >= 0, fcntl(handle.fileDescriptor, F_SETFL, flags | O_NONBLOCK) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+        }
+        startLinuxReader(output)
+        startLinuxReader(errorOutput)
+        #else
+        for handle in [output, errorOutput] {
+            handle.readabilityHandler = { [weak self] handle in
+                guard let self else { return }
+                // Drain before returning a level-triggered notification.
+                self.buffers.withLock { state in
+                    guard state.reading, let data = self.readPipeIfReadableLocked(handle) else { return }
+                    self.receive(data, from: handle, state: &state)
+                }
+            }
+        }
+        #endif
+    }
+
+    func stopReading() {
+        #if !os(Linux)
+        output.readabilityHandler = nil
+        errorOutput.readabilityHandler = nil
+        buffers.withLock { $0.reading = false }
+        #endif
+    }
+
+    func abort() {
+        #if os(Linux)
+        try? cancellation.fileHandleForWriting.close()
+        readers.wait()
+        #else
+        stopReading()
+        #endif
+    }
+
+    @MainActor
+    func finish() async {
+        // A child may retain inherited descriptors indefinitely. Drain the
+        // available bytes, then join the readers and the payload FIFO.
+        await withCheckedContinuation { continuation in
+            let drained: @Sendable () -> Void = {
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            #if os(Linux)
+            try? cancellation.fileHandleForWriting.close()
+            readers.notify(queue: payloadQueue, execute: drained)
+            #else
+            stopReading()
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                buffers.withLock { state in
+                    drain(output, state: &state)
+                    drain(errorOutput, state: &state)
+                }
+                payloadQueue.async(execute: drained)
+            }
             #endif
         }
+        deliverStderr()
     }
 
-    private func enqueueStderrLocked(_ data: Data) {
+    @MainActor
+    func flushStderr(_ onMessage: (String) -> Void) {
+        let message = buffers.withLock { state in
+            drain(errorOutput, state: &state)
+            return takeStderr(&state)
+        }
+        if let message { onMessage(message) }
+    }
+
+    private func receive(_ data: Data, from handle: FileHandle, state: inout Buffers) {
+        if handle === output {
+            consume(data, buffer: &state.stdout)
+            return
+        }
         guard !data.isEmpty else { return }
-        let remaining = max(0, maxStderrBufferBytes - stderrBuffer.count)
-        if remaining > 0 {
-            stderrBuffer.append(data.prefix(remaining))
-        }
+        let remaining = max(0, maxStderrBufferBytes - state.stderr.count)
+        state.stderr.append(data.prefix(remaining))
         if data.count > remaining {
-            stderrDroppedBytes = min(Int.max - (data.count - remaining), stderrDroppedBytes) + (data.count - remaining)
+            let discarded = data.count - remaining
+            state.dropped = min(Int.max - discarded, state.dropped) + discarded
         }
-        if !stderrDeliveryScheduled {
-            stderrDeliveryScheduled = true
-            DispatchQueue.main.async { [weak self] in
-                self?.deliverStderr()
-            }
+        if !state.scheduled {
+            state.scheduled = true
+            DispatchQueue.main.async { [weak self] in self?.deliverStderr() }
         }
     }
 
+    @MainActor
     private func deliverStderr() {
-        let message = readQueue.sync {
-            takeStderrBufferLocked()
+        if let message = buffers.withLock({ takeStderr(&$0) }) {
+            onStderr(message)
         }
-        guard let message else { return }
-        stderrCallback?(message)
     }
 
-    private func takeStderrBufferLocked() -> String? {
-        guard !stderrBuffer.isEmpty || stderrDroppedBytes > 0 else {
-            stderrDeliveryScheduled = false
-            return nil
+    private func takeStderr(_ state: inout Buffers) -> String? {
+        state.scheduled = false
+        guard !state.stderr.isEmpty || state.dropped > 0 else { return nil }
+        var message = String(decoding: state.stderr, as: UTF8.self)
+        if state.dropped > 0 {
+            if !message.isEmpty { message += "\n" }
+            message += "[Trainer] stderr overflow droppedBytes=\(state.dropped)"
         }
-        var message = String(decoding: stderrBuffer, as: UTF8.self)
-        if stderrDroppedBytes > 0 {
-            if !message.isEmpty {
-                message += "\n"
+        state.stderr.removeAll(keepingCapacity: true)
+        state.dropped = 0
+        return message
+    }
+
+    private func drain(_ handle: FileHandle, state: inout Buffers) {
+        do {
+            try drainPipeLocked(handle) { receive($0, from: handle, state: &state) }
+        } catch {
+            let name = handle === output ? "stdout" : "stderr"
+            reportProtocolError("Failed to read backend \(name): \(BackendDiagnostic.detail(for: error))")
+        }
+    }
+
+    #if os(Linux)
+    private func startLinuxReader(_ handle: FileHandle) {
+        let cancellation = cancellation.fileHandleForReading
+        readers.enter()
+        DispatchQueue(label: "com.gao.macgamingtrainer.backend-pipe").async { [self] in
+            defer {
+                withExtendedLifetime((handle, cancellation)) {}
+                readers.leave()
             }
-            message += "[Trainer] stderr overflow droppedBytes=\(stderrDroppedBytes)"
+            var descriptors = [
+                pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN | POLLHUP), revents: 0),
+                pollfd(fd: cancellation.fileDescriptor, events: Int16(POLLHUP), revents: 0)
+            ]
+            while true {
+                let ready = poll(&descriptors, nfds_t(descriptors.count), -1)
+                if ready < 0 {
+                    if errno == EINTR { continue }
+                    let error = NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                    reportProtocolError("Backend pipe wait failed: \(BackendDiagnostic.detail(for: error))")
+                    return
+                }
+                buffers.withLock { drain(handle, state: &$0) }
+                if descriptors[0].revents & Int16(POLLHUP) != 0 || descriptors[1].revents != 0 { return }
+            }
         }
-        stderrBuffer.removeAll(keepingCapacity: true)
-        stderrDroppedBytes = 0
-        stderrDeliveryScheduled = false
-        return message.isEmpty ? nil : message
     }
-
-    /// Every pipe read is serialized on readQueue. Multiple readability
-    /// callbacks may have been queued for the same bytes; after the first one
-    /// drains them, another availableData call would block on an open but quiet
-    /// worker. Check readiness at execution time, not callback-enqueue time.
+    #else
+    /// Recheck readiness while locked. A flush may have already consumed
+    /// everything, and availableData on an empty open pipe would block.
     private func readPipeIfReadableLocked(_ handle: FileHandle) -> Data? {
         #if canImport(Darwin) || canImport(Glibc)
         var descriptor = pollfd(
@@ -409,60 +441,8 @@ final class BackendProcess {
         return data.isEmpty ? nil : data
     }
 
-    private func readStderrIfReadableLocked(_ handle: FileHandle) {
-        guard let data = readPipeIfReadableLocked(handle) else { return }
-        enqueueStderrLocked(data)
-    }
-
-    private func drainStderrPipeLocked(_ handle: FileHandle) {
-        do {
-            try drainPipeLocked(handle, onData: enqueueStderrLocked)
-        } catch {
-            if let pipeErrorCallback {
-                reportProtocolError("Failed to read backend stderr: \(BackendDiagnostic.detail(for: error))", callback: pipeErrorCallback)
-            }
-        }
-    }
-
-    #if os(Linux)
-    private func startLinuxReader(
-        _ handle: FileHandle, cancellation: FileHandle, readers: DispatchGroup,
-        onProtocolError: @escaping (String) -> Void, onData: @escaping (Data) -> Void
-    ) {
-        readers.enter()
-        DispatchQueue(label: "com.gao.macgamingtrainer.backend-pipe").async { [weak self] in
-            defer {
-                withExtendedLifetime((handle, cancellation)) {}
-                readers.leave()
-            }
-            var descriptors = [
-                pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN | POLLHUP), revents: 0),
-                pollfd(fd: cancellation.fileDescriptor, events: Int16(POLLHUP), revents: 0)
-            ]
-            while true {
-                let ready = poll(&descriptors, nfds_t(descriptors.count), -1)
-                if ready < 0 {
-                    if errno == EINTR { continue }
-                    let error = NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                    self?.reportProtocolError("Backend pipe wait failed: \(BackendDiagnostic.detail(for: error))", callback: onProtocolError)
-                    return
-                }
-                guard let owner = self else { return }
-                do {
-                    try owner.readQueue.sync {
-                        try owner.drainPipeLocked(handle, onData: onData)
-                    }
-                    if descriptors[0].revents & Int16(POLLHUP) != 0 || descriptors[1].revents != 0 { return }
-                } catch {
-                    owner.reportProtocolError("Failed to read backend pipe: \(BackendDiagnostic.detail(for: error))", callback: onProtocolError)
-                    return
-                }
-            }
-        }
-    }
     #endif
 
-    /// Called only on readQueue, including explicit stderr flushes.
     /// A byte-count snapshot also bounds cancellation when a descendant keeps
     /// writing after the worker exits; later output cannot extend this drain.
     private func drainPipeLocked(_ handle: FileHandle, onData: (Data) -> Void) throws {
@@ -507,85 +487,82 @@ final class BackendProcess {
         }
     }
 
-    private func consume(
-        _ data: Data,
-        onMessage: @escaping ([String: Any]) -> Void,
-        onProtocolError: @escaping (String) -> Void
-    ) {
+    private func consume(_ data: Data, buffer: inout Data) {
         buffer.append(data)
-
-        // Parse every complete JSONL line first, then discard the consumed
-        // prefix once. Removing from the front for every line turns a burst of
-        // replies into repeated O(n) Data shifts. This keeps the same message
-        // delivery semantics while making stdout handling linear in burst size.
+        // Remove consumed bytes once, avoiding repeated shifts on bursts.
         var cursor = buffer.startIndex
-        while cursor < buffer.endIndex,
-              let newline = buffer[cursor...].firstIndex(of: 10) {
+        while cursor < buffer.endIndex, let newline = buffer[cursor...].firstIndex(of: 10) {
             let line = Data(buffer[cursor..<newline])
             cursor = buffer.index(after: newline)
             guard !line.isEmpty else { continue }
             guard line.count <= maxStdoutBufferBytes else {
-                reportProtocolError("Backend stdout line exceeds \(maxStdoutBufferBytes) bytes.", callback: onProtocolError)
+                reportProtocolError("Backend stdout line exceeds \(maxStdoutBufferBytes) bytes.")
                 continue
             }
-            do {
-                let decodeStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
-                guard let envelope = try TrainerJSON.object(with: line) as? [String: Any] else {
-                    reportProtocolError("Backend stdout contains a non-object JSON value.", callback: onProtocolError)
-                    continue
-                }
-                let session = fileSession
-                let log = profileLog
-                payloadQueue.async {
-                    do {
-                        let object = try session?.decode(envelope) ?? envelope
-                        let decodedAt = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
-                        // File decoding has already verified the actual payload length.
-                        let fileBytes = BackendOperationProfile.enabled && envelope["type"] as? String == "mgt.file"
-                            ? envelope["bytes"] as? Int : nil
-                        DispatchQueue.main.async {
-                            if BackendOperationProfile.enabled, let id = object["id"] as? String {
-                                BackendOperationProfile.emit("host.payload_decode", id: id,
-                                    seconds: decodedAt - decodeStarted,
-                                    bytes: (line.count + 1, fileBytes ?? line.count), log: log)
-                                BackendOperationProfile.emit("host.reply_delivery_queue", id: id,
-                                    seconds: BackendOperationProfile.now() - decodedAt, log: log)
-                            }
-                            onMessage(object)
-                        }
-                    } catch {
-                        DispatchQueue.main.async { onProtocolError("Invalid private backend message: \(BackendDiagnostic.detail(for: error))") }
-                    }
-                }
-            } catch {
-                reportProtocolError("Backend stdout contains invalid JSON: \(BackendDiagnostic.detail(for: error))", callback: onProtocolError)
-            }
+            let started = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
+            payloadQueue.async { [self] in decode(line, started: started) }
         }
         if cursor > buffer.startIndex {
             buffer.removeSubrange(buffer.startIndex..<cursor)
         }
-
         if buffer.count > maxStdoutBufferBytes {
             buffer.removeAll(keepingCapacity: false)
-            reportProtocolError("Backend stdout buffer exceeded \(maxStdoutBufferBytes) bytes without a newline.", callback: onProtocolError)
+            reportProtocolError("Backend stdout buffer exceeded \(maxStdoutBufferBytes) bytes without a newline.")
         }
     }
 
-    private func reportProtocolError(_ message: String, callback: @escaping (String) -> Void) {
-        payloadQueue.async { DispatchQueue.main.async { callback(message) } }
+    private func decode(_ line: Data, started: TimeInterval) {
+        do {
+            guard let envelope = try TrainerJSON.object(with: line) as? [String: Any] else {
+                deliverError("Backend stdout contains a non-object JSON value.")
+                return
+            }
+            do {
+                let object = try session.channel.decode(envelope)
+                let decodedAt = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
+                let fileBytes = BackendOperationProfile.enabled && envelope["type"] as? String == "mgt.file"
+                    ? envelope["bytes"] as? Int : nil
+                deliver(object, started: started, decodedAt: decodedAt, bytes: (line.count + 1, fileBytes ?? line.count))
+            } catch {
+                deliverError("Invalid private backend message: \(BackendDiagnostic.detail(for: error))")
+            }
+        } catch {
+            deliverError("Backend stdout contains invalid JSON: \(BackendDiagnostic.detail(for: error))")
+        }
+    }
+
+    private func deliver(_ object: sending [String: Any], started: TimeInterval, decodedAt: TimeInterval,
+                         bytes: (reply: Int, payload: Int)) {
+        DispatchQueue.main.async { [self] in
+            if BackendOperationProfile.enabled, let id = object["id"] as? String, let onProfile {
+                BackendOperationProfile.emit("host.payload_decode", id: id,
+                    seconds: decodedAt - started, bytes: bytes, log: { onProfile($0) })
+                BackendOperationProfile.emit("host.reply_delivery_queue", id: id,
+                    seconds: BackendOperationProfile.now() - decodedAt, log: { onProfile($0) })
+            }
+            onMessage(object)
+        }
+    }
+
+    private func reportProtocolError(_ message: String) {
+        payloadQueue.async { [self] in deliverError(message) }
+    }
+
+    private func deliverError(_ message: String) {
+        DispatchQueue.main.async { [self] in onProtocolError(message) }
     }
 }
 
-private final class BackendFileSession: BackendFileChannel {
-    private let cancellationLock = NSLock()
-    private var cancelled = false
+private final class BackendFileSession: Sendable {
+    let channel: BackendFileChannel
+    private let cancelled = Mutex(false)
 
     init(inlineBytes: Int) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-ipc-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                attributes: [.posixPermissions: 0o700])
         do {
-            try super.init(directory: directory, inlineBytes: inlineBytes)
+            channel = try BackendFileChannel(directory: directory, inlineBytes: inlineBytes)
             let configuration = try JSONSerialization.data(withJSONObject: ["version": 1, "inlineBytes": inlineBytes, "hostPID": getpid()])
             try configuration.write(to: directory.appendingPathComponent("session.json"), options: .atomic)
         } catch {
@@ -594,19 +571,9 @@ private final class BackendFileSession: BackendFileChannel {
         }
     }
 
-    func removeFiles() { try? FileManager.default.removeItem(at: directory) }
-
-    func cancel() {
-        cancellationLock.lock()
-        cancelled = true
-        cancellationLock.unlock()
-    }
-
-    private var isCancelled: Bool {
-        cancellationLock.lock()
-        defer { cancellationLock.unlock() }
-        return cancelled
-    }
+    func removeFiles() { try? FileManager.default.removeItem(at: channel.directory) }
+    func cancel() { cancelled.withLock { $0 = true } }
+    private var isCancelled: Bool { cancelled.withLock { $0 } }
 
     /// Cancellation also releases a writer when a descendant retains stdin.
     /// The original handle closes on its writer queue after this loop exits.
@@ -635,15 +602,15 @@ private final class BackendFileSession: BackendFileChannel {
         try data.withUnsafeBytes { raw in
             var offset = 0
             while offset < raw.count {
-                guard !isCancelled, process.isRunning else { throw Self.failure("Backend request was canceled.") }
+                guard !isCancelled, process.isRunning else { throw BackendFileChannel.failure("Backend request was canceled.") }
                 var writable = pollfd(fd: input.fileDescriptor, events: Int16(POLLOUT), revents: 0)
                 let ready = poll(&writable, 1, 100)
                 if ready < 0 {
                     if errno == EINTR { continue }
-                    throw Self.posixError()
+                    throw BackendFileChannel.posixError()
                 }
                 if ready == 0 { continue }
-                guard !isCancelled, process.isRunning else { throw Self.failure("Backend request was canceled.") }
+                guard !isCancelled, process.isRunning else { throw BackendFileChannel.failure("Backend request was canceled.") }
                 #if canImport(Darwin)
                 let count = Darwin.write(input.fileDescriptor, raw.baseAddress!.advanced(by: offset), raw.count - offset)
                 #else
@@ -655,7 +622,7 @@ private final class BackendFileSession: BackendFileChannel {
                 } else if count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
                     continue
                 } else {
-                    throw Self.posixError()
+                    throw BackendFileChannel.posixError()
                 }
             }
         }
