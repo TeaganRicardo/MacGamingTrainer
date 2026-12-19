@@ -1,69 +1,76 @@
-# DAVE THE DIVER · ARM64 Direct
+# Dave the Diver on Apple Silicon
 
-## Current boundary
+The [manifest](../module.json) selects the exact [Steam build evidence](v1.0.6.790.mac-27054572/acceptance.md).
+Use the standalone build with a native ARM64 game. Exit the game once and
+choose **准备游戏** (Prepare Game). The confirmation covers a persistent
+change to the installed Unity settings and one native plug-in. After that,
+start the game from Steam, Finder or MGT. An already running prepared game
+can be connected after opening MGT. A stock process can be recognized while
+running but needs a restart after preparation.
 
-The standalone app recognizes a native Steam process and verifies the executable,
-GameAssembly, UnityPlayer and IL2CPP metadata against the [module](../module.json)
-and its selected evidence. A verified build can still have no live session.
-Only a responding, compatible game-side mailbox enables the Host connection
-policy. Stock DAVE THE DIVER currently reaches **ARM64 verified · Direct
-unavailable**. Save management and diagnostics stay available.
+**全部关闭** (Disable All) releases the five switches and any game speed
+change still owned by this session. Disconnect also releases these effects.
+A numeric edit to a game value is a one-time write. Neither action undoes
+it. **还原游戏文件** (Restore Game Files) is separate, runs with the game
+stopped and removes the plug-in after restoring the original Unity file.
+Save backup and restore are separate Core Save operations.
 
-The missing part is the Unity game adapter. It must supply scene-safe,
-main-thread reads and writes for [DaveRuntime](../native/DaveRuntime.h), start
-the resident consumer and drive its update during gameplay and pause. Only
-the cooperative test process currently supplies those callbacks. This branch
-does not install a loader, start a debugger, modify a game binary or enable
-a cold connection to a stock game.
+## How this uses Direct
 
-## What carries over from Hades II
-
-| Responsibility | Dave behavior |
-| --- | --- |
-| Host | Same process monitor, target ownership, typed command admission, connect/disconnect actions and shared toggle rows. A fresh game lifetime clears observations. User refresh and returning to the app refresh the scene. No idle status polling. |
-| Swift worker | Core BackendTargetProbe identifies a unique matching executable and rechecks its process lifetime. PROC_PIDARCHINFO checks the running slice of the universal executable. |
-| Direct | Core MailboxEndpoint verifies the peer and game/helper UUIDs. CommandMailbox owns the slot, sequence, response and acknowledgment. The native consumer uses the same MailboxConsumer and MailboxRendezvous headers. |
-| Recovery | RuntimeTargetSession and RuntimeRecoveryJournal reserve a mutation before sending. A lost result blocks further writes for that game lifetime, including after the worker restarts. Nothing is replayed. |
-| Game-specific work | Hades II's Lua scene and action implementation cannot supply Unity game objects. Dave uses a fixed set of actions with observed, scene-scoped state. It has no offline toggle intent or automatic restoration of prior locks. |
-
-## Control semantics
-
-The [FLiNG trainer](https://flingtrainer.com/trainer/dave-the-diver-trainer/),
-[CT feature listing](https://vgtimes.com/games/dave-the-diver/files/82648-table-for-cheat-engine-upd-23-04-2025.html)
-and [Super Dave diving module](https://github.com/devopsdinosaur/dave-the-diver-mods/blob/7ed1a8c68f98003dc41137185749371027602ce6/super_dave/Diving.cs)
-informed feature selection. These references establish no Mac compatibility.
-
-| Control | Behavior tested against synthetic frames | Still needs a real dive |
+| Layer | Shared with other MGT modules | Dave-specific work |
 | --- | --- | --- |
-| Oxygen | Refill a positive gauge up to the current capacity. Losing the diver or reaching zero releases the lock. | Verify normal breathing, hit costs, bonus capacity, scripted damage and death separately. |
-| Ammo | Preserve the observed round count as a floor. Never reduce pickups or refill a new weapon. | Verify loaded weapon identity, magazine upgrades, special weapons and HUD synchronization. |
-| Speed | Mutually exclusive 0.5× and 1.5×. Respect a pause or external rate change. Restore only a rate the session still owns. | Verify pause, cutscenes, QTE timing, restaurant transitions and audio. |
+| Host | Target observation, connection policy, command admission and status, search, metric cards, shortcut settings and Time Warp slider | Expose a preparation action once, detect an external launch and wait for the Unity plug-in during startup. Recheck on activation or a shortcut from an empty scene. |
+| Worker | BackendTargetProbe, SteamBundleInstall and WorkerSteamLaunch | Check the running architecture, executable and Unity dependencies. Launch uses Steam's normal run URL. |
+| Startup | Require a compatible target and a responding peer before offering a live session | Use [Unity native plug-in startup](https://docs.unity3d.com/cn/6000.0/Manual/plug-in-inspector.html). The player calls UnityPluginLoad. An ARM64 main-queue callback services the resident consumer. |
+| Transport | MailboxEndpoint, CommandMailbox, MailboxConsumer and MailboxRendezvous | Allow only known toggles, bounded fields, status and reset. Match the request echo and observed values before acknowledging a change. |
+| Recovery | RuntimeTargetSession and RuntimeRecoveryJournal | On a lost write result require a new game lifetime even after restarting the worker. Never replay a request or carry a lock into a new dive. |
 
-A dive or weapon identity must change on replacement even if a game object
-is reused. Refills already applied remain in the gauge when a lock is disabled.
-Weight, damage immunity, drone charges, equipment cooldowns, restaurant
-time and currencies have no verified readback in this build. They have no
-commands or active indicators.
+Hades II's cold bootstrap requires a debuggable executable. The original
+Dave executable lacks that entitlement. Unity already has a native plug-in
+lifecycle. Using it avoids changing the executable, entitlements or Steam
+arguments and keeps game-specific startup inside this module. The tradeoff
+is a persistent change to the game bundle. Unity reads it on every launch,
+including while MGT is closed. Resource signature verification can be
+affected. Steam repair or an update may require repeating preparation.
+No additional loader, LLDB or Python is required at runtime.
 
-## Verification
+[Preparation](../worker/Live/DaveUnityPlugin.swift) accepts only known
+settings hashes and library bytes. It archives the original settings and
+the current library under the module's data directory, rechecks the game is
+stopped and compares the on-disk input before each atomic replacement. An
+interrupted setup with recognized files is repairable. A foreign file or a
+missing required backup blocks replacement. Never use Steam verification
+as a substitute for validating a new build.
 
-Run the scoped checks from the repository root.
+## Reusing the work for new builds and controls
+
+1. Follow the [module checklist](../../../docs/development/game-module-standard.md#13-new-module-end-to-end-checklist)
+   and [build update runbook](../../../docs/development/supported-game-build-update.md).
+   Verify the runtime architecture and dependency hashes independently of the marketing version.
+2. On a pristine installation, run the optional developer tool below. It uses
+   a pinned UnityPy, prepares a candidate in memory and checks every unrelated
+   serialized object for byte equality. Compare its JSON with the selected
+   unity_plugin.json. A changed layout requires review before updating evidence.
+3. Check activation on a fully initialized diver, outside surface, tutorial,
+   entry protection and death. Verify weapon replacement separately. A missing
+   optional getter or setter must leave the affected control unavailable.
+4. Trace a new edit through DaveMetric, the Unity getter and setter, DaveLive,
+   DaveValue, both locales, the catalog and the Host fixture. Read the game
+   value after each write. Distinguish that observation from a demonstrated
+   gameplay effect. Prefer the game's own lock over periodic refills.
+5. Exercise the real Swift worker and Host against the ARM64 fixture. Include
+   replacement, out-of-range input, reset, disconnect, lost acknowledgment,
+   worker restart and stopped-only file restoration. Record real-game results
+   separately by build and revision.
+
+Run from the repository root. The two scoped checks use fixtures and need no game.
 
 ```sh
 python3 Modules/dave_the_diver/tools/verify_install.py
+uv run --script Modules/dave_the_diver/tools/inspect_unity_plugin.py "$GAME/Contents/Resources/Data/globalgamemanagers"
 bash Tools/run_linux_checks.sh --scope dave_the_diver
 bash Tools/run_macos_checks.sh --scope dave_the_diver
 ```
 
-The macOS fixture compiles the production consumer for an ARM64 test
-executable with its own UUID and evidence. Its main loop supplies synthetic
-game values. The real Swift worker and Host exercise mailbox handshakes,
-acknowledgments, disconnect, manual reconnect, scene replacement and a delayed
-reply followed by a worker restart. No Steam account or game is required.
-
-On this Mac an unmodified ARM64 copy of the reference build reached the title
-screen. The worker returned verified identity and no live connection. Both
-the Steam install and the copy reported missing DevQuickSaves resources in
-deep signature verification. The reference hashes matched. This check
-does not establish that the full bundle passed signature verification.
-No game attachment, real dive, gameplay write or save restore was validated.
+Here GAME is the path to DaveTheDiver.app. Keep the original asset, save
+data and any temporary experiments outside the repository.

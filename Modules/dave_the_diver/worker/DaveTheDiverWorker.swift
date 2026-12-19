@@ -16,13 +16,16 @@ final class DaveTheDiverWorker: WorkerAdapter {
             if command.hasPrefix("core.save.") {
                 return WorkerReply(try saves.manage(command, params: params))
             }
-            guard let action = SelectedWorkerCommand(rawValue: command), params.isEmpty || action == .setFeature else {
+            guard let action = SelectedWorkerCommand(rawValue: command),
+                  params.isEmpty || action == .setFeature || action == .setValue else {
                 throw WorkerFailure.invalid("Unsupported command or parameters.")
             }
             switch action {
+            case .prepare, .restore: return try live.prepare(restore: action == .restore)
+            case .launch: return try live.launch()
             case .connect: return try live.connect()
-            case .disconnect: return try live.change(params: params, requestID: requestID, disconnect: true)
-            case .setFeature: return try live.change(params: params, requestID: requestID)
+            case .disconnect, .disableAll, .setFeature, .setValue:
+                return try live.change(action, params: params, requestID: requestID)
             case .status, .diagnostics:
                 let checks = DaveTheDiverSaves.inventory(try saves.resolve())
                 let status = live.status()

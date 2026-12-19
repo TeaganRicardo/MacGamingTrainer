@@ -99,7 +99,9 @@ def check_inventory(root):
     assert not status["result"]["connected"]
     assert [item["status"] for item in status["result"]["saveSources"]] == ["unknown", "unknown"]
     assert not connect["ok"] and not edit["ok"]
-    assert not status["result"]["liveAvailable"]
+    assert not status["result"]["liveAvailable"] and not status["result"]["canLaunch"]
+    launch, reset = exchange("launch", "disable_all")
+    assert not launch["ok"] and not reset["ok"]
     invalid, unknown, offline = worker_exchange(worker, manifest, home, [
         dict(id="numeric", command="set_feature", params=dict(feature="oxygen", enabled=1)),
         dict(id="other", command="set_feature", params=dict(feature="coins", enabled=True)),

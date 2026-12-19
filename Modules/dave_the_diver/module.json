@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "dave_the_diver",
-  "displayName": "DAVE THE DIVER",
+  "displayName": "Dave the Diver",
   "protocolVersion": 1,
   "commandContract": {
     "metadata": "commands.json",
@@ -51,6 +51,10 @@
     }
   ],
   "appResources": [
+    {
+      "source": "@supportedBuild/unity_plugin.json",
+      "destination": "dave_the_diver.unity_plugin.json"
+    },
     {
       "source": "@supportedBuild/installed_source_hashes.json",
       "destination": "dave_the_diver.installed_source_hashes.json"

@@ -8,28 +8,71 @@ final class DaveTheDiverModel: TrainerHostModel {
     private(set) var liveAvailable = false
     private(set) var active: Set<String> = []
     private(set) var available: Set<String> = []
+    var numericControlsExpanded = false
+    private(set) var values: [DaveValue: Double] = [:]
+    private(set) var baseRounds: Double = 0
+    private(set) var editGeneration: UInt64 = 0
+    @ObservationIgnored private var sceneGeneration: Int?
+    var showShortcuts = false
+    var shortcuts = DaveTheDiverShortcutStore.make()
+    var registrationFailure: TrainerHotkeyRegistrationFailure?
+    @ObservationIgnored lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] failure in
+        self?.registrationFailure = failure
+    }) { [weak self] action in
+        self?.performShortcut(action)
+    }
     private var restartRequired = false
     private var directState = "absent"
     @ObservationIgnored private var terminationTarget: TrainerTargetObservation?
 
-    var connectionMode: TrainerHostConnectionMode { liveAvailable ? .attachable : .offlineOnly }
+    var confirmSetup: DaveTheDiverCommand?
+    private var preparation = "missing"
+    private var launching = false
+    @ObservationIgnored private var launchTimeout: Task<Void, Never>?
+    @ObservationIgnored private var startupProbe: Task<Void, Never>?
+
+    var connectionMode: TrainerHostConnectionMode {
+        if liveAvailable { return .attachable }
+        return !gameRunning && ["stock", "prepared", "repair"].contains(preparation) ? .launchOwned : .offlineOnly
+    }
+
+    var launchActionFromHost: (@MainActor () -> Void)? {
+        guard !gameRunning, preparation == "prepared" else { return nil }
+        return launchGame
+    }
+
+    var primaryConnectionAction: TrainerHostPrimaryActionState? {
+        if launching { return .action(title: .init(key: "daveTheDiver.status.launching"), enabled: false) }
+        guard !gameRunning, preparation == "stock" || preparation == "repair" else { return nil }
+        return .action(title: .init(key: "daveTheDiver.manage.prepare"),
+                       enabled: setupReason(.prepare) == nil, perform: { self.confirmSetup = .prepare })
+    }
     private(set) var gameRunning: Bool
     var statusTitle: TrainerTextToken {
         TrainerTextToken(key: gameRunning ? "daveTheDiver.status.running" : "daveTheDiver.status.stopped")
     }
     var connectionDetailText: TrainerTextToken {
-        if restartRequired || backendStatus.requiresTargetRestart { return .init(key: "daveTheDiver.live.restart") }
-        if connected { return .init(key: "daveTheDiver.live.connected") }
-        if liveAvailable { return .init(key: "daveTheDiver.live.ready") }
-        if gameRunning {
-            switch directState {
-            case "unsupported": return .init(key: "daveTheDiver.live.unsupported")
-            case "incompatible": return .init(key: "daveTheDiver.live.incompatible")
-            case "verified": return .init(key: "daveTheDiver.live.verified")
+        if restartRequired || backendStatus.requiresTargetRestart { return .init(key: "daveTheDiver.status.restart") }
+        if connected { return .init(key: "daveTheDiver.status.connected") }
+        if liveAvailable { return .init(key: "daveTheDiver.status.ready") }
+        if !gameRunning {
+            switch preparation {
+            case "stock", "repair": return .init(key: "daveTheDiver.status.needsSetup")
+            case "prepared": return .init(key: "daveTheDiver.status.prepared")
+            case "conflict": return .init(key: "daveTheDiver.status.conflict")
             default: break
             }
         }
-        return .init(key: gameRunning ? "daveTheDiver.live.missing" : "daveTheDiver.status.offline")
+        if gameRunning {
+            switch directState {
+            case "unsupported": return .init(key: "daveTheDiver.status.unsupported")
+            case "incompatible": return .init(key: "daveTheDiver.status.incompatible")
+            case "verified":
+                return .init(key: preparation == "prepared" ? "daveTheDiver.status.verified" : "daveTheDiver.status.setupRunning")
+            default: break
+            }
+        }
+        return .init(key: gameRunning ? "daveTheDiver.status.missing" : "daveTheDiver.status.offline")
     }
     var searchQuery = ""
     private(set) var sources: [TrainerDiagnosticCheck] = []
@@ -43,6 +86,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         self.services = services
         gameRunning = services.targetObservation.isRunning
         backendStatus = services.backendStatus
+        installShortcuts()
         statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
             backendStatus = current
@@ -60,6 +104,8 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     isolated deinit {
+        startupProbe?.cancel()
+        launchTimeout?.cancel()
         if let statusObserver { services.session.removeStatusObserver(statusObserver) }
     }
 
@@ -69,6 +115,54 @@ final class DaveTheDiverModel: TrainerHostModel {
         directState = "absent"
         available = []
         active = []
+        values.removeAll()
+        sceneGeneration = nil
+        editGeneration &+= 1
+    }
+
+    func setupReason(_ command: DaveTheDiverCommand) -> TrainerTextToken? {
+        if let issue = unavailableReason(command) { return issue }
+        if gameRunning || launching { return .init(key: "daveTheDiver.status.quitFirst") }
+        if preparation == "repair" || preparation == (command == .prepare ? "stock" : "prepared") { return nil }
+        return connectionDetailText
+    }
+
+    func changeSetup(_ command: DaveTheDiverCommand) {
+        guard command == .prepare || command == .restore, setupReason(command) == nil else { return }
+        let key = command == .prepare ? "daveTheDiver.manage.prepare" : "daveTheDiver.manage.restore"
+        services.refreshTargetPresence()
+        guard setupReason(command) == nil else { return }
+        services.session.send(command, connected: false, operation: key, announceSuccess: true)
+    }
+
+    private func launchGame() {
+        guard !gameRunning, !launching, preparation == "prepared", unavailableReason(.launch) == nil else { return }
+        launching = true
+        services.session.send(DaveTheDiverCommand.launch, connected: false, operation: "host.launchGame",
+                              announceSuccess: false, completion: { [weak self] success in
+            guard let self, launching else { return }
+            guard success && !gameRunning else { launching = false; return }
+            launchTimeout = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                self?.launching = false
+                self?.services.refreshTargetPresence()
+            }
+        })
+    }
+
+    // Steam can announce the process before Unity loads its plug-ins.
+    // Poll only for that startup window. Core owns automatic connection.
+    private func observeStartup() {
+        guard startupProbe == nil else { return }
+        let target = services.targetObservation
+        startupProbe = Task { @MainActor [weak self] in
+            for _ in 0..<65 {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, services.targetObservation == target, directState == "verified",
+                      terminationTarget == nil, !liveAvailable else { return }
+                if canRefreshFromHost { refreshFromHost() }
+            }
+        }
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
@@ -89,13 +183,25 @@ final class DaveTheDiverModel: TrainerHostModel {
         send(.disconnect, operation: "host.disconnectGame", completion: completion)
     }
 
+    private func stopWaiting() {
+        startupProbe?.cancel()
+        startupProbe = nil
+        launchTimeout?.cancel()
+        launchTimeout = nil
+        launching = false
+    }
+
     func backendDidStop() {
+        stopWaiting()
         refreshing = nil
         sources = []
         clearLive()
     }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        stopWaiting()
+        confirmSetup = nil
+        preparation = "missing"
         clearLive()
         restartRequired = false
         gameRunning = observation.isRunning
@@ -113,7 +219,11 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     var hostActionsEnabled: Bool {
-        unavailableReason(liveAvailable ? (connected ? .disconnect : .connect) : .status) == nil
+        if launching { return false }
+        if connectionMode == .launchOwned {
+            return unavailableReason(preparation == "prepared" ? .launch : .prepare) == nil
+        }
+        return unavailableReason(liveAvailable ? (connected ? .disconnect : .connect) : .status) == nil
     }
 
     var canRefreshFromHost: Bool { unavailableReason(.status) == nil }
@@ -121,11 +231,29 @@ final class DaveTheDiverModel: TrainerHostModel {
     func featureReason(_ id: String) -> TrainerTextToken? {
         if let issue = unavailableReason(.setFeature) { return issue }
         guard connected else { return connectionDetailText }
-        return available.contains(id) ? nil : .init(key: "daveTheDiver.live.waiting")
+        if available.contains(id) { return nil }
+        if (id == "infiniteDrones" && values[.drones] == 0) || (id == "infiniteTraps" && values[.traps] == 0) ||
+            (id == "ammo" && values[.rounds] == 0) { return .init(key: "daveTheDiver.status.empty") }
+        return .init(key: "daveTheDiver.status.waiting")
+    }
+
+    var disableAllReason: TrainerTextToken? {
+        unavailableReason(.disableAll) ?? (connected ? nil : connectionDetailText)
+    }
+
+    func disableAll() {
+        guard disableAllReason == nil else { return }
+        send(.disableAll, operation: "host.disableAll")
+    }
+
+    func setValue(_ key: DaveValue, _ value: Double) {
+        guard valueReason(key) == nil, bounds(key).contains(value),
+              !key.usesIntegers || Int(exactly: value) != nil, values[key] != value else { return }
+        send(.setValue, operation: key.definition.label.rawKey, params: ["field": key.rawValue, "value": value])
     }
 
     func toggle(_ feature: TrainerCheatDefinition) {
-        guard featureReason(feature.id) == nil else { return }
+        guard feature.kind == .toggle, featureReason(feature.id) == nil else { return }
         send(.setFeature, operation: feature.label.rawKey,
              params: ["feature": feature.id, "enabled": !active.contains(feature.id)])
     }
@@ -147,13 +275,15 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     func unavailableReason(_ command: DaveTheDiverCommand) -> TrainerTextToken? {
         if restartRequired && command.requiresTrustedTarget(connected: connected) {
-            return TrainerTextToken(key: "daveTheDiver.live.restart")
+            return TrainerTextToken(key: "daveTheDiver.status.restart")
         }
         return backendStatus.admissionIssue(for: command, connected: connected)
             ?? (backendStatus.busy ? TrainerTextToken(key: "daveTheDiver.action.busy") : nil)
     }
 
-    func refreshFromHost() {
+    func refreshFromHost() { refreshStatus() }
+
+    func refreshStatus(then action: (@MainActor () -> Void)? = nil) {
         // Startup, activation and process discovery may arrive in one turn.
         // A replacement launch still needs its own observation.
         let target = services.targetObservation
@@ -166,7 +296,10 @@ final class DaveTheDiverModel: TrainerHostModel {
             completion: { [weak self] success in
                 guard let self, refreshing?.id == id else { return }
                 refreshing = nil
-                if !success && services.targetObservation == target { sources = [] }
+                guard services.targetObservation == target else { return }
+                guard success else { sources = []; return }
+                guard terminationTarget == nil, connected else { return }
+                action?()
             }
         )
     }
@@ -198,10 +331,25 @@ final class DaveTheDiverModel: TrainerHostModel {
             }
             restartRequired = payload["liveRestartRequired"] as? Bool == true
             directState = payload["directState"] as? String ?? "absent"
+            if let setup = payload["preparation"] as? String { preparation = setup }
             liveAvailable = present
+            if gameRunning && directState == "verified" && preparation == "prepared" { observeStartup() }
+            if present { stopWaiting() }
             connected = present && attached
             available = connected ? Set(payload["available"] as? [String] ?? []) : []
             active = connected ? Set(payload["active"] as? [String] ?? []).intersection(available) : []
+            let generation = connected ? payload["generation"] as? Int : nil
+            if generation != sceneGeneration {
+                sceneGeneration = generation
+                editGeneration &+= 1
+            }
+            baseRounds = (payload["baseRounds"] as? NSNumber)?.doubleValue ?? 0
+            values = [:]
+            if connected, let readings = payload["values"] as? [String: NSNumber] {
+                for (name, raw) in readings {
+                    if let key = DaveValue(rawValue: name), raw.doubleValue.isFinite { values[key] = raw.doubleValue }
+                }
+            }
         }
         let diagnostics = payload["diagnostics"] as? [String: Any]
         if let rows = (payload["saveSources"] ?? diagnostics?["checks"]) as? [[String: Any]] {

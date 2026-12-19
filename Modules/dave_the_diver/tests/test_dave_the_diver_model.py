@@ -5,6 +5,7 @@ MGT_PLATFORM = "macos"
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from build_swift_worker import build_worker
+from cheat_catalog_contract import catalog_rows_contract
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from macho_uuid import macho_slice_uuid
 from portable_worker_fixture import worker_exchange
@@ -56,25 +58,81 @@ if CommandLine.arguments.count == 4 {
     precondition(model.connectionMode == .attachable)
     if !model.connected { context.performConnectionAction() }
     waitFor("verified connection") { model.connected && model.hostActionsEnabled }
-    let oxygen = DaveTheDiverGameModule.features.first { $0.id == "oxygen" }!
-    let ammo = DaveTheDiverGameModule.features.first { $0.id == "ammo" }!
-    model.toggle(oxygen)
+    let oxygen = DaveTheDiverCheats.toggles.first { $0.id == "oxygen" }!
+    let ammo = DaveTheDiverCheats.toggles.first { $0.id == "ammo" }!
+    precondition(model.values.count == 11 && model.values[.oxygenLevel] == 40 && model.values[.rounds] == 4)
+    precondition(model.values[.traps] == 0 && model.baseRounds == 6)
+    let rates: [(DaveValue, Double)] = [
+        (.oxygenLevel, 60), (.oxygenCapacity, 110), (.rounds, 6), (.magazine, 12),
+        (.swimSpeed, 1.25), (.drones, 4), (.traps, 2), (.depthBonus, 80), (.hitGrace, 3),
+        (.breathTime, 2.5), (.gameSpeed, 2), (.gameSpeed, 1), (.oxygenLevel, 40), (.rounds, 4)
+    ]
+    for (field, value) in rates {
+        model.setValue(field, value)
+        waitFor("metric readback " + field.rawValue) { model.values[field] == value && model.hostActionsEnabled }
+    }
+    model.setValue(.rounds, 13)
+    model.setValue(.drones, 1.5)
+    model.setValue(.oxygenLevel, 0)
+    model.setValue(.gameSpeed, 6)
+    precondition(model.hostActionsEnabled && step(0) == 400410)
+    model.performShortcut("increaseGameSpeed")
+    waitFor("faster") { model.observedText(.gameSpeed) == "1.1" && model.hostActionsEnabled }
+    model.performShortcut("decreaseGameSpeed")
+    waitFor("normal") { model.values[.gameSpeed] == 1 && model.hostActionsEnabled }
+    precondition(model.shortcuts.chord(.disableAll) == TrainerHotkeyLayout.disableAllChord)
+    precondition(model.shortcuts.chord(.increaseGameSpeed).keyCode == 24 && model.shortcuts.chord(.decreaseGameSpeed).keyCode == 27)
+    model.performShortcut("infiniteDrones")
+    waitFor("drones") { model.active == ["infiniteDrones"] && model.hostActionsEnabled }
+    model.performShortcut("infiniteTraps")
+    waitFor("traps") { model.active.count == 2 && model.hostActionsEnabled }
+    _ = step(11)
+    precondition(step(12) == 402)
+    model.disableAll()
+    waitFor("release supplies") { model.active.isEmpty && model.hostActionsEnabled }
+    _ = step(11)
+    precondition(step(12) == 301)
+    model.showShortcuts = true
+    model.performShortcut("oxygen")
+    precondition(model.hostActionsEnabled && step(7) == 0)
+    model.showShortcuts = false
+    precondition(step(9) == 400410)
+    model.refreshFromHost()
+    waitFor("entry protection") { model.available.isEmpty && model.hostActionsEnabled }
+    model.performShortcut("oxygen")
+    waitFor("still protected") { model.available.isEmpty && model.hostActionsEnabled }
+    precondition(step(7) == 0 && step(8) == 33)
+    precondition(step(10) == 400410)
+    // Stay in the game. No MGT foreground event or manual refresh.
+    model.performShortcut("oxygen")
     precondition(model.active.isEmpty)
     waitFor("readback") { model.active == ["oxygen"] && model.hostActionsEnabled }
-    precondition(step(0) == 900410)
+    precondition(step(0) == 400410 && step(7) == 1 && step(8) == 1)
+    model.performShortcut("damage")
+    waitFor("independent protection") { model.active == ["oxygen", "damage"] && model.hostActionsEnabled }
+    precondition(step(8) == 33 && step(7) == 2)
+    model.performShortcut("disableAll")
+    waitFor("all off") { model.active.isEmpty && model.connected && model.hostActionsEnabled }
+    precondition(step(8) == 0 && step(7) == 4)
+    model.toggle(oxygen)
+    waitFor("lock again") { model.active == ["oxygen"] && model.hostActionsEnabled }
+    precondition(step(10) == 400410)
+    model.refreshFromHost()
+    waitFor("game cleared lock") { model.active.isEmpty && model.hostActionsEnabled }
+    precondition(step(8) == 0 && step(7) == 5)
+    model.toggle(oxygen)
+    waitFor("new lock") { model.active == ["oxygen"] && model.hostActionsEnabled }
     model.toggle(ammo)
     waitFor("ammo enabled") { model.active.contains("ammo") && model.hostActionsEnabled }
-    precondition(step(1) == 900410 && step(2) == 900110)
+    precondition(step(1) == 400410 && step(7) == 6 && step(2) == 400110)
     model.refreshFromHost()
     waitFor("weapon change") { model.active == ["oxygen"] && model.hostActionsEnabled }
-    let slow = DaveTheDiverGameModule.features.first { $0.id == "slow" }!
-    model.toggle(slow)
-    waitFor("half speed") { model.active.contains("slow") && model.hostActionsEnabled }
-    precondition(step(0) == 900105)
-    let fast = DaveTheDiverGameModule.features.first { $0.id == "fast" }!
-    model.toggle(fast)
-    waitFor("one speed at a time") { model.active == ["oxygen", "fast"] && model.hostActionsEnabled }
-    precondition(step(0) == 900115 && step(3) == 900100 && step(6) == 100 && step(4) == 200110)
+    model.setValue(.gameSpeed, 0.5)
+    waitFor("half speed") { model.values[.gameSpeed] == 0.5 && model.hostActionsEnabled }
+    precondition(step(0) == 400105)
+    model.setValue(.gameSpeed, 1.5)
+    waitFor("one speed at a time") { model.active == ["oxygen", "gameSpeed"] && model.values[.gameSpeed] == 1.5 && model.hostActionsEnabled }
+    precondition(step(0) == 400115 && step(3) == 400100 && step(6) == 100 && step(4) == 200110)
     model.refreshFromHost()
     waitFor("pause and replacement") { model.active.isEmpty && model.hostActionsEnabled }
     model.toggle(oxygen)
@@ -82,8 +140,8 @@ if CommandLine.arguments.count == 4 {
     precondition(step(4) == 200110)
     model.refreshFromHost()
     waitFor("dive lock retired") { model.active.isEmpty && model.hostActionsEnabled }
-    model.toggle(slow)
-    waitFor("before disconnect") { model.active.contains("slow") && model.hostActionsEnabled }
+    model.setValue(.gameSpeed, 0.5)
+    waitFor("before disconnect") { model.values[.gameSpeed] == 0.5 && model.hostActionsEnabled }
     context.performConnectionAction()
     waitFor("disconnect") { !model.connected && model.active.isEmpty && model.hostActionsEnabled }
     precondition(step(0) == 200110)
@@ -94,7 +152,7 @@ if CommandLine.arguments.count == 4 {
     precondition(model.active.isEmpty)
     // The engine changes scale but returns after the worker deadline.
     precondition(step(5) == 200110)
-    model.toggle(slow)
+    model.setValue(.gameSpeed, 0.5)
     waitFor("unknown blocks writes") { model.backendStatus.requiresTargetRestart && !model.connected }
     precondition(model.featureReason("oxygen") != nil && model.canRefreshFromHost)
     precondition(context.backendRestartAllowed)
@@ -104,7 +162,7 @@ if CommandLine.arguments.count == 4 {
     waitFor("persisted restart block") {
         model.liveAvailable && model.canRefreshFromHost && model.sources.count == 2
     }
-    precondition(model.connectionDetailText.key == "daveTheDiver.live.restart")
+    precondition(model.connectionDetailText.key == "daveTheDiver.status.restart")
     precondition(!model.connected && !model.hostActionsEnabled && model.featureReason("oxygen") != nil)
     precondition(step(0) == 200110)
     return
@@ -131,10 +189,15 @@ precondition(context.canOpenSaveManagementFromHost && !model.connected && model.
 precondition(!context.connectionStatusCard(onLaunch: nil).primaryActionEnabled)
 precondition(model.sources.map(\.detail.arguments) == [["4", "2"], ["2", "1"]])
 let search = DaveTheDiverGameModule.workbenchSearch(model: model)!
+verifyCheatCatalog(searchIDs: search.search("", localization).map(\.id))
+let depth = search.search("", localization).first { $0.id == "daveTheDiver.search.depthBonus" }!
+precondition(!model.numericControlsExpanded)
+depth.onNavigate()
+precondition(model.numericControlsExpanded && depth.sectionID == DaveTheDiverGameModule.values.id)
 for (language, query) in [(TrainerPresentationLanguage.en, "cache"), (.zhCN, "缓存")] {
     localization.language = language
     let result = search.search(query, localization)
-    precondition(result.count == 1 && result[0].sectionID == DaveTheDiverGameModule.saves.id)
+    precondition(result.count == 1 && result[0].sectionID == DaveTheDiverGameModule.management.id)
     let count = localization.string(model.sources[0].detail)
     precondition(count.contains("4") && count.contains("2") && !count.contains("{"))
 }
@@ -210,6 +273,81 @@ precondition(!model.connected)
 """
 
 
+def check_plugin(worker, root):
+    """Drive the real stopped-game setup against synthetic Unity settings."""
+    home = root / "plugin-home"
+    module = root / "plugin-module"
+    (module / "native").mkdir(parents=True)
+    manifest = module / "module.json"
+    app = home / "Library/Application Support/Steam/steamapps/common/Dave the Diver/DaveTheDiver.app/Contents"
+    (app / "MacOS").mkdir(parents=True)
+    (app / "PlugIns").mkdir()
+    (app / "Resources/Data").mkdir(parents=True)
+    target = dict(processName="DaveDummyStopped", bundleIdentifier="com.example.mgt-fixture")
+    executable = app / "MacOS" / target["processName"]
+    executable.write_bytes(b"fixture")
+    (app / "Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleIdentifier": target["bundleIdentifier"], "CFBundleExecutable": target["processName"],
+    }))
+    declaration = json.loads((MODULE / "module.json").read_text())
+    declaration["targetApplication"] = target
+    declaration["supportedBuild"]["originalExecutableSHA256"] = hashlib.sha256(b"fixture").hexdigest()
+    manifest.write_text(json.dumps(declaration))
+    reference = module / "dave_the_diver.installed_source_hashes.json"
+    reference.write_text(json.dumps({"files": {"MacOS/DaveDummyStopped": hashlib.sha256(b"fixture").hexdigest()}}))
+    settings = app / "Resources/Data/globalgamemanagers"
+    plugin = app / "PlugIns/MGTDaveUnity.bundle"
+    helper = module / "native/libMGTCommandMailbox.dylib"
+    helper.write_bytes(b"plugin-1")
+    original = bytes(160)
+    prepared = bytearray(176)
+    prepared[31], prepared[64], prepared[80], prepared[104] = 176, 16, 16, 1
+    prepared[108:124] = b"\x0c\0\0\0MGTDaveUnity"
+    settings.write_bytes(original)
+    settings.chmod(0o744)
+    spec = dict(schemaVersion=1, original=hashlib.sha256(original).hexdigest(),
+                prepared=hashlib.sha256(prepared).hexdigest(), buildSettingsEntry=48,
+                followingObjects=1, pluginCountOffset=104, pluginListEnd=108)
+    (module / "dave_the_diver.unity_plugin.json").write_text(json.dumps(spec))
+
+    def run(*commands):
+        return worker_exchange(worker, manifest, home,
+                               [dict(command=name, id=str(i)) for i, name in enumerate(commands)])
+
+    before, setup, again = run("status", "prepare", "prepare")
+    assert before["result"]["preparation"] == "stock", before
+    assert setup["result"]["canLaunch"] and again["result"]["preparation"] == "prepared", setup
+    assert settings.read_bytes() == prepared and plugin.read_bytes() == b"plugin-1"
+    helper.write_bytes(b"plugin-2")
+    repair, updated = run("status", "prepare")
+    assert repair["result"]["preparation"] == "repair" and updated["ok"]
+    assert plugin.read_bytes() == b"plugin-2"
+    plugin.write_bytes(b"foreign")
+    assert all(not reply["ok"] for reply in run("prepare", "restore"))
+    assert plugin.read_bytes() == b"foreign" and settings.read_bytes() == prepared
+    plugin.write_bytes(helper.read_bytes())
+    settings.write_bytes(b"updated by Steam")
+    assert all(not reply["ok"] for reply in run("prepare", "restore"))
+    assert settings.read_bytes() == b"updated by Steam"
+    settings.write_bytes(prepared)
+    restored, repeated = run("restore", "restore")
+    assert restored["result"]["preparation"] == "stock" and repeated["ok"]
+    assert settings.read_bytes() == original and settings.stat().st_mode & 0o777 == 0o744
+    assert not plugin.exists()
+    executable.write_bytes(b"unknown")
+    assert not run("prepare")[0]["ok"] and not plugin.exists() and settings.read_bytes() == original
+    executable.write_bytes(b"fixture")
+    plugin.symlink_to(helper)
+    assert not run("prepare")[0]["ok"] and plugin.is_symlink()
+    assert settings.read_bytes() == original and helper.read_bytes() == b"plugin-2"
+    plugin.unlink()
+    assert run("prepare")[0]["ok"]
+    backup, = home.rglob("*.original")
+    assert backup.read_bytes() == original
+    backup.write_bytes(b"damaged")
+    assert not run("restore")[0]["ok"] and settings.read_bytes() == prepared
+
+
 with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     directory = Path(scratch)
     home = directory / "home"
@@ -236,6 +374,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     declaration = json.loads((MODULE / "module.json").read_text())
     worker = directory / "DaveOffline"
     build_worker(MODULE.name, worker, optimize=False)
+    check_plugin(worker, directory)
     # Use the fixture worker itself as a running target, then a missing sibling.
     # A real Steam session on the developer machine cannot influence either case.
     running_target = dict(processName=worker.name, bundleIdentifier="",
@@ -247,7 +386,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     declaration["targetApplication"] = dict(processName="DaveAbsent", bundleIdentifier="com.example.dave-absent")
     manifest.write_text(json.dumps(declaration))
     harness = directory / "main.swift"
-    harness.write_text(HARNESS + main_actor_entrypoint(LIVE + JOURNEY))
+    catalog = catalog_rows_contract(
+        [[key, "toggle", "set_feature", "", key] for key in ("oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps")]
+        + [[key, "value", "set_value", "value", ""] for key in (
+            "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "swimSpeed", "drones", "traps",
+            "depthBonus", "hitGrace", "breathTime", "gameSpeed",
+        )],
+        "DaveTheDiver", "daveTheDiver", ["decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
+    )
+    harness.write_text(HARNESS + catalog + main_actor_entrypoint(LIVE + JOURNEY))
     binary = directory / "DaveHost"
     compile_swift_test(games=(MODULE.name,), output=binary,
                        harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
@@ -284,7 +431,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     build["uuid"] = macho_slice_uuid(binary, architecture="arm64", require_filetype=2)
     native = directory / "native"
     native.mkdir()
-    for name in ("CommandMailbox.c", "DaveRuntime.h"):
+    for name in ("CommandMailbox.c", "DaveRuntime.h", "DaveUnity.h"):
         shutil.copyfile(MODULE / "native" / name, native / name)
     (native / "SupportedBuildIdentity.h").write_text(native_header(build, game_name=declaration["displayName"]))
     subprocess.run([
