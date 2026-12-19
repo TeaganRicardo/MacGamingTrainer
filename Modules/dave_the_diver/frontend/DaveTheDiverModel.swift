@@ -6,8 +6,11 @@ import TrainerCore
 final class DaveTheDiverModel: TrainerHostModel {
     let connected = false
     let connectionMode = TrainerHostConnectionMode.offlineOnly
-    let statusTitle = TrainerTextToken(key: "daveTheDiver.status.offline")
-    let connectionDetailText = TrainerTextToken(key: "host.saveManagement")
+    private(set) var gameRunning: Bool
+    var statusTitle: TrainerTextToken {
+        TrainerTextToken(key: gameRunning ? "daveTheDiver.status.running" : "daveTheDiver.status.stopped")
+    }
+    let connectionDetailText = TrainerTextToken(key: "daveTheDiver.status.offline")
     var searchQuery = ""
     private(set) var sources: [TrainerDiagnosticCheck] = []
     private(set) var backendStatus: TrainerBackendStatus
@@ -17,6 +20,7 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     init(services: TrainerModuleServices) {
         self.services = services
+        gameRunning = services.targetObservation.isRunning
         backendStatus = services.backendStatus
         statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
@@ -42,6 +46,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     func backendDidStop() { sources = [] }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        gameRunning = observation.isRunning
         if !observation.isRunning && backendStatus.backendAvailable { refreshFromHost() }
     }
 
@@ -62,12 +67,19 @@ final class DaveTheDiverModel: TrainerHostModel {
         )
     }
 
-    func exportDiagnostics() {
+    func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
         guard unavailableReason(.diagnostics) == nil else { return }
         services.session.send(
             DaveTheDiverCommand.diagnostics, connected: connected, operation: "daveTheDiver.diagnostics.export",
             announceSuccess: false, reply: { [weak self] reply in
-                self?.services.exportDiagnosticReply(reply, report: { $0["diagnostics"] as? [String: Any] })
+                guard let self else { return }
+                services.exportDiagnosticReply(reply, report: { payload in
+                    guard var report = payload["diagnostics"] as? [String: Any] else { return nil }
+                    report["gameRunning"] = self.gameRunning
+                    report["connected"] = self.connected
+                    report["liveControlsAvailable"] = self.connected && self.connectionMode != .offlineOnly
+                    return report
+                }, saveHandler: saveHandler)
             }
         )
     }

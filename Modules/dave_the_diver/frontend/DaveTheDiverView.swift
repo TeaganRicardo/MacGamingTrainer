@@ -20,6 +20,7 @@ private struct DaveTheDiverSaveSources: View {
     var body: some View {
         let section = DaveTheDiverGameModule.saves
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
+            LabeledContent(localization.string(model.statusTitle), value: localization.string(model.connectionDetailText))
             if model.sources.isEmpty {
                 Text(localization.string("daveTheDiver.saves.pending")).foregroundStyle(.secondary)
             }

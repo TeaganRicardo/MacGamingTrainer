@@ -1,7 +1,9 @@
 {
   "schemaVersion": 1,
   "entries": {
-    "daveTheDiver.status.offline": "Offline",
+    "daveTheDiver.status.offline": "Offline tools only",
+    "daveTheDiver.status.running": "Game running",
+    "daveTheDiver.status.stopped": "Game not running",
     "daveTheDiver.section.saves": "Save Files",
     "daveTheDiver.section.management": "Game Management",
     "daveTheDiver.saves.local": "Local game files",

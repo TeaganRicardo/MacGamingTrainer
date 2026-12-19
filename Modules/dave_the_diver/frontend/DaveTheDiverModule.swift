@@ -69,7 +69,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
                            enabled: { model.hostActionsEnabled }, action: model.refreshFromHost),
             diagnostics: .init(id: "diagnostics", title: localization.string("daveTheDiver.diagnostics.export"),
                                icon: .diagnostics, enabled: { model.unavailableReason(.diagnostics) == nil },
-                               action: model.exportDiagnostics)
+                               action: { model.exportDiagnostics() })
         )
     }
 }

@@ -36,11 +36,12 @@ let args = CommandLine.arguments
 let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
 let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
     executableURL: URL(fileURLWithPath: args[2]), argumentsPrefix: [])))
+var observed = TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+let monitor = TrainerTargetProcessMonitor(snapshot: { observed })
 let context = TrainerGameContext<DaveTheDiverGameModule>(
     session: session, backendScriptURL: URL(fileURLWithPath: args[1]),
     logSink: TrainerLogSink(url: URL(fileURLWithPath: args[3])),
-    targetMonitor: TrainerTargetProcessMonitor(snapshot: { .init(isRunning: false, launchGeneration: 0) }),
-    localization: localization
+    targetMonitor: monitor, localization: localization
 )
 defer { session.stop() }
 let model = context.model
@@ -58,6 +59,41 @@ for (language, query) in [(TrainerPresentationLanguage.en, "cache"), (.zhCN, "ç¼
     precondition(count.contains("4") && count.contains("2") && !count.contains("{"))
 }
 
+@MainActor func checkPresence(_ running: Bool) throws {
+    waitFor("observed game lifetime") { model.gameRunning == running && model.hostActionsEnabled }
+    precondition(model.statusTitle.key == (running ? "daveTheDiver.status.running" : "daveTheDiver.status.stopped"))
+    precondition(!model.connected && !context.connectionStatusCard(onLaunch: nil).primaryActionEnabled)
+    var exported: Data?
+    model.exportDiagnostics { data, _, done in
+        exported = data
+        done(.saved)
+    }
+    waitFor("diagnostics") { exported != nil && model.hostActionsEnabled }
+    let report = try JSONSerialization.jsonObject(with: exported!) as! [String: Any]
+    precondition(report["gameRunning"] as? Bool == running)
+    precondition(report["connected"] as? Bool == false && report["liveControlsAvailable"] as? Bool == false)
+    precondition((report["checks"] as? [[String: Any]])?.count == 2)
+}
+try checkPresence(false)
+observed = .init(isRunning: true, launchGeneration: 1, processIdentifier: 901)
+monitor.refresh()
+try checkPresence(true)
+context.restartBackend()
+waitFor("restart while game is present") { model.sources.count == 2 && model.hostActionsEnabled }
+try checkPresence(true)
+let betweenDives = URL(fileURLWithPath: args[4]).deletingLastPathComponent().appendingPathComponent("GameSave_08_GD.sav")
+try Data([1]).write(to: betweenDives)
+observed = .init(isRunning: false, launchGeneration: 1)
+monitor.refresh()
+waitFor("rescan on game exit") { model.sources.first?.detail.arguments == ["5", "2"] }
+try checkPresence(false)
+observed = .init(isRunning: true, launchGeneration: 2, processIdentifier: 902)
+monitor.refresh()
+try checkPresence(true)
+try FileManager.default.removeItem(at: betweenDives)
+observed = .init(isRunning: false, launchGeneration: 2)
+monitor.refresh()
+waitFor("rescan on second exit") { model.sources.first?.detail.arguments == ["4", "2"] && model.hostActionsEnabled }
 manager.backup(name: "Before dive")
 waitFor("backup") { !manager.busy && manager.snapshots.count == 1 }
 let snapshot = manager.snapshots[0]

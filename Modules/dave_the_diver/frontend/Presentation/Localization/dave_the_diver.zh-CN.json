@@ -1,7 +1,9 @@
 {
   "schemaVersion": 1,
   "entries": {
-    "daveTheDiver.status.offline": "离线模式",
+    "daveTheDiver.status.offline": "仅支持离线工具",
+    "daveTheDiver.status.running": "游戏运行中",
+    "daveTheDiver.status.stopped": "游戏未运行",
     "daveTheDiver.section.saves": "存档文件",
     "daveTheDiver.section.management": "游戏管理",
     "daveTheDiver.saves.local": "游戏本地存档",
