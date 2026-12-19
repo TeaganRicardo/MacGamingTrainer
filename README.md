@@ -61,9 +61,8 @@ The packaged app is written under `dist/`; the exact path is printed by the buil
 - `Modules/hades2/frontend/` — Hades II frontend and game-owned presentation/state.
 - `Sources/Backend/` — shared Swift worker, persistence, Save, and Direct infrastructure.
 - `Native/CommandMailbox/` — shared native mailbox contract.
-- `Modules/hades/backend/` — remaining runtime assets and historical compatibility code.
+- `Modules/hades/runtime/` and `Modules/hades2/runtime/` — module-owned scripts and symbol data mapped to their packaged destinations by each manifest.
 - `Modules/hades/worker/` — Hades Swift session, live controls and Save Editor.
-- `Modules/hades2/backend/` — remaining runtime assets and historical compatibility code.
 - `Modules/hades2/worker/` — Hades II Swift session, Direct attach, live controls, Time Warp, and Save Editor.
 - `ContractFixtures/reference_module/` — Swift starter template and executable offline module contract.
 - `Modules/hades/evidence/`, `Modules/hades2/evidence/` — each game's research, coverage data, incident records and supported-build evidence.
