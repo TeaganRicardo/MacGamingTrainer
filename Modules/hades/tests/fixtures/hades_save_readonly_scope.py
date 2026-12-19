@@ -1,5 +1,6 @@
 """Shipped Hades I Save Editor page membership and bilingual results on synthetic saves."""
 
+import gzip
 from hashlib import sha256
 import json
 import os
@@ -8,6 +9,7 @@ import shutil
 import tempfile
 
 from hades_save import Entries, build_save, root_state
+from hades_save_page_samples import balances_save, narrative_save, relationship_index_save, relationships_save, runs_save
 
 
 def purpose_state():
@@ -190,6 +192,38 @@ def purpose_pages(read):
     print("hades_save_readonly_ordinary_advanced_boundaries_ok")
 
 
+def captured_pages(exchange):
+    # Exact original query vectors and all their receipt fields, matched on
+    # both the old workspace and current Swift at e0827e1f. Only session IDs vary.
+    samples = {
+        "balances": balances_save,
+        "runs": runs_save,
+        "narrative": narrative_save,
+        "relationships": relationships_save,
+        "relationship-index": relationship_index_save,
+    }
+    with gzip.open(Path(__file__).with_name("hades_save_readonly_pages.json.gz"), "rt", encoding="utf-8") as stream:
+        captured = json.load(stream)
+    assert captured.keys() == samples.keys()
+    for name, build in samples.items():
+        case = captured[name]
+        assert case["queries"].keys() == case["results"].keys()
+        envelope = exchange(build(), case["queries"])
+        generation, workspace = envelope["baselineGeneration"], envelope["workspaceId"]
+        for label, answer in envelope["answers"].items():
+            assert answer.keys() == {"result"}, (name, label, answer)
+            actual = json.dumps(answer["result"]).replace(generation, "$generation").replace(workspace, "$workspace")
+            assert json.loads(actual) == case["results"][label], (name, label)
+        if name == "runs":
+            for page in ("stats", "history"):
+                ids = [row["id"] for row in envelope["answers"][page]["result"]["rows"]]
+                assert ids.count(f"p:{generation}:0/3/1") == 1
+        if name == "relationship-index":
+            total = envelope["answers"]["catalog0"]["result"]["total"]
+            print(f"Hades Swift Save: {total} complete relationship rows per locale")
+    print("hades_save_readonly_balance_history_narrative_and_relationship_receipts_ok")
+
+
 def exercise(binary):
     from macos_fixture_policy import launch_fixture
 
@@ -205,18 +239,21 @@ def exercise(binary):
         for name in ("catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json"):
             shutil.copyfile(module / "data" / name, base / "data" / name)
 
-        def read(native, *requests, refusals=()):
+        def exchange(original, requests):
             source = saves / "Profile1.sav"
-            original = build_save(state=native)
             source.write_bytes(original)
-            (base / "scope-queries.json").write_text(json.dumps(dict(requests)))
+            (base / "scope-queries.json").write_text(json.dumps(requests))
             launch_fixture([binary, base, "readonly-scope"], journey="hades.save_readonly_scope", provisional=True,
                            env=dict(os.environ, HOME=str(base)), check=True)
             envelope = json.loads((base / "scope-replies.json").read_bytes())
             assert envelope["sourceSHA256"] == sha256(original).hexdigest()
             assert list(saves.iterdir()) == [source] and source.read_bytes() == original
+            assert envelope["answers"].keys() == requests.keys()
+            return envelope
+
+        def read(native, *requests, refusals=()):
+            envelope = exchange(build_save(state=native), dict(requests))
             replies = envelope["answers"]
-            assert replies.keys() == dict(requests).keys()
             for label, reply in replies.items():
                 assert reply.keys() == ({"error"} if label in refusals else {"result"}), (label, reply)
             return envelope["baselineGeneration"], {
@@ -225,3 +262,4 @@ def exercise(binary):
 
         for check in (narrative_pages, grouped_pages, purpose_pages):
             check(read)
+        captured_pages(exchange)

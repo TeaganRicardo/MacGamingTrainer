@@ -3,7 +3,8 @@
 from games.hades import save_values
 from games.hades.save_document import HadesSaveDocument, encode_lua
 from games.hades.save_workspace import HadesSaveWorkspace
-from hades_save import Entries, RawNumber, build_save
+from hades_save import Entries, build_save
+from hades_save_page_samples import runs_save
 from hades_save_comparison import compare_stored_rows, environment
 
 
@@ -11,24 +12,7 @@ def check_runs(home, saves, service, request, run):
     source = {"rootId": "main", "relativePath": "Profile1.sav"}
     target = {"rootId": "main", "relativePath": "Profile2.sav"}
     oracle, py_service = environment(home / "runs", running=True)
-    rewards = Entries([(0, True), (2, False), ("0", False), (-1, False), (True, False)])
-    traits = Entries([(1, {"Name": "Name1", "Rarity": "Rare", "Unknown": None}), (1, {"Name": b"\xff"}),
-                      ("1", "unrelated"), (True, False), (1.5, 9)])
-    current = {"GameplayTime": 60, "Money": 12, "Hero": {"Traits": traits, "Health": 98,
-               "Weapons": {"SwordWeapon": True}}, "TraitCache": {"AmmoBoltTrait": True, "Unknown": False},
-               "TextLinesRecord": {"InspectHouse01": True}, "MetaUpgradeCache": {"AmmoMetaUpgrade": 3},
-               "RoomCountCache": {"A_Boss01": 4}, "WeaponsCache": {"BowWeapon": 1}, "Future": 8}
-    history = Entries([(1, current), (1, {"Cleared": False}), ("1", 8), (True, 7), (0, 6), (2.5, {"Money": 1})])
-    game = {"RunHistory": history, "CompletedRunsCache": 2, "AccumulatedMetaPointsCache": 40,
-            "SpentShrinePointsCache": 3, "RecordLastClearedShrineReward": {"SwordWeapon": {"A_Boss01": rewards}},
-            "RoomCountCache": {"A_Boss01": 2, "A_Combat25": 1, "Unknown": 0},
-            "WeaponRecordsClearTime": Entries([("SwordWeapon", 12), ("SwordWeapon", 17), (b"\xff", 0)]),
-            "TimesCleared": 2, "TimesClearedWeapon": {"SwordWeapon": 2}, "WeaponRecordsShrinePoints": {"BowWeapon": 4},
-            "ConsecutiveClears": 1, "ConsecutiveClearsRecord": 3, "TotalRequiredEnemyKills": 65,
-            "RecordClearedShrineThreshold": {"GunWeapon": {"A_Boss01": 10}},
-            "ClearedWithMetaUpgrades": {"AmmoMetaUpgrade": 2}, "EncountersOccurredCache": {"BaseDevotion": 3},
-            "EncountersCompletedCache": {"BaseDevotion": 2}}
-    raw = build_save(state={"GameState": game, "CurrentRun": current}, extra=(b"\xff", RawNumber("010000000000f87f")))
+    raw = runs_save()
     previous = build_save(345)
     for folder in (oracle, saves):
         (folder / "Profile1.sav").write_bytes(raw)
@@ -49,13 +33,6 @@ def check_runs(home, saves, service, request, run):
     cache = state + "/3"
     trait = past + "/1/5/1"
     batch = [
-        page("stats", "statistics"), page("history"), page("zh", language="zh-CN"), page("cn", "statistics", language="zh-CN"),
-        page("inside", "statistics", offset=1, limit=1), page("tail", limit=2, offset=3), page("late", offset=300),
-        page("run", parentId=past), page("descend", parentId=trait), page("leaf", parentId=trait + "/3"),
-        page("reward", "statistics", parentId=heat), page("record", "statistics", query="热度奖励记录 #0"),
-        page("deep", query="祝福与效果 #1"), page("search", query="rARE", language="zh-CN"),
-        page("archive", query="挑战记录 #1"), page("cache", query="Cache"), page("all", query=" "),
-        edit("detail", "detail", entryId=trait + "/1/3"), edit("table", "detail", entryId=active + "/5/1"),
         stage("same", time, 60), stage("fromStats", time, 61), stage("fromHistory", time, 65),
         edit("one", "review"), stage("undoBoth", time, 60), stage("fraction", cache, 3.5),
         stage("oversize", cache, 2**31), stage("negative", cache, -1), stage("boolean", cache, True),
@@ -77,9 +54,6 @@ def check_runs(home, saves, service, request, run):
     actual = {r["id"]: r for r in replies}
     ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
     compare_stored_rows(ws, opened, batch, actual)
-    physical_time = time.replace("$open", opened["result"]["baselineGeneration"])
-    for domain in ("stats", "history"):
-        assert [r["id"] for r in actual[domain]["result"]["rows"]].count(physical_time) == 1
     assert actual["one"]["result"]["count"] == 1 and actual["undoBoth"]["result"]["count"] == 0
     assert not [item["id"] for item in blocked if actual[item["id"]]["ok"]]
     assert actual["retained"]["result"] == actual["review"]["result"]

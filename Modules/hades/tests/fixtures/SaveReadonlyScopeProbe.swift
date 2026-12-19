@@ -10,6 +10,7 @@ func saveReadonlyScope() throws {
         "source": ["rootId": "main", "relativePath": "Profile1.sav"],
     ])
     let generation = opened["baselineGeneration"] as! String
+    let workspaceID = opened["workspaceId"] as! String
     let requests = try JSONSerialization.jsonObject(with: Data(contentsOf:
         base.appendingPathComponent("scope-queries.json"))) as! [String: SaveObject]
     var answers = [String: SaveObject]()
@@ -17,7 +18,7 @@ func saveReadonlyScope() throws {
         let operation = request["operation"] as! String
         precondition(operation == "query" || operation == "detail")
         var params = request["params"] as! SaveObject
-        params["workspaceId"] = opened["workspaceId"]
+        params["workspaceId"] = workspaceID
         params["baselineGeneration"] = generation
         for key in ["parentId", "entryId"] {
             if let id = params[key] as? String {
@@ -31,6 +32,7 @@ func saveReadonlyScope() throws {
         }
     }
     try JSONSerialization.data(withJSONObject: [
-        "baselineGeneration": generation, "sourceSHA256": opened["sourceSHA256"]!, "answers": answers,
+        "baselineGeneration": generation, "workspaceId": workspaceID,
+        "sourceSHA256": opened["sourceSHA256"]!, "answers": answers,
     ]).write(to: base.appendingPathComponent("scope-replies.json"))
 }
