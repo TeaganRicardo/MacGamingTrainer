@@ -35,7 +35,20 @@ recorded passes for the Reference template and its session fixture.
 
 An AST scan counts real `import` / `from … import` statements for `core`, `games`, or `debugger` (including submodules) in tracked `Tools/`, `tests/`, and module `tools/` and `tests/`. There are 69 caller files and 273 import sites: shared tests/helpers 4/6; Hades tests 24/114; Hades II tests 33/136; Dead Cells tests 5/14; Dead Cells tools 3/3. The four shared callers are not the full dependency inventory. Embedded source strings, indirect imports and path-only references are outside this count. These are source counts, not scheduled test counts.
 
-**Separate #1728 integration candidate.** `f05e8b975f8c6c169c9987d313c5de070915625d` is not that main snapshot. Its four source roots contain 40 / 10 / 26 / 45 files (**121**, down by two); all 121 remain in the conservatively traced dependency set. On the same AST definition its caller counts are **46 files / 169 imports**: shared 3/5, Hades tests 9/51, Hades II tests 26/96, Dead Cells tests 5/14 and tools 3/3. The shared Save transaction fixture was removed; the remaining three shared callers are `tests/fixtures/lldb_worker/survival.py`, `tests/lua_recovery_contract_helper.py` and `tests/test_mailbox_rendezvous_macos.py`. Linux discovery is 113 (three Hades II offline entries consolidated into one); all 36 macOS paths are unchanged. These are candidate source/discovery counts, not mainline passes, deletion of the 121 remaining sources, or the final post-cleanup baseline.
+**Separate #1728 candidate, not main.** At [`1f3e5389`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/1f3e5389af1f0a5c6d00f00cf509053f06375eba)
+the source roots contain 40 / 10 / 26 / 45 files (**121**, down by two).
+The same AST scan finds **45 files / 162 imports**: shared 3/5, Hades tests
+8/44, Hades II tests 26/96,
+Dead Cells tests 5/14 and tools 3/3. One additional Dead Cells entry has seven
+imports only in its generated child. Two Hades-family tests already counted
+above each have one additional import in a generated child; none of these nine
+embedded sites are in the AST total. Three shared callers remain after retiring
+the Save transaction fixture: `tests/fixtures/lldb_worker/survival.py`,
+`tests/lua_recovery_contract_helper.py` and `tests/test_mailbox_rendezvous_macos.py`.
+Linux discovery is 114 after folding two Hades II entries into the existing
+offline runner and adding the independent preference entry. All 36 macOS paths
+are unchanged.
+These counts are not mainline passes or a post-deletion timing baseline.
 
 In #1869, the Hades II offline profile fixture checks 215 frozen historical
 reply envelopes and the matching persisted documents without running the retired
@@ -60,9 +73,73 @@ Refresh changed tests again after deletion; these estimates are not pass criteri
 | Completed (3) | [#1503](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1503), [#1513](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1513), [#1517](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1517) | #1503 was reclosed after [#1742](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1742); #1513's closing event records no linked commit. [#1717](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1717) closed #1517 at [`77f0799d`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/77f0799d5941bcd128fd7f51a06468fcd006cd4e). These are tracker dispositions, not a new product qualification. |
 | Duplicate (5) | #1359, #1369, #1370, #1371, #1372 | Superseded; not independent passes. |
 | Not planned (9) | #1360, #1373, #1488, #1489, #1490, #1514, #1515, #1516, #1525 | Retain the recorded closure reason; do not count as acceptance evidence. |
-| Open (3) | [#1499](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1499), [#1509](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509), [#1530](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1530) | #1499's [offline archive measurements](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1499#issuecomment-7727803315) are partial; #1509's [release acceptance gate](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509#issuecomment-7735090867) was explicitly reopened; #1530 still requires its assertion-by-assertion independence record. |
+| Open (3) | [#1499](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1499), [#1509](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509), [#1530](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1530) | See the remaining checks below. |
 
 [#1238](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1238) and [#1647](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1647) are separate open scopes, not predecessor checkboxes. A migration cleanup does not prove their own acceptance. Keep #1729 and its parent [#1718](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1718) open while #1728 and the [final timing baseline](../../development/worker-loop.md#december-19-checkpoint-before-source-deletion) remain outstanding. The snapshot below describes its historical revision; use the pinned counts above for December 19.
+
+### Remaining acceptance for the three open trackers
+
+- **Hades I (#1499).**
+  [#1565](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1565) switched the
+  default in source builds.
+  [#1674](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1674) verified a
+  relocated diagnostic worker's read-only Save behavior,
+  [#1673](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1673) verified offline
+  two-worker isolation in a unified Host, and
+  [#1793](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1793) recorded limited
+  live behavior from the signed unified candidate on the owner's build Mac, with Game
+  Mode Off. [#1668](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1668) and
+  [#1685](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1685) establish
+  version-specific offline rollback to v0.5.1 with disposable Saves and an unresolved
+  receipt, not an App-only downgrade or live recovery. **Still missing:** matching
+  diagnostic and unified Host journeys (with a sibling active in the unified App),
+  command accounting, and optimized old/new product timings for startup, cold/warm
+  connection, action percentiles, pauses and peak memory. The [24-pair Worker launch
+  comparison](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1499#issuecomment-7727803315)
+  is offline, not that product comparison. [#1524's Hades I
+  disposition](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1524#issuecomment-7729581836)
+  waived a separate no-Xcode live retest once the signed Swift selection showed no Xcode
+  prerequisite. That does not mark a clean Mac as tested.
+- **Hades II (#1509).**
+  [#1648](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1648) switched the
+  default and [#1529](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1529)
+  retains synthetic comparison evidence.
+  [#1672](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1672) and #1673 cover
+  relocated diagnostic Save reads and offline unified co-load. #1793 adds a partial
+  in-run check; it does not cover main-menu cold connection, Trait Tray, the skipped
+  vital edits or Save write/reload.
+  [#1667](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1667) and
+  [#1669](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1669) passed source and
+  packaged v0.5.1 offline rollback, respectively; Save and unresolved records stayed
+  unchanged, and the App swap alone did not work. **Still missing:** equivalent
+  standalone and unified Host coverage with a sibling active in the unified App, a
+  matched optimized-baseline comparison (startup, cold/warm connection, first ready,
+  action percentiles and peak memory), and qualification of the signed selection on a
+  separate Mac without full Xcode, recording CLT and applicable Rosetta independently.
+  The [reopened release
+  gate](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509#issuecomment-7735090867)
+  explicitly does not inherit the Hades I waiver.
+  [#1795](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1795) proves LLDB-free
+  archive packaging, not that runtime qualification.
+- **Dead Cells (#1530).**
+  [#1617](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1617),
+  [#1762](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1762) and
+  [#1857](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1857) cover independent
+  slot/account selection, failed Save writes and recovery, Workshop ownership, and
+  integer precision.
+  [#1639](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1639) and
+  [#1671](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1671) cover Host
+  ownership transitions and late refresh;
+  [#1760](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1760) adds synthetic
+  post-migration command and outcome coverage. **Still missing:** an
+  assertion-by-assertion independent replacement for the remaining connected lifecycle
+  and receipt comparisons. In particular,
+  [#1512](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1512) requires the
+  lost acknowledgement and matching-readback-but-unknown cases to preserve the original
+  outcome and prove no second action. The [green macOS
+  shard](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50452000801/job/155673111204)
+  still includes legacy-backed comparisons; it does not settle independence or the
+  coverage handoff to #1517.
 
 ## Snapshot
 
@@ -419,10 +496,11 @@ full 82-token receipt fixture on macOS.
 
 ### Remaining Dead Cells legacy imports (#1530)
 
-At [#1872](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1872)
-head `e0827e1f`, five Dead Cells test files import the legacy backend
-directly and one macOS entrypoint imports it inside a generated child.
-These are four scheduled entries and two support files:
+At [`aba76ec4`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/aba76ec42acd8b30ea9febc84fd8551d6a7c6223)
+and in the separate #1728 candidate above, five Dead Cells test or helper
+files contain 14 direct imports. One more macOS entrypoint has seven imports
+inside a generated child. Together these are four scheduled entries and two
+support files:
 
 | Coverage | Files with legacy imports |
 | --- | --- |
