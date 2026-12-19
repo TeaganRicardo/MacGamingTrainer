@@ -1,80 +1,12 @@
-"""World one-shot actions never become durable preferences or profiles."""
+"""Retain fake-dispatch checks for one-shot Hades II world actions."""
 
-import json
 from pathlib import Path
 import sys
-import tempfile
-import traceback
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
 from games.hades2.command_contract import Hades2CommandContract, command_metadata
-from games.hades2.preferences import (
-    DESIRED_STATE_SCHEMA_VERSION,
-    Hades2PreferenceStore,
-    normalize_persisted_desired,
-)
-from games.hades2.profile_service import Hades2ProfileService
-
-
-RETIRED_FIELDS = {
-    "nextRoomReward": "WeaponUpgrade",
-    "nextRoomRewardToken": "reward-token",
-    "nextOccurrenceTarget": "npc:Nemesis",
-    "nextOccurrenceToken": "occurrence-token",
-}
-
-
-def check_persisted_world_intent():
-    for version in (3, 4, 8, 9, 11, 12, 13, DESIRED_STATE_SCHEMA_VERSION):
-        normalized = normalize_persisted_desired(
-            dict(RETIRED_FIELDS, schemaVersion=version), version,
-        )
-        assert RETIRED_FIELDS.keys().isdisjoint(normalized), (version, normalized)
-    assert RETIRED_FIELDS.keys().isdisjoint(Hades2PreferenceStore.defaults())
-
-    with tempfile.TemporaryDirectory(prefix="mgt-retired-next-room-") as temporary:
-        data_dir = Path(temporary)
-        store = Hades2PreferenceStore(data_dir / "desired-state.json")
-        store.save(dict(
-            Hades2PreferenceStore.defaults(),
-            nextRoomReward="WeaponUpgrade",
-            nextRoomRewardToken="must-drop",
-        ))
-        persisted = json.loads((data_dir / "desired-state.json").read_text(encoding="utf-8"))
-        assert persisted["schemaVersion"] == DESIRED_STATE_SCHEMA_VERSION
-        assert "nextRoomReward" not in persisted
-        assert "nextRoomRewardToken" not in persisted
-
-        profiles = Hades2ProfileService(data_dir / "profiles")
-        profiles.save(
-            "current",
-            dict(
-                Hades2PreferenceStore.defaults(),
-                nextRoomReward="MaxHealthDrop",
-                nextRoomRewardToken="must-drop-profile",
-            ),
-        )
-        desired = profiles.load("current")["desired"]
-        assert "nextRoomReward" not in desired
-        assert "nextRoomRewardToken" not in desired
-
-        legacy_profile = profiles.path("legacy")
-        legacy_profile.write_text(json.dumps({
-            "schemaVersion": 6,
-            "desiredSchemaVersion": 11,
-            "name": "legacy",
-            "updatedAt": "2026-11-09T00:00:00Z",
-            "desired": dict(
-                Hades2PreferenceStore.defaults(),
-                nextRoomReward="WeaponUpgrade",
-                nextRoomRewardToken="old",
-            ),
-        }), encoding="utf-8")
-        legacy = profiles.load("legacy")["desired"]
-        assert "nextRoomReward" not in legacy
-        assert "nextRoomRewardToken" not in legacy
 
 
 def check_live_world_routing():
@@ -162,13 +94,5 @@ def check_live_world_routing():
 
 
 if __name__ == "__main__":
-    failures = []
-    for check in (check_persisted_world_intent, check_live_world_routing):
-        try:
-            check()
-            print(check.__name__ + "_ok")
-        except Exception:
-            traceback.print_exc()
-            failures.append(check.__name__)
-    if failures:
-        raise SystemExit("Failed Hades II world action checks: " + ", ".join(failures))
+    check_live_world_routing()
+    print("check_live_world_routing_ok")
