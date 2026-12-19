@@ -197,7 +197,9 @@ state = {
     'gatheringTargets': {'mining': {'available': True, 'scopeToken': 'fixture-mining'}},
     'resources': [{'id': 'MetaCurrency', 'name': 'Ashes', 'englishName': 'Ashes', 'count': 17, 'locked': False}],
     'elements': [{'id': 'Fire', 'name': 'Fire', 'count': 18, 'locked': False}],
-    'stats': {'dodge': {'value': 19, 'locked': True}, 'crit': {'value': 20, 'locked': False}, 'grasp': {'value': 21, 'locked': True}},
+    'statSupport': {'moveSpeed': True}, 'statAvailable': {'moveSpeed': True},
+    'stats': {'dodge': {'value': 19, 'locked': True}, 'crit': {'value': 20, 'locked': False}, 'grasp': {'value': 21, 'locked': True},
+              'moveSpeed': {'value': 100, 'observedPercent': 130, 'locked': False}},
 }
 for raw in sys.stdin:
     req = json.loads(raw)
@@ -281,6 +283,13 @@ for raw in sys.stdin:
             'value': params.get('value', prev.get('value')),
             'locked': params.get('locked', prev.get('locked', False)),
         }
+        if params['stat'] == 'moveSpeed':
+            row = state['stats']['moveSpeed']
+            if params.get('locked') is False and not params.get('preserveValue'):
+                row['value'] = 100
+            row['observedPercent'] = {100: 130, 130: 169, 150: 195}[row['value']]
+            if row['locked']:
+                row['target'] = row['value']
         payload = json.loads(json.dumps(state))
     elif cmd == 'set_desired':
         hold_material = pathlib.Path(__file__).with_suffix('.hold_material_mutation')
@@ -2445,6 +2454,34 @@ struct Main {
               "vital unlock with missing current sample sent wrong parameters")
         complete(.element("Fire"), "26", command: "set_element")
         complete(.stat("dodge"), "27.5", command: "set_stat")
+
+        // Movement already has a native 30% bonus. Entering 130 must compare against
+        // the Trainer's 100%, even though 130 is exactly the observed percentage.
+        check(model.statValue("moveSpeed") == 100 && model.values.observedStatPercents["moveSpeed"] == 130,
+              "native movement bonus was confused with a Trainer target")
+        complete(.stat("moveSpeed"), "130", command: "set_stat")
+        check(model.statValue("moveSpeed") == 130 && model.values.observedStatPercents["moveSpeed"] == 169,
+              "matching the observed speed dropped a real edit")
+        complete(.stat("moveSpeed"), "150", command: "set_stat")
+        let beforeMoveLock = sent("set_stat").count
+        model.lockStat("moveSpeed", locked: true)
+        waitEdit("lock movement without copying game reading") {
+            sent("set_stat").count == beforeMoveLock + 1 && !model.busy && model.isStatLocked("moveSpeed")
+        }
+        let moveLock = sent("set_stat").last?["params"] as? [String: Any]
+        check(moveLock?["value"] == nil && model.values.observedStatTargets["moveSpeed"] == 150
+              && model.values.observedStatPercents["moveSpeed"] == 195, "movement target became the game reading")
+        model.lockStat("moveSpeed", locked: false)
+        waitEdit("keep movement on unlock") { sent("set_stat").count == beforeMoveLock + 2 && !model.busy }
+        check(model.statValue("moveSpeed") == 150 && model.values.observedStatPercents["moveSpeed"] == 195,
+              "preserving unlock lost movement layer")
+        model.clearRelativeStat("moveSpeed")
+        waitEdit("clear movement layer") { sent("set_stat").count == beforeMoveLock + 3 && !model.busy }
+        check(model.statValue("moveSpeed") == 100 && model.values.observedStatPercents["moveSpeed"] == 130,
+              "clear did not restore native movement")
+        model.applyBackendPayload(["stats": ["moveSpeed": ["locked": false]]])
+        check(model.values.observedStatPercents.isEmpty && !model.canLockStat("moveSpeed"),
+              "missing measurement retained an old speed or allowed a new lock")
 
         model.values.critValue = nil
         model.values.critLocked = false

@@ -11,7 +11,9 @@ struct Hades2FieldPatch<Value> {
 }
 
 struct Hades2StatSnapshot: Equatable {
+    /// Editable value. For relative stats this is the Trainer layer alone.
     let value: Double?
+    let observedPercent: Double?
     let target: Double?
     let locked: Bool
 }
@@ -398,6 +400,7 @@ struct Hades2StatePatch {
                 guard let row = entry.value as? [String: Any] else { return }
                 result[entry.key] = Hades2StatSnapshot(
                     value: Self.number(row["value"]),
+                    observedPercent: Self.number(row["observedPercent"]),
                     target: Self.number(row["target"]),
                     locked: row["locked"] as? Bool ?? false
                 )

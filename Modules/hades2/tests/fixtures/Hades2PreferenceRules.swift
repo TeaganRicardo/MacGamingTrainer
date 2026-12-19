@@ -106,6 +106,18 @@ import Foundation
         let accepted = Hades2DesiredReconciler.evaluate(desired: wanted, after: observed, executedBatch: true)
         precondition(accepted.confirmed && accepted.mismatches.isEmpty)
         precondition(Hades2DesiredReconciler.executableCalls(desired: wanted, observed: observed, forceFull: false).isEmpty)
+        // Reconnect compares a stored lock with the Trainer target, even when
+        // the effective movement includes a native 30% bonus.
+        var withLock = wanted
+        withLock["statLocks"] = ["moveSpeed": 150]
+        observed["statAvailable"] = ["moveSpeed": true]
+        observed["stats"] = ["moveSpeed": ["value": 100, "locked": false, "observedPercent": 130] as Fields]
+        let replay = Hades2DesiredReconciler.executableCalls(desired: withLock, observed: observed, forceFull: false)
+        precondition(replay.count == 1 && replay[0].command == "set_stat")
+        precondition(Hades2DesiredReconciler.objectsEqual(replay[0].params, ["stat": "moveSpeed", "locked": true, "value": 150]))
+        observed["stats"] = ["moveSpeed": ["value": 150, "target": 150, "locked": true, "observedPercent": 195] as Fields]
+        precondition(Hades2DesiredReconciler.executableCalls(desired: withLock, observed: observed, forceFull: false).isEmpty)
+        precondition(Hades2DesiredReconciler.evaluate(desired: withLock, after: observed, executedBatch: true).confirmed)
         let unchanged = try Data(contentsOf: store.path)
         precondition(unchanged == original)
         print("Hades II compatible input: invalid locks excluded from forced replay, alias plan and fake readback verified")
@@ -151,6 +163,7 @@ import Foundation
         precondition(clean(written["desired"] as! Fields) && clean(current["desired"] as! Fields))
 
         let path = profiles.path("legacy")
+        payload["statLocks"] = ["moveSpeed": 130, "castRadius": 120]
         let legacy: Fields = ["schemaVersion": 6, "desiredSchemaVersion": 11, "name": "legacy",
                               "updatedAt": "2026-11-09T00:00:00Z", "desired": payload]
         let bytes = try JSONSerialization.data(withJSONObject: legacy) + Data("\r\n".utf8)
@@ -158,6 +171,8 @@ import Foundation
         let loaded = try profiles.load("legacy")
         let unchanged = try Data(contentsOf: path)
         precondition(clean(loaded["desired"] as! Fields) && unchanged == bytes)
+        let oldLocks = (loaded["desired"] as! Fields)["statLocks"]
+        precondition(Hades2DesiredReconciler.objectsEqual(oldLocks, ["moveSpeed": 130, "castRadius": 120]))
         print("Hades II offline world fields: defaults, eight desired versions, current profile and unchanged legacy profile")
     }
 }
