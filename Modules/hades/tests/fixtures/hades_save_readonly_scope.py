@@ -1,5 +1,6 @@
 """Shipped Hades I Save Editor page membership and bilingual results on synthetic saves."""
 
+from base64 import b64decode
 import gzip
 from hashlib import sha256
 import json
@@ -192,6 +193,17 @@ def purpose_pages(read):
     print("hades_save_readonly_ordinary_advanced_boundaries_ok")
 
 
+def verify_page_case(exchange, name, original, case):
+    assert case["queries"].keys() == case["results"].keys()
+    envelope = exchange(original, case["queries"])
+    generation, workspace = envelope["baselineGeneration"], envelope["workspaceId"]
+    for label, answer in envelope["answers"].items():
+        assert answer.keys() == {"result"}, (name, label, answer)
+        actual = json.dumps(answer["result"]).replace(generation, "$generation").replace(workspace, "$workspace")
+        assert json.loads(actual) == case["results"][label], (name, label)
+    return envelope
+
+
 def captured_pages(exchange):
     # Exact original query vectors and all their receipt fields, matched on
     # both the old workspace and current Swift at e0827e1f. Only session IDs vary.
@@ -207,21 +219,28 @@ def captured_pages(exchange):
     assert captured.keys() == samples.keys()
     for name, build in samples.items():
         case = captured[name]
-        assert case["queries"].keys() == case["results"].keys()
-        envelope = exchange(build(), case["queries"])
-        generation, workspace = envelope["baselineGeneration"], envelope["workspaceId"]
-        for label, answer in envelope["answers"].items():
-            assert answer.keys() == {"result"}, (name, label, answer)
-            actual = json.dumps(answer["result"]).replace(generation, "$generation").replace(workspace, "$workspace")
-            assert json.loads(actual) == case["results"][label], (name, label)
+        envelope = verify_page_case(exchange, name, build(), case)
         if name == "runs":
             for page in ("stats", "history"):
                 ids = [row["id"] for row in envelope["answers"][page]["result"]["rows"]]
-                assert ids.count(f"p:{generation}:0/3/1") == 1
+                assert ids.count(f"p:{envelope['baselineGeneration']}:0/3/1") == 1
         if name == "relationship-index":
             total = envelope["answers"]["catalog0"]["result"]["total"]
             print(f"Hades Swift Save: {total} complete relationship rows per locale")
     print("hades_save_readonly_balance_history_narrative_and_relationship_receipts_ok")
+
+
+def equipment_pages(exchange):
+    # Inputs are the disposable aspect and expert-Mirror documents produced by
+    # the previous fixture writer, never personal saves. The paired Mirror
+    # readbacks after Apply remain with the edit/restore test.
+    with gzip.open(Path(__file__).with_name("hades_save_readonly_equipment.json.gz"), "rt", encoding="utf-8") as stream:
+        cases = json.load(stream)
+    for name, case in cases.items():
+        envelope = verify_page_case(exchange, name, b64decode(case["syntheticSave"]), case)
+        if name == "aspect-empty-equipment":
+            assert envelope["answers"]["all"]["result"]["total"] == 30
+    print("hades_save_readonly_aspect_and_mirror_receipts_ok")
 
 
 def exercise(binary):
@@ -263,3 +282,4 @@ def exercise(binary):
         for check in (narrative_pages, grouped_pages, purpose_pages):
             check(read)
         captured_pages(exchange)
+        equipment_pages(exchange)
