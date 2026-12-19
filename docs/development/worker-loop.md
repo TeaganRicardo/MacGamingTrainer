@@ -4,6 +4,55 @@
 
 **Historical #1393 result:** the Reference module fit the local edit and offline case targets at the measured revision. The hosted Core job took longer with the extra coverage. This is not a post-cleanup baseline or a CI deadline. See the [cleanup status and hosted receipts](../reference/core/backend-test-inventory.md#phase-53-closeout-1729) for the current layout.
 
+## December 19 checkpoint (before source deletion)
+
+The original [#1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) closed against its dated Reference measurements below. Keep these newer observations separate: the 123 legacy Python sources still existed at [`aba76ec4`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/aba76ec42acd8b30ea9febc84fd8551d6a7c6223). This is not the final post-cleanup baseline.
+
+**Reference build:** [#1884](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1884) compared the same optimized Reference worker on `752ac262` (Apple silicon, macOS 27.3, Swift 6.4.4). The direct builder took 16.771 s clean and 16.503 s unchanged; SwiftPM took 23.297 s clean and 2.797 s unchanged. There was one sequential pair per builder on a shared Mac, with fresh output paths and no external build cache. These are build wall times, not module-edit, first-hello, or ready-worker latencies. No median or p95 is claimed for one sample.
+
+**Historical local Reference rerun.** [Raw samples](https://github.com/TeaganRicardo/MacGamingTrainer/blob/11079ce8cfa8e7b3d1c2f0c2c34a159752642fec/docs/reference/core/measurements/2026-12-19-reference-worker-loop.json) use `aba76ec4` product sources and the [updated benchmark harness](https://github.com/TeaganRicardo/MacGamingTrainer/commit/9bd241afb8ffb6b8e4132fe646b97c23fcdadcda). The old probes no longer changed the Reference setter or the typed reply envelope after #1885. Each edit sample now verifies the running worker's changed result, not just a rebuild. The isolated checkout contained the Reference template, shared Swift sources and Linux native stub; no game, App or macOS native module was run. Debian 13 x86-64, Intel Xeon Platinum 8573C VM (9 visible CPUs, 9.7 GiB), Swift 6.2.3, Python 3.12.16, four development compiler jobs, no external worker cache. `--clean` cleared development objects, not OS or toolchain caches. This shared VM is not the earlier AMD machine.
+
+Seconds, median / nearest-rank p95. There were only **three** clean samples, so their p95 is the maximum, not a tail estimate.
+
+| Local workload | n | Swift inputs compiled | Through compile | Link only | Through publication | CLI wall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Clean development | 3 | 38 | 4.266 / 6.042 | 0.399 / 0.469 | 4.709 / 6.585 | 4.825 / 6.732 |
+| No change | 20 | 0 | 0.178 / 0.199 | 0.000 / 0.000 | 0.254 / 0.332 | 0.363 / 0.453 |
+| Module body | 20 | 1 | 0.527 / 0.610 | 0.320 / 0.420 | 0.930 / 1.035 | 1.042 / 1.147 |
+| Shared interface | 20 | 7 | 1.687 / 1.981 | 0.340 / 0.546 | 2.115 / 2.687 | 2.224 / 2.822 |
+| Clean optimized | 3 | whole module | — | — | — | 34.920 / 35.135 |
+
+First development and optimized CLI builds took 6.732 and 34.920 s, respectively. The first module edit compiled in 0.554 s and was runnable in 1.016 s; its p95 stayed below the 3 s / 5 s targets. Every module edit compiled only `ReferenceWorker.swift`; the shared edit compiled seven inputs, including `BackendWire.swift` and its callers. The Host and sibling sentinels never compiled. Link time is not cumulative; publication and CLI wall are. No signing was performed.
+
+| Offline phase (ms, 20 fresh workers) | First | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Start through verified hello | 28.17 | 16.40 | 28.17 |
+| Of which: hello exchange | 26.31 | 15.28 | 26.31 |
+| Ready-worker case | 1.30 | 1.66 | 2.08 |
+
+The ready-worker case remains below 1 s; it is not an App restart or a live-game measurement.
+
+The table above is an offline Linux measurement, not macOS shard timing.
+The historical scheduling estimates for two Core Save entries in the [earlier candidate](https://github.com/TeaganRicardo/MacGamingTrainer/blob/11079ce8cfa8e7b3d1c2f0c2c34a159752642fec/docs/development/worker-loop.md#december-19-checkpoint-before-source-deletion)
+are pre-deletion estimates; this update does not change any CI weights.
+
+[#1770](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1770) tracks two
+different targets. [#1887](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1887)
+found 150 unique entrypoints at its revision (115 Linux and 35 macOS); this is
+not the latest [discovery count](../reference/core/backend-test-inventory.md#phase-53-closeout-1729).
+Its 55.9% runner-minutes figure was a projection from **before** that change,
+not a matched end-to-end saving or proof of the ≤25% target.
+[#1890](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1890) makes no
+end-to-end occupancy claim. For routine work, #1770 permits an exact-commit
+pass on an eligible dedicated Mac without duplicating it on hosted macOS;
+record the actual runner and toolchain. This does not establish that routing is
+deployed or replace release verification.
+
+The final #1729 baseline needs the same clean, no-change, module-edit,
+shared-edit and ready-worker workloads on one post-#1728 revision. Compare
+successful equivalent shards separately; queue time, skipped jobs and
+cancelled attempts are not successful test durations.
+
 ## Reproduce the offline run
 
 Use the [Reference prerequisites](../../ContractFixtures/reference_module/README.md) and a clean checkout. The benchmark is opt-in, not a discovered test. It installs the Swift Reference template in a disposable copy, edits only the copy, checks actual Swift driver inputs and verifies readbacks. No App, game, live process or user data is required.
