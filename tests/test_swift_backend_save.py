@@ -81,6 +81,7 @@ def main():
             ROOT / "tests/fixtures/reference_fixture/AdditionalSaveRetention.swift",
             ROOT / "tests/fixtures/reference_fixture/HistoricalReferenceSave.swift",
             ROOT / "tests/fixtures/reference_fixture/PairedSaveDraft.swift",
+            ROOT / "tests/fixtures/reference_fixture/SaveOwnershipJourney.swift",
             ROOT / "tests/fixtures/reference_fixture/SaveTransactionJourney.swift", "-o", binary,
         ], check=True, timeout=90)
 

@@ -176,7 +176,7 @@ final class SaveDirectory {
         guard try saveDirectory(root, create: create), let rootStat = try saveStat(root) else {
             throw SaveFailure.unsafe("Missing save directory.")
         }
-        let flags = O_RDONLY | O_NOFOLLOW | O_DIRECTORY
+        let flags = O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC
         var parent = open(root.path, flags)
         guard parent >= 0 else { throw savePOSIXError() }
         var path = root
