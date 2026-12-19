@@ -10,7 +10,8 @@ from hades2_raw_corpus import unpack_lz4
 class Table:
     """Boolean true and numeric 1 are different Lua keys."""
     def __init__(self, pairs):
-        self._values = {(isinstance(k, bool), k): v for k, v in pairs}
+        self.pairs = list(pairs)
+        self._values = {(isinstance(k, bool), k): v for k, v in self.pairs}
 
     def __getitem__(self, key):
         return self._values[isinstance(key, bool), key]
