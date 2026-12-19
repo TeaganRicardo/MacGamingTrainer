@@ -27,6 +27,22 @@ For pre-release smoke, download the `MacGamingTrainer-<full-source-SHA>` artifac
 
 Ordinary main pushes use the changed paths in that push; a newer waiting push can replace an older one, so not every main SHA has a unified ZIP. Nightly and manual runs, and PRs carrying `full-ci` on open/synchronize/ready_for_review, build and verify all packages. The App job uploads the unified ZIP when selected on main or a full run. Ordinary PRs verify the unified ZIP or their selected diagnostic ZIP (not both) without uploading it. To obtain the exact candidate ZIP, apply `full-ci` before pushing or marking ready, or dispatch Build 2 on a branch at that commit; a later SHA's ZIP is not a substitute.
 
+The hosted App job may reuse the compiled application asset catalog within that
+job when the inputs, SDK and compilation settings match (#1826). Each selected
+App is still built and signed separately and verified from its own extracted ZIP.
+This cache is not persisted between jobs or enabled in Release.
+
+The hosted-only CI changes tracked in
+[#1835](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1835) landed
+in [#1836](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1836)
+(hosted-only), [#1837](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1837)
+(scope and queue policy), [#1838](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1838)
+(Swift cache) and [#1839](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1839)
+(portable Linux cases). For [#1770](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1770),
+discovery at `145d25fc` selected 150 unique entrypoints (115 Linux, 35 macOS,
+no overlap). This meets the entrypoint target, not the separate runner-occupancy
+target; queue wait and runs cancelled before execution are not runner occupancy.
+
 At handoff, use the **recorded** values, not a checksum computed from the file being checked. From a checkout containing the tested commit, run:
 
 ```bash
