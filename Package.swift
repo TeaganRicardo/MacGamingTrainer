@@ -1,0 +1,124 @@
+// swift-tools-version: 6.1
+import Foundation
+import PackageDescription
+
+// Read the same selection and target names as the packaging tools. A diagnostic
+// build has no dependency on a sibling game's Swift target.
+struct ProductConfig: Decodable {
+    let modules: [String]
+    let minimumMacOS: String
+}
+struct Game: Decodable {
+    struct Frontend: Decodable {
+        let swiftModule: String
+        let sourceDirectory: String
+        let minimumMacOS: String
+    }
+    struct Resource: Decodable { let source: String }
+    let id: String
+    let frontend: Frontend
+    let appResources: [Resource]
+
+    var stagedResources: [String] {
+        let prefix = frontend.sourceDirectory + "/"
+        return appResources.map(\.source).filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+    }
+}
+let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+func read<T: Decodable>(_ path: String) throws -> T {
+    try JSONDecoder().decode(T.self, from: Data(contentsOf: root.appendingPathComponent(path)))
+}
+let config: ProductConfig = try read("app.json")
+let selection = ProcessInfo.processInfo.environment["MGT_SWIFTPM_MODULES"]?.components(separatedBy: ",")
+let includeReference = selection == nil || selection == ["reference_fixture"]
+let ids = selection == ["reference_fixture"] ? [] : (selection ?? config.modules)
+let games: [Game] = try ids.map { id in
+    precondition(config.modules.contains(id), "Unknown product module \(id)")
+    let game: Game = try read("Modules/\(id)/module.json")
+    precondition(game.id == id)
+    return game
+}
+// The packaging wrapper supplies indexed source paths. Xcode and standalone
+// development builds use SwiftPM's normal source discovery.
+let inputs = try ProcessInfo.processInfo.environment["MGT_SWIFTPM_SOURCES"].map {
+    try JSONDecoder().decode([String: [String]].self, from: Data($0.utf8))
+}
+let deployment = games.count == 1 ? games[0].frontend.minimumMacOS : config.minimumMacOS
+let minimum = games.map(\.frontend.minimumMacOS).reduce(deployment) {
+    $0.compare($1, options: .numeric) == .orderedAscending ? $1 : $0
+}
+let bindings: [Target.PluginUsage] = [.plugin(name: "GenerateBindings")]
+var targets: [Target] = [
+    .plugin(name: "GenerateBindings", capability: .buildTool()),
+]
+var products: [Product] = []
+
+#if os(macOS)
+let native = "MGTMailboxClient"
+targets.append(.systemLibrary(name: native, path: "Native/CommandMailbox/SwiftClient"))
+#else
+let native = "MGTLinuxWorker"
+targets.append(.systemLibrary(name: native, path: "Native/LinuxWorker"))
+#endif
+
+// Only the frontend needs AppKit. The portable build exercises the production
+// Host process and the same JSON/file-channel implementation on both platforms.
+#if os(macOS)
+let buildApp = !games.isEmpty
+#else
+let buildApp = false
+#endif
+let hostFlags: [SwiftSetting] = [.unsafeFlags(["-strict-concurrency=targeted", "-warnings-as-errors"])]
+if buildApp {
+    targets.append(.target(name: "TrainerCore", path: "Sources/Core", sources: inputs?["Sources/Core"], swiftSettings: hostFlags))
+    for game in games {
+        let directory = "Modules/\(game.id)/\(game.frontend.sourceDirectory)"
+        targets.append(.target(name: game.frontend.swiftModule, dependencies: ["TrainerCore"],
+                               path: directory, exclude: game.stagedResources, sources: inputs?[directory],
+                               swiftSettings: hostFlags, plugins: bindings))
+    }
+    let frontends: [Target.Dependency] = games.map { .target(name: $0.frontend.swiftModule) }
+    targets.append(.executableTarget(
+        name: "TrainerApp", dependencies: ["TrainerCore"] + frontends,
+        path: "Sources", exclude: ["Core", "Backend"], sources: ["App.swift"],
+        swiftSettings: hostFlags,
+        linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI"), .linkedFramework("Carbon")],
+        plugins: bindings))
+    products.append(.executable(name: "TrainerApp", targets: ["TrainerApp"]))
+} else {
+    let runtime = "Sources/Core/Runtime"
+    let portable = ["TrainerJSON.swift", "BackendWire.swift", "BackendProcess.swift", "TrainerTargetExecutable.swift"]
+    let files = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(runtime).path)
+    targets.append(.target(name: "TrainerCore", path: runtime, exclude: files.filter { !portable.contains($0) },
+                           sources: portable))
+}
+
+let state = "Sources/Backend/State"
+let stateFiles = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(state).path)
+targets.append(.target(name: "TrainerBackendCore", path: state, exclude: stateFiles.filter { $0 != "BackendFiles.swift" },
+                       sources: ["BackendFiles.swift"], plugins: bindings))
+// Each worker has exactly one concrete adapter and one WorkerConfiguration.
+// Shared adapter-dependent sources are supplied by the build tool.
+@MainActor
+func worker(_ game: Game, path: String) -> (Product, Target) {
+    let name = game.frontend.swiftModule + "Worker"
+    return (.executable(name: game.id + "-worker", targets: [name]),
+            .executableTarget(name: name, dependencies: ["TrainerBackendCore", .target(name: native)],
+                              path: path + "/worker", sources: inputs?[path + "/worker"], plugins: bindings))
+}
+for game in games {
+    let (product, target) = worker(game, path: "Modules/" + game.id)
+    products.append(product)
+    targets.append(target)
+}
+if includeReference {
+    let fixture = "ContractFixtures/reference_module"
+    let (product, target) = try worker(read(fixture + "/module.json"), path: fixture)
+    products.append(product)
+    targets.append(target)
+    targets.append(.testTarget(name: "ReferenceTests", dependencies: ["TrainerCore", "TrainerBackendCore", .target(name: target.name)],
+                               path: "tests/SwiftPM"))
+}
+
+let package = Package(name: "MacGamingTrainer", platforms: [.macOS(minimum)],
+                      products: products, targets: targets, swiftLanguageModes: [.v5])

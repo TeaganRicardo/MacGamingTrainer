@@ -6,7 +6,7 @@ import Glibc
 #endif
 import Foundation
 
-enum BackendStorageError: Error, Equatable {
+package enum BackendStorageError: Error, Equatable {
     case malformed
     case unsupportedVersion(Int)
     case oversizedVersion
@@ -14,12 +14,12 @@ enum BackendStorageError: Error, Equatable {
 }
 
 /// Same lock inodes and publication protocol as core.persistence and core.runtime_recovery.
-enum BackendFiles {
+package enum BackendFiles {
     private static func failure() -> NSError {
         NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
 
-    static func withLock<T>(at lock: URL, _ body: () throws -> T) throws -> T {
+    package static func withLock<T>(at lock: URL, _ body: () throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: lock.deletingLastPathComponent(), withIntermediateDirectories: true)
         let fd = open(lock.path, O_CREAT | O_WRONLY | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw failure() }
@@ -28,12 +28,12 @@ enum BackendFiles {
         return try body()
     }
 
-    static func read(_ url: URL) throws -> Data? {
+    package static func read(_ url: URL) throws -> Data? {
         do { return try Data(contentsOf: url) }
         catch CocoaError.fileReadNoSuchFile { return nil }
     }
 
-    static func syncDirectory(_ directory: URL) {
+    package static func syncDirectory(_ directory: URL) {
         // Publication has already succeeded. A filesystem may not support directory sync.
         let fd = open(directory.path, O_RDONLY | O_CLOEXEC)
         if fd >= 0 {
@@ -42,7 +42,7 @@ enum BackendFiles {
         }
     }
 
-    static func write(
+    package static func write(
         _ data: Data, to url: URL, exclusive: Bool = false, beforeReplace: () throws -> Void = {}
     ) throws {
         let directory = url.deletingLastPathComponent()
@@ -64,14 +64,14 @@ enum BackendFiles {
         syncDirectory(directory)
     }
 
-    static func quarantine(_ url: URL) throws {
+    package static func quarantine(_ url: URL) throws {
         let date = Date().ISO8601Format().replacingOccurrences(of: "-", with: "").replacingOccurrences(of: ":", with: "")
         let destination = url.appendingPathExtension("corrupt-\(date)-\(UUID().uuidString.prefix(8))")
         try FileManager.default.moveItem(at: url, to: destination)
         syncDirectory(url.deletingLastPathComponent())
     }
 
-    static func json(_ data: Data) throws -> [String: Any] {
+    package static func json(_ data: Data) throws -> [String: Any] {
         let value: Any
         do { value = try TrainerJSON.request(with: data) }
         catch { throw BackendStorageError.malformed }
@@ -81,7 +81,7 @@ enum BackendFiles {
         return document
     }
 
-    static func isFloat(_ number: NSNumber) -> Bool {
+    package static func isFloat(_ number: NSNumber) -> Bool {
         #if canImport(Darwin)
         return CFNumberIsFloatType(number)
         #else
@@ -90,18 +90,18 @@ enum BackendFiles {
     }
 
     // Foundation will otherwise bridge true or 1.0 to an Int.
-    static func integer(_ value: Any?) -> Int? {
+    package static func integer(_ value: Any?) -> Int? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         guard !isFloat(number) else { return nil }
         return Int(exactly: number)
     }
 
-    static func schemaVersion(_ document: [String: Any], missing: Int = 0) throws -> Int {
+    package static func schemaVersion(_ document: [String: Any], missing: Int = 0) throws -> Int {
         guard let raw = document["schemaVersion"] else { return missing }
         return try version(raw)
     }
 
-    static func version(_ raw: Any) throws -> Int {
+    package static func version(_ raw: Any) throws -> Int {
         if let value = integer(raw), value >= 0 { return value }
         // Python accepts integers wider than Int and UInt64. Never mistake
         // their floating bridge for a missing key or quarantine future data.
