@@ -1,5 +1,6 @@
-"""Exercise Dead Cells Save Editor refresh and the management action with handwritten replies."""
+"""Exercise Dead Cells detached Host state and Save Editor with handwritten replies."""
 
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import tempfile
 MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
+from fixtures.offline_contract import DEFAULTS  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint  # noqa: E402
 
@@ -121,6 +123,11 @@ for line in sys.stdin:
 JOURNEY = r"""
 let args = CommandLine.arguments
 let home = URL(fileURLWithPath: args[3], isDirectory: true)
+if args[4] == "detached-preferences" {
+    checkDetachedPreferencesRecovery(executable: URL(fileURLWithPath: args[1]),
+                                     script: URL(fileURLWithPath: args[2]), home: home)
+    return
+}
 func marker(_ name: String) -> URL { home.appendingPathComponent(name) }
 func mark(_ name: String) throws { try Data().write(to: marker(name)) }
 func waiting(_ name: String) -> Bool { FileManager.default.fileExists(atPath: marker("waiting-" + name).path) }
@@ -256,6 +263,7 @@ def main():
             harness_sources=[
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                 ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+                Path(__file__).with_name("fixtures") / "DetachedPreferencesRecovery.swift",
                 swift,
             ],
             output=home / "probe",
@@ -264,6 +272,27 @@ def main():
         launch_fixture([probe, FixtureWorker(sys.executable), worker, home, protocol],
                        journey="deadcells_save_refresh", provisional=True, cwd=home, check=True,
                        env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(home)})
+
+        preferences = home / "preferences"
+        preferences.mkdir()
+        (preferences / "preferences.json").write_text(
+            json.dumps({"defaults": DEFAULTS, "protocol": int(protocol)}), encoding="utf-8",
+        )
+        peer = Path(__file__).with_name("fixtures") / "detached_preferences_worker.py"
+        launch_fixture([probe, FixtureWorker(sys.executable), peer, preferences, "detached-preferences"],
+                       journey="deadcells_detached_preferences_recovery", provisional=True,
+                       cwd=preferences, check=True,
+                       env={**os.environ, "HOME": str(preferences), "CFFIXED_USER_HOME": str(preferences),
+                            "TMPDIR": str(preferences)})
+        acknowledged = {**DEFAULTS, "infiniteHealth": True, "movementSpeed": 1.75}
+        lost = [json.loads(line) for line in (preferences / "unacknowledged.jsonl").read_text().splitlines()]
+        assert lost == [{**acknowledged, "gameSpeed": 2.75}], lost
+        # More than one startup callback may seed the same snapshot.
+        restored = (json.loads(line) for line in (preferences / "restored.jsonl").read_text().splitlines())
+        transitions = [snapshot for snapshot, _ in groupby(restored)]
+        replacements = [acknowledged, DEFAULTS, acknowledged]
+        assert transitions in ([DEFAULTS, *replacements], replacements), transitions
+        assert json.loads((preferences / "profile.json").read_bytes())["features"] == acknowledged
 
 
 if __name__ == "__main__":
