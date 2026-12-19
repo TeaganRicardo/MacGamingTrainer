@@ -26,19 +26,16 @@ checks compare file paths and bytes, not signatures. The
 [hosted unified App job](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50426089296/job/155587985601)
 separately verified the signed artifact. `Sources/Backend/` is active Swift;
 `backend/runtime.lua` in a package is a resource destination, not a source
-directory.
+directory. On `aba76ec4` the [Linux Core job](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50452000748/job/155672073834)
+recorded passes for the Reference template, Swift worker, replay and Save Editor;
+the [macOS Core shard](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50452000801/job/155673111226)
+recorded passes for the Reference template and its session fixture.
 
-**Remaining comparison code.** An AST scan of tracked `Tools/`, `tests/`, and
-module `tools/` and `tests/` counts direct imports of `core`, `games` and
-`debugger`, including submodules. Main before #1869 (`1bdc306a`) had 100 files
-and 398 sites; the merged layout (`60d03a3e`) has 90 and 355. This fixture
-batch brings the count to 80 and 324: 4 shared tests/helpers, 24 Hades,
-44 Hades II and 5 Dead Cells tests/helpers, plus 3 active Dead Cells tools.
-The count is not a number of scheduled tests and excludes indirect and
-path-only dependencies. In particular, the opt-in version rollback still
-uses its separate historical checkout; the current sample writer does not.
-Remaining Python tests and developer tools are distinct from the shipped
-Swift runtime.
+**Remaining comparison code at [`aba76ec4`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/aba76ec42acd8b30ea9febc84fd8551d6a7c6223) (December 19).** The retired source roots still contain 123 tracked files, all Python: 40 in `Backend/`, 11 in `Modules/deadcells/backend/`, 27 in `Modules/hades/backend/`, and 45 in `Modules/hades2/backend/`. The Reference template's old backend has no tracked files.
+
+An AST scan counts real `import` / `from … import` statements for `core`, `games`, or `debugger` (including submodules) in tracked `Tools/`, `tests/`, and module `tools/` and `tests/`. There are 69 caller files and 273 import sites: shared tests/helpers 4/6; Hades tests 24/114; Hades II tests 33/136; Dead Cells tests 5/14; Dead Cells tools 3/3. The four shared callers are not the full dependency inventory. Embedded source strings, indirect imports and path-only references are outside this count. These are source counts, not scheduled test counts.
+
+**Separate #1728 integration candidate.** `f05e8b975f8c6c169c9987d313c5de070915625d` is not that main snapshot. Its four source roots contain 40 / 10 / 26 / 45 files (**121**, down by two); all 121 remain in the conservatively traced dependency set. On the same AST definition its caller counts are **46 files / 169 imports**: shared 3/5, Hades tests 9/51, Hades II tests 26/96, Dead Cells tests 5/14 and tools 3/3. The shared Save transaction fixture was removed; the remaining three shared callers are `tests/fixtures/lldb_worker/survival.py`, `tests/lua_recovery_contract_helper.py` and `tests/test_mailbox_rendezvous_macos.py`. Linux discovery is 113 (three Hades II offline entries consolidated into one); all 36 macOS paths are unchanged. These are candidate source/discovery counts, not mainline passes, deletion of the 121 remaining sources, or the final post-cleanup baseline.
 
 In #1869, the Hades II offline profile fixture checks 215 frozen historical
 reply envelopes and the matching persisted documents without running the retired
@@ -52,16 +49,20 @@ the shipping layout. [#1728](https://github.com/TeaganRicardo/MacGamingTrainer/i
 tracks remaining callers and physical source deletion.
 [#1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) is
 complete for the [historical measured baseline](../../development/worker-loop.md).
-Shard weights are estimates, not pass criteria; refresh them from
-representative successful post-cleanup shards, not from queue or cancellation
-times. The hosted checks above establish behavior, not new timing baselines.
+The [December checkpoint](../../development/worker-loop.md#december-19-checkpoint-before-source-deletion)
+refreshes two offline Core Save scheduling estimates from three matched runs.
+Refresh changed tests again after deletion; these estimates are not pass criteria.
 
-Of the predecessor trackers listed in #1729, #1499, #1509 and #1530 remain
-open. The merged fixture replacements do not close their remaining scope.
-[#1729](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729) and
-its parent [#1718](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1718)
-stay open while the remaining cleanup is tracked. The inventory below is
-historical where it cites earlier revisions or superseded controls.
+**Tracker decisions (December 19).** Of the 20 predecessors explicitly listed by [#1729](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729), 17 are closed, not 17 completed:
+
+| GitHub state | Trackers | Evidence / disposition |
+| --- | --- | --- |
+| Completed (3) | [#1503](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1503), [#1513](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1513), [#1517](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1517) | #1503 was reclosed after [#1742](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1742); #1513's closing event records no linked commit. [#1717](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1717) closed #1517 at [`77f0799d`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/77f0799d5941bcd128fd7f51a06468fcd006cd4e). These are tracker dispositions, not a new product qualification. |
+| Duplicate (5) | #1359, #1369, #1370, #1371, #1372 | Superseded; not independent passes. |
+| Not planned (9) | #1360, #1373, #1488, #1489, #1490, #1514, #1515, #1516, #1525 | Retain the recorded closure reason; do not count as acceptance evidence. |
+| Open (3) | [#1499](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1499), [#1509](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509), [#1530](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1530) | #1499's [offline archive measurements](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1499#issuecomment-7727803315) are partial; #1509's [release acceptance gate](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509#issuecomment-7735090867) was explicitly reopened; #1530 still requires its assertion-by-assertion independence record. |
+
+[#1238](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1238) and [#1647](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1647) are separate open scopes, not predecessor checkboxes. A migration cleanup does not prove their own acceptance. Keep #1729 and its parent [#1718](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1718) open while #1728 and the [final timing baseline](../../development/worker-loop.md#december-19-checkpoint-before-source-deletion) remain outstanding. The snapshot below describes its historical revision; use the pinned counts above for December 19.
 
 ## Snapshot
 
@@ -138,8 +139,8 @@ Shared Hades consumers for #1528 (names under `tests/` and
   checks correlated chamber refusals and unresolved journals on the active
   Swift receipt path; the retired LLDB expression-text parser is no longer
   exercised.
-- Hades I interrupted Apply and transaction cases still use
-  `save_transaction_fixture`. `test_hades_worker_save_replay.py` now also
+- At `aba76ec4`, Hades I interrupted Apply and transaction cases used
+  [the shared fixture](https://github.com/TeaganRicardo/MacGamingTrainer/blob/aba76ec42acd8b30ea9febc84fd8551d6a7c6223/tests/save_transaction_fixture.py). `test_hades_worker_save_replay.py` now also
   checks independent bilingual read-only scopes; the write, recovery, and
   race cases remain separate.
 - The old Python mailbox and persistence helpers had no callers after #1802.
@@ -195,9 +196,8 @@ source-layout and static checks for their distinct tooling contracts.
 The embedded Core Save manager and generic editor workers remain useful UI
 comparisons; the native transaction tests do not replace their visual coverage.
 
-The active legacy helper consumers include Hades I’s interrupted Apply and
-transaction cases and Hades II’s edit transaction, which use
-`save_transaction_fixture`. Hades II’s runtime recovery contract still uses
+At `aba76ec4`, Hades I’s interrupted Apply and transaction cases and Hades II’s
+edit transaction used `save_transaction_fixture`. Hades II’s runtime recovery contract used
 `lua_recovery_contract_helper`. The current module contract tests use
 `module_contract_helpers` directly; their generated command checks use
 `commands.json`. The old standalone helper test is retired.

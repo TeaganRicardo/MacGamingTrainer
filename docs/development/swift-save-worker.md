@@ -52,8 +52,14 @@ to a game. A codec passing a case is not a product switch.
   with `python -I -S` and only a prebuilt Swift Host and fixture Worker. It checks
   mixed header, scalar and membership edits, hot rollback and retry, checkpoint
   bytes, generation rotation, and exact untouched data without the Python backend.
-  Run `python3 Modules/hades2/tests/test_hades2_offline_save_contracts.py` for
-  the retained synthetic offline comparison cases.
+  The [Linux offline entry](../../Modules/hades2/tests/test_hades2_offline_save_contracts.py)
+  and [macOS Save journeys](../../Modules/hades2/tests/test_hades2_save_journeys_macos.py)
+  use synthetic saves. At [`aba76ec4`](https://github.com/TeaganRicardo/MacGamingTrainer/blob/aba76ec42acd8b30ea9febc84fd8551d6a7c6223/Modules/hades2/tests/test_hades2_offline_save_contracts.py),
+  Linux ran history scaling only; macOS had separate history, gift and quest reward coverage.
+  The [#1728](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1728) candidate
+  `e15cc417` ran the same six Save groups on both platforms: advanced edits,
+  transactions and recovery, history scaling, bilingual history investigation,
+  staged operations, and workspace. The candidate was tested separately, not on this main revision.
   The retired `test_hades2_public_mutation_patches.py` checked the Python distinction
   between a clear, an unchanged field and repeated operation receipts. An equivalent
   complete Swift resident-session projection is not established by the codec tests.

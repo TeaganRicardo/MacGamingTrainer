@@ -60,19 +60,19 @@ Rules are tagged by how they are enforced:
      - [`Tools/module_inventory.py`](../../Tools/module_inventory.py) discovers each buildable `module.json` directly under `Modules/<id>/`, with a folder name matching the manifest `id`.
      - [`Tools/module_support.py`](../../Tools/module_support.py) validates `frontend.sourceDirectory` inside `Modules/<id>/` and requires an explicit `frontend.swiftModule`. Resource and entitlements source paths are module-relative. The Swift module name must be a valid, nonreserved Swift identifier distinct from `frontend.moduleType`.
      - [`Tools/package_app.py`](../../Tools/package_app.py) stages each module manifest, declared data and resources. Compiled workers ship as App helpers, not as source files.
-     - [`tests/test_localization_completeness.py`](../../tests/test_localization_completeness.py) requires each `Modules/*/frontend/Presentation/Localization/` table to use one key namespace, with the same keys and `{n}` placeholders in both languages.
+     - Each shipping module’s contract entry ([Hades](../../Modules/hades/tests/test_hades_module_contracts.py), [Hades II](../../Modules/hades2/tests/test_hades2_module_contracts.py), [Dead Cells](../../Modules/deadcells/tests/test_deadcells_module_contracts.py)) calls [the shared localization checks](../../tests/module_contract_helpers.py). Its English and Chinese tables must have the declared namespace, matching keys and matching placeholders. [The repository localization entry](../../tests/test_localization_completeness.py) covers Core and the Reference fixture.
      - [`tests/test_cross_game_isolation.py`](../../tests/test_cross_game_isolation.py) requires every `TrainerShortcutStorage` to take the manifest `id` (or `<ModuleType>.descriptor.id`) and bans `@AppStorage` in module frontends.
      - At runtime, `TrainerLocalizationStore.registerModulePresentation` refuses a `presentationKeyPrefix` that does not end in `.` or that overlaps `host.` or another module's prefix.
 
      The rest of this section is a review rule.
-   - A module has two key prefixes, and they differ only for a multi-word `id`. `UserDefaults` keys start with the `id` (`dead_cells.`); [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) builds shortcut keys from it. Localization keys, accessibility identifiers and operation names start with the `presentationKeyPrefix` (`deadCells.`). For `hades2` both are `hades2.`.
+   - [`TrainerShortcutStorage`](../../Sources/Core/Input/TrainerShortcutStore.swift) starts persisted shortcut keys with the manifest `id`. Localization keys, accessibility identifiers and operation names use `presentationKeyPrefix`. The shipped [Dead Cells manifest](../../Modules/deadcells/module.json) uses `deadcells` and `deadcells.`; do not rename existing stored keys. For a hypothetical multi-word module, `astral_ascent` and `astralAscent.` illustrate the distinction.
 
 | Artifact | Convention | Valid Examples | Avoid |
 | --- | --- | --- | --- |
-| `module.json` `id` | Lowercase `snake_case` (single word where natural) | `hades`, `hades2`, `dead_cells`, `astral_ascent` | Hyphens (`dead-cells`), spaces, uppercase |
-| Swift module & folder | `Modules/<id>/frontend/` | `Modules/hades/frontend/`, `Modules/hades2/frontend/`, `Modules/dead_cells/frontend/` | `Sources/dead_cells/`, monolithic single file |
-| `presentationKeyPrefix` | `<lowerCamelCase>.` (dot-terminated, disjoint from `host.` & siblings) | `hades2.`, `deadCells.`, `astralAscent.` | `dead_cells.`, shared prefixes |
-| Localization tables | `Presentation/Localization/<id>.{en,zh-CN}.json` | `dead_cells.en.json`, `dead_cells.zh-CN.json` | Scattered ad-hoc JSON paths |
+| `module.json` `id` | Lowercase `snake_case` (single word where natural) | `hades`, `hades2`, `deadcells`, `astral_ascent` | Hyphens (`dead-cells`), spaces, uppercase |
+| Swift module & folder | `Modules/<id>/frontend/` | `Modules/hades/frontend/`, `Modules/hades2/frontend/`, `Modules/deadcells/frontend/` | `Sources/deadcells/`, monolithic single file |
+| `presentationKeyPrefix` | `<lowerCamelCase>.` (dot-terminated, disjoint from `host.` & siblings) | `hades2.`, `deadcells.`, `astralAscent.` | `astral_ascent.`, shared prefixes |
+| Localization tables | `Presentation/Localization/<id>.{en,zh-CN}.json` | `deadcells.en.json`, `deadcells.zh-CN.json` | Scattered ad-hoc JSON paths |
 
 2. **Canonical Directory & File Decomposition** `[Hard review rule]`
    - Never collapse an entire production module into one monolithic `<Game>Module.swift`. Decompose responsibilities across the Swift frontend, worker, and module runtime:
@@ -92,15 +92,15 @@ Rules are tagged by how they are enforced:
 
 | Identifier | Required Format | Valid Example | Invalid Drift |
 | --- | --- | --- | --- |
-| `TrainerWorkbenchSectionItem.id` | `<id>-workbench-<section>` (kebab-case) | `hades2-workbench-values` | Localization dot-key (`deadCells.section.vitals`) |
+| `TrainerWorkbenchSectionItem.id` | `<id>-workbench-<section>` (kebab-case) | `hades2-workbench-values` | Localization dot-key (`deadcells.section.vitals`) |
 | `TrainerToolWindows` ID | `<id>-<tool>` (kebab-case) | `hades2-save-editor` | Unprefixed `"save-editor"` |
 | `accessibilityIdentifier` | `<prefix><area>.<control>` (`camelCase`) | `hades2.numericDisclosure`, `hades2.worldActions.apply` | Unprefixed IDs |
 | `cheat.id` & `shortcutID` | `camelCase` | `damageMultiplier`, `decreaseGameSpeed`, `increaseGameSpeed` | `snake_case` or space-separated IDs |
 | Wire JSONL commands | `snake_case` (Core Save `core.save.*`) | `set_desired`, `set_stat`, `save_editor_open` | `camelCase` command names |
-| `UserDefaults` keys | `<id>.<key>` (`<key>` segment `camelCase` or dot-grouped `camelCase`) | `hades.shortcut.decreaseGameSpeed`, `hades2.shortcut.action.decreaseGameSpeed`, `dead_cells.shortcut.increaseGameSpeed` | Unprefixed keys, the `presentationKeyPrefix` (`deadCells.`), or `snake_case` `<key>` segments |
+| `UserDefaults` keys | `<id>.<key>` (`<key>` segment `camelCase` or dot-grouped `camelCase`) | `hades.shortcut.decreaseGameSpeed`, `hades2.shortcut.action.decreaseGameSpeed`, `deadcells.shortcut.increaseGameSpeed` | Unprefixed keys, a different presentation prefix (e.g. `astralAscent.` for `astral_ascent`), or `snake_case` `<key>` segments |
 
 4. **Localization Key Namespaces & Shared Copy** `[Hard review rule]`
-   - Group keys strictly under standard namespaces inside `<prefix>`: `.section.*`, `.vital.*`, `.metric.*`, `.stat.*`, `.feature.*`, `.shortcut.*`, `.status.*`, `.manage.*`, `.profile.*`, `.diagnostics.*`, `.saveEditor.*`, `.workbench.*`, `.error.*`, `.warning.*`.
+   - Use existing groups inside the module prefix. Common groups include `.section.*`, `.vital.*`, `.metric.*`, `.stat.*`, `.feature.*`, `.shortcut.*`, `.status.*`, `.manage.*`, `.profile.*`, `.diagnostics.*`, `.saveEditor.*`, `.workbench.*`, `.error.*`, `.warning.*`.
    - Reuse `host.*` keys wherever Core already provides the wording rather than duplicating them under `<prefix>`.
    - Follow player-facing copy, punctuation, and jargon bans defined in [`hard-ui-specification.md` §3](hard-ui-specification.md#3-workbench-information-architecture-copy--player-facing-naming).
 
@@ -135,8 +135,8 @@ Rules are tagged by how they are enforced:
 
 ## 5. Localization & Declarative Cheat Catalog Contract (`#828`, `#841`)
 
-1. **Strict Active-Language Localization & Canonical Game Terms (`TrainerLocalization.swift`, `tests/test_localization_completeness.py`)** `[Regression-tested]` `[Hard review rule]`
-   - All trainer-owned strings MUST exist in both English (`en`) and Simplified Chinese (`zh-CN`) under the module's declared localization prefix, with identical keys and format placeholders ([`TrainerLocalization.swift`](../../Sources/Core/Host/TrainerLocalization.swift), [`tests/test_localization_completeness.py`](../../tests/test_localization_completeness.py)).
+1. **Strict Active-Language Localization & Canonical Game Terms (`TrainerLocalization.swift`, `tests/module_contract_helpers.py`)** `[Regression-tested]` `[Hard review rule]`
+   - All trainer-owned strings MUST exist in both English (`en`) and Simplified Chinese (`zh-CN`) under the module's declared localization prefix, with identical keys and format placeholders ([`TrainerLocalization.swift`](../../Sources/Core/Host/TrainerLocalization.swift), [per-module contract checks](../../tests/module_contract_helpers.py)).
    - Render all trainer labels and catalog options strictly in the active App UI language — **never synthesize `"CN · EN"` / `"EN · CN"` bilingual strings or proactively append translations** (preserve foreign terms only where the game's own active-language catalog naturally uses them).
    - Source official game terms (items, characters, stats, slots) from the game's own localization/data catalog rather than ad-hoc machine translations.
    - For non-Steam builds, set `target.gameVersion` equal to `supportedBuild.buildVersion` so terminology and installed-source hash snapshots stay aligned.
