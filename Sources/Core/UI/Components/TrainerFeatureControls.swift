@@ -198,13 +198,15 @@ struct TrainerFeatureMultiplierRow: View {
     let valueID: String?
     let valueLabel: String?
     let percentPreset: String?
+    let reset: (label: String, enabled: Bool, action: () -> Void)?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
     var onEditingChanged: (Bool) -> Void = { _ in }
     let shortcutText: String?
     let action: () -> Void
 
     init(title: String, icon: TrainerSemanticIcon, state: TrainerFeatureControlState, text: Binding<String>,
-         valueID: String?, valueLabel: String?, percentPreset: String?, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onEditingChanged: @escaping (Bool) -> Void = { _ in }, shortcutText: String?, action: @escaping () -> Void) {
+         valueID: String?, valueLabel: String?, percentPreset: String?,
+         reset: (label: String, enabled: Bool, action: () -> Void)?, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onEditingChanged: @escaping (Bool) -> Void = { _ in }, shortcutText: String?, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.state = state
@@ -212,6 +214,7 @@ struct TrainerFeatureMultiplierRow: View {
         self.valueID = valueID
         self.valueLabel = valueLabel
         self.percentPreset = percentPreset
+        self.reset = reset
         self.onCommit = onCommit
         self.onEditingChanged = onEditingChanged
         self.shortcutText = shortcutText
@@ -224,10 +227,13 @@ struct TrainerFeatureMultiplierRow: View {
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 TrainerNumberField(text: $text, placeholder: percentPreset ?? "2",
                     accessibilityLabel: valueLabel ?? title, accessibilityIdentifier: valueID,
-                    width: percentPreset == nil ? theme.inlineFieldWidth : theme.occurrenceFieldWidth,
+                    width: percentPreset == nil ? theme.inlineFieldWidth : theme.resourceFieldWidth,
                     enabled: state.canEditValue,
                     onEditingChanged: onEditingChanged, onCommit: onCommit)
                 Text(percentPreset == nil ? "×" : "%").foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            if let reset {
+                TrainerResetButton(title: reset.label, enabled: state.canEditValue && reset.enabled, action: reset.action)
             }
             TrainerShortcutBadgeSlot(text: shortcutText)
             TrainerToggleControl(

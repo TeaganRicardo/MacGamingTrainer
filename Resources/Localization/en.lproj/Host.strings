@@ -191,7 +191,7 @@
 "host.timeWarp.error.memoryAllocationFailed" = "Unable to allocate target memory for the Time Warp image allowlist.";
 "host.timeWarp.error.memoryWriteFailed" = "Unable to write the Time Warp image allowlist.";
 
-"host.timeWarp.hint" = "Adjust game time from paused (0×) to 10×. 1× is normal speed.";
+"host.timeWarp.hint" = "Type 0–1000% (0% pauses); drag from 10–500%. Clear to restore 100% (normal speed).";
 
 "host.save.edit" = "Edit Save";
 

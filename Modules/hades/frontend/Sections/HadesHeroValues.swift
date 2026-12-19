@@ -88,11 +88,12 @@ extension HadesTrainerModel {
                           runtimeOwnerGeneration capturedGeneration: UInt64? = nil,
                           profileDraftGeneration capturedProfileGeneration: UInt64? = nil,
                           followsPairedAction: Bool = false,
-                          onRejection: (String) -> Void) -> String {
+                          onRejection: (TrainerTextToken) -> Void) -> String {
         let current: Double?
         var range = 0.0...1_000_000_000.0
         var integer = true
         var optionalCurrent = false
+        var percentField: TrainerPercentField?
         let available: Bool
         var heroOwned = true
         let apply: (Double) -> Void
@@ -109,15 +110,8 @@ extension HadesTrainerModel {
             apply = { self.setResource(id, value: $0) }
         case let .feature(feature):
             current = settings.number(feature)
-            if feature == .dashBonus {
-                range = 0...20
-            } else if feature == .dodgeBonus || feature == .criticalBonus {
-                range = 0...100
-            } else if feature == .moneyMultiplier || feature == .resourceMultiplier {
-                range = 1...100
-            } else {
-                range = 0.1...100
-            }
+            percentField = HadesWorkbenchPercent.fields[feature.rawValue]
+            range = feature == .dashBonus ? 0...20 : 0.1...100
             integer = feature == .dashBonus
             available = canEditIntent
             heroOwned = false
@@ -139,25 +133,35 @@ extension HadesTrainerModel {
             heroOwned = false
             apply = { self.setOccurrenceChance($0, for: .generateChaosGate, fromPairedAction: followsPairedAction) }
         }
-        let restored = current.map(Self.displayText) ?? ""
+        let restored = current.map { percentField?.editable($0) ?? Self.displayText($0) } ?? ""
+        func reject(_ token: TrainerTextToken) -> String {
+            onRejection(token)
+            presentFeedback(token, tone: .warning)
+            return restored
+        }
         guard changed else { return restored }
         if let capturedProfileGeneration, capturedProfileGeneration != profileDraftGeneration { return restored }
         if heroOwned && captured != target {
-            onRejection("hades.error.staleHero")
-            presentFeedback(TrainerTextToken(key: "hades.error.staleHero"), tone: .warning)
-            return restored
+            return reject(.init(key: "hades.error.staleHero"))
         }
         guard available && (optionalCurrent || current != nil) && !busy else {
-            onRejection("hades.input.unavailable")
-            presentFeedback(TrainerTextToken(key: "hades.input.unavailable"), tone: .warning)
-            return restored
+            return reject(.init(key: "hades.input.unavailable"))
+        }
+        if let percentField {
+            do {
+                let value = try percentField.parse(text)
+                if current != value { apply(value) }
+                return percentField.editable(value)
+            } catch let error as TrainerPercentField.InputError {
+                return reject(percentField.rejection(error))
+            } catch {
+                return reject(.init(key: "hades.input.invalid"))
+            }
         }
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let value = Double(raw), value.isFinite, range.contains(value),
               !integer || (Int(raw) != nil && value.rounded() == value) else {
-            onRejection("hades.input.invalid")
-            presentFeedback(TrainerTextToken(key: "hades.input.invalid"), tone: .warning)
-            return restored
+            return reject(.init(key: "hades.input.invalid"))
         }
         if current != value { apply(value) }
         return Self.displayText(value)
