@@ -411,7 +411,7 @@ private struct HadesSavePlan {
            progress[id]?.kind != .companion,
             let index = inputs.firstIndex(where: { $0.edit.id.utf8.elementsEqual(id.utf8) }),
             let wire = inputs[index].edit.value as? NSDictionary, wire["encoding"] == nil,
-            wire.isEqual(inputs[index].row["value"])
+            let displayed = inputs[index].row["value"] as? NSDictionary, wire.isEqual(displayed)
         {
             result[index] = SaveEditResult(edit: inputs[index].edit, after: nil, effects: [])
         }
