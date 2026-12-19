@@ -5,10 +5,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'Backend'))
 sys.path.insert(0, str(ROOT / 'tests'))
-from games.hades.lldb_worker import lua_literal
-from games.hades.world import runtime_definitions
+from hades_native_lua_fixture import lua_literal, resident_asset, world_definitions
 from lua_runtime_support import require_lua52
 
 lua = require_lua52('Hades world action ownership journeys')
@@ -1572,8 +1570,8 @@ CurrentRun.CurrentRoom = endedRoom
 end
 print("hades_world_native_shaped_journeys_ok")
 '''
-harness = harness.replace('RUNTIME', lua_literal(str(ROOT / 'Modules/hades/runtime/hades.lua')))
-harness = harness.replace('DEFINITIONS', lua_literal(runtime_definitions()))
+harness = harness.replace('RUNTIME', lua_literal(str(resident_asset())))
+harness = harness.replace('DEFINITIONS', lua_literal(world_definitions()))
 result = subprocess.run([lua, '-'], input=harness, text=True, capture_output=True)
 assert result.returncode == 0, result.stdout + result.stderr
 assert 'hades_world_native_shaped_journeys_ok' in result.stdout
