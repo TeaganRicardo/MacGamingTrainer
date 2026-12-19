@@ -13,10 +13,15 @@ confirmation. A compatible, responding session can be discovered regardless
 of whether Steam, Finder or MGT launched the game. Core decides when to
 connect and respects a manual disconnect during the same game lifetime.
 
-**全部关闭** (Disable All) releases the five switches and any game speed
+The current worker and native plug-in use packet version 0xd5. To update a
+previously installed plug-in, quit the game and use **安装 Unity 插件** once
+from this build. The installer recognizes an archived previous version.
+An unrelated library or missing backup blocks replacement.
+
+**全部关闭** (Disable All) releases the 12 switches and any game speed
 change still owned by this session. Disconnect also releases these effects.
-A numeric edit to a game value is a one-time write. Neither action undoes
-it. **还原游戏文件** (Restore Game Files) is separate, runs with the game
+One-time edits and promoted catches stay in the current game state. A later
+game autosave can retain them. See the [scene checks and limits](v1.0.6.790.mac-27054572/acceptance.md#single-session-manual-checks). **还原游戏文件** (Restore Game Files) is separate, runs with the game
 stopped and removes the plug-in after restoring the original Unity file.
 Save backup and restore are separate Core Save operations.
 
@@ -24,11 +29,11 @@ Save backup and restore are separate Core Save operations.
 
 | Layer | Shared with other MGT modules | Dave-specific work |
 | --- | --- | --- |
-| Host | Target observation, connection policy, command admission and status, search, metric cards, shortcut settings and Time Warp slider | Expose ordinary launch independently of plug-in management. Detect external launches and wait for a compatible session during plug-in startup. Recheck on activation or a shortcut from an empty scene. |
+| Host | Target observation, connection policy, command admission and status, search, metric cards, shortcut settings and Time Warp slider | Expose ordinary launch independently of plug-in management. Detect external launches and wait for a compatible session during plug-in startup. Recheck an unavailable shortcut once after a scene change. |
 | Worker | BackendTargetProbe, SteamBundleInstall and WorkerSteamLaunch | Check the running architecture, executable and Unity dependencies. Launch uses Steam's normal run URL. |
 | Startup | Require a compatible target and a responding peer before offering a live session | Use [Unity native plug-in startup](https://docs.unity3d.com/cn/6000.0/Manual/plug-in-inspector.html). The player calls UnityPluginLoad. An ARM64 main-queue callback services the resident consumer. |
 | Transport | MailboxEndpoint, CommandMailbox, MailboxConsumer and MailboxRendezvous | Allow only known toggles, bounded fields, status and reset. Match the request echo and observed values before acknowledging a change. |
-| Recovery | RuntimeTargetSession and RuntimeRecoveryJournal | On a lost write result require a new game lifetime even after restarting the worker. Never replay a request or carry a lock into a new dive. |
+| Recovery | RuntimeTargetSession and RuntimeRecoveryJournal | On a lost write result require a new game lifetime even after restarting the worker. Never replay a request or carry a lock into a new dive, service or profile. |
 
 Hades II's cold bootstrap requires a debuggable executable. The original
 Dave executable lacks that entitlement. Unity already has a native plug-in
@@ -59,6 +64,8 @@ as a substitute for validating a new build.
 3. Check activation on a fully initialized diver, outside surface, tutorial,
    entry protection and death. Verify weapon replacement separately. A missing
    optional getter or setter must leave the affected control unavailable.
+   For other scenes, identify the owning service, profile and equipment.
+   Reject stale inputs even when the new owner exposes the same property.
 4. Trace a new edit through DaveMetric, the Unity getter and setter, DaveLive,
    DaveValue, both locales, the catalog and the Host fixture. Read the game
    value after each write. Distinguish that observation from a demonstrated

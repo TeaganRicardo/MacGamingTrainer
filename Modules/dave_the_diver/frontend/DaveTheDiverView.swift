@@ -12,6 +12,7 @@ struct DaveTheDiverView: View {
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
             DaveTheDiverValuesSection(model: model)
             DaveTheDiverCommonSection(model: model)
+            DaveTheDiverRestaurantSection(model: model)
             DaveTheDiverManagement()
         }
         .sheet(isPresented: Bindable(model).showShortcuts) {

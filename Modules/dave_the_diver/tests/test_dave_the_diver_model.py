@@ -60,11 +60,12 @@ if CommandLine.arguments.count == 4 {
     waitFor("automatic connection to existing session") { model.connected && model.hostActionsEnabled }
     let oxygen = DaveTheDiverCheats.toggles.first { $0.id == "oxygen" }!
     let ammo = DaveTheDiverCheats.toggles.first { $0.id == "ammo" }!
-    precondition(model.values.count == 11 && model.values[.oxygenLevel] == 40 && model.values[.rounds] == 4)
+    precondition(model.values.count == 21 && model.values[.oxygenLevel] == 40 && model.values[.rounds] == 4)
     precondition(model.values[.traps] == 0 && model.baseRounds == 6)
     let rates: [(DaveValue, Double)] = [
         (.oxygenLevel, 60), (.oxygenCapacity, 110), (.rounds, 6), (.magazine, 12),
         (.swimSpeed, 1.25), (.drones, 4), (.traps, 2), (.depthBonus, 80), (.hitGrace, 3),
+        (.battery, 90), (.carryCapacity, 250.5), (.lootPrice, 2.5), (.cargoPrice, 2),
         (.breathTime, 2.5), (.gameSpeed, 2), (.gameSpeed, 1), (.oxygenLevel, 40), (.rounds, 4)
     ]
     for (field, value) in rates {
@@ -92,6 +93,72 @@ if CommandLine.arguments.count == 4 {
     waitFor("release supplies") { model.active.isEmpty && model.hostActionsEnabled }
     _ = step(11)
     precondition(step(12) == 301)
+    model.performShortcut("infiniteBattery")
+    waitFor("battery") { model.active == ["infiniteBattery"] && model.hostActionsEnabled }
+    _ = step(22)
+    precondition(step(24) == 90)
+    _ = step(23)
+    model.setValue(.battery, 100)
+    waitFor("replacement tool") { model.values[.battery] == 25 && model.active.isEmpty && model.hostActionsEnabled }
+    precondition(step(24) == 25)
+    for key in ["weightless", "stealth", "perfectCatch"] {
+        model.performShortcut(key)
+        waitFor("dive action " + key) { model.active.contains(key) && model.hostActionsEnabled }
+    }
+    precondition(step(13) == 896 && model.valueReason(.carryCapacity) != nil)
+    model.performShortcut("weightless")
+    waitFor("release capacity") { model.values[.carryCapacity] == 250.5 && model.hostActionsEnabled }
+    precondition(step(13) == 768)
+    let diveGeneration = model.editGeneration
+    _ = step(14)
+    model.refreshFromHost()
+    waitFor("boat") { model.values[.gold] == 111 && model.hostActionsEnabled }
+    precondition(model.editGeneration != diveGeneration && model.active.isEmpty && step(13) == 0)
+    precondition(model.values[.oxygenLevel] == nil && model.values[.wasabi] == nil)
+    let balances: [(DaveValue, Double)] = [
+        (.gold, 9999999), (.bei, 321), (.chefFlame, 8), (.followers, 1000), (.research, 30), (.trust, 15)
+    ]
+    for (field, desired) in balances {
+        model.setValue(field, desired)
+        waitFor("balance " + field.rawValue) { model.values[field] == desired && model.hostActionsEnabled }
+    }
+    model.setValue(.gold, -1)
+    model.setValue(.bei, 1.1)
+    model.setValue(.gold, 10000000)
+    precondition(step(20) == 9999999 && model.hostActionsEnabled)
+    _ = step(19)
+    model.setValue(.gold, 42)
+    waitFor("replacement profile rejected") { model.values[.gold] == 200 && model.hostActionsEnabled }
+    precondition(step(20) == 200)
+    _ = step(15)
+    model.performShortcut("patientCustomers")
+    waitFor("enter service without activating MGT") { model.active == ["patientCustomers"] && model.hostActionsEnabled }
+    precondition(step(13) == 4096 && model.bounds(.wasabi).upperBound == 12)
+    model.setValue(.wasabi, 13)
+    precondition(model.hostActionsEnabled && step(17) == 5100)
+    let service: [(DaveValue, Double)] = [(.wasabi, 9), (.stamina, 0.75), (.serving, 420), (.likes, 86),
+                                          (.charm, 180), (.tips, 777), (.otherSales, 2500)]
+    for (field, desired) in service {
+        model.setValue(field, desired)
+        waitFor(field.rawValue) { model.values[field] == desired && model.hostActionsEnabled }
+    }
+    _ = step(21)
+    model.setValue(.tips, 500)
+    waitFor("replacement report rejected") { model.values[.tips] == 14 && model.hostActionsEnabled }
+    for key in ["infiniteWasabi", "infiniteStamina"] {
+        model.performShortcut(key)
+        waitFor(key) { model.active.contains(key) && model.hostActionsEnabled }
+    }
+    _ = step(16)
+    precondition(step(17) == 9075)
+    model.disableAll()
+    waitFor("release restaurant effects") { model.active.isEmpty && model.hostActionsEnabled }
+    _ = step(16)
+    precondition(step(17) == 8050 && step(13) == 0)
+    _ = step(18)
+    model.refreshFromHost()
+    waitFor("return to dive") { model.values[.oxygenLevel] == 40 && model.hostActionsEnabled }
+    precondition(model.values[.wasabi] == nil && model.values[.stamina] == nil)
     model.showShortcuts = true
     model.performShortcut("oxygen")
     precondition(model.hostActionsEnabled && step(7) == 0)
@@ -218,6 +285,11 @@ model.applyBackendPayload(["connected": false, "liveAvailable": false, "directSt
 precondition(model.launchActionFromHost == nil && !model.liveAvailable)
 let search = DaveTheDiverGameModule.workbenchSearch(model: model)!
 verifyCheatCatalog(searchIDs: search.search("", localization).map(\.id))
+for (alias, feature) in [("currency", "gold"), ("currency", "bei"), ("threeStars", "perfectCatch"),
+                         ("condiment", "infiniteWasabi")] {
+    let query = localization.string("daveTheDiver.search." + alias)
+    precondition(search.search(query, localization).contains { $0.id == "daveTheDiver.search." + feature })
+}
 let depth = search.search("", localization).first { $0.id == "daveTheDiver.search.depthBonus" }!
 precondition(!model.numericControlsExpanded)
 depth.onNavigate()
@@ -386,6 +458,15 @@ def check_plugin(worker, root):
 
 with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     directory = Path(scratch)
+    activities = directory / "DaveActivities"
+    subprocess.run([
+        "xcrun", "clang", "-arch", "arm64", "-std=c11", "-Wall", "-Wextra", "-Werror",
+        "-I", ROOT / "Native/CommandMailbox", MODULE / "tests/fixtures/DaveActivities.c", "-o", activities,
+    ], check=True)
+    launch_fixture(
+        [str(activities)], env=dict(os.environ), check=True,
+        journey="dave_the_diver.activities", budgets={"dave_the_diver.activities": 10.0},
+    )
     home = directory / "home"
     support = home / "Library/Application Support"
     local = support / "com.nexon.dave/SteamSData"
@@ -423,10 +504,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     manifest.write_text(json.dumps(declaration))
     harness = directory / "main.swift"
     catalog = catalog_rows_contract(
-        [[key, "toggle", "set_feature", "", key] for key in ("oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps")]
+        [[key, "toggle", "set_feature", "", key] for key in (
+            "oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps", "weightless", "stealth",
+            "perfectCatch", "infiniteBattery", "infiniteWasabi", "infiniteStamina", "patientCustomers",
+        )]
         + [[key, "value", "set_value", "value", ""] for key in (
             "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "swimSpeed", "drones", "traps",
-            "depthBonus", "hitGrace", "breathTime", "gameSpeed",
+            "depthBonus", "hitGrace", "breathTime", "gameSpeed", "carryCapacity", "gold", "bei", "chefFlame",
+            "followers", "wasabi", "stamina", "lootPrice", "cargoPrice", "research", "trust", "serving", "likes",
+            "charm", "tips", "otherSales", "battery",
         )],
         "DaveTheDiver", "daveTheDiver", ["decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
     )
@@ -467,7 +553,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     build["uuid"] = macho_slice_uuid(binary, architecture="arm64", require_filetype=2)
     native = directory / "native"
     native.mkdir()
-    for name in ("CommandMailbox.c", "DaveRuntime.h", "DaveUnity.h"):
+    for name in ("CommandMailbox.c", "DaveRuntime.h", "DaveUnity.h", "DaveActivities.h", "DaveCargo.h",
+                 "DaveRestaurant.h", "DaveCatch.h"):
         shutil.copyfile(MODULE / "native" / name, native / name)
     (native / "SupportedBuildIdentity.h").write_text(native_header(build, game_name=declaration["displayName"]))
     subprocess.run([

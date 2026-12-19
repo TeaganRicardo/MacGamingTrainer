@@ -3,6 +3,8 @@ import TrainerCore
 enum DaveValue: String, CaseIterable {
     case oxygenLevel, oxygenCapacity, rounds, magazine, swimSpeed, drones
     case traps, depthBonus, hitGrace, breathTime, gameSpeed
+    case carryCapacity, gold, bei, chefFlame, followers, wasabi, stamina, lootPrice, cargoPrice
+    case research, trust, serving, likes, charm, tips, otherSales, battery
 
     var icon: TrainerSemanticIcon {
         switch self {
@@ -15,6 +17,22 @@ enum DaveValue: String, CaseIterable {
         case .hitGrace: .medicalShield
         case .breathTime: .timer
         case .gameSpeed: .speedometer
+        case .carryCapacity: .chest
+        case .gold: .coin
+        case .bei: .coinStacks
+        case .chefFlame: .flame
+        case .followers: .people
+        case .wasabi: .sprout
+        case .stamina, .battery: .bolt
+        case .lootPrice: .fish
+        case .cargoPrice: .exchange
+        case .research: .book
+        case .trust: .people
+        case .serving: .wingedShoe
+        case .likes: .starBase
+        case .charm: .people
+        case .tips: .coin
+        case .otherSales: .coinStacks
         }
     }
 
@@ -26,17 +44,25 @@ enum DaveValue: String, CaseIterable {
 
     var usesIntegers: Bool {
         switch self {
-        case .oxygenLevel, .oxygenCapacity, .rounds, .magazine, .drones, .traps: true
+        case .oxygenLevel, .oxygenCapacity, .rounds, .magazine, .drones, .traps,
+             .gold, .bei, .chefFlame, .followers, .wasabi, .research, .trust, .likes,
+             .charm, .tips, .otherSales: true
         default: false
         }
     }
 }
 
 enum DaveTheDiverCheats {
-    static let toggles = [
+    static let commonToggles = [
         feature(.oxygen, .bottle), feature(.damage, .shield), feature(.ammo, .charges),
-        feature(.infiniteDrones, .wingedShoe), feature(.infiniteTraps, .box)
+        feature(.infiniteDrones, .wingedShoe), feature(.infiniteTraps, .box),
+        feature(.weightless, .chest), feature(.stealth, .eyeOff), feature(.perfectCatch, .fish),
+        feature(.infiniteBattery, .bolt)
     ]
+    static let restaurantToggles = [
+        feature(.infiniteWasabi, .sprout), feature(.infiniteStamina, .bolt), feature(.patientCustomers, .timerOff)
+    ]
+    static let toggles = commonToggles + restaurantToggles
     static let catalog = TrainerCheatCatalog(definitions: toggles + DaveValue.allCases.map(\.definition))
 
     private static func feature(_ action: DaveShortcut, _ icon: TrainerSemanticIcon) -> TrainerCheatDefinition {

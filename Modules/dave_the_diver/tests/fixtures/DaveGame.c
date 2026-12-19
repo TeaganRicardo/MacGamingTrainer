@@ -3,21 +3,27 @@
 #include <unistd.h>
 
 static DaveFrame frame = {
-    .diver = 1, .weapon = 1, .base_rounds = 6, .metrics = (1u << METRIC_COUNT) - 1,
+    .region = DIVING, .actor = 1, .weapon = 1, .accessory = 101, .profile = 7, .base_rounds = 6,
+    .supported = DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH,
+    .metrics = ((1u << METRIC_COUNT) - 1) & ~((1u << STAMINA) | (1u << WASABI) | (1u << SERVING) | (1u << LIKES) |
+        (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES)),
     .value = {[AIR] = 40, [CAPACITY] = 90, [SPEED] = 1, [ROUNDS] = 4, [MAGAZINE] = 6,
-              [SWIM] = 1, [HIT_GRACE] = 2, [BREATH_TIME] = 1}
+              [SWIM] = 1, [HIT_GRACE] = 2, [BREATH_TIME] = 1, [LOAD_LIMIT] = 185, [LOOT_PRICE] = 1,
+              [CARGO_PRICE] = 1, [GOLD] = 100, [BEI] = 7, [BATTERY] = 75}
 };
 static int delay_scale;
-static DaveFrame readFrame(void) { return frame; }
+static DaveFrame readFrame(uint16_t locks) { (void)locks; return frame; }
 static int switches;
-static bool protect(uint64_t diver, uint8_t bit, bool enabled) {
-    assert(diver == frame.diver && ((frame.protected & bit) != 0) != enabled);
+static bool protect(uint64_t diver, uint16_t bit, bool enabled) {
+    assert(diver == frame.actor && ((frame.protected & bit) != 0) != enabled);
     frame.protected ^= bit;
     ++switches;
     return true;
 }
-static bool edit(uint64_t diver, uint64_t weapon, DaveMetric key, float value) {
-    assert(diver == frame.diver && key != SPEED && key < METRIC_COUNT);
+static bool edit(DaveFrame expected, DaveMetric key, float value) {
+    assert(expected.profile == frame.profile && (frame.metrics & (1u << key)));
+    uint64_t diver = expected.actor, weapon = expected.weapon;
+    assert(diver == frame.actor && key != SPEED && key < METRIC_COUNT);
     if (key == ROUNDS || key == MAGAZINE) assert(weapon == frame.weapon);
     frame.value[key] = value;
     return true;
@@ -31,12 +37,20 @@ static bool scale(float speed) {
     return true;
 }
 
+static uint16_t running;
+static bool effects(DaveFrame expected, uint16_t mask) {
+    assert(frame.actor == expected.actor && !(mask & ~frame.supported));
+    running = mask;
+    return true;
+}
+
 int fixtureStart(const char *path, char *diagnostic, size_t capacity) {
-    DaveRuntime api = {readFrame, protect, edit, scale};
+    DaveRuntime api = {readFrame, protect, edit, scale, effects};
     return MGTDaveStart(path, api, diagnostic, capacity);
 }
 
 int fixtureStep(int step) {
+    static DaveFrame dive;
     switch (step) {
         case 1:
             if (!(frame.protected & DAVE_OXYGEN)) frame.value[AIR] -= 1;
@@ -44,7 +58,7 @@ int fixtureStep(int step) {
             break;
         case 2: frame.weapon++; frame.value[ROUNDS] = 1; break;
         case 3: frame.value[SPEED] = 0; break;
-        case 4: frame.value[SPEED] = 1; frame.diver++; frame.protected = 0; frame.value[AIR] = 20; break;
+        case 4: frame.value[SPEED] = 1; frame.actor++; frame.protected = 0; frame.value[AIR] = 20; break;
         case 5: delay_scale = 1; break;
         case 6: frame.value[AIR] = 0; break;
         case 7: return switches;
@@ -52,6 +66,31 @@ int fixtureStep(int step) {
         case 9: frame.protected = DAVE_OXYGEN | DAVE_DAMAGE; break;
         case 10: frame.protected = 0; break;
         case 11: frame.value[DRONES]--; frame.value[TRAPS]--; break;
+        case 13: return running;
+        case 14:
+            dive = frame;
+            frame = (DaveFrame){.actor = 5, .region = BOAT, .profile = 7,
+                .metrics = (1u << GOLD) | (1u << BEI) | (1u << FLAME) | (1u << RESEARCH) |
+                           (1u << TRUST) | (1u << FOLLOWERS) | (1u << SPEED),
+                .value = {[GOLD] = 111, [BEI] = 100, [SPEED] = 1}};
+            break;
+        case 15:
+            frame.actor = 7; frame.region = RESTAURANT; frame.report = 44;
+            frame.metrics |= (1u << WASABI) | (1u << STAMINA) | (1u << LIKES) | (1u << SERVING);
+            frame.metrics |= (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES);
+            frame.supported = DAVE_PATIENCE;
+            frame.value[WASABI] = 5; frame.max_wasabi = 12;
+            frame.value[STAMINA] = 1; frame.value[SERVING] = 100;
+            break;
+        case 16: frame.value[WASABI]--; frame.value[STAMINA] -= 0.25f; break;
+        case 17: return (int)(frame.value[WASABI] * 1000 + frame.value[STAMINA] * 100);
+        case 18: frame = dive; break;
+        case 19: frame.profile++; frame.value[GOLD] = 200; break;
+        case 20: return (int)frame.value[GOLD];
+        case 21: frame.report++; frame.value[TIPS] = 14; break;
+        case 22: frame.value[BATTERY] -= 10; break;
+        case 23: frame.accessory++; frame.value[BATTERY] = 25; break;
+        case 24: return (int)frame.value[BATTERY];
         case 12: return (int)(frame.value[DRONES] * 100 + frame.value[TRAPS]);
     }
     MGTDaveUpdate();

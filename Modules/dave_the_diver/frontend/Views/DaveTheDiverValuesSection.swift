@@ -21,15 +21,32 @@ struct DaveTheDiverValuesSection: View {
                 TrainerMetricGrid {
                     vital(.oxygenLevel, .oxygenCapacity, lock: .oxygen, tint: theme.metricTint(.vitality))
                     vital(.rounds, .magazine, lock: .ammo, tint: theme.metricTint(.charge))
-                    metric(.swimSpeed, theme.metricTint(.mobility))
-                    metric(.drones, theme.metricTint(.capacity))
+                    metric(.carryCapacity, theme.metricTint(.capacity))
+                    metric(.gold, theme.metricTint(.currency))
                 }
                 TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
                     TrainerMetricGrid {
-                        metric(.traps, theme.metricTint(.precision))
+                        metric(.bei, theme.metricTint(.currency))
+                        metric(.chefFlame, theme.metricTint(.impact))
+                        metric(.followers, theme.metricTint(.chance))
+                        metric(.research, theme.metricTint(.precision))
+                        metric(.trust, theme.metricTint(.reach))
+                        metric(.likes, theme.metricTint(.chance))
+                        metric(.tips, theme.metricTint(.currency))
+                        metric(.otherSales, theme.metricTint(.economy))
+                        metric(.serving, theme.metricTint(.mobility))
+                        metric(.charm, theme.metricTint(.chance))
+                        amount(.wasabi, lock: .infiniteWasabi, tint: theme.metricTint(.recovery))
+                        amount(.stamina, lock: .infiniteStamina, tint: theme.metricTint(.energy))
+                        amount(.drones, lock: .infiniteDrones, tint: theme.metricTint(.capacity))
+                        amount(.traps, lock: .infiniteTraps, tint: theme.metricTint(.precision))
+                        amount(.battery, lock: .infiniteBattery, tint: theme.metricTint(.energy))
+                        multiplier(.swimSpeed, theme.metricTint(.mobility))
                         metric(.depthBonus, theme.metricTint(.reach))
                         metric(.hitGrace, theme.metricTint(.protection))
-                        metric(.breathTime, theme.metricTint(.duration))
+                        multiplier(.breathTime, theme.metricTint(.duration))
+                        multiplier(.lootPrice, theme.metricTint(.economy))
+                        multiplier(.cargoPrice, theme.metricTint(.economy))
                     }
                     .padding(.top, 12)
                 }
@@ -67,6 +84,28 @@ struct DaveTheDiverValuesSection: View {
             maximumObserved: model.values[max] != nil,
             onLock: { if generation == model.editGeneration { model.toggle(toggle) } })
         .environment(\.trainerUnavailableFieldHelp, model.valueReason(key).map { localization.string($0) })
+    }
+
+    private func amount(_ key: DaveValue, lock: DaveShortcut, tint: Color) -> some View {
+        let toggle = DaveTheDiverCheats.catalog.definition(id: lock.rawValue)!
+        let generation = model.editGeneration
+        let issue = model.valueReason(key)
+        return TrainerAmountMetricCard(
+            title: key.definition.label.resolve(using: localization), icon: key.icon, tint: tint,
+            text: draft(key), focus: $focused, focusValue: key, locked: model.active.contains(toggle.id),
+            editable: issue == nil, lockEditable: model.featureReason(toggle.id) == nil, observed: model.values[key] != nil,
+            onLock: { if generation == model.editGeneration { model.toggle(toggle) } }, onCommit: completion(key))
+        .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
+        .help(key.definition.help?.resolve(using: localization) ?? "")
+    }
+
+    private func multiplier(_ key: DaveValue, _ tint: Color) -> some View {
+        let issue = model.valueReason(key)
+        return TrainerCheatMultiplierCard(
+            definition: key.definition, tint: tint, text: model.values[key] == nil ? .constant("") : draft(key),
+            focus: $focused, focusValue: key, suffix: "×", editable: issue == nil, onCommit: completion(key))
+        .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
+        .help(key.definition.help?.resolve(using: localization) ?? "")
     }
 
     private func metric(_ key: DaveValue, _ tint: Color) -> some View {

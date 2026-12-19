@@ -5,52 +5,78 @@ import Foundation
 final class DaveLive {
     static let unavailable = WorkerFailure("runtime_unavailable", "daveTheDiver.status.unavailable")
     static let unknown = WorkerFailure("outcome_unknown", "daveTheDiver.status.restart")
-    private static let features: [String: UInt8] = [
-        "oxygen": 1, "ammo": 2, "gameSpeed": 4, "infiniteDrones": 8, "damage": 32, "infiniteTraps": 64
+    private static let features: [String: UInt16] = [
+        "oxygen": 1, "ammo": 2, "gameSpeed": 4, "infiniteDrones": 8, "damage": 32, "infiniteTraps": 64,
+        "weightless": 128, "stealth": 256, "perfectCatch": 512, "infiniteWasabi": 1024,
+        "infiniteStamina": 2048, "patientCustomers": 4096, "infiniteBattery": 8192
     ]
-    private static let reset: UInt8 = 16
+    private static let reset: UInt16 = 16
+    private static let edit: UInt16 = 0x8000
+    private static let featureMask = UInt32(features.values.reduce(0, |))
+    private static let restaurantMask = ["infiniteWasabi", "infiniteStamina", "patientCustomers"]
+        .reduce(UInt16.zero) { $0 | features[$1]! }
+    private static let diveMask = UInt16(featureMask) & ~(restaurantMask | features["gameSpeed"]!)
     // Matches DaveMetric in DaveRuntime.h. A missing field is unavailable.
     private static let fields = ["oxygenLevel", "oxygenCapacity", "rounds", "magazine", "drones", "traps",
-                                 "swimSpeed", "depthBonus", "hitGrace", "breathTime", "gameSpeed"]
+                                 "swimSpeed", "depthBonus", "hitGrace", "breathTime", "gameSpeed",
+                                 "carryCapacity", "gold", "bei", "chefFlame", "followers", "wasabi", "stamina",
+                                 "lootPrice", "cargoPrice", "research", "trust", "serving", "likes",
+                                 "charm", "tips", "otherSales", "battery"]
+    private static let integerFields: Set<String> = [
+        "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "drones", "traps",
+        "gold", "bei", "chefFlame", "followers", "wasabi", "research", "trust", "likes", "charm", "tips", "otherSales"
+    ]
 
     private struct Packet {
-        var action: UInt8 = 0
+        var action: UInt16 = 0
         var enabled: Bool = false
         var value: Float = 0
 
         var frame: [UInt8] {
-            [0xd4, action, enabled ? 1 : 0, 0] + withUnsafeBytes(of: value.bitPattern.littleEndian) { Array($0) }
+            [0xd5, UInt8(truncatingIfNeeded: action), enabled ? 1 : 0, UInt8(action >> 8)]
+                + withUnsafeBytes(of: value.bitPattern.littleEndian) { Array($0) }
         }
 
-        var echo: [UInt32] { [0xd4, UInt32(action), enabled ? 1 : 0, value.bitPattern] }
+        var echo: [UInt32] { [0xd5, UInt32(action), enabled ? 1 : 0, value.bitPattern] }
     }
 
     private struct Snapshot {
-        let available: UInt8
-        let active: UInt8
+        let available: UInt16
+        let active: UInt16
         let accepted: Bool
-        let baseRounds, generation: UInt32
+        let baseRounds, generation, maxWasabi: UInt32
         var values = [String: Float]()
 
         init(_ reply: [UInt32], request: Packet) throws {
             let names = DaveLive.fields
-            guard reply.count == 11 + names.count, reply.starts(with: request.echo), reply[4] <= 1,
-                  reply[5] & ~111 == 0, reply[6] & ~reply[5] == 0, reply[7] & ~33 == 0,
+            guard reply.count == 13 + names.count, reply.starts(with: request.echo), reply[4] <= 1,
+                  reply[5] & ~DaveLive.featureMask == 0, reply[6] & ~reply[5] == 0, reply[7] & ~33 == 0,
                   reply[7] & reply[5] == reply[6] & 33, reply[8] >> names.count == 0 else {
                 throw DaveLive.unavailable
             }
             accepted = reply[4] == 1
-            available = UInt8(reply[5])
-            active = UInt8(reply[6])
+            available = UInt16(reply[5])
+            active = UInt16(reply[6])
             baseRounds = reply[9]
             generation = reply[10]
+            let region = reply[11]
+            maxWasabi = reply[12]
             for (index, name) in names.enumerated() {
-                let number = Float(bitPattern: reply[index + 11])
+                let number = Float(bitPattern: reply[index + 13])
                 guard number.isFinite else { throw DaveLive.unavailable }
                 if reply[8] & (1 << index) != 0 { values[name] = number }
                 else if number != 0 { throw DaveLive.unavailable }
             }
-            if !values.isEmpty {
+            let dive = region == 1, restaurant = region == 2
+            guard region <= 3, region != 0 || (values.isEmpty && available == 0),
+                  dive || (available & DaveLive.diveMask == 0 && names.prefix(10).allSatisfy { values[$0] == nil }
+                           && values["carryCapacity"] == nil && values["lootPrice"] == nil && values["cargoPrice"] == nil
+                           && values["battery"] == nil),
+                  restaurant || (available & DaveLive.restaurantMask == 0 &&
+                    ["wasabi", "stamina", "serving", "likes", "charm", "tips", "otherSales"].allSatisfy { values[$0] == nil }) else {
+                throw DaveLive.unavailable
+            }
+            if dive {
                 guard let hp = values["oxygenLevel"], let max = values["oxygenCapacity"], hp > 0, hp <= max
                 else { throw DaveLive.unavailable }
             }
@@ -58,9 +84,16 @@ final class DaveLive {
                 guard let size = values["magazine"], baseRounds > 0, Float(baseRounds) <= size,
                       rounds >= 0, rounds <= size else { throw DaveLive.unavailable }
             } else if baseRounds != 0 || available & 2 != 0 { throw DaveLive.unavailable }
-            for (name, bit) in [("drones", UInt8(8)), ("traps", UInt8(64))] {
+            if let count = values["wasabi"] {
+                guard (1...999).contains(maxWasabi), count <= Float(maxWasabi) else { throw DaveLive.unavailable }
+            } else if maxWasabi != 0 { throw DaveLive.unavailable }
+            if let stamina = values["stamina"], !(0...1).contains(stamina) { throw DaveLive.unavailable }
+            if let battery = values["battery"], !(0...100).contains(battery) { throw DaveLive.unavailable }
+            for (name, bit) in [("drones", UInt16(8)), ("traps", UInt16(64)), ("battery", UInt16(8192)),
+                                ("wasabi", UInt16(1024)), ("stamina", UInt16(2048))] {
                 if let count = values[name] {
-                    guard count >= 0, count.rounded() == count, (count > 0) == (available & bit != 0)
+                    guard count >= 0, !DaveLive.integerFields.contains(name) || count.rounded() == count,
+                          (count > 0) == (available & bit != 0)
                     else { throw DaveLive.unavailable }
                 } else if available & bit != 0 { throw DaveLive.unavailable }
             }
@@ -71,10 +104,18 @@ final class DaveLive {
             let bit = request.action
             if bit == 0 || bit == DaveLive.reset {
                 guard accepted, bit == 0 || active == 0 else { throw DaveLive.unavailable }
-            } else if accepted && bit >= 128 {
-                let field = Int(bit - 128)
-                guard names.indices.contains(field), values[names[field]] == request.value
-                else { throw DaveLive.unavailable }
+            } else if accepted && bit >= DaveLive.edit {
+                let field = Int(bit - DaveLive.edit)
+                guard names.indices.contains(field), let observed = values[names[field]] else {
+                    throw DaveLive.unavailable
+                }
+                let tolerance: Float = switch names[field] {
+                case "stamina": 0.000001
+                case "carryCapacity": 0.001
+                case "battery": 0.0001
+                default: 0
+                }
+                guard abs(observed - request.value) <= tolerance else { throw DaveLive.unavailable }
             } else if accepted {
                 guard available & bit != 0, (active & bit != 0) == request.enabled else { throw DaveLive.unavailable }
             }
@@ -115,6 +156,7 @@ final class DaveLive {
             payload["values"] = snapshot.values
             payload["baseRounds"] = snapshot.baseRounds
             payload["generation"] = snapshot.generation
+            payload["maxWasabi"] = snapshot.maxWasabi
         }
         return WorkerReply(payload, target: ["kind": "process", "pid": Int(pid)])
     }
@@ -203,8 +245,9 @@ final class DaveLive {
         case .setValue:
             if params.count == 2, let key = params["field"] as? String, let index = Self.fields.firstIndex(of: key),
                let value = params["value"] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
-               value.floatValue.isFinite {
-                return Packet(action: 128 + UInt8(index), value: value.floatValue)
+               value.floatValue.isFinite, !Self.integerFields.contains(key) ||
+               (value.doubleValue.rounded() == value.doubleValue && Double(value.floatValue) == value.doubleValue) {
+                return Packet(action: Self.edit + UInt16(index), value: value.floatValue)
             }
         default: break
         }

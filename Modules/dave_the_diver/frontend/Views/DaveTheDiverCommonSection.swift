@@ -2,34 +2,60 @@ import SwiftUI
 import TrainerCore
 
 struct DaveTheDiverCommonSection: View {
-    @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let model: DaveTheDiverModel
 
     var body: some View {
         let section = DaveTheDiverGameModule.common
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
-            VStack(spacing: 1) {
-                ForEach(DaveTheDiverCheats.toggles) { feature in
-                    let issue = model.featureReason(feature.id)
-                    let enabled = model.active.contains(feature.id)
-                    let presentation = TrainerFeaturePresentation(
-                        enabled: enabled, supported: true, connected: model.connected, active: enabled,
-                        dormant: false, activationPending: false, canActivate: issue == nil,
-                        canEditDesired: issue == nil, unavailableReason: issue
-                    )
-                    TrainerCheatToggleRow(
-                        definition: feature,
-                        state: presentation.trainerControlState(using: theme, localization: localization),
-                        shortcutText: model.shortcutText(feature.id)
-                    ) { model.toggle(feature) }
-                }
-            }
-            .trainerShortcutBadgeLane(DaveTheDiverCheats.toggles.map { model.shortcutText($0.id) })
-            .trainerGroupedRows()
+            DaveToggleGroup(model: model, definitions: DaveTheDiverCheats.commonToggles)
             DaveGameSpeedRow(model: model)
         }
         .trainerSectionTarget(section.id)
+    }
+}
+
+struct DaveTheDiverRestaurantSection: View {
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    let model: DaveTheDiverModel
+
+    var body: some View {
+        let section = DaveTheDiverGameModule.restaurant
+        TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
+            DaveToggleGroup(model: model, definitions: DaveTheDiverCheats.restaurantToggles)
+        }
+        .trainerSectionTarget(section.id)
+    }
+}
+
+private struct DaveToggleGroup: View {
+    @Environment(\.trainerTheme) private var theme
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    let model: DaveTheDiverModel
+    let definitions: [TrainerCheatDefinition]
+
+    var body: some View {
+        let generation = model.editGeneration
+        VStack(spacing: 1) {
+            ForEach(definitions) { feature in
+                let issue = model.featureReason(feature.id)
+                let enabled = model.active.contains(feature.id)
+                let presentation = TrainerFeaturePresentation(
+                    enabled: enabled, supported: true, connected: model.connected, active: enabled,
+                    dormant: false, activationPending: false, canActivate: issue == nil,
+                    canEditDesired: issue == nil, unavailableReason: issue
+                )
+                TrainerCheatToggleRow(
+                    definition: feature,
+                    state: presentation.trainerControlState(using: theme, localization: localization),
+                    shortcutText: model.shortcutText(feature.id)
+                ) {
+                    if generation == model.editGeneration { model.toggle(feature) }
+                }
+            }
+        }
+        .trainerShortcutBadgeLane(definitions.map { model.shortcutText($0.id) })
+        .trainerGroupedRows()
     }
 }
 

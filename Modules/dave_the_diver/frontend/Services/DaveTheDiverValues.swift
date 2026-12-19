@@ -23,14 +23,32 @@ extension DaveTheDiverModel {
         case .swimSpeed, .gameSpeed: 0.1...5
         case .depthBonus: 0...1000
         case .hitGrace: 0...60
-        case .breathTime: 0.1...10
+        case .breathTime, .lootPrice, .cargoPrice: 0.1...10
+        case .carryCapacity: 1...9999
+        case .gold, .bei, .followers, .tips, .otherSales: 0...9_999_999
+        case .chefFlame, .research, .trust, .likes: 0...999_999
+        case .serving: 1...9999
+        case .charm: 0...9999
+        case .wasabi: (active.contains("infiniteWasabi") ? 1 : 0)...max(1, maxWasabi)
+        case .battery: (active.contains("infiniteBattery") ? 0.01 : 0)...100
+        case .stamina: (active.contains("infiniteStamina") ? 0.01 : 0)...1
         }
     }
 
     func valueReason(_ key: DaveValue) -> TrainerTextToken? {
         if let issue = unavailableReason(.setValue) { return issue }
         guard connected else { return connectionDetailText }
-        return values[key] == nil ? .init(key: "daveTheDiver.status.waiting") : nil
+        if key == .carryCapacity && active.contains("weightless") {
+            return .init(key: "daveTheDiver.status.capacityLocked")
+        }
+        if values[key] != nil { return nil }
+        switch key {
+        case .battery: return .init(key: "daveTheDiver.status.battery")
+        case .gold, .bei, .chefFlame, .followers, .research, .trust: return .init(key: "daveTheDiver.status.profile")
+        case .wasabi, .stamina, .serving, .likes, .charm, .tips, .otherSales:
+            return .init(key: "daveTheDiver.status.restaurant")
+        default: return .init(key: "daveTheDiver.status.waiting")
+        }
     }
 
     func finishEdit(_ key: DaveValue, generation: UInt64, input: TrainerTextField.Completion,

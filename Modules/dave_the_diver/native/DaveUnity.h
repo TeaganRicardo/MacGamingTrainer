@@ -39,6 +39,10 @@ typedef struct {
     Field *(*class_get_field_from_name)(Class *, const char *);
     const Type *(*field_get_type)(Field *);
     void (*field_static_get_value)(Field *, void *);
+    Class *(*class_get_parent)(Class *);
+    void (*field_set_value)(Object *, Field *, void *);
+    Object *(*field_get_value_object)(Field *, Object *);
+    Object *(*object_new)(Class *);
     Class *(*object_get_class)(Object *);
     bool (*class_is_assignable_from)(Class *, Class *);
     void *(*thread_current)(void);
@@ -80,6 +84,10 @@ static bool resolve(void *image) {
     BIND(class_get_field_from_name);
     BIND(field_get_type);
     BIND(field_static_get_value);
+    BIND(class_get_parent);
+    BIND(field_get_value_object);
+    engine.field_set_value = dlsym(image, "il2cpp_field_set_value");
+    BIND(object_new);
     BIND(object_get_class);
     BIND(class_is_assignable_from);
     BIND(thread_current);
@@ -87,19 +95,31 @@ static bool resolve(void *image) {
     return true;
 }
 
-static const Method *method(Class *owner, const char *name, bool isStatic, Class *result, Class *input) {
+// Match overloads by arity and signature. A NULL result class is only used
+// for closed generic return values whose concrete class is checked on use.
+static const Method *signature(Class *owner, const char *name, bool isStatic, Class *result,
+                               unsigned count, Class *const params[]) {
+    if (!owner) return NULL;
     void *cursor = NULL;
-    const Method *candidate;
-    while ((candidate = engine.class_get_methods(owner, &cursor))) {
-        uint32_t implementation = 0;
-        if (strcmp(name, engine.method_get_name(candidate)) || engine.method_is_generic(candidate) ||
-            ((engine.method_get_flags(candidate, &implementation) & 0x10) != 0) != isStatic ||
-            engine.method_get_param_count(candidate) != (input ? 1u : 0u) ||
-            engine.class_from_type(engine.method_get_return_type(candidate)) != result) continue;
-        if (!input || engine.class_from_type(engine.method_get_param(candidate, 0)) == input) return candidate;
+    const Method *m;
+    while ((m = engine.class_get_methods(owner, &cursor))) {
+        uint32_t implementation;
+        if (strcmp(engine.method_get_name(m), name) || engine.method_is_generic(m) ||
+            ((engine.method_get_flags(m, &implementation) & 0x10) != 0) != isStatic ||
+            engine.method_get_param_count(m) != count ||
+            (result && engine.class_from_type(engine.method_get_return_type(m)) != result)) continue;
+        unsigned i = 0;
+        while (i < count && params[i] && engine.class_from_type(engine.method_get_param(m, i)) == params[i]) ++i;
+        if (i == count) return m;
     }
     return NULL;
 }
+
+static const Method *method(Class *owner, const char *name, bool isStatic, Class *result, Class *input) {
+    return result ? signature(owner, name, isStatic, result, input ? 1 : 0, &input) : NULL;
+}
+
+static void bindActivities(const Image *game, const Image *core, Class *object, Class *type);
 
 static bool bindDive(char *error, size_t size) {
     Domain *domain = engine.domain_get();
@@ -190,10 +210,12 @@ static bool bindDive(char *error, size_t size) {
         snprintf(error, size, "Missing Unity diving methods");
         return false;
     }
+    bindActivities(game, core, object, type);
     return true;
 }
 
 static Object *call(const Method *method, Object *target, void **args) {
+    if (!method) return NULL;
     Exception *exception = NULL;
     Object *result = engine.runtime_invoke(method, target, args, &exception);
     return exception ? NULL : result;
@@ -212,10 +234,16 @@ static bool flag(Object *target, const Method *method, bool expected) {
     return readValue(method, target, &result, sizeof(result)) && result == expected;
 }
 
-typedef struct { Object *player, *breath, *gun; } Scene;
+typedef struct {
+    Object *player, *breath, *gun, *loot, *signal, *save, *movement, *grater;
+    Object *owner[METRIC_COUNT];
+    float staminaMax, batteryDuration;
+    uint16_t locks;
+} Scene;
 
 static bool setValue(const Method *setter, Object *target, void *value) {
     Exception *exception = NULL;
+    if (!setter) return false;
     void *args[] = {value};
     engine.runtime_invoke(setter, target, args, &exception);
     return exception == NULL;
@@ -225,6 +253,8 @@ static uint32_t identity(Object *target) {
     uint32_t id;
     return target && readValue(dive.identity, target, &id, sizeof(id)) ? id : 0;
 }
+
+#include "DaveActivities.h"
 
 static void readWeapon(Scene *scene, DaveFrame *frame) {
     if (!dive.hasGun) return;
@@ -247,10 +277,8 @@ static void readWeapon(Scene *scene, DaveFrame *frame) {
 
 // Unity publishes the player before the game finishes initializing it.
 // Reading breath properties during construction can affect the first dive.
-static DaveFrame sample(Scene *scene) {
+static DaveFrame sampleDive(Scene *scene) {
     DaveFrame frame = {0};
-    if (!pthread_main_np() || !engine.thread_current() || !engine.domain_get()) return frame;
-    if (dive.rate && dive.setRate) readValue(dive.rate, NULL, &frame.value[SPEED], sizeof(float));
     Object *type = engine.type_get_object(engine.class_get_type(dive.player));
     void *args[] = {type};
     Object *player = type ? call(dive.find, NULL, args) : NULL;
@@ -268,12 +296,14 @@ static DaveFrame sample(Scene *scene) {
         !readValue(dive.immune, breath, &immune, sizeof(immune))) return frame;
     scene->player = player;
     scene->breath = breath;
-    frame.diver = ((uint64_t)actor << 32) | gauge;
+    frame.region = DIVING;
+    frame.actor = ((uint64_t)actor << 32) | gauge;
     daveRecord(&frame, AIR, hp);
     daveRecord(&frame, CAPACITY, maximum);
-    if (frame.value[SPEED] > 0 && isfinite(frame.value[SPEED])) frame.metrics |= 1u << SPEED;
     frame.protected = (depleting ? 0 : DAVE_OXYGEN) | (immune ? DAVE_DAMAGE : 0);
     for (DaveMetric key = DRONES; key <= BREATH_TIME; key++) {
+        if (scene->locks && !(key == DRONES && (scene->locks & DAVE_DRONES)) &&
+            !(key == TRAPS && (scene->locks & DAVE_TRAPS))) continue;
         if (!dive.get[key] || !dive.set[key]) continue;
         if (key == DRONES || key == TRAPS) {
             int32_t count;
@@ -286,27 +316,54 @@ static DaveFrame sample(Scene *scene) {
                 daveRecord(&frame, key, value);
         }
     }
-    readWeapon(scene, &frame);
+    if (!scene->locks || (scene->locks & DAVE_AMMO)) readWeapon(scene, &frame);
     return frame;
 }
 
-static DaveFrame readDive(void) { return sample(&(Scene){0}); }
+static DaveFrame sample(Scene *scene) {
+    DaveFrame frame = {0};
+    if (!pthread_main_np() || !engine.thread_current() || !engine.domain_get()) return frame;
+    DaveRegion room = currentRoom();
+    if (room == RESTAURANT || room == BOAT) {
+        frame.region = room;
+        if (room == RESTAURANT) readRestaurant(scene, &frame);
+        readBalances(scene, &frame);
+        if (!frame.actor && frame.profile) frame.actor = frame.profile;
+    } else if (room != NONE) {
+        frame = sampleDive(scene);
+        if (frame.actor && (frame.protected != PROTECTION || (active & PROTECTION))) {
+            readBalances(scene, &frame);
+            if (!scene->locks || (scene->locks & (DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH))) readCargo(scene, &frame);
+            if (!scene->locks || (scene->locks & DAVE_BATTERY)) readBattery(scene, &frame);
+        }
+    }
+    float speed;
+    if (dive.rate && dive.setRate && readValue(dive.rate, NULL, &speed, sizeof(speed)) &&
+        speed > 0 && isfinite(speed)) daveRecord(&frame, SPEED, speed);
+    return frame;
+}
 
-static bool protectDive(uint64_t diver, uint8_t bit, bool enable) {
+static DaveFrame readScene(uint16_t locks) { return sample(&(Scene){.locks = locks}); }
+
+static bool protectDive(uint64_t diver, uint16_t bit, bool enable) {
     Scene scene = {0};
     DaveFrame frame = sample(&scene);
-    if (!scene.breath || frame.diver != diver || ((frame.protected & bit) != 0) == enable) return false;
+    if (!scene.breath || frame.actor != diver || ((frame.protected & bit) != 0) == enable) return false;
     const Method *set = bit == DAVE_OXYGEN ? dive.airLock : dive.damageLock;
     const Method *get = bit == DAVE_OXYGEN ? dive.depleting : dive.immune;
     return setValue(set, scene.breath, &enable) && flag(scene.breath, get, bit == DAVE_OXYGEN ? !enable : enable);
 }
 
-static bool editDive(uint64_t diver, uint64_t weapon, DaveMetric key, float value) {
+static bool editDive(DaveFrame expected, DaveMetric key, float value) {
     Scene scene = {0};
+    for (size_t i = 0; i < SUPPLY_COUNT; i++)
+        if (key == supplies[i].field) scene.locks = supplies[i].bit;
     DaveFrame frame = sample(&scene);
-    if (!diver || frame.diver != diver || !(frame.metrics & (1u << key))) return false;
+    if (!frame.actor || !sameScene(frame, expected) || !(frame.metrics & (1u << key))) return false;
+    if (!sameSource(key, frame, expected)) return false;
+    if (key >= LOAD_LIMIT) return editActivity(&scene, frame, key, value);
     if (key == ROUNDS || key == MAGAZINE) {
-        if (!scene.gun || frame.weapon != weapon) return false;
+        if (!scene.gun || frame.weapon != expected.weapon) return false;
         int32_t amount = (int32_t)value;
         if (key == ROUNDS) return setValue(dive.setAmmo, scene.gun, &amount);
         amount -= frame.base_rounds;
@@ -319,6 +376,13 @@ static bool editDive(uint64_t diver, uint64_t weapon, DaveMetric key, float valu
     }
     Object *owner = key == AIR || key == CAPACITY || key == BREATH_TIME ? scene.breath : scene.player;
     return setValue(dive.set[key], owner, &value);
+}
+
+static bool updateEffects(DaveFrame expected, uint16_t mask) {
+    Scene scene = {.locks = mask | effects.mask};
+    DaveFrame frame = sample(&scene);
+    if (!sameScene(frame, expected) || (mask & ~frame.supported)) return false;
+    return applyEffects(&scene, frame, mask);
 }
 
 static bool scaleDive(float rate) {
@@ -340,7 +404,7 @@ static bool MGTDaveUnityRuntime(DaveRuntime *api, char *error, size_t size) {
     snprintf(error, size, "Unity diving classes unavailable");
     if (!bindDive(error, size)) return false;
     if (size) error[0] = 0;
-    *api = (DaveRuntime){.read = readDive, .protect = protectDive, .edit = editDive,
-                         .scale = scaleDive};
+    *api = (DaveRuntime){.read = readScene, .protect = protectDive, .edit = editDive,
+                         .scale = scaleDive, .effects = updateEffects};
     return true;
 }

@@ -48,10 +48,20 @@ autosaves and Steam cache changes were retained. No user save was restored.
 The final value protocol, slider, layout, search and shortcut changes were
 verified at code level. The macOS fixture runs the Host, Swift worker and
 native mailbox with synthetic game callbacks. It covers setup and rollback
-on temporary files, all 11 edits, five toggles, guarded entry, weapon changes,
+on temporary files, all 28 edits, 12 toggles, guarded entry, weapon changes,
 pause, external time changes, disconnect and loss of a write acknowledgment.
-It also tests shortcut dispatch after entering a dive without focusing MGT.
-The portable contract checks worker behavior and localized resources.
+The fixture exercises a boat, a dive and a main restaurant service, including
+a shortcut without focusing MGT and stale edits after replacing a profile,
+tool or daily report. The portable contract checks worker behavior and
+localized resources.
+
+[DaveActivities.c](../../tests/fixtures/DaveActivities.c) runs the production
+adapter against small in-memory objects. It checks the capacity offset and
+threshold, camouflage signal, battery conversion, wallet, service deltas,
+guest wait rates and catch stacks. Cases include an unchanged overload
+threshold, a rejected inventory replacement, mismatched timestamps and a
+second service or equipment owner. These checks do not load Unity. Class
+resolution, game notifications and visible effects still need manual checks.
 
 The sidebar test measures the production SwiftUI card with the official
 uppercase name, icon and status dot. Before the spacing change the card took
@@ -74,12 +84,42 @@ and [Super Dave diving mod](https://github.com/devopsdinosaur/dave-the-diver-mod
 were used to compare features. Only public listings were used for the CT
 comparison. No Windows table or third-party loader ships with this build.
 
-Ammo, drones and traps use the observed positive count as a floor. Pickups
-above the floor are preserved. Changing that count in the trainer updates
-the floor. A different weapon releases the ammo lock. Oxygen and damage use
-separate game switches. Pause or a script overriding time releases speed.
+The [trainer listing in Chinese](https://dl.3dmgame.com/patch/404757.html)
+separates catch quality from harpoon QTEs. The [restaurant mod](https://github.com/devopsdinosaur/dave-the-diver-mods/blob/7ed1a8c68f98003dc41137185749371027602ce6/super_dave/SuperDavePlugin.cs#L131-L204)
+and [console mod](https://github.com/starpoem17/DaveTheDiver_Console/blob/c8a99f9bf31fd36e2f1a8b8465f7cff2c0519ca0/ConsolePlugin.cs#L393-L510)
+helped identify waiting states, wasabi and wallet properties. The adapter
+resolves the installed ARM64 build’s own method and field types. All new
+effects below have code-level evidence only.
 
-The trial weight multiplier changed its own getter but maximum load stayed
-at 185. Weight, currency, weapon damage, consumable batteries and restaurant
-actions have no verified end-to-end implementation in this build and are
-omitted from the catalog.
+| Owner | Observed inputs and edit behavior |
+| --- | --- |
+| Current save | Gold, Bei, chef flames, research points and trust use player properties. Followers belong to SNS. The adapter uses the declared value conversions. The game decides when to save. |
+| Live dive | Oxygen and damage use separate game switches. Ammo, drones, traps and battery keep a positive floor. A different weapon or tool releases its lock. The selected battery uses a percentage of its own duration. |
+| Loot box | A previous experiment changed only the weight offset and left capacity at 185. This version also sets base capacity, refreshes overload and checks both capacity and threshold. Ignore Weight temporarily sets 9,999 kg. The two price parameters still need a payout comparison. |
+| Camouflage | Send the player camouflage signal with a sender and check its observed value. Release only that sender. A pre-existing disguise blocks activation. |
+| New whole fish | Snapshot the initial stacks. Promote only a positive increase for a recognized whole fish, matching its transport type. Split or merge timestamps on detached copies before replacing entries. Skip ambiguous data. A capture and removal between samples can be missed. The QTE, bestiary and already collected fish stay unchanged. |
+| Main restaurant during service | Wasabi uses the current rank limit and a delta. Stamina is a fraction of Dave’s maximum. Both support floors. Serving and charm are Dave’s base stats. Session likes and followers are independent edits. Staff tips and other sales change separate daily report totals by delta. They do not directly credit gold. |
+| Main dining room | Pause individual wait rates for food and drink orders. Restore a rate when the wait ends or the switch goes off, unless the game has changed it. Branch and DLC services are outside this path. |
+| Game clock | A pause or a script overriding time releases the slider. |
+
+## Single-session manual checks
+
+1. Quit the game and install or update the Unity plug-in from this build.
+   Start the supported ARM64 game externally. Check discovery and enter a
+   backed-up profile. Change gold and Bei by small amounts, reopen the shop
+   and check both balances independently.
+2. Dive and wait for entry protection to end. Edit capacity, turn Ignore
+   Weight on and off, then compare the inventory and the actual overload
+   behavior. Use a charged tool, switch tools and check the lock releases.
+3. Check detection by ordinary aggressive fish with stealth on and off.
+   Keep a low-grade whole fish, enable Perfect Catches, catch another of
+   that species and compare the old and new counts at the dive results.
+4. During main restaurant service, adjust wasabi, stamina, tips and other
+   sales. Check food and drink waits before and after Disable All. Compare
+   the report with the wallet at settlement. Check that disconnect releases
+   switches and the next service starts with none enabled.
+
+Completed catches and one-time edits may persist in later game saves. The
+trainer does not edit save files through these controls. Damage multipliers,
+freeze-fish effects, harpoon QTE automation and DLC controls remain outside
+this build.

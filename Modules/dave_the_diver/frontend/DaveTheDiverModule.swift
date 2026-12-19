@@ -26,13 +26,16 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     static let common = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-common", titleKey: "daveTheDiver.section.common", icon: TrainerSemanticIcon.Section.general
     )
+    static let restaurant = TrainerWorkbenchSectionItem(
+        id: "\(descriptor.id)-workbench-restaurant", titleKey: "daveTheDiver.section.restaurant", icon: .fork
+    )
     static let management = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-management", titleKey: "daveTheDiver.section.management",
         icon: .settings, separatedFromPrevious: true
     )
 
     static func workbenchSections(model: DaveTheDiverModel) -> [TrainerWorkbenchSectionItem] {
-        [values, common, management]
+        [values, common, restaurant, management]
     }
 
     static func workbenchSearch(model: DaveTheDiverModel) -> TrainerWorkbenchSearchCatalog? {
@@ -52,11 +55,16 @@ struct DaveTheDiverGameModule: TrainerGameModule {
                 entry(field.definition.label.rawKey, field == .gameSpeed ? common : values, field.icon,
                       id: "daveTheDiver.search." + field.rawValue, reason: model.valueReason(field))
             }
-            let toggles = DaveTheDiverCheats.toggles.map {
-                entry($0.label.rawKey, common, $0.icon, id: "daveTheDiver.search." + $0.id,
-                      reason: model.featureReason($0.id))
+            @MainActor func toggles(_ definitions: [TrainerCheatDefinition], in section: TrainerWorkbenchSectionItem)
+                -> [TrainerWorkbenchSearchCatalog.Result] {
+                definitions.map {
+                    entry($0.label.rawKey, section, $0.icon, id: "daveTheDiver.search." + $0.id,
+                          reason: model.featureReason($0.id))
+                }
             }
-            let entries = numeric + toggles + [
+            let commonControls = toggles(DaveTheDiverCheats.commonToggles, in: common)
+            let restaurantControls = toggles(DaveTheDiverCheats.restaurantToggles, in: restaurant)
+            let entries = numeric + commonControls + restaurantControls + [
                 entry("host.saveManagement", management, .archive,
                       reason: model.backendStatus.admissionIssue(for: DaveTheDiverCommand.status, connected: false)),
                 entry("host.refreshStatus", management, .refresh, reason: model.unavailableReason(.status)),
@@ -69,11 +77,30 @@ struct DaveTheDiverGameModule: TrainerGameModule {
             ]
             guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return entries }
             return TrainerWorkbenchSearch.matches(query, entries: entries) { item in
-                let aliases = item.id == "host.saveManagement"
-                    ? [localization.string("host.save.createBackup"), localization.string("host.restore"),
-                       localization.string("daveTheDiver.saves.steam"), localization.string("daveTheDiver.saves.local")] : []
-                return [item.title, item.detail] + aliases
+                [item.title, item.detail] + searchAliases(item.id).map { localization.string($0) }
             }
+        }
+    }
+
+    private static func searchAliases(_ id: String) -> [String] {
+        if id == "host.saveManagement" {
+            return ["host.save.createBackup", "host.restore", "daveTheDiver.saves.steam", "daveTheDiver.saves.local"]
+        }
+        let prefix = "daveTheDiver.search."
+        guard id.hasPrefix(prefix) else { return [] }
+        switch String(id.dropFirst(prefix.count)) {
+        case "gold":
+            return ["daveTheDiver.search.currency"]
+        case "bei":
+            return ["daveTheDiver.search.currency", "daveTheDiver.search.seaPeople"]
+        case "chefFlame", "followers", "stamina", "serving", "likes", "charm", "tips", "otherSales":
+            return [restaurant.titleKey]
+        case "wasabi", "infiniteWasabi":
+            return [restaurant.titleKey, "daveTheDiver.search.condiment"]
+        case "perfectCatch":
+            return ["daveTheDiver.search.threeStars"]
+        default:
+            return []
         }
     }
 

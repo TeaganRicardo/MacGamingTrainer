@@ -2,7 +2,9 @@ import Foundation
 import TrainerCore
 
 enum DaveShortcut: String {
-    case oxygen, damage, ammo, infiniteDrones, infiniteTraps, decreaseGameSpeed, increaseGameSpeed, disableAll
+    case oxygen, damage, ammo, infiniteDrones, infiniteTraps, weightless, stealth, perfectCatch, infiniteBattery
+    case infiniteWasabi, infiniteStamina, patientCustomers
+    case decreaseGameSpeed, increaseGameSpeed, disableAll
 }
 
 enum DaveTheDiverShortcutStore {
@@ -39,9 +41,10 @@ extension DaveTheDiverModel {
     func performShortcut(_ id: String) {
         guard !showShortcuts, let action = DaveShortcut(rawValue: id) else { return }
         if action == .disableAll { disableAll(); return }
-        // The game can enter a dive while MGT is in the background. A user
-        // shortcut may take one fresh observation, never queue a future write.
-        if connected, canRefreshFromHost, available.isEmpty {
+        // A scene change can leave some unrelated controls available. Refresh
+        // the requested capability once, without queuing a future write.
+        let capability = action == .decreaseGameSpeed || action == .increaseGameSpeed ? "gameSpeed" : id
+        if connected, canRefreshFromHost, !available.contains(capability) {
             refreshStatus { [weak self] in
                 guard let self, !showShortcuts else { return }
                 applyShortcut(action)

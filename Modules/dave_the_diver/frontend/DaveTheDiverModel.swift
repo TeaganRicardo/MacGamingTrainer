@@ -10,6 +10,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     private(set) var available: Set<String> = []
     var numericControlsExpanded = false
     private(set) var values: [DaveValue: Double] = [:]
+    private(set) var maxWasabi = 0.0
     private(set) var baseRounds: Double = 0
     private(set) var editGeneration: UInt64 = 0
     @ObservationIgnored private var sceneGeneration: Int?
@@ -115,6 +116,8 @@ final class DaveTheDiverModel: TrainerHostModel {
         available = []
         active = []
         values.removeAll()
+        maxWasabi = 0
+        baseRounds = 0
         sceneGeneration = nil
         editGeneration &+= 1
     }
@@ -234,7 +237,13 @@ final class DaveTheDiverModel: TrainerHostModel {
         guard connected else { return connectionDetailText }
         if available.contains(id) { return nil }
         if (id == "infiniteDrones" && values[.drones] == 0) || (id == "infiniteTraps" && values[.traps] == 0) ||
-            (id == "ammo" && values[.rounds] == 0) { return .init(key: "daveTheDiver.status.empty") }
+            (id == "ammo" && values[.rounds] == 0) || (id == "infiniteWasabi" && values[.wasabi] == 0) ||
+            (id == "infiniteBattery" && values[.battery] == 0) ||
+            (id == "infiniteStamina" && values[.stamina] == 0) { return .init(key: "daveTheDiver.status.empty") }
+        if id == "infiniteBattery" { return .init(key: "daveTheDiver.status.battery") }
+        if DaveTheDiverCheats.restaurantToggles.contains(where: { $0.id == id }) {
+            return .init(key: "daveTheDiver.status.restaurant")
+        }
         return .init(key: "daveTheDiver.status.waiting")
     }
 
@@ -345,6 +354,7 @@ final class DaveTheDiverModel: TrainerHostModel {
                 sceneGeneration = generation
                 editGeneration &+= 1
             }
+            maxWasabi = (payload["maxWasabi"] as? NSNumber)?.doubleValue ?? 0
             baseRounds = (payload["baseRounds"] as? NSNumber)?.doubleValue ?? 0
             values = [:]
             if connected, let readings = payload["values"] as? [String: NSNumber] {
