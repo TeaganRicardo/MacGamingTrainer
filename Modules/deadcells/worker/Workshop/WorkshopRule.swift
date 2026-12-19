@@ -29,11 +29,15 @@ struct WorkshopRule: Decodable {
         init(_ detail: String = "Workshop value out of range.") { description = detail }
     }
 
+    var isPercent: Bool { [.scale, .chance, .discount].contains(operation) }
+
     var row: [String: Any] {
-        ["id": name, "category": category, "titleKey": "deadcells.mod.\(name)",
-         "kind": toggle ? "boolean" : operation == .add ? "integer" : "number",
-         "minimum": toggle ? NSNull() : minimum as Any, "maximum": toggle ? NSNull() : maximum as Any,
-         "value": initial]
+        var row: [String: Any] = ["id": name, "category": category, "titleKey": "deadcells.mod.\(name)",
+                                  "kind": toggle ? "boolean" : operation == .add ? "integer" : "number",
+                                  "minimum": toggle ? NSNull() : minimum as Any,
+                                  "maximum": toggle ? NSNull() : maximum as Any, "value": initial]
+        if isPercent { row["percentPresentation"] = operation.rawValue }
+        return row
     }
 
     func validate(_ input: Any) throws -> NSNumber {

@@ -178,10 +178,8 @@ extension Hades2TrainerModel {
                 return
             }
         case .decreaseGameSpeed, .increaseGameSpeed:
-            let delta = action == .decreaseGameSpeed ? -0.1 : 0.1
-            let next = min(Self.gameSpeedInputRange.upperBound,
-                           max(Self.gameSpeedInputRange.lowerBound, settings.gameSpeed + delta))
-            guard canEditDesired, abs(settings.gameSpeed - next) >= 0.0001 else {
+            let next = TrainerPercentField.gameSpeed.offset(settings.gameSpeed, by: action == .decreaseGameSpeed ? -10 : 10)
+            guard canEditDesired, settings.gameSpeed != next else {
                 rejectShortcut(action)
                 return
             }

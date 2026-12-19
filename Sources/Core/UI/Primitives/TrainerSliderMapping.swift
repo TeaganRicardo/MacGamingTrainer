@@ -1,6 +1,6 @@
 import Foundation
 
-package struct TrainerSliderMapping {
+package struct TrainerSliderMapping: Sendable {
     let anchors: [Double]
     let step: Double
     let detents: [Double]
@@ -9,6 +9,11 @@ package struct TrainerSliderMapping {
 
     var range: ClosedRange<Double> { anchors[0]...anchors[anchors.count - 1] }
     var marks: [Double] { anchors }
+
+    package static let gameSpeed = anchoredLogarithmic(
+        values: [0.1, 0.5, 1, 2, 5], step: 0.1, detents: [0.5, 1, 2])
+    package static let wholeGameSpeed = anchoredLogarithmic(
+        values: [0.25, 0.5, 1, 2, 3], step: 0.05, detents: [0.5, 1, 2])
 
     package static func anchoredLogarithmic(
         values: [Double],

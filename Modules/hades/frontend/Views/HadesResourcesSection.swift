@@ -61,6 +61,9 @@ struct HadesResourcesSection: View {
                 ForEach(Self.economyMultipliers, id: \.0.id) { toggle, multiplier, shortcut in
                     TrainerCheatMultiplierRow(
                         definition: toggle.cheatDefinition,
+                        valueDefinition: multiplier.cheatDefinition,
+                        field: HadesWorkbenchPercent.fields[multiplier.rawValue]!, preset: multiplier.neutralValue,
+                        reset: model.workbenchMultiplierReset(multiplier, editing: focusedField != nil, localization: localization),
                         state: featureState(toggle),
                         text: draft(.feature(multiplier)),
                         onCommit: model.workbenchCompletion(.feature(multiplier), localization: localization),
@@ -138,7 +141,7 @@ struct HadesResourcesSection: View {
 
     private var observedFeatureDrafts: [EditField: String] {
         Dictionary(uniqueKeysWithValues: Self.economyMultipliers.map { _, feature, _ in
-            (.feature(feature), HadesTrainerModel.displayText(model.settings.number(feature)))
+            (.feature(feature), HadesWorkbenchPercent.fields[feature.rawValue]!.editable(model.settings.number(feature)))
         })
     }
 

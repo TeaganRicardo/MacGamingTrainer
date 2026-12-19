@@ -26,11 +26,29 @@ func expect(_ f: TrainerPercentField, _ input: String, _ number: Double, _ text:
     let result = try f.parse(input, locale: locale)
     precondition(result == number && f.display(result) == text, "\(input) -> \(result) -> \(f.display(result))")
 }
-for (anchors, step) in [([0.1, 0.5, 1, 2, 5], 0.1), ([0.25, 0.5, 1, 2, 3], 0.05)] {
-    let mapping = TrainerSliderMapping.anchoredLogarithmic(values: anchors, step: step)
+for (range, step, mapping) in [(0.1...5.0, 0.1, TrainerSliderMapping.gameSpeed),
+                               (0.25...3.0, 0.05, .wholeGameSpeed)] {
+    precondition(mapping.range == range && mapping.step == step)
+    precondition(mapping.position(for: 0) == 0 && mapping.position(for: 8) == 1)
     let tick = mapping.value(at: mapping.position(for: 0.3))
     precondition(tick == 0.3 && TrainerPercentField.gameSpeed.display(tick) == "30%")
-    precondition(mapping.value(at: 0) == anchors.first && mapping.value(at: 1) == anchors.last)
+    for detent in [0.5, 1, 2] {
+        let detentPosition = mapping.position(for: detent)
+        precondition(mapping.value(at: mapping.settledPosition(detentPosition + 0.02)) == detent)
+    }
+    precondition(mapping.value(at: 0) == range.lowerBound && mapping.value(at: 1) == range.upperBound)
+    let geometry = TrainerSliderGeometry(width: 200, thumbDiameter: 20)
+    var drag = TrainerSliderDrag()
+    let start = mapping.position(for: 1)
+    let pointer = geometry.x(at: start)
+    let end = geometry.x(at: mapping.position(for: 2))
+    precondition(drag.update(startX: pointer, pointerX: end, currentPosition: start, geometry: geometry) != nil)
+    drag.cancel()
+    precondition(drag.finish(pointerX: end, geometry: geometry) == nil)
+    precondition(drag.update(startX: pointer, pointerX: end, currentPosition: start, geometry: geometry) != nil)
+    let release = drag.finish(pointerX: end, geometry: geometry)
+    precondition(release.map { mapping.value(at: mapping.settledPosition($0)) } == 2)
+    precondition(drag.finish(pointerX: end, geometry: geometry) == nil)
 }
 try expect(factor, "150", 1.5, "150%")
 try expect(factor, " １５０％ ", 1.5, "150%")
@@ -86,6 +104,8 @@ def main():
         subprocess.run(
             [
                 "swiftc",
+                "-swift-version",
+                "6",
                 "-package-name",
                 "Trainer",
                 str(ROOT / "Sources/Core/Input/TrainerPercentField.swift"),
