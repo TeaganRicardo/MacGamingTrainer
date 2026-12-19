@@ -33,7 +33,10 @@ if [[ "${1:-}" == "--typecheck" ]]; then
 fi
 DEVELOPMENT_WORKER=0
 WORKER_ARGS=()
-if [[ "${1:-}" == "--development-worker" ]]; then
+if [[ "${1:-}" == "--swiftpm" && "$BUILD_MODE" == "full" ]]; then
+    BUILD_MODE=swiftpm
+    shift
+elif [[ "${1:-}" == "--development-worker" ]]; then
     DEVELOPMENT_WORKER=1
     shift
 elif [[ "${1:-}" == "--swift-worker" ]]; then
@@ -47,6 +50,7 @@ BUILD_SELECTION="${1:-all}"
 [[ "$BUILD_SELECTION" != "--all" ]] || BUILD_SELECTION="all"
 if [[ $# -gt 1 || "$BUILD_SELECTION" == --* ]]; then
     echo "Usage: ./build.sh [--typecheck] [--development-worker|--swift-worker ID] [--all|game-id]" >&2
+    echo "       ./build.sh --swiftpm [--all|game-id]" >&2
     exit 2
 fi
 
@@ -128,16 +132,18 @@ GENERATED_SWIFT_DIR="$GENERATED_DIR/swift-generated"
 SWIFT_SOURCE_LISTS="$GENERATED_DIR/swift-sources"
 SWIFT_MODULE_ORDER="$GENERATED_DIR/swift-modules.tsv"
 SWIFT_BUILD_DIR="$GENERATED_DIR/swift-build"
-"$PYTHON" "$BINDING_GENERATOR" "$GAME_SELECTION_CSV" --module-sources "$GENERATED_SWIFT_DIR"
-"$PYTHON" "$PACKAGE_APP" prepare-swift-inputs "$NORMALIZED_MANIFEST" "$ROOT" "$GENERATED_SWIFT_DIR" "$SWIFT_SOURCE_LISTS" > "$SWIFT_MODULE_ORDER"
-grep -q "enum TrainerGameCatalog" "$GENERATED_SWIFT_DIR"/*/TrainerGameCatalog.generated.swift || {
-    echo "Generated game catalog is invalid." >&2; exit 1;
-}
-
-if [[ -n "${MGT_BUILD_SWIFT_CACHE_DIR:-}" ]]; then
-    MGT_SWIFT_BUILD_COMPILER_VERSION="$("$SWIFTC" --version 2>&1)"
-    MGT_SWIFT_BUILD_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-build-version)"
-    export MGT_SWIFT_BUILD_COMPILER_VERSION MGT_SWIFT_BUILD_SDK_VERSION
+# SwiftPM generates its own bindings and tracks their inputs in the package graph.
+if [[ "$BUILD_MODE" != "swiftpm" ]]; then
+    "$PYTHON" "$BINDING_GENERATOR" "$GAME_SELECTION_CSV" --module-sources "$GENERATED_SWIFT_DIR"
+    "$PYTHON" "$PACKAGE_APP" prepare-swift-inputs "$NORMALIZED_MANIFEST" "$ROOT" "$GENERATED_SWIFT_DIR" "$SWIFT_SOURCE_LISTS" > "$SWIFT_MODULE_ORDER"
+    grep -q "enum TrainerGameCatalog" "$GENERATED_SWIFT_DIR"/*/TrainerGameCatalog.generated.swift || {
+        echo "Generated game catalog is invalid." >&2; exit 1;
+    }
+    if [[ -n "${MGT_BUILD_SWIFT_CACHE_DIR:-}" ]]; then
+        MGT_SWIFT_BUILD_COMPILER_VERSION="$("$SWIFTC" --version 2>&1)"
+        MGT_SWIFT_BUILD_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-build-version)"
+        export MGT_SWIFT_BUILD_COMPILER_VERSION MGT_SWIFT_BUILD_SDK_VERSION
+    fi
 fi
 
 record_build_timing "product-frontend-inputs"
@@ -234,7 +240,7 @@ if [[ "$BUILD_MODE" == "typecheck" ]]; then
         compile_swift_modules typecheck "$arch"
     done
 fi
-if [[ "$BUILD_MODE" == "typecheck" || -z "${MGT_BUILD_SWIFT_CACHE_DIR:-}" ]]; then
+if [[ "$BUILD_MODE" == "typecheck" || ( "$BUILD_MODE" == "full" && -z "${MGT_BUILD_SWIFT_CACHE_DIR:-}" ) ]]; then
     "$PYTHON" "$PACKAGE_APP" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC" --typecheck
     record_build_timing "swift-typecheck"
 fi
@@ -245,17 +251,20 @@ if [[ "$BUILD_MODE" == "typecheck" ]]; then
     exit 0
 fi
 
-ARCH_BINARIES=()
-for arch in "${ARCHITECTURES[@]}"; do
-    binary="$GENERATED_DIR/$EXECUTABLE.$arch"
-    compile_swift_modules optimized "$arch" "$binary"
-    ARCH_BINARIES+=("$binary")
-done
+mkdir -p "${CONTENTS}/MacOS" "${CONTENTS}/Resources"
+if [[ "$BUILD_MODE" == "swiftpm" ]]; then
+    "$PYTHON" "$PACKAGE_APP" build-swiftpm-products "$NORMALIZED_MANIFEST" "$CONTENTS"
+else
+    ARCH_BINARIES=()
+    for arch in "${ARCHITECTURES[@]}"; do
+        binary="$GENERATED_DIR/$EXECUTABLE.$arch"
+        compile_swift_modules optimized "$arch" "$binary"
+        ARCH_BINARIES+=("$binary")
+    done
+fi
 
 record_build_timing "swift-optimized-frontend"
 
-rm -rf "$APP"
-mkdir -p "${CONTENTS}/MacOS" "${CONTENTS}/Resources"
 cp "$ROOT/Info.plist" "${CONTENTS}/Info.plist"
 
 # The product purple is the application accent color. AppKit resolves popup
@@ -298,8 +307,10 @@ assemble_executable() {
     chmod 755 "$destination"
 }
 
-assemble_executable "${CONTENTS}/MacOS/${EXECUTABLE}" "${ARCH_BINARIES[@]}"
-"$PYTHON" "$PACKAGE_APP" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC"
+if [[ "$BUILD_MODE" == "full" ]]; then
+    assemble_executable "${CONTENTS}/MacOS/${EXECUTABLE}" "${ARCH_BINARIES[@]}"
+    "$PYTHON" "$PACKAGE_APP" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC"
+fi
 record_build_timing "swift-optimized"
 
 # Stage the selected backend and module resources from the same runtime plan.

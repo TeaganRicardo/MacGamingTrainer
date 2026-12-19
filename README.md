@@ -54,6 +54,19 @@ The bundled module list is declared in `app.json`; `Info.plist` owns the product
 
 The packaged app is written under `dist/`; the exact path is printed by the build script. For a repository in a cloud-synced directory, use `MGT_BUILD_OUTPUT_DIR=/absolute/local/path ./build.sh` to keep the signed App on a local filesystem.
 
+### Swift Package Manager
+
+Open `Package.swift` in Xcode or run `swift build` with Swift 6.1 or newer. macOS builds the Host, game frontends and separate workers. Linux builds the portable runtime and workers with the OpenSSL and zlib development headers. The build plugin reuses the Python manifest and command generators.
+
+```bash
+swift test --filter ReferenceTests
+MGT_SWIFTPM_MODULES=reference_fixture swift test --filter ReferenceTests
+./build.sh --swiftpm --all
+./build.sh --swiftpm hades
+```
+
+The second command limits the graph to the portable Host, storage and Reference worker. After changing `app.json` or a module’s `module.json`, use `swift build --manifest-cache none` or `swift test --manifest-cache none` to read the new declarations. This still reuses compiled objects. Packaging with `--swiftpm` uses indexed Swift sources for the selection and the existing native library, resource staging, signing and verification steps. The regular release build stays in place through the [migration cleanup](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729).
+
 ## Repository guide
 
 - `Sources/Core/` — shared Host, runtime, input, UI, and optional Save infrastructure.

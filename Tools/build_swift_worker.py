@@ -15,8 +15,16 @@ from tempfile import TemporaryDirectory
 from build_inputs import runtime_source_files
 from generate_module_commands import render_commands
 from module_support import HOST_PROTOCOL_VERSION, ROOT, load_manifest, swift_string
-from manifest_contract import product_version
+from manifest_contract import GameModuleManifest, product_version
 from swift_build_cache import compile_executable, toolchain_identity
+
+
+def shared_worker_sources() -> list[Path]:
+    """Runtime and backend inputs shared by direct and SwiftPM workers."""
+    runtime = ROOT / "Sources/Core/Runtime"
+    sources = [runtime / "TrainerJSON.swift", runtime / "BackendWire.swift", runtime / "TrainerTargetExecutable.swift"]
+    sources.extend(path for path in runtime_source_files(ROOT, ROOT / "Sources/Backend") if path.suffix == ".swift")
+    return sources
 
 
 def worker_inputs(game_id: str) -> tuple[list[Path], str]:
@@ -24,24 +32,26 @@ def worker_inputs(game_id: str) -> tuple[list[Path], str]:
     adapter = ROOT / manifest.module_directory / "worker"
     if not adapter.is_dir():
         raise ValueError(f"{game_id} has no Swift worker")
-    runtime = ROOT / "Sources/Core/Runtime"
-    sources = [runtime / "TrainerJSON.swift", runtime / "BackendWire.swift", runtime / "TrainerTargetExecutable.swift"]
-    for directory in (ROOT / "Sources/Backend", adapter):
-        sources.extend(path for path in runtime_source_files(ROOT, directory) if path.suffix == ".swift")
-    metadata = json.dumps(manifest.runtime.public_metadata(), ensure_ascii=False)
-    binding = render_commands(game_id, worker=True) + f"""
-typealias SelectedWorkerCommand = {manifest.command_contract.enum_name}
+    sources = shared_worker_sources()
+    sources.extend(path for path in runtime_source_files(ROOT, adapter) if path.suffix == ".swift")
+    return sources, worker_binding(manifest.runtime, manifest.command_contract.enum_name,
+                                   render_commands(game_id, worker=True))
+
+
+def worker_binding(manifest: GameModuleManifest, enum_name: str, commands: str) -> str:
+    metadata = json.dumps(manifest.public_metadata(), ensure_ascii=False)
+    return commands + f"""
+typealias SelectedWorkerCommand = {enum_name}
 enum WorkerConfiguration {{
     static let manifestURL = URL(fileURLWithPath: CommandLine.arguments[1])
     static let identity = BackendProtocolExpectation(
-        gameID: {swift_string(game_id)}, hostProtocolVersion: {HOST_PROTOCOL_VERSION},
+        gameID: {swift_string(manifest.id)}, hostProtocolVersion: {HOST_PROTOCOL_VERSION},
         moduleProtocolVersion: {manifest.module_protocol_version})
     static let backendVersion = {swift_string(product_version(ROOT / 'Info.plist'))}
     static let gameJSON = {swift_string(metadata)}
     static let displayName = {swift_string(manifest.display_name)}
 }}
 """
-    return sources, binding
 
 
 NATIVE = ROOT / ("Native/LinuxWorker" if sys.platform == "linux" else "Native/CommandMailbox/SwiftClient")
