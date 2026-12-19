@@ -47,7 +47,10 @@ if args.count == 4 && args[2] == "--game" {
         }
         if command == "refuse" || command == "uncertain" {
             var reply = identity.envelope(id, ok: false)
-            reply["error"] = ["code": "PRIVATE-code", "presentation": "PRIVATE-label",
+            // A refusal's identifier code is recorded. A code that is not an
+            // identifier is replaced, even when it starts like one.
+            let code = command == "refuse" ? "fixture_refused" : "fixture_code\nPRIVATE-code"
+            reply["error"] = ["code": code, "presentation": "PRIVATE-label",
                 "diagnostic": "PRIVATE-detail", "arguments": ["PRIVATE-argument"],
                 "recoveryPath": "/PRIVATE-save", "outcomeUnknown": command == "uncertain"]
             reply["state"] = ["value": "PRIVATE-state"]
@@ -156,12 +159,22 @@ with tempfile.TemporaryDirectory(prefix="mgt-request-outcomes-") as tmp:
             backend = (bundle / "backend.log").read_text()
             ids = dict(re.findall(r"request (\w+) · ([A-F0-9-]+)", host_log))
             assert re.search(r"queued unsent · [A-F0-9-]+", host_log), host_log
-            expected = {"hello": "success", "refuse": "error", "status": "success",
-                        "uncertain": "unknown", "missing": "unknown", "mismatch": "unknown"}
+            # A failure records its command and code, so a session log says
+            # which request failed and why without quoting the worker's text.
+            expected = {"hello": ("success", None), "refuse": ("error", "fixture_refused"),
+                        "status": ("success", None), "uncertain": ("unknown", "unrecognized"),
+                        "missing": ("unknown", "backend_timeout"), "mismatch": ("unknown", "protocol_mismatch")}
+
+            def record(name, outcome, code=None):
+                value = {"request_id": ids[name], "command": name, "outcome": outcome}
+                if code:
+                    value["code"] = code
+                return value
+
             records = outcomes(backend)
-            print(locale, module.id, [record["outcome"] for record in records])
-            assert records == [{"request_id": ids[name], "outcome": outcome} for name, outcome in expected.items()]
-            assert all(backend.count(record["request_id"]) == 1 for record in records)
+            print(locale, module.id, [(item["command"], item["outcome"], item.get("code")) for item in records])
+            assert records == [record(name, *result) for name, result in expected.items()]
+            assert all(backend.count(item["request_id"]) == 1 for item in records)
             unscoped = (directory / "trainer-host.log").read_text()
-            assert outcomes(unscoped) == [{"request_id": ids["retired"], "outcome": "success"}]
+            assert outcomes(unscoped) == [record("retired", "success")]
             assert "PRIVATE-" not in backend + unscoped + host_log
