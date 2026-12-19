@@ -44,7 +44,7 @@ struct DeadCellsGameModule: TrainerGameModule {
                     unavailableReason: reason.map { localization.string($0) },
                     onNavigate: {
                         if DeadCellsWorkbench.expandedValues.contains(where: { $0.id == function.id }) {
-                            model.numericControlsExpanded = true
+                            model.settings.numericControlsExpanded = true
                         }
                     }
                 )
@@ -139,7 +139,7 @@ struct DeadCellsGameModule: TrainerGameModule {
                 model.listProfiles()
             },
             shortcuts: .init(.shortcuts, localization: localization) {
-                model.shortcutSettingsPresented = true
+                model.management.shortcutSettingsPresented = true
             },
             diagnostics: .init(
                 id: "diagnostics",

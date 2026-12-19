@@ -11,7 +11,7 @@ private func equipmentCategory(_ category: String?, localization: TrainerLocaliz
 }
 
 struct DeadCellsEquipmentSection: View {
-    @Bindable var model: DeadCellsModel
+    let model: DeadCellsModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
 
@@ -93,7 +93,7 @@ struct DeadCellsEquipmentSection: View {
                 entries: equipped.map { item in
                     .item(id: item.slot, label: label(item),
                           enabled: true, selected: item.slot == selected?.slot,
-                          toolTip: model.officialItemDescription(item.itemId, language: localization.language))
+                          toolTip: model.equipment.officialItemDescription(item.itemId, language: localization.language))
                 },
                 accessibilityLabel: title,
                 accessibilityIdentifier: "deadcells.equipment.equippedSlot"
@@ -101,7 +101,7 @@ struct DeadCellsEquipmentSection: View {
                 guard generation == model.runGeneration, let slot = DeadCellsEquipmentSlot(rawValue: id),
                       let current = model.equippedItem(in: slot),
                       current.token == equipped.first(where: { $0.slot == id })?.token else { return }
-                model.selectedEquipmentSlot = slot
+                model.equipment.selectedEquipmentSlot = slot
             }
             .id(generation)
             .trainerPicker(.rowValue, state: equipped.isEmpty ? .unavailable : .interactive)
@@ -111,7 +111,7 @@ struct DeadCellsEquipmentSection: View {
     private var spawnPanel: some View {
         let function = DeadCellsWorkbench.acquireEquipment
         return TrainerAcquisitionPanel(
-            title: text(function.titleKey), icon: function.icon, search: $model.equipmentSearch,
+            title: text(function.titleKey), icon: function.icon, search: Bindable(model.equipment).equipmentSearch,
             searchPlaceholder: text("deadcells.feature.acquireEquipment.search"),
             clearLabel: localization.localized("host.search.clear")
         ) {
@@ -119,7 +119,7 @@ struct DeadCellsEquipmentSection: View {
         } rows: {
             DeadCellsEquipmentSpawnRows(model: model).id(model.runGeneration)
         }
-        .onChange(of: model.runGeneration) { _, _ in model.equipmentSearch = "" }
+        .onChange(of: model.runGeneration) { _, _ in model.equipment.equipmentSearch = "" }
     }
 
     private func equippedActionRow(
@@ -172,7 +172,7 @@ private struct DeadCellsWardrobeRow: View {
                 entries: choices.map { choice in
                     .item(id: choice.id, label: TrainerPopupLabel(primary: name(choice)),
                           enabled: availability == nil, selected: choice.id == (selected?.id ?? wardrobe?.currentID),
-                          toolTip: model.officialItemDescription(choice.id, language: localization.language))
+                          toolTip: model.equipment.officialItemDescription(choice.id, language: localization.language))
                 },
                 accessibilityLabel: title,
                 accessibilityIdentifier: "deadcells.\(function.id).choice"
@@ -394,7 +394,7 @@ private struct DeadCellsEquipmentSpawnRows: View {
     }
 
     private func matching(_ available: [DeadCellsLiveChoice]) -> [DeadCellsLiveChoice] {
-        let query = model.equipmentSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = model.equipment.equipmentSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         let locale = Locale(identifier: localization.language.rawValue)
         return available.filter { item in
             query.isEmpty || ([item.title] + (item.names.map { Array($0.values) } ?? []))
@@ -421,7 +421,7 @@ private struct DeadCellsEquipmentSpawnRows: View {
             entries: choices.map { choice in
                 .item(id: choice.id, label: label(choice), enabled: true,
                       selected: choice.id == selection,
-                      toolTip: model.officialItemDescription(choice.id, language: localization.language))
+                      toolTip: model.equipment.officialItemDescription(choice.id, language: localization.language))
             },
             accessibilityLabel: text("deadcells.feature.acquireEquipment.item"),
             accessibilityIdentifier: "deadcells.acquireEquipment.item"

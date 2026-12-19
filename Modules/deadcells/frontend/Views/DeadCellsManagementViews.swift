@@ -17,14 +17,14 @@ struct DeadCellsManagementSection: View {
 }
 
 struct DeadCellsShortcutSettingsView: View {
-    @Bindable var model: DeadCellsModel
+    let model: DeadCellsModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
         TrainerShortcutSettingsView(
-            isPresented: $model.shortcutSettingsPresented,
+            isPresented: Bindable(model.management).shortcutSettingsPresented,
             entries: entries,
-            registrationFailure: model.shortcutRegistrationFailure,
+            registrationFailure: model.management.shortcutRegistrationFailure,
             editingUnavailableReason: model.shortcutEditingUnavailableKey.map { localization.localized($0) },
             resetTitle: localization.localized("host.hotkeys.resetDefaults"),
             onReset: model.resetShortcuts,
@@ -93,7 +93,7 @@ struct DeadCellsDiagnosticsView: View {
                 refresh: text("deadcells.diagnostics.rerun"),
                 export: text("deadcells.diagnostics.export")
             ),
-            checks: model.diagnostics.map { TrainerDiagnosticEntry(check: $0, localization: localization) },
+            checks: model.management.diagnostics.map { TrainerDiagnosticEntry(check: $0, localization: localization) },
             busy: model.busy,
             canRefresh: model.hostActionsEnabled,
             canExport: model.hostActionsEnabled,
@@ -101,7 +101,7 @@ struct DeadCellsDiagnosticsView: View {
             actions: .init(
                 refresh: model.runDiagnostics,
                 export: { model.exportDiagnostics() },
-                dismiss: { model.diagnosticsPresented = false }
+                dismiss: { model.management.diagnosticsPresented = false }
             )
         )
     }

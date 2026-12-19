@@ -49,14 +49,14 @@ extension DeadCellsModel {
     var mutationRemovalIssue: TrainerTextToken? {
         guard liveReady else { return liveValueUnavailableReason }
         if let issue = unavailableReason(.liveMutation) { return issue }
-        return liveMutations.contains { $0.id == selectedMutationToRemove }
+        return liveMutations.contains { $0.id == runSelection.selectedMutationToRemove }
             ? nil : .init(key: "deadcells.status.selectMutation")
     }
 
     var mutationAdditionIssue: TrainerTextToken? {
         guard liveReady else { return liveValueUnavailableReason }
         if let issue = unavailableReason(.liveMutation) { return issue }
-        guard liveMutationChoices.contains(where: { $0.id == selectedMutationToAdd }) else {
+        guard liveMutationChoices.contains(where: { $0.id == runSelection.selectedMutationToAdd }) else {
             return .init(key: "deadcells.status.selectMutation")
         }
         return nil
@@ -69,9 +69,9 @@ extension DeadCellsModel {
     func performLiveMutation(_ action: String, id: String) {
         guard let runID = liveMutationGeneration else { return }
         if action == "remove" {
-            guard mutationRemovalIssue == nil, id == selectedMutationToRemove else { return }
+            guard mutationRemovalIssue == nil, id == runSelection.selectedMutationToRemove else { return }
         } else {
-            guard action == "add", mutationAdditionIssue == nil, id == selectedMutationToAdd else { return }
+            guard action == "add", mutationAdditionIssue == nil, id == runSelection.selectedMutationToAdd else { return }
         }
         let title = action == "remove" ? DeadCellsWorkbench.removeMutation.titleKey
             : DeadCellsWorkbench.acquireMutation.titleKey
@@ -86,7 +86,7 @@ extension DeadCellsModel {
     var liveEquipmentGeneration: Int? { liveReady ? live?.runId : nil }
     var liveEquipment: [DeadCellsLiveEquipment] { liveReady ? live?.equipment ?? [] : [] }
     var selectedLiveEquipment: DeadCellsLiveEquipment? {
-        selectedEquipmentSlot.flatMap(equippedItem(in:))
+        equipment.selectedEquipmentSlot.flatMap(equippedItem(in:))
     }
 
     func equippedItem(in slot: DeadCellsEquipmentSlot) -> DeadCellsLiveEquipment? {
@@ -95,7 +95,7 @@ extension DeadCellsModel {
 
     func equipmentUnavailableReason(_ command: DeadCellsCommand, item: DeadCellsLiveEquipment?) -> TrainerTextToken? {
         guard liveReady else { return liveValueUnavailableReason }
-        guard selectedEquipmentSlot != nil else { return .init(key: "deadcells.feature.equipment.chooseSlot") }
+        guard equipment.selectedEquipmentSlot != nil else { return .init(key: "deadcells.feature.equipment.chooseSlot") }
         guard let item else { return .init(key: "deadcells.feature.equipment.emptySlot") }
         guard item == selectedLiveEquipment else { return .init(key: "deadcells.live.staleItem") }
         if let issue = unavailableReason(command) { return issue }
