@@ -14,7 +14,9 @@ import Foundation
             "nextRoomReward": "WeaponUpgrade",
         ]
         let clean = Hades2Preferences.normalize(raw, 14)
-        precondition((clean["statLocks"] as! NSDictionary).isEqual(to: ["grasp": 30, "enemyHealth": 175.5]), "\(clean)")
+        let statLocks = clean["statLocks"] as! Fields
+        precondition(statLocks.count == 2 && statLocks["grasp"] as? Int == 30
+                     && statLocks["enemyHealth"] as? Double == 175.5, "\(statLocks)")
         precondition(clean["vitalLocks"] as? [String: [String: Double]] == [
             "health": ["current": 120, "max": 160], "mana": ["current": 0, "max": 90], "armor": ["current": 25],
         ])
@@ -47,7 +49,9 @@ import Foundation
         precondition(current["resourceLocks"] as? [String: Int] == ["Ore": 7] && current["rerollsLock"] is NSNull)
         let enabled = try Hades2Preferences.applying(.setDesired, ["feature": "infiniteMoney", "value": true], to: old)
         let rerolls = try Hades2Preferences.applying(.setDesired, ["feature": "infiniteRerolls", "value": true], to: enabled)
-        precondition(NSDictionary(dictionary: rerolls).isEqual(to: current))
+        let editedDocument = try JSONSerialization.data(withJSONObject: rerolls, options: .sortedKeys)
+        let currentDocument = try JSONSerialization.data(withJSONObject: current, options: .sortedKeys)
+        precondition(editedDocument == currentDocument)
 
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try checkRetiredWorldFields(directory)
