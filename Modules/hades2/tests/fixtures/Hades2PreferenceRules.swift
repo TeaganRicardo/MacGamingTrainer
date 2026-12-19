@@ -55,6 +55,7 @@ import Foundation
 
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try checkRetiredWorldFields(directory)
+        try checkDesiredSchemaBoundary(directory)
         try checkCompatibleReplay(directory)
     }
 
@@ -109,6 +110,52 @@ import Foundation
         let unchanged = try Data(contentsOf: store.path)
         precondition(unchanged == original)
         print("Hades II compatible input: invalid locks excluded from forced replay, alias plan and fake readback verified")
+    }
+
+    static func checkDesiredSchemaBoundary(_ directory: URL) throws {
+        let versions = Hades2Preferences.versions
+        let root = directory.appendingPathComponent("schemas", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let path = root.appendingPathComponent("desired-state.json")
+        let newer = VersionedDocumentStore(path: path, versions: versions, quarantineCorrupt: true)
+        let future = versions.upperBound + 1
+        let opaque = Data("{\"schemaVersion\":\(future), \"godMode\":true,\"unowned\":123456789012345678901}\r\n".utf8)
+        try opaque.write(to: path)
+
+        let defaults = Hades2Preferences.normalize([:], versions.upperBound)
+        let set = try Hades2Preferences.applying(.setDesired, ["feature": "invincibility", "value": true], to: defaults)
+        let reset = try Hades2Preferences.applying(.resetDesired, [:], to: set)
+        let operations: [() throws -> Void] = [
+            { _ = try newer.load() }, { try newer.save(set) }, { try newer.save(reset) },
+        ]
+        for operation in operations {
+            do {
+                try operation()
+                preconditionFailure("newer desired-state format was accepted")
+            } catch BackendStorageError.unsupportedVersion(let version) {
+                precondition(version == future)
+            }
+            let unchanged = try Data(contentsOf: path)
+            precondition(unchanged == opaque, "future desired-state bytes changed")
+        }
+        let afterFuture = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        precondition(!afterFuture.contains { $0.contains(".corrupt-") }, "future schema was treated as corruption")
+
+        for (label, json) in [("string", "\"14\""), ("null", "null"), ("bool", "true")] {
+            let filename = "invalid-\(label).json"
+            let invalid = VersionedDocumentStore(path: root.appendingPathComponent(filename),
+                versions: versions, quarantineCorrupt: true)
+            let bytes = Data("{\"schemaVersion\":\(json), \"godMode\":true}\r\n".utf8)
+            try bytes.write(to: invalid.path)
+            let load = try invalid.load()
+            precondition(load == nil && !FileManager.default.fileExists(atPath: invalid.path.path), label)
+            let files = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            let quarantined = files.filter { $0.hasPrefix(filename + ".corrupt-") }
+            precondition(quarantined.count == 1, label)
+            let preserved = try Data(contentsOf: root.appendingPathComponent(quarantined[0]))
+            precondition(preserved == bytes, label)
+        }
+        print("Hades II durable schema: future reads, edits and resets refused; three invalid version types quarantined byte-for-byte")
     }
 
     static func checkRetiredWorldFields(_ directory: URL) throws {
