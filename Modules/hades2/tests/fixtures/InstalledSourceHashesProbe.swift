@@ -37,7 +37,7 @@ func installedSourceHashes() throws {
     let story = files["storyReset"]!["files"]!["StoryResetData.lua"]!
     let expected = files["questRewardOwners"]!["files"]!
     let staged = Hades2SaveSources.reference(in: manifest)!
-    let expectedResource = WorkerConfiguration.manifestURL.deletingLastPathComponent()
+    let expectedResource = WorkerConfiguration.manifestURL.deletingLastPathComponent().resolvingSymlinksInPath()
         .appendingPathComponent("hades2.installed_source_hashes.json")
     precondition(staged == expectedResource, "the declaration, not the source layout, chooses the resource")
     precondition(Hades2SaveSources.storyHash(staged) == CommandLine.arguments[3])
