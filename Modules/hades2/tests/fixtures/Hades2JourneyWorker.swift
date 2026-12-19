@@ -46,7 +46,7 @@ private final class Hades2TransactionProbe: SaveProvider {
         if mode == "after-reopen" && installedReads == 1 { return keys }
         try record(mode)
         switch mode {
-        case "lost-ack":
+        case "lost-ack", "exit-during-rollback":
             throw SaveFailure.restore("The installed fixture was not acknowledged.")
         case "after-reopen":
             // Second post-install resolve: the codec's exact round-trip already succeeded.
@@ -70,6 +70,18 @@ private final class Hades2TransactionProbe: SaveProvider {
     private func record(_ event: String) throws {
         fired = true
         try Data("\(event) \(installedReads)".utf8).write(to: root.appendingPathComponent("transaction-event"))
+    }
+}
+
+enum Hades2RollbackInterruption {
+    static func beforeReplacement(_ target: String) throws {
+        let root = WorkerConfiguration.base
+        let event = root.appendingPathComponent("transaction-event")
+        guard FileManager.default.fileExists(atPath: event.path),
+              try String(contentsOf: event, encoding: .utf8) == "exit-during-rollback 1" else { return }
+        precondition(target == root.appendingPathComponent("saves/Profile1.sav").path)
+        try Data("exit-during-rollback 2".utf8).write(to: event)
+        exit(73)
     }
 }
 

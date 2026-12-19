@@ -301,12 +301,21 @@ struct Hades2SaveHistory {
                 result.append(unavailable(key, duplicate: error == .ambiguous))
             }
         }
-        if wants("history:run:") {
-            let selected = requested.map { Set($0.compactMap { id -> Int? in
-                guard id.hasPrefix("history:run:") else { return nil }
-                return id.dropFirst("history:run:".count).split(separator: ":").first.flatMap { Int($0) }
-            }) }
-            try owner("RunHistory") { try runRows($0, selected: selected) }
+        let runPrefix = "history:run:"
+        if wants(runPrefix) {
+            let selection = requested.map { ids in
+                var runs = Set<Int>(), traitOwners = Set<Int>()
+                for id in ids where id.hasPrefix(runPrefix) {
+                    let rest = id.dropFirst(runPrefix.count)
+                    guard let index = rest.split(separator: ":", maxSplits: 1).first.flatMap({ Int($0) }) else { continue }
+                    runs.insert(index)
+                    if rest.utf8.starts(with: "\(index):trait:".utf8) {
+                        traitOwners.insert(index)
+                    }
+                }
+                return (runs: runs, traitOwners: traitOwners)
+            }
+            try owner("RunHistory") { try runRows($0, selection: selection) }
         }
         try owner("LifetimeTraitStats") { stats in
             guard wants("history:trait:") else { return [] }
@@ -364,13 +373,13 @@ struct Hades2SaveHistory {
         return result.filter { ids.contains(Data(($0["id"] as! String).utf8)) }
     }
 
-    private func runRows(_ history: LuaValue, selected: Set<Int>?) throws -> [SaveObject] {
+    private func runRows(_ history: LuaValue, selection: (runs: Set<Int>, traitOwners: Set<Int>)?) throws -> [SaveObject] {
         var result = [SaveObject]()
         var runs = [(Int, LuaValue)](), seen = Set<Int>(), duplicates = Set<Int>()
         for (key, run) in history.entries {
             guard case .number(let bits) = key, let index = Int(exactly: Double(bitPattern: bits)), index > 0,
                   case .table = run else { throw Hades2SaveDocument.Lookup.unsupported }
-            if let selected, !selected.contains(index) { continue }
+            if let selection, !selection.runs.contains(index) { continue }
             if seen.insert(index).inserted { runs.append((index, run)) }
             else { duplicates.insert(index) }
         }
@@ -401,8 +410,7 @@ struct Hades2SaveHistory {
                     }
                 }
             }
-            let traitPrefix = (owner + ":trait:").utf8
-            if let requested, !requested.contains(where: { $0.utf8.starts(with: traitPrefix) }) { continue }
+            if let selection, !selection.traitOwners.contains(index) { continue }
             do {
                 guard let cache = try run.child("TraitCache") else { continue }
                 for (id, count, repeated) in named(cache) {

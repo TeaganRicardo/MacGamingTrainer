@@ -47,6 +47,14 @@ def compile_save_fixture(output, harness, *, jsonl=False, history_visits=False):
         return
     with TemporaryDirectory(prefix="mgt-hades2-history-visits-") as scratch:
         instrument_history_visits(worker, Path(scratch), harness_sources)
+        # Interrupt the real rollback immediately before the inverse target replacement.
+        transaction = backend / "Save/SaveTransaction.swift"
+        anchor = "        if baseline == nil { try move(name, holding) }"
+        code = transaction.read_text()
+        assert code.count(anchor) == 1
+        intercepted = Path(scratch) / transaction.name
+        intercepted.write_text(code.replace(anchor, "        try Hades2RollbackInterruption.beforeReplacement(targetPath)\n" + anchor))
+        harness_sources[harness_sources.index(transaction)] = intercepted
         # Observe completed row projections only in the test build, not in the shipping API.
         scenes = worker / "Hades2SaveScenes.swift"
         anchor = "let key = match.key, status = match.status\n            let scene = String(decoding: key, as: UTF8.self)"

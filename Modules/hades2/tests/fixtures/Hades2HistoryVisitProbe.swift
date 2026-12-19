@@ -23,6 +23,7 @@ enum Hades2HistoryVisitProbe {
     }
 
     static func profile(_ base: URL) throws {
+        try exercise()
         let document = try Hades2SaveDocument(Data(contentsOf: base.appendingPathComponent("saves/Profile1.sav")))
         let run = try String(contentsOf: base.appendingPathComponent("measured-run.txt"), encoding: .utf8)
         let state = try document.gameState()
@@ -69,7 +70,7 @@ enum Hades2HistoryVisitProbe {
     private static func number(_ value: Double) -> LuaValue { .number(bits: value.bitPattern) }
     private static func table(_ entries: [LuaValue.Entry]) -> LuaValue { .table(array: 0, entries: entries) }
 
-    static func exercise() throws {
+    private static func exercise() throws {
         for (runs, traits) in [(32, 16), (64, 16), (128, 16), (2, 32), (2, 64), (2, 128)] {
             let input = table([(text("RunHistory"), table((1 ... runs).map { index in
                 (number(Double(index)), table([
@@ -93,7 +94,6 @@ enum Hades2HistoryVisitProbe {
             let mixedVisits = mixedWork["named"]!
             precondition(Set(mixed.map { $0["id"] as! String }) == Set([result, trait]))
             precondition(mixed.first { $0["id"] as? String == trait }?["value"] as? Double == 0)
-            print("history_physical_visits runs=\(runs) traits=\(traits) result=\(resultVisits) mixed=\(mixedVisits)")
             precondition(resultVisits == 0, "A Result lookup traversed unrelated history traits")
             precondition(mixedVisits == traits, "Only the explicitly requested trait owner should be traversed")
         }

@@ -102,9 +102,16 @@ class Workspace(SwiftSaveCase):
         regular = {row["rawId"]: row for row in self.query("resources")["items"]}
         assert regular["CardUpgradePoints"]["value"] == 7 and regular["GiftPoints"]["value"] == 9
         assert "Money" not in regular and "resource:UnmodeledCurrency" not in {row["id"] for row in regular.values()}
+        resource_search = self.query("entities", scope="resources", search="UnmodeledCurrency")
+        assert resource_search["total"] == 1
+        resource, = resource_search["entities"]
+        unknown_resource, = resource["items"]
+        path = ["GameState", "Resources", "UnmodeledCurrency"]
         discovery = self.query("discover", search="UnmodeledCurrency")["items"]
-        unknown = next(row for row in discovery if row.get("path") == ["GameState", "Resources", "UnmodeledCurrency"])
-        assert unknown["domain"] == "advanced" and unknown["editable"] and unknown["warning"]
+        unknown_discovery = next(row for row in discovery if row.get("path") == path)
+        for unknown in (unknown_resource, unknown_discovery):
+            assert unknown["path"] == path
+            assert unknown["domain"] == "advanced" and unknown["editable"] and unknown["warning"]
         stats = {row["rawId"]: row for row in self.query("playerStats")["items"]}
         assert set(stats) == {"GameplayTime", "TotalTime", "TotalRequiredEnemyKills"}
         assert (stats["GameplayTime"]["value"], stats["TotalTime"]["value"], stats["TotalRequiredEnemyKills"]["value"]) == (123.5, 456.25, 789)

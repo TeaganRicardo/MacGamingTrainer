@@ -180,18 +180,26 @@ class SaveTransactions(unittest.TestCase):
             self.installed(600)
 
     def test_process_loss_never_replays_uncertain_install(self):
+        self.verify_interruption("exit-after-install", 1)
+
+    def test_process_loss_during_rollback_retains_recovery(self):
+        self.verify_interruption("exit-during-rollback", 2)
+
+    def verify_interruption(self, mode, write_point):
         with self.assertRaisesRegex(RuntimeError, "worker closed stdout"):
-            with self.run_worker("exit-after-install"):
+            with self.run_worker(mode):
                 self.stage(700)
                 self.send("apply")
         assert self.session.process.returncode == 73
-        assert (self.base / "transaction-event").read_text() == "exit-after-install 1"
+        assert (self.base / "transaction-event").read_text() == f"{mode} {write_point}"
         self.installed(700)
         after_loss = self.path.read_bytes()
         with self.run_worker() as reopened:
             recovery = reopened["recoveryPath"]
             assert reopened["recoveryUnresolved"] and reopened["recoveryPaths"] == [recovery]
             self.verify_recovery(recovery)
+            assert self.send("review")["actionCount"] == 0
+            assert self.path.read_bytes() == after_loss
             self.stage(701)
             assert self.send("apply", refused="rollback_failed")["recoveryPath"] == recovery
             assert self.path.read_bytes() == after_loss
