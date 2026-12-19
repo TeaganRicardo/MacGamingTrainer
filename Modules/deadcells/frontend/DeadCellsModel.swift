@@ -29,7 +29,9 @@ final class DeadCellsModel: TrainerHostModel {
     @ObservationIgnored private var connectionChange: ConnectionChange?
     private var terminationTarget: TrainerTargetObservation?
     private var runtimeIssue: TrainerTextToken?
-    @ObservationIgnored private var startupProbe: Task<Void, Never>?
+    @ObservationIgnored private var runProbe: Task<Void, Never>?
+    /// How long a wait for a run is polled quickly, for a game that is just starting.
+    @ObservationIgnored var quickRunProbe: Duration = .seconds(20)
 
     private(set) var runGeneration: UInt64 = 0 {
         didSet { settings.retireRun() }
@@ -174,7 +176,7 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     isolated deinit {
-        startupProbe?.cancel()
+        runProbe?.cancel()
         launchRetry?.cancel()
         if let statusObserver { services.session.removeStatusObserver(statusObserver) }
     }
@@ -194,7 +196,6 @@ final class DeadCellsModel: TrainerHostModel {
         send(.liveState, operation: "host.connectGame", announceSuccess: false, completion: { [weak self] success in
             guard let self, success else { return }
             self.equipment.loadOfficialItemDescriptionsIfMissing(using: self.backendSession)
-            if self.live?.phase == .waiting { self.startStartupProbe() }
         })
     }
 
@@ -217,7 +218,7 @@ final class DeadCellsModel: TrainerHostModel {
 
     func beginTerminationFromHost() {
         terminationTarget = services.targetObservation
-        stopStartupProbe()
+        stopRunProbe()
     }
 
     func prepareForTermination(completion: @escaping () -> Void) {
@@ -290,10 +291,7 @@ final class DeadCellsModel: TrainerHostModel {
                     self?.stopWaitingForLaunch()
                 }
             }
-            if success {
-                self.equipment.loadOfficialItemDescriptionsIfMissing(using: self.backendSession)
-                if self.live?.phase == .waiting { self.startStartupProbe() }
-            }
+            if success { self.equipment.loadOfficialItemDescriptionsIfMissing(using: self.backendSession) }
         })
     }
 
@@ -311,12 +309,16 @@ final class DeadCellsModel: TrainerHostModel {
         if !detached, sessionPID != nil { refreshFromHost() }
     }
 
-    private func startStartupProbe() {
-        stopStartupProbe()
-        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
-        startupProbe = Task { @MainActor [weak self] in
-            while !Task.isCancelled && ContinuousClock.now < deadline {
-                do { try await Task.sleep(for: .milliseconds(400)) } catch { break }
+    /// Keep reading a game that is outside a run until a run starts. Settings
+    /// chosen beforehand are applied then, and the player is in the game, not
+    /// in this window, so nothing else would notice the run.
+    private func startRunProbe() {
+        guard runProbe == nil, terminationTarget == nil, !detached else { return }
+        let quickUntil = ContinuousClock.now.advanced(by: quickRunProbe)
+        runProbe = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                let interval: Duration = ContinuousClock.now < quickUntil ? .milliseconds(400) : .seconds(2)
+                do { try await Task.sleep(for: interval) } catch { break }
                 guard let self, self.live?.phase == .waiting, let pid = self.live?.pid else { break }
                 // A launch-owned executable need not have an NSWorkspace
                 // application record. Let Core's existing PID/path probe admit it.
@@ -326,15 +328,21 @@ final class DeadCellsModel: TrainerHostModel {
                 // or a worker restart, can release the old process's lock.
                 guard self.target.processIdentifier == pid, !self.admission.requiresTargetRestart else { continue }
                 if self.unavailableReason(.liveState) == nil {
-                    self.send(.liveState, operation: "host.refreshStatus", announceSuccess: false)
+                    self.send(.liveState, operation: "host.refreshStatus", announceSuccess: false, reply: { [weak self] in
+                        // The worker refuses this process until the game restarts.
+                        guard let self, let failure = $0.failure, self.live?.phase == .waiting,
+                              failure.outcomeUnknown || failure.code == "restart_required" else { return }
+                        self.clearLiveObservation()
+                        self.runtimeIssue = .init(key: failure.presentation, arguments: failure.presentationArguments)
+                    })
                 }
             }
         }
     }
 
-    private func stopStartupProbe() {
-        startupProbe?.cancel()
-        startupProbe = nil
+    private func stopRunProbe() {
+        runProbe?.cancel()
+        runProbe = nil
     }
 
     // MARK: Observed gameplay
@@ -431,7 +439,7 @@ final class DeadCellsModel: TrainerHostModel {
                 default: break
                 }
             }
-            if observation.phase != .waiting { stopStartupProbe() }
+            if observation.phase != .waiting { stopRunProbe() }
             let runChanged = live?.pid != observation.pid || live?.runId != observation.runId
                 || (live?.phase == .ready) != (observation.phase == .ready)
             if runChanged {
@@ -446,6 +454,7 @@ final class DeadCellsModel: TrainerHostModel {
                 observation.retainWardrobeChoices(from: live)
             }
             if live != observation { live = observation }
+            if observation.phase == .waiting { startRunProbe() }
             if !detached, observation.phase == .ready, runChanged || selectedLiveEquipment == nil {
                 equipment.selectedEquipmentSlot = observation.equipment?.first.flatMap { DeadCellsEquipmentSlot(rawValue: $0.slot) }
             }
@@ -474,7 +483,7 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     private func clearLiveObservation(rechecking pid: Int32? = nil, retiringWorker: Bool = false) {
-        stopStartupProbe()
+        stopRunProbe()
         if live != nil { runGeneration &+= 1 }
         live = nil
         equipment.selectedEquipmentSlot = nil
