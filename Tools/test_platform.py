@@ -28,14 +28,14 @@ HOSTED_SECONDS = {
     'tests/test_core_host_lifecycle_macos.py': 25,
     'tests/test_reference_fixture_session_integration.py': 25,
     'Modules/hades2/tests/test_hades2_direct_attach_macos.py': 24,
-    'tests/test_core_save_manager_macos.py': 23,
+    'tests/test_core_save_manager_macos.py': 31,
     'tests/test_backend_request_outcomes.py': 20,
     'Modules/deadcells/tests/test_deadcells_worker_offline_contract.py': 16,
     'Modules/hades/tests/test_hades_worker_save_replay.py': 16,
     'Modules/deadcells/tests/test_deadcells_direct_session.py': 14,
     'tests/test_multi_game_context_state.py': 10,
     'Modules/deadcells/tests/test_deadcells_worker_offline.py': 10,
-    'tests/test_core_generic_save_editor_macos.py': 8,
+    'tests/test_core_generic_save_editor_macos.py': 16,
     'Modules/hades/tests/test_hades_rosetta_mailbox_macos.py': 6,
 }
 DEFAULT_SECONDS = 5
