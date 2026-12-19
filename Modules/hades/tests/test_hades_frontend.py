@@ -3168,10 +3168,39 @@ private func pump(_ seconds: TimeInterval = 0.05) {
         _ = editor.commit(statsRow, text: "9007199254740993", workspace: pinnedWorkspace)
         check(commands().count == beforeStatsReject && editor.failures["entry:statistics"] != nil,
               "unrepresentable integer was rounded and staged")
+        func editStatistic(_ input: String) {
+            editor.editingChanged(statsRow.id, baseline: statsRow.baselineGeneration, active: true)
+            editor.updateTextDraft(input, for: statsRow.id, baseline: statsRow.baselineGeneration)
+            let normalized = editor.commit(statsRow, text: input, workspace: pinnedWorkspace)
+            editor.updateTextDraft(normalized, for: statsRow.id, baseline: statsRow.baselineGeneration)
+            editor.editingChanged(statsRow.id, baseline: statsRow.baselineGeneration, active: false)
+        }
+        let appliesBeforeDraft = commands().filter { $0["command"] as? String == "save_editor_apply" }.count
+        // Both edits run in the same main-actor turn: the earlier receipt cannot
+        // run until after the later binding and validation have been delivered.
+        editStatistic("42.0")
+        check(editor.busy && editor.canEdit(statsRow), "pending row stopped accepting inline edits")
+        editStatistic("oops")
+        wait("earlier stage acknowledged") {
+            !editor.busy && !editor.queryLoading && editor.review.actions.first?.typedValue == .number(42)
+        }
+        check(editor.textDrafts[statsRow.id] == "oops" && editor.hasFailedDraft(statsRow) && !editor.canApply
+              && editor.failures[statsRow.id]?.key == "hades.saveEditor.invalidValue",
+              "older stage retired a newer invalid draft or enabled Apply")
+        editor.apply(baseline: statsRow.baselineGeneration)
+        editor.unstage(statsRow.id, baseline: statsRow.baselineGeneration)
+        editStatistic("still invalid")
+        wait("earlier unstage acknowledged") { !editor.busy && !editor.queryLoading && editor.review.count == 0 }
+        check(editor.textDrafts[statsRow.id] == "still invalid" && editor.hasFailedDraft(statsRow)
+              && commands().filter { $0["command"] as? String == "save_editor_apply" }.count == appliesBeforeDraft,
+              "older unstage dropped a newer draft or invalid Apply reached the worker")
+
         let preciseStatistic = 123.45678901234567
-        _ = editor.commit(statsRow, text: String(preciseStatistic), workspace: pinnedWorkspace)
+        editStatistic(String(preciseStatistic) + "0")
         wait("precise statistics staged") { !editor.busy && editor.review.count == 1 }
         check(editor.review.actions.first?.typedValue == .number(preciseStatistic), "Changes lost decimal precision")
+        check(editor.textDrafts[statsRow.id] == nil && !editor.hasFailedDraft(statsRow) && editor.canApply,
+              "current receipt did not retire its own normalized draft and restore Apply")
 
         saveState["editorOldReviewReply"] = true
         try JSONSerialization.data(withJSONObject: saveState).write(to: stateURL, options: .atomic)
