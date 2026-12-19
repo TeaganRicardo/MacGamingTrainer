@@ -32,5 +32,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-swift-template-") as temporary:
     rejected = tool(checkout, "product_support.py", MODULE_ID, check=False)
     assert rejected.returncode == 2 and "swiftWorker" in rejected.stderr
     subprocess.run(["swift", "test", "--package-path", str(ROOT), "--scratch-path", str(root / "swiftpm"),
-                    "--filter", "ReferenceTests"], env=dict(os.environ, MGT_SWIFTPM_MODULES=MODULE_ID), check=True)
+                    "--manifest-cache", "none", "--filter", "ReferenceTests"], env=dict(os.environ, MGT_SWIFTPM_MODULES=MODULE_ID), check=True)
 print("swift_reference_template_ok")

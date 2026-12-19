@@ -43,7 +43,8 @@ if sys.argv[1] == "lipo":
 else:
     assert sys.argv[1:3] == ["swift", "build"] and option("--configuration") == "release"
     assert Path(option("--package-path")) == Path(__file__).parent
-    assert option("--sdk") == os.environ["SDKROOT"]
+    assert option("--manifest-cache") == "none"
+    assert Path(option("--sdk")) == Path(__file__).parent / "Mac OS.sdk"
     assert sys.argv[sys.argv.index("-Xswiftc"):][:4] == [
         "-Xswiftc", "-Xclang-linker", "-Xswiftc", "-isysroot" + option("--sdk")]
     products = Path(option("--scratch-path")) / "build output"
@@ -69,8 +70,8 @@ else:
                          "app": {"executable": "Selected App"}}
             contents = root / ",".join(ids) / "Contents"
             with patch.dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
-                            MGT_SWIFTPM_MODULES="unrelated", SDKROOT=str(root / "Mac OS.sdk")):
-                build_swiftpm_products(selection, contents, root)
+                            MGT_SWIFTPM_MODULES="unrelated"):
+                build_swiftpm_products(selection, contents, root, str(root / "Mac OS.sdk"))
             helpers = contents / "Helpers"
             assert {p.name for p in helpers.iterdir()} == {f"{game}-worker" for game in ids}
             host = contents / "MacOS/Selected App"

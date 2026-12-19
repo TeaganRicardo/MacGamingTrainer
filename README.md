@@ -65,7 +65,7 @@ MGT_SWIFTPM_MODULES=reference_fixture swift test --filter ReferenceTests
 ./build.sh --swiftpm hades
 ```
 
-The second command limits the graph to the portable Host, storage and Reference worker. Packaging with `--swiftpm` uses indexed Swift sources for the selection and the existing native library, resource staging, signing and verification steps. The regular release build stays in place through the [migration cleanup](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729).
+The second command limits the graph to the portable Host, storage and Reference worker. After changing `app.json` or a module’s `module.json`, use `swift build --manifest-cache none` or `swift test --manifest-cache none` to read the new declarations. This still reuses compiled objects. Packaging with `--swiftpm` uses indexed Swift sources for the selection and the existing native library, resource staging, signing and verification steps. The regular release build stays in place through the [migration cleanup](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729).
 
 ## Repository guide
 

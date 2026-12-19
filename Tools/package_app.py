@@ -68,7 +68,7 @@ def _assemble_executable(destination: Path, slices: list[Path]) -> None:
     destination.chmod(0o755)
 
 
-def build_swiftpm_products(selection: dict, contents: Path, root: Path) -> None:
+def build_swiftpm_products(selection: dict, contents: Path, root: Path, sdk: str) -> None:
     """Build one selected package graph per architecture and stage only its App and workers."""
     from build_inputs import runtime_source_files
     from swift_module_layout import SWIFT_APP_MODULE
@@ -91,9 +91,10 @@ def build_swiftpm_products(selection: dict, contents: Path, root: Path) -> None:
         scratch = root / ".build" / "packaging" / modules / arch
         # Swift Build can drop SDKROOT from the final Clang invocation. Give
         # Clang the same SDK as Swift so it reads the linked SDK from SDKSettings.
-        sdk = environment["SDKROOT"]
+        # Package.swift also reads app.json and module.json, which SwiftPM's
+        # manifest cache does not track. Keep caching compiled products.
         command = ["xcrun", "swift", "build", "--package-path", root, "--scratch-path", scratch,
-                   "--configuration", "release", "--arch", arch, "--sdk", sdk,
+                   "--manifest-cache", "none", "--configuration", "release", "--arch", arch, "--sdk", sdk,
                    "-Xswiftc", "-Xclang-linker", "-Xswiftc", f"-isysroot{sdk}"]
         subprocess.run(command, env=environment, check=True)
         output = subprocess.check_output([*command, "--show-bin-path"], env=environment, text=True)
@@ -415,7 +416,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             for line in prepare_swift_inputs(args.manifest, args.root, args.generated, args.lists):
                 print(line)
         elif args.command == "build-swiftpm-products":
-            build_swiftpm_products(json.loads(args.manifest.read_text(encoding="utf-8")), args.contents, ROOT)
+            build_swiftpm_products(json.loads(args.manifest.read_text(encoding="utf-8")), args.contents, ROOT,
+                                   os.environ["SDKROOT"])
         elif args.command == "build-swift-workers":
             selection = json.loads(args.manifest.read_text(encoding="utf-8"))
             build_swift_workers(selection, args.contents, args.compiler, typecheck=args.typecheck)
