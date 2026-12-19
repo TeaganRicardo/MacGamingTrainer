@@ -1,0 +1,151 @@
+import Foundation
+import Observation
+import TrainerCore
+
+@MainActor
+@Observable
+final class DeadCellsManagement {
+    private(set) var diagnostics: [TrainerDiagnosticCheck] = []
+    var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
+    var shortcutSettingsPresented = false
+    var diagnosticsPresented = false
+
+    func clearDiagnostics() { diagnostics = [] }
+
+    func apply(_ report: Any?) {
+        guard let report = report as? [String: Any], let checks = report["checks"] as? [[String: Any]] else { return }
+        diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
+    }
+}
+
+extension DeadCellsModel {
+    func makeSettingsEditor(snapshotID: String? = nil) -> TrainerToolWindowContent {
+        TrainerSaveEditorModel.makeWindow(
+            session: backendSession, snapshotID: snapshotID, titleKey: "deadcells.saveEditor.title",
+            domainIcons: [
+                "progression": .unlock, "checkpoint": .flag,
+                "assist": .medicalShield, "assistCurrent": .heart,
+                "options": .settings, "custom": .controls,
+            ]
+        )
+    }
+
+    // MARK: Profiles and diagnostics
+
+    func listProfiles() {
+        send(.listProfiles, operation: "deadcells.manage.profiles", announceSuccess: false)
+    }
+
+    func saveProfile(_ name: String, completion: ((Bool) -> Void)? = nil) {
+        profileSection.clearWarning()
+        send(
+            .saveProfile(name: name, shortcuts: shortcuts.payload()),
+            operation: "deadcells.profile.saveCurrent",
+            completion: completion
+        )
+    }
+
+    func loadProfile(_ name: String) {
+        guard unavailableReason(.loadProfile) == nil else { return }
+        profileSection.clearWarning()
+        send(.loadProfile(name: name), operation: "deadcells.profile.load", completion: { [weak self] success in
+            guard success, let self else { return }
+            self.profileGeneration &+= 1
+            if self.liveReady { self.refreshFromHost() }
+        })
+    }
+
+    func deleteProfile(_ name: String) {
+        send(.deleteProfile(name: name), operation: "host.delete")
+    }
+
+    func runDiagnostics() {
+        send(.diagnostics, operation: "deadcells.manage.diagnostics", announceSuccess: false)
+    }
+
+    func openDiagnostics() {
+        guard hostActionsEnabled else { return }
+        management.diagnosticsPresented = true
+        runDiagnostics()
+    }
+
+    func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
+        send(
+            .diagnostics,
+            operation: "deadcells.diagnostics.export",
+            announceSuccess: false,
+            reply: { [weak self] reply in
+                self?.services.exportDiagnosticReply(reply, report: { $0["diagnostics"] as? [String: Any] },
+                                                     saveHandler: saveHandler)
+            }
+        )
+    }
+
+    // MARK: Shortcuts
+
+    func shortcutText(_ action: DeadCellsShortcutAction) -> String {
+        shortcuts.chord(action).displayText
+    }
+
+    func runShortcutText(_ id: String) -> String? {
+        DeadCellsShortcutAction(rawValue: id).map { shortcutText($0) }
+    }
+
+    @discardableResult
+    func setShortcut(_ action: DeadCellsShortcutAction, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {
+        switch shortcuts.set(action, chord: chord) {
+        case .applied:
+            installShortcuts()
+            return .applied
+        case .conflict(let conflict):
+            return .conflict(actionID: conflict.rawValue)
+        case .storageUnavailable:
+            return .rejected(messageKey: "host.hotkeys.layoutUnavailable")
+        }
+    }
+
+    func resetShortcuts() {
+        guard shortcuts.reset() else { return }
+        installShortcuts()
+    }
+
+    var shortcutEditingUnavailableKey: String? {
+        shortcuts.canEdit ? nil : "host.hotkeys.layoutUnavailable"
+    }
+
+    func installShortcuts() {
+        hotkeys.register(
+            DeadCellsShortcutStore.orderedActions.map {
+                HotkeyBinding(actionID: $0.rawValue, chord: shortcuts.chord($0))
+            }
+        )
+    }
+
+    func performShortcut(_ rawValue: String) {
+        guard !management.shortcutSettingsPresented, let action = DeadCellsShortcutAction(rawValue: rawValue) else {
+            return
+        }
+        switch action {
+        case .infiniteHealth:
+            guard desiredUnavailableReason == nil else { return }
+            setInfiniteHealth(!infiniteHealthEnabled)
+        case .decreaseGameSpeed, .increaseGameSpeed:
+            let delta = action == .decreaseGameSpeed ? -DeadCellsGameSpeed.step : DeadCellsGameSpeed.step
+            let range = gameSpeedRange
+            setGameSpeed(min(range.upperBound, max(range.lowerBound, gameSpeed + delta)))
+        case .disableAll:
+            disableAll()
+        case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .revealHidden, .freeMovement, .ignoreDoorConditions, .noSkillCooldowns, .noKnockback,
+             .oneHitKills, .invisible, .rapidFire, .infiniteGold, .infiniteCells, .infiniteAmmo:
+            toggleLiveFeature(action.rawValue)
+        case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .activateTeleporters, .refreshShop,
+             .teleportToExit, .restockShop:
+            performRunShortcut(action.rawValue)
+        }
+    }
+
+    func applyProfileMetadata(_ payload: [String: Any]) {
+        profileSection.applyReply(payload, applyShortcuts: { shortcuts.applyProfile($0) },
+                                  installShortcuts: installShortcuts)
+    }
+}

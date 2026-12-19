@@ -33,7 +33,7 @@ struct DeadCellsValuesSection: View {
         case live(LiveField), ammo(String, Int?), multiplier(DeadCellsLocalMultiplier), cellsMultiplier
     }
 
-    @Bindable var model: DeadCellsModel
+    let model: DeadCellsModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var focusedField: Field?
@@ -43,7 +43,7 @@ struct DeadCellsValuesSection: View {
         let section = DeadCellsWorkbenchSection.values
         TrainerSection(title: text(section.titleKey), icon: section.icon) {
             TrainerDisclosureButton(
-                isExpanded: $model.numericControlsExpanded,
+                isExpanded: Bindable(model.settings).numericControlsExpanded,
                 expandTitle: text("deadcells.section.expand"),
                 collapseTitle: text("deadcells.section.collapse")
             )
@@ -51,7 +51,7 @@ struct DeadCellsValuesSection: View {
         } content: {
             VStack(spacing: 0) {
                 TrainerMetricGrid { primaryValues }
-                TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
+                TrainerDisclosure(isExpanded: model.settings.numericControlsExpanded) {
                     TrainerMetricGrid { expandedValues }
                         .padding(.top, 12)
                 }

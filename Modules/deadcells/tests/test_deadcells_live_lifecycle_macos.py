@@ -423,7 +423,7 @@ if mode == "host-transitions" || mode == "transitions" {
             model.commitValueEdit(.value("money", draft))
             precondition(model.liveValue("money") == oldGold, "draft replaced observation before receipt")
         }
-        if step == "slot" { model.selectedEquipmentSlot = .backpack }
+        if step == "slot" { model.equipment.selectedEquipmentSlot = .backpack }
         try Data().write(to: home.appendingPathComponent("release-" + step))
         wait("read did not settle: \(step)") { !model.busy && (step != "slot" || model.liveValue("money") == 73) }
     }
@@ -435,23 +435,23 @@ if mode == "host-transitions" || mode == "transitions" {
     checkOwner(12, 41, 7, ["IceShield"])
     try refresh("slot", draft: 73)
     checkOwner(12, 41, 73, ["IceShield"])
-    precondition(model.progressionOwner == owner && model.selectedEquipmentSlot == .backpack)
+    precondition(model.progressionOwner == owner && model.equipment.selectedEquipmentSlot == .backpack)
     precondition(model.selectedLiveEquipment?.token == 3 && !model.liveEquipment.contains(original))
-    model.selectedEquipmentSlot = .primary
+    model.equipment.selectedEquipmentSlot = .primary
     precondition(model.selectedLiveEquipment?.token == 8 && model.selectedLiveEquipment?.itemId == "IceShield")
     model.setLiveGearLevel(9, item: original)
     precondition(!model.busy, "retired slot action was admitted")
-    model.selectedEquipmentSlot = .backpack
+    model.equipment.selectedEquipmentSlot = .backpack
     try refresh("profile", draft: 74)
     checkOwner(12, 42, 73, ["Whip"])
     precondition(model.progressionOwner != owner && model.runGeneration == owner.run)
-    precondition(model.selectedEquipmentSlot == .backpack)
+    precondition(model.equipment.selectedEquipmentSlot == .backpack)
     try refresh("run", draft: 75)
     checkOwner(13, 42, 11, ["IceShield", "Whip"])
-    precondition(model.runGeneration != owner.run && model.selectedEquipmentSlot == .primary)
+    precondition(model.runGeneration != owner.run && model.equipment.selectedEquipmentSlot == .primary)
     precondition(model.liveEquipment.map(\.token) == [8] && model.selectedLiveEquipment?.token == 8)
     try refresh("exit", draft: 76)
-    precondition(model.live == nil && !model.connected && model.selectedEquipmentSlot == nil)
+    precondition(model.live == nil && !model.connected && model.equipment.selectedEquipmentSlot == nil)
     precondition(model.liveEquipment.isEmpty && model.liveDiscoveryChoices == nil)
     try FileManager.default.removeItem(at: home.appendingPathComponent("native.pid"))
     monitor.refresh()
@@ -563,7 +563,7 @@ if mode.hasPrefix("held-") {
     }
     model.setInfiniteHealth(true)
     model.setLocalMultiplier(.movementSpeed, 1.75)
-    wait("acknowledge settings before reset") { !model.busy && model.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75 }
+    wait("acknowledge settings before reset") { !model.busy && model.settings.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75 }
 
     if profile { model.loadProfile("Off") } else { model.disableAll() }
     wait("worker committed before the Host received its receipt") {
@@ -572,13 +572,13 @@ if mode.hasPrefix("held-") {
     precondition(model.infiniteHealthEnabled)
     if newer {
         precondition(model.setGameSpeed(speed))
-        precondition(model.gameSpeed == speed && model.acknowledgedGameSpeed == 1)
+        precondition(model.gameSpeed == speed && model.settings.acknowledgedGameSpeed == 1)
     }
     let pidFile = home.appendingPathComponent("native.pid")
     try "4321".write(to: pidFile, atomically: true, encoding: .ascii)
     monitor.refresh()
     try Data().write(to: home.appendingPathComponent("release-settings"))
-    wait("receipt and any later queued edit settled") { !model.busy && !model.infiniteHealth && model.acknowledgedGameSpeed == speed }
+    wait("receipt and any later queued edit settled") { !model.busy && !model.settings.infiniteHealth && model.settings.acknowledgedGameSpeed == speed }
     func checkOffline() {
         precondition(model.live == nil && !model.connected && !model.infiniteHealthEnabled)
         precondition(model.localMultiplier(.movementSpeed) == movement && model.gameSpeed == speed)
@@ -612,7 +612,7 @@ if mode == "clean" {
     model.setInfiniteHealth(true)
     model.setLocalMultiplier(.movementSpeed, 1.75)
     wait("worker acknowledged prelaunch preferences") {
-        !model.busy && model.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75
+        !model.busy && model.settings.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75
     }
     var saved = false
     model.saveProfile("Recovery") { saved = $0 }
@@ -624,7 +624,7 @@ if mode == "clean" {
     }
     model.refreshFromHost()
     wait("read restored settings from the replacement") { !model.busy }
-    precondition(!model.connected && model.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75)
+    precondition(!model.connected && model.settings.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75)
     precondition(!model.featurePresentation(DeadCellsCheats.infiniteHealth).active && model.gameSpeed == 1)
 
     func restartAndRead() {
@@ -635,13 +635,13 @@ if mode == "clean" {
         wait("read replacement state") { !model.busy }
     }
     model.disableAll()
-    wait("reset supersedes snapshot") { !model.busy && !model.infiniteHealth }
+    wait("reset supersedes snapshot") { !model.busy && !model.settings.infiniteHealth }
     restartAndRead()
-    precondition(!model.infiniteHealth && model.localMultiplier(.movementSpeed) == 1)
+    precondition(!model.settings.infiniteHealth && model.localMultiplier(.movementSpeed) == 1)
     model.loadProfile("Recovery")
-    wait("profile supersedes reset") { !model.busy && model.infiniteHealth }
+    wait("profile supersedes reset") { !model.busy && model.settings.infiniteHealth }
     restartAndRead()
-    precondition(model.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75)
+    precondition(model.settings.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75)
     precondition(requests().isEmpty)
 }
 context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
@@ -779,7 +779,7 @@ if mode.hasPrefix("disconnect-") {
         precondition(monitor.targetObservation.processIdentifier == 1234)
         precondition(model.live == nil && !model.connected && model.runGeneration != generation,
                      "a new launch retained the previous run for the same PID")
-        precondition(model.selectedEquipmentSlot == nil && model.liveValue("money") == nil)
+        precondition(model.equipment.selectedEquipmentSlot == nil && model.liveValue("money") == nil)
     }
     try Data().write(to: home.appendingPathComponent("release-scroll"))
     wait("the scroll request lane should settle") { !model.busy }
@@ -878,10 +878,10 @@ if mode == "clean" {
         precondition(result.isAvailable == (key == nil) && result.canNavigate)
         precondition(result.unavailableReason == reason.map { localization.string($0) })
     }
-    precondition(model.selectedEquipmentSlot == .primary)
-    model.selectedEquipmentSlot = DeadCellsEquipmentSlot(rawValue: "not-a-slot")
+    precondition(model.equipment.selectedEquipmentSlot == .primary)
+    model.equipment.selectedEquipmentSlot = DeadCellsEquipmentSlot(rawValue: "not-a-slot")
     for action in actions { checkGearAvailability(action, reason: "deadcells.feature.equipment.chooseSlot") }
-    model.selectedEquipmentSlot = .backpack
+    model.equipment.selectedEquipmentSlot = .backpack
     for action in actions { checkGearAvailability(action, reason: "deadcells.feature.equipment.emptySlot") }
     let equipped = model.liveEquipment[0]
     let before = requests()
@@ -889,12 +889,12 @@ if mode == "clean" {
     model.reforgeLiveEquipment(equipped)
     precondition(!model.busy && requests() == before, "empty backpack retargeted a gear action")
 
-    model.selectedEquipmentSlot = .amulet
+    model.equipment.selectedEquipmentSlot = .amulet
     checkGearAvailability(actions[0], reason: nil)
     checkGearAvailability(actions[1], reason: "deadcells.feature.equipment.amuletQualityUnavailable")
     checkGearAvailability(actions[2], reason: nil)
     checkGearAvailability(actions[3], reason: "deadcells.feature.equipment.amuletReforgeUnavailable")
-    model.selectedEquipmentSlot = .primary
+    model.equipment.selectedEquipmentSlot = .primary
     for action in actions { checkGearAvailability(action, reason: nil) }
     let start = requests().count
     func compatibleChoices() -> [DeadCellsLiveChoice]? {
