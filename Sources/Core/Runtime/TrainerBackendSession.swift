@@ -250,7 +250,10 @@ package final class TrainerBackendSession {
         scopedLogRequestIDs.append(requestID)
     }
 
-    func acceptsCurrentReply(_ reply: BackendReply) -> Bool {
+    /// True only when Core accepted the reply scope and its admission still
+    /// belongs to the current target observation. A successful independent
+    /// reply can settle without satisfying that freshness check.
+    package func acceptsCurrentReply(_ reply: BackendReply) -> Bool {
         reply.targetAccepted && reply.admittedObservation == targetObservationID
     }
 

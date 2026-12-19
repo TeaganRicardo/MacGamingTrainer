@@ -318,7 +318,8 @@ private func checkReplyCallbacks(args: [String]) throws {
         fail("a matching PID superseded the observation epoch")
     }
     let independent = scoped("independent profile", ["kind": "independent"], ["profile": "stored"], retireSamePID: true)
-    if applied.last?["profile"] as? String != "stored" || session.acceptsCurrentReply(independent) {
+    if !independent.targetAccepted || applied.last?["profile"] as? String != "stored"
+        || session.acceptsCurrentReply(independent) {
         fail("an independent result was lost or reused as a diagnostic")
     }
     let staleError = scoped("retired error with committed receipt", ["kind": "process", "pid": 42],
