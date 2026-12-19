@@ -137,7 +137,7 @@ var keys = workbench.all.map(\.titleKey) + workbench.all.compactMap(\.detailKey)
 keys += withAction.map { $0.titleKey + ".action" }
 keys += DeadCellsCheats.runActions.map { $0.label.rawKey + ".action" }
 keys += DeadCellsCheats.catalog.definitions.compactMap { $0.help?.rawKey }
-keys += ["deadcells.status.notLoaded"]
+keys += ["deadcells.feature.unlockRune.owned", "deadcells.feature.unlockRune.unavailable"]
 for language in [TrainerPresentationLanguage.en, .zhCN] {
     localization.language = language
     for key in keys where localization.string(key) == key {
@@ -398,6 +398,175 @@ wait("Workshop Export did not present its source and export buttons") {
         && namedNativeControl(root, role: "AXButton", name: exportTitle)?.enabled == false
 }
 context.toolWindows.closeAll()
+
+// Constant-height, muted-suffix, and non-overflowing UI checks for
+// DeadCellsProgressionSection (rune row) and DeadCellsEquipmentSection (spawn panel).
+do {
+    let uiWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 1200),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+    uiWindow.isReleasedWhenClosed = false
+    model.hostTargetLifetimeChanged(observation: TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 4242))
+    defer {
+        model.hostTargetLifetimeChanged(observation: TrainerTargetObservation(isRunning: false, launchGeneration: 0))
+        uiWindow.contentView = nil
+        uiWindow.close()
+    }
+    func uiPopup(in view: NSView, _ id: String) -> NSPopUpButton? {
+        if let button = view as? NSPopUpButton, button.accessibilityIdentifier() == id { return button }
+        return view.subviews.lazy.compactMap { uiPopup(in: $0, id) }.first
+    }
+    func uiFields(in view: NSView) -> [NSTextField] {
+        ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(uiFields(in:))
+    }
+
+    let progressionHost = NSHostingView(rootView: DeadCellsProgressionSection(model: model)
+        .frame(width: 760).environmentObject(localization).trainerTheme(.standard))
+    uiWindow.contentView = progressionHost
+    func runeMenu() -> NSPopUpButton? { uiPopup(in: progressionHost, "deadcells.unlockRune.choice") }
+    func runeButton() -> NativeAccessibilityControl? {
+        progressionHost.layoutSubtreeIfNeeded()
+        return nativeAccessibilityControls(progressionHost).first {
+            $0.role == "AXButton" && $0.label == localization.string("deadcells.feature.unlockRune")
+        }
+    }
+
+    model.applyBackendPayload(["live": [
+        "phase": "ready", "pid": 4242, "runId": 91, "rows": [],
+    ] as [String: Any]])
+    wait("rune menu did not disable when permanentRunes was nil") {
+        runeMenu()?.isEnabled == false && runeMenu()?.accessibilityValue() as? String == "—" && runeButton()?.enabled == false
+    }
+    progressionHost.layoutSubtreeIfNeeded()
+    let nilRuneHeight = progressionHost.fittingSize.height
+
+    model.applyBackendPayload(["live": [
+        "phase": "ready", "pid": 4242, "runId": 91, "rows": [],
+        "permanentRunes": ["profileGeneration": 50, "grants": []] as [String: Any],
+    ] as [String: Any]])
+    wait("rune menu did not disable for empty grants") {
+        runeMenu()?.isEnabled == false && runeMenu()?.accessibilityValue() as? String == "—" && runeButton()?.enabled == false
+    }
+    progressionHost.layoutSubtreeIfNeeded()
+    if abs(progressionHost.fittingSize.height - nilRuneHeight) > 1 {
+        fail("DeadCellsProgressionSection changed height between nil and empty grants")
+    }
+
+    let mixedRunes: [[String: Any]] = [
+        ["id": "vine", "available": true, "owned": false, "active": false,
+         "choice": ["id": "VineRune", "title": "Vine Rune", "category": "rune"]],
+        ["id": "teleport", "available": true, "owned": true, "active": false,
+         "choice": ["id": "TeleportRune", "title": "Teleportation Rune", "category": "rune"]],
+        ["id": "ram", "available": false, "owned": false, "active": false,
+         "choice": ["id": "RamRune", "title": "Ram Rune", "category": "rune"]],
+    ]
+    model.applyBackendPayload(["live": [
+        "phase": "ready", "pid": 4242, "runId": 91, "rows": [],
+        "permanentRunes": ["profileGeneration": 50, "grants": mixedRunes] as [String: Any],
+    ] as [String: Any]])
+    wait("mixed permanent runes did not populate rune menu") {
+        runeMenu()?.isEnabled == true && runeMenu()?.numberOfItems == 3 && runeButton()?.enabled == true
+    }
+    progressionHost.layoutSubtreeIfNeeded()
+    if abs(progressionHost.fittingSize.height - nilRuneHeight) > 1 {
+        fail("DeadCellsProgressionSection changed height when grants populated")
+    }
+    if let items = runeMenu()?.itemArray {
+        guard items[0].isEnabled && items[0].title == "Vine Rune" else {
+            fail("eligible rune should stay enabled without suffix: \(items[0].title)")
+        }
+        let ownedTitle = "Teleportation Rune · " + localization.string("deadcells.feature.unlockRune.owned")
+        let ownedColor = items[1].attributedTitle?.attribute(.foregroundColor, at: "Teleportation Rune".utf16.count, effectiveRange: nil) as? NSColor
+        guard !items[1].isEnabled && items[1].title == ownedTitle && ownedColor == .tertiaryLabelColor else {
+            fail("owned rune missing disabled state or muted Owned suffix: \(items[1].title)")
+        }
+        let unavailableTitle = "Ram Rune · " + localization.string("deadcells.feature.unlockRune.unavailable")
+        let unavailColor = items[2].attributedTitle?.attribute(.foregroundColor, at: "Ram Rune".utf16.count, effectiveRange: nil) as? NSColor
+        guard !items[2].isEnabled && items[2].title == unavailableTitle && unavailColor == .tertiaryLabelColor else {
+            fail("unavailable rune missing disabled state or muted Unavailable suffix: \(items[2].title)")
+        }
+    }
+    localization.language = .zhCN
+    wait("rune suffixes did not localize to Chinese") {
+        runeMenu()?.itemArray.count == 3
+            && runeMenu()?.itemArray[1].title == "Teleportation Rune · 已拥有"
+            && runeMenu()?.itemArray[2].title == "Ram Rune · 当前局内不可用"
+    }
+    localization.language = .en
+
+    let equipHost = NSHostingView(rootView: DeadCellsEquipmentSection(model: model)
+        .frame(width: 760).environmentObject(localization).trainerTheme(.standard))
+    uiWindow.contentView = equipHost
+    let itemPickerID = "deadcells.acquireEquipment.item"
+    let qualityPickerID = "deadcells.acquireEquipment.quality"
+    let populatedEquip: [String: Any] = [
+        "phase": "ready", "pid": 4242, "runId": 92, "rows": [],
+        "encounter": ["sceneId": 37],
+        "spawnChoices": [
+            ["id": "QuickSword", "title": "Balanced Blade", "category": "weapon"],
+            ["id": "WolfTrap", "title": "Wolf Trap", "category": "skill"],
+        ],
+    ]
+    model.applyBackendPayload(["live": populatedEquip])
+    wait("760pt equipment section did not populate") {
+        equipHost.layoutSubtreeIfNeeded()
+        return uiPopup(in: equipHost, itemPickerID)?.isEnabled == true
+            && uiFields(in: equipHost).contains { $0.accessibilityIdentifier() == "deadcells.acquireEquipment.level" }
+            && nativeAccessibilityControls(equipHost).contains { $0.identifier == "deadcells.acquireEquipment.action" }
+    }
+    let populatedEquipHeight = equipHost.fittingSize.height
+    for language in [TrainerPresentationLanguage.en, .zhCN] {
+        localization.language = language
+        wait("760pt equipment section did not settle for \(language.rawValue)") {
+            equipHost.layoutSubtreeIfNeeded()
+            return uiPopup(in: equipHost, itemPickerID)?.isEnabled == true
+        }
+        let bounds = uiWindow.convertToScreen(equipHost.convert(equipHost.bounds, to: nil)).insetBy(dx: -1, dy: -1)
+        func screenFrame(_ view: NSView) -> NSRect { uiWindow.convertToScreen(view.convert(view.bounds, to: nil)) }
+        let levelView = uiFields(in: equipHost).first { $0.accessibilityIdentifier() == "deadcells.acquireEquipment.level" }!
+        let qualityView = uiPopup(in: equipHost, qualityPickerID)!
+        let itemView = uiPopup(in: equipHost, itemPickerID)!
+        let actionControl = nativeAccessibilityControls(equipHost).first { $0.identifier == "deadcells.acquireEquipment.action" }!
+        for (name, frame) in [
+            ("level", screenFrame(levelView)),
+            ("quality", screenFrame(qualityView)),
+            ("item", screenFrame(itemView)),
+            ("action", actionControl.frame),
+        ] {
+            if frame.width <= 0 || frame.minX < bounds.minX || frame.maxX > bounds.maxX {
+                fail("760pt DeadCellsEquipmentSection \(name) clipped in \(language.rawValue): \(frame) vs \(bounds)")
+            }
+        }
+    }
+    localization.language = .en
+
+    model.equipment.equipmentSearch = "NoSuchEquipmentXYZ"
+    wait("non-matching equipment search did not disable picker") {
+        equipHost.layoutSubtreeIfNeeded()
+        return uiPopup(in: equipHost, itemPickerID)?.isEnabled == false
+            && uiPopup(in: equipHost, itemPickerID)?.accessibilityValue() as? String == localization.localized("host.resource.noMatches")
+    }
+    if nativeAccessibilityControls(equipHost).contains(where: { $0.role == "AXStaticText" && $0.text == localization.localized("host.resource.noMatches") }) {
+        fail("equipment search rendered a height-shifting TrainerEmptyState block")
+    }
+    if abs(equipHost.fittingSize.height - populatedEquipHeight) > 1 {
+        fail("DeadCellsEquipmentSection height changed on empty search results")
+    }
+
+    model.equipment.equipmentSearch = ""
+    model.applyBackendPayload(["live": [
+        "phase": "ready", "pid": 4242, "runId": 92, "rows": [],
+        "encounter": ["sceneId": 37], "spawnChoices": [],
+    ] as [String: Any]])
+    wait("empty spawnChoices did not disable level, quality, and item controls") {
+        equipHost.layoutSubtreeIfNeeded()
+        return uiPopup(in: equipHost, itemPickerID)?.isEnabled == false
+            && uiPopup(in: equipHost, qualityPickerID)?.isEnabled == false
+            && uiFields(in: equipHost).first { $0.accessibilityIdentifier() == "deadcells.acquireEquipment.level" }?.isEnabled == false
+    }
+    if abs(equipHost.fittingSize.height - populatedEquipHeight) > 1 {
+        fail("DeadCellsEquipmentSection height changed when spawnChoices became empty")
+    }
+}
 
 print("deadcells_model_flow_ok")
 """

@@ -18,6 +18,17 @@ struct Hades2BoonAcquisitionPanel: View {
         let blessing = model.boonCatalog.selectedChaosBlessing
         let curse = model.boonCatalog.selectedChaosCurse
         let review = model.boonCatalog.acquisitionReviewAction
+        let chaosEnabled = model.canAcquireSelectedChaosPair(for: .presentation)
+        let exactEnabled = model.canAcquireSelectedExactBoon(for: .presentation)
+        let chaosHelp = review == .chaos
+            ? text("hades2.acquisition.reviewChanged")
+            : (chaosEnabled ? nil : text("hades2.error.chaosExactUnavailable"))
+        let exactHelp = review == .exact
+            ? text("hades2.acquisition.reviewChanged")
+            : (exactEnabled ? nil : text(exactOption == nil ? "hades2.acquisition.chooseReward" : "hades2.workbench.unavailable"))
+        let forceHelp = review == .forceExact
+            ? text("hades2.acquisition.reviewChanged")
+            : (exactEnabled ? nil : text("hades2.workbench.unavailable"))
         return TrainerAcquisitionPanel(
             title: text("hades2.spawn.exactBoons"),
             icon: Hades2CheatCatalog.definition(id: "acquireExactBoon")!.icon,
@@ -28,12 +39,6 @@ struct Hades2BoonAcquisitionPanel: View {
             acquisitionSettingsRow
         } rows: {
             VStack(alignment: .leading, spacing: theme.sectionSpacing) {
-                if review != nil {
-                    TrainerInlineNotice(color: theme.warning) {
-                        Text(text("hades2.acquisition.reviewChanged")).font(.caption)
-                    }
-                    .accessibilityIdentifier("hades2.acquisition.review")
-                }
                 TrainerDualInlinePickerLayout(
                     minimumPickerWidth: 144,
                     maximumPickerWidth: theme.pickerActionMaxWidth,
@@ -51,8 +56,11 @@ struct Hades2BoonAcquisitionPanel: View {
                     TrainerSecondaryActionButton(
                         title: text(review == .chaos
                             ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
-                        enabled: model.canAcquireSelectedChaosPair(for: .presentation),
-                        widthRole: .compactRow
+                        enabled: chaosEnabled,
+                        latched: review == .chaos,
+                        subduedLatched: true,
+                        widthRole: .compactRow,
+                        helpText: chaosHelp
                     ) {
                         _ = model.acquireChaosPair(
                             blessingReward: blessing,
@@ -95,8 +103,11 @@ struct Hades2BoonAcquisitionPanel: View {
                     TrainerSecondaryActionButton(
                         title: text(review == .exact
                             ? "hades2.acquisition.confirm" : "hades2.spawn.acquire"),
-                        enabled: model.canAcquireSelectedExactBoon(for: .presentation),
-                        widthRole: .compactRow
+                        enabled: exactEnabled,
+                        latched: review == .exact,
+                        subduedLatched: true,
+                        widthRole: .compactRow,
+                        helpText: exactHelp
                     ) {
                         guard let exactOption else { return }
                         _ = model.acquireExactBoon(exactOption.id, invocation: review == .exact ? .confirmation : .button)
@@ -108,8 +119,11 @@ struct Hades2BoonAcquisitionPanel: View {
                         Spacer()
                         TrainerSecondaryActionButton(
                             title: text(review == .forceExact ? "hades2.acquisition.confirmForce" : forceTitle),
-                            enabled: model.canAcquireSelectedExactBoon(for: .presentation),
-                            widthRole: .automatic
+                            enabled: exactEnabled,
+                            latched: review == .forceExact,
+                            subduedLatched: true,
+                            widthRole: .automatic,
+                            helpText: forceHelp
                         ) {
                             _ = model.acquireExactBoon(option.id, force: true,
                                 invocation: review == .forceExact ? .confirmation : .button)
@@ -334,6 +348,10 @@ struct Hades2BoonAcquisitionPanel: View {
                 )
                 .modifier(Hades2DraftGeneration(model: model))
                 .id(model.boonCatalog.acquisitionTarget.rawValue + "|" + model.acquisitionTargetDescription)
+                .environment(
+                    \.trainerUnavailableFieldHelp,
+                    model.acquisitionSupportsLevel ? nil : text("hades2.traits.limitation.notMeaningful")
+                )
             }
 
             HStack(spacing: TrainerTheme.inlinePairSpacing) {

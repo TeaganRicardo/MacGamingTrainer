@@ -242,13 +242,6 @@ struct Hades2CurrentRunEffectsPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 currentRunTraitCommonControls(managedCurrentRunTrait)
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                if let trait = managedCurrentRunTrait {
-                    ForEach(currentRunTraitLimitations(trait), id: \.self) { limitation in
-                        Text(limitation)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
                 if let trait = managedCurrentRunTrait, trait.hasContextualControls {
                     currentRunTraitContextualControls(trait)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -272,14 +265,15 @@ struct Hades2CurrentRunEffectsPanel: View {
         }
     }
 
-    private func currentRunTraitLimitations(_ trait: CurrentRunTrait) -> [String] {
-        let level = trait.canIncreaseLevel ? nil : Hades2Presentation.traitLimitation(trait.levelReason, using: localization)
-        let rarity = trait.canSetRarity ? nil : Hades2Presentation.traitLimitation(trait.rarityReason, using: localization)
-        if let level, level == rarity { return [level] }
-        return [
-            level.map { text("hades2.traits.levelLabel") + " · " + $0 },
-            rarity.map { text("hades2.traits.targetRarity") + " · " + $0 },
-        ].compactMap { $0 }
+    private func traitControlHelp(_ trait: CurrentRunTrait?, supported: Bool, reason: String) -> String? {
+        guard trait != nil else {
+            return text(model.canMutateTraits(for: .presentation) ? "hades2.traits.empty" : "hades2.workbench.unavailable")
+        }
+        if !supported {
+            return Hades2Presentation.traitLimitation(reason, using: localization)
+                ?? text("hades2.workbench.unavailable")
+        }
+        return model.canMutateTraits(for: .presentation) ? nil : text("hades2.workbench.unavailable")
     }
 
     @ViewBuilder
@@ -355,7 +349,14 @@ struct Hades2CurrentRunEffectsPanel: View {
     }
 
     private func currentRunTraitCommonControls(_ trait: CurrentRunTrait?) -> some View {
-        HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
+        let canMutate = model.canMutateTraits(for: .presentation)
+        let canEditLevel = canMutate && trait?.canIncreaseLevel == true
+        let canEditRarity = canMutate && trait?.canSetRarity == true
+        let canRemoveTrait = canMutate && trait?.canRemove == true
+        let levelHelp = traitControlHelp(trait, supported: trait?.canIncreaseLevel == true, reason: trait?.levelReason ?? "")
+        let rarityHelp = traitControlHelp(trait, supported: trait?.canSetRarity == true, reason: trait?.rarityReason ?? "")
+        let removalHelp = traitControlHelp(trait, supported: trait?.canRemove == true, reason: trait?.removalReason ?? "")
+        return HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 Text(text("hades2.traits.levelLabel"))
                     .font(.caption)
@@ -368,7 +369,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                     placeholder: "—",
                     accessibilityLabel: text("hades2.traits.targetLevel"),
                     width: theme.inlineFieldWidth,
-                    enabled: model.canMutateTraits(for: .presentation) && trait?.canIncreaseLevel == true,
+                    enabled: canEditLevel,
                     onEditingChanged: trait.map { tracking(.traitLevel($0.id)) } ?? { _ in },
                     onCommit: { completion in
                         guard completion.changed, let trait else { return completion.text }
@@ -380,11 +381,13 @@ struct Hades2CurrentRunEffectsPanel: View {
                     }
                 )
                 .id(trait?.id)
+                .environment(\.trainerUnavailableFieldHelp, levelHelp)
 
                 TrainerSecondaryActionButton(
                     title: text("hades2.traits.applyLevel"),
                     enabled: trait.map(canApplyTraitLevel) ?? false,
-                    widthRole: .compactRow
+                    widthRole: .compactRow,
+                    helpText: levelHelp
                 ) {
                     guard let trait else { return }
                     model.setTraitLevel(trait, targetLevel: traitLevelInput(trait).wrappedValue)
@@ -400,23 +403,34 @@ struct Hades2CurrentRunEffectsPanel: View {
                     .frame(width: 48, alignment: .trailing)
 
                 let rarities = trait?.availableRarities ?? []
-                Picker(text("hades2.traits.targetRarity"), selection: trait.map(traitRarityInput) ?? .constant("")) {
-                    if rarities.isEmpty {
-                        Text("—").tag("")
-                    } else {
-                        ForEach(rarities, id: \.self) { rarity in
-                            Text(Hades2Presentation.traitRarity(rarity, using: localization)).tag(rarity)
-                        }
-                    }
+                let selectedRarity = trait.map { traitRarityInput($0).wrappedValue } ?? ""
+                let primaryTitle = rarities.contains(selectedRarity)
+                    ? Hades2Presentation.traitRarity(selectedRarity, using: localization)
+                    : "—"
+                TrainerNestedPopupButton(
+                    title: TrainerPopupLabel(primary: primaryTitle),
+                    entries: rarities.map { rarity in
+                        .item(
+                            id: rarity,
+                            label: TrainerPopupLabel(primary: Hades2Presentation.traitRarity(rarity, using: localization)),
+                            enabled: true,
+                            selected: rarity == selectedRarity
+                        )
+                    },
+                    accessibilityLabel: text("hades2.traits.targetRarity"),
+                    accessibilityIdentifier: "hades2.traits.targetRarity",
+                    toolTip: canEditRarity ? nil : rarityHelp
+                ) { selected in
+                    guard let trait else { return }
+                    traitRarityInput(trait).wrappedValue = selected
                 }
-                .labelsHidden()
-                .lineLimit(1)
-                .trainerPicker(.compactValue, state: model.canMutateTraits(for: .presentation) && trait?.canSetRarity == true ? .interactive : .unavailable)
+                .trainerPicker(.compactValue, state: canEditRarity ? .interactive : .unavailable)
 
                 TrainerSecondaryActionButton(
                     title: text("hades2.traits.applyRarity"),
                     enabled: trait.map(canApplyTraitRarity) ?? false,
-                    widthRole: .compactRow
+                    widthRole: .compactRow,
+                    helpText: rarityHelp
                 ) {
                     guard let trait else { return }
                     model.setTraitRarity(trait, rarity: traitRarityInput(trait).wrappedValue)
@@ -426,11 +440,15 @@ struct Hades2CurrentRunEffectsPanel: View {
 
             TrainerSecondaryActionButton(
                 title: currentRunTraitRemovalLabel(trait),
-                enabled: model.canMutateTraits(for: .presentation) && trait?.canRemove == true
+                enabled: canRemoveTrait,
+                widthRole: .managedRow,
+                helpText: removalHelp,
+                role: .destructive
             ) {
                 guard let trait else { return }
                 model.removeTrait(trait)
             }
+            .accessibilityIdentifier("hades2.traits.remove")
         }
         .frame(width: TrainerManagedRowLayout.trailingControlsWidth(compactActionWidth: theme.compactActionWidth, pickerWidth: theme.pickerCompactWidth, fieldWidth: theme.inlineFieldWidth), alignment: .trailing)
     }

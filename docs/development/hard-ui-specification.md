@@ -48,10 +48,11 @@ Use the shared component that matches the player's task. Its layout and tokens f
 
 | Scope | Shared surface |
 | --- | --- |
-| Persistent target or session issue | Sidebar Current Issues (§10) |
-| Transient operation result or warning | Host feedback toast (§10) |
-| Guidance or recovery limited to one workflow | Inline notice in that panel or sheet (§10) |
-| Caveat or refusal limited to one dropdown choice | Muted metadata on that choice and, when selected, the closed summary (§5) |
+| Persistent target or session issue | Sidebar Current Issues (§10) and disabled primary-action tooltip |
+| Transient operation result, warning, or parameter-review prompt | Host feedback toast (§10) + subdued latched confirmation button |
+| Per-control unavailability or limitation reason | Control-scoped contextual help (`trainerUnavailableFieldHelp`, button `helpText`, `TrainerNestedPopupButton.toolTip`) |
+| Active selection/lease phase or caveat limited to a dropdown choice | Muted `TrainerPopupLabel.mutedSuffixes` (`· ...` / `· ⚠︎ ...`), row icon tint (`theme.accent` / `theme.warning`), and full sentence in contextual help (§5) |
+| Guidance or recovery inside modal sheets, Save Editors, or tool windows | `TrainerInlineNotice` in that sheet or workspace (§10) |
 
 ---
 
@@ -68,9 +69,15 @@ Use the shared component that matches the player's task. Its layout and tokens f
    - Do **not** render a persistent connection or status banner at the top of a module's main workbench.
    - Surface connection phase, target build state, and active unresolved problems in the sidebar game card, `TrainerCurrentIssues`, and per-control phase state (`TrainerFeaturePresentation`).
 
-3. **Warn Instead of Refusing; Explain in Muted Text (`#763`, `#832`, `#834`, `#889`, `#901`)** `[Hard review rule]`
-   - Prefer contextual warnings (`· ⚠︎ ...`, inline notices) while allowing legitimate requests to proceed over hard-blocking controls on guessed game-rule pre-conditions.
-   - Put supplemental control instructions in contextual help without replacing the control's existing status or validation help. Keep actionable warnings, hard refusal and recovery reasons, and observed outcomes available without hover. For dropdown choices, use the muted inline treatment in [§5.3](#5-native-macos-26-picker--hierarchical-popup-contract).
+3. **Warn Instead of Refusing; Keep Workbench Boxes Constant-Height (`#763`, `#832`, `#834`, `#889`, `#901`)** `[Hard review rule]`
+   - Prefer contextual warnings (`· ⚠︎ ...`, toast notices) while allowing legitimate requests to proceed over hard-blocking controls on guessed game-rule pre-conditions.
+   - Outside explicit user-triggered `TrainerDisclosure` panels, main workbench cards and rows MUST keep **Zero Workbench Box Height Shift**: never dynamically insert or remove inline `.caption` status annotations, empty-state placeholders, or `TrainerInlineNotice` banners that resize a box and reflow the page.
+   - Route non-reflowing feedback through the four shared channels:
+     1. Per-control unavailability or limitation reasons → control-scoped contextual help (`trainerUnavailableFieldHelp` on disabled `TrainerNumberField`/`TrainerTextField`, `helpText` on buttons, `toolTip` on `TrainerNestedPopupButton`).
+     2. Active selection/lease phase or caveat → concise muted suffix in `TrainerNestedPopupButton` (`TrainerPopupLabel.mutedSuffixes`), row icon semantic tint (`theme.accent` / `theme.warning`), and full explanatory sentence in contextual help without hover-only mystery on active blocks.
+     3. Transient workflow review or operation warnings → Host `TrainerFeedbackOverlay` toast + latched confirmation button (`latched: true, subduedLatched: true`).
+     4. Persistent session/target blockers → Sidebar `TrainerCurrentIssues` + disabled action tooltip.
+   - Put supplemental control instructions in contextual help without replacing the control's existing status or validation help.
 
 4. **Reversible / Lease Actions Toggle Verb to Subdued Latched Cancel (`#721`, `#728`, `#1048`)** `[Hard review rule]`
    - Actions that arm a temporary game hook or queued lease (e.g., staged reward override, pending spawn/replacement) MUST toggle smoothly via [`TrainerSecondaryActionButton`](../../Sources/Core/UI/Components/TrainerListControls.swift#L172-L244) from an action verb (`Apply` / `Queue`) to a cancel verb (`Cancel` / `Undo`) with `latched: true, subduedLatched: true`. This keeps active state unmistakable without competing visually with primary prominent controls.
@@ -235,7 +242,7 @@ Use the shared component that matches the player's task. Its layout and tokens f
    - Ancestor animations are stripped automatically by `.trainerPickerWidth` (`transaction.animation = nil; disablesAnimations = true`) so section expansion/selection never animates popup contents.
 
 3. **All Non-Primary Dropdown Metadata, Explanations, Warnings & Disabled Reasons Must Be Muted (`#763`, `#765`, `#834`, `#889`, `#901`)** `[Hard review rule]`
-   - Whenever a dropdown choice displays **any non-primary metadata** — including levels, rarities, counts, lock/status annotations, explanatory notes, caveats/warnings (`· ⚠︎ ...`), disabled refusal reasons — or needs section headers / nested submenus while matching native double-chevron (`↕`) popup chrome, use [`TrainerNestedPopupButton`](../../Sources/Core/UI/Primitives/TrainerNestedPopupButton.swift) (`NSPopUpButton(frame: .zero, pullsDown: false)` with `usesItemFromMenu = false`) together with `TrainerPopupLabel(primary: String, mutedSuffixes: [String] = [])` and `TrainerPopupMenuEntry` (`.sectionHeader`, `.item`, `.submenu`).
+   - Whenever a dropdown choice displays **any non-primary metadata** — including levels, rarities, counts, lock/status annotations, explanatory notes, caveats/warnings (`· ⚠︎ ...`), disabled refusal reasons — or needs section headers / nested submenus, or needs disabled-state hover help (`toolTip`) while matching native double-chevron (`↕`) popup chrome, use [`TrainerNestedPopupButton`](../../Sources/Core/UI/Primitives/TrainerNestedPopupButton.swift) (`NSPopUpButton(frame: .zero, pullsDown: false)` with `usesItemFromMenu = false`) together with `TrainerPopupLabel(primary: String, mutedSuffixes: [String] = [])` and `TrainerPopupMenuEntry` (`.sectionHeader`, `.item`, `.submenu`). Pass `nil` (never `""`) for `toolTip` when the selected leaf's official description should surface on closed-popup hover.
    - **Official descriptions stay on hover**: A content choice with an official player-facing description passes it as its exact leaf’s `toolTip` in `TrainerNestedPopupButton`; the selected leaf also supplies help for the closed control. The target dwell is 200 ms. Do not append descriptions to titles (including Arcana cards). Preserve muted functional metadata, keyboard behavior, disabled choices, and browseability while disconnected. Group headers, trainer options, and content with no official description do not need invented text.
    - **Visual hierarchy inside menus & closed titles**: `TrainerNestedPopupButton` keeps the primary option name in crisp primary label styling while rendering every element of `mutedSuffixes` grayed/muted (`NSColor.secondaryLabelColor` when enabled, `NSColor.tertiaryLabelColor` when disabled). **Never** append levels, rarities, counts, statuses, explanations, or warnings into plain primary strings at full contrast inside a menu item or closed popup title.
    - **SwiftUI `Picker` `.disabled(...)` vs `.selectionDisabled(...)` pitfall**: On macOS, SwiftUI `Picker` ignores `.disabled(...)` on individual option views — the `NSMenuItem` remains clickable unless styled via `.selectionDisabled(...)` (which still lacks multi-tone muted suffixes). For any selector containing disabled entries with refusal reasons, prefer `TrainerNestedPopupButton` with `.item(id:label:enabled:selected:)`.
@@ -287,6 +294,10 @@ Use the shared component that matches the player's task. Its layout and tokens f
 ---
 
 ## 7. Responsive Layout, Disclosure & View Identity Stability
+
+0. **Zero Workbench Box Height Shift** `[Regression-tested]` `[Hard review rule]`
+   - Main workbench cards, rows, and sidebar cards MUST keep constant vertical geometry across connection, selection, search-filter, and lease state changes (outside explicit user-triggered `TrainerDisclosure` panels).
+   - Never inject dynamic `.caption` status/limitation lines, `TrainerEmptyState` blocks, or `TrainerInlineNotice` banners inside main workbench panels/rows. Surface empty/unavailable states inside the disabled selector placeholder and control-scoped help instead, and never nest `.trainerGroupedRows()` inside `.trainerPanel()`.
 
 1. **No View-Branch Switching for Responsive Layout** `[Hard review rule]`
    - **Never** switch structural containers by width, e.g. `if isNarrow { VStack { ... } } else { HStack { ... } }`. Rebuilding the view tree drops AppKit first-responder focus, cancels active IME composition, and loses unsaved drafts on window resize or `en` ↔ `zh-CN` switching.
@@ -367,7 +378,7 @@ Use the shared component that matches the player's task. Its layout and tokens f
 1. **Ephemeral Toasts vs Persistent Current Issues** `[Hard review rule]`
    - [`TrainerFeedbackNotice`](../../Sources/Core/UI/TrainerFeedbackOverlay.swift#L10-L19) is an ephemeral event (`UUID()` identity per event, even for identical copy). [`TrainerFeedbackTiming`](../../Sources/Core/UI/TrainerFeedbackTiming.swift) holds ordinary notices for `6s` and warnings for `8s` (+ `0.25s` fade), pausing on hover, action focus, open Details popover, or hidden game page, and announces once via `NSAccessibility.post(.announcementRequested)`.
    - [`TrainerCurrentIssue`](../../Sources/Core/UI/TrainerCurrentIssues.swift#L5-L15) (`model.hostCurrentIssues`) MUST be a **bounded projection of current unresolved owner state** — never an append-only notification history. The sidebar entry disappears and closes its Details popover as soon as `issues.isEmpty` or the page hides.
-   - Use [`TrainerInlineNotice`](../../Sources/Core/UI/Components/TrainerListControls.swift) inside the panel or sheet that owns workflow-specific guidance or recovery. Keep persistent session warnings in the Host sidebar; do not add a module-wide banner above the controls.
+   - Reserve [`TrainerInlineNotice`](../../Sources/Core/UI/Components/TrainerListControls.swift) for modal sheets, Save Editors, and dedicated tool windows that own workflow-specific guidance or recovery — do not insert it dynamically inside main workbench cards or add a module-wide banner above the controls. Keep persistent session warnings in the Host sidebar.
 
 2. **Workbench Search Contract** `[Regression-tested]` `[Hard review rule]`
    - `TrainerWorkbenchSearchCatalog` uses [`TrainerWorkbenchSearch.matches`](../../Sources/Core/UI/TrainerWorkbenchSearch.swift#L5-L14) (case/diacritic-insensitive `en_US_POSIX` multi-word match preserving module destination order) and [`TrainerWorkbenchSearchField`](../../Sources/Core/UI/Components/TrainerWorkbenchSearchField.swift).

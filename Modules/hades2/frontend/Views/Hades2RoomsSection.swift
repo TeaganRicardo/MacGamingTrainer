@@ -412,69 +412,95 @@ struct Hades2RoomsSection: View {
         .trainerGroupedRows()
     }
 
+    private func occurrenceTargetTitle(for targetID: String) -> String? {
+        if let target = model.rooms.occurrenceTargets.first(where: { $0.id == targetID }) {
+            return text(target.titleKey)
+        }
+        if let suffix = targetID.split(separator: ":").last, !suffix.isEmpty {
+            let key = "hades2.occurrence.target.\(suffix)"
+            let localized = text(key)
+            if localized != key { return localized }
+        }
+        return nil
+    }
+
     private var nextOccurrencePanel: some View {
         let characters = model.rooms.occurrenceTargets.filter { $0.kind == "character" }
         let shops = model.rooms.occurrenceTargets.filter { $0.kind == "shop" }
-        let pending = model.rooms.activeWorldOccurrenceTarget != nil
+        let lease = model.rooms.worldOccurrence
+        let pending = lease != nil
+        let isWarning = lease?.reason == "incompatible" || lease?.reason == "required_progression"
         let actionReason = model.occurrenceActionUnavailable(for: .presentation)
         let statusKey: String
-        switch model.rooms.worldOccurrence?.reason {
-        case "incompatible": statusKey = "hades2.occurrence.status.incompatible"
-        case "required_progression": statusKey = "hades2.occurrence.status.requiredProgression"
-        case "selected": statusKey = "hades2.occurrence.status.selected"
-        default: statusKey = "hades2.occurrence.status.waiting"
+        let badgeKey: String
+        switch lease?.reason {
+        case "incompatible":
+            statusKey = "hades2.occurrence.status.incompatible"
+            badgeKey = "hades2.occurrence.badge.incompatible"
+        case "required_progression":
+            statusKey = "hades2.occurrence.status.requiredProgression"
+            badgeKey = "hades2.occurrence.badge.requiredProgression"
+        case "selected":
+            statusKey = "hades2.occurrence.status.selected"
+            badgeKey = "hades2.occurrence.badge.selected"
+        default:
+            statusKey = "hades2.occurrence.status.waiting"
+            badgeKey = "hades2.occurrence.badge.waiting"
         }
-        return VStack(alignment: .leading, spacing: 4) {
-            TrainerLabeledControlRow(
-                title: text("hades2.occurrence.title"),
-                icon: ShortcutAction.applyNextOccurrence.icon,
-                tint: model.canSelectWorldOccurrence ? theme.accent : theme.inactive,
-                emphasized: pending,
-                layout: .pickerAction
-            ) {
-                Picker(text("hades2.occurrence.title"), selection: Bindable(model.rooms).selectedNextOccurrenceTarget) {
-                    if model.rooms.occurrenceTargets.isEmpty {
-                        Text(text("hades2.occurrence.noRequest")).tag("")
-                    }
-                    if !characters.isEmpty {
-                        Section(text("hades2.occurrence.characters")) {
-                            ForEach(characters) { target in
-                                Text(text(target.titleKey)).tag(target.id)
-                            }
-                        }
-                    }
-                    if !shops.isEmpty {
-                        Section(text("hades2.occurrence.shop")) {
-                            ForEach(shops) { target in
-                                Text(text(target.titleKey)).tag(target.id)
-                            }
-                        }
-                    }
-                }
-                .labelsHidden()
-                .trainerPicker(
-                    .rowAction,
-                    state: model.canSelectWorldOccurrenceTarget
-                        ? .interactive : .unavailable
-                )
-                TrainerShortcutBadgeSlot(text: model.shortcutText(.applyNextOccurrence))
-                TrainerSecondaryActionButton(
-                    title: text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply"),
-                    enabled: actionReason == nil,
-                    latched: pending,
-                    subduedLatched: true,
-                    helpText: actionReason.map { localization.string($0) }
-                        ?? text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
-                ) {
-                    _ = model.toggleNextOccurrence()
-                }
+        let statusText = pending ? text(statusKey) : nil
+        let badgeSuffix: [String] = pending
+            ? [" · " + (isWarning ? "⚠︎ " : "") + text(badgeKey)]
+            : []
+        let targetID = lease?.target ?? model.rooms.selectedNextOccurrenceTarget
+        let primaryTitle = occurrenceTargetTitle(for: targetID) ?? text("hades2.occurrence.noRequest")
+        var entries: [TrainerPopupMenuEntry] = []
+        if !characters.isEmpty {
+            entries.append(.sectionHeader(text("hades2.occurrence.characters")))
+            entries += characters.map { target in
+                .item(id: target.id, label: TrainerPopupLabel(primary: text(target.titleKey)),
+                      enabled: true, selected: target.id == targetID)
             }
-            if pending {
-                Text(text(statusKey))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, theme.rowHorizontalPadding)
-                    .padding(.bottom, theme.inlineRowVerticalPadding)
+        }
+        if !shops.isEmpty {
+            entries.append(.sectionHeader(text("hades2.occurrence.shop")))
+            entries += shops.map { target in
+                .item(id: target.id, label: TrainerPopupLabel(primary: text(target.titleKey)),
+                      enabled: true, selected: target.id == targetID)
+            }
+        }
+        let rowTint = pending && isWarning
+            ? theme.warning
+            : (model.canSelectWorldOccurrence ? theme.accent : theme.inactive)
+        return TrainerLabeledControlRow(
+            title: text("hades2.occurrence.title"),
+            icon: ShortcutAction.applyNextOccurrence.icon,
+            tint: rowTint,
+            emphasized: pending,
+            helpText: statusText ?? "",
+            layout: .pickerAction
+        ) {
+            TrainerNestedPopupButton(
+                title: TrainerPopupLabel(primary: primaryTitle, mutedSuffixes: badgeSuffix),
+                entries: entries,
+                accessibilityLabel: text("hades2.occurrence.title"),
+                accessibilityIdentifier: "hades2.occurrence.target",
+                toolTip: statusText
+            ) { model.rooms.selectedNextOccurrenceTarget = $0 }
+            .trainerPicker(
+                .rowAction,
+                state: model.canSelectWorldOccurrenceTarget ? .interactive : .unavailable
+            )
+            TrainerShortcutBadgeSlot(text: model.shortcutText(.applyNextOccurrence))
+            TrainerSecondaryActionButton(
+                title: text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply"),
+                enabled: actionReason == nil,
+                latched: pending,
+                subduedLatched: true,
+                helpText: actionReason.map { localization.string($0) }
+                    ?? statusText
+                    ?? text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
+            ) {
+                _ = model.toggleNextOccurrence()
             }
         }
         .environment(\.trainerActionPause, model.settingPause)
@@ -512,17 +538,39 @@ struct Hades2RoomsSection: View {
     private func rewardSpawningPanel(_ choices: RewardChoices) -> some View {
         let rewards = choices.special
         let opensChoice = rewards.first { $0.id == model.boonCatalog.selectedSpecialReward }?.kind == "native_choice"
+        let olympianEnabled = model.canSpawnBoon(model.boonCatalog.selectedOlympianReward, for: .presentation)
+        let pickupEnabled = model.canSpawnBoon(model.boonCatalog.selectedPickupReward, for: .presentation)
+        let specialEnabled = model.canPerformSelectedSpecialReward(for: .presentation)
         return VStack(spacing: 1) {
-            spawnRow(title: text("hades2.spawn.olympianBoons"), icon: ShortcutAction.spawnOlympian.icon, options: choices.olympian, selection: Bindable(model.boonCatalog).selectedOlympianReward, shortcut: .spawnOlympian, actionEnabled: model.canSpawnBoon(model.boonCatalog.selectedOlympianReward, for: .presentation), onAction: model.spawnBoon)
-            spawnRow(title: text("hades2.spawn.pickupRewards"), icon: ShortcutAction.spawnPickup.icon, options: choices.pickups, selection: Bindable(model.boonCatalog).selectedPickupReward, shortcut: .spawnPickup, actionEnabled: model.canSpawnBoon(model.boonCatalog.selectedPickupReward, for: .presentation), onAction: model.spawnBoon)
+            spawnRow(
+                title: text("hades2.spawn.olympianBoons"),
+                icon: ShortcutAction.spawnOlympian.icon,
+                options: choices.olympian,
+                selection: Bindable(model.boonCatalog).selectedOlympianReward,
+                shortcut: .spawnOlympian,
+                actionEnabled: olympianEnabled,
+                actionHelp: olympianEnabled ? nil : text("hades2.workbench.unavailable"),
+                onAction: model.spawnBoon
+            )
+            spawnRow(
+                title: text("hades2.spawn.pickupRewards"),
+                icon: ShortcutAction.spawnPickup.icon,
+                options: choices.pickups,
+                selection: Bindable(model.boonCatalog).selectedPickupReward,
+                shortcut: .spawnPickup,
+                actionEnabled: pickupEnabled,
+                actionHelp: pickupEnabled ? nil : text("hades2.workbench.unavailable"),
+                onAction: model.spawnBoon
+            )
             spawnRow(
                 title: text("hades2.spawn.characterRewards"),
                 icon: ShortcutAction.spawnSpecial.icon,
                 options: rewards,
                 selection: Bindable(model.boonCatalog).selectedSpecialReward,
                 shortcut: .spawnSpecial,
-                actionEnabled: model.canPerformSelectedSpecialReward(for: .presentation),
+                actionEnabled: specialEnabled,
                 actionTitleKey: opensChoice ? "hades2.spawn.open" : "hades2.spawn.generate",
+                actionHelp: specialEnabled ? nil : text(rewards.isEmpty ? "hades2.spawn.noItems" : "hades2.workbench.unavailable"),
                 onAction: model.performSpecialReward
             )
         }
@@ -564,6 +612,7 @@ struct Hades2RoomsSection: View {
         shortcut: ShortcutAction,
         actionEnabled: Bool,
         actionTitleKey: String = "hades2.spawn.generate",
+        actionHelp: String? = nil,
         onAction: @escaping (String) -> Void
     ) -> some View {
         TrainerGroupedOptionPicker(
@@ -580,6 +629,7 @@ struct Hades2RoomsSection: View {
             shortcutText: model.shortcutText(shortcut),
             itemLabel: { Hades2Presentation.boonName($0, using: localization) },
             itemDescription: { Hades2Presentation.description($0.officialDescription, using: localization) },
+            actionHelp: actionHelp,
             onAction: onAction
         )
     }
