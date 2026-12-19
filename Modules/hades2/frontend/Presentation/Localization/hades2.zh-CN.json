@@ -339,7 +339,7 @@
     "hades2.feature.moneyMultiplier": "金币获取倍率",
     "hades2.feature.resourceMultiplier": "材料获取倍率",
     "hades2.gameSpeed.a11y": "游戏速度",
-    "hades2.gameSpeed.hint": "调整 Hades II 游戏速度；当前速度以倍数显示。",
+    "hades2.gameSpeed.hint": "输入范围为 0–1000%（0% 为暂停）；拖动范围为 10–500%。清空后恢复 100%（正常速度）。",
     "hades2.gameSpeed.title": "游戏速度",
     "hades2.garden.help": "催熟当前已种植物；成熟后仍由游戏正常收获。",
     "hades2.garden.matureNow": "立即催熟",

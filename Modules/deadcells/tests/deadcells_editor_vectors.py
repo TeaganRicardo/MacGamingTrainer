@@ -92,7 +92,7 @@ def catalog(language):
     ]
     yield [saved, current, options], [
         row(saved, "revealMap", "Reveal the map", "显示全地图", False),
-        row(current, "enemyHealth", "Enemies’ health", "敌人生命", 0.25, (0.2, 1)),
+        dict(row(current, "enemyHealth", "Enemies’ health", "敌人生命", 0.25, (0.2, 1)), displayValue="25%", relativePercentBasis="enemyHealth"),
         row(options, "showModsUI", "Show the mod selection menu", "显示模组选择菜单", True),
     ]
     yield [custom], [

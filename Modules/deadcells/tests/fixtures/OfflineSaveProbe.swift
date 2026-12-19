@@ -110,6 +110,178 @@ private func checkProvider() throws {
         let right = try JSONSerialization.data(withJSONObject: rhs, options: [.sortedKeys])
         precondition(left == right)
     }
+    // Stage both endpoints and the middle for all six Assist paths.
+    do {
+        let path = fixture.appendingPathComponent("dc_options.json")
+        let original = try Data(contentsOf: path)
+        defer { try! original.write(to: path) }
+        let keys = ["trapDamage", "enemyHealth", "enemyDamage"]
+        let base = Data(#"{"savedAssistMode":{"trapDamage":0.35,"enemyHealth":0.35,"enemyDamage":0.35,"curseHitOnePercent":true},"assistMode":{"trapDamage":0.85,"enemyHealth":0.85,"enemyDamage":0.85},"unknown":35}"#.utf8)
+        for (domain, rawDomain, initial) in [("assist", "savedAssistMode", "35%"), ("assistCurrent", "assistMode", "85%")] {
+            for field in keys {
+                let key = "\(domain).\(field)"
+                for (factor, displayed) in [(0.2, "20%"), (0.75, "75%"), (1.0, "100%")] {
+                    try base.write(to: path)
+                    var doc = try run("open", [:], ["source": options])
+                    func query(_ language: String) throws -> SaveObject {
+                        let page = try run("query", doc, ["domain": domain, "language": language])
+                        return (page["rows"] as! [SaveObject]).first { $0["id"] as? String == key }!
+                    }
+                    if factor == 0.2 {
+                        for language in ["en", "zh-CN"] {
+                            let row = try query(language)
+                            precondition(row["relativePercentBasis"] as? String == field
+                                && row["displayValue"] as? String == initial)
+                        }
+                        for value in [0.1999, 1.0001] {
+                            try expect("invalid_request") { try stage(doc, key, value) }
+                        }
+                        let empty = try run("review", doc)
+                        precondition(empty["count"] as? Int == 0)
+                    }
+
+                    let english = try stage(doc, key, factor)
+                    let chinese = try run("review", doc, ["language": "zh-CN"])
+                    for review in [english, chinese] {
+                        let actions = review["actions"] as! [SaveObject]
+                        precondition(actions.count == 1)
+                        let action = actions[0]
+                        precondition(action["id"] as? String == key && action["value"] as? Double == factor
+                            && action["before"] as? String == initial && action["after"] as? String == displayed)
+                    }
+                    let stagedBytes = try Data(contentsOf: path)
+                    precondition(stagedBytes == base)
+
+                    let receipt = try run("apply", doc)
+                    precondition(receipt["applied"] as? Bool == true && receipt["verified"] as? Bool == true
+                        && receipt["changeCount"] as? Int == 1 && receipt["fileCount"] as? Int == 1)
+                    var expected = try BackendFiles.json(base)
+                    var section = expected[rawDomain] as! SaveObject
+                    section[field] = factor
+                    expected[rawDomain] = section
+                    try requireSameJSON(BackendFiles.json(Data(contentsOf: path)), expected)
+                    let saved = try store.read(SaveKey(rootID: "local", relativePath: "dc_options.json"),
+                                               snapshotID: (receipt["previousSnapshotId"] as! String))
+                    precondition(saved == base)
+                    try expect("stale_baseline") { try stage(doc, key, 0.5) }
+
+                    doc = try run("open", [:], ["source": options])
+                    let after = try query("en")
+                    precondition(after["value"] as? Double == factor && after["displayValue"] as? String == displayed)
+                }
+            }
+        }
+
+        let precise = Data(#"{"savedAssistMode":{"trapDamage":0.234567890123456700000001,"enemyHealth":0.35,"revealMap":true,"curseHitOnePercent":true,"opaque":33},"assistMode":{"trapDamage":0.85}}"#.utf8)
+        try precise.write(to: path)
+        let doc = try run("open", [:], ["source": options])
+        let before = Set(try store.inventory())
+        let page = try run("query", doc, ["domain": "assist"])
+        let rows = page["rows"] as! [SaveObject]
+        precondition(Set(rows.map { $0["id"] as! String }) == [
+            "assist.trapDamage", "assist.enemyHealth", "assist.revealMap",
+        ])
+        let scalar = rows.first { $0["id"] as? String == "assist.trapDamage" }!
+        precondition(scalar["value"] as? Double == 0.2345678901234567
+            && scalar["displayValue"] as? String == "23.45678901234567%")
+        let flag = rows.first { $0["id"] as? String == "assist.revealMap" }!
+        precondition(flag["valueType"] as? String == "boolean" && flag["value"] as? Bool == true
+            && flag["displayValue"] as? String == "true" && flag["relativePercentBasis"] == nil)
+        try expect("invalid_request") { try stage(doc, "assist.enemyDamage", 0.75) }
+        try expect("invalid_request") { try stage(doc, "assist.opaque", 0.75) }
+        try expect("invalid_request") { try stage(doc, "assist.curseHitOnePercent", false) }
+        try expect("invalid_request") { try stage(doc, "assist.revealMap", 0.75) }
+        let noOp = try stage(doc, "assist.trapDamage", 0.2345678901234567)
+        precondition(noOp["count"] as? Int == 0)
+
+        _ = try stage(doc, "assist.enemyHealth", 0.75)
+        let otherDomain = try run("query", doc, ["domain": "assistCurrent"])
+        let current = otherDomain["rows"] as! [SaveObject]
+        precondition(current.count == 1 && current[0]["id"] as? String == "assistCurrent.trapDamage"
+            && current[0]["displayValue"] as? String == "85%")
+        let review = try run("review", doc)
+        precondition((review["actions"] as! [SaveObject]).map { $0["id"] as! String } == ["assist.enemyHealth"])
+        let withToggle = try stage(doc, "assist.revealMap", false)
+        let toggle = (withToggle["actions"] as! [SaveObject]).last!
+        precondition(toggle["before"] as? String == "true" && toggle["after"] as? String == "false")
+        let unstaged = try run("unstage", doc, ["entryId": "assist.enemyHealth"])
+        precondition(unstaged["count"] as? Int == 1)
+        let cancelled = try run("cancel", doc)
+        precondition(cancelled["count"] as? Int == 0)
+        try expect("invalid_request") { try run("apply", doc) }
+        let after = try Data(contentsOf: path)
+        let snapshots = Set(try store.inventory())
+        precondition(after == precise && snapshots == before)
+    }
+
+    // Its name mentions a percentage but this supported Custom setting is a Boolean.
+    do {
+        let path = fixture.appendingPathComponent("customGameData_0.json")
+        let original = try Data(contentsOf: path)
+        defer { try! original.write(to: path) }
+        let bytes = Data(#"{"curseHitOnePercent":true,"startingMoney":1,"trapDamage":0.75}"#.utf8)
+        try bytes.write(to: path)
+        let doc = try run("open", [:], ["source": custom])
+        let page = try run("query", doc, ["domain": "custom"])
+        let rows = page["rows"] as! [SaveObject]
+        precondition(Set(rows.map { $0["id"] as! String }) == ["custom.curseHitOnePercent", "custom.startingMoney"])
+        let flag = rows.first { $0["id"] as? String == "custom.curseHitOnePercent" }!
+        precondition(flag["valueType"] as? String == "boolean" && flag["value"] as? Bool == true
+            && flag["displayValue"] as? String == "true" && flag["relativePercentBasis"] == nil)
+        try expect("invalid_request") { try stage(doc, "custom.curseHitOnePercent", 0.75) }
+        try expect("invalid_request") { try stage(doc, "custom.trapDamage", 0.75) }
+        let review = try stage(doc, "custom.curseHitOnePercent", false)
+        let pending = (review["actions"] as! [SaveObject]).first!
+        precondition(review["count"] as? Int == 1 && pending["before"] as? String == "true"
+            && pending["after"] as? String == "false")
+        _ = try run("cancel", doc)
+        let unchanged = try Data(contentsOf: path)
+        precondition(unchanged == bytes)
+    }
+
+    // Both files can expose the same field ID. A closed or stale workspace
+    // cannot apply the first file's pending edit to the selected second file.
+    do {
+        let a = SaveKey(rootID: "local", relativePath: "dc_options.json")
+        let b = SaveKey(rootID: "steam", relativePath: "12/\(manifest.steamAppId)/remote/dc_options.json")
+        let left = try service.live(a)
+        let right = try service.live(b)
+        let originalLeft = try left.data()
+        let originalRight = try right.data()
+        let leftBytes = Data(#"{"savedAssistMode":{"enemyHealth":0.35}}"#.utf8)
+        let rightBytes = Data(#"{"savedAssistMode":{"enemyHealth":0.85}}"#.utf8)
+        try leftBytes.write(to: left.url)
+        try rightBytes.write(to: right.url)
+        defer {
+            try! originalLeft.write(to: left.url)
+            try! originalRight.write(to: right.url)
+        }
+        let switched = CoreSaveEditor(service: service, codec: codec)
+        func open(_ key: SaveKey) throws -> SaveObject {
+            try switched.dispatch("save_editor_open", params: ["source": key.identity])
+        }
+        func context(_ doc: SaveObject) -> SaveObject {
+            doc.filter { $0.key == "workspaceId" || $0.key == "baselineGeneration" }
+        }
+        let old = context(try open(a))
+        let staged = try switched.dispatch("save_editor_stage", params: old.merging([
+            "entryId": "assist.enemyHealth", "operation": "set", "value": 0.75,
+        ]) { _, new in new })
+        precondition(staged["count"] as? Int == 1)
+        let replacement = context(try open(b))
+        let review = try switched.dispatch("save_editor_review", params: replacement)
+        precondition(review["count"] as? Int == 0)
+        try expect("invalid_request") { try switched.dispatch("save_editor_apply", params: replacement) }
+        var stale = replacement
+        stale["baselineGeneration"] = old["baselineGeneration"]
+        try expect("stale_baseline") { try switched.dispatch("save_editor_apply", params: stale) }
+        _ = try switched.dispatch("save_editor_close", params: old)
+        try expect("invalid_request") { try switched.dispatch("save_editor_apply", params: old) }
+        let unchangedLeft = try left.data()
+        let unchangedRight = try right.data()
+        let snapshots = try service.inventory()
+        precondition(unchangedLeft == leftBytes && unchangedRight == rightBytes && snapshots.isEmpty)
+    }
     // A Steam destination can disappear after staging. Its return must not
     // silently authorize a write, even when the path and bytes match again.
     do {
@@ -229,18 +401,30 @@ private func checkProvider() throws {
     let savedOptions = try run("query", archived)
     let archivedRows = savedOptions["rows"] as! [SaveObject]
     precondition(archivedRows.first { $0["id"] as? String == "assist.revealMap" }?["value"] as? Bool == false)
-    // Force a failed readback after install, not a refusal before writing.
-    // Core must restore the selected member byte-for-byte and keep its siblings.
+    // Force a failed Assist readback after the same transaction installed the
+    // actual candidate bytes. The original is recovered without a second write attempt.
     let captured = try store.resolve().map { ($0, try $0.data()) }
-    let selected = captured.first { $0.0.key.identity == options }!.0
-    let replacement = Data(#"{"showModsUI":false}"#.utf8)
+    let (selected, oldOptions) = captured.first { $0.0.key.identity == options }!
+    let bound = try codec.selected(for: selected.key, snapshotID: nil)
+    var candidate = try bound.decode(oldOptions)
+    try bound.edit(&candidate, entryID: "assistCurrent.enemyHealth", operation: "set", value: 0.75)
+    let replacement = try bound.encode(candidate)
+    let checkpoints = Set(try store.inventory())
+    var verificationCount = 0
     try expect("restore_failed") {
         try store.replace([selected.key: replacement], expectedPaths: [selected.key: selected.physicalPath]) {
+            verificationCount += 1
             let installed = try selected.data()
-            precondition(installed == replacement)
+            let document = try bound.decode(installed)
+            let field = bound.rows(document, language: "en").first { $0["id"] as? String == "assistCurrent.enemyHealth" }
+            precondition(installed == replacement && installed != oldOptions && field?["displayValue"] as? String == "75%")
             throw SaveFailure.restore("fixture verification fault")
         }
     }
+    let assistRecovery = Set(try store.inventory()).subtracting(checkpoints)
+    precondition(verificationCount == 1 && assistRecovery.count == 1)
+    let backup = try store.read(selected.key, snapshotID: assistRecovery.first!.lastPathComponent)
+    precondition(backup == oldOptions)
     for (file, original) in captured {
         let restored = try file.data()
         precondition(restored == original)

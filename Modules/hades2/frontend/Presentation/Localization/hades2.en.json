@@ -339,7 +339,7 @@
     "hades2.feature.moneyMultiplier": "Gold Multiplier",
     "hades2.feature.resourceMultiplier": "Material Multiplier",
     "hades2.gameSpeed.a11y": "Game Speed",
-    "hades2.gameSpeed.hint": "Adjust Hades II game speed; the current value is shown as a multiplier.",
+    "hades2.gameSpeed.hint": "Type 0–1000% (0% pauses); drag from 10–500%. Clear to restore 100% (normal speed).",
     "hades2.gameSpeed.title": "Game Speed",
     "hades2.garden.help": "Mature the currently planted crops; harvest them normally in the game.",
     "hades2.garden.matureNow": "Mature Now",

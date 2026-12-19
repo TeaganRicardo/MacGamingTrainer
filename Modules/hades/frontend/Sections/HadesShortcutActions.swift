@@ -164,10 +164,9 @@ extension HadesTrainerModel {
         } else if action == .generateChaosGate {
             if !generateChaosGate(completion: makeOneShotShortcutResult()) { rejectShortcut(rawValue) }
         } else if action == .decreaseGameSpeed || action == .increaseGameSpeed {
-            let delta = action == .decreaseGameSpeed ? -0.1 : 0.1
             let current = settings.number(.gameSpeed)
-            let next = min(10.0, max(0.0, (current + delta) * 10.0).rounded() / 10.0)
-            guard abs(next - current) >= 0.0001 else {
+            let next = TrainerPercentField.gameSpeed.offset(current, by: action == .decreaseGameSpeed ? -10 : 10)
+            guard next != current else {
                 rejectShortcut(rawValue)
                 return
             }

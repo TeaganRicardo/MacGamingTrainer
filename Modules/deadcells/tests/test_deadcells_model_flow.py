@@ -207,14 +207,14 @@ wait("the aliased settings were not acknowledged") {
 model.toggleFreezeTimer()
 wait("Freeze Timer prelaunch choice was not acknowledged") { model.freezeTimerPresentation == desiredOnly && !model.busy }
 
-model.setLocalMultiplier(.movementSpeed, 1.75)
+model.commitValueEdit(.multiplier(.movementSpeed, try DeadCellsWorkbenchPercent.movement.parse("175%")))
 wait("Movement Speed was not staged independently") {
     !model.busy && model.localMultiplier(.movementSpeed) == 1.75 && model.gameSpeed == 1.0
 }
 model.setLocalMultiplier(.movementSpeed, 3.1)
 if model.localMultiplier(.movementSpeed) != 1.75 { fail("Movement Speed above the visible range was sent") }
 
-model.setLocalMultiplier(.damageMultiplier, 2.25)
+model.commitValueEdit(.multiplier(.damageMultiplier, try DeadCellsWorkbenchPercent.damage.parse("225%")))
 wait("Damage Multiplier was not staged independently") {
     !model.busy && model.localMultiplier(.damageMultiplier) == 2.25
         && model.localMultiplier(.movementSpeed) == 1.75 && model.gameSpeed == 1.0
@@ -222,12 +222,21 @@ wait("Damage Multiplier was not staged independently") {
 model.setLocalMultiplier(.damageMultiplier, 3.1)
 if model.localMultiplier(.damageMultiplier) != 2.25 { fail("Out-of-range Damage Multiplier was sent") }
 
-model.setCellsMultiplier(20)
+model.commitValueEdit(.cellsMultiplier(Int(try DeadCellsWorkbenchPercent.cells.parse("2000%"))))
 wait("Enemy Cell Drops did not stage offline") { !model.busy && model.cellsMultiplier == 20 }
 model.setCellsMultiplier(21)
 if model.cellsMultiplier != 20 { fail("Out-of-range enemy cell drops were sent") }
 
-if !model.setGameSpeed(2.5) { fail("Game Speed 2.5 was not sent") }
+func completeSpeed(_ input: String, changed: Bool = true) -> String {
+    model.gameSpeedCompletion(.init(text: input, changed: changed), localization: localization)
+}
+precondition(completeSpeed("0%") == "100" && completeSpeed("25.5%") == "100")
+precondition(completeSpeed("100", changed: false) == "100" && !model.busy)
+precondition(completeSpeed("25%") == "25")
+wait("the typed 25% was not acknowledged as 0.25") { !model.busy && model.settings.acknowledgedGameSpeed == 0.25 }
+precondition(completeSpeed("") == "100")
+wait("clearing Game Speed did not restore 100%") { !model.busy && model.settings.acknowledgedGameSpeed == 1 }
+precondition(completeSpeed("２５０％") == "250")
 wait("Game Speed was not acknowledged") { model.settings.acknowledgedGameSpeed == 2.5 && !model.busy }
 if model.setGameSpeed(10.5) { fail("Game Speed outside 0.25...3 was sent") }
 

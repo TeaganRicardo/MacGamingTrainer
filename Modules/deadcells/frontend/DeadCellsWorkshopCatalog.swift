@@ -1,4 +1,5 @@
 import Foundation
+import TrainerCore
 
 struct DeadCellsWorkshopCatalog: Decodable, Equatable {
     let sourcePath: String
@@ -14,7 +15,8 @@ enum DeadCellsWorkshopValue: Equatable {
         switch self {
         case .boolean(let value): value
         case .integer(let value): value
-        case .number(let value): value
+        // A whole factor uses CastleDB's exact integer path, even beyond Int.max.
+        case .number(let value): Int(exactly: value).map { $0 as Any } ?? value
         }
     }
 }
@@ -23,7 +25,24 @@ struct DeadCellsWorkshopRule: Decodable, Equatable, Identifiable {
     enum Control: Equatable {
         case toggle(Bool)
         case integer(defaultValue: Int, minimum: Int, maximum: Int)
-        case number(defaultValue: Double, minimum: Double, maximum: Double)
+        case percent(Percent)
+    }
+
+    struct Percent: Equatable {
+        enum Meaning: String, Decodable { case scale, chance, discount }
+
+        let meaning: Meaning
+        let basis: String
+        let value: Double
+        let bounds: ClosedRange<Decimal>
+
+        var input: TrainerPercentField {
+            TrainerPercentField(meaning == .chance ? .cappedScale : .relativeScale,
+                                encodedAs: .factor, basis: basis, percent: bounds,
+                                reset: Decimal(value) * 100)
+        }
+
+        var rangeLabels: [String] { ["\(bounds.lowerBound)%", "\(bounds.upperBound)%"] }
     }
 
     let id: String
@@ -31,7 +50,9 @@ struct DeadCellsWorkshopRule: Decodable, Equatable, Identifiable {
     let titleKey: String
     let control: Control
 
-    private enum CodingKeys: String, CodingKey { case id, category, titleKey, kind, minimum, maximum, value }
+    private enum CodingKeys: String, CodingKey {
+        case id, category, titleKey, kind, minimum, maximum, value, percentPresentation
+    }
     private enum Kind: String, Decodable { case boolean, integer, number }
 
     init(from decoder: Decoder) throws {
@@ -47,9 +68,12 @@ struct DeadCellsWorkshopRule: Decodable, Equatable, Identifiable {
                                minimum: try values.decode(Int.self, forKey: .minimum),
                                maximum: try values.decode(Int.self, forKey: .maximum))
         case .number:
-            control = .number(defaultValue: try values.decode(Double.self, forKey: .value),
-                              minimum: try values.decode(Double.self, forKey: .minimum),
-                              maximum: try values.decode(Double.self, forKey: .maximum))
+            let minimum = try values.decode(Decimal.self, forKey: .minimum) * 100
+            let maximum = try values.decode(Decimal.self, forKey: .maximum) * 100
+            control = .percent(Percent(meaning: try values.decode(Percent.Meaning.self, forKey: .percentPresentation),
+                                       basis: "deadcells.workshop.\(id)",
+                                       value: try values.decode(Double.self, forKey: .value),
+                                       bounds: minimum...maximum))
         }
     }
 
@@ -57,7 +81,7 @@ struct DeadCellsWorkshopRule: Decodable, Equatable, Identifiable {
         switch control {
         case .toggle(let value): .boolean(value)
         case .integer(let value, _, _): .integer(value)
-        case .number(let value, _, _): .number(value)
+        case .percent(let percent): .number(percent.value)
         }
     }
 
@@ -69,15 +93,9 @@ struct DeadCellsWorkshopRule: Decodable, Equatable, Identifiable {
         case .integer(_, let minimum, let maximum):
             guard let integer = Int(value), integer >= minimum, integer <= maximum else { return nil }
             return .integer(integer)
-        case .number(_, let minimum, let maximum):
-            guard let number = Double(value), number >= minimum, number <= maximum else { return nil }
-            return .number(number)
+        case .percent(let percent):
+            return (try? percent.input.parse(text)).map(DeadCellsWorkshopValue.number)
         }
-    }
-
-    static func display(_ number: Double) -> String {
-        let text = String(number)
-        return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
     }
 }
 
@@ -95,7 +113,7 @@ struct DeadCellsWorkshopDraft {
             case .toggle:
                 guard let enabled = toggles[rule.id] else { continue }
                 value = .boolean(enabled)
-            case .integer, .number:
+            case .integer, .percent:
                 guard let text = numbers[rule.id] else { continue }
                 guard let parsed = rule.parseNumber(text) else { return nil }
                 value = parsed

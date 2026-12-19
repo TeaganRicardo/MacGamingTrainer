@@ -38,6 +38,7 @@ enum DeadCellsRequest {
     case liveAmmo(runID: Int, slot: String, token: Int, value: Int)
     case liveEncounter(action: String, runID: Int, sceneID: Int, exitID: String?)
     case workshopCatalog(source: URL)
+    case workshopPreview(source: URL, changes: [String: Any])
     case liveAddScroll(runID: Int)
     case liveRefillFlasks(runID: Int)
     case liveRefreshShop(runID: Int, sceneID: Int)
@@ -74,7 +75,7 @@ enum DeadCellsRequest {
         case .liveApplyPreferences: .liveApplyPreferences
         case .liveSet, .liveAmmo: .liveSet
         case .liveEncounter: .liveEncounter
-        case .workshopCatalog: .workshopCatalog
+        case .workshopCatalog, .workshopPreview: .workshopCatalog
         case .liveAddScroll: .liveAddScroll
         case .liveRefillFlasks: .liveRefillFlasks
         case .liveRefreshShop: .liveRefreshShop
@@ -162,6 +163,8 @@ enum DeadCellsRequest {
             return ["runId": runID, "profileGeneration": generation, "menuID": menuID, "id": id]
         case .workshopCatalog(let source):
             return ["source": source.path]
+        case .workshopPreview(let source, let changes):
+            return ["source": source.path, "preview": changes]
         case .status, .disableAll, .listProfiles, .diagnostics, .liveLaunch, .liveState, .liveDisable:
             return [:]
         }

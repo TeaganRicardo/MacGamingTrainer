@@ -1,8 +1,8 @@
 {
   "catalog": {
-    "1": ["b4405f0421819ad22aae8e180c82df69f0632fa948668e5ef03cbb760bcce0cf", 36],
+    "1": ["9bd83e26105e4b2604788a443f180373c30bb9fd3cc705fe4a8db515c3a961d1", 36],
     "16": ["invalid_value", "deadcells.error.invalidValue", null],
-    "17": ["b4405f0421819ad22aae8e180c82df69f0632fa948668e5ef03cbb760bcce0cf", 36],
+    "17": ["9bd83e26105e4b2604788a443f180373c30bb9fd3cc705fe4a8db515c3a961d1", 36],
     "18": ["workshop_read_failed", "deadcells.workshop.readFailed", "Missing game asset data.cdb."],
     "19": ["workshop_read_failed", "deadcells.workshop.readFailed", "Game asset data.cdb failed its checksum."],
     "20": ["workshop_read_failed", "deadcells.workshop.readFailed", "Invalid PAK file offset or duplicate entry."],
@@ -10,10 +10,10 @@
     "22": ["workshop_read_failed", "deadcells.workshop.readFailed", "Invalid Dead Cells CastleDB JSON."],
     "23": ["4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945", 0],
     "24": ["workshop_read_failed", "deadcells.workshop.readFailed", "Duplicate CastleDB sheet a."],
-    "wide-0": ["b4405f0421819ad22aae8e180c82df69f0632fa948668e5ef03cbb760bcce0cf", 36],
-    "wide-7": ["b4405f0421819ad22aae8e180c82df69f0632fa948668e5ef03cbb760bcce0cf", 36],
-    "wide-14": ["b4405f0421819ad22aae8e180c82df69f0632fa948668e5ef03cbb760bcce0cf", 36],
-    "wide-19": ["b4405f0421819ad22aae8e180c82df69f0632fa948668e5ef03cbb760bcce0cf", 36],
+    "wide-0": ["9bd83e26105e4b2604788a443f180373c30bb9fd3cc705fe4a8db515c3a961d1", 36],
+    "wide-7": ["9bd83e26105e4b2604788a443f180373c30bb9fd3cc705fe4a8db515c3a961d1", 36],
+    "wide-14": ["9bd83e26105e4b2604788a443f180373c30bb9fd3cc705fe4a8db515c3a961d1", 36],
+    "wide-19": ["9bd83e26105e4b2604788a443f180373c30bb9fd3cc705fe4a8db515c3a961d1", 36],
     "wide-24": ["workshop_read_failed", "deadcells.workshop.readFailed", "Workshop rule expected a numeric CastleDB value."]
   },
   "export": {

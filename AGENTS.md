@@ -34,6 +34,8 @@ Keep product version and build number in `Info.plist`, and change them only in r
 
 Test the changed behavior through the narrowest applicable check. Use `bash Tools/run_linux_checks.sh` for portable checks and `bash Tools/run_macos_checks.sh` for macOS checks; both support `--scope <scope>`. Put game tests under their module and shared tests under `tests/`. For manifest or supported-build changes, use `python3 Tools/validate_game_module.py --all` and `python3 Tools/supported_build.py` as applicable.
 
+For numeric editing changes, link the declared field and report the scoped [numeric checks](docs/development/game-module-standard.md#11-test-harness--ci-tribal-knowledge), including encoded values, native versus zero, and any macOS or effective-property checks not run.
+
 The required PR checks are `backend-contracts` and `build`. Use [CI scope planning](Tools/ci_scope.py) and the [Linux](.github/workflows/linux-contracts.yml) and [macOS](.github/workflows/build2-macos.yml) workflows as the source of truth for scopes, builds and runner setup. Don't rerun unrelated scopes by hand just because they exist.
 
 Branch from current `main`. Keep one change per PR. Merge only when the exact head passes required checks. Independent code review is recommended for changes with substantial behavioral or architectural risk, not required for every PR. Squash-merge pinned to the checked head. Report what the real App or game did not verify; don't keep an issue open solely for owner acceptance.

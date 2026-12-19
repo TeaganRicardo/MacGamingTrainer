@@ -204,6 +204,15 @@ struct DeadCellsValuesSection: View {
         .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
     }
 
+    private let cellScale = DeadCellsWorkbenchPercent.cells
+
+    private func localScale(_ field: DeadCellsLocalMultiplier) -> TrainerPercentField {
+        switch field {
+        case .movementSpeed: DeadCellsWorkbenchPercent.movement
+        case .damageMultiplier: DeadCellsWorkbenchPercent.damage
+        }
+    }
+
     private var enemyCellDropsCard: some View {
         let function = DeadCellsCheats.cellsMultiplier
         let generation = model.editGeneration
@@ -211,22 +220,27 @@ struct DeadCellsValuesSection: View {
         return TrainerCheatMultiplierCard(
             definition: function,
             tint: theme.accent,
-            text: $drafts.binding(.cellsMultiplier, default: String(model.cellsMultiplier)),
+            text: $drafts.binding(.cellsMultiplier, default: cellScale.editable(Double(model.cellsMultiplier))),
             focus: $focusedField,
             focusValue: .cellsMultiplier,
-            suffix: "×",
+            field: cellScale,
             editable: unavailable == nil || keepingDraft(.cellsMultiplier),
             onCommit: { input in
                 guard input.changed else { return input.text }
-                let current = String(model.cellsMultiplier)
+                let current = cellScale.editable(Double(model.cellsMultiplier))
                 guard generation == model.editGeneration,
                       model.cellsMultiplierUnavailableReason == nil || model.canKeepLiveDraft else { return current }
-                let raw = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard let value = raw.isEmpty ? 1 : Int(raw), model.cellsMultiplierRange.contains(value) else {
+                let encoded: Double
+                do { encoded = try cellScale.parse(input.text) }
+                catch TrainerPercentField.InputError.legacyFactor(let percent) {
+                    return input.rejected(message: localization.string("host.percent.legacyFactor", arguments: [percent]))
+                } catch {
                     return input.rejected(message: text("deadcells.error.cellsMultiplierRange"))
                 }
+                let value = Int(encoded)
+                guard value != model.cellsMultiplier else { return current }
                 model.commitValueEdit(.cellsMultiplier(value))
-                return String(model.cellsMultiplier)
+                return cellScale.editable(Double(model.cellsMultiplier))
             }
         )
         .help(text("deadcells.cellsMultiplier.help"))
@@ -241,27 +255,27 @@ struct DeadCellsValuesSection: View {
         return TrainerCheatMultiplierCard(
             definition: function,
             tint: tint,
-            text: $drafts.binding(.multiplier(field), default: model.gameSpeedText(model.localMultiplier(field))),
+            text: $drafts.binding(.multiplier(field), default: localScale(field).editable(model.localMultiplier(field))),
             focus: $focusedField,
             focusValue: .multiplier(field),
-            suffix: "×",
+            field: localScale(field),
             editable: unavailable == nil || keepingDraft(.multiplier(field)),
             onCommit: { input in
                 guard input.changed else { return input.text }
-                guard generation == model.editGeneration else { return model.gameSpeedText(model.localMultiplier(field)) }
-                var raw = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .folding(options: .widthInsensitive, locale: nil)
-                let reset = raw.isEmpty
-                if let suffix = raw.last, "×xX".contains(suffix) {
-                    raw.removeLast()
-                    raw = raw.trimmingCharacters(in: .whitespaces)
+                guard generation == model.editGeneration,
+                      model.localMultiplierUnavailableReason(field) == nil || model.canKeepLiveDraft else {
+                    return localScale(field).editable(model.localMultiplier(field))
                 }
-                let value = reset ? 1.0 : Double(raw.replacingOccurrences(of: ",", with: "."))
-                guard let value, DeadCellsLocalMultiplier.range.contains(value) else {
+                let value: Double
+                do { value = try localScale(field).parse(input.text) }
+                catch TrainerPercentField.InputError.legacyFactor(let percent) {
+                    return input.rejected(message: localization.string("host.percent.legacyFactor", arguments: [percent]))
+                } catch {
                     return input.rejected(message: text("deadcells.error.\(field.rawValue)Range"))
                 }
+                guard value != model.localMultiplier(field) else { return localScale(field).editable(value) }
                 model.commitValueEdit(.multiplier(field, value))
-                return model.gameSpeedText(model.localMultiplier(field))
+                return localScale(field).editable(model.localMultiplier(field))
             }
         )
         .help(text("deadcells.\(field.rawValue).help"))
@@ -275,9 +289,9 @@ struct DeadCellsValuesSection: View {
             observed[.ammo(slot, ammo?.token)] = ammo.map { String($0.current) } ?? ""
         }
         for field in DeadCellsLocalMultiplier.allCases {
-            observed[.multiplier(field)] = model.gameSpeedText(model.localMultiplier(field))
+            observed[.multiplier(field)] = localScale(field).editable(model.localMultiplier(field))
         }
-        observed[.cellsMultiplier] = String(model.cellsMultiplier)
+        observed[.cellsMultiplier] = cellScale.editable(Double(model.cellsMultiplier))
         return observed
     }
 
