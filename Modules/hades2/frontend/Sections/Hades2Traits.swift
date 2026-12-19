@@ -36,13 +36,13 @@ final class Hades2Traits {
 extension Hades2TrainerModel {
     var canMutateTraits: Bool { canMutateTraits(for: .admission) }
     func canMutateTraits(for use: Availability) -> Bool {
-        connected && capabilities["traitMutation"] == true && permitsAction(use) && !exiting
+        connected && capabilities["traitMutation"] == true && permitsSceneAction(use) && !exiting
     }
     var openSellTraitsUnavailable: TrainerTextToken? { openSellTraitsUnavailable(for: .admission) }
     func openSellTraitsUnavailable(for use: Availability) -> TrainerTextToken? {
         guard connected, !exiting else { return presentation("hades2.workbench.unavailable") }
         guard capabilities["sellTraits"] == true else { return presentation("hades2.error.sellNeedsTraitOwner") }
-        return permitsAction(use) ? nil : presentation("hades2.workbench.unavailable")
+        return permitsSceneAction(use) ? nil : presentation("hades2.workbench.unavailable")
     }
     var canOpenSellTraits: Bool { openSellTraitsUnavailable == nil }
     @discardableResult

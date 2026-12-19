@@ -32,7 +32,8 @@ final class Hades2TrainerModel: TrainerHostModel {
     static let gameSpeedInputRange = Hades2MultiplierKey.gameSpeed.range
     var connected = false { didSet { projectRequests() } }
     private(set) var editGeneration: UInt64 = 0
-    var activeEditRequest: UUID?
+    var activeRequestInteraction: (id: UUID, kind: TrainerRequestInteraction)?
+    var foregroundObservationPending = false
     var pendingBlockingRequests = 0
     @ObservationIgnored var pendingSettings = 0
     @ObservationIgnored var pendingOtherRequests = 0
@@ -67,14 +68,16 @@ final class Hades2TrainerModel: TrainerHostModel {
     var backendProtocolVersion: Int? { backendStatus.backendProtocolVersion }
     var backendModuleProtocolVersion: Int? { backendStatus.backendModuleProtocolVersion }
     var protocolCompatible: Bool { backendAccess.admission.protocolCompatible }
-    // Completed edits retain FIFO order and may be followed by an explicit
-    // action. A queued lifecycle/action request closes admission immediately;
-    // backend busy remains the Host's truthful transport/lifecycle observation.
-    private var canAcceptActionRequest: Bool {
-        !terminationRequestedFromHost && pendingBlockingRequests == 0 && (!busy || activeEditRequest != nil)
+    // Busy still describes the transport; a safe follower reserves a place
+    // in the same FIFO, not a second request in flight.
+    private func canAcceptActionRequest(waitingForObservation: Bool = false) -> Bool {
+        !terminationRequestedFromHost && TrainerRequestInteraction.permitsFollowingAction(
+            busy: busy, blockingRequests: pendingBlockingRequests,
+            active: activeRequestInteraction?.kind, waitingForObservation: waitingForObservation
+        )
     }
     var canAcceptRuntimeAction: Bool {
-        !backendAccess.admission.requiresTargetRestart && canAcceptActionRequest
+        !backendAccess.admission.requiresTargetRestart && canAcceptActionRequest()
     }
     var hostActionPause: TrainerActionPause? { settingPause }
 
@@ -94,12 +97,23 @@ final class Hades2TrainerModel: TrainerHostModel {
         return !settingPause.visiblyBlocked || (repeatable && canQueueAnotherSpawn)
     }
 
+    func permitsSceneAction(_ use: Availability) -> Bool {
+        switch use {
+        case .admission:
+            !requiresTargetRestart && canAcceptActionRequest(waitingForObservation: foregroundObservationPending)
+        case .presentation:
+            !foregroundObservationPending && permitsAction(use)
+        }
+    }
+
     var operation: TrainerTextToken { backendStatus.operation }
     var connectionDetailText: Hades2Presentation.Text { Hades2ConnectionPresentation.detail(version: version, pid: pid) }
     var statusTitle: Hades2Presentation.Text {
         Hades2ConnectionPresentation.title(status: status, scene: scene, exiting: exiting, startFailed: backendAccess.isStartFailure)
     }
-    var hostActionsEnabled: Bool { canAcceptRuntimeAction && !exiting && protocolCompatible }
+    var hostActionsEnabled: Bool {
+        canAcceptRuntimeAction && !foregroundObservationPending && !exiting && protocolCompatible
+    }
     private(set) var runtimeImageRequired = false
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
         guard runtimeImageRequired, !connected, services.targetObservation.isRunning else { return nil }
@@ -290,9 +304,9 @@ final class Hades2TrainerModel: TrainerHostModel {
         guard connected,
               status == "waiting" || rooms.worldOccurrence != nil,
               backendAvailable,
-              !busy,
+              !busy, pendingBlockingRequests == 0, !foregroundObservationPending,
               !exiting, !terminationRequestedFromHost else { return }
-        send(.status, title: "hades2.op.probeScene", announceSuccess: false)
+        send(.status, title: "hades2.op.probeScene", interaction: .observation, announceSuccess: false)
     }
 
     private(set) var terminationRequestedFromHost = false { didSet { projectRequests() } }
@@ -323,7 +337,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     var canDisableAll: Bool {
         !exiting && backendAccess.admission.issue(
             for: connected ? Hades2Command.disableAll : .resetDesired, connected: connected
-        ) == nil && canAcceptActionRequest
+        ) == nil && canAcceptActionRequest()
     }
 
     func disableAll(completion: ((Bool) -> Void)? = nil) {
