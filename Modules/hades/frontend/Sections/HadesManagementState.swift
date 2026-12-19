@@ -19,7 +19,7 @@ final class HadesManagementState {
     }
 }
 
-extension HadesTrainerModel {
+extension HadesModel {
     /// Use Core's live-session reason even while detached: only the owner
     /// can reset durable settings for this target.
     var disableAllUnavailableReason: TrainerTextToken? {

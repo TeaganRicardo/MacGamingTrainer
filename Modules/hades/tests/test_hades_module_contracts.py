@@ -77,7 +77,7 @@ precondition(!HadesCommand.diagnostics.requiresTargetOwnership && !HadesCommand.
 check_module_fixture_preference_isolation(
     "hades",
     model_file="test_hades_frontend.py",
-    model_ctor="HadesTrainerModel",
+    model_ctor="HadesModel",
     defaults_label="defaults",
 )
 assert not check_module_test_isolation(ROOT, "hades"), check_module_test_isolation(ROOT, "hades")
@@ -110,12 +110,12 @@ for selection in ("hades", "all"):
             assert asset.read_bytes() == (ROOT / "Modules/hades/data" / asset.name).read_bytes()
         assert not (backend.parent / "resource_catalog.json").exists()
 
-# HadesManagement Profile manager uses Core's TrainerProfileManagerView directly.
-mg_source = (ROOT / "Modules/hades/frontend/HadesManagement.swift").read_text(encoding="utf-8")
+# The profile manager uses Core's TrainerProfileManagerView directly.
+mg_source = (ROOT / "Modules/hades/frontend/Views/HadesManagementViews.swift").read_text(encoding="utf-8")
 adapter_slice = mg_source[mg_source.index("struct HadesProfileManagerView") : mg_source.index("struct HadesDiagnosticsView")]
 assert "TrainerProfileManagerView(" in adapter_slice
 assert "Picker(" not in adapter_slice and "TrainerSheetScaffold(" not in adapter_slice
-workbench = (ROOT / "Modules/hades/frontend/HadesTrainerView.swift").read_text(encoding="utf-8")
+workbench = (ROOT / "Modules/hades/frontend/HadesView.swift").read_text(encoding="utf-8")
 profile_sheet = workbench[workbench.index(".sheet(isPresented: $profiles") : workbench.index(".sheet(isPresented: $management.diagnostics")]
 for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile", "model.manageNewerProfile"):
     assert command in profile_sheet
