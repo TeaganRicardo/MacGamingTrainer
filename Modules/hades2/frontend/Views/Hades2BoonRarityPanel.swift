@@ -12,9 +12,9 @@ struct Hades2BoonRarityPanel: View {
 
     private func forceLegendary(enabled: Bool) -> some View {
         TrainerCheckboxControl(
-            title: text("hades2.rarity.legendary"), isOn: model.boonForceLegendary, enabled: enabled,
-            onChange: { model.setBoonRarity(target: model.boonRarityTarget,
-                forceLegendary: $0, forceDuo: model.boonForceDuo) }
+            title: text("hades2.rarity.legendary"), isOn: model.settings.boonForceLegendary, enabled: enabled,
+            onChange: { model.setBoonRarity(target: model.settings.boonRarityTarget,
+                forceLegendary: $0, forceDuo: model.settings.boonForceDuo) }
         )
         .fixedSize()
         .accessibilityIdentifier("hades2.feature.forceLegendary")
@@ -22,9 +22,9 @@ struct Hades2BoonRarityPanel: View {
 
     private func forceDuo(enabled: Bool) -> some View {
         TrainerCheckboxControl(
-            title: text("hades2.rarity.duo"), isOn: model.boonForceDuo, enabled: enabled,
-            onChange: { model.setBoonRarity(target: model.boonRarityTarget,
-                forceLegendary: model.boonForceLegendary, forceDuo: $0) }
+            title: text("hades2.rarity.duo"), isOn: model.settings.boonForceDuo, enabled: enabled,
+            onChange: { model.setBoonRarity(target: model.settings.boonRarityTarget,
+                forceLegendary: model.settings.boonForceLegendary, forceDuo: $0) }
         )
         .fixedSize()
         .accessibilityIdentifier("hades2.feature.forceDuo")
@@ -46,17 +46,17 @@ struct Hades2BoonRarityPanel: View {
     var body: some View {
         let definition = Hades2CheatCatalog.definition(id: "boonRarityEnabled")!
         let title = definition.label.resolve(using: localization)
-        let state = model.featurePresentation(.boonRarityEnabled, enabled: model.boonRarityEnabled)
+        let state = model.featurePresentation(.boonRarityEnabled, enabled: model.settings.boonRarityEnabled)
             .trainerControlState(using: theme, localization: localization)
         return TrainerLabeledControlRow(
             title: title, icon: definition.icon,
             tint: state.indicatorColor, emphasized: state.isOn, opacity: state.opacity
         ) {
-            forceOptions(enabled: state.isInteractive && model.boonRarityEnabled)
+            forceOptions(enabled: state.isInteractive && model.settings.boonRarityEnabled)
             Picker(text("hades2.rarity.minimum"), selection: Binding(
-                get: { model.boonRarityTarget },
+                get: { model.settings.boonRarityTarget },
                 set: { model.setBoonRarity(target: $0,
-                    forceLegendary: model.boonForceLegendary, forceDuo: model.boonForceDuo) }
+                    forceLegendary: model.settings.boonForceLegendary, forceDuo: model.settings.boonForceDuo) }
             )) {
                 ForEach(["Common", "Rare", "Epic", "Heroic"], id: \.self) { rarity in
                     Text(text("hades2.rarity." + rarity)).tag(rarity)
@@ -66,7 +66,7 @@ struct Hades2BoonRarityPanel: View {
             .trainerPicker(.compactValue, state: state.isInteractive ? .interactive : .unavailable)
             TrainerShortcutBadgeSlot(text: model.shortcutText(.boonRarityEnabled))
             TrainerToggleControl(
-                title: title, isOn: model.boonRarityEnabled,
+                title: title, isOn: model.settings.boonRarityEnabled,
                 enabled: state.isInteractive, helpText: state.helpText,
                 tint: state.indicatorColor,
                 onChange: { model.feature(.boonRarityEnabled, value: $0) }

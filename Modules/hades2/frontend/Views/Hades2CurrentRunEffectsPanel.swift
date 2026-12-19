@@ -50,7 +50,7 @@ struct Hades2CurrentRunEffectsPanel: View {
     }
 
     private var filteredCurrentRunTraits: [CurrentRunTrait] {
-        let rows = traitSearch.isEmpty ? model.currentRunTraits : model.currentRunTraits.filter { trait in
+        let rows = traitSearch.isEmpty ? model.traits.currentRunTraits : model.traits.currentRunTraits.filter { trait in
             [
                 trait.name, trait.linkedTrait, currentRunTraitName(trait), trait.displayName, trait.englishName,
                 trait.linkedDisplayName, trait.linkedEnglishName,
@@ -112,7 +112,7 @@ struct Hades2CurrentRunEffectsPanel: View {
     }
 
     private var managedCurrentRunTrait: CurrentRunTrait? {
-        model.selectedManagedTrait
+        model.traits.selectedManagedTrait
     }
 
     private func currentRunTraitPickerLabel(_ trait: CurrentRunTrait, disambiguator: String?) -> TrainerPopupLabel {
@@ -129,8 +129,8 @@ struct Hades2CurrentRunEffectsPanel: View {
 
     private func repairManagedTraitSelection() {
         let available = filteredCurrentRunTraits
-        guard !available.contains(where: { $0.id == model.selectedManagedTraitID }) else { return }
-        model.selectedManagedTraitID = available.first?.id ?? ""
+        guard !available.contains(where: { $0.id == model.traits.selectedManagedTraitID }) else { return }
+        model.traits.selectedManagedTraitID = available.first?.id ?? ""
     }
 
     private func traitLevelInput(_ trait: CurrentRunTrait) -> Binding<String> {
@@ -221,12 +221,12 @@ struct Hades2CurrentRunEffectsPanel: View {
                     entries: sections.flatMap { section in
                         [.sectionHeader(section.title)] + section.items.map { trait in
                             .item(id: trait.id, label: currentRunTraitPickerLabel(trait, disambiguator: qualifiers[trait.id]),
-                                  enabled: true, selected: trait.id == model.selectedManagedTraitID,
+                                  enabled: true, selected: trait.id == model.traits.selectedManagedTraitID,
                                   toolTip: Hades2Presentation.description(trait.officialDescription, using: localization))
                         }
                     },
                     accessibilityLabel: text("hades2.traits.manager")
-                ) { model.selectedManagedTraitID = $0 }
+                ) { model.traits.selectedManagedTraitID = $0 }
                 .trainerPicker(.expanding, state: sections.isEmpty ? .unavailable : .interactive)
 
                 TrainerSearchField(
@@ -257,7 +257,7 @@ struct Hades2CurrentRunEffectsPanel: View {
             repairManagedTraitSelection()
             syncManagedTraitRemainingUsesInput(force: true)
         }
-        .onChange(of: model.currentRunTraits) { _, _ in
+        .onChange(of: model.traits.currentRunTraits) { _, _ in
             repairManagedTraitSelection()
             syncManagedTraitRemainingUsesInput()
         }
@@ -265,7 +265,7 @@ struct Hades2CurrentRunEffectsPanel: View {
             repairManagedTraitSelection()
             syncManagedTraitRemainingUsesInput(force: true)
         }
-        .onChange(of: model.selectedManagedTraitID) { _, _ in
+        .onChange(of: model.traits.selectedManagedTraitID) { _, _ in
             syncManagedTraitRemainingUsesInput(force: true)
         }
     }

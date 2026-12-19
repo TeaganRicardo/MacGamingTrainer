@@ -49,7 +49,7 @@ struct Hades2DiagnosticsView: View {
         TrainerDiagnosticsView(
             labels: .init(title: text("hades2.diagnostics.title"), explanation: text("hades2.diagnostics.explanation"),
                 refresh: text("hades2.diagnostics.rerun"), export: text("hades2.diagnostics.export")),
-            checks: model.diagnostics.map {
+            checks: model.management.diagnostics.map {
                 TrainerDiagnosticEntry(check: $0, localization: localization)
             },
             busy: model.busy, canRefresh: enabled, canExport: enabled,
@@ -61,12 +61,12 @@ struct Hades2DiagnosticsView: View {
 }
 
 struct Hades2ShortcutSettingsView: View {
-    @Bindable var model: Hades2TrainerModel
+    let model: Hades2TrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
         TrainerShortcutSettingsView(
-            isPresented: $model.shortcutSettingsPresented,
+            isPresented: Bindable(model.management).shortcutSettingsPresented,
             entries: Hades2WorkbenchCatalog.orderedShortcutActions.map { action in
                 TrainerShortcutSettingsEntry(
                     id: action.rawValue,
@@ -76,7 +76,7 @@ struct Hades2ShortcutSettingsView: View {
                     isEditable: action != .disableAll
                 )
             },
-            registrationFailure: model.shortcutRegistrationFailure,
+            registrationFailure: model.management.shortcutRegistrationFailure,
             editingUnavailableReason: model.shortcutEditingUnavailableKey.map { localization.string($0) },
             resetTitle: localization.localized("host.hotkeys.resetDefaults"),
             onReset: model.resetShortcuts,

@@ -15,19 +15,19 @@ struct Hades2ElementsPanel: View {
 
     var body: some View {
         TrainerMetricGrid(columns: ElementCount.ids.count) {
-            ForEach(model.elements) { element in
+            ForEach(model.values.elements) { element in
                 elementMetric(element)
             }
         }
         .environment(\.trainerDraftGeneration, model.editGeneration)
-        .onChange(of: model.elements, initial: true) { _, values in
+        .onChange(of: model.values.elements, initial: true) { _, values in
             syncElementInputs(values)
         }
         .onChange(of: model.editGeneration) { _, _ in
             focusedField = nil
             elementsInitialized = false
             drafts.reset()
-            syncElementInputs(model.elements)
+            syncElementInputs(model.values.elements)
         }
     }
 

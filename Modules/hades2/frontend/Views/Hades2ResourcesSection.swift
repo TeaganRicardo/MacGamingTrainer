@@ -83,23 +83,23 @@ struct Hades2ResourcesSection: View {
     }
 
     private var filtered: [MaterialResource.Definition] {
-        model.materialDisplay.matching(search, connected: model.connected, observed: model.resources)
+        model.materials.display.matching(search, connected: model.connected, observed: model.materials.resources)
     }
 
     private var material: MaterialResource? {
         guard model.connected, filtered.contains(where: { $0.id == selectedMaterial }) else { return nil }
-        return model.resources.first { $0.id == selectedMaterial }
+        return model.materials.resources.first { $0.id == selectedMaterial }
     }
 
     private func resourceGroups(_ options: [MaterialResource.Definition]) -> [TrainerPickerSection<MaterialResource.Definition>] {
-        model.materialDisplay.groups(options, language: localization.language,
+        model.materials.display.groups(options, language: localization.language,
                                      fallback: text("hades2.resource.sectionDefault")).enumerated().map { index, group in
             TrainerPickerSection(id: index, title: group.title, items: group.items)
         }
     }
 
     private var gainMultipliers: GainMultipliers {
-        GainMultipliers(money: model.moneyMultiplier, resource: model.resourceMultiplier)
+        GainMultipliers(money: model.settings.moneyMultiplier, resource: model.settings.resourceMultiplier)
     }
 
     private var materialSnapshot: MaterialSnapshot {
@@ -131,7 +131,7 @@ struct Hades2ResourcesSection: View {
     }
 
     private var resourcePanel: some View {
-        let observations = model.connected ? model.resources : []
+        let observations = model.connected ? model.materials.resources : []
         let byID = observations.reduce(into: [String: MaterialResource]()) { $0[$1.id] = $1 }
         let label: (MaterialResource.Definition) -> TrainerPopupLabel = {
             resourcePopupLabel($0, observation: byID[$0.id])
@@ -143,7 +143,7 @@ struct Hades2ResourcesSection: View {
                 ForEach(Hades2CheatCatalog.multiplierToggleDefinitions) { definition in
                     let isMoney = definition.id == "moneyMultiplierEnabled"
                     let feature = isMoney ? "moneyMultiplier" : "resourceMultiplier"
-                    let enabled = isMoney ? model.moneyMultiplierEnabled : model.resourceMultiplierEnabled
+                    let enabled = isMoney ? model.settings.moneyMultiplierEnabled : model.settings.resourceMultiplierEnabled
                     let field: EditField = isMoney ? .moneyMultiplier : .resourceMultiplier
                     if let toggle = Hades2FeatureKey(rawValue: definition.id) {
                         let shortcut = ShortcutAction(rawValue: definition.shortcutID ?? definition.id)

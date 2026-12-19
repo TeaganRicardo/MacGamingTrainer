@@ -8,7 +8,7 @@ struct Hades2ValuesSection: View {
         case stat(String)
     }
 
-    @Bindable var model: Hades2TrainerModel
+    let model: Hades2TrainerModel
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var focusedField: EditField?
@@ -21,7 +21,7 @@ struct Hades2ValuesSection: View {
             title: text("hades2.section.runData"),
             icon: Hades2WorkbenchSection.values.icon
         ) {
-            TrainerDisclosureButton(isExpanded: $model.numericControlsExpanded,
+            TrainerDisclosureButton(isExpanded: Bindable(model.values).numericControlsExpanded,
                 expandTitle: text("hades2.section.expand"), collapseTitle: text("hades2.section.collapse"))
                 .accessibilityIdentifier("hades2.numericDisclosure")
         } content: {
@@ -35,13 +35,13 @@ struct Hades2ValuesSection: View {
         .onChange(of: statSnapshot, initial: true) { _, snapshot in
             syncStatSnapshot(snapshot)
         }
-        .onChange(of: model.damageMultiplier, initial: true) { _, value in
+        .onChange(of: model.settings.damageMultiplier, initial: true) { _, value in
             drafts.observe(.damageMultiplier, value: Hades2DraftText.compactNumber(value), focused: focusedField)
         }
         .onChange(of: model.editGeneration) { _, _ in
             focusedField = nil
             var restored = TrainerObservedDrafts<EditField>([
-                .damageMultiplier: Hades2DraftText.compactNumber(model.damageMultiplier),
+                .damageMultiplier: Hades2DraftText.compactNumber(model.settings.damageMultiplier),
             ])
             restored.observe(connectionDraftValues(connectionSnapshot), focused: nil)
             restored.observe(statDraftValues(statSnapshot), focused: nil)
@@ -61,33 +61,33 @@ struct Hades2ValuesSection: View {
     private var connectionSnapshot: Hades2ViewConnectionSnapshot {
         Hades2ViewConnectionSnapshot(
             connected: model.connected,
-            money: model.money,
-            rerolls: model.rerolls,
-            health: model.health,
-            maxHealth: model.maxHealth,
-            mana: model.mana,
-            maxMana: model.maxMana,
-            armor: model.armor,
-            spellCharge: model.spellCharge,
-            biomeTime: model.biomeTime
+            money: model.values.money,
+            rerolls: model.values.rerolls,
+            health: model.values.health,
+            maxHealth: model.values.maxHealth,
+            mana: model.values.mana,
+            maxMana: model.values.maxMana,
+            armor: model.values.armor,
+            spellCharge: model.values.spellCharge,
+            biomeTime: model.values.biomeTime
         )
     }
 
     private var statSnapshot: Hades2ViewStatSnapshot {
         Hades2ViewStatSnapshot(
             connected: model.connected,
-            grasp: model.graspValue,
-            dodge: model.dodgeValue,
-            crit: model.critValue,
-            chargeSpeed: model.chargeSpeedValue,
-            moveSpeed: model.moveSpeedValue,
-            sprintSpeed: model.sprintSpeedValue,
-            dashSpeed: model.dashSpeedValue,
-            attackSpeed: model.attackSpeedValue,
-            manaRegen: model.manaRegenValue,
-            enemyDamage: model.enemyDamageValue,
-            enemyHealth: model.enemyHealthValue,
-            boonValues: model.boonStats.compactMapValues(\.value)
+            grasp: model.values.graspValue,
+            dodge: model.values.dodgeValue,
+            crit: model.values.critValue,
+            chargeSpeed: model.values.chargeSpeedValue,
+            moveSpeed: model.values.moveSpeedValue,
+            sprintSpeed: model.values.sprintSpeedValue,
+            dashSpeed: model.values.dashSpeedValue,
+            attackSpeed: model.values.attackSpeedValue,
+            manaRegen: model.values.manaRegenValue,
+            enemyDamage: model.values.enemyDamageValue,
+            enemyHealth: model.values.enemyHealthValue,
+            boonValues: model.values.boonStats.compactMapValues(\.value)
         )
     }
 
@@ -143,7 +143,7 @@ struct Hades2ValuesSection: View {
     private var sessionStatsPanel: some View {
         VStack(spacing: 0) {
             TrainerMetricGrid { primarySessionMetrics }
-            TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
+            TrainerDisclosure(isExpanded: model.values.numericControlsExpanded) {
                 TrainerMetricGrid { expandedSessionMetrics }.padding(.top, 12)
             }
         }
@@ -154,27 +154,27 @@ struct Hades2ValuesSection: View {
         editableVitalMetric(
             text("hades2.vital.health"), icon: Hades2CheatCatalog.definition(id: "health")!.icon, current: draft(.healthCurrent), maximum: draft(.healthMax),
             currentField: .healthCurrent, maxField: .healthMax, color: theme.metricTint(.vitality),
-            vital: "health", locked: model.healthLocked
+            vital: "health", locked: model.values.healthLocked
         )
         editableVitalMetric(
             text("hades2.vital.mana"), icon: Hades2CheatCatalog.definition(id: "mana")!.icon, current: draft(.manaCurrent), maximum: draft(.manaMax),
             currentField: .manaCurrent, maxField: .manaMax, color: theme.metricTint(.energy),
-            vital: "mana", locked: model.manaLocked
+            vital: "mana", locked: model.values.manaLocked
         )
         editableAmountMetric(
             text("hades2.vital.armor"), icon: Hades2CheatCatalog.definition(id: "armor")!.icon, text: draft(.armorCurrent), focus: .armorCurrent,
-            color: theme.metricTint(.protection), locked: model.armorLocked, enabled: model.canEditVital("armor", field: "current"),
-            edit: .vital("armor", field: "current"), lockEditable: model.canSetVital("armor"), observed: model.armor != nil
+            color: theme.metricTint(.protection), locked: model.values.armorLocked, enabled: model.canEditVital("armor", field: "current"),
+            edit: .vital("armor", field: "current"), lockEditable: model.canSetVital("armor"), observed: model.values.armor != nil
         ) {
-            model.lockVital("armor", locked: !model.armorLocked)
+            model.lockVital("armor", locked: !model.values.armorLocked)
         }
         editableAmountMetric(
             text("hades2.vital.runGold"), icon: Hades2CheatCatalog.definition(id: "runGold")!.icon, text: draft(.coins), focus: .coins,
-            color: theme.metricTint(.currency), locked: model.moneyLocked, enabled: model.canEditRunGold,
-            edit: .resource("Money"), lockEnabled: !model.infiniteMoney || model.moneyLocked,
-            lockEditable: model.canSetResource, observed: model.money != nil
+            color: theme.metricTint(.currency), locked: model.values.moneyLocked, enabled: model.canEditRunGold,
+            edit: .resource("Money"), lockEnabled: !model.settings.infiniteMoney || model.values.moneyLocked,
+            lockEditable: model.canSetResource, observed: model.values.money != nil
         ) {
-            model.lockResource("Money", locked: !model.moneyLocked)
+            model.lockResource("Money", locked: !model.values.moneyLocked)
         }
         .environment(\.trainerUnavailableFieldHelp, model.resourceEditUnavailableReason.map { localization.string($0) })
     }
@@ -193,17 +193,17 @@ struct Hades2ValuesSection: View {
         case .rerolls:
             editableAmountMetric(
                 text(metric.titleKey), icon: metric.icon, text: draft(.rerolls), focus: .rerolls,
-                color: theme.metricTint(.chance), locked: model.rerollsLocked, enabled: model.canEditRerolls,
-                edit: .rerolls, lockEnabled: !model.infiniteRerolls || model.rerollsLocked,
-                lockEditable: model.canSetRerolls, observed: model.rerolls != nil
+                color: theme.metricTint(.chance), locked: model.values.rerollsLocked, enabled: model.canEditRerolls,
+                edit: .rerolls, lockEnabled: !model.settings.infiniteRerolls || model.values.rerollsLocked,
+                lockEditable: model.canSetRerolls, observed: model.values.rerolls != nil
             ) {
-                model.lockRerolls(!model.rerollsLocked)
+                model.lockRerolls(!model.values.rerollsLocked)
             }
         case .spellCharge:
             editableCounterMetric(
                 text(metric.titleKey), icon: metric.icon, text: draft(.spellCharge),
                 focus: .spellCharge, color: theme.metricTint(.charge),
-                detail: model.spellChargeCost.map { cost in
+                detail: model.values.spellChargeCost.map { cost in
                     localization.string("hades2.metric.cost", arguments: [Hades2DraftText.number(cost)])
                 },
                 edit: .counter("spellCharge")
@@ -212,12 +212,12 @@ struct Hades2ValuesSection: View {
             editableAmountMetric(
                 text(metric.titleKey), icon: metric.icon,
                 text: draft(.biomeTime), focus: .biomeTime,
-                color: theme.metricTint(.duration), locked: model.biomeTimeLocked,
+                color: theme.metricTint(.duration), locked: model.values.biomeTimeLocked,
                 enabled: model.canEditBiomeTime, edit: .biomeTime,
-                lockEnabled: (model.biomeTime ?? 0) > 0 || model.biomeTimeLocked,
-                lockEditable: model.canChangeBiomeTimeLock(!model.biomeTimeLocked), observed: model.biomeTime != nil
+                lockEnabled: (model.values.biomeTime ?? 0) > 0 || model.values.biomeTimeLocked,
+                lockEditable: model.canChangeBiomeTimeLock(!model.values.biomeTimeLocked), observed: model.values.biomeTime != nil
             ) {
-                model.lockBiomeTime(!model.biomeTimeLocked)
+                model.lockBiomeTime(!model.values.biomeTimeLocked)
             }
         case let .stat(stat):
             editableStatMetric(
@@ -322,7 +322,7 @@ struct Hades2ValuesSection: View {
             detail: detail,
             onCommit: model.textCompletion(edit, localization: localization),
             editable: model.canEditSpellCharge,
-            observed: model.spellCharge != nil
+            observed: model.values.spellCharge != nil
         )
     }
 
@@ -338,8 +338,8 @@ struct Hades2ValuesSection: View {
             focusValue: focus,
             suffix: suffix,
             locked: locked,
-            supported: model.statSupport[stat] != false,
-            available: model.statAvailable[stat] != false,
+            supported: model.values.statSupport[stat] != false,
+            available: model.values.statAvailable[stat] != false,
             editable: model.canEditStat(stat),
             lockEnabled: locked || model.statValue(stat) != nil,
             observed: model.statValue(stat) != nil,

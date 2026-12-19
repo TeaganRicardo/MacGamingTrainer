@@ -27,10 +27,10 @@ enum Hades2ManagementCatalog {
                 model.listProfiles()
             },
             shortcuts: .init(.shortcuts, localization: localization,
-                             enabled: { !model.exiting }) { model.shortcutSettingsPresented = true },
+                             enabled: { !model.exiting }) { model.management.shortcutSettingsPresented = true },
             diagnostics: .init(id: "diagnostics", title: text("hades2.manage.diagnostics"),
                                icon: TrainerSemanticIcon.Tool.diagnostics, enabled: canStartBackendAction) {
-                model.diagnosticsPresented = true
+                model.management.diagnosticsPresented = true
                 model.runDiagnostics()
             },
             saveEditor: openSaveEditor.map { open in

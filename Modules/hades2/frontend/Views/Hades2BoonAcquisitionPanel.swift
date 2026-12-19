@@ -8,20 +8,20 @@ struct Hades2BoonAcquisitionPanel: View {
         let items: [BoonOption]
     }
 
-    @Bindable var model: Hades2TrainerModel
+    let model: Hades2TrainerModel
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var exactSourceSelection = ""
 
     var body: some View {
         let exactOption = model.visibleExactBoon
-        let blessing = model.selectedChaosBlessing
-        let curse = model.selectedChaosCurse
-        let review = model.acquisitionReviewAction
+        let blessing = model.boonCatalog.selectedChaosBlessing
+        let curse = model.boonCatalog.selectedChaosCurse
+        let review = model.boonCatalog.acquisitionReviewAction
         return TrainerAcquisitionPanel(
             title: text("hades2.spawn.exactBoons"),
             icon: Hades2CheatCatalog.definition(id: "acquireExactBoon")!.icon,
-            search: $model.exactBoonSearch,
+            search: Bindable(model.boonCatalog).exactBoonSearch,
             searchPlaceholder: text("hades2.spawn.search"),
             clearLabel: localization.localized("host.search.clear")
         ) {
@@ -41,11 +41,11 @@ struct Hades2BoonAcquisitionPanel: View {
                     minimumActionWidth: theme.compactActionWidth
                 ) {
                     exactBoonCaption("hades2.spawn.chaosBlessing")
-                    catalogPicker("hades2.spawn.chaosBlessing", selection: $model.selectedChaosBlessing,
+                    catalogPicker("hades2.spawn.chaosBlessing", selection: Bindable(model.boonCatalog).selectedChaosBlessing,
                                   options: chaosBlessingOptions)
 
                     exactBoonCaption("hades2.spawn.chaosCurse")
-                    catalogPicker("hades2.spawn.chaosCurse", selection: $model.selectedChaosCurse,
+                    catalogPicker("hades2.spawn.chaosCurse", selection: Bindable(model.boonCatalog).selectedChaosCurse,
                                   options: chaosCurseOptions)
 
                     TrainerSecondaryActionButton(
@@ -119,17 +119,17 @@ struct Hades2BoonAcquisitionPanel: View {
             }
         }
         .environment(\.trainerActionPause, model.settingPause)
-        .onChange(of: model.selectedChaosBlessing) { _, _ in model.activateAcquisition(.chaos) }
-        .onChange(of: model.selectedChaosCurse) { _, _ in model.activateAcquisition(.chaos) }
-        .onChange(of: model.selectedExactBoon) { _, _ in model.activateAcquisition(.exact) }
-        .onChange(of: model.exactBoonSearch) { _, _ in
-            if model.acquisitionTarget == .exact { model.activateAcquisition(.exact) }
+        .onChange(of: model.boonCatalog.selectedChaosBlessing) { _, _ in model.activateAcquisition(.chaos) }
+        .onChange(of: model.boonCatalog.selectedChaosCurse) { _, _ in model.activateAcquisition(.chaos) }
+        .onChange(of: model.boonCatalog.selectedExactBoon) { _, _ in model.activateAcquisition(.exact) }
+        .onChange(of: model.boonCatalog.exactBoonSearch) { _, _ in
+            if model.boonCatalog.acquisitionTarget == .exact { model.activateAcquisition(.exact) }
         }
-        .onChange(of: model.acquisitionRarity) { _, _ in model.activateAcquisition(model.acquisitionTarget) }
-        .onChange(of: model.acquisitionLevel) { _, _ in model.activateAcquisition(model.acquisitionTarget) }
-        .onChange(of: model.nativeRarityOrder) { _, _ in model.activateAcquisition(model.acquisitionTarget) }
+        .onChange(of: model.boonCatalog.acquisitionRarity) { _, _ in model.activateAcquisition(model.boonCatalog.acquisitionTarget) }
+        .onChange(of: model.boonCatalog.acquisitionLevel) { _, _ in model.activateAcquisition(model.boonCatalog.acquisitionTarget) }
+        .onChange(of: model.boonCatalog.nativeRarityOrder) { _, _ in model.activateAcquisition(model.boonCatalog.acquisitionTarget) }
         .onChange(of: model.exactBoonOptions.map { $0.id + ":" + $0.rarities.joined(separator: ",") }) { _, _ in
-            model.activateAcquisition(model.acquisitionTarget)
+            model.activateAcquisition(model.boonCatalog.acquisitionTarget)
         }
         .onChange(of: model.genericExactBoonOptions.map(\.id), initial: true) { _, ids in
             repairExactSelection(ids)
@@ -266,7 +266,7 @@ struct Hades2BoonAcquisitionPanel: View {
             set: { itemID in
                 guard !itemID.isEmpty,
                       selectedExactItems.contains(where: { $0.id == itemID }) else { return }
-                model.selectedExactBoon = itemID
+                model.boonCatalog.selectedExactBoon = itemID
             }
         )
     }
@@ -275,33 +275,33 @@ struct Hades2BoonAcquisitionPanel: View {
         guard sourceID != selectedExactSourceGroup?.id,
               exactBoonSourceGroups.contains(where: { $0.id == sourceID }) else { return }
         exactSourceSelection = sourceID
-        model.selectedExactBoon = ""
+        model.boonCatalog.selectedExactBoon = ""
     }
 
     private func repairChaosPairSelections() {
-        if !chaosBlessingOptions.contains(where: { $0.id == model.selectedChaosBlessing }) {
-            model.selectedChaosBlessing = chaosBlessingOptions.first?.id ?? ""
+        if !chaosBlessingOptions.contains(where: { $0.id == model.boonCatalog.selectedChaosBlessing }) {
+            model.boonCatalog.selectedChaosBlessing = chaosBlessingOptions.first?.id ?? ""
         }
-        if !chaosCurseOptions.contains(where: { $0.id == model.selectedChaosCurse }) {
-            model.selectedChaosCurse = chaosCurseOptions.first?.id ?? ""
+        if !chaosCurseOptions.contains(where: { $0.id == model.boonCatalog.selectedChaosCurse }) {
+            model.boonCatalog.selectedChaosCurse = chaosCurseOptions.first?.id ?? ""
         }
     }
 
     private func repairExactSelection(_ ids: [String]) {
-        let keepingManualExactSource = model.selectedExactBoon.isEmpty
+        let keepingManualExactSource = model.boonCatalog.selectedExactBoon.isEmpty
             && !exactSourceSelection.isEmpty
             && model.genericExactBoonOptions.contains(where: { exactSourceGroupID($0) == exactSourceSelection })
-        if !keepingManualExactSource && !ids.contains(model.selectedExactBoon) {
+        if !keepingManualExactSource && !ids.contains(model.boonCatalog.selectedExactBoon) {
             exactSourceSelection = ""
-            model.selectedExactBoon = ids.first ?? ""
+            model.boonCatalog.selectedExactBoon = ids.first ?? ""
         }
     }
     private var acquisitionRarityAdjustmentHelp: String {
-        guard model.acquisitionRarityAdjustment != .none else { return "" }
+        guard model.boonCatalog.acquisitionRarityAdjustment != .none else { return "" }
         let key = model.acquisitionAllowsCallerRarity
             ? "hades2.acquisition.adjustedRarity" : "hades2.acquisition.gameControlledHint"
         return model.acquisitionAllowsCallerRarity
-            ? text(key) + " " + Hades2Presentation.traitRarity(model.acquisitionRarity, using: localization)
+            ? text(key) + " " + Hades2Presentation.traitRarity(model.boonCatalog.acquisitionRarity, using: localization)
             : text(key)
     }
 
@@ -315,8 +315,8 @@ struct Hades2BoonAcquisitionPanel: View {
                     .fixedSize(horizontal: true, vertical: false)
                 TrainerNumberField(
                     text: Binding(
-                        get: { model.acquisitionSupportsLevel ? model.acquisitionLevel : "" },
-                        set: { model.acquisitionLevel = $0 }
+                        get: { model.acquisitionSupportsLevel ? model.boonCatalog.acquisitionLevel : "" },
+                        set: { model.boonCatalog.acquisitionLevel = $0 }
                     ),
                     placeholder: "—",
                     accessibilityLabel: text("hades2.acquisition.level"),
@@ -333,7 +333,7 @@ struct Hades2BoonAcquisitionPanel: View {
                     }
                 )
                 .modifier(Hades2DraftGeneration(model: model))
-                .id(model.acquisitionTarget.rawValue + "|" + model.acquisitionTargetDescription)
+                .id(model.boonCatalog.acquisitionTarget.rawValue + "|" + model.acquisitionTargetDescription)
             }
 
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
@@ -341,7 +341,7 @@ struct Hades2BoonAcquisitionPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)
                 Picker(text("hades2.acquisition.rarity"), selection: Binding(
-                    get: { model.acquisitionAllowsCallerRarity ? model.acquisitionRarity : "" },
+                    get: { model.acquisitionAllowsCallerRarity ? model.boonCatalog.acquisitionRarity : "" },
                     set: { model.selectAcquisitionRarity($0) }
                 )) {
                     if !model.acquisitionAllowsCallerRarity {
