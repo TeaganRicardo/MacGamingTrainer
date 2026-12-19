@@ -78,6 +78,29 @@ def main():
                              source={"rootId": "main", "relativePath": slot.name})
             assert opened["sourceSHA256"] == sha256(ORIGINAL).hexdigest()
 
+            # Refusing a malformed wire value must not reconfigure retention
+            # or alter a valid live slot / its pre-apply checkpoint.
+            limit = (1 << 53) - 1
+            policy = {"maxCount": 3, "maxBytes": limit}
+            configured = request(session, "configure", "core.save.set_retention", **policy)
+            assert configured["operation"] == policy
+            policy_path, = home.rglob("automatic-backup-policy.json")
+            policy_bytes = policy_path.read_bytes()
+            snapshot = applied["previousSnapshotId"]
+            refusal = ("invalid_request", "host.save.error.failed")
+            for index, bad in enumerate((True, 3.0, None)):
+                request(session, f"bad-count-{index}", "core.save.set_retention",
+                        maxCount=bad, maxBytes=limit, refusal=refusal)
+            request(session, "too-many-bytes", "core.save.set_retention", maxCount=3, maxBytes=limit + 1,
+                    refusal=refusal)
+            for index, bad in enumerate((1, 1.0, None)):
+                request(session, f"bad-preserve-{index}", "core.save.restore", snapshotId=snapshot,
+                        preserveCurrent=bad, refusal=refusal)
+            state = request(session, "unchanged", "core.save.list")
+            assert state["pendingRestore"] is None and state["snapshots"] == configured["snapshots"]
+            assert policy_path.read_bytes() == policy_bytes and slot.read_bytes() == UPDATED
+            assert (policy_path.parent / "snapshots" / snapshot / "files/main" / slot.name).read_bytes() == ORIGINAL
+
 
 if __name__ == "__main__":
     main()

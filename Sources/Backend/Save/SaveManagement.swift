@@ -161,61 +161,45 @@ extension CoreSaveService {
     }
 
     func manage(_ command: String, params: SaveObject) throws -> SaveObject {
-        func id() throws -> String {
-            guard let value = params["snapshotId"] as? String, !value.isEmpty else {
-                throw SaveFailure.request("Missing snapshot ID.")
-            }
-            return value
-        }
-        func empty() throws {
-            guard params.isEmpty else { throw SaveFailure.request("Unexpected save parameters.") }
-        }
+        try manage(TrainerSaveRequest(command: command, params: params))
+    }
+
+    private func manage(_ request: TrainerSaveRequest) throws -> SaveObject {
         var answer = SaveObject()
-        switch command {
-        case "core.save.list":
-            try empty()
+        switch request {
+        case .list:
             return try listState()
-        case "core.save.backup":
-            if let name = params["name"], !(name is String || name is NSNull) {
-                throw SaveFailure.request("Invalid snapshot name.")
-            }
-            answer["operation"] = try backup(name: params["name"] as? String).row
-        case "core.save.rename":
-            let name = try SaveSnapshot.displayName(params["name"])
-            answer["operation"] = try updateSnapshot(id()) {
+        case let .backup(name):
+            answer["operation"] = try backup(name: name).row
+        case let .rename(id, name):
+            answer["operation"] = try updateSnapshot(id) {
                 $0["displayName"] = name
                 $0["automaticName"] = false
                 $0["protected"] = true
             }
-        case "core.save.set_retention":
-            answer["operation"] = try configureRetention(params)
-        case "core.save.protect":
-            guard let value = saveBool(params["protected"]) else { throw SaveFailure.request("Invalid protection.") }
-            answer["operation"] = try updateSnapshot(id()) {
+        case let .retention(count, bytes):
+            answer["operation"] = try configureRetention(maxCount: count, maxBytes: bytes)
+        case let .protect(id, value):
+            answer["operation"] = try updateSnapshot(id) {
                 guard $0["origin"] as? String == "automaticPreEdit" else {
                     throw SaveFailure.request("Only automatic backups participate in retention.")
                 }
                 $0["protected"] = value
             }
-        case "core.save.delete":
-            let item = try id()
+        case let .delete(item):
             guard try !stagedState().ids.contains(item) else { throw SaveFailure.request("Pending restore.") }
             answer["operation"] = try deleteSnapshot(item)
-        case "core.save.open_folder":
-            if let value = params["snapshotId"], !(value is NSNull) {
-                answer["folder"] = try inventoryFolder(id()).savePhysicalPath
+        case let .openFolder(id):
+            if let id {
+                answer["folder"] = try inventoryFolder(id).savePhysicalPath
             } else {
                 _ = try ensureStorage(create: true)
                 _ = try saveDirectory(snapshots, create: true)
                 answer["folder"] = snapshots.savePhysicalPath
             }
-        case "core.save.restore":
-            guard let preserve = saveBool(params["preserveCurrent"] ?? true) else {
-                throw SaveFailure.request("Invalid preserveCurrent.")
-            }
-            answer["operation"] = try restore(id(), preserve: preserve)
-        case "core.save.cancel_staged":
-            try empty()
+        case let .restore(id, preserve):
+            answer["operation"] = try restore(id, preserve: preserve)
+        case .cancelStaged:
             let cancelled = try ensureStorage() && withStagedLock {
                 var markers = try claims()
                 if try saveStat(staged) != nil { markers.append(staged) }
@@ -225,12 +209,58 @@ extension CoreSaveService {
                 return !markers.isEmpty
             }
             answer["operation"] = ["cancelled": cancelled]
-        case "core.save.apply_staged":
-            answer["operation"] = try applyStaged(expected: params.isEmpty ? nil : id())
-        default: throw SaveFailure.request("Unknown save command.")
+        case let .applyStaged(id):
+            answer["operation"] = try applyStaged(expected: id)
         }
         do { answer.merge(try listState()) { old, _ in old } }
         catch { answer["stateRefreshFailed"] = true }
         return answer
+    }
+}
+
+private extension TrainerSaveRequest {
+    init(command: String, params: SaveObject) throws {
+        func id() throws -> String {
+            guard let id = params["snapshotId"] as? String, !id.isEmpty else { throw SaveFailure.request("Missing snapshot ID.") }
+            return id
+        }
+        func empty() throws {
+            guard params.isEmpty else { throw SaveFailure.request("Unexpected save parameters.") }
+        }
+        guard let kind = Command(rawValue: command) else { throw SaveFailure.request("Unknown save command.") }
+        switch kind {
+        case .list:
+            try empty()
+            self = .list
+        case .backup:
+            if let name = params["name"], !(name is String || name is NSNull) {
+                throw SaveFailure.request("Invalid snapshot name.")
+            }
+            self = .backup(name: params["name"] as? String)
+        case .rename:
+            let name = try SaveSnapshot.displayName(params["name"])
+            self = .rename(id: try id(), name: name)
+        case .retention:
+            guard let count = BackendFiles.integer(params["maxCount"]), let bytes = BackendFiles.integer(params["maxBytes"]) else {
+                throw SaveFailure.request("Invalid automatic backup limits.")
+            }
+            self = .retention(maxCount: count, maxBytes: bytes)
+        case .protect:
+            guard let value = saveBool(params["protected"]) else { throw SaveFailure.request("Invalid protection.") }
+            self = .protect(id: try id(), protected: value)
+        case .delete:
+            self = .delete(id: try id())
+        case .openFolder:
+            if let value = params["snapshotId"], !(value is NSNull) { self = .openFolder(id: try id()) }
+            else { self = .openFolder(id: nil) }
+        case .restore:
+            guard let preserve = saveBool(params["preserveCurrent"] ?? true) else { throw SaveFailure.request("Invalid preserveCurrent.") }
+            self = .restore(id: try id(), preserveCurrent: preserve)
+        case .cancelStaged:
+            try empty()
+            self = .cancelStaged
+        case .applyStaged:
+            self = .applyStaged(id: params.isEmpty ? nil : try id())
+        }
     }
 }

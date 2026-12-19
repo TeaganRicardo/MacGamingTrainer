@@ -65,6 +65,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-slots-") as folder:
     compile_swift_test(modules=[], flags=("-I", ROOT / "Native/LinuxWorker") if linux else (), output=binary, harness_sources=[
         ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         ROOT / "Sources/Backend/State/BackendFiles.swift",
+        ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
         *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
         *([ROOT / "Sources/Backend/State/LinuxSHA256.swift"] if linux else []),
         ROOT / "Modules/hades/worker/HadesSaveProvider.swift", harness,

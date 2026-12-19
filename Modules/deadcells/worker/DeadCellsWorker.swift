@@ -41,6 +41,19 @@ final class DeadCellsWorker: WorkerAdapter {
                                 normalize: DeadCellsPreferences.normalizeProfile)
     }
 
+    private struct DetachedStatus: Codable {
+        let connected: Bool
+        let desired: BackendFields
+    }
+
+    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+        if request.command == SelectedWorkerCommand.status.rawValue {
+            let status = try DetachedStatus(connected: false, desired: preferences.desired.mapValues(BackendValue.init))
+            return TypedWorkerReply(body: status, target: .observation)
+        }
+        return try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+    }
+
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
             do {

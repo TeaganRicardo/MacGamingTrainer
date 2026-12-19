@@ -29,6 +29,7 @@ class DeadCellsOfflineSaveTests(unittest.TestCase):
                 ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
                 ROOT / "Sources/Backend/State/BackendFiles.swift",
                 *([ROOT / "Sources/Backend/State/LinuxSHA256.swift"] if linux else []),
+                ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
                 *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
                 *sorted((worker / "Save").glob("*.swift")),
                 worker / "DeadCellsJSON.swift",

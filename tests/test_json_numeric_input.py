@@ -45,6 +45,12 @@ for text in ["{1:2}", "{-0:2}", "{1.0:2}", "{1e0:2}", "{\"valid\":{1:2}}"] {
 let zero = TrainerJSONNumericInput.jsonObject(from: "{\"value\":-0.0}") as! [String: Any]
 check((zero["value"] as! NSNumber).doubleValue.bitPattern == (-0.0 as Double).bitPattern,
       "Foundation typed JSON decode lost negative zero")
+let kinds = TrainerJSONNumericInput.jsonObject(from: #"[0,6,6.0,6e0,-0,9223372036854775808]"#) as! [NSNumber]
+let decimals = kinds.map { ["f", "d"].contains(String(cString: $0.objCType)) }
+check(decimals == [false, false, true, true, true, false],
+      "JSON restoration conflated structural integers and explicit IEEE values")
+check(kinds[4].doubleValue.bitPattern == (-0.0 as Double).bitPattern && kinds[5].uint64Value == 1 << 63,
+      "JSON restoration lost bare signed zero or an exact unsigned integer")
 check(TrainerJSONNumericInput.jsonObject(from: #"{"text":"9007199254740993 \" 1e99999"}"#) != nil,
       "numeric text inside escaped JSON string was parsed as a number")
 let collisionText = #"{"n":"0","s:n":{"n":"1"},"s:":"s:","empty":"","escaped\"key":"s:n","\u006eested":{"n":"2"},"\u0301key":"\u0301value","array":[{"n":"0"},"s:","{\"n\":\"0\"}",0.1,true,false,null]}"#

@@ -145,13 +145,31 @@ final class BackendProcess {
     }
 
     func send(_ object: [String: Any], completion: @escaping @MainActor @Sendable (SendFailure?) -> Void) {
+        send(preparingFrame: {
+            let snapshot = try object.mapValues(Self.snapshot)
+            return { try $0.encode(snapshot) }
+        }, completion: completion)
+    }
+
+    func send(id: String, command: String, params: [String: Any], typedParameters: BackendTypedParameters?,
+              completion: @escaping @MainActor @Sendable (SendFailure?) -> Void) {
+        if let typedParameters {
+            send(preparingFrame: { { try $0.frame(typedParameters.encode(id, command), id: id) } }, completion: completion)
+        } else {
+            send(["id": id, "command": command, "params": params], completion: completion)
+        }
+    }
+
+    private typealias Frame = @Sendable (BackendFileChannel) throws -> Data
+
+    private func send(preparingFrame: () throws -> Frame, completion: @escaping @MainActor @Sendable (SendFailure?) -> Void) {
         guard let worker, worker.process.isRunning else {
             completion(SendFailure(error: BackendFileChannel.failure("Backend process is not running."), terminal: true))
             return
         }
-        let snapshot: [String: any Sendable]
+        let frame: Frame
         do {
-            snapshot = try object.mapValues(Self.snapshot)
+            frame = try preparingFrame()
         } catch {
             writeQueue.async {
                 DispatchQueue.main.async { completion(SendFailure(error: error, terminal: false)) }
@@ -162,7 +180,7 @@ final class BackendProcess {
         writeQueue.async {
             let data: Data
             do {
-                data = try session.channel.encode(snapshot)
+                data = try frame(session.channel)
             } catch {
                 DispatchQueue.main.async { completion(SendFailure(error: error, terminal: false)) }
                 return

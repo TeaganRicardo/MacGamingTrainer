@@ -48,7 +48,7 @@ final class TrainerSaveManagerModel: ObservableObject {
     }
 
     func refresh(preservingFeedback: Bool = false) {
-        request("core.save.list", operation: "host.save.operation.refresh", successNotice: nil,
+        request(.list, operation: "host.save.operation.refresh", successNotice: nil,
                 writesToDisk: false, preservingFeedback: preservingFeedback)
     }
 
@@ -57,11 +57,8 @@ final class TrainerSaveManagerModel: ObservableObject {
     }
 
     func backup(name: String? = nil) {
-        var params: [String: Any] = [:]
-        if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            params["name"] = name
-        }
-        request("core.save.backup", params: params, operation: "host.save.operation.create", successNotice: "host.save.notice.created")
+        let suppliedName = name.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        request(.backup(name: suppliedName), operation: "host.save.operation.create", successNotice: "host.save.notice.created")
     }
 
     func rename(id: String, name: String, completion: ((Bool) -> Void)? = nil) {
@@ -71,8 +68,7 @@ final class TrainerSaveManagerModel: ObservableObject {
             return
         }
         request(
-            "core.save.rename",
-            params: ["snapshotId": id, "name": clean],
+            .rename(id: id, name: clean),
             operation: "host.save.operation.rename",
             successNotice: "host.save.notice.renamed",
             onComplete: completion
@@ -84,14 +80,14 @@ final class TrainerSaveManagerModel: ObservableObject {
             completion?(false)
             return
         }
-        request("core.save.set_retention", params: ["maxCount": maxCount, "maxBytes": maxBytes],
+        request(.retention(maxCount: maxCount, maxBytes: maxBytes),
                 operation: "host.save.operation.retention", successNotice: "host.save.notice.retentionSaved",
                 onComplete: completion)
     }
 
     func protect(id: String, protected: Bool) {
         guard !id.isEmpty else { return }
-        request("core.save.protect", params: ["snapshotId": id, "protected": protected],
+        request(.protect(id: id, protected: protected),
                 operation: "host.save.operation.protection", successNotice: "host.save.notice.protectionSaved")
     }
 
@@ -110,11 +106,8 @@ final class TrainerSaveManagerModel: ObservableObject {
     }
 
     func reveal(id: String? = nil) {
-        var params: [String: Any] = [:]
-        if let id { params["snapshotId"] = id }
         request(
-            "core.save.open_folder",
-            params: params,
+            .openFolder(id: id),
             operation: id == nil ? "host.save.operation.openFolder" : "host.save.operation.show",
             successNotice: nil,
             writesToDisk: false
@@ -137,8 +130,7 @@ final class TrainerSaveManagerModel: ObservableObject {
     func restore(id: String, preserveCurrent: Bool) {
         guard !id.isEmpty else { return }
         request(
-            "core.save.restore",
-            params: ["snapshotId": id, "preserveCurrent": preserveCurrent],
+            .restore(id: id, preserveCurrent: preserveCurrent),
             operation: "host.save.operation.restore",
             successNotice: nil
         ) { [weak self] reply in
@@ -160,7 +152,7 @@ final class TrainerSaveManagerModel: ObservableObject {
 
     func cancelStaged() {
         request(
-            "core.save.cancel_staged",
+            .cancelStaged,
             operation: "host.save.operation.cancelPending",
             successNotice: "host.save.notice.pendingCancelled"
         )
@@ -168,8 +160,7 @@ final class TrainerSaveManagerModel: ObservableObject {
 
     func applyStagedIfPossible(snapshotID: String? = nil) {
         request(
-            "core.save.apply_staged",
-            params: snapshotID.map { ["snapshotId": $0] } ?? [:],
+            .applyStaged(id: snapshotID),
             operation: "host.save.operation.applyPending",
             successNotice: nil
         ) { [weak self] reply in
@@ -196,8 +187,7 @@ final class TrainerSaveManagerModel: ObservableObject {
             return
         }
         request(
-            "core.save.delete",
-            params: ["snapshotId": first],
+            .delete(id: first),
             operation: "host.save.operation.delete",
             successNotice: nil,
             onComplete: { [weak self] success in
@@ -208,8 +198,7 @@ final class TrainerSaveManagerModel: ObservableObject {
     }
 
     private func request(
-        _ command: String,
-        params: [String: Any] = [:],
+        _ request: TrainerSaveRequest,
         operation: String,
         successNotice: String?,
         writesToDisk: Bool = true,
@@ -233,9 +222,10 @@ final class TrainerSaveManagerModel: ObservableObject {
             noticeArguments = []
         }
         var receivedOutcome = false
+        let wire = request.wire
         session.send(
-            command,
-            params: params,
+            wire.command.rawValue,
+            typedParameters: BackendTypedParameters(wire.params),
             operation: operation,
             announceSuccess: false,
             timeout: 15,

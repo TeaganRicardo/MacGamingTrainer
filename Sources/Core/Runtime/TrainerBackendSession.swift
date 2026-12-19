@@ -329,6 +329,7 @@ package final class TrainerBackendSession {
     package func send(
         _ command: String,
         params: [String: Any] = [:],
+        typedParameters: BackendTypedParameters? = nil,
         operation: String,
         operationArguments: [String] = [],
         coalesceKey: String? = nil,
@@ -380,6 +381,7 @@ package final class TrainerBackendSession {
         client.send(
             command,
             params: params,
+            typedParameters: typedParameters,
             operation: operation,
             operationArguments: operationArguments,
             coalesceKey: coalesceKey,

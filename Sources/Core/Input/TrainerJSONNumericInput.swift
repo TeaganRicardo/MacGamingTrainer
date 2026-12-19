@@ -62,7 +62,14 @@ package enum TrainerJSONNumericInput {
     /// Validates every numeric token, including nested typed table keys/values.
     package static func jsonObject(from text: String) -> Any? {
         try? TrainerJSON.object(with: Data(text.utf8)) { token in
-            number(token).map { NSNumber(value: $0) }
+            guard let value = number(token) else { return nil }
+            // Preserve structural integers such as Lua table sizes, while
+            // leaving explicit floats and the signed zero token as IEEE values.
+            if token != "-0" {
+                if let integer = Int64(token) { return NSNumber(value: integer) }
+                if let integer = UInt64(token) { return NSNumber(value: integer) }
+            }
+            return NSNumber(value: value)
         }
     }
 
