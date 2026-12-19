@@ -47,40 +47,20 @@ final class BackendProcess {
     private var pipeErrorCallback: ((String) -> Void)?
 
     private let executableURL: URL
-    private let usesBundledPython: Bool
     private let argumentsPrefix: [String]
     private let maxStdoutBufferBytes: Int
     private let maxStderrBufferBytes: Int
     private let forceKillDelay: TimeInterval
 
-    private static var bundledPythonExecutableURL: URL {
-        guard let resources = Bundle.main.resourceURL else {
-            preconditionFailure("Application resources are unavailable.")
-        }
-        #if arch(arm64)
-        let architecture = "arm64"
-        #elseif arch(x86_64)
-        let architecture = "x86_64"
-        #else
-        preconditionFailure("Unsupported architecture for bundled Python runtime.")
-        #endif
-        return resources
-            .appendingPathComponent("Python", isDirectory: true)
-            .appendingPathComponent(architecture, isDirectory: true)
-            .appendingPathComponent("bin", isDirectory: true)
-            .appendingPathComponent("python3", isDirectory: false)
-    }
-
     init(
-        executableURL: URL? = nil,
-        argumentsPrefix: [String] = ["-u"],
+        executableURL: URL,
+        argumentsPrefix: [String] = [],
         maxStdoutBufferBytes: Int = 1_048_576,
         maxStderrBufferBytes: Int = 65_536,
         forceKillDelay: TimeInterval = 1.5
     ) {
-        self.executableURL = executableURL ?? Self.bundledPythonExecutableURL
-        self.usesBundledPython = executableURL == nil
-        self.argumentsPrefix = executableURL == nil ? ["-I", "-B"] + argumentsPrefix : argumentsPrefix
+        self.executableURL = executableURL
+        self.argumentsPrefix = argumentsPrefix
         self.maxStdoutBufferBytes = max(4_096, maxStdoutBufferBytes)
         self.maxStderrBufferBytes = max(4_096, maxStderrBufferBytes)
         self.forceKillDelay = max(0.1, forceKillDelay)
@@ -117,12 +97,6 @@ final class BackendProcess {
         task.executableURL = executableURL
         task.arguments = argumentsPrefix + [scriptURL.path, "--game", gameID]
         var environment = ProcessInfo.processInfo.environment
-        if usesBundledPython {
-            environment.removeValue(forKey: "PYTHONPATH")
-            environment.removeValue(forKey: "PYTHONHOME")
-        }
-        environment["PYTHONUNBUFFERED"] = "1"
-        environment["PYTHONDONTWRITEBYTECODE"] = "1"
         environment["MGT_GAME_ID"] = gameID
         environment["MGT_JSONL_SESSION_V1"] = session.directory.path
         task.environment = environment

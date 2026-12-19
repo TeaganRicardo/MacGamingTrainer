@@ -1,18 +1,17 @@
 """Run the real build-manifest validator without the top-level Backend or imports."""
 
+from itertools import combinations
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 
-from reference_module_project import MODULE_ID, ROOT, create_swift_project, stage_project
+from reference_module_project import MODULE_ID, ROOT, create_swift_project, stage_project, tool
 
 sys.path.insert(0, str(ROOT / "Tools"))
-from build_inputs import runtime_source_files
-
+from build_inputs import source_tree_entries
 
 
 def validate(checkout, *arguments, save_contract=False):
@@ -21,6 +20,8 @@ def validate(checkout, *arguments, save_contract=False):
 from pathlib import Path
 import sys
 assert not Path("Backend").exists()
+assert not list(Path("Modules").glob("*/backend"))
+assert not list(Path("Modules").glob("*/tests"))
 sys.path.insert(0, str(Path("Tools").resolve()))
 import validate_game_module
 status = validate_game_module.main(sys.argv[1:])
@@ -49,10 +50,10 @@ base = {
     "id": "example",
     "displayName": "Example Game",
     "protocolVersion": 1,
-    "backend": {"adapter": "games.example.adapter:ExampleAdapter"},
+    "buildRequirements": {"swiftWorker": True},
     "targetApplication": {"processName": "Example Game", "bundleIdentifier": "com.example.game"},
 }
-save = {"roots": [root], "provider": None, "hotBackup": True,
+save = {"roots": [root], "hotBackup": True,
         "restorePolicy": "hotPreferred", "stagedRestore": True}
 
 
@@ -73,9 +74,6 @@ defaults = load(dict(base, saveManagement={"roots": [root], "stagedRestore": Tru
 assert defaults.public_metadata()["saveManagement"] == public
 manifest = load(base)
 assert manifest.save_management is None and "saveManagement" not in manifest.public_metadata()
-manifest = load(dict(base, saveManagement=dict(save, provider=provider)))
-assert manifest.save_management.provider == provider
-assert manifest.public_metadata()["saveManagement"] == public
 
 for label, overrides, reason in (
     ("invalid root ID", {"roots": [dict(root, id="Bad-ID")]}, "root id must be a lowercase safe identifier"),
@@ -83,7 +81,7 @@ for label, overrides, reason in (
     ("empty includes", {"roots": [dict(root, include=[])]}, "root include must be a non-empty array"),
     ("parent include", {"roots": [dict(root, include=["../Profile1.sav"])]}, "patterns must stay inside"),
     ("absolute include", {"roots": [dict(root, include=["/tmp/Profile1.sav"])]}, "patterns must stay inside"),
-    ("foreign provider", {"provider": "other.pkg:Provider"}, "provider must stay inside"),
+    ("retired provider", {"provider": provider}, "provider is a retired Python adapter field"),
     ("integer hotBackup", {"hotBackup": 1}, "hotBackup must be boolean"),
     ("string stagedRestore", {"stagedRestore": "yes"}, "stagedRestore must be boolean"),
     ("unknown restorePolicy", {"restorePolicy": "alwaysHot"}, "restorePolicy must be hotPreferred"),
@@ -101,9 +99,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     checkout = Path(temporary)
     for name in ("Info.plist", "app.json"):
         shutil.copy2(ROOT / name, checkout / name)
-    for directory in ("Tools", "Modules"):
-        for source in runtime_source_files(ROOT, ROOT / directory):
-            destination = checkout / source.relative_to(ROOT)
+    for directory in ("Tools", "Modules", "Resources/Localization"):
+        for source in source_tree_entries(ROOT, ROOT / directory):
+            relative = source.relative_to(ROOT)
+            if directory == "Modules" and len(relative.parts) > 2 and relative.parts[2] in {"backend", "tests"}:
+                continue
+            destination = checkout / relative
             destination.parent.mkdir(exist_ok=True, parents=True)
             shutil.copy2(source, destination)
 
@@ -118,6 +119,23 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     assert save_modules
     assert {row["id"] for row in manifest if row.get("saveManagement", {}).get("supported")} == save_modules
 
+    # No legacy package or test fixture exists in this export. Stage every nonempty product combination.
+    ids = sorted(declarations)
+    selectors = [",".join(group) for size in range(1, len(ids)) for group in combinations(ids, size)] + ["all"]
+    for selected in selectors:
+        resources = checkout / "dist" / selected / "Contents/Resources"
+        assert not stage_project(checkout, resources, selected).exists()
+        plan = json.loads((checkout / "reference-selection.json").read_bytes())
+        assert plan["swiftWorkerIDs"] == plan["moduleIDs"] and not plan["pythonModuleIDs"]
+        for row in plan["modules"]:
+            assert "backend" not in row
+            packaged = resources / "Modules" / row["id"]
+            expected = {"module.json": checkout / row["manifestPath"]}
+            expected.update((asset["destination"], checkout / asset["source"]) for asset in row["appResources"])
+            assert {p.relative_to(packaged).as_posix() for p in packaged.rglob("*") if p.is_file()} == expected.keys()
+            for dest, src in expected.items():
+                assert (packaged / dest).read_bytes() == src.read_bytes(), (selected, dest)
+            assert set(row["buildRequirements"].get("luaScripts", ())) <= expected.keys()
     module_id = min(save_modules)
     path = declarations[module_id]
     invalid = json.loads(path.read_bytes())
@@ -126,25 +144,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     result = validate(checkout, module_id)
     assert result.returncode == 2 and "protocolVersion must be a positive integer." in result.stderr, result
 
-# Check the compatibility copy without restoring the Reference Python peer.
-# The relocated Swift worker hello and version are covered by the packaging contract.
+# Staging must reject an obsolete selection without reading Python runtime sources
+# or writing a partial App tree. Real Swift staging runs in the packaging contract.
 with tempfile.TemporaryDirectory(prefix="mgt-passive-legacy-stage-") as temporary:
     root = Path(temporary)
     project = root / "source"
-    module = create_swift_project(project)
-    manifest = module / "module.json"
-    raw = json.loads(manifest.read_bytes())
-    raw["buildRequirements"] = {}
-    raw["backend"] = {"sourceDirectory": "backend", "adapter": f"games.{MODULE_ID}.adapter:UnusedAdapter"}
-    manifest.write_text(json.dumps(raw), encoding="utf-8")
-    (module / "backend").mkdir()
-    (module / "backend/__init__.py").touch()
-    for relative in ("Backend/core", "Backend/games"):
-        package = project / relative
-        package.mkdir(parents=True)
-        (package / "__init__.py").touch()
-    backend = stage_project(project, root / "Legacy.app/Contents/Resources")
-    assert (backend / "manifest_contract.py").read_bytes() == (project / "Tools/manifest_contract.py").read_bytes()
-    assert (backend / "core/macho.py").read_bytes() == (project / "Tools/macho_uuid.py").read_bytes()
+    create_swift_project(project)
+    selection = json.loads(tool(project, "product_support.py", MODULE_ID).stdout)
+    selection["pythonModuleIDs"] = [MODULE_ID]
+    selection["swiftWorkerIDs"] = []
+    plan = root / "legacy-plan.json"
+    plan.write_text(json.dumps(selection), encoding="utf-8")
+    resources = root / "Legacy.app/Contents/Resources"
+    rejected = tool(project, "package_app.py", "stage-runtime", plan, project, resources, check=False)
+    assert rejected.returncode != 0 and "requires a Swift worker" in rejected.stderr, rejected
+    assert not resources.exists()
 
 print("passive_module_validation_without_backend_ok")

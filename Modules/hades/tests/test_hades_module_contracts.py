@@ -25,7 +25,7 @@ from package_app import stage_runtime  # noqa: E402
 from product_support import load_selection  # noqa: E402
 
 # 1. Single-folder module layout and declared resources.
-check_module_layout("hades", expected_swift_module="Hades", expected_lua=("runtime.lua",))
+check_module_layout("hades", expected_swift_module="Hades", expected_lua=("backend/runtime.lua",))
 
 # 2. Supported-build governance (contentBuildInfo, catalog.json, generated UUID header).
 hades_supported = check_supported_build_contract("hades", c_sources=("CommandMailbox.c",))
@@ -97,9 +97,7 @@ for selection in ("hades", "all"):
         plan = candidate.normalized()
         stage_runtime(plan, ROOT, resources)
         assert (resources / "Backend").exists() == bool(candidate.python_ids)
-        assert plan["buildRequirements"]["lldbPython"] == any(
-            item.requirements.lldb_python for item in default.modules if item.id != "hades"
-        )
+        assert "lldbPython" not in plan["buildRequirements"]
         backend = resources / "Modules/hades/backend"
         assert {path.name for path in backend.rglob("*") if path.is_file()} == {"symbols.json", "runtime.lua"}
         assert (backend / "symbols.json").read_bytes() == (ROOT / "Modules/hades/runtime/symbols.json").read_bytes()

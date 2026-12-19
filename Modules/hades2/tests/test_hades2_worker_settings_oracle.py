@@ -9,8 +9,10 @@ import tempfile
 
 MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tests"))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / "tests")]
 from portable_worker_fixture import worker_exchange  # noqa: E402
+from hades2_worker_namespace import check_namespace  # noqa: E402
+from hades2_worker_schema import check_schema  # noqa: E402
 
 DATA = "Library/Application Support/MacGamingTrainer/hades2"
 PRESET = "月相"
@@ -69,9 +71,10 @@ def settings(worker, manifest, home):
         enable,
         setting("enable", "infiniteMoney", False),
         request("invalid", "set_gathering_desired", family="fishing"),
+        request("invalid-rarity", "set_boon_rarity_desired", **EPIC),
         request("refresh", "reload_preferences"),
     )
-    initial, enabled, same, rerolls, rarity, gather, chaos, cleared, saved, off, replay, conflict, invalid, refresh = (
+    initial, enabled, same, rerolls, rarity, gather, chaos, cleared, saved, off, replay, conflict, invalid, invalid_rarity, refresh = (
         batch
     )
     baseline = result(initial)
@@ -123,6 +126,10 @@ def settings(worker, manifest, home):
     assert invalid["ok"] is False and invalid["error"] == {
         "code": "invalid_request",
         "presentation": "hades2.error.percentRange",
+    }
+    assert invalid_rarity["ok"] is False and invalid_rarity["error"] == {
+        "code": "invalid_request",
+        "presentation": "hades2.error.invalidRarityMultiplier",
     }
     unchanged = result(refresh)
     assert unchanged == result(off) and unchanged["desiredFeatures"]["infiniteMoney"] is False
@@ -216,12 +223,14 @@ def main():
         if worker is None:
             # Build preparation still uses the repository's shared build tooling.
             # The oracle can run from only the prebuilt Worker, its manifest and the test helper.
-            sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "Backend")]
+            sys.path[:0] = [str(ROOT / "Tools")]
             from build_swift_worker import build_worker
 
             worker = root / "worker"
             build_worker("hades2", worker, optimize=False)
         manifest = args.manifest.resolve()
+        check_namespace(root / "namespace", worker.resolve(), manifest)
+        check_schema(root / "schema", worker.resolve(), manifest)
         total = settings(worker.resolve(), manifest, root / "settings")
         for outcome in ("unknown", "confirmed"):
             total += receipt(worker.resolve(), manifest, root / outcome, outcome)

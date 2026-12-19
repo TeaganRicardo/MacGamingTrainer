@@ -59,7 +59,10 @@ struct HostFeedbackDiagnosticsTest {
         let gameLogDir = tempRoot.appendingPathComponent("stub-logs")
         let logSink = TrainerLogSink(gameID: "stub", homeDirectory: tempRoot)
         let missingScript = tempRoot.appendingPathComponent("missing-backend.py")
-        let session = TrainerBackendSession()
+        func missingSession() -> TrainerBackendSession {
+            TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: missingScript)))
+        }
+        let session = missingSession()
         let context = TrainerGameContext<StubModule>(
             session: session,
             backendScriptURL: missingScript,
@@ -80,7 +83,7 @@ struct HostFeedbackDiagnosticsTest {
             "TrainerFeedbackCenter must expose backend error in currentIssues"
         )
 
-        let isolatedSession = TrainerBackendSession()
+        let isolatedSession = missingSession()
         let isolatedServices = TrainerModuleServices(
             descriptor: StubModule.descriptor,
             session: isolatedSession,
@@ -135,7 +138,7 @@ struct HostFeedbackDiagnosticsTest {
         precondition(!context.feedback.detailsPresented && context.feedback.detailsNoticeID == nil)
 
         // Resolving observed module issues without backend status change still notifies and retires details.
-        let cleanSession = TrainerBackendSession()
+        let cleanSession = missingSession()
         defer { cleanSession.stop(suppressTerminationError: true) }
         let cleanServices = TrainerModuleServices(
             descriptor: StubModule.descriptor,

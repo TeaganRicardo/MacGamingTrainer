@@ -3,12 +3,8 @@
   "id": "hades",
   "displayName": "Hades",
   "protocolVersion": 10,
-  "backend": {
-    "adapter": "games.hades.adapter:HadesAdapter",
-    "sourceDirectory": "backend"
-  },
   "commandContract": {
-    "metadata": "games.hades.command_contract:command_metadata",
+    "metadata": "commands.json",
     "enumName": "HadesCommand",
     "defaultTimeoutSeconds": 30
   },
@@ -24,7 +20,7 @@
     "debuggerEntitlement": true,
     "entitlements": "signing/trainer-entitlements.plist",
     "luaScripts": [
-      "runtime.lua"
+      "backend/runtime.lua"
     ]
   },
   "targetApplication": {

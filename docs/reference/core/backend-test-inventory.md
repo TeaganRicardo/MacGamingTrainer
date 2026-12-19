@@ -7,7 +7,7 @@ test drivers. No test or product selection changes here.
 
 ## Phase 5.3 closeout (#1729)
 
-Status at `145d25fc`. The shipped Swift Apps and the Swift Reference
+Hosted evidence through `145d25fc`. The shipped Swift Apps and the Swift Reference
 template do not include a Python worker or an LLDB payload. The Reference C
 mailbox is synthetic; these checks are not a real-game qualification.
 
@@ -17,19 +17,36 @@ mailbox is synthetic; these checks are not a real-game qualification.
 | Swift-only Reference, Headless Host tooling and strict delivered ZIP verification | [#1855](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1855) (`2406bc82`); [Linux](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50325796821) and [macOS, including Core/Reference and the signed archive](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50325796804). |
 | Independent Hades I/II Save and connected-state fixtures; Dead Cells offline and Swift host-flow fixtures | [#1856](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1856) (`48daaed6`) and [#1857](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1857) (`145d25fc`); [Hades macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50326359598) and [Dead Cells macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50337647707). |
 
-The shipping manifests still declare compatibility layout fields, and the
-top-level `Backend/` and three game `backend/` trees remain tracked. Remaining
-consumers include the Hades II synthetic replay, Core Save comparison cases,
-and Dead Cells connected legacy lifecycle cases. The Reference tree does not
-have a Python backend. Distinguish source trees from the packaged
-`Contents/Resources/Backend/MODULE_LAYOUT` marker and from `Sources/Backend/`,
-which is active Swift worker code.
+**Current layout.** The three shipping manifests and Reference use a declarative
+command contract and Swift worker. None declares a Python adapter or backend
+source directory. The product stages only declared resources, not a Python
+layout marker. A packaging regression stages all seven nonempty selections of
+the three shipping games with the old trees absent and compares files to their
+declared source bytes. These are staging checks, not new signed-archive runs.
+`Sources/Backend/` is the active Swift implementation. Packaged destinations
+such as Hades’ `backend/runtime.lua` are resources, not checkout directories.
 
-[#1727](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1727) owns
-the remaining manifest/layout decoupling. [#1728](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1728)
-owns the remaining callers and physical source deletion. The CI planner and
-build-input discovery already route active source and fixture paths; no
-legacy-root rules need a separate removal there at this revision.
+**Remaining comparison code.** An AST comparison against the merged #1859 baseline
+(`864b42c3`) scanned tracked
+`Tools/`, `tests/`, and each module’s `tools/` and `tests/`. Files directly
+importing `core`, `games`, or `debugger` (including submodules) fell from 100
+to 90, and import sites from 398 to 354. The remaining files are
+6 shared tests/helpers, 24 Hades, 52 Hades II and 5 Dead Cells tests/helpers,
+plus 3 Dead Cells developer tools. This counts files, not scheduled tests, and
+does not include dynamic imports or path-only dependencies. Do not remove the
+old source trees or suppress the remaining checks on the strength of a
+Python-free App alone. The Reference template has no legacy source tree.
+
+For Hades II, the offline profile fixture checks 215 frozen historical reply
+envelopes and the matching persisted documents. The native schema fixture
+checks retired one-shot fields across eight versions and verifies a legacy
+profile is read without rewriting its bytes. The original connected teardown
+and routing checks remain separate. The native Save UI journeys now use the
+Swift Save-only worker with a separately authored SGB1 input and reader.
+
+[#1727](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1727) tracks
+the shipping layout. [#1728](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1728)
+tracks remaining callers and physical source deletion.
 [#1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) is
 complete for the [historical measured baseline](../../development/worker-loop.md).
 Shard weights are estimates, not pass criteria; refresh them from

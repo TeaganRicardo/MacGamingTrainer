@@ -172,6 +172,7 @@ final class Hades2SaveCodec: SaveEditorCodec {
         var writes = [(id: String, path: [Any], value: LuaValue?, createParent: Bool)]()
         var gifts = [Hades2SaveGift.Change]()
         var claims = [Hades2SaveReward]()
+        var dialogueResets = [Hades2SaveDialogueReset]()
         var equipment = [Hades2SaveEquipment.Edit]()
         var cards = [Hades2SaveArcana.Edit]()
     }
@@ -226,6 +227,15 @@ final class Hades2SaveCodec: SaveEditorCodec {
                 try file.replaceGameState(state)
                 plan = arcana
             } catch is LuaValue.Lookup { throw Hades2SaveArcana.invalid }
+        }
+        for reset in document.dialogueResets {
+            let scene = Data(reset.name.utf8)
+            guard !document.writes.contains(where: { w in
+                guard let entry = Hades2SaveNarrative.Entry(w.id) else { return false }
+                return (entry.prefix == "dialogue" || entry.prefix == "dialogueChoice") && Data(entry.name.utf8) == scene
+            }) else { throw Hades2SaveDialogueReset.conflict }
+            try Hades2SaveDialogueReset.check(reset.name, raw: raw)
+            for path in reset.removals { try file.setScalar(nil, path: path, createParent: false) }
         }
         // Python applies all direct edits in canonical ID order, then linked gifts.
         // Click order must not change the insertion order of missing Lua keys.
@@ -395,6 +405,15 @@ final class Hades2SaveCodec: SaveEditorCodec {
                 else { discardedDrafts.insert(Data(id.utf8)); continue }
             }
         }
+        if !document.dialogueResets.isEmpty, !raw.paths.isEmpty {
+            // A raw edit to an unrelated gift history can coexist, but cannot
+            // turn a reset into a gift-linked scene or invalidate a companion.
+            let authority = Hades2SaveDialogueReset.capture(file)
+            for reset in document.dialogueResets {
+                do { _ = try authority.get().plan(reset.name, requirePlayed: false) }
+                catch { throw Hades2SaveDialogueReset.conflict }
+            }
+        }
         if !mainDrafts.isEmpty {
             let browser = Hades2SaveAdvanced(zh: false)
             mainDrafts.removeAll { (try? browser.resolve($0, original: file)) == nil }
@@ -542,6 +561,23 @@ final class Hades2SaveCodec: SaveEditorCodec {
             let labels = Hades2SaveNarrative(zh: language == "zh-CN")
             entries += try narrative.compactMap { try labels.stagingRow($0, state: state) }
         }
+        for id in entryIDs where id.hasPrefix("dialogueReset:") {
+            let name = String(id.dropFirst("dialogueReset:".count))
+            let source = try? rewardSources()
+            let allowed = source?.resetTargets.contains(Data(name.utf8)) == true && (try? Hades2SaveDialogueReset.resolve(name,
+                Hades2SaveDialogueReset.capture(document.file)).get()) != nil
+            let state = try document.file.gameState()
+            let played: Bool
+            if case .boolean(true)? = try? state.child("TextLinesRecord")?.child(name) { played = true }
+            else { played = false }
+            var row = Hades2SaveDialogueReset.row(name, played: played, editable: allowed, zh: language == "zh-CN")
+            if let source {
+                row = try sceneIndex.present([row], state: state, source: source, search: name, language: language)[0]
+            }
+            row["operations"] = row["mutationKinds"]
+            row["displayValue"] = String(played)
+            entries.append(row)
+        }
         let direct = entryIDs.filter { $0.hasPrefix("quest:") || $0.hasPrefix("questObservation:") }
         if !direct.isEmpty {
             let labels = Hades2SaveQuest.Titles(text, language)
@@ -621,6 +657,15 @@ final class Hades2SaveCodec: SaveEditorCodec {
         if entryID.hasPrefix("quest:") || entryID.hasPrefix("questObservation:"),
            let field = try Hades2SaveQuest(entryID, state: draft.file.gameState()) {
             field.write(value, to: &draft)
+            return
+        }
+        if let proof = value as? Hades2SaveDialogueReset.Intent {
+            let name = String(entryID.dropFirst("dialogueReset:".count))
+            guard let source = try? rewardSources(), source.verifiedStoryHash == proof.sourceHash,
+                  source.resetTargets.contains(Data(name.utf8))
+            else { throw Hades2SaveDialogueReset.Denial.sourceUnavailable.failure }
+            let plan = Hades2SaveDialogueReset.resolve(name, Hades2SaveDialogueReset.capture(draft.file))
+            draft.dialogueResets.append(try plan.mapError(\.failure).get())
             return
         }
         if let stage = value as? Hades2SaveReward.Stage {

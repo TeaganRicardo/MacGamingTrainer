@@ -162,7 +162,7 @@ def check_save_worker(root, manifest, host, binary, fixture, suffix):
     check_narrative(home, saves, router.save_service, request, run)
     check_runs(home, saves, router.save_service, request, run)
     check_balances(home, saves, router.save_service, request, run)
-    check_all(home, saves, request, run)
+    check_all(saves, request, run)
     check_records(saves, router.save_service, request, run)
     backup_path = Path(snapshot["path"]).resolve()
     assert backup_path.is_relative_to(home)

@@ -953,7 +953,7 @@ struct Main {
             try JSONSerialization.data(withJSONObject: value).write(to: observation)
         }
         try writeObservation(speed: 1.0)
-        let observedSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python)))
+        let observedSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"])))
         let folder = worker.deletingLastPathComponent()
         let logSink = TrainerLogSink(gameID: Hades2GameModule.descriptor.id,
             homeDirectory: folder.appendingPathComponent("isolated-log-home"))
@@ -1307,7 +1307,7 @@ struct Main {
         try Data(#"{"connected":false,"status":"disconnected"}"#.utf8).write(to: discoveryObservation)
         var discoveryTarget = TrainerTargetObservation(isRunning: false, launchGeneration: 0)
         let discoveryMonitor = TrainerTargetProcessMonitor(snapshot: { discoveryTarget })
-        let discoverySession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python)))
+        let discoverySession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"])))
         let discoveryLogSink = TrainerLogSink(gameID: Hades2GameModule.descriptor.id,
             homeDirectory: folder.appendingPathComponent("discovery-log-home"))
         let discoveryContext = TrainerGameContext<Hades2GameModule>(session: discoverySession, backendScriptURL: discoveryWorker,
