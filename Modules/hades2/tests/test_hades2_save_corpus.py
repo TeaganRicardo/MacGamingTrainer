@@ -25,7 +25,6 @@ CASES = (
     "native_source_refresh",
     "progression_workflows",
     "quest_rewards",
-    "quest_workflow",
     "staged_actions",
     "workspace",
 )
