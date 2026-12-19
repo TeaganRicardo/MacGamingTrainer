@@ -122,11 +122,10 @@ extension Hades2SaveEquipment {
                 }
             }
         }
-        let plain = Labels(nil, "en")
         return changed.sorted { $0.id < $1.id }.map { field in
             let id = field.id
             let row: SaveObject = ["id": "linked:" + id, "domain": "weapons", "rawId": id,
-                "name": plain.label(field, false).name, "operation": "set", "before": before[id]!, "after": current[id]!]
+                "name": labels.label(field, false).name, "operation": "set", "before": before[id]!, "after": current[id]!]
             var localized = row
             localized["name"] = labels.label(field, labels.zh).name
             if field.selector {

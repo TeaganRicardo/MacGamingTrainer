@@ -50,6 +50,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             result["profile"] = Hades2SaveCodec.identity(path)!.profile
             result["relativePath"] = path
             result["domains"] = Hades2SaveCodec.projectedDomains
+            result["coverage"] = Hades2SaveCodec.discoveryCoverage
             result["pendingCount"] = (result.removeValue(forKey: "review") as! SaveObject)["count"]
             return result
         case "save_editor_detail" where (input["entryId"] as? String)?.hasPrefix("investigate:") == true:
@@ -345,8 +346,11 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             throw Hades2SaveReward.conflict
         }
         let ids = pending.map { $0["id"] as! String }.filter { !$0.hasPrefix("gift:") && !$0.hasPrefix("questClaim:") }
-        let fields = try codec.stagedRows(document, entryIDs: ids.filter { !$0.hasPrefix("quest:") },
+        var fields = try codec.stagedRows(document, entryIDs: ids.filter { !$0.hasPrefix("quest:") },
                                           generation: baseline, language: language)
+        if fields.contains(where: { $0["domain"] as? String == "dialogue" }), let source = try? codec.rewardSources() {
+            codec.sceneIndex.describeChanges(&fields, source: source, language: language)
+        }
         lazy var labels = Hades2SaveQuest.Titles(codec.text, language)
         var changes = [SaveObject]()
         var gifts = [Hades2SaveGift.Change]()
@@ -416,7 +420,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             change["choices"] = row["choices"] ?? [String]()
             change["choiceNames"] = row["choiceNames"] ?? [String: String]()
             change["choiceDescriptions"] = row["choiceDescriptions"] ?? SaveObject()
-            change["content"] = [String]()
+            change["content"] = row["content"] ?? [String]()
             change["hostName"] = row["hostName"] ?? NSNull()
             change["effects"] = [SaveObject]()
             return change

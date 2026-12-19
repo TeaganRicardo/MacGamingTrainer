@@ -10,7 +10,8 @@ from hades2_raw_corpus import unpack_lz4
 class Table:
     """Boolean true and numeric 1 are different Lua keys."""
     def __init__(self, pairs):
-        self._values = {(isinstance(k, bool), k): v for k, v in pairs}
+        self.pairs = list(pairs)
+        self._values = {(isinstance(k, bool), k): v for k, v in self.pairs}
 
     def __getitem__(self, key):
         return self._values[isinstance(key, bool), key]
@@ -22,7 +23,7 @@ class Table:
         return (isinstance(key, bool), key) in self._values
 
 
-JourneySave = namedtuple("JourneySave", "timestamp completed_runs roots")
+JourneySave = namedtuple("JourneySave", "timestamp completed_runs roots header")
 
 
 def read_save(path):
@@ -36,12 +37,19 @@ def read_save(path):
     def sized():
         return stream.read(fields("<I")[0])
 
-    version, _, timestamp = fields("<HHQ")
-    assert version == 18
-    sized()  # location
-    completed, *_ = fields("<IIIIIBB")
-    for _ in range(fields("<I")[0] + 2):  # notable roots, current and next map
-        sized()
+    version, flags, timestamp = fields("<HHQ")
+    assert version in (17, 18)
+    def string():
+        return sized().decode("utf-8", "surrogateescape")
+    location = string()
+    completed, accumulated, shrine, meta = fields("<IIII")
+    cosmetics = fields("<I")[0] if version == 18 else None
+    easy, hard = fields("<BB")
+    notable = tuple(string() for _ in range(fields("<I")[0]))
+    header = dict(game_version=version, save_flags=flags, location=location, timestamp=timestamp,
+                  completed_runs=completed, accumulated_meta_points=accumulated, active_shrine_points=shrine,
+                  meta_upgrade_level=meta, cosmetics_points=cosmetics, easy_mode=easy, hard_mode=hard,
+                  notable_lua_data=notable, map_name=string(), next_map_name=string())
     block = sized()
     assert not stream.read(1), path
     # Independently bound this small authored fixture, not arbitrary player saves.
@@ -66,4 +74,4 @@ def read_save(path):
 
     roots = [value() for _ in range(fields("<B")[0])]
     assert not stream.read(1), path
-    return JourneySave(timestamp, completed, roots)
+    return JourneySave(timestamp, completed, roots, header)
