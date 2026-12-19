@@ -1,29 +1,27 @@
-"""Differential Host edits of existing physical Hades Hero numbers, on disposable saves."""
+"""Exact physical Hero edits and retry/reopen receipts from an offline Hades I Save."""
 
-import json
+from hashlib import sha256
+from math import copysign
 import struct
 
-from games.hades import save_values
-from games.hades.save_document import HadesSaveDocument, encode_lua
-from games.hades.save_workspace import HadesSaveWorkspace
-from hades_save import Entries, RawNumber, build_save
-from hades_save_comparison import compare_stored_rows, environment
+from hades_save import Entries, RawNumber, build_save, check_edited_save, roots
+from hades_save_evidence import captured_results, check_results, typed_counter, verified_checkpoint
 
 
-def check_scalar(home, saves, service, request, run):
+def check_scalar(saves, snapshots, request, run):
     source = {"rootId": "main", "relativePath": "Profile1.sav"}
     target = {"rootId": "main", "relativePath": "Profile2.sav"}
     hero = Entries([("Health", 42.5), ("Health", 51.25), ("MaxHealth", 99),
                     ("Note", b"\xff\x81"), ("Future", RawNumber("010000000000f07f")),
                     ("Missing", None), ("Health", True)])
-    raw = build_save(state={"CurrentRun": {"Hero": hero}, "GameState": {"Unknown": {"Health": 19}}},
-                     extra=(b"\xff", None, RawNumber("0000000000000080")))
-    oracle, py_service = environment(home / "scalar", running=True)
-    for directory in (oracle, saves):
-        (directory / "Profile1.sav").write_bytes(raw)
+    state = {"CurrentRun": {"Hero": hero}, "GameState": {"Unknown": {"Health": 19}}}
+    extra = (b"\xff", None, RawNumber("0000000000000080"))
+    prior = roots(state, *extra)
+    (saves / "Profile1.sav").write_bytes(build_save(state=state, extra=extra))
     destination = saves / "Profile2.sav"
+    destination.write_bytes(build_save(371, "unchanged-before-scalar"))
     untouched = {path: path.read_bytes() for path in saves.iterdir()}
-    count = len(service.list_state()["snapshots"])
+    before_snapshots = {path.parent.name for path in snapshots.glob("*/manifest.json")}
     second = "0/1/1/3"
 
     def edit(tag, command, doc="open", generation=None, **params):
@@ -31,8 +29,13 @@ def check_scalar(home, saves, service, request, run):
                        baselineGeneration="$" + (generation or doc), **params)
 
     def stage(tag, value, path=second, doc="open", generation=None, operation="set"):
-        return edit(tag, "stage", doc, generation, entryId="p:$open:" + path, operation=operation,
-                    value=value if isinstance(value, dict) else save_values.typed(value))
+        if isinstance(value, dict):
+            wire = value
+        elif isinstance(value, float) and value == 0 and copysign(1, value) < 0:
+            wire = {"luaType": "number", "encoding": "ieee754", "value": "0000000000000080"}
+        else:
+            wire = typed_counter(value)
+        return edit(tag, "stage", doc, generation, entryId="p:$open:" + path, operation=operation, value=wire)
 
     apply = edit("apply", "apply", draftEntryIds=["p:stale:0/1/1/1", "resource:GiftPoints"])
     rejected = ("0/1/1/03", "0/1/1/30", "0/1/2/1")
@@ -54,7 +57,7 @@ def check_scalar(home, saves, service, request, run):
         stage("revert", 51.25), stage("maximum", 112, path="0/1/1/5"),
         edit("remove", "unstage", entryId="p:$open:0/1/1/5"),
         stage("first", 43, path="0/1/1/1"), stage("both", 64),
-        edit("mixed", "stage", entryId="resource:MetaPoints", operation="set", value=save_values.typed(33)),
+        edit("mixed", "stage", entryId="resource:MetaPoints", operation="set", value=typed_counter(33)),
         edit("cancel", "cancel"),
         stage("change", 77.125), stage("repeat", 77.125),
         *[stage(f"reject{i}", 9, path) for i, path in enumerate(rejected)],
@@ -71,8 +74,9 @@ def check_scalar(home, saves, service, request, run):
     first_apply, retry_apply = [reply for reply in replies if reply["id"] == "apply"]
     assert first_apply == retry_apply
     by_id = {r["id"]: r for r in replies}
-    for name in ("cross", "boolean", "inexact", "wide-negative", "retry", "stale", "stale-id",
-                 *(f"reject{i}" for i in range(len(rejected)))):
+    refused = {"cross", "boolean", "inexact", "wide-negative", "retry", "stale", "stale-id",
+               *(f"reject{i}" for i in range(len(rejected)))}
+    for name in refused:
         assert not by_id[name]["ok"], by_id[name]
     assert by_id["stale"]["error"]["code"] == "stale_baseline"
     for name in ("cross", "stale-id", "inexact", "wide-negative", "boolean"):
@@ -80,63 +84,32 @@ def check_scalar(home, saves, service, request, run):
     assert by_id["wide-negative"]["error"]["presentation"] == "hades.saveEditor.error.invalidTypedValue"
     results = {label: reply["result"] for label, reply in by_id.items() if reply["ok"]}
     opened = results["open"]
-    ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
-    gen = ws.baseline_generation
-    compare_stored_rows(ws, by_id["open"], probes, by_id)
-    owner = "p:" + gen + ":0/1/1"
-    identifier = owner + "/3"
-
-    def compare(label, expected):
-        expected = json.loads(json.dumps(expected).replace(gen, opened["baselineGeneration"])
-                              .replace(ws.identifier, opened["workspaceId"]))
-        assert results[label] == expected, (label, results[label], expected)
-
-    compare("page", ws.query(domain="advanced", parentId=owner, language="zh-CN", limit=6))
-    compare("detail", ws.detail(identifier))
-    for tag in ("same", "signed", "decimal", "hex", "nan", "revert", "maximum", "remove", "first", "both", "mixed",
-                "cancel", "change", "repeat", "boolean", "inexact", "wide-negative"):
-        params = next(req["params"] for req in batch if req["id"] == tag)
-        if tag == "cancel":
-            compare(tag, ws.cancel(baseline_generation=gen))
-        elif tag == "remove":
-            compare(tag, ws.unstage(owner + "/5", baseline_generation=gen))
-        else:
-            entry = params["entryId"].replace("$open", gen)
-            try:
-                review = ws.stage(entry, "set", params["value"], baseline_generation=gen)
-            except ValueError:
-                assert tag in ("boolean", "inexact", "wide-negative")
-            else:
-                compare(tag, review)
+    expected = captured_results("hades_save_scalar_receipts.json.gz")
+    assert expected.keys() == {item["id"] for item in batch} - refused - {"open", "other", "apply", "after"}
+    check_results(opened, by_id, expected)
     # The exact same number reopens a different Host editor when entered as raw IEEE bytes.
     decimal = results["decimal"]["actions"][0]
-    assert decimal["typedValue"] == save_values.typed(42)
+    assert decimal["typedValue"] == typed_counter(42)
     assert results["hex"]["actions"] == [dict(decimal, typedValue={
         "luaType": "number", "encoding": "ieee754", "value": "0000000000004540",
     })]
-    compare("review", ws.review("zh-CN"))
-    compare("baseline", ws.detail(identifier))
-    receipt = ws.apply(baseline_generation=gen, draft_entry_ids=apply["params"]["draftEntryIds"])
     applied = results["apply"]
-    assert applied["continuousDraftEntryIds"] == receipt["continuousDraftEntryIds"] == ["resource:GiftPoints"]
+    assert applied["continuousDraftEntryIds"] == ["resource:GiftPoints"]
     assert applied["verified"] and applied["hot"] and applied["changeCount"] == 1
     assert applied["baselineGeneration"] != opened["baselineGeneration"]
-    assert results["after"]["row"]["typedValue"] == save_values.typed(77.125)
-    assert len(service.list_state()["snapshots"]) == count + 1
-    checkpoint = service.store.load_verified_snapshot(applied["previousSnapshotId"])
-    assert (checkpoint["root"] / "files/main/Profile2.sav").read_bytes() == untouched[destination]
+    assert results["after"]["row"]["typedValue"] == typed_counter(77.125)
+    assert applied["installedSHA256"] == sha256(destination.read_bytes()).hexdigest()
+    sid = applied["previousSnapshotId"]
+    after_snapshots = {path.parent.name for path in snapshots.glob("*/manifest.json")}
+    assert after_snapshots == before_snapshots | {sid} and sid not in before_snapshots
+    assert (verified_checkpoint(snapshots, sid) / "main/Profile2.sav").read_bytes() == untouched[destination]
     assert all(path.read_bytes() == data for path, data in untouched.items() if path != destination)
 
-    # Compression choices can differ. Check the complete expanded payload against an
-    # independent one-token substitution, including NaN bits and trailing Lua roots.
-    before = HadesSaveDocument.from_bytes(raw)
-    prior = encode_lua(before.lua_values)
+    # Only the second Health number changes. This one-token substitution
+    # holds every other physical occurrence, NaN bit pattern and extra root fixed.
     old, new = [b"N" + struct.pack("<d", amount) for amount in (51.25, 77.125)]
     assert prior.count(old) == 1
-    for path in (destination, oracle / "Profile2.sav"):
-        doc = HadesSaveDocument.load(path)
-        assert doc.header == before.header and encode_lua(doc.lua_values) == prior.replace(old, new)
-        assert doc.to_bytes() == path.read_bytes()
+    check_edited_save(destination, prior.replace(old, new))
 
     # Fresh Host and fresh generation. Revert the same duplicate, preserving all other bytes.
     opened_again, same, changed, restored = run(
@@ -146,6 +119,6 @@ def check_scalar(home, saves, service, request, run):
     assert opened_again["result"]["baselineGeneration"] != applied["baselineGeneration"]
     assert same["result"]["count"] == 0 and changed["result"]["count"] == 1
     assert restored["result"]["verified"]
-    restored_doc = HadesSaveDocument.load(destination)
-    assert restored_doc.header == before.header and encode_lua(restored_doc.lua_values) == prior
+    assert restored["result"]["installedSHA256"] == sha256(destination.read_bytes()).hexdigest()
+    check_edited_save(destination, prior)
     print("Hades Swift Save: exact physical Hero edits, retry and reopen/revert verified")

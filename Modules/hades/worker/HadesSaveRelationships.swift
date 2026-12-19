@@ -285,7 +285,14 @@ extension HadesLuaBrowser {
             default: fields = try runRecord(node, path: path, keys: keys, full: false, domain: domain)
             }
             guard let row = fields else {
-                if !include { throw invalid }
+                if !include {
+                    let ordinary = try domain == "all" ? nil : ordinaryRow(node, path: path, keys: keys, full: false)
+                    if ordinary == nil {
+                        throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.requiresAdvanced",
+                                          "This field has no ordinary purpose descriptor. Open its typed occurrence in Advanced.")
+                    }
+                    throw invalid
+                }
                 return
             }
             if include {
