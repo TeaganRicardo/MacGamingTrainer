@@ -550,8 +550,8 @@ def _strip_swift_comments(source: str) -> str:
 
 def discover_isolation_specs(
     root: Path, *, verify_app_modules: bool = False
-) -> list[tuple[str, Path, str, Path, bool]]:
-    """Return ``(id, frontend_dir, module_type, backend_dir, is_fixture)`` for every discovered manifest."""
+) -> list[tuple[str, Path, str, Path]]:
+    """Return ``(id, frontend_dir, module_type, module_root)`` for every discovered manifest."""
     manifests = discover_module_manifests(root)
     if verify_app_modules:
         app_data = json.loads((root / "app.json").read_text(encoding="utf-8"))
@@ -559,18 +559,17 @@ def discover_isolation_specs(
         if missing := set(declared_ids) - manifests.keys():
             raise FileNotFoundError(f"No module manifests for app.json modules {sorted(missing)}")
     seen_ids: set[str] = set()
-    specs: list[tuple[str, Path, str, Path, bool]] = []
+    specs: list[tuple[str, Path, str, Path]] = []
 
-    def add_manifest(mpath: Path, *, is_fixture: bool = False) -> None:
+    def add_manifest(mpath: Path) -> None:
         raw = json.loads(mpath.read_text(encoding="utf-8"))
         game_id = raw["id"]
         if game_id in seen_ids:
             raise AssertionError(f"duplicate module manifest for {game_id}: {mpath}")
         frontend = raw.get("frontend", {})
         module_root = mpath.parent
-        backend_dir = module_root / raw.get("backend", {}).get("sourceDirectory", "backend")
-        frontend_dir = module_root / ("frontend" if is_fixture else frontend.get("sourceDirectory", "frontend"))
-        specs.append((game_id, frontend_dir, frontend.get("moduleType", ""), backend_dir, is_fixture))
+        frontend_dir = module_root / frontend.get("sourceDirectory", "frontend")
+        specs.append((game_id, frontend_dir, frontend.get("moduleType", ""), module_root))
         seen_ids.add(game_id)
 
     for manifest_path in manifests.values():
@@ -579,7 +578,7 @@ def discover_isolation_specs(
     if fixture_manifest.is_file():
         raw_fixture = json.loads(fixture_manifest.read_text(encoding="utf-8"))
         if raw_fixture.get("id") not in seen_ids:
-            add_manifest(fixture_manifest, is_fixture=True)
+            add_manifest(fixture_manifest)
     return specs
 
 
@@ -587,7 +586,7 @@ def check_single_module_python_imports(
     root: Path,
     module_id: str,
     *,
-    specs: list[tuple[str, Path, str, Path, bool]] | None = None,
+    specs: list[tuple[str, Path, str, Path]] | None = None,
     tracked: frozenset[str] | None = None,
 ) -> list[str]:
     """Check one module's backend and tools for foreign imports, dynamic imports, or foreign literals."""
@@ -596,11 +595,12 @@ def check_single_module_python_imports(
     all_ids = {game_id for game_id, *_ in resolved_specs}
     if module_id not in all_ids:
         raise ValueError(f"Unknown module {module_id!r}")
-    _, _, _, backend_dir, _ = next(spec for spec in resolved_specs if spec[0] == module_id)
+    _, _, _, module_root = next(spec for spec in resolved_specs if spec[0] == module_id)
     other_ids = all_ids - {module_id}
     errors: list[str] = []
 
-    for directory, pkg_prefix in ((backend_dir, f"games.{module_id}"), (root / "Modules" / module_id / "tools", None)):
+    # Inspect residual Python while it exists; it is not declared by module.json.
+    for directory, pkg_prefix in ((module_root / "backend", f"games.{module_id}"), (module_root / "tools", None)):
         for path in iter_isolated_python_files(directory, root, resolved_tracked):
             rel = path.relative_to(root).as_posix()
             for target in sorted(resolved_python_imports(path, directory, package_prefix=pkg_prefix)):
@@ -624,7 +624,7 @@ def check_single_module_storage_keys(
     root: Path,
     module_id: str,
     *,
-    specs: list[tuple[str, Path, str, Path, bool]] | None = None,
+    specs: list[tuple[str, Path, str, Path]] | None = None,
     tracked: frozenset[str] | None = None,
 ) -> list[str]:
     """Check one module's Swift storage keys and Python data-directory ownership."""
@@ -633,7 +633,7 @@ def check_single_module_storage_keys(
     all_ids = {game_id for game_id, *_ in resolved_specs}
     if module_id not in all_ids:
         raise ValueError(f"Unknown module {module_id!r}")
-    _, frontend_dir, module_type, backend_dir, _ = next(spec for spec in resolved_specs if spec[0] == module_id)
+    _, frontend_dir, module_type, module_root = next(spec for spec in resolved_specs if spec[0] == module_id)
     errors: list[str] = []
 
     for path in iter_isolated_swift_files(frontend_dir, root, resolved_tracked):
@@ -656,7 +656,7 @@ def check_single_module_storage_keys(
                     f"{rel}: TrainerShortcutStorage descriptor type {descriptor_type!r} does not match {module_type!r}"
                 )
 
-    for path in iter_isolated_python_files(backend_dir, root, resolved_tracked):
+    for path in iter_isolated_python_files(module_root / "backend", root, resolved_tracked):
         rel = path.relative_to(root).as_posix()
         src = _non_comment_test_source(path)
         if "trainer_data_root" in src or "legacy_data_dir" in src:
