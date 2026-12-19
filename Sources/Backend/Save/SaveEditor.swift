@@ -1,11 +1,24 @@
 import Foundation
 
+enum SaveEditorRefusal {
+    case unknownDetail, unsupportedEdit, emptyDraft
+
+    var failure: SaveFailure {
+        switch self {
+        case .unknownDetail: .value("Unknown entry.")
+        case .unsupportedEdit: .editor("Unsupported edit.")
+        case .emptyDraft: .editor("No changes to apply.")
+        }
+    }
+}
+
 /// The module owns eligibility, the byte codec, row meanings and their warnings.
 /// Core owns document lifetimes, target selection, draft review and durable writes.
 protocol SaveEditorCodec {
     associatedtype Document
     var batchPlanner: SaveBatchPlanner<Document>? { get }
     var defaultTarget: Bool { get }
+    func failure(_ refusal: SaveEditorRefusal) -> SaveFailure
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self
     func acceptsTarget(_ key: SaveKey) -> Bool
     func sources(_ files: [SaveFile]) throws -> [SaveObject]
@@ -28,6 +41,7 @@ protocol SaveEditorCodec {
 extension SaveEditorCodec {
     var batchPlanner: SaveBatchPlanner<Document>? { nil }
     var defaultTarget: Bool { false }
+    func failure(_ refusal: SaveEditorRefusal) -> SaveFailure { refusal.failure }
     func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure? { nil }
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self { self }
     func acceptsTarget(_ key: SaveKey) -> Bool { true }
@@ -465,7 +479,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         guard let pending = (params["draftEntryIds"] ?? [String]()) as? [String], planner != nil || pending.isEmpty else {
             throw SaveFailure.value("Confirm pending drafts first.")
         }
-        guard !doc.edits.isEmpty else { throw SaveFailure.editor("No changes to apply.") }
+        guard !doc.edits.isEmpty else { throw doc.codec.failure(.emptyDraft) }
         let (draft, bytes) = try validatedCandidate(doc, language)
         var continuous = [String]()
         // Only stable, unstaged semantic entries offered by the resulting
@@ -579,7 +593,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
             if let inspect { return try inspect(doc.codec, doc.original, doc.generation, doc.edits.count) }
             guard let id = params["entryId"] as? String,
                   let row = try rows(doc, language).first(where: { matchesEntry($0, id) }) else {
-                throw SaveFailure.value("Unknown entry.")
+                throw doc.codec.failure(.unknownDetail)
             }
             return ["row": row]
         case "save_editor_apply": return try apply(doc, params, language)
@@ -594,7 +608,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
                 else {
                     guard let operation = params["operation"] as? String,
                           operation == "set" || operation == "unset" || (operation == "append" && planner != nil) else {
-                        throw SaveFailure.editor("Unsupported edit.")
+                        throw doc.codec.failure(.unsupportedEdit)
                     }
                     if planner == nil {
                         let rows = try doc.codec.stagedRows(doc.original, entryIDs: [id], generation: doc.generation,
