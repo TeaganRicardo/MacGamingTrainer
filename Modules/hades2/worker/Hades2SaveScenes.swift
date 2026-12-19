@@ -355,11 +355,19 @@ struct Hades2SaveScenes {
         }
     }
 
-    mutating func present(_ rows: [SaveObject], state: LuaValue, source: Hades2SaveSources,
-                          search: String, language: String, file: Hades2SaveDocument? = nil) throws -> [SaveObject] {
+    mutating func present(_ file: Hades2SaveDocument, source: Hades2SaveSources,
+                          search: String, language: String) throws -> [SaveObject] {
         refresh(source)
         let zh = language == "zh-CN"
         let narrative = Hades2SaveNarrative(zh: zh)
+        let state = Result { try file.gameState() }
+        let rows: [SaveObject]
+        switch state {
+        case .success(let value): rows = narrative.dialogue(value)
+        // Authored cue identities stay visible, but neither duplicate supplies a saved value.
+        case .failure(Hades2SaveDocument.Lookup.ambiguous): rows = []
+        case .failure(let error): throw error
+        }
         let words = search.folding(options: .caseInsensitive, locale: nil).split(whereSeparator: \.isWhitespace)
         var result = rows, saved = Set<Data>(), played = Set<Data>(), indices = [Data: [Int]]()
         for (index, row) in rows.enumerated() where row["domain"] as? String == "dialogue" {
@@ -386,7 +394,7 @@ struct Hades2SaveScenes {
 
         // Within each NPC, recorded scenes precede the other scene IDs. Keep
         // saved field order, then unique spoken cues, then absent playbacks.
-        let authority = file.map(Hades2SaveDialogueReset.capture)
+        let authority = Hades2SaveDialogueReset.capture(file)
         let ordered = matches.keys.sorted {
             if played.contains($0) != played.contains($1) { return played.contains($0) }
             return $0.lexicographicallyPrecedes($1)
@@ -402,7 +410,7 @@ struct Hades2SaveScenes {
             for cue in cues where speaker != nil {
                 let id = Data(cue.utf8)
                 guard spoken[Data(person.utf8), default: []].insert(id).inserted,
-                      var field = try narrative.speech("/VO/" + cue, state: state) else { continue }
+                      var field = try narrative.speech("/VO/" + cue, state: try state.get()) else { continue }
                 let title = lines[language]?[id]?.first ?? (zh ? "未翻译台词" : "Untranslated line")
                 let english = lines["en"]?[id]?.first ?? "Untranslated line"
                 field["entityId"] = entity
@@ -418,12 +426,13 @@ struct Hades2SaveScenes {
                 row["_search"] = [search]
             }
             for index in indices[key] ?? [] { present(&result[index]) }
-            if played.contains(key), source.resetTargets.contains(key), let authority, case .success = Hades2SaveDialogueReset.resolve(id, authority) {
+            if played.contains(key), source.resetTargets.contains(key), case .success = Hades2SaveDialogueReset.resolve(id, authority) {
                 var field = Hades2SaveDialogueReset.row(id, played: true, editable: true, zh: zh)
                 present(&field)
                 result.append(field)
             }
-            if !saved.contains(key), var field = try narrative.absentPlayback(id, state: state) {
+            if !saved.contains(key), case .success(let state) = state,
+               var field = try narrative.absentPlayback(id, state: state) {
                 present(&field)
                 absent.append(field)
             }
