@@ -554,6 +554,15 @@ DEFAULTS = {**dict.fromkeys(FLAGS, False), "gameSpeed": 1.0, "movementSpeed": 1.
             "extraGemDropChance": -1, "blueprintDropChance": -1}
 
 
+def check_recovered_settings(exchange):
+    # Both lifecycle fixtures seed this complete preference map before connecting.
+    for health_enabled in (False, True):
+        snapshot = {**DEFAULTS, "movementSpeed": 1.75, "infiniteHealth": health_enabled}
+        recovered, current = exchange(request("recover", "restore_desired", **snapshot), request("current", "status"))
+        assert result(recovered) == result(current) == {"connected": False, "desired": snapshot}
+        assert recovered["targetScope"] == current["targetScope"] == {"kind": "observation"}
+
+
 def check_detached_settings(exchange, home):
     # Each exchange starts a fresh worker. Nothing is observed, so status
     # reports no connection and only the desired settings.
@@ -916,6 +925,7 @@ def main(root, worker):
     exchange, roots, home = session("pending-recovery")
     check_interrupted_target_scope(exchange, roots, manifest["steamAppId"], home)
     exchange, _, home = session("settings")
+    check_recovered_settings(exchange)
     check_detached_settings(exchange, home)
     check_workshop_rules(exchange, home)
     exchange, _, home = session("profile-files")

@@ -13,6 +13,7 @@ MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 
+from fixtures.offline_contract import DEFAULTS  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint  # noqa: E402
 
@@ -1089,10 +1090,10 @@ def main() -> None:
                 assert not (home / "live-requests.log").exists()
                 continue
             if mode.startswith("scroll-unknown"):
-                from deadcells_live_fixture import APPLY_PREFERENCES, DISABLE_EFFECTS, DESIRED_DEFAULTS
+                from deadcells_live_fixture import APPLY_PREFERENCES, DISABLE_EFFECTS
 
                 restored, = [json.loads(line) for line in (home / "restored.jsonl").read_text().splitlines()]
-                assert restored == {**DESIRED_DEFAULTS, "movementSpeed": 1.75}
+                assert restored == {**DEFAULTS, "movementSpeed": 1.75}
                 operations = json.loads((home / "native-operations.json").read_text())
                 assert [op for op, _ in operations if op] == [APPLY_PREFERENCES, DISABLE_EFFECTS], operations
             if mode.startswith("held-"):

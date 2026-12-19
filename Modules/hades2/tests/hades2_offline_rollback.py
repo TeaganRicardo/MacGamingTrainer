@@ -56,16 +56,11 @@ def previous_worker():
 
 
 def save(amount):
-    from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable
+    from fixtures.hades2_save import save_bytes
 
-    def table(**fields):
-        return LuaTable(0, len(fields), list(fields.items()))
-
-    game = table(Resources=table(MetaCurrency=float(amount)), GameplayTime=100.0,
-                 TotalTime=200.0, TotalRequiredEnemyKills=300.0, UnknownFutureField="keep")
-    header = Hades2SaveHeader(18, 0, amount, "Crossroads", 12, 34, 5, 20, 7, 0, 0,
-                              ("GameState", "CurrentRun"), "Hub_Main", "F_Opening01")
-    return Hades2SaveDocument(header, [table(GameState=game, CurrentRun=table())]).to_bytes()
+    game = {"Resources": {"MetaCurrency": amount}, "GameplayTime": 100, "TotalTime": 200,
+            "TotalRequiredEnemyKills": 300, "UnknownFutureField": "keep"}
+    return save_bytes([{"GameState": game, "CurrentRun": {}}], timestamp=amount, progress=(12, 34, 5, 20, 7))
 
 
 def journey(staged, previous, outcome):
