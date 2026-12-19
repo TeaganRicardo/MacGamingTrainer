@@ -89,8 +89,12 @@ def build_swiftpm_products(selection: dict, contents: Path, root: Path) -> None:
     for arch in selection["frontend"]["architectures"]:
         # The selected catalog changes the App even when its product name is unchanged.
         scratch = root / ".build" / "packaging" / modules / arch
+        # Swift Build can drop SDKROOT from the final Clang invocation. Give
+        # Clang the same SDK as Swift so it reads the linked SDK from SDKSettings.
+        sdk = environment["SDKROOT"]
         command = ["xcrun", "swift", "build", "--package-path", root, "--scratch-path", scratch,
-                   "--configuration", "release", "--arch", arch]
+                   "--configuration", "release", "--arch", arch, "--sdk", sdk,
+                   "-Xswiftc", "-Xclang-linker", "-Xswiftc", f"-isysroot{sdk}"]
         subprocess.run(command, env=environment, check=True)
         output = subprocess.check_output([*command, "--show-bin-path"], env=environment, text=True)
         directories.append(Path(output.strip()))
