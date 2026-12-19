@@ -19,8 +19,7 @@ extension Hades2TrainerModel {
             || request.command == .setGatheringDesired || request.command == .setChaosGateDesired
         let foregroundObservation = interaction == .observation
         if foregroundObservation {
-            foregroundObservationPending = true
-            foregroundSceneNeedsRefresh = true
+            beginForegroundSceneObservation()
         } else if setting {
             pendingSettings += 1
         } else {
@@ -39,7 +38,10 @@ extension Hades2TrainerModel {
                 self?.activeRequestInteraction = interaction.blocksFollowingAction ? nil : (identity, interaction)
                 self?.projectRequests()
                 previousFailureReceiptID = self?.notices.transientFailureReceiptID
-                if observesMaterials { self?.materials.activeStatusRequestID = identity }
+                if observesMaterials {
+                    self?.materials.activeStatusRequestID = identity
+                    self?.projectedSceneEvidence.removeAll()
+                }
             },
             // Session has now applied the payload and any generic envelope.
             // Even a receipt with no generic publication ends its suppression
@@ -79,12 +81,9 @@ extension Hades2TrainerModel {
     /// A transport receipt alone does not refresh an old selection. The
     /// current target's room snapshot must already have reached its owner.
     private func acceptForegroundSceneObservation(_ reply: BackendReply) {
-        guard foregroundSceneNeedsRefresh, reply.success, backendSession.acceptsCurrentReply(reply),
-              let result = reply.result else { return }
-        if result["connected"] as? Bool != false, result["hasCurrentRuntimeObservations"] as? Bool != false,
-           Hades2StatePatch.decodeWorldActions(result["worldActions"]) != nil {
-            foregroundSceneNeedsRefresh = false
-        }
+        guard !sceneObservationsNeedingRefresh.isEmpty, reply.success, reply.result != nil,
+              backendSession.acceptsCurrentReply(reply) else { return }
+        sceneObservationsNeedingRefresh.subtract(projectedSceneEvidence)
     }
 
     /// The model never embeds localized copy. Notices and errors carry a token

@@ -34,8 +34,28 @@ final class Hades2TrainerModel: TrainerHostModel {
     private(set) var editGeneration: UInt64 = 0
     var activeRequestInteraction: (id: UUID, kind: TrainerRequestInteraction)?
     var foregroundObservationPending = false
-    var foregroundSceneNeedsRefresh = false
-    var waitingForForegroundScene: Bool { foregroundObservationPending || foregroundSceneNeedsRefresh }
+    enum SceneObservation: Hashable { case world, garden, facility, gathering, chaosGate, traits }
+    var sceneObservationsNeedingRefresh: Set<SceneObservation> = []
+    // Only read by the current status completion, after projection and Core acceptance.
+    @ObservationIgnored var projectedSceneEvidence: Set<SceneObservation> = []
+
+    func waitingForForegroundScene(_ observation: SceneObservation) -> Bool {
+        foregroundObservationPending || sceneObservationsNeedingRefresh.contains(observation)
+    }
+
+    func beginForegroundSceneObservation() {
+        foregroundObservationPending = true
+        if rooms.worldOccurrence != nil || !rooms.worldActionExits.isEmpty || !rooms.occurrenceTargets.isEmpty {
+            sceneObservationsNeedingRefresh.insert(.world)
+        }
+        if rooms.gardenScopeToken != nil { sceneObservationsNeedingRefresh.insert(.garden) }
+        if !rooms.facilityOptions.isEmpty { sceneObservationsNeedingRefresh.insert(.facility) }
+        if !rooms.gatheringTargets.isEmpty { sceneObservationsNeedingRefresh.insert(.gathering) }
+        if rooms.chaosGateTarget != nil { sceneObservationsNeedingRefresh.insert(.chaosGate) }
+        if !traits.currentRunTraits.isEmpty || capabilities["sellTraits"] == true {
+            sceneObservationsNeedingRefresh.insert(.traits)
+        }
+    }
     var pendingBlockingRequests = 0
     @ObservationIgnored var pendingSettings = 0
     @ObservationIgnored var pendingOtherRequests = 0
@@ -99,12 +119,13 @@ final class Hades2TrainerModel: TrainerHostModel {
         return !settingPause.visiblyBlocked || (repeatable && canQueueAnotherSpawn)
     }
 
-    func permitsSceneAction(_ use: Availability) -> Bool {
+    func permitsSceneAction(_ use: Availability, observing observation: SceneObservation) -> Bool {
+        let waiting = waitingForForegroundScene(observation)
         switch use {
         case .admission:
-            !requiresTargetRestart && canAcceptActionRequest(waitingForObservation: waitingForForegroundScene)
+            return !requiresTargetRestart && canAcceptActionRequest(waitingForObservation: waiting)
         case .presentation:
-            !waitingForForegroundScene && permitsAction(use)
+            return !waiting && permitsAction(use)
         }
     }
 
@@ -304,7 +325,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     func hostDidBecomeActive() {
         // The game can consume a one-shot without resetting its Lua runtime.
         guard connected,
-              status == "waiting" || rooms.worldOccurrence != nil || foregroundSceneNeedsRefresh,
+              status == "waiting" || rooms.worldOccurrence != nil || !sceneObservationsNeedingRefresh.isEmpty,
               backendAvailable,
               !busy, pendingBlockingRequests == 0, !foregroundObservationPending,
               !exiting, !terminationRequestedFromHost else { return }
@@ -399,7 +420,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         values.retireSupport()
         traits.retire()
         rooms.retireTargets()
-        foregroundSceneNeedsRefresh = false
+        sceneObservationsNeedingRefresh.removeAll()
         invalidateTextEdits()
         pid = nil
         // Empty means "not detected yet"; the connection detail resolves that as
@@ -478,7 +499,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         if patch.connected == false || targetChanged {
             materials.retire()
             rooms.retireTargets()
-            foregroundSceneNeedsRefresh = false
+            sceneObservationsNeedingRefresh.removeAll()
             boonCatalog.retireLiveCatalog()
         } else if !connected {
             boonCatalog.clearGeneration()
@@ -504,7 +525,12 @@ final class Hades2TrainerModel: TrainerHostModel {
         if let value = patch.featureSupport { settings.featureSupport = value }
         settings.applyIssues(patch)
         applyDesiredPatch(patch)
-        if observesRuntime { rooms.applyObservation(patch) }
+        if observesRuntime {
+            rooms.applyObservation(patch)
+            if !sceneObservationsNeedingRefresh.isEmpty {
+                projectedSceneEvidence = patch.sceneObservationsRefreshed
+            }
+        }
         if patch.warningArguments.isPresent { warningArguments = patch.warningArguments.value ?? [:] }
         if patch.warningText.isPresent {
             let nextWarning = patch.warningText.value ?? ""

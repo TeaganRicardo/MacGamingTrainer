@@ -110,7 +110,7 @@ extension Hades2TrainerModel {
         connected && capabilities["worldActions"] == true && !exiting && protocolCompatible
     }
     var canApplyWorldAction: Bool {
-        worldActionsSupported && permitsSceneAction(.admission)
+        worldActionsSupported && permitsSceneAction(.admission, observing: .world)
     }
     var canApplyWorldExit: Bool {
         canApplyWorldAction && rooms.selectedWorldExit != nil
@@ -124,21 +124,21 @@ extension Hades2TrainerModel {
         return exit.defaultChoice != nil
     }
     var canSelectWorldExit: Bool {
-        worldActionsSupported && !waitingForForegroundScene && !rooms.worldActionExits.isEmpty
+        worldActionsSupported && !waitingForForegroundScene(.world) && !rooms.worldActionExits.isEmpty
     }
     var canSelectWorldOccurrence: Bool {
-        worldActionsSupported && !waitingForForegroundScene
+        worldActionsSupported && !waitingForForegroundScene(.world)
             && (!rooms.occurrenceTargets.isEmpty || rooms.activeWorldOccurrenceTarget != nil)
     }
     var canSelectWorldOccurrenceTarget: Bool {
-        worldActionsSupported && !waitingForForegroundScene
+        worldActionsSupported && !waitingForForegroundScene(.world)
             && rooms.activeWorldOccurrenceTarget == nil && !rooms.occurrenceTargets.isEmpty
     }
     var selectedWorldExitActionUnavailable: TrainerTextToken? { selectedWorldExitActionUnavailable(for: .admission) }
     func selectedWorldExitActionUnavailable(for use: Availability) -> TrainerTextToken? {
         guard worldActionsSupported else { return presentation("hades2.error.worldActionUnavailable") }
         guard let exit = rooms.selectedWorldExit else { return presentation("hades2.worldActions.noExit") }
-        guard permitsSceneAction(use) else { return presentation("hades2.workbench.unavailable") }
+        guard permitsSceneAction(use, observing: .world) else { return presentation("hades2.workbench.unavailable") }
         if selectedWorldExitWillUndo || rooms.selectedWorldExitChoice.map(exit.isEnabled) == true { return nil }
         return presentation("hades2.worldActions.noTarget")
     }
@@ -147,7 +147,7 @@ extension Hades2TrainerModel {
     var occurrenceActionUnavailable: TrainerTextToken? { occurrenceActionUnavailable(for: .admission) }
     func occurrenceActionUnavailable(for use: Availability) -> TrainerTextToken? {
         guard worldActionsSupported else { return presentation("hades2.error.worldActionUnavailable") }
-        guard permitsSceneAction(use) else { return presentation("hades2.workbench.unavailable") }
+        guard permitsSceneAction(use, observing: .world) else { return presentation("hades2.workbench.unavailable") }
         if rooms.activeWorldOccurrenceTarget != nil || rooms.occurrenceTargets.contains(where: { $0.id == rooms.selectedNextOccurrenceTarget }) {
             return nil
         }
@@ -172,13 +172,17 @@ extension Hades2TrainerModel {
     }
 
     func canGenerateGathering(_ family: Hades2GatheringFamily, for use: Availability = .admission) -> Bool {
-        connected && permitsSceneAction(use) && !exiting && protocolCompatible
+        connected && permitsSceneAction(use, observing: .gathering) && !exiting && protocolCompatible
             && rooms.gatheringTargets[family]?.available == true
+    }
+
+    var canSelectFacility: Bool {
+        connected && !waitingForForegroundScene(.facility) && !rooms.facilityOptions.isEmpty
     }
 
     var canGenerateFacility: Bool { canGenerateFacility(for: .admission) }
     func canGenerateFacility(for use: Availability) -> Bool {
-        connected && permitsSceneAction(use) && !exiting && protocolCompatible
+        connected && permitsSceneAction(use, observing: .facility) && !exiting && protocolCompatible
             && rooms.selectedFacility?.scopeToken != nil
     }
 
@@ -192,7 +196,7 @@ extension Hades2TrainerModel {
 
     var canGenerateChaosGate: Bool { canGenerateChaosGate(for: .admission) }
     func canGenerateChaosGate(for use: Availability) -> Bool {
-        connected && permitsSceneAction(use) && !exiting && protocolCompatible
+        connected && permitsSceneAction(use, observing: .chaosGate) && !exiting && protocolCompatible
             && rooms.chaosGateTarget?.available == true
     }
 
@@ -207,7 +211,7 @@ extension Hades2TrainerModel {
 
     var canMatureGarden: Bool { canMatureGarden(for: .admission) }
     func canMatureGarden(for use: Availability) -> Bool {
-        connected && permitsSceneAction(use) && !exiting && protocolCompatible
+        connected && permitsSceneAction(use, observing: .garden) && !exiting && protocolCompatible
             && capabilities["matureGarden"] == true && rooms.gardenScopeToken != nil
     }
 

@@ -1076,8 +1076,13 @@ struct Main {
                 fail("missing original fixture observation")
             }
             var previous = roomReport(4141, scope: "foreground-old")
-            previous["capabilities"] = ["worldActions": true, "spawnReward": true, "matureGarden": true]
+            previous.merge(traitStatus(4141, generation: "foreground-trait")) { existing, _ in existing }
+            previous["capabilities"] = [
+                "worldActions": true, "spawnReward": true, "matureGarden": true, "traitMutation": true
+            ]
             observedModel.applyBackendPayload(previous)
+            guard let trait = observedModel.traits.currentRunTraits.first else { fail("missing scoped trait fixture") }
+            observedModel.traits.selectedManagedTraitID = trait.id
             observedModel.boonCatalog.boons = [makeBoon(id: reward, group: "pickup")]
             var current = previous
             current["worldActions"] = roomReport(4141, scope: "foreground-fresh")["worldActions"]
@@ -1101,8 +1106,12 @@ struct Main {
             waitFor("foreground fixture controls did not mount") {
                 enabled("Fixture reward") == true && enabled("Fixture occurrence") == true && mounts.count == 1
             }
-            check(observedModel.canMatureGarden && observedModel.canSelectWorldExitTarget,
-                  "foreground fixture did not arm both stale scope controls")
+            check(observedModel.canMatureGarden && observedModel.canSelectWorldExitTarget
+                    && observedModel.canSelectFacility && observedModel.canGenerateFacility
+                    && observedModel.canGenerateGathering(.flora) && observedModel.canGenerateChaosGate
+                    && observedModel.canSelectManagedTrait && observedModel.canMutateTraits,
+                  "foreground fixture did not arm each scoped control")
+            let selectedFacility = observedModel.rooms.selectedFacilityID
             let pauseIdentity = observedModel.settingPause
             let probeHold = worker.deletingPathExtension().appendingPathExtension("hold_foreground_probe")
             let probeRelease = worker.deletingPathExtension().appendingPathExtension("release_foreground_probe")
@@ -1158,7 +1167,7 @@ struct Main {
                 sent() == ["status", "spawn_reward", "status"] && !observedModel.busy
                     && observedModel.backendStatus.errorCode == "fixture_foreground_failed"
             }
-            check(observedModel.waitingForForegroundScene && observedModel.canSpawnBoon(reward)
+            check(observedModel.waitingForForegroundScene(.world) && observedModel.canSpawnBoon(reward)
                     && !observedModel.toggleNextOccurrence() && !observedModel.canSelectWorldExitTarget,
                   "a failed status exposed the old lease or blocked the unrelated action")
             try FileManager.default.removeItem(at: rejected)
@@ -1170,10 +1179,12 @@ struct Main {
             waitFor("foreground retry with sparse results did not settle") {
                 sent() == ["status", "spawn_reward", "status", "status"] && !observedModel.busy
             }
-            check(observedModel.waitingForForegroundScene && observedModel.canSpawnBoon(reward)
+            check(observedModel.waitingForForegroundScene(.world) && observedModel.canSpawnBoon(reward)
                     && observedModel.rooms.worldOccurrence?.leaseToken == "foreground-fresh-occurrence"
                     && !observedModel.toggleNextOccurrence() && !observedModel.canSelectWorldExitTarget,
                   "a sparse status treated the old lease as a fresh observation")
+            check(observedModel.canMatureGarden && observedModel.canGenerateFacility && observedModel.canSelectManagedTrait,
+                  "sparse world evidence blocked other domains that actually received fresh fields")
 
             var recovered = current
             guard var freshWorld = recovered["worldActions"] as? [String: Any] else {
@@ -1181,18 +1192,55 @@ struct Main {
             }
             freshWorld.removeValue(forKey: "occurrence")
             recovered["worldActions"] = freshWorld
+            var worldOnly = recovered
+            for key in ["gardenScopeToken", "facilityOptions", "gatheringTargets", "chaosGateTarget", "currentRunTraits"] {
+                worldOnly.removeValue(forKey: key)
+            }
+            try JSONSerialization.data(withJSONObject: worldOnly).write(to: observation)
+            observedModel.hostDidBecomeActive()
+            let worldOnlyCommands = ["status", "spawn_reward", "status", "status", "status"]
+            waitFor("a world-only status did not reopen the world selectors") {
+                sent() == worldOnlyCommands && !observedModel.busy
+                    && !observedModel.waitingForForegroundScene(.world) && observedModel.canSelectWorldExitTarget
+                    && observedModel.canSelectWorldOccurrenceTarget && observedModel.rooms.worldOccurrence == nil
+            }
+            check(!observedModel.canSelectFacility && !observedModel.generateChamberFacility()
+                    && !observedModel.matureGarden() && !observedModel.generateGathering(.flora)
+                    && !observedModel.generateChaosGate() && !observedModel.canSelectManagedTrait
+                    && !observedModel.canMutateTraits && observedModel.canSpawnBoon(reward),
+                  "a fresh world snapshot re-enabled a different domain with stale scope")
+            check(observedModel.rooms.selectedFacilityID == selectedFacility
+                    && observedModel.traits.selectedManagedTraitID == trait.id,
+                  "an omitted domain erased a local selection")
+            observedModel.setTraitLevel(trait, targetLevel: "3")
+
+            var facilityOnly = worldOnly
+            facilityOnly.removeValue(forKey: "worldActions")
+            facilityOnly["facilityOptions"] = recovered["facilityOptions"]
+            try JSONSerialization.data(withJSONObject: facilityOnly).write(to: observation)
+            observedModel.refreshFromHost()
+            waitFor("a facility-only status did not reopen its own controls") {
+                sent() == worldOnlyCommands + ["status"] && !observedModel.busy
+                    && observedModel.canSelectFacility && observedModel.canGenerateFacility
+            }
+            check(!observedModel.canMatureGarden && !observedModel.canSelectManagedTrait
+                    && observedModel.canSelectWorldExitTarget,
+                  "a facility snapshot unlocked another domain or retired the verified world")
+
             try JSONSerialization.data(withJSONObject: recovered).write(to: observation)
             observedModel.refreshFromHost()
-            waitFor("a fresh manual status did not reopen the world selectors") {
-                sent() == ["status", "spawn_reward", "status", "status", "status"] && !observedModel.busy
-                    && !observedModel.waitingForForegroundScene && observedModel.canSelectWorldExitTarget
-                    && observedModel.canSelectWorldOccurrenceTarget && observedModel.rooms.worldOccurrence == nil
+            waitFor("a full status did not reopen remaining scoped controls") {
+                sent() == worldOnlyCommands + ["status", "status"] && !observedModel.busy
+                    && observedModel.canMatureGarden && observedModel.canGenerateGathering(.flora)
+                    && observedModel.canGenerateChaosGate && observedModel.canSelectManagedTrait
+                    && observedModel.canMutateTraits
             }
             check(mounts.count == 1 && observedModel.settingPause === pauseIdentity,
                   "retry or recovery remounted the unrelated control")
             try originalObservation.write(to: observation)
             observedModel.applyBackendPayload(original)
             observedModel.rooms.retireTargets()
+            observedModel.traits.retire()
             observedModel.boonCatalog.retireLiveCatalog()
         }
 

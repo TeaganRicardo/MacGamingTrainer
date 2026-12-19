@@ -226,8 +226,10 @@ struct Hades2CurrentRunEffectsPanel: View {
                         }
                     },
                     accessibilityLabel: text("hades2.traits.manager")
-                ) { model.traits.selectedManagedTraitID = $0 }
-                .trainerPicker(.expanding, state: sections.isEmpty ? .unavailable : .interactive)
+                ) { selection in
+                    if model.canSelectManagedTrait { model.traits.selectedManagedTraitID = selection }
+                }
+                .trainerPicker(.expanding, state: model.canSelectManagedTrait && !sections.isEmpty ? .interactive : .unavailable)
 
                 TrainerSearchField(
                     text: $traitSearch,

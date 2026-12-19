@@ -553,7 +553,20 @@ struct Hades2StatePatch {
         )
     }
 
-    static func decodeWorldActions(_ raw: Any?) -> Hades2WorldActionsSnapshot? {
+    /// Domain evidence follows the fields applied above, not the presence
+    /// of a status receipt. Explicit room-field nulls retire their old data.
+    var sceneObservationsRefreshed: Set<Hades2TrainerModel.SceneObservation> {
+        var observations: Set<Hades2TrainerModel.SceneObservation> = []
+        if worldActions.value != nil { observations.insert(.world) }
+        if gardenScopeToken.isPresent { observations.insert(.garden) }
+        if facilityOptions.isPresent { observations.insert(.facility) }
+        if gatheringTargets.isPresent { observations.insert(.gathering) }
+        if chaosGateTarget.isPresent { observations.insert(.chaosGate) }
+        if currentRunTraits != nil { observations.insert(.traits) }
+        return observations
+    }
+
+    private static func decodeWorldActions(_ raw: Any?) -> Hades2WorldActionsSnapshot? {
         guard let row = raw as? [String: Any],
               let rawExits = row["exits"] as? [[String: Any]] else { return nil }
         let exits = rawExits.compactMap { exit -> Hades2WorldExit? in
