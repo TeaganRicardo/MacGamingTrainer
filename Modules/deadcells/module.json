@@ -8,7 +8,7 @@
     "adapter": "games.deadcells.adapter:DeadCellsAdapter"
   },
   "commandContract": {
-    "metadata": "games.deadcells.command_contract:command_metadata",
+    "metadata": "commands.json",
     "enumName": "DeadCellsCommand",
     "defaultTimeoutSeconds": 6.0
   },

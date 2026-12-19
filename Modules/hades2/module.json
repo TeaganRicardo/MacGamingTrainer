@@ -8,7 +8,7 @@
     "sourceDirectory": "backend"
   },
   "commandContract": {
-    "metadata": "games.hades2.command_contract:command_metadata",
+    "metadata": "commands.json",
     "enumName": "Hades2Command",
     "defaultTimeoutSeconds": 6
   },

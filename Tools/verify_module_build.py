@@ -49,15 +49,11 @@ OTOOL_LINK = re.compile(
 )
 
 
-def expected_app_path(game_id, dist_dir, *, swift_worker=None, require_python_free=False, require_lldb_free=False):
+def expected_app_path(game_id, dist_dir, *, swift_worker=None):
     manifest = load_selection(game_id, swift_worker=swift_worker)
     if manifest.python_ids:
         consumers = ', '.join(manifest.python_ids)
         raise ValueError(f'{game_id} still requires Python for: {consumers}')
-    if require_lldb_free:
-        consumers = ', '.join(module.id for module in manifest.modules if module.requirements.lldb_python)
-        if consumers:
-            raise ValueError(f'{game_id} still requires LLDB for: {consumers}')
     return Path(dist_dir).resolve() / f'{manifest.app.display_name}.app', manifest
 
 
@@ -374,10 +370,7 @@ def _verify_no_python_backend(resources, manifest):
 
 def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None,
                         require_python_free=False, require_lldb_free=False):
-    app, manifest = expected_app_path(
-        game_id, dist_dir, swift_worker=swift_worker, require_python_free=require_python_free,
-        require_lldb_free=require_lldb_free,
-    )
+    app, manifest = expected_app_path(game_id, dist_dir, swift_worker=swift_worker)
     forbidden_linkage = tuple((name, pattern) for name, pattern, required in (
         ('Python', PYTHON_RUNTIME_PATH, require_python_free),
         ('LLDB', LLDB_RUNTIME_PATH, require_lldb_free),
@@ -550,7 +543,7 @@ def main(argv=None):
     parser.add_argument('--require-python-free', action='store_true',
                         help='refuse Python selections, nested Python payloads and Python linkages in all bundled Mach-O files')
     parser.add_argument('--require-lldb-free', action='store_true',
-                        help='refuse LLDB selections, nested LLDB payloads and LLDB linkages in all bundled Mach-O files')
+                        help='refuse nested LLDB payloads and LLDB linkages in all bundled Mach-O files')
     parser.add_argument('--dist-dir', type=Path, default=Path('dist'))
     parser.add_argument('--archive', type=Path,
                         help='verify a fresh ZIP extraction, including its strict code signature, '
@@ -572,9 +565,7 @@ def main(argv=None):
         parser.error('--linked-sdk must be a macOS SDK version, such as 27.2')
     try:
         if args.archive:
-            app, _manifest = expected_app_path(args.game_id, args.dist_dir, swift_worker=args.swift_worker,
-                                               require_python_free=args.require_python_free,
-                                               require_lldb_free=args.require_lldb_free)
+            app, _manifest = expected_app_path(args.game_id, args.dist_dir, swift_worker=args.swift_worker)
             # Keep the previous artifact intact until fresh-extraction verification
             # succeeds. Stage beside it so publishing is a same-filesystem rename.
             _archive_destination_permissions(args.archive)

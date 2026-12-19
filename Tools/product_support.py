@@ -68,7 +68,6 @@ class BuildSelection:
                 'swift': swift_layout(self.modules),
             },
             'buildRequirements': {
-                'lldbPython': any(module.requirements.lldb_python for module in self.modules),
                 'processTimeWarp': any(module.requirements.process_time_warp for module in self.modules),
                 'debuggerEntitlement': any(module.requirements.debugger_entitlement for module in self.modules),
                 'entitlements': list(dict.fromkeys(
@@ -192,7 +191,7 @@ def swift_harness_resources(game_ids):
 
 
 def diagnostic_selection(module):
-    """Unfiltered input, including the Python command metadata needed to compile Swift."""
+    """Build the standalone selection from one validated module."""
     return BuildSelection(
         (module,), module.app,
         module.frontend.architectures or (platform.machine(),),
@@ -210,7 +209,7 @@ def load_selection(selection='all', *, swift_worker=None):
         raise ManifestError(f'{swift_worker}: no packaged Swift worker declared.')
     # Keep data and the resident contract, not a second executable adapter.
     modules = tuple(
-        replace(module, requirements=replace(module.requirements, lldb_python=False),
+        replace(module,
                 backend_files=tuple(path for path in module.backend_files
                                     if path.endswith('.json') or path in module.requirements.lua_scripts))
         if module.id in swift_ids else module for module in result.modules

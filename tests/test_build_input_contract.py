@@ -153,6 +153,11 @@ def test_swift_build_data_does_not_require_a_python_package():
         manifest_path.write_text(json.dumps(raw), encoding="utf-8")
 
         index_project(checkout)
+        raw["buildRequirements"]["lldbPython"] = True
+        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+        retired = tool(checkout, "product_support.py", MODULE_ID, check=False)
+        assert retired.returncode == 2 and "lldbPython is no longer supported" in retired.stderr, retired.stderr
+        del raw["buildRequirements"]["lldbPython"]
         raw["buildRequirements"]["swiftWorker"] = False
         manifest_path.write_text(json.dumps(raw), encoding="utf-8")
         legacy = tool(checkout, "product_support.py", MODULE_ID, check=False)
@@ -225,14 +230,14 @@ def test_command_codegen_without_legacy_backend() -> None:
         assert {path: path.read_bytes() for path in checked_in} == checked_in
         assert generate("--check").returncode == 0
 
-        # The synthetic Reference sentinel does not relax other module manifests.
+        # Reject obsolete executable metadata in every module, including shipping ones.
         other = next(path for path in modules.glob("*/module.json") if path.parent.name != MODULE_ID)
         original = other.read_bytes()
         raw = json.loads(original)
-        raw["commandContract"]["metadata"] = "commands.json"
+        raw["commandContract"]["metadata"] = f"games.{other.parent.name}.contract:commands"
         other.write_text(json.dumps(raw), encoding="utf-8")
         rejected = generate("--check")
-        assert rejected.returncode == 2 and "metadata must look like" in rejected.stderr, rejected
+        assert rejected.returncode == 2 and "metadata must be commands.json" in rejected.stderr, rejected
         other.write_bytes(original)
 
         metadata = modules / MODULE_ID / "commands.json"

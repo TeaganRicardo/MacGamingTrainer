@@ -72,7 +72,6 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
         assert normalized["nativeLibraries"] == []
         assert normalized["buildRequirements"] == {
             "swiftWorker": True,
-            "lldbPython": False,
             "processTimeWarp": False,
             "debuggerEntitlement": False,
             "entitlements": "",

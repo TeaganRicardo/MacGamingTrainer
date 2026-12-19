@@ -97,9 +97,7 @@ for selection in ("hades", "all"):
         plan = candidate.normalized()
         stage_runtime(plan, ROOT, resources)
         assert (resources / "Backend").exists() == bool(candidate.python_ids)
-        assert plan["buildRequirements"]["lldbPython"] == any(
-            item.requirements.lldb_python for item in default.modules if item.id != "hades"
-        )
+        assert "lldbPython" not in plan["buildRequirements"]
         backend = resources / "Modules/hades/backend"
         assert {path.name for path in backend.rglob("*") if path.is_file()} == {"symbols.json", "runtime.lua"}
         assert (backend / "symbols.json").read_bytes() == (ROOT / "Modules/hades/runtime/symbols.json").read_bytes()

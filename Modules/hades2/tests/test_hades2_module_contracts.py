@@ -290,9 +290,7 @@ for selection in ("hades2", "all"):
         assert (resources / notice).read_bytes() == (ROOT / notice).read_bytes()
         assert not (resources / "Modules/hades2/backend/SAVE_FORMAT_NOTICE.md").exists()
         assert plan["buildRequirements"]["processTimeWarp"] is True
-        assert plan["buildRequirements"]["lldbPython"] == any(
-            item.requirements.lldb_python for item in default.modules if item.id != "hades2"
-        )
+        assert "lldbPython" not in plan["buildRequirements"]
         assert not any((resources / "Modules/hades2/backend").rglob("*.py"))
 
 # The Materials picker passes the workbench locale to its read-only grouping projection.
