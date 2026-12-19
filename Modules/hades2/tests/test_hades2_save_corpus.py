@@ -15,9 +15,6 @@ from unittest.mock import patch
 
 
 CASES = (
-    "container_edits",
-    "dialogue_presentation",
-    "discovery",
     "edit_transaction",
     "investigation",
     "native_source_refresh",

@@ -326,6 +326,35 @@ struct Hades2SaveScenes {
         return result
     }
 
+    private static func label(_ row: inout SaveObject, id: String, entity: String, name: String,
+                              text: [String], zh: Bool) {
+        let playback = (row["id"] as! String).hasPrefix("dialogue:")
+        let reset = (row["id"] as! String).hasPrefix("dialogueReset:")
+        let title = playback ? ("已播放", "Played") : reset ? ("重置剧情", "Reset scene") : ("选择记录", "Choice record")
+        row["entityId"] = entity
+        row["entityName"] = name
+        row["name"] = zh ? title.0 : title.1
+        row["englishName"] = title.1
+        row["hostId"] = id
+        row["hostName"] = text[0]
+        row["content"] = playback ? text : []
+    }
+
+    // Changes describes only the already-authorized staged rows. Localized
+    // speakers and lines never establish a new save owner or enable a write.
+    mutating func describeChanges(_ rows: inout [SaveObject], source: Hades2SaveSources, language: String) {
+        refresh(source)
+        for i in rows.indices where rows[i]["domain"] as? String == "dialogue" {
+            let id = rows[i]["rawId"] as! String, key = Data(id.utf8)
+            guard playbackKnown(key) else { continue }
+            let content = orderedCues(key).flatMap { lines[language]?[Data($0.utf8)] ?? [] }.map(Hades2TextRendering.clean)
+            guard let first = content.first else { continue }
+            let person = personFor(id, key), speaker = speakerName(person, key: key, language: language)
+            Self.label(&rows[i], id: id, entity: speaker == nil ? "scene:" + id : "person:" + person,
+                       name: speaker ?? first, text: content, zh: language == "zh-CN")
+        }
+    }
+
     mutating func present(_ rows: [SaveObject], state: LuaValue, source: Hades2SaveSources,
                           search: String, language: String, file: Hades2SaveDocument? = nil) throws -> [SaveObject] {
         refresh(source)
@@ -385,16 +414,7 @@ struct Hades2SaveScenes {
             }
             guard !text.isEmpty else { continue }
             func present(_ row: inout SaveObject) {
-                let playback = (row["id"] as! String).hasPrefix("dialogue:")
-                let reset = (row["id"] as! String).hasPrefix("dialogueReset:")
-                let title = playback ? ("已播放", "Played") : reset ? ("重置剧情", "Reset scene") : ("选择记录", "Choice record")
-                row["entityId"] = entity
-                row["entityName"] = name
-                row["name"] = zh ? title.0 : title.1
-                row["englishName"] = title.1
-                row["hostId"] = id
-                row["hostName"] = text[0]
-                row["content"] = playback ? text : []
+                Self.label(&row, id: id, entity: entity, name: name, text: text, zh: zh)
                 row["_search"] = [search]
             }
             for index in indices[key] ?? [] { present(&result[index]) }

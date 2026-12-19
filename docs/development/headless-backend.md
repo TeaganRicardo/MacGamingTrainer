@@ -93,9 +93,10 @@ expected and observed values. Expected refusals count as a match, not a CLI erro
   and send history across worker restarts. The lost one-shot changes gold once.
   A read, a late receipt from an old binding and a new worker cannot clear the
   unknown outcome. The second context remains independent. A replacement with
-  the same PID restores only the durable setting, never the one-shot. The CLI
-  is available now; the separate Linux Core test and stronger persisted-byte
-  checks depend on the F3 follow-up in [#1861](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1861).
+  the same PID restores only the durable setting, never the one-shot.
+  The [Linux Core recovery test](../../tests/test_reference_recovery_replay.py)
+  added in [#1870](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1870)
+  runs the same replay and checks the persisted journal and target file bytes.
 - The Hades II replay still uses the retained Python router and adapter
   against the shipped resident in a local Lua pipe. It is a test-only
   [migration holdout](../reference/core/backend-test-inventory.md#phase-53-closeout-1729),

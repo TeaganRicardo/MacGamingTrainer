@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fixtures.hades2_journey_setup import stage
+from fixtures.hades2_journey_reader import read_save
 from fixtures.hades2_save import save_bytes
 from headless_worker import WorkerSession
 
@@ -78,7 +79,8 @@ def exercise(worker):
 
         # Tie this exact stored scene to an installed NPC source, not to a guessed substring.
         state["TextLinesRecord"][scene] = True
-        src.write_bytes(save_bytes([{"GameState": state, "CurrentRun": {}}]))
+        state["TextLinesChoiceRecord"][scene] = "ChoiceA"
+        src.write_bytes(save_bytes([{"GameState": state, "CurrentRun": {"TextLinesRecord": {scene: True}}}]))
         original = src.read_bytes()
         game = base / "native-game/Contents/Resources/Content"
         script = game / "Scripts"
@@ -89,10 +91,15 @@ def exercise(worker):
   NemesisPostTrueEnding01 = { { Cue = "/VO/Nemesis_0407", Text = "I remember this" } },
  } },
 }''')
-        (game / "Game/Text/en/Nemesis.en.sjson").write_text('''{ Texts = [
- { Id = "NPC_Nemesis_01" DisplayName = "Nemesis" }
- { Id = "Nemesis_0407" DisplayName = "I remember this" Event = "NemesisPostTrueEnding01" }
-] }''')
+        voice_event = "NemesisVoiceOnly.VoiceLines"
+        captions = {"en": ("Nemesis", "I remember this", "A voice without a scene"),
+                    "zh-CN": ("涅墨西斯", "我记得这件事", "没有剧情记录的语音")}
+        for language, (person, line, voice) in captions.items():
+            (game / "Game/Text" / language / "Nemesis.sjson").write_text(f"""{{ Texts = [
+ {{ Id = "NPC_Nemesis_01" DisplayName = "{person}" }}
+ {{ Id = "Nemesis_0407" DisplayName = "{line}" Event = "{scene}" }}
+ {{ Id = "Nemesis_9999" DisplayName = "{voice}" Event = "{voice_event}" }}
+] }}""")
         resources = json.loads(manifest.read_bytes())["appResources"]
         declaration = base / next(row["destination"] for row in resources if row["source"] == "@supportedBuild/installed_source_hashes.json")
         contract = json.loads(declaration.read_bytes())
@@ -111,5 +118,39 @@ def exercise(worker):
             assert record["editable"] and record["content"] == ["I remember this"]
             evidence = send("detail", own | {"entryId": "investigate:" + scene, "language": "en"})
             assert evidence["sourceStatus"] == "available"
-        assert src.read_bytes() == original and dst.read_bytes() == untouched
+            assert src.read_bytes() == original and dst.read_bytes() == untouched
+
+            play, reset = "dialogue:" + scene, "dialogueReset:" + scene
+            for language, (person, line, _) in captions.items():
+                page = query(scope="story", search="Nemesis", language=language)
+                rows = {r["id"]: r for group in page["entities"] for r in group["items"]}
+                assert "dialogue:" + voice_event not in rows and "dialogueReset:" + voice_event not in rows
+                assert (rows[play]["entityName"], rows[play]["content"]) == (person, [line])
+                assert (rows[reset]["mutationKinds"], rows[reset]["choices"]) == (["set"], [False])
+            send("stage", own | {"entryId": play, "operation": "set", "value": False, "language": "en"})
+            for language, (person, line, _) in captions.items():
+                action, = send("review", own | {"language": language})["actions"]
+                assert (action["entryId"], action["entityId"], action["entityName"]) == (play, "person:Nemesis", person)
+                assert (action["content"], action["hostName"]) == ([line], line)
+                assert action["name"] == ("Played" if language == "en" else "已播放")
+            assert send("cancel", own)["count"] == 0
+            assert src.read_bytes() == original and dst.read_bytes() == untouched
+
+            send("stage", own | {"entryId": reset, "operation": "set", "value": False})
+            for language, names in (("en", ["Scene choice", "Current run · Played scene"]),
+                                    ("zh-CN", ["剧情选择", "当前挑战 · 已播放剧情"])):
+                action, = send("review", own | {"language": language})["actions"]
+                assert (action["entityName"], action["hostName"]) == captions[language][:2]
+                assert [(e["name"], e["before"], e["after"]) for e in action["effects"]] == [
+                    (names[0], "ChoiceA", None), (names[1], True, None)]
+            assert src.read_bytes() == original and dst.read_bytes() == untouched
+            receipt = send("apply", own)
+            assert receipt["verified"]
+            checkpoint = base / "data/saves/snapshots" / receipt["previousSnapshotId"] / "files/main/Profile2.sav"
+            assert checkpoint.read_bytes() == untouched
+        installed = read_save(dst).roots[0]
+        for owner in (installed["GameState"]["TextLinesRecord"], installed["GameState"]["TextLinesChoiceRecord"],
+                      installed["CurrentRun"]["TextLinesRecord"]):
+            assert scene not in owner
+        assert src.read_bytes() == original
         print("hades2_swift_save_entity_pages_scoped_drafts_and_verified_npc_owner_ok", flush=True)

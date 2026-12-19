@@ -4,6 +4,17 @@ import Foundation
 /// physical field IDs, not display names or positions, remain the mutation identities.
 extension Hades2SaveCodec {
     static let projectedDomains = ["entities", "playerStats", "resources", "progression", "quests", "arcana", "flags", "dialogue", "relationships", "weapons", "overview", "discover", "investigate", "advanced"]
+    static let discoveryCoverage: [SaveObject] = [
+        ("resources", "supported", "supported", "supported", "verifiedDescriptors"),
+        ("playerHistory", "partial", "partial", "partial", "playerHistoryPartial"),
+        ("narrative", "supported", "partial", "partial", "narrativePartial"),
+        ("relationships", "supported", "partial", "partial", "relationshipsPartial"),
+        ("progression", "supported", "partial", "partial", "progressionPartial"),
+        ("equipment", "supported", "partial", "partial", "equipmentPartial"),
+        ("unknown", "supported", "partial", "supported", "typedAdvanced"),
+    ].map { id, discoverability, understanding, write, reason in
+        ["id": id, "discoverability": discoverability, "understanding": understanding, "write": write, "reasonCode": reason]
+    }
     private static let discoveryFilters = ["observed", "absent", "editable", "readOnly",
                                            "ambiguous", "unsupported", "unknown"]
 
@@ -107,6 +118,23 @@ extension Hades2SaveCodec {
         if domain == "resources" || domain == "entities" && scope == "resources" {
             items.removeAll { $0["domain"] as? String != "resources" }
         }
+        if domain == "entities" && scope == "resources" && !needle.isEmpty {
+            let balances = Self.balanceEntries(in: try document.gameState())
+            let browser = Hades2SaveAdvanced(zh: zh)
+            let duplicates = Hades2SaveAdvanced.duplicateKeys(balances)
+            let known = Set(Self.resourceIDs)
+            items = items.flatMap { projectBalanceFallback($0, entries: balances, browser: browser) }
+            // Search can find a real inventory member without claiming native
+            // semantics. Unfiltered pages keep their existing balance list.
+            items += balances.enumerated().compactMap { position, entry in
+                guard let name = entry.key.text, !known.contains(name) else { return nil }
+                let key = Hades2SaveAdvanced.Key(entry.key)
+                let ambiguous = duplicates.contains(key)
+                var row = browser.physical(Self.balancePath, position, key, entry.value, ambiguous)
+                if ambiguous { row["value"] = Hades2SaveAdvanced.scalar(entry.value).wire }
+                return row
+            }
+        }
         if domain == "resources" || domain == "entities" && ["resources", "all"].contains(scope) {
             items += Hades2SaveReward.records(document, text: text, zh: zh)
         }
@@ -191,6 +219,36 @@ extension Hades2SaveCodec {
         }
     }
 
+    private static let balancePath: [Hades2SaveAdvanced.Key] = [.text("GameState"), .text("Resources")]
+
+    private static func balanceEntries(in state: LuaValue) -> [LuaValue.Entry] {
+        let owners = state.entries.filter { $0.key.text == "Resources" }
+        return owners.count == 1 ? owners[0].value.entries : []
+    }
+
+    /// Discovery can identify a balance without claiming a semantic write owner.
+    /// Show duplicate occurrences separately and route a unique malformed value
+    /// to the existing physical field editor, not the numeric balance mutation.
+    private func projectBalanceFallback(_ field: SaveObject, entries: [LuaValue.Entry],
+                                  browser: Hades2SaveAdvanced) -> [SaveObject] {
+        guard (field["id"] as! String).hasPrefix("resource:"),
+              let owner = field["ownerState"] as? String else { return [field] }
+        let key = Hades2SaveAdvanced.Key.text(field["rawId"] as! String)
+        let matches = entries.enumerated().filter { Hades2SaveAdvanced.Key($0.element.key) == key }
+        let duplicate = matches.count > 1
+        guard duplicate || (owner == "unsupported" && matches.count == 1) else { return [field] }
+        return matches.map { position, entry in
+            var row = browser.physical(Self.balancePath, position, key, entry.value, duplicate)
+            for label in ["name", "englishName", "chineseName", "group"] { row[label] = field[label] }
+            row["state"] = duplicate ? "ambiguous" : "observed"
+            if duplicate {
+                row["blockReasonCode"] = "ambiguousOwner"
+                row["value"] = Hades2SaveAdvanced.scalar(entry.value).wire
+            }
+            return row
+        }
+    }
+
     private func discover(_ rows: [SaveObject], document: Hades2SaveDocument,
                           search: String, filter: String, zh: Bool) throws -> [SaveObject] {
         let state = try document.gameState()
@@ -205,8 +263,10 @@ extension Hades2SaveCodec {
             "unsupportedOwner": ("原生身份已知，但当前存档中的所有者或值不符合受支持结构；仅允许只读检查。",
                 "The native identity is known, but its saved owner or value is outside the supported structure; it remains read-only."),
         ]
+        let browser = Hades2SaveAdvanced(zh: zh)
+        let balances = Self.balanceEntries(in: state)
         var matches = [SaveObject]()
-        for var row in rows {
+        for var row in rows.flatMap({ projectBalanceFallback($0, entries: balances, browser: browser) }) {
             // Investigation already matched the full bilingual cue corpus.
             // Keep each physical path in the exclusion set below, even if
             // its status or read-only policy hides this row from the page.
@@ -270,7 +330,7 @@ extension Hades2SaveCodec {
         // owner must not reappear under an independent raw identity.
         if !search.isEmpty && ["all", "unknown", "ambiguous", "readOnly", "editable"].contains(filter) {
             let paths = Set(rows.map { ($0["path"] as! [String]).map(Hades2SaveAdvanced.Key.text) })
-            matches += Hades2SaveAdvanced(zh: zh).discover(document.values[0], excluding: paths, search: search, filter: filter)
+            matches += browser.discover(document.values[0], excluding: paths, search: search, filter: filter)
         }
         // Swift String comparison merges composed/decomposed spellings. Keep
         // Python's scalar order and original occurrence order across pages.
