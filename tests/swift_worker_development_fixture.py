@@ -44,6 +44,28 @@ def exercise(project, binary="reference-worker"):
     return replies
 
 
+def module_edit(source, n):
+    assignment = "gold = Int(amount)"
+    assert source.count(assignment) == 1
+    return source.replace(assignment, f"{assignment} + {n}")
+
+
+def shared_edit(source, n):
+    """Change the shared identity's ABI and read the new value on every typed receipt."""
+    edits = {
+        "struct BackendProtocolExpectation {": f"struct BackendProtocolExpectation {{\n    var probe{n}: Int = {n}",
+        "case type, id, ok, gameID,": "case type, id, ok, probe, gameID,",
+        "try fields.encode(identity.gameID, forKey: .gameID)": (
+            f"try fields.encode(identity.probe{n}, forKey: .probe)\n        "
+            "try fields.encode(identity.gameID, forKey: .gameID)"
+        ),
+    }
+    for old, new in edits.items():
+        assert source.count(old) == 1, old
+        source = source.replace(old, new)
+    return source
+
+
 def check_mid_build_edits(project):
     # Run the actual driver, then edit only the disposable checkout before
     # the builder can accept a no-op or link and publish changed objects.
@@ -61,7 +83,7 @@ def compile_then_edit(command):
     compiled = compile_objects(command)
     if edit.suffix == ".swift":
         assert not compiled
-        edit.write_text(edit.read_text().replace("gold = amount", "gold = amount + 1"))
+        edit.write_text(edit.read_text().replace("gold = Int(amount)", "gold = Int(amount) + 1"))
     else:
         assert compiled
         with edit.open("a") as header:
@@ -121,7 +143,7 @@ def run(project, repeats):
     assert build(project)["action"] == "relink" and exercise(project) == expected
     samples = []
     for n in range(1, repeats + 1):
-        adapter.write_text(original.replace("gold = amount", f"gold = amount + {n}"))
+        adapter.write_text(module_edit(original, n))
         edit = build(project)
         assert edit["action"] == "incremental" and edit["compiled"] == {adapter.name}
         assert exercise(project)[-1]["result"]["gold"] == 17 + n
@@ -131,12 +153,11 @@ def run(project, repeats):
         values = sorted(sample[field] for sample in samples)
         print(f"warm {field} n={repeats} p50={median(values):.3f} p95={values[ceil(.95 * repeats) - 1]:.3f}")
 
-    # A new default parameter changes the shared ABI. Its caller must recompile.
+    # A new defaulted property changes the shared ABI. Its callers must recompile.
     wire = project / "Sources/Core/Runtime/BackendWire.swift"
-    wire.write_text(wire.read_text().replace("ok: Bool)", "ok: Bool, marker: Bool = true)", 1)
-                    .replace('"ok": ok,', '"ok": ok, "marker": marker,', 1))
+    wire.write_text(shared_edit(wire.read_text(), 1))
     assert {wire.name, "WorkerRouter.swift"} <= build(project)["compiled"]
-    assert all(row["marker"] for row in exercise(project))
+    assert all(row["probe"] == 1 for row in exercise(project))
 
     manifest = module / "module.json"
     spec = json.loads(manifest.read_text())
@@ -166,7 +187,7 @@ def run(project, repeats):
 
     # Same timestamp, different bytes: the driver's timestamp check alone would skip it.
     stamp = adapter.stat().st_mtime_ns
-    adapter.write_text(original.replace("gold = amount", "gold = amount + 9"))
+    adapter.write_text(module_edit(original, 9))
     os.utime(adapter, ns=(stamp, stamp))
     assert build(project)["compiled"] == {adapter.name}
     assert exercise(project)[-1]["result"]["gold"] == 26
@@ -182,7 +203,7 @@ def run(project, repeats):
         b = pool.submit(build, second)
         assert a.result()["action"] == b.result()["action"] == "cold"
         assert a.result()["cache"] != b.result()["cache"]
-    assert exercise(second) == expected and exercise(project)[-1]["marker"]
+    assert exercise(second) == expected and exercise(project)[-1]["probe"] == 1
     check_mid_build_edits(second)
 
 
