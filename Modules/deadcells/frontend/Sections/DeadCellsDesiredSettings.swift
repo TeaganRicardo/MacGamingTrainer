@@ -131,11 +131,7 @@ extension DeadCellsModel {
     }
 
     func gameSpeedText(_ value: Double) -> String {
-        let tenths = value * 10
-        if abs(tenths.rounded() - tenths) > 0.0001 {
-            return String(format: "%.2f", value)
-        }
-        return DeadCellsGameSpeed.text(value)
+        TrainerPercentField.wholeGameSpeed.editable(value)
     }
 
     private func normalizedMultiplier(_ value: Double) -> Double {
@@ -365,8 +361,11 @@ extension DeadCellsModel {
         if let reason = desiredUnavailableReason {
             return completion.rejected(message: localization.string(reason), restoring: current)
         }
-        let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Double(raw), gameSpeedRange.contains(value) else {
+        let value: Double
+        do { value = try TrainerPercentField.wholeGameSpeed.parse(completion.text) }
+        catch TrainerPercentField.InputError.legacyFactor(let percent) {
+            return completion.rejected(message: localization.string("host.percent.legacyFactor", arguments: [percent]), restoring: current)
+        } catch {
             let message = liveReady ? "deadcells.error.liveGameSpeedRange" : "deadcells.error.gameSpeedRange"
             return completion.rejected(message: localization.string(message), restoring: current)
         }

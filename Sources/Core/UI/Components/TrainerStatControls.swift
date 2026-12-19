@@ -257,9 +257,11 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     let accessibilityIdentifier: String?
     let accessibilityLabel: String?
     let editable: Bool
+    let reset: (label: String, enabled: Bool, action: () -> Void)?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, accessibilityIdentifier: String, accessibilityLabel: String?, editable: Bool, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, accessibilityIdentifier: String, accessibilityLabel: String?, editable: Bool,
+         reset: (label: String, enabled: Bool, action: () -> Void)?, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -270,14 +272,17 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
         self.accessibilityIdentifier = accessibilityIdentifier
         self.accessibilityLabel = accessibilityLabel
         self.editable = editable
+        self.reset = reset
         self.onCommit = onCommit
     }
 
     var body: some View {
         TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent) {
-            // Reserve the lock button's footprint so this card keeps the same
-            // header height as its locked siblings in the same grid row.
-            TrainerLockSlot()
+            if let reset {
+                TrainerResetButton(title: reset.label, enabled: editable && reset.enabled, action: reset.action)
+            } else {
+                TrainerLockSlot()
+            }
         } content: {
             TrainerMetricStatField(
                 title: title,
@@ -320,7 +325,7 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
                 alignment: .center,
                 font: TrainerTextField.metricFont(size: 20)
             )
-            .frame(width: suffix == "%" ? theme.occurrenceFieldWidth : theme.compactFieldWidth)
+            .frame(width: suffix == "%" ? theme.resourceFieldWidth : theme.compactFieldWidth)
             .disabled(!enabled)
             if !suffix.isEmpty {
                 Text(suffix).font(.caption).foregroundStyle(.secondary).accessibilityHidden(suffix == "%")

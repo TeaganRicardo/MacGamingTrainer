@@ -854,12 +854,15 @@ private struct KeyboardActionProbe: View {
                 return current + view.subviews.flatMap { nativeFields(in: $0) }
             }
             let ownershipHelp = localization.string("host.liveSession.occupied")
-            let multiplierTitle = HadesFeature.moneyMultiplierEnabled.cheatDefinition.label.resolve(using: localization)
+            func percentLabel(_ name: String) -> String {
+                localization.string("host.percent.accessibility", arguments: [name])
+            }
+            let multiplierTitle = HadesFeature.moneyMultiplier.cheatDefinition.label.resolve(using: localization)
             let damageTitle = HadesFeature.damageMultiplier.cheatDefinition.label.resolve(using: localization)
             let fields = [
-                localization.string("hades.gameSpeed"),
-                multiplierTitle,
-                damageTitle,
+                percentLabel(localization.string("hades.gameSpeed")),
+                percentLabel(multiplierTitle),
+                percentLabel(damageTitle),
                 localization.string("hades.fishing.title") + " " + localization.string("hades.fishing.probability"),
                 localization.string("hades.chaosGate.title") + " " + localization.string("hades.chaosGate.probability"),
                 localization.string("hades.gainAmount"),
@@ -961,6 +964,7 @@ private struct KeyboardActionProbe: View {
                 },
             ])
             let viewportWidth = 760.0
+            model.values.numericControlsExpanded = true
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: viewportWidth, height: 3000),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -995,17 +999,44 @@ private struct KeyboardActionProbe: View {
                 localization.language = language
                 host.layoutSubtreeIfNeeded()
                 let labels = groups.map { localization.string($0.0) }
-                let featureTitles = [HadesFeature.moneyMultiplierEnabled, .resourceMultiplierEnabled]
-                    .map { $0.cheatDefinition.label.resolve(using: localization) }
+                let featureTitles = [HadesFeature.moneyMultiplier, .resourceMultiplier].map {
+                    localization.string("host.percent.accessibility",
+                        arguments: [$0.cheatDefinition.label.resolve(using: localization)])
+                }
+                let damageLabel = localization.string("host.percent.accessibility", arguments: [
+                    HadesFeature.damageMultiplier.cheatDefinition.label.resolve(using: localization)
+                ])
                 wait("localized native Generate pickers and multiplier fields") {
                     host.layoutSubtreeIfNeeded()
                     return labels.allSatisfy { label in allPopups(in: host).contains { $0.accessibilityLabel() == label } }
-                        && featureTitles.allSatisfy { label in nativeFields(in: host).contains { $0.accessibilityLabel() == label } }
+                        && (featureTitles + [damageLabel]).allSatisfy { label in
+                            nativeFields(in: host).contains { $0.accessibilityLabel() == label }
+                        }
                 }
                 let pickers = labels.map { label in allPopups(in: host).first { $0.accessibilityLabel() == label }! }
                 let fields = featureTitles.map { label in nativeFields(in: host).first { $0.accessibilityLabel() == label }! }
                 let edges = pickers.map { bounds($0).maxX }
                 let numericEdges = fields.map { bounds($0).maxX }
+                let damage = nativeFields(in: host).first { $0.accessibilityLabel() == damageLabel }!
+                for feature in [HadesFeature.damageMultiplier, .moneyMultiplier, .resourceMultiplier] {
+                    let label = localization.string("hades.percent.restoreOriginal",
+                        arguments: [feature.cheatDefinition.label.resolve(using: localization)])
+                    guard let reset = namedNativeControl(host, role: "AXButton", name: label), !reset.frame.isEmpty else {
+                        problems.append("\(language.rawValue) restoration button missing: \(feature.rawValue)")
+                        continue
+                    }
+                    let available = window.convertToScreen(bounds(host)).insetBy(dx: -1, dy: -1)
+                    if reset.frame.minX < available.minX || reset.frame.maxX > available.maxX {
+                        problems.append("\(language.rawValue) restoration button clipped: \(feature.rawValue)")
+                    }
+                }
+                for field in fields + [damage] {
+                    let font = field.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+                    let textWidth = ("9999.99" as NSString).size(withAttributes: [.font: font]).width
+                    if field.bounds.width < ceil(textWidth) + 8 {
+                        problems.append("\(language.rawValue) percent digits do not fit: \(field.accessibilityLabel() ?? "")")
+                    }
+                }
                 if edges.max()! - edges.min()! > 1.5 || numericEdges.max()! - numericEdges.min()! > 1.5 {
                     problems.append("\(language.rawValue) right edges: Generate \(edges), multipliers \(numericEdges)")
                 }

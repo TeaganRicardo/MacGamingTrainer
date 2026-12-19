@@ -130,9 +130,7 @@ extension DeadCellsModel {
             guard desiredUnavailableReason == nil else { return }
             setInfiniteHealth(!infiniteHealthEnabled)
         case .decreaseGameSpeed, .increaseGameSpeed:
-            let delta = action == .decreaseGameSpeed ? -DeadCellsGameSpeed.step : DeadCellsGameSpeed.step
-            let range = gameSpeedRange
-            setGameSpeed(min(range.upperBound, max(range.lowerBound, gameSpeed + delta)))
+            setGameSpeed(TrainerPercentField.wholeGameSpeed.offset(gameSpeed, by: action == .decreaseGameSpeed ? -10 : 10))
         case .disableAll:
             disableAll()
         case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .revealHidden, .freeMovement, .ignoreDoorConditions, .noSkillCooldowns, .noKnockback,

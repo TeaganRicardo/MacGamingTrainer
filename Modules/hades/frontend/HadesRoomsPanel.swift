@@ -71,8 +71,8 @@ struct HadesGatheringPanel: View {
                         target: nil,
                         profileDraftGeneration: profileGeneration,
                         followsPairedAction: completion.followsPairedAction
-                    ) { key in
-                        _ = completion.rejected(message: text(key))
+                    ) { token in
+                        _ = completion.rejected(message: localization.string(token))
                     }
                 },
                 onReset: {
@@ -561,8 +561,8 @@ struct HadesRoomsPanel: View {
                     target: nil,
                     profileDraftGeneration: profileGeneration,
                     followsPairedAction: completion.followsPairedAction
-                ) { key in
-                    _ = completion.rejected(message: text(key))
+                ) { token in
+                    _ = completion.rejected(message: localization.string(token))
                 }
             },
             onReset: {

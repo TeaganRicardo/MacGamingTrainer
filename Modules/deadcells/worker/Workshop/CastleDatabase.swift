@@ -81,20 +81,34 @@ struct CastleDatabase {
         return false
     }
 
-    mutating func apply(_ rule: WorkshopRule, change: Any) throws -> Int {
+    struct AppliedRule {
+        let count: Int
+        let example: [String: String]?
+    }
+
+    mutating func apply(_ rule: WorkshopRule, change: Any, preview: Bool) throws -> AppliedRule {
         let value = try rule.validate(change)
-        guard value != rule.initial else { return 0 }
+        guard value != rule.initial else { return AppliedRule(count: 0, example: nil) }
         let plan = try edits(rule, value: value)
         guard plan.count > 0 else {
             throw WorkshopError("Workshop rule \(rule.name) changes no values in this game database.")
         }
+        let sample = preview && rule.isPercent ? plan.replacements.first?.0 : nil
+        let before = sample.flatMap(numericText)
         for (index, result) in plan.replacements {
             switch result {
             case .number(let value): values.replace(index, with: value)
             case .integer(let token): values.replace(index, withInteger: token)
             }
         }
-        return plan.count
+        let example = before.flatMap { before in
+            sample.flatMap(numericText).map { ["before": before, "after": $0] }
+        }
+        return AppliedRule(count: plan.count, example: example)
+    }
+
+    private func numericText(at index: Int) -> String? {
+        values[index]?.stringValue ?? values.wideInteger(index)
     }
 
     // A rule is offered only if one complete edit can be exported.

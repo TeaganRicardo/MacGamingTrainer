@@ -293,7 +293,7 @@ extension Hades2TrainerModel {
     /// Validation and runtime meaning stay with Hades; Core only owns completion.
     /// Invalid/unavailable edits restore the observed value and emit one notice.
     func completeTextEdit(_ edit: Hades2RuntimeTextEdit, text: String, changed: Bool = true, generation: UInt64,
-                          onRejection: (String) -> Void = { _ in }) -> String {
+                          onRejection: (TrainerTextToken) -> Void = { _ in }) -> String {
         var current: Double?
         var range = 0.0...999_999.0
         var integer = false
@@ -339,7 +339,8 @@ extension Hades2TrainerModel {
             available = canEditDesired && current != nil && feature?.runtimeOwner == .resident
             apply = { self.setMultiplier(id, text: $0) }
         case .gameSpeed:
-            current = settings.gameSpeed; range = Self.gameSpeedInputRange; available = canEditDesired
+            current = settings.gameSpeed; range = Self.gameSpeedInputRange
+            available = canEditDesired && settings.featureSupport["gameSpeed"] == true
             apply = { self.setGameSpeed($0) }
         case let .gathering(family):
             current = rooms.gatheringProbabilities[family]; range = 0...100; available = canEditDesired
@@ -353,12 +354,12 @@ extension Hades2TrainerModel {
             guard generation == editGeneration else { return restored }
             guard changed else { return restored }
             guard available && !busy && pendingBlockingRequests == 0 && protocolCompatible else {
-                onRejection("hades2.input.unavailable")
+                onRejection(presentation("hades2.input.unavailable"))
                 presentFeedback(presentation("hades2.input.unavailable"), tone: .warning)
                 return restored
             }
             guard let target = Self.parseBiomeTime(text), !(values.biomeTimeLocked && target == 0) else {
-                onRejection("hades2.input.invalid")
+                onRejection(presentation("hades2.input.invalid"))
                 presentFeedback(presentation("hades2.input.invalid"), tone: .warning)
                 return restored
             }
@@ -371,27 +372,41 @@ extension Hades2TrainerModel {
         }
         let restored: String
         switch edit {
-        case .gameSpeed: restored = String(format: "%.1f", settings.gameSpeed)
+        case .gameSpeed: restored = TrainerPercentField.gameSpeed.editable(settings.gameSpeed)
         case .gathering, .chaosGate: restored = canonical(current)
         default: restored = canonical(current)
         }
         guard generation == editGeneration else { return restored }
         guard changed else { return restored }
         guard available && !busy && pendingBlockingRequests == 0 && protocolCompatible else {
-            onRejection("hades2.input.unavailable")
+            onRejection(presentation("hades2.input.unavailable"))
             presentFeedback(presentation("hades2.input.unavailable"), tone: .warning)
             return restored
+        }
+        if case .gameSpeed = edit {
+            do {
+                let factor = try TrainerPercentField.gameSpeed.parse(text)
+                if current != factor { setGameSpeedValue(factor) }
+                return TrainerPercentField.gameSpeed.editable(factor)
+            } catch let error as TrainerPercentField.InputError {
+                let token = TrainerPercentField.gameSpeed.rejection(error)
+                onRejection(token)
+                presentFeedback(token, tone: .warning)
+                return restored
+            } catch {
+                onRejection(presentation("hades2.input.invalid"))
+                presentFeedback(presentation("hades2.input.invalid"), tone: .warning)
+                return restored
+            }
         }
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let value = Double(raw), value.isFinite, range.contains(value),
               !integer || (Int(raw) != nil && value.rounded() == value) else {
-            onRejection("hades2.input.invalid")
+            onRejection(presentation("hades2.input.invalid"))
             presentFeedback(presentation("hades2.input.invalid"), tone: .warning)
             return restored
         }
-        let normalized: String
-        if case .gameSpeed = edit { normalized = String(format: "%.1f", (value * 10).rounded() / 10) }
-        else { normalized = canonical(value) }
+        let normalized = canonical(value)
         if current != Double(normalized) { apply(normalized) }
         return normalized
     }

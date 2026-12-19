@@ -2,6 +2,7 @@ import SwiftUI
 
 package struct TrainerTimeWarpRow: View {
     @Environment(\.trainerTheme) private var theme
+    @EnvironmentObject private var localization: TrainerLocalizationStore
 
     let title: String
     let icon: TrainerSemanticIcon
@@ -20,15 +21,7 @@ package struct TrainerTimeWarpRow: View {
     let onCommit: (TrainerTextField.Completion) -> String
     let onPreviewValue: (Double?) -> Void
 
-    package static var defaultMapping: TrainerSliderMapping {
-        .anchoredLogarithmic(
-            values: [0.1, 0.5, 1.0, 2.0, 5.0],
-            step: 0.1,
-            detents: [0.5, 1.0, 2.0],
-            magnetDistance: 0.10,
-            settleDistance: 0.04
-        )
-    }
+    package static var defaultMapping: TrainerSliderMapping { .gameSpeed }
 
     package init(
         title: String,
@@ -37,7 +30,7 @@ package struct TrainerTimeWarpRow: View {
         input: Binding<String>,
         sliderValue: Binding<Double>,
         mapping: TrainerSliderMapping = TrainerTimeWarpRow.defaultMapping,
-        placeholder: String = "1.0",
+        placeholder: String = "100",
         accessibilityLabel: String,
         accessibilityHint: String,
         enabled: Bool,
@@ -78,13 +71,13 @@ package struct TrainerTimeWarpRow: View {
                 TrainerNumberField(
                     text: $input,
                     placeholder: placeholder,
-                    accessibilityLabel: accessibilityLabel,
-                    width: theme.inlineFieldWidth,
+                    accessibilityLabel: localization.string("host.percent.accessibility", arguments: [accessibilityLabel]),
+                    width: max(74, theme.inlineFieldWidth),
                     enabled: enabled,
                     onEditingChanged: onEditingChanged,
                     onCommit: onCommit
                 )
-                Text("×").foregroundStyle(.secondary)
+                Text("%").foregroundStyle(.secondary)
             }
             TrainerShortcutBadgeSlot(text: decreaseShortcut)
             TrainerGamePageVisibilityGate { pageVisible in
@@ -93,6 +86,7 @@ package struct TrainerTimeWarpRow: View {
                     mapping: mapping,
                     accessibilityLabel: accessibilityLabel,
                     accessibilityHint: accessibilityHint,
+                    accessibilityValueText: TrainerPercentField.gameSpeed.display,
                     enabled: enabled && pageVisible,
                     onPreviewValue: onPreviewValue
                 )

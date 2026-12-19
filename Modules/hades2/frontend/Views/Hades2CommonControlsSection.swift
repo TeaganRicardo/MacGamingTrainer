@@ -44,28 +44,33 @@ private struct Hades2GameSpeedPanel: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     @State private var editing = false
-    @State private var gameSpeedInput = String(Hades2MultiplierKey.gameSpeed.defaultValue)
+    @State private var gameSpeedInput = TrainerPercentField.gameSpeed.editable(Hades2MultiplierKey.gameSpeed.defaultValue)
     @State private var gameSpeedPreview: String?
 
     var body: some View {
         let definition = Hades2CheatCatalog.definition(id: "gameSpeed")!
+        let generation = model.editGeneration
         return TrainerTimeWarpRow(
             title: definition.label.resolve(using: localization),
             icon: definition.icon,
             helpText: definition.help?.resolve(using: localization) ?? "",
-            input: gameSpeedInputBinding,
+            input: gameSpeedInputBinding(generation: generation),
             sliderValue: gameSpeedSliderValue,
             mapping: gameSpeedMapping,
-            placeholder: String(Hades2MultiplierKey.gameSpeed.defaultValue),
+            placeholder: TrainerPercentField.gameSpeed.editable(Hades2MultiplierKey.gameSpeed.defaultValue),
             accessibilityLabel: text("hades2.gameSpeed.a11y"),
             accessibilityHint: text("hades2.gameSpeed.hint"),
             enabled: model.canEditDesired && model.settings.featureSupport["gameSpeed"] == true,
             emphasized: model.canEditDesired,
             decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
             increaseShortcut: model.shortcutText(.increaseGameSpeed),
-            onEditingChanged: { editing = $0 },
+            onEditingChanged: { active in
+                guard generation == model.editGeneration else { return }
+                editing = active
+            },
             onCommit: model.textCompletion(.gameSpeed, localization: localization),
             onPreviewValue: { preview in
+                guard generation == model.editGeneration else { return }
                 gameSpeedPreview = preview.map(speedNumber)
                 if preview == nil && !editing {
                     gameSpeedInput = speedNumber(model.settings.gameSpeed)
@@ -94,10 +99,11 @@ private struct Hades2GameSpeedPanel: View {
         TrainerTimeWarpRow.defaultMapping
     }
 
-    private var gameSpeedInputBinding: Binding<String> {
+    private func gameSpeedInputBinding(generation: UInt64) -> Binding<String> {
         Binding(
             get: { gameSpeedPreview ?? gameSpeedInput },
             set: {
+                guard generation == model.editGeneration else { return }
                 gameSpeedPreview = nil
                 gameSpeedInput = $0
             }
@@ -105,18 +111,20 @@ private struct Hades2GameSpeedPanel: View {
     }
 
     private var gameSpeedSliderValue: Binding<Double> {
-        Binding(
-            get: { Double(gameSpeedInput) ?? model.settings.gameSpeed },
+        let generation = model.editGeneration
+        return Binding(
+            get: { model.settings.gameSpeed },
             set: {
+                guard generation == model.editGeneration, model.canEditDesired,
+                      model.settings.featureSupport["gameSpeed"] == true else { return }
                 gameSpeedPreview = nil
-                guard model.canEditDesired else { return }
                 gameSpeedInput = speedNumber($0)
-                model.setGameSpeed(gameSpeedInput)
+                model.setGameSpeedValue($0)
             }
         )
     }
 
     private func speedNumber(_ value: Double) -> String {
-        String(format: "%.1f", value)
+        TrainerPercentField.gameSpeed.editable(value)
     }
 }

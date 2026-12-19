@@ -33,7 +33,7 @@ struct Hades2ChaosGatePanel: View {
             onCommit: { completion in
                 model.completeTextEdit(.chaosGate, text: completion.text,
                     changed: completion.changed, generation: generation)
-                { key in _ = completion.rejected(message: text(key)) }
+                { token in _ = completion.rejected(message: localization.string(token)) }
             },
             onReset: { model.setChaosGateProbability(nil) },
             generateLabel: text("hades2.chaosGate.generate"),
