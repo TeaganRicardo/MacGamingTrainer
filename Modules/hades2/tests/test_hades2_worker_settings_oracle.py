@@ -69,9 +69,10 @@ def settings(worker, manifest, home):
         enable,
         setting("enable", "infiniteMoney", False),
         request("invalid", "set_gathering_desired", family="fishing"),
+        request("invalid-rarity", "set_boon_rarity_desired", **EPIC),
         request("refresh", "reload_preferences"),
     )
-    initial, enabled, same, rerolls, rarity, gather, chaos, cleared, saved, off, replay, conflict, invalid, refresh = (
+    initial, enabled, same, rerolls, rarity, gather, chaos, cleared, saved, off, replay, conflict, invalid, invalid_rarity, refresh = (
         batch
     )
     baseline = result(initial)
@@ -123,6 +124,10 @@ def settings(worker, manifest, home):
     assert invalid["ok"] is False and invalid["error"] == {
         "code": "invalid_request",
         "presentation": "hades2.error.percentRange",
+    }
+    assert invalid_rarity["ok"] is False and invalid_rarity["error"] == {
+        "code": "invalid_request",
+        "presentation": "hades2.error.invalidRarityMultiplier",
     }
     unchanged = result(refresh)
     assert unchanged == result(off) and unchanged["desiredFeatures"]["infiniteMoney"] is False
@@ -216,7 +221,7 @@ def main():
         if worker is None:
             # Build preparation still uses the repository's shared build tooling.
             # The oracle can run from only the prebuilt Worker, its manifest and the test helper.
-            sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "Backend")]
+            sys.path[:0] = [str(ROOT / "Tools")]
             from build_swift_worker import build_worker
 
             worker = root / "worker"
