@@ -1,4 +1,5 @@
 """Stored gift quantity, aggregate, native interaction labels and their independent physical owners."""
+from hashlib import sha256
 import json
 import unittest
 from pathlib import Path
@@ -86,7 +87,11 @@ class GiftTransactions(SwiftSaveCase):
         self.assertEqual(saved["GameState"]["GiftTextLinesOrderRecord"]["Hecate"][2], "B")
         self.assertEqual(saved["GameState"]["Resources"]["GiftPoints"], 20)
         self.assertEqual(saved["CurrentRun"]["GiftResourceRecord"]["GiftPoints"], 1)
-        self.assertEqual(self.backup(result, self.path).read_bytes(), original)
+        backup = self.backup(result, self.path)
+        self.assertEqual(backup.read_bytes(), original)
+        manifest = json.loads((backup.parents[2] / "manifest.json").read_bytes())
+        member, = [row for row in manifest["files"] if row["rootId"] == "main" and row["relativePath"] == self.path.name]
+        self.assertEqual((member["size"], member["sha256"]), (len(original), sha256(original).hexdigest()))
         self.reload()
         self.assertEqual(self.review()["actionCount"], 0)
 
