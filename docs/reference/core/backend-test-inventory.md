@@ -271,6 +271,11 @@ source evidence without reusing another save's observations. In-place edits,
 replacement, membership changes and StoryReset verification refresh evidence;
 each deliberate Detail still reads and hashes the selected files.
 
+The [quest reward fixture](../../../Modules/hades2/tests/hades2_save_quest_rewards.py)
+retains all 15 legacy cases in the same Swift worker. One browse captures the
+authored sources once and uses only the requested reward-label language. Each
+reward grant still verifies its own installed source bytes and checkpoint.
+
 **Dead Cells (#1530).** Offline Save, settings, profiles, catalog and
 Workshop coverage no longer imports the retired Python adapter. See the
 [remaining Dead Cells imports](#remaining-dead-cells-legacy-imports-1530)

@@ -41,7 +41,7 @@ struct Hades2SaveSources {
         return file.resolvingSymlinksInPath().path.hasPrefix(module.path + "/") ? file : nil
     }
 
-    init(installation: Hades2Installation, reference: URL?) throws {
+    init(installation: Hades2Installation, reference: URL?, read: (URL) -> Data?) throws {
         guard case let .selected(bundle, _) = installation else {
             throw SaveFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable",
                               "No selected Hades II installation for quest rewards.")
@@ -50,7 +50,7 @@ struct Hades2SaveSources {
             throw SaveFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable",
                               "Missing supported Hades II source declaration.")
         }
-        try self.init(game: bundle, reference: reference)
+        try self.init(game: bundle, reference: reference, read: read)
     }
 
     // Arcana reports the packaged declaration's status without scanning
@@ -83,7 +83,7 @@ struct Hades2SaveSources {
         return (game.appendingPathComponent(base.0 + "/Scripts"), game.appendingPathComponent(base.0 + "/" + base.1))
     }
 
-    init(game: URL, reference: URL) throws {
+    init(game: URL, reference: URL, read: (URL) -> Data? = { FileManager.default.contents(atPath: $0.path) }) throws {
         guard let manifest = Self.declaration(reference), let reset = manifest.owners["storyReset"]?.files else {
             throw SaveFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable",
                               "Missing or invalid Hades II supported source declaration.")
@@ -99,7 +99,7 @@ struct Hades2SaveSources {
         }
         for name in filenames.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) })
             where name.hasSuffix(".lua") && !name.hasPrefix("._") {
-            guard let data = fs.contents(atPath: root.appendingPathComponent(name).path) else { continue }
+            guard let data = read(root.appendingPathComponent(name)) else { continue }
             if reset[name] != nil || declared?[name] != nil { digests[name] = saveHash(data) }
             guard let raw = String(data: data, encoding: .utf8) else { continue }
             let script = raw.hasPrefix("\u{feff}") ? String(raw.dropFirst()) : raw
