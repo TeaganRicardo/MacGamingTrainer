@@ -8,12 +8,56 @@ import shutil
 import sys
 import subprocess
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
-from package_app import app_build_identity
+from package_app import app_build_identity, build_swiftpm_products
+
+
+def test_swiftpm_selected_products():
+    with TemporaryDirectory(prefix="mgt package ") as temporary:
+        root = Path(temporary)
+        xcrun = root / "xcrun"
+        xcrun.write_text(f"#!{sys.executable}\n" + """
+import os
+from pathlib import Path
+import sys
+
+def option(name):
+    return sys.argv[sys.argv.index(name) + 1]
+
+if sys.argv[1] == "lipo":
+    Path(sys.argv[-1]).write_bytes(b"".join(Path(p).read_bytes() for p in sys.argv[3:-2]))
+else:
+    assert sys.argv[1:3] == ["swift", "build"] and option("--configuration") == "release"
+    assert Path(option("--package-path")) == Path(__file__).parent
+    products = Path(option("--scratch-path")) / "build output"
+    if "--show-bin-path" in sys.argv:
+        print(products)
+    else:
+        products.mkdir(parents=True)
+        selection = os.environ["MGT_SWIFTPM_MODULES"]
+        for name in ("TrainerApp", "a-worker", "b-worker", "unrelated-worker"):
+            (products / name).write_text(f"{selection}/{option('--arch')}/{name}\\n")
+""")
+        xcrun.chmod(0o755)
+        for ids, arches in ((["a", "b"], ["arm64", "x86_64"]), (["b"], ["arm64"])):
+            selection = {"moduleIDs": ids, "swiftWorkerIDs": ids, "frontend": {"architectures": arches},
+                         "app": {"executable": "Selected App"}}
+            contents = root / ",".join(ids) / "Contents"
+            with patch.dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                            MGT_SWIFTPM_MODULES="unrelated"):
+                build_swiftpm_products(selection, contents, root)
+            helpers = contents / "Helpers"
+            assert {p.name for p in helpers.iterdir()} == {f"{game}-worker" for game in ids}
+            host = contents / "MacOS/Selected App"
+            for path in (host, *helpers.iterdir()):
+                product = "TrainerApp" if path == host else path.name
+                assert path.read_text() == "".join(f"{','.join(ids)}/{arch}/{product}\n" for arch in arches)
+                assert os.access(path, os.X_OK)
 
 
 def test_app_asset_catalog_reuse():
@@ -305,6 +349,7 @@ def test_command_codegen_without_legacy_backend() -> None:
 
 
 if __name__ == "__main__":
+    test_swiftpm_selected_products()
     test_app_asset_catalog_reuse()
     test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
