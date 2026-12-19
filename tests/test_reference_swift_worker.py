@@ -155,6 +155,16 @@ func exercise(_ executable: String, _ entry: String) throws {
     precondition(a.messages.count == 19)
     b.send("22", "connect")
     wait { b.messages.count == 2 }
+    // Raw Swift doubles must remain doubles, even when JSONEncoder would
+    // spell the value as 1. Also exercise the same rule in private files.
+    b.send("23", "set_gold", ["value": 1.0])
+    b.send("23", "set_gold", ["value": 1])
+    b.send("24", "set_gold", ["value": 2.0, "extra": [payload, "2.0"]])
+    b.send("25", "status")
+    wait { b.messages.count == 6 }
+    let codes = b.messages[2...4].map { ($0["error"] as? [String: Any])?["code"] as? String }
+    precondition(codes == ["invalid_value", "duplicate_conflict", "invalid_value"])
+    precondition((b.messages[5]["result"] as? [String: Any])?["gold"] as? Int == 0)
     b.stop()
 
     // Now enter through the production session. An uncertain mutation retires

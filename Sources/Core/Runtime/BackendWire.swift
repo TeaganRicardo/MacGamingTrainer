@@ -112,6 +112,14 @@ enum BackendValue: Codable, Equatable {
     init(_ field: Any) throws {
         switch field {
         case is NSNull: self = .null
+        case let decimal as NSDecimalNumber:
+            let token = decimal.stringValue
+            if let value = Int64(token) { self = .integer(value) }
+            else if let value = UInt64(token) { self = .unsigned(value) }
+            else if let value = Double(token), value.isFinite,
+                    Decimal(string: String(value), locale: Locale(identifier: "en_US_POSIX")) == decimal.decimalValue {
+                self = .real(value)
+            } else { throw CocoaError(.propertyListWriteInvalid) }
         case let number as NSNumber:
             if CFGetTypeID(number) == CFBooleanGetTypeID() { self = .bool(number.boolValue) }
             else if CFNumberIsFloatType(unsafeBitCast(number, to: CFNumber.self)) { self = .real(number.doubleValue) }
@@ -137,6 +145,54 @@ enum BackendValue: Codable, Equatable {
         case .array(let array): return array.map(\.foundation)
         case .object(let fields): return fields.mapValues(\.foundation)
         }
+    }
+}
+
+extension BackendRequest where Parameters == BackendFields {
+    /// JSONEncoder prints integral doubles as integers. Mark only those
+    /// tokens, preserving the actual encoded key order and all string bytes.
+    func encoded() throws -> Data {
+        let bytes = try JSONEncoder().encode(self)
+        func needsKind(_ value: BackendValue) -> Bool {
+            switch value {
+            case .real(let n): return n.rounded() == n
+            case .array(let items): return items.contains(where: needsKind)
+            case .object(let fields): return fields.values.contains(where: needsKind)
+            default: return false
+            }
+        }
+        guard params.values.contains(where: needsKind) else { return bytes }
+
+        var tokens = [Range<Int>]()
+        let indexed = try TrainerJSON.object(with: bytes, numberRange: { tokens.append($0) }) { _ in
+            NSNumber(value: tokens.count)
+        } as! [String: Any]
+        var offsets = [Int]()
+        func visit(_ value: BackendValue, _ field: Any) {
+            switch value {
+            case .real:
+                let range = tokens[(field as! NSNumber).intValue]
+                if !bytes[range].contains(where: { $0 == 46 || $0 == 69 || $0 == 101 }) {
+                    offsets.append(range.upperBound)
+                }
+            case .array(let items):
+                for (item, slot) in zip(items, field as! [Any]) { visit(item, slot) }
+            case .object(let fields):
+                let slots = field as! [String: Any]
+                for (key, item) in fields { visit(item, slots[key]!) }
+            default: break
+            }
+        }
+        visit(.object(params), indexed["params"]!)
+        var output = Data()
+        var start = 0
+        for end in offsets.sorted() {
+            output.append(bytes[start..<end])
+            output.append(contentsOf: ".0".utf8)
+            start = end
+        }
+        output.append(bytes[start...])
+        return output
     }
 }
 
@@ -299,8 +355,8 @@ class BackendFileChannel {
         return try frame(JSONEncoder().encode(object.mapValues(BackendValue.init)), id: object["id"] as? String)
     }
 
-    func encode<Parameters>(_ request: BackendRequest<Parameters>) throws -> Data {
-        try frame(JSONEncoder().encode(request), id: request.id)
+    func encode(_ request: BackendRequest<BackendFields>) throws -> Data {
+        try frame(request.encoded(), id: request.id)
     }
 
     private struct FileControl: Encodable {
@@ -371,7 +427,12 @@ class BackendFileChannel {
         }
         var metadata = stat()
         guard fstat(file, &metadata) == 0 else { throw Self.posixError() }
-        guard metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), metadata.st_size == off_t(bytes) else {
+        #if canImport(Glibc)
+        let fileType = metadata.st_mode & Glibc.S_IFMT
+        #else
+        let fileType = metadata.st_mode & mode_t(S_IFMT)
+        #endif
+        guard fileType == mode_t(S_IFREG), metadata.st_size == off_t(bytes) else {
             throw Self.failure("Invalid private message file type or length.")
         }
         guard let payload = try Self.readPayload(expectedBytes: bytes, using: handle.read(upToCount:)),

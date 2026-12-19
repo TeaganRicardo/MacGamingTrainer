@@ -33,6 +33,7 @@ enum TrainerJSON {
     }
 
     static func object(with data: Data, rejectTrailingCommas: Bool = false,
+                       numberRange: ((Range<Int>) -> Void)? = nil,
                        number: (String) -> NSNumber?) throws -> Any {
         let bytes = Array(data)
         var result: [UInt8] = []
@@ -65,6 +66,7 @@ enum TrainerJSON {
                     throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
                 }
                 result.append(contentsOf: "{\"n\":\"\(numbers.count)\"}".utf8)
+                numberRange?(start..<index)
                 numbers.append(value)
             } else {
                 // Foundation accepts trailing commas. Reject them before a
