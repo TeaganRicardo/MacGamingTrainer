@@ -143,14 +143,29 @@ def test_cast_stats():
             state = adapter.execute("status", {})
             assert state["statAvailable"]["castRadius"] is True
             assert state["statAvailable"]["castDuration"] is True
-            assert state["stats"]["castRadius"] == {"value": 100, "locked": False}
+            assert state["stats"]["castRadius"] == {"value": 100, "locked": False, "observedPercent": 100}
             assert state["stats"]["castDuration"] == {"value": 3, "locked": False}
             transport.evaluate("WeaponCastFired(); assert(LastRadius == nil and LastProjectile.DamageRadius == 430)")
+
+            # Locking without an edit must leave an existing native radius bonus intact.
+            transport.evaluate("ChangeCastBoons(1, 1, 1.2)")
+            for _ in range(2):
+                state = adapter.execute("set_stat", {"stat": "castRadius", "locked": True})
+                transport.evaluate("CheckCastRadius(516)")
+                assert state["stats"]["castRadius"] == {
+                    "value": 100, "target": 100, "locked": True, "observedPercent": 120,
+                }
+                assert adapter.preferences["statLocks"] == {"castRadius": 100}
+            state = adapter.execute("set_stat", {"stat": "castRadius", "locked": False, "preserveValue": True})
+            assert state["stats"]["castRadius"] == {"value": 100, "locked": False, "observedPercent": 120}
+            transport.evaluate("CheckCastRadius(516)")
+            adapter.execute("set_stat", {"stat": "castRadius", "locked": False})
+            transport.evaluate("CheckCastRadius(516); ChangeCastBoons(1, 1); CurrentRun.Hero.Traits = {}")
 
             # The lock changes the projectile's persistent base radius. It does
             # not manufacture an Apollo modifier or invoke native expansion.
             state = adapter.execute("set_stat", {"stat": "castRadius", "locked": True, "value": 200})
-            assert state["stats"]["castRadius"] == {"value": 200, "locked": True, "target": 200}
+            assert state["stats"]["castRadius"] == {"value": 200, "locked": True, "target": 200, "observedPercent": 200}
             transport.evaluate("""
                 CheckCastRadius(860)
                 WeaponCastFired()
@@ -172,18 +187,18 @@ def test_cast_stats():
             # Updating a locked value is based on the original native radius,
             # not the previously scaled value.
             state = adapter.execute("set_stat", {"stat": "castRadius", "locked": True, "value": 150})
-            assert state["stats"]["castRadius"] == {"value": 150, "locked": True, "target": 150}
+            assert state["stats"]["castRadius"] == {"value": 150, "locked": True, "target": 150, "observedPercent": 150}
             transport.evaluate("CheckCastRadius(645)")
 
             state = adapter.execute("set_stat", {"stat": "castRadius", "locked": False})
-            assert state["stats"]["castRadius"] == {"value": 100, "locked": False}
+            assert state["stats"]["castRadius"] == {"value": 100, "locked": False, "observedPercent": 100}
             transport.evaluate("CheckCastRadius(430)")
 
             # Native projectile-property changes and Apollo's native expansion
             # remain independent of the trainer's base-size multiplier.
             transport.evaluate("ChangeCastBoons(1.4, 0.5, 1.1); WeaponCastFired()")
             state = adapter.observe_runtime()
-            assert state["stats"]["castRadius"] == {"value": 110, "locked": False}
+            assert state["stats"]["castRadius"] == {"value": 100, "locked": False, "observedPercent": 110}
             assert state["stats"]["castDuration"] == {"value": 1.5, "locked": False}
             transport.evaluate("""
                 assert(LastRadius.Fraction == 1.4 and LastRadius.Duration == 1.5)
@@ -191,7 +206,7 @@ def test_cast_stats():
             """)
 
             state = adapter.execute("set_stat", {"stat": "castRadius", "locked": True, "value": 75})
-            assert state["stats"]["castRadius"] == {"value": 75, "locked": True, "target": 75}
+            assert state["stats"]["castRadius"] == {"value": 75, "locked": True, "target": 75, "observedPercent": 82.5}
             transport.evaluate("""
                 CheckCastRadius(430 * 1.1 * 0.75)
                 WeaponCastFired()
@@ -251,7 +266,7 @@ def test_cast_stats():
             """)
 
             state = adapter.execute("set_stat", {"stat": "castRadius", "locked": False})
-            assert state["stats"]["castRadius"] == {"value": 120, "locked": False}
+            assert state["stats"]["castRadius"] == {"value": 100, "locked": False, "observedPercent": 120}
             transport.evaluate("""
                 CheckCastRadius(430 * 1.2)
                 WeaponCastFired()
@@ -334,7 +349,7 @@ def test_cast_stats():
             state = adapter.observe_runtime()
             assert not state.get("runtimeOutcomeUnknown")
             assert not state.get("featureErrors")
-            assert state["stats"]["castRadius"] == {"value": 120, "locked": False}
+            assert state["stats"]["castRadius"] == {"value": 100, "locked": False, "observedPercent": 120}
             assert state["stats"]["castDuration"] == {"value": 3, "locked": False}
             assert not adapter.preferences["statLocks"]
 
@@ -357,7 +372,7 @@ def test_cast_stats():
             assert state["stats"]["castDuration"] == {"value": 4, "locked": True, "target": 4}
             assert adapter.preferences["statLocks"] == {"castDuration": 4}
             state = adapter.execute("set_stat", {"stat": "castRadius", "locked": True, "value": 150})
-            assert state["stats"]["castRadius"] == {"value": 150, "locked": True, "target": 150}
+            assert state["stats"]["castRadius"] == {"value": 150, "locked": True, "target": 150, "observedPercent": 180}
         finally:
             transport.close()
 

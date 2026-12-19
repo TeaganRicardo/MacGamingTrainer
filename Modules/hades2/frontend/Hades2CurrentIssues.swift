@@ -59,7 +59,8 @@ extension Hades2TrainerModel {
         }
         for (id, target) in values.desiredLocks.stats.sorted(by: { $0.key < $1.key }) {
             let stat = Hades2BoonStat(rawValue: id)
-            if connected && isStatLocked(id) && values.observedStatTargets[id] == target { continue }
+            let hasReading = !Self.relativeStats.contains(id) || values.observedStatPercents[id] != nil
+            if connected && hasReading && isStatLocked(id) && values.observedStatTargets[id] == target { continue }
             let title = TrainerTextToken(key: "hades2.stat.\(id)")
             if stat?.usesSeconds == true {
                 append("stat.\(id)", title: title, value: number(target), key: "hades2.lock.pendingSeconds")

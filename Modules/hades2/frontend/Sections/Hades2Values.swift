@@ -27,6 +27,7 @@ final class Hades2Values {
     var statAvailable: [String: Bool] = [:]
     private(set) var desiredLocks = Hades2DesiredLocksSnapshot()
     private(set) var observedStatTargets: [String: Double] = [:]
+    private(set) var observedStatPercents: [String: Double] = [:]
     var graspValue: Double?
     var dodgeValue: Double?
     var critValue: Double?
@@ -76,6 +77,7 @@ final class Hades2Values {
         rerollsLocked = false
         biomeTimeLocked = false
         observedStatTargets = [:]
+        observedStatPercents = [:]
         biomeTime = nil
         graspValue = nil
         graspLocked = false
@@ -123,6 +125,7 @@ final class Hades2Values {
 
         if let stats = patch.stats {
             observedStatTargets = stats.compactMapValues(\.target)
+            observedStatPercents = stats.compactMapValues(\.observedPercent)
             applyStat(stats["grasp"], value: \.graspValue, locked: \.graspLocked)
             applyStat(stats["dodge"], value: \.dodgeValue, locked: \.dodgeLocked)
             applyStat(stats["crit"], value: \.critValue, locked: \.critLocked)
@@ -161,6 +164,7 @@ extension Hades2TrainerModel {
         let max: Double
         let integer: Bool
     }
+    static let relativeStats: Set<String> = ["moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "castRadius"]
     private static let statRules: [String: StatRule] = [
         "grasp": .init(min: 0, max: 999, integer: true),
         "dodge": .init(min: 0, max: 100, integer: false),
@@ -239,11 +243,24 @@ extension Hades2TrainerModel {
     }
     func canEditStat(_ stat: String) -> Bool {
         guard canSetStats else { return false }
+        if Self.relativeStats.contains(stat) {
+            return canClearRelativeStat(stat) && values.observedStatPercents[stat] != nil
+        }
         if Hades2BoonStat(rawValue: stat) != nil {
             return values.statSupport[stat] == true && values.statAvailable[stat] == true
         }
         return values.statSupport[stat] != false && values.statAvailable[stat] != false
     }
+    func canClearRelativeStat(_ stat: String) -> Bool {
+        canSetStats && Self.relativeStats.contains(stat)
+            && values.statSupport[stat] == true && values.statAvailable[stat] == true
+    }
+
+    func clearRelativeStat(_ stat: String) {
+        guard canClearRelativeStat(stat) else { return }
+        send(.setStat(stat: stat, locked: false, value: nil), title: "hades2.op.updateStat")
+    }
+
     func canLockStat(_ stat: String) -> Bool {
         canEditStat(stat) && (isStatLocked(stat) || statValue(stat) != nil)
     }
