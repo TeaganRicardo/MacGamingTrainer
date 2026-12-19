@@ -19,9 +19,18 @@ from package_app import app_build_identity, build_swiftpm_products
 
 def test_swiftpm_selected_products():
     with TemporaryDirectory(prefix="mgt package ") as temporary:
-        root = Path(temporary)
+        root = Path(temporary).resolve()
+        directories = ["Sources/Core", "Modules/a/frontend", "Modules/b/frontend",
+                       "Modules/a/worker", "Modules/b/worker"]
+        for directory in directories:
+            (root / directory / "Nested").mkdir(parents=True)
+            (root / directory / "Nested/Input.swift").touch()
+        index_project(root)
+        for directory in directories:
+            (root / directory / "Untracked.swift").touch()
         xcrun = root / "xcrun"
         xcrun.write_text(f"#!{sys.executable}\n" + """
+import json
 import os
 from pathlib import Path
 import sys
@@ -40,12 +49,20 @@ else:
     else:
         products.mkdir(parents=True)
         selection = os.environ["MGT_SWIFTPM_MODULES"]
+        paths = ["Sources/Core"] + [f"Modules/{game}/{part}" for game in selection.split(",")
+                                    for part in ("frontend", "worker")]
+        assert json.loads(os.environ["MGT_SWIFTPM_SOURCES"]) == {path: ["Nested/Input.swift"] for path in paths}
         for name in ("TrainerApp", "a-worker", "b-worker", "unrelated-worker"):
             (products / name).write_text(f"{selection}/{option('--arch')}/{name}\\n")
 """)
         xcrun.chmod(0o755)
         for ids, arches in ((["a", "b"], ["arm64", "x86_64"]), (["b"], ["arm64"])):
-            selection = {"moduleIDs": ids, "swiftWorkerIDs": ids, "frontend": {"architectures": arches},
+            targets = [{"role": "core", "sources": ["Sources/Core"]}]
+            targets.extend({"role": "game", "sources": [f"Modules/{game}/frontend"]} for game in ids)
+            targets.append({"role": "app", "sources": ["Sources/App.swift"]})
+            selection = {"moduleIDs": ids, "swiftWorkerIDs": ids,
+                         "modules": [{"moduleDirectory": f"Modules/{game}"} for game in ids],
+                         "frontend": {"architectures": arches, "swift": {"modules": targets}},
                          "app": {"executable": "Selected App"}}
             contents = root / ",".join(ids) / "Contents"
             with patch.dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
