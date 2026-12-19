@@ -83,6 +83,36 @@ def expected_file_diagnostic(reference, **changes):
     return {**reference, "id": "1", "result": result}
 
 
+def check_save_root_refresh(root, run):
+    manifest = root / "module.json"
+    original = manifest.read_bytes()
+    configured = json.loads(original)
+    configured["saveManagement"]["roots"][0]["path"] = "~/FixtureSaves"
+    saves = root / "FixtureSaves"
+    saves.mkdir()
+    states = {"initial": True, "file": False, "missing": False, "directory": True}
+    requests = [{"id": kind, "command": "diagnostics", **({"fixtureSaveRoot": kind} if kind != "initial" else {})}
+                for kind in states]
+    (root / "scans.json").write_text("[]")
+    (root / "requests.json").write_text(json.dumps(requests))
+    manifest.write_text(json.dumps(configured))
+    try:
+        replies = run(root, "swift", journey="hades2.worker.scan")
+    finally:
+        manifest.write_bytes(original)
+
+    first = replies[0]
+    report = first["result"]
+    assert first["ok"] and first["targetScope"] == {"kind": "observation"} and report["state"] == {}
+    assert report["total"] == len(report["checks"]) == 51
+    row = next(row for row in report["checks"] if row["id"] == "saves")
+    assert row == {"id": "saves", "name": "hades2.diagnostics.check.saves", "ok": True, "detail": str(saves)}, row
+    for (kind, present), reply in zip(states.items(), replies, strict=True):
+        expected = {**expected_file_diagnostic(first, saves={"ok": present}), "id": kind}
+        assert reply == expected, (kind, next(row for row in reply["result"]["checks"] if row["id"] == "saves"))
+    return len(replies)
+
+
 def check_scan(sandbox, run):
     with tempfile.TemporaryDirectory(prefix="h2-scan-", dir="/tmp") as directory:
         root = Path(directory).resolve()
@@ -324,6 +354,7 @@ def check_scan(sandbox, run):
         saves.write_text("not a directory")
         compare_files(file_scan, saves={"ok": False})
         saves.unlink()
+        file_replies += check_save_root_refresh(root, run)
 
         # Python inspects the expected bundle paths even when discovery falls
         # back to the conventional installation. Resolve only the leaf's kind.
