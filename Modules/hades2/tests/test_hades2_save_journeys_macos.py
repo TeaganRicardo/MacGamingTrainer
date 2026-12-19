@@ -29,6 +29,7 @@ from hades2_save_fixture_build import compile_save_fixture
 from hades2_save_adoption import exercise as check_offline_adoption
 from hades2_dialogue_reset_journey import exercise as check_dialogue_reset
 from hades2_save_command_contract import exercise as check_command_contract
+from hades2_save_container_contract import exercise as check_container_contract
 from hades2_save_discovery import exercise as check_discovery
 from hades2_save_entity_workspace import exercise as check_entity_workspace
 from hades2_save_field_meanings import exercise as check_field_meanings
@@ -337,6 +338,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("adoption", check_offline_adoption, worker),
         ("dialogue_reset", check_dialogue_reset, worker),
         ("command_contract", check_command_contract, worker),
+        ("container_contract", check_container_contract, worker),
         ("discovery", check_discovery, worker),
         ("entity_workspace", check_entity_workspace, worker),
         ("field_meanings", check_field_meanings, worker),
