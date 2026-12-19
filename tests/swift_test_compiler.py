@@ -69,6 +69,7 @@ CACHE_FORMAT_VERSION = 3
 # The harness takes the App module's place in the package.
 HARNESS_MODULE_NAME = "TrainerTestHarness"
 PACKAGE_FLAGS = ("-package-name", SWIFT_PACKAGE_NAME)
+WHOLE_MODULE_FLAGS = ("-whole-module-optimization", "-num-threads", str(max(1, min(os.cpu_count() or 4, 8))))
 MAX_CACHE_ENTRIES = 16
 CACHE_ENV_VAR = "MGT_SWIFT_TEST_CACHE"
 CACHE_DIR_ENV_VAR = "MGT_SWIFT_TEST_CACHE_DIR"
@@ -344,12 +345,9 @@ def normalize_support_flags(flags: Sequence[str] = ()) -> tuple[str, ...]:
                 skip_next = True
             continue
         normalized.append(flag)
-    threads = str(max(1, min(os.cpu_count() or 4, 8)))
     return (
         "-parse-as-library",
-        "-whole-module-optimization",
-        "-num-threads",
-        threads,
+        *WHOLE_MODULE_FLAGS,
         "-enable-testing",
         *PACKAGE_FLAGS,
         *normalized,
@@ -790,6 +788,9 @@ def compile_swift_test(
 
         shimmed = _write_harness_shims(harness_sources, scratch / "harness", [module.name for module in library])
         link_flags = [flag for flag in flags if flag != "-whole-module-optimization"]
+        if len(shimmed) > 1:
+            # Parse the harness once, even when it includes dozens of worker sources.
+            link_flags.extend(WHOLE_MODULE_FLAGS)
         if "-package-name" not in link_flags:
             link_flags += PACKAGE_FLAGS
         if "-module-name" not in link_flags:
