@@ -1,16 +1,13 @@
-"""Differential replay of Hades II's read-only resident protocol; no game or debugger."""
+"""Fixed receipts for Hades II read-only observation, catalog and page parsing."""
 
-import copy
 import json
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
-from games.hades2 import resident_session as resident
+sys.path.insert(0, str(ROOT / "tests"))
 from swift_test_compiler import compile_swift_test
 
 HARNESS = r'''
@@ -73,104 +70,110 @@ def observation(generation, revision, retained=(), **fields):
     })}
 
 
-class Pages:
-    pid = 42
-
-    def acknowledge_result(self):
-        self.events.append("ack")
-
-    def execute(self, command):
-        self.events.append(command.split("readStatusPage(")[1].split(",")[0])
-        return json.dumps(next(self.pages))
-
-
-def reference(inputs):
-    transport = Pages()
-    session = resident.Hades2ResidentSession(transport, bootstrap="")
-    results = []
-    for item in inputs:
-        events = transport.events = []
-        result = {"events": events}
-
-        def localize(payload):
-            events.append(",".join(sorted(payload)))
-            if "resources" in payload:
-                payload["resources"][0]["label"] = "余烬 / Ash"
-            return payload
-
-        try:
-            if "pages" in item:
-                transport.pages = iter(item["pages"][1:])
-                timeout = -1 if item["expired"] else 10
-                with patch.object(resident, "LUA_EXPRESSION_TIMEOUT_SECONDS", timeout):
-                    result["text"] = session._read_snapshot_pages(item["pages"][0], None)
-            elif "catalog" in item:
-                with patch.object(transport, "execute", return_value=json.dumps(item["catalog"])), \
-                     patch.object(resident, "localize_catalog", side_effect=lambda payload: payload):
-                    result["accepted"] = session.catalog(item["requested"]) is not None
-                events.clear()  # Only compare the decoded catalog's generation and mandatory fields.
-            else:
-                with patch.object(resident, "localize_catalog", side_effect=localize), \
-                     patch.object(resident, "revalidate_display_names", side_effect=lambda: events.append("revalidate")):
-                    result["payload"], result["reset"] = session._localize_observation(copy.deepcopy(item["wire"]))
-        except (TimeoutError, ValueError) as error:
-            result["error"] = str(error)
-        result.update(generation=session.catalog_generation, revision=session._observation_revision)
-        results.append(result)
-    return results
-
-
 def fixtures():
-    domains = ["resources", "elements", "currentRunTraits"]
-    yield observation("A", 1, resources=[{"count": 3}], elements=[], currentRunTraits=[{"id": "试验"}])
-    yield observation("A", 2, domains, money=None)
-    yield {"wire": {"__trainerTraitTrayHandoff": "closing"}}
-    yield observation("A", 3, ["resources", "elements"], currentRunTraits=[])
-    yield observation("A", 3)
-    yield observation("A", 4, ["resources"], resources=[])
-    yield observation("A", 4, ["bad"])
-    yield observation("B", 1, ["resources"])
-    yield observation("B", True)
-    yield observation("B", 1.0)
-    yield observation("B", 1, elements=None)
-    yield observation("B", 2, ["elements"])
-    catalog = dict(catalogGeneration="B", boons=[], rewards=[], nativeRarityOrder=[], occurrenceTargets=[])
-    for value in (catalog, dict(catalog, rewards=None), dict(catalog, catalogGeneration="A")):
-        yield {"catalog": value, "requested": "B"}
-    yield {"catalog": catalog, "requested": "A"}
-    yield {"wire": {"connected": False}}
-    yield observation("B", 3, ["elements"])
-    yield observation("é", 1, resources=[{"count": 4}])
-    yield observation("e\u0301", 2, ["resources"])
-    yield {"catalog": dict(catalog, catalogGeneration="e\u0301"), "requested": "é"}
+    def case(name, input, *, state=(None, None), events=(), **fields):
+        generation, revision = state
+        return name, input, dict(fields, generation=generation, revision=revision, events=list(events))
 
-    limit = resident.LUA_TRANSPORT_RESULT_LIMIT_BYTES
+    resources = [{"count": 3, "label": "余烬 / Ash"}]
+    fresh = dict(currentRunTraits=[{"id": "试验"}], elements=[], resources=resources)
+    yield case("first generation projects fresh rows",
+               observation("A", 1, resources=[{"count": 3}], elements=[], currentRunTraits=[{"id": "试验"}]),
+               state=("A", 1), events=("revalidate", "currentRunTraits,elements,resources"), payload=fresh, reset=False)
+    domains = ["resources", "elements", "currentRunTraits"]
+    yield case("retained rows preserve localization and unrelated explicit null",
+               observation("A", 2, domains, money=None), state=("A", 2), events=("money",),
+               payload=dict(fresh, money=None), reset=False)
+    handoff = {"__trainerTraitTrayHandoff": "closing"}
+    yield case("tray handoff leaves the snapshot baseline intact", {"wire": handoff},
+               state=("A", 2), payload=handoff, reset=False)
+    yield case("fresh empty rows replace their previous collection",
+               observation("A", 3, ["resources", "elements"], currentRunTraits=[]), state=("A", 3),
+               events=("currentRunTraits",), payload=dict(fresh, currentRunTraits=[]), reset=False)
+    for name, input, error in (
+        ("revision did not advance", observation("A", 3), "Resident observation revision did not advance"),
+        ("retained collection cannot also be fresh", observation("A", 4, ["resources"], resources=[]),
+         "Invalid retained resident collection"),
+        ("unknown retained collection", observation("A", 4, ["bad"]), "Invalid retained resident collection"),
+        ("another generation cannot borrow retained rows", observation("B", 1, ["resources"]),
+         "Resident collection baseline is unavailable"),
+        ("boolean revision is not an integer", observation("B", True), "Invalid resident observation identity"),
+        ("floating revision is not an integer", observation("B", 1.0), "Invalid resident observation identity"),
+    ):
+        yield case(name, input, state=("A", 3), error=error)
+    yield case("new generation resets the baseline and keeps explicit null", observation("B", 1, elements=None),
+               state=("B", 1), events=("revalidate", "elements"), payload={"elements": None}, reset=True)
+    yield case("explicit null can be retained", observation("B", 2, ["elements"]),
+               state=("B", 2), events=("",), payload={"elements": None}, reset=False)
+
+    catalog = dict(catalogGeneration="B", boons=[], rewards=[], nativeRarityOrder=[], occurrenceTargets=[])
+    for name, value, requested, accepted in (
+        ("valid catalog", catalog, "B", True),
+        ("catalog requires arrays", dict(catalog, rewards=None), "B", False),
+        ("catalog cannot echo a different generation", dict(catalog, catalogGeneration="A"), "B", False),
+        ("catalog request cannot use the old generation", catalog, "A", False),
+    ):
+        yield case(name, {"catalog": value, "requested": requested}, state=("B", 2), accepted=accepted)
+    detached = {"connected": False}
+    yield case("detached observation clears the baseline", {"wire": detached},
+               events=("connected",), payload=detached, reset=False)
+    yield case("retaining rows after detach requires a fresh baseline", observation("B", 3, ["elements"]),
+               error="Resident collection baseline is unavailable")
+
+    unicode = ("é", 1)
+    yield case("Unicode generation creates its own baseline", observation("é", 1, resources=[{"count": 4}]),
+               state=unicode, events=("revalidate", "resources"),
+               payload={"resources": [{"count": 4, "label": "余烬 / Ash"}]}, reset=False)
+    yield case("canonically equivalent generation is byte-distinct", observation("e\u0301", 2, ["resources"]),
+               state=unicode, error="Resident collection baseline is unavailable")
+    yield case("catalog identity also uses exact Unicode bytes",
+               {"catalog": dict(catalog, catalogGeneration="e\u0301"), "requested": "é"},
+               state=unicode, accepted=False)
+
+    # Paged replies count UTF-8 bytes and acknowledge only a valid non-final page.
+    limit = 262_144
     pieces = ["月🌙" * (limit // 10), "火" * (limit // 6), "末尾"]
-    total = len("".join(pieces).encode())
+    text = "".join(pieces)
+    total = len(text.encode())
     pages, offset = [], 0
-    for text in pieces:
-        pages.append(dict(__trainerStatusPage=text, totalBytes=total, offset=offset))
-        offset += len(text.encode())
-    yield dict(pages=pages, limit=limit, expired=False)
-    yield dict(pages=pages, limit=limit, expired=True)
-    for index, change in [(0, {"offset": False}), (0, {"totalBytes": limit}), (1, {"totalBytes": total + 1}),
-                          (1, {"offset": len(pieces[0])}), (1, {"__trainerStatusPage": ""}),
-                          (2, {"__trainerStatusPage": "比末尾更长"})]:
+    for fragment in pieces:
+        pages.append(dict(__trainerStatusPage=fragment, totalBytes=total, offset=offset))
+        offset += len(fragment.encode())
+    first_ack = ("ack", str(pages[1]["offset"]))
+    second_ack = (*first_ack, "ack", str(pages[2]["offset"]))
+    yield case("UTF-8 byte paging and no final acknowledgement",
+               dict(pages=pages, limit=limit, expired=False), state=unicode, events=second_ack, text=text)
+    yield case("expired deadline cannot acknowledge a partial reply",
+               dict(pages=pages, limit=limit, expired=True), state=unicode, error="Timed out receiving resident status")
+    for name, index, change, events, error in (
+        ("boolean first offset", 0, {"offset": False}, (), "Unexpected resident snapshot page"),
+        ("small reply not eligible for paging", 0, {"totalBytes": limit}, (), "Invalid resident status length"),
+        ("later page changed declared length", 1, {"totalBytes": total + 1}, first_ack, "Unexpected resident snapshot page"),
+        ("later page counted characters instead of bytes", 1, {"offset": len(pieces[0])}, first_ack,
+         "Unexpected resident snapshot page"),
+        ("empty fragment", 1, {"__trainerStatusPage": ""}, first_ack, "Missing resident status fragment"),
+        ("final fragment exceeds declared length", 2, {"__trainerStatusPage": "比末尾更长"}, second_ack,
+         "Resident status exceeds its declared length"),
+    ):
         broken = pages.copy()
         broken[index] = dict(broken[index], **change)
-        yield dict(pages=broken, limit=limit, expired=False)
+        yield case(name, dict(pages=broken, limit=limit, expired=False), state=unicode, events=events, error=error)
 
 
-with tempfile.TemporaryDirectory(prefix="mgt-h2-observation-") as temporary:
-    fixture = Path(temporary) / "main.swift"
-    fixture.write_text(HARNESS)
-    binary = Path(temporary) / "observe"
-    compile_swift_test(modules=[], flags=(), output=binary,
-                       harness_sources=[ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift", fixture])
-    inputs = list(fixtures())
-    expected = reference(inputs)
-    actual = json.loads(subprocess.check_output([binary], input=json.dumps(inputs, ensure_ascii=False).encode()))
-    assert len(actual) == len(expected)
-    for index, (received, baseline) in enumerate(zip(actual, expected)):
-        assert received == baseline, (index, str(received)[:240], str(baseline)[:240])
-    print(f"Hades II worker: {len(inputs)} resident observations, catalog and page cases match")
+def main():
+    with tempfile.TemporaryDirectory(prefix="mgt-h2-observation-") as temporary:
+        fixture = Path(temporary) / "main.swift"
+        fixture.write_text(HARNESS)
+        binary = Path(temporary) / "observe"
+        compile_swift_test(modules=[], flags=(), output=binary,
+                           harness_sources=[ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift", fixture])
+        names, inputs, expected = zip(*fixtures())
+        actual = json.loads(subprocess.check_output([binary], input=json.dumps(inputs, ensure_ascii=False).encode()))
+        assert len(actual) == len(expected)
+        for name, received, baseline in zip(names, actual, expected):
+            assert received == baseline, (name, str(received)[:240], str(baseline)[:240])
+        print(f"Hades II worker: {len(inputs)} independent read-only observations, catalogs and page cases passed")
+
+
+if __name__ == "__main__":
+    main()

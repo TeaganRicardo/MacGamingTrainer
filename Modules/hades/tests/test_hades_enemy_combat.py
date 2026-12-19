@@ -1,11 +1,9 @@
 """Offline Hades I replay of Hero critical bonus and enemy tuning ownership."""
 
-from pathlib import Path
 import subprocess
 
-from hades_lua_fixture import LUA, NATIVE
+from hades_native_lua_fixture import LUA, NATIVE, resident_asset
 
-RUNTIME = Path(__file__).resolve().parents[1] / "runtime/hades.lua"
 JOURNEY = r'''
 local function near(actual, expected)
   assert(math.abs(actual - expected) < 0.00001, tostring(actual) .. " ~= " .. tostring(expected))
@@ -54,7 +52,7 @@ local hazard = enemy(44, "Hazard", 100, 3)
 hazard.RequiredKill = false
 local protected = enemy(45, "Protected", 20, 1)
 protected.SkipModifiers = true
-local runtime = assert(loadfile("runtime/hades.lua"))()
+local runtime = assert(loadfile(arg[1]))()
 local status = runtime.configure({ criticalBonus = 12.5, enemyProjectileSpeedMultiplier = 0.5, enemyHealthMultiplier = 2 })
 assert(status.activeFeatures.criticalBonus and status.activeFeatures.enemyProjectileSpeedMultiplier and status.activeFeatures.enemyHealthMultiplier)
 near(hero.crit, 0.175)
@@ -140,5 +138,5 @@ bad("enemyProjectileSpeedMultiplier", 0)
 bad("enemyHealthMultiplier", false)
 '''
 
-subprocess.run([LUA, "-"], input=NATIVE + JOURNEY, text=True, check=True, cwd=RUNTIME.parents[1])
+subprocess.run([LUA, "-", resident_asset()], input=NATIVE + JOURNEY, text=True, check=True)
 print("hades_enemy_combat_ownership_ok")

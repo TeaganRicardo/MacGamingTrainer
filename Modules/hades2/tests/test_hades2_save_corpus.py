@@ -25,7 +25,6 @@ CASES = (
     "field_meanings",
     "investigation",
     "narrative_editing",
-    "native_ids",
     "native_source_refresh",
     "progression_workflows",
     "quest_rewards",

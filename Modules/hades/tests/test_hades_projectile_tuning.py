@@ -1,11 +1,9 @@
 """Test scoped Hades I damage hitboxes and cast lifetimes in native Lua 5.2."""
 
-from pathlib import Path
 import subprocess
 
-from hades_lua_fixture import LUA, NATIVE
+from hades_native_lua_fixture import LUA, NATIVE, resident_asset
 
-RUNTIME = Path(__file__).resolve().parents[1] / "runtime/hades.lua"
 JOURNEY = r'''
 local run, hero = CurrentRun, CurrentRun.Hero
 MapState = {}
@@ -83,7 +81,7 @@ function RemoveTraitData(target, trait)
   return "removed"
 end
 
-local runtime = assert(loadfile("runtime/hades.lua"))()
+local runtime = assert(loadfile(arg[1]))()
 local status = runtime.configure({ attackHitboxMultiplier = 2, specialHitboxMultiplier = 1.5, castDurationMultiplier = 2 })
 assert(status.activeFeatures.attackHitboxMultiplier and status.dormantFeatures.specialHitboxMultiplier)
 assert(status.dormantFeatures.castDurationMultiplier)
@@ -161,5 +159,5 @@ assert(runtime.set_feature("castDurationMultiplier", 2).dormantFeatures.castDura
 near(props.DemeterProjectile.TotalFuse, 6)
 '''
 
-subprocess.run([LUA, "-"], input=NATIVE + JOURNEY, text=True, check=True, cwd=RUNTIME.parents[1])
+subprocess.run([LUA, "-", resident_asset()], input=NATIVE + JOURNEY, text=True, check=True)
 print("hades_scoped_projectile_hitboxes_and_cast_duration_ok")

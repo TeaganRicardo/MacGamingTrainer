@@ -93,8 +93,10 @@ expected and observed values. Expected refusals count as a match, not a CLI erro
   A read, a late receipt from an old binding and a new worker cannot clear the
   unknown outcome. The second context remains independent. A replacement with
   the same PID restores only the durable setting, never the one-shot.
-- Hades II runs its Python router and adapter against the shipped resident in
-  a local Lua pipe. Synthetic engine changes drive the Crossroads, first room,
+- The Hades II replay still uses the retained Python router and adapter
+  against the shipped resident in a local Lua pipe. It is a test-only
+  [migration holdout](../reference/core/backend-test-inventory.md#phase-53-closeout-1729),
+  not a second product worker. Synthetic engine changes drive the Crossroads, first room,
   boon picker, Trait Tray, death, slot change and exit. The fixture records
   the tray close and the single edit in order. No runtime discovery, game,
   installed text, existing saves or captured Host replies are used.

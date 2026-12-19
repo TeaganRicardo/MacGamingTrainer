@@ -22,8 +22,8 @@ enum Mode: String, CaseIterable {
 
 @main
 enum ColdConnect {
-    /// Run ColdConnect --contract <new-directory> with no shipping adapter,
-    /// captured receipts or Python decoder. The differential run stays separate.
+    /// Run ColdConnect --contract <new-directory> for a minimal contract probe.
+    /// The full caller supplies a separate independent observation corpus.
     static func main() throws {
         let standalone = CommandLine.arguments[1] == "--contract"
         let directory = URL(fileURLWithPath: CommandLine.arguments[standalone ? 2 : 1])
@@ -122,6 +122,66 @@ enum ColdConnect {
             print(String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
             attempt.detach()
             precondition(!attempt.ready && attempt.observed == nil)
+        }
+        if standalone {
+            try verifyActionRefusals(directory, owner: lifetime, target: target)
+        }
+    }
+
+    // Structured, correlated pre-effect refusals replace the retired LLDB
+    // expression-text classification. Unknown transport outcomes keep a journal.
+    static func verifyActionRefusals(_ directory: URL, owner: ProcessLifetime, target: BackendTarget) throws {
+        let command = "generate_chamber_object"
+        let reasons: [HadesColdConnect.Refusal.Reason] = [
+            .runtimeNotReady, .chamberObjectExists, .chamberObjectPlacement, .chamberObjectData,
+        ]
+        let cases = reasons.map { ($0.rawValue, Optional($0)) }
+            + [("wrong-nonce", .chamberObjectExists), ("unknown", nil), ("unknown-with-inner-refusal", nil)]
+        for (name, reason) in cases {
+            let file = directory.appendingPathComponent("action-" + name)
+            let journal = RuntimeRecoveryJournal(path: file, codec: JournalFormat.singleRequest(version: 2))
+            let connection = HadesColdConnect(journal: journal)
+            let until = ContinuousClock.now.advanced(by: .seconds(5))
+            try connection.connect(target, socketPath: "/fixture", deadline: until, current: { owner },
+                bootstrap: { request in
+                    ["id": request.id, "result": true, "state": ["pid": NSNull(), "pendingResumePid": NSNull(),
+                                                                  "cleanupPending": false, "tainted": false] as [String: Any]]
+                }, verifiedPing: { _, verified in verified == owner }, configure: { id in
+                    let bytes = try JSONSerialization.data(withJSONObject: [
+                        "__mgtReceipt": ["id": id, "method": "configure"],
+                        "result": ["scene": "house", "heroId": "first", "heroReady": true, "status": "ready"] as [String: Any],
+                    ])
+                    return .init(bytes: bytes, sequence: 1, acknowledge: {})
+                })
+            var sends = 0
+            let clean = reason != nil && name != "wrong-nonce"
+            do {
+                _ = try connection.perform(command, deadline: until, current: { owner }, validate: { _ in true }) { id in
+                    sends += 1
+                    let pending = try journal.read()!.requests[0]
+                    precondition(pending.method == command && pending.outcome == .unknown)
+                    if let reason {
+                        throw HadesColdConnect.Refusal(id: clean ? id : "previous", reason: reason)
+                    }
+                    let diagnostic = name == "unknown-with-inner-refusal" ? "hades.error.unsupportedRuntime" : nil
+                    throw WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown", diagnostic: diagnostic)
+                }
+                fatalError("Unexpected accepted action: " + name)
+            } catch let failure as WorkerFailure {
+                precondition(failure.code == (clean ? "runtime_not_ready" : "outcome_unknown"), name)
+                let key = clean ? reason!.rawValue : "outcomeUnknown"
+                precondition(failure.presentation == "hades.error." + key, name)
+            }
+            precondition(sends == 1 && !connection.ready && connection.observed == nil, name)
+            let marker = try BackendFiles.read(file)
+            if clean {
+                precondition(marker == nil, name)
+            } else {
+                let bytes = try JSONSerialization.data(withJSONObject: [
+                    "pid": 42, "identity": "fixture-owner", "method": command,
+                ], options: [.sortedKeys])
+                precondition(marker == bytes, name)
+            }
         }
     }
 

@@ -1,6 +1,5 @@
 """Hades-owned continuous intent, native coroutine lifetime and absolute edits."""
 
-import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -8,14 +7,11 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests'))
-sys.path.insert(0, str(ROOT / 'Backend'))
-from core.resident_source import resident_source
+from hades_native_lua_fixture import resident_revision_source
 from lua_runtime_support import require_lua52
 
 lua = require_lua52('Hades runtime feature journeys')
-raw_source = (ROOT / 'Modules/hades/runtime/hades.lua').read_text()
-source = resident_source(raw_source)
-revision = hashlib.sha256(raw_source.encode('utf-8')).hexdigest()
+source, revision = resident_revision_source()
 
 def run_lua(script):
     """Run the resident source through stdin so test size never depends on ARG_MAX."""

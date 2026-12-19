@@ -139,9 +139,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-legacy-stage-") as temporar
     manifest.write_text(json.dumps(raw), encoding="utf-8")
     (module / "backend").mkdir()
     (module / "backend/__init__.py").touch()
-    shutil.copytree(ROOT / "Backend/core", project / "Backend/core", ignore=shutil.ignore_patterns("__pycache__"))
-    (project / "Backend/games").mkdir()
-    shutil.copy2(ROOT / "Backend/games/__init__.py", project / "Backend/games")
+    for relative in ("Backend/core", "Backend/games"):
+        package = project / relative
+        package.mkdir(parents=True)
+        (package / "__init__.py").touch()
     backend = stage_project(project, root / "Legacy.app/Contents/Resources")
     assert (backend / "manifest_contract.py").read_bytes() == (project / "Tools/manifest_contract.py").read_bytes()
     assert (backend / "core/macho.py").read_bytes() == (project / "Tools/macho_uuid.py").read_bytes()

@@ -36,6 +36,8 @@ func exercisePairedDraft(_ service: CoreSaveService, home: URL) throws {
     let editor = CoreSaveEditor(service: service, codec: PairedSaveCodec())
     let doc = try editor.dispatch("save_editor_open", params: [:])
     let identity = doc.filter { ["workspaceId", "baselineGeneration"].contains($0.key) }
+    let file = try service.resolve().first!
+    let original = try file.data()
     let plan = try TrainerJSON.object(with: Data(contentsOf: home.appendingPathComponent("plan.json"))) as! [SaveObject]
     var answers = [[String]]()
     for var request in plan {
@@ -51,8 +53,7 @@ func exercisePairedDraft(_ service: CoreSaveService, home: URL) throws {
     try JSONEncoder().encode(answers).write(to: home.appendingPathComponent("answers.json"))
 
     // Missing and explicit zero display identically. Only the latter persists a key.
-    let file = try service.resolve().first!
-    let original = try file.data()
+    try SaveTransactionJourney.require(try file.data() == original, "draft/review altered disk before Apply")
     let target = identity.merging(["target": file.key.identity]) { _, new in new }
     _ = try editor.dispatch("save_editor_target", params: target)
     var change = identity.merging(["entryId": "resource", "operation": "set", "value": 0]) { _, new in new }

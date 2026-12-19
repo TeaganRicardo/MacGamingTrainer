@@ -5,16 +5,11 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests'))
-sys.path.insert(0, str(ROOT / 'Backend'))
 from lua_runtime_support import require_lua52
-from core.adapter import AdapterError
-from games.hades.adapter import HadesAdapter
-from games.hades.preferences import HadesPreferenceStore
-from games.hades.schema import DEFAULT_PREFERENCES
+from hades_native_lua_fixture import resident_asset
 
 # Reuse the native-shaped engine fixture without importing/executing its tests.
 module = ast.parse((ROOT / 'Modules/hades/tests/test_hades_runtime.py').read_text())
@@ -350,7 +345,7 @@ assert(not runtime.status().features.fullHealth and not runtime.status().feature
   and not runtime.status().features.forceRerolls, "disable retained dormant combat intent")
 print("hades_combat_parity_journeys_ok")
 '''
-source = (ROOT / 'Modules/hades/runtime/hades.lua').read_text()
+source = resident_asset().read_text()
 # The whole resident Lua grows as game-owned features are integrated.
 # -e passes it through execve's bounded argv; stdin runs the same fixture
 # without conflating script length with a native contract failure.
@@ -359,38 +354,3 @@ result = subprocess.run([require_lua52('Hades combat parity'), '-'],
                         capture_output=True, text=True)
 assert result.returncode == 0, result.stdout + '\n' + result.stderr
 print(result.stdout.strip())
-
-for params in ({'blessing': 'ChaosBlessingMeleeTrait', 'curse': 'ChaosCurseNoMoneyTrait',
-                'rarity': 'Rare', 'encounters': 3},):
-    assert HadesAdapter._mutation_params('add_chaos_pair', params) == params
-for command, params in (
-    ('add_chaos_pair', {'blessing': 'ZeusWeaponTrait', 'curse': 'ChaosCurseNoMoneyTrait', 'rarity': 'Rare', 'encounters': 3}),
-    ('add_trait', {'trait': 'ChaosCurseNoMoneyTrait', 'rarity': 'Common', 'level': 1}),
-    ('set_trait_uses', {'instanceId': 'effect:1', 'uses': -1}),
-):
-    try:
-        HadesAdapter._mutation_params(command, params)
-    except AdapterError:
-        pass
-    else:
-        raise AssertionError((command, params))
-with tempfile.TemporaryDirectory(prefix='hades-combat-preferences-') as directory:
-    store = HadesPreferenceStore(Path(directory) / 'preferences.json')
-    # Literal first-generation bytes: current feature additions must not alter their shape.
-    historical = {
-        'invincibility': False, 'moneyNoDecrease': False, 'rerollsNoDecrease': False, 'fullGodGauge': False,
-        'damageMultiplier': 1, 'moveSpeedMultiplier': 1, 'attackSpeedMultiplier': 1, 'dashBonus': 0,
-        'boonRarityEnabled': False,
-        'gameSpeed': 1.0,
-    }
-    store.path.write_text(json.dumps({'schemaVersion': 1, 'features': historical}))
-    assert store.load() == DEFAULT_PREFERENCES
-    historical['unexpectedSetting'] = False
-    store.path.write_text(json.dumps({'schemaVersion': 1, 'features': historical}))
-    try:
-        store.load()
-    except AdapterError as error:
-        assert error.code == 'preferences_failed'
-    else:
-        raise AssertionError('unknown preference field was silently accepted')
-print('hades_combat_parity_contracts_ok')

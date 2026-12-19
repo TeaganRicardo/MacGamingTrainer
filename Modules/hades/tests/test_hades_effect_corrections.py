@@ -8,9 +8,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests'))
-sys.path.insert(0, str(ROOT / 'Backend'))
 from lua_runtime_support import require_lua52
-from games.hades.adapter import HadesAdapter
+from hades_native_lua_fixture import resident_asset
 
 module = ast.parse((ROOT / 'Modules/hades/tests/test_hades_runtime.py').read_text())
 fixture = next(ast.literal_eval(node.value) for node in module.body
@@ -231,15 +230,9 @@ runtime.disable_all()
 near(unit.properties.Speed, 540)
 print("hades_effect_corrections_native_journeys_ok")
 '''
-source = (ROOT / 'Modules/hades/runtime/hades.lua').read_text()
+source = resident_asset().read_text()
 result = subprocess.run([require_lua52('Hades effect review corrections'), '-'],
                         input='local SOURCE=' + json.dumps(source) + '\n' + fixture + journey,
                         capture_output=True, text=True)
 assert result.returncode == 0, result.stdout + '\n' + result.stderr
 print(result.stdout.strip())
-
-for identifier in ('TemporaryDoorHealTrait_Patroclus', 'TemporaryImprovedWeaponTrait_Patroclus',
-                   'UpgradedTemporaryLastStandHealTrait'):
-    params = {'trait': identifier, 'rarity': 'Common', 'level': 1}
-    assert HadesAdapter._mutation_params('add_trait', params) == params
-print('hades_effect_corrections_command_params_ok')

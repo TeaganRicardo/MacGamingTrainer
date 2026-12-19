@@ -79,6 +79,38 @@ def check(root, worker, manifest):
     assert not list(session.glob("payload-*.json"))
 
 
+def check_error_presentations(root, worker, manifest, keys):
+    module = json.loads(manifest.read_bytes())
+    session = root / "presentation-session"
+    session.mkdir(mode=0o700)
+    (session / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=4096, hostPID=os.getpid())))
+    env = dict(PATH=os.defpath, HOME=str(root), CFFIXED_USER_HOME=str(root), TMPDIR=str(root),
+               MGT_JSONL_SESSION_V1=str(session))
+    requests = (
+        "not json",
+        '{"id":"","command":"status","params":{}}',
+        '{"id":"a","command":"status","params":{}}',
+        '{"id":"a","command":"other","params":{}}',
+        '{"id":"b","command":"status","params":{"v":NaN}}',
+    )
+    process = subprocess.run([worker, manifest, "--game", module["id"]], env=env, cwd=root,
+                             input=("\n".join(requests) + "\n").encode(), capture_output=True,
+                             check=True, timeout=12)
+    replies = [json.loads(line) for line in process.stdout.splitlines()]
+    assert [reply["ok"] for reply in replies] == [False, False, True, False, False], replies
+    assert [reply["error"]["code"] for reply in replies if not reply["ok"]] == [
+        "invalid_request", "invalid_request", "duplicate_conflict", "invalid_request",
+    ], replies
+    assert replies[2]["result"] == {"connected": False, "enabled": False}
+    for reply in replies:
+        if not reply["ok"]:
+            assert reply["error"]["presentation"] in keys and reply["error"].get("diagnostic"), reply
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
-        check(Path(folder).resolve(), Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+        root = Path(folder).resolve()
+        worker, manifest = (Path(arg).resolve() for arg in sys.argv[1:3])
+        check(root, worker, manifest)
+        if len(sys.argv) == 4:
+            check_error_presentations(root, worker, manifest, set(json.loads(Path(sys.argv[3]).read_bytes())))

@@ -13,8 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests'))
-sys.path.insert(0, str(ROOT / 'Backend'))
-from core.resident_source import resident_source  # noqa: E402
+from hades_native_lua_fixture import resident_revision_source  # noqa: E402
 from lua_runtime_support import require_lua52  # noqa: E402
 
 # Reuse the native-shaped engine fixture without importing/executing its tests.
@@ -330,7 +329,7 @@ assert(GameState.LastAwardTrait == "KeepsakeTrait" and GameState.LastAssistTrait
 print("hades_house_hero_ownership_ok")
 '''
 
-source = resident_source((ROOT / 'Modules/hades/runtime/hades.lua').read_text())
+source, _ = resident_revision_source()
 result = subprocess.run([require_lua52('Hades House Hero ownership'), '-'],
                         input='local SOURCE=' + json.dumps(source) + '\n' + fixture + journey,
                         capture_output=True, text=True)

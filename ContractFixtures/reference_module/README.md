@@ -42,8 +42,8 @@ Run `python3 tests/swift_worker_development_fixture.py --benchmark` for 20 warm 
 
 On macOS, build the disposable checkout with `bash build.sh --development-worker reference_fixture`.
 Only this opt-in build gets a **Development** menu; the App goes under `.build/development-host`,
-not `dist`. Follow the isolated App smoke procedure in `AGENTS.md` (including a throwaway
-bundle identity). Start that copy's executable from a shell with the repository Python
+not `dist`. Follow [the App smoke guidance](../../AGENTS.md) when verifying this development build. Start its
+executable from a shell with the repository Python
 and Swift on `PATH` and `MGT_DEVELOPMENT_CHECKOUT` set to the absolute path of the trusted
 checkout. The initial backend is unchanged. Edit that checkout's worker, then choose
 **Rebuild Selected Worker**. This is a development tool, not a product backend switch.
@@ -51,8 +51,8 @@ checkout. The initial backend is unchanged. Edit that checkout's worker, then ch
 Building and the private compatibility check leave the selected session usable. If a
 request or tool window is active, finish it and try again. After handoff the module
 refreshes normally; **Return to Last Working Worker** restores the previous executable
-even when the candidate cannot start. Each build keeps its own manifest, backend
-JSON and declared JSON resources, so editing the checkout cannot change a retained
+even when the candidate cannot start. Each build keeps its own manifest and
+declared runtime resources, so editing the checkout cannot change a retained
 worker's launch inputs. Neither action retries an unknown write or
 clears the target restart requirement.
 

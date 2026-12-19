@@ -1,17 +1,15 @@
 """Exercise Hades I's native fishing listener and independent Pact countdown offline."""
 
-from pathlib import Path
 import subprocess
 
-from hades_lua_fixture import LUA, NATIVE
+from hades_native_lua_fixture import LUA, NATIVE, resident_asset
 
-RUNTIME = Path(__file__).resolve().parents[1] / "runtime/hades.lua"
 JOURNEY = r'''
 local run = CurrentRun
 local unit = run.Hero
 run.CurrentRoom = {}
 run.BiomeTime, run.GameplayTime = 31, 7
-local runtime = assert(loadfile("runtime/hades.lua"))()
+local runtime = assert(loadfile(arg[1]))()
 local status = runtime.configure({autoFishing = true, freezeTightDeadline = true})
 assert(status.dormantFeatures.autoFishing and status.dormantFeatures.freezeTightDeadline)
 
@@ -116,5 +114,5 @@ UpdateTimers(2)
 assert(run.BiomeTime == 329 and run.GameplayTime == 15)
 '''
 
-subprocess.run([LUA, "-"], input=NATIVE + JOURNEY, text=True, check=True, cwd=RUNTIME.parents[1])
+subprocess.run([LUA, "-", resident_asset()], input=NATIVE + JOURNEY, text=True, check=True)
 print("hades_auto_fishing_tight_deadline_ok")

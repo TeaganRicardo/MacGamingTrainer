@@ -313,11 +313,14 @@ class Overlay:
         self.detail_override = {}
         self.post = {}
         self.no_game = False
+        self.waiting_for_profile = False
 
     def handle(self, call):
         if call["call"] == "observe":
             if self.no_game:
                 return {"phase": "stopped"}
+            if self.waiting_for_profile:
+                return {"phase": "waiting"}
             self.spawned = ["-", "0"]
             self.outcome, self.detail = "blocked", self.listing()
             return {"receipt": self.receipt(call["sequence"])}
@@ -672,6 +675,63 @@ def values(live):
     return {row["id"]: row["value"] for row in live["rows"]}
 
 
+def check_read_only_observations(binary, work):
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+
+    def observe():
+        reply = harness.ok("live_state")
+        call, = reply["calls"]
+        assert call["call"] == "observe", reply
+        return reply["result"]["live"]
+
+    def refuse(field, value):
+        reply = harness.fail("live_set", "invalid_value", field=field, value=value)
+        assert reply["error"]["presentation"] == "deadcells.error.invalidValue", reply
+        assert reply["calls"] == [], reply
+
+    def kills(value):
+        live = observe()
+        assert live["encounter"]["levelId"] == overlay.level
+        counts = [row for row in live["rows"] if row["id"] == "areaKills"]
+        if value is None:
+            assert counts == [], counts
+        else:
+            row, = counts
+            assert row["value"] == value and row["editable"] is False, row
+
+    try:
+        overlay.waiting_for_profile = True
+        assert observe() == {"phase": "waiting", "pid": 1234, "rows": []}
+        overlay.waiting_for_profile = False
+        expected = {"bossStemCells": 4, "forgeInvestedPlus": 88, "forgeInvestedPlusPlus": 26,
+                    "forgeInvestedS": 7, "recyclingLevel": 2, "goldReservesLevel": 3}
+        for reserves in (3, 0):
+            overlay.fields["goldReservesLevel"] = reserves
+            expected["goldReservesLevel"] = reserves
+            progress = [row for row in observe()["rows"] if row["category"] == "progression"]
+            assert [row["id"] for row in progress] == list(expected), progress
+            assert {row["id"]: row["value"] for row in progress} == expected, progress
+            assert all(row["editable"] is False for row in progress), progress
+        refuse("bossStemCells", 5)
+
+        # A resumed run starts mid-biome; an inner room does not reset its counter.
+        kills(20)
+        refuse("areaKills", 99)
+        overlay.scene += 1
+        kills(20)
+        overlay.remaining -= 1
+        kills(21)
+        overlay.level = "Promenade"
+        overlay.scene += 1
+        overlay.remaining = overlay.total = 50
+        kills(0)
+        overlay.remaining = overlay.total = "-"
+        kills(None)
+    finally:
+        harness.close()
+
+
 def perform(reply):
     calls = [call for call in reply["calls"] if call["call"] == "perform"]
     assert len(calls) == 1, reply["calls"]
@@ -699,6 +759,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
         ROOT / "Sources/Backend/WorkerAdapter.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
     ]
     compile_swift_test(modules=[], flags=(), harness_sources=[main, *sources], output=binary)
+
+    check_read_only_observations(binary, work)
 
     # --- Status, launch and the full payload ---------------------------------
     harness = Harness(binary, work)

@@ -9,62 +9,98 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
-from games.hades2.cheats import HADES2_CHEAT_CATALOG  # noqa: E402
-from games.hades2.command_contract import COMMAND_SPECS as HADES2_COMMAND_SPECS  # noqa: E402
-from games.hades2.schema import MULTIPLIER_RULES, STAT_RULES, TOGGLES  # noqa: E402
+from command_metadata import load_command_rows  # noqa: E402
+from module_contract_helpers import load_strings_table  # noqa: E402
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test  # noqa: E402
 
-HADES2_CHEAT_CATALOG.validate_commands(HADES2_COMMAND_SPECS)
-hades2_protocol = json.loads((ROOT / "Modules/hades2/module.json").read_text(encoding="utf-8"))["protocolVersion"]
-assert hades2_protocol == 25
+MODULE = ROOT / "Modules/hades2"
+manifest = MODULE / "module.json"
+assert json.loads(manifest.read_bytes())["protocolVersion"] == 25
 
-for hades2_def in HADES2_CHEAT_CATALOG.definitions:
-    assert hades2_def.label.zh_cn and "{term:" not in hades2_def.label.zh_cn, hades2_def.id
-    assert hades2_def.label.en and "{term:" not in hades2_def.label.en, hades2_def.id
-    if hades2_def.help_label is not None:
-        assert hades2_def.help_label.zh_cn and "{term:" not in hades2_def.help_label.zh_cn, hades2_def.id
-        assert hades2_def.help_label.en and "{term:" not in hades2_def.help_label.en, hades2_def.id
 
-assert {
-    d.id for d in HADES2_CHEAT_CATALOG.definitions if d.kind == "toggle" and d.action.command == "set_desired"
-} == set(TOGGLES)
-assert (
-    set(MULTIPLIER_RULES)
-    | set(STAT_RULES)
-    | {"gameSpeed", "health", "mana", "armor", "runGold", "rerolls", "spellCharge", "biomeTime"}
-) == set(HADES2_CHEAT_CATALOG.ids_for_kind("value"))
-assert HADES2_CHEAT_CATALOG.resolve_id("godMode") == "invincibility"
-assert HADES2_CHEAT_CATALOG.resolve_id("applyNextRoomReward") == "applyWorldExit"
-assert HADES2_CHEAT_CATALOG.resolve_shortcut_id("applyNextRoomReward") == "applyWorldExit"
-assert HADES2_CHEAT_CATALOG.resolve_id("gardenQoL") is None
-assert HADES2_CHEAT_CATALOG.resolve_id("damageEnabled") is None
-assert HADES2_CHEAT_CATALOG.migrate_shortcut_payload(
-    {
-        "_layoutVersion": 1,
-        "applyNextRoomReward": {"keyCode": 13, "modifiers": 6144, "keyLabel": "W"},
-        "applyWorldExit": {"keyCode": 14, "modifiers": 6144, "keyLabel": "E"},
-        "damageEnabled": {"keyCode": 19, "modifiers": 6144, "keyLabel": "2"},
-    }
-) == {
-    "_layoutVersion": 1,
-    "applyWorldExit": {"keyCode": 14, "modifiers": 6144, "keyLabel": "E"},
-}
+def definition(identifier, kind, command, parameter=None, shortcut=None, aliases=()):
+    return {"id": identifier, "kind": kind, "action": {"command": command, "valueParam": parameter},
+            "shortcutId": shortcut, "aliases": list(aliases)}
+
+
+def toggle(name, aliases=()):
+    return definition(name, "toggle", "set_desired", "value", name, aliases)
+
+
+published = [
+    toggle("invincibility", ("godMode",)),
+    *(toggle(name) for name in (
+        "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls", "forceEnableRerolls",
+        "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "boonRarityEnabled",
+    )),
+    *(definition(name, "toggle", "set_boon_rarity_desired", name) for name in ("forceLegendary", "forceDuo")),
+    *(toggle(name) for name in ("moneyMultiplierEnabled", "resourceMultiplierEnabled")),
+]
+for command, parameter, ids in (
+    ("set_desired", "value", ("gameSpeed", "damageMultiplier", "moneyMultiplier", "resourceMultiplier")),
+    ("set_vital", "value", ("health", "mana", "armor")),
+    ("set_resource", "amount", ("runGold",)),
+    ("set_rerolls", "amount", ("rerolls",)),
+    ("set_counter", "value", ("spellCharge", "biomeTime")),
+    ("set_stat", "value", (
+        "grasp", "dodge", "crit", "enemyDamage", "enemyHealth", "chargeSpeed", "moveSpeed", "sprintSpeed", "dashSpeed",
+        "attackSpeed", "manaRegen", "castRadius", "castDuration", "attackRange", "specialRange", "dashInterval", "manaCost",
+        "enemyProjectileSpeed",
+    )),
+):
+    published += [definition(name, "value", command, parameter) for name in ids]
+for command, ids in (
+    ("lock_vital", ("healthLock", "manaLock", "armorLock")),
+    ("lock_resource", ("moneyLock",)), ("lock_rerolls", ("rerollsLock",)), ("lock_biome_time", ("biomeTimeLock",)),
+):
+    published += [definition(name, "lock", command, "locked") for name in ids]
+published += [definition("matureGarden", "one_shot", "mature_garden", shortcut="matureGarden")]
+published += [definition(name, "one_shot", "generate_gathering", shortcut=name) for name in (
+    "generateFlora", "generateMining", "generateDigging", "generateShades", "generateFishing",
+)]
+published += [
+    definition("applyWorldExit", "one_shot", "apply_world_exit", shortcut="applyWorldExit", aliases=("applyNextRoomReward",)),
+    *(definition(name, "one_shot", command, shortcut=shortcut) for name, command, shortcut in (
+        ("applyNextOccurrence", "apply_world_occurrence", "applyNextOccurrence"),
+        ("generateChamberFacility", "generate_chamber_facility", "generateChamberFacility"),
+        ("generateChaosGate", "generate_chaos_gate", "generateChaosGate"),
+        ("spawnReward", "spawn_reward", "spawnOlympian"), ("spawnPickup", "spawn_reward", "spawnPickup"),
+        ("spawnSpecial", "spawn_reward", "spawnSpecial"), ("acquireExactBoon", "spawn_reward", None),
+        ("acquireChaosPair", "acquire_chaos_pair", None), ("openSellTraits", "open_sell_traits", "openSellTraits"),
+        ("disableAll", "disable_all", "disableAll"),
+    )),
+]
+assert len(published) == 67
+assert {row["action"]["command"] for row in published} <= {row["name"] for row in load_command_rows(manifest)}
+
+labels = {}
+for language in ("en", "zh-CN"):
+    module = json.loads((MODULE / f"frontend/Presentation/Localization/hades2.{language}.json").read_bytes())["entries"]
+    host = load_strings_table(ROOT / f"Resources/Localization/{language}.lproj/Host.strings")
+    labels[language] = module | host
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades2-cheat-swift-") as td:
     root = Path(td)
-    hades2_catalog_json = root / "hades2_python_catalog.json"
-    hades2_catalog_json.write_text(json.dumps(HADES2_CHEAT_CATALOG.to_list()), encoding="utf-8")
+    hades2_catalog_json = root / "published-catalog.json"
+    hades2_catalog_json.write_text(json.dumps({"definitions": published, "labels": labels}), encoding="utf-8")
     harness = """
 import Foundation
 import TrainerCore
 import Hades2CheatsFixture
 
-struct PythonCheatSpec: Decodable {
+struct PublishedCheatSpec: Decodable {
     struct ActionSpec: Decodable { let command: String; let valueParam: String? }
     let id: String; let kind: String; let action: ActionSpec; let shortcutId: String?; let aliases: [String]?
 }
+
+struct Corpus: Decodable {
+    let definitions: [PublishedCheatSpec]
+    let labels: [String: [String: String]]
+}
+
+enum Shortcut: String { case applyWorldExit }
 
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { fputs("Assertion failed: \\(message)\\n", stderr); exit(1) }
@@ -80,16 +116,39 @@ struct Hades2CheatHarness {
         check(Hades2CheatCatalog.catalog.resolveID("gardenQoL") == nil, "Hades2 retired gardenQoL resolved")
         check(Hades2CheatCatalog.catalog.resolveID("damageEnabled") == nil, "Hades2 retired damageEnabled resolved")
         let data2 = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
-        let pythonDefs2 = try JSONDecoder().decode([PythonCheatSpec].self, from: data2)
-        check(pythonDefs2.count == Hades2CheatCatalog.catalog.definitions.count, "hades2 cheat definition count drifted")
-        for (py, sw) in zip(pythonDefs2, Hades2CheatCatalog.catalog.definitions) {
-            check(py.id == sw.id, "hades2 id drifted: \\(py.id) vs \\(sw.id)")
-            check(py.kind == sw.kind.rawValue, "hades2 kind drifted for \\(py.id)")
-            check(py.action.command == sw.action.command, "hades2 command drifted for \\(py.id)")
-            check(py.action.valueParam == sw.action.valueParam, "hades2 valueParam drifted for \\(py.id)")
-            check(py.shortcutId == sw.shortcutID, "hades2 shortcutID drifted for \\(py.id)")
-            check((py.aliases ?? []) == sw.aliases, "hades2 aliases drifted for \\(py.id)")
+        let expected = try JSONDecoder().decode(Corpus.self, from: data2)
+        check(expected.definitions.count == Hades2CheatCatalog.catalog.definitions.count, "hades2 cheat definition count drifted")
+        for (published, sw) in zip(expected.definitions, Hades2CheatCatalog.catalog.definitions) {
+            check(published.id == sw.id, "hades2 id drifted: \\(published.id) vs \\(sw.id)")
+            check(published.kind == sw.kind.rawValue, "hades2 kind drifted for \\(published.id)")
+            check(published.action.command == sw.action.command, "hades2 command drifted for \\(published.id)")
+            check(published.action.valueParam == sw.action.valueParam, "hades2 valueParam drifted for \\(published.id)")
+            check(published.shortcutId == sw.shortcutID, "hades2 shortcutID drifted for \\(published.id)")
+            check((published.aliases ?? []) == sw.aliases, "hades2 aliases drifted for \\(published.id)")
+            for key in [sw.label.rawKey, sw.help?.rawKey].compactMap({ $0 }) {
+                for (language, table) in expected.labels {
+                    let value = table[key] ?? ""
+                    check(!value.isEmpty && !value.contains("{term:"), "missing or unresolved label \\(language): \\(key)")
+                }
+            }
         }
+        // Exercise the same Core importer used by Hades II profile shortcuts.
+        let defaults = UserDefaults(suiteName: "h2-catalog-" + UUID().uuidString)!
+        let storage = TrainerShortcutStorage<Shortcut>(moduleID: "hades2", defaults: defaults)
+        var shortcuts = TrainerShortcutStore(orderedActions: [.applyWorldExit], defaultLayout: [:], storage: storage)
+        let aliases = Hades2CheatCatalog.legacyAliases.compactMapValues(Shortcut.init(rawValue:))
+        let canonical: [String: Any] = ["keyCode": 14, "modifiers": 6144, "keyLabel": "E"]
+        let current = shortcuts.applyProfile([
+            "_layoutVersion": 1,
+            "applyNextRoomReward": ["keyCode": 13, "modifiers": 6144, "keyLabel": "W"],
+            "applyWorldExit": canonical,
+            "damageEnabled": ["keyCode": 19, "modifiers": 6144, "keyLabel": "2"],
+        ], legacyActionAliases: aliases)
+        check(current == .applied, "legacy profile was refused")
+        let payload = shortcuts.payload()
+        check(Set(payload.keys) == ["_layoutVersion", "applyWorldExit"], "alias or retired shortcut leaked")
+        check(payload["_layoutVersion"] as? Int == 1, "profile layout version changed")
+        check(payload["applyWorldExit"] as? NSDictionary == canonical as NSDictionary, "alias overrode canonical shortcut")
         print("hades2_cheats_ok")
     }
 }
@@ -101,7 +160,8 @@ struct Hades2CheatHarness {
         modules=[
             SwiftModule(
                 SWIFT_CORE_MODULE,
-                [ROOT / "Sources/Core/UI/TrainerSemanticIcon.swift", ROOT / "Sources/Core/Cheats/TrainerCheatDefinition.swift"],
+                [ROOT / "Sources/Core/UI/TrainerSemanticIcon.swift", ROOT / "Sources/Core/Cheats/TrainerCheatDefinition.swift",
+                 ROOT / "Sources/Core/Input/HotkeyChord.swift", ROOT / "Sources/Core/Input/TrainerShortcutStore.swift"],
             ),
             SwiftModule("Hades2CheatsFixture", [ROOT / "Modules/hades2/frontend/Hades2Cheats.swift"], (SWIFT_CORE_MODULE,)),
         ],

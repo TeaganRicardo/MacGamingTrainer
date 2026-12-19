@@ -2,21 +2,19 @@
 
 from __future__ import annotations
 
-import json
-import os
 from pathlib import Path
+import json
 import re
-import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
+sys.path.insert(0, str(ROOT / "tests"))
 
-import core.protocol  # noqa: E402,F401 - loads every CoreSaveError subclass
-from core.errors import CoreSaveError  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
     LANGUAGES,
+    check_module_localization,
     check_swift_no_cjk,
     load_json_localization_table,
     load_strings_table,
@@ -24,6 +22,7 @@ from module_contract_helpers import (  # noqa: E402
     verify_source_keys,
 )
 from operator_diagnostic_checks import chinese_diagnostics  # noqa: E402
+from reference_module_project import MODULE_ID, create_swift_project  # noqa: E402
 
 TABLES = {
     "host": {
@@ -51,15 +50,15 @@ for namespace, tables in TABLES.items():
 
 def player_source_paths(project: Path):
     """Scan Core/reference sources, skipping module tests cleanly."""
-    for root_name in ("Sources", "Backend", "ContractFixtures"):
+    for root_name in ("Sources", "ContractFixtures"):
         for path in sorted((project / root_name).rglob("*")):
             if path.suffix in (".swift", ".py", ".lua") and path.is_file():
                 yield path
 
 
-# Verify test helper excludes Modules/<id>/tests while scanning Modules/<id>/backend.
+# Verify the helper excludes module tests while scanning shipped worker code.
 def module_source_paths(project: Path):
-    for root_name in ("Sources", "Modules", "Backend", "ContractFixtures"):
+    for root_name in ("Sources", "Modules", "ContractFixtures"):
         for path in sorted((project / root_name).rglob("*")):
             if path.suffix not in (".swift", ".py", ".lua") or not path.is_file():
                 continue
@@ -71,14 +70,64 @@ def module_source_paths(project: Path):
 with tempfile.TemporaryDirectory(prefix="mgt-localization-scan-") as temporary:
     project = Path(temporary)
     direct = project / "Modules/shared.py"
-    module_code = project / "Modules/example/backend/adapter.py"
+    module_code = project / "Modules/example/worker/ExampleWorker.swift"
     module_test = project / "Modules/example/tests/test_adapter.py"
     for fixture in (direct, module_code, module_test):
         fixture.parent.mkdir(parents=True, exist_ok=True)
         fixture.write_text("# fixture\n", encoding="utf-8")
     assert set(module_source_paths(project)) == {direct, module_code}
 
-# 3. Every Core/reference localization key used in Core/Backend/ContractFixtures resolves.
+# An absent backend maps to the module root for packaging, but must not make
+# test strings and undeclared data part of the localization contract.
+with tempfile.TemporaryDirectory(prefix="mgt-localization-roots-") as temporary:
+    project = Path(temporary)
+    module = create_swift_project(project)
+    manifest = module / "module.json"
+    raw = json.loads(manifest.read_bytes())
+    declared = module / "runtime/active.lua"
+    cases = (
+        (module / "tests/vector.swift", 'let text = "referenceFixture.syntheticTestID"'),
+        (module / "runtime/unused.lua", 'return "referenceFixture.undeclaredAssetID"'),
+        (declared, 'return "referenceFixture.error.notConnected"'),
+    )
+    for path, content in cases:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    raw["appResources"].append({"source": "runtime/active.lua", "destination": "runtime/active.lua"})
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    def scan():
+        check_module_localization(MODULE_ID, expected_namespace="referenceFixture", root=project)
+
+    def require_missing(path, key, source):
+        original = path.read_bytes() if path.exists() else None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source.format(key=key), encoding="utf-8")
+        try:
+            scan()
+        except AssertionError as error:
+            assert key in str(error), str(error)
+        else:
+            raise AssertionError(f"missing localization was not checked: {path}")
+        finally:
+            if original is None:
+                path.unlink()
+            else:
+                path.write_bytes(original)
+
+    with patch("module_support.ROOT", project):
+        scan()
+        require_missing(module / "frontend/Probe.swift", "referenceFixture.frontendMissing", 'let label = "{key}"')
+        require_missing(module / "worker/Probe.swift", "referenceFixture.workerMissing", 'let label = "{key}"')
+        require_missing(declared, "referenceFixture.luaMissing", 'return "{key}"')
+        (module / "legacy").mkdir()
+        raw["backend"] = {"sourceDirectory": "legacy", "adapter": f"games.{MODULE_ID}.adapter:Fixture"}
+        manifest.write_text(json.dumps(raw), encoding="utf-8")
+        require_missing(module / "legacy/adapter.py", "referenceFixture.legacyMissing", 'KEY = "{key}"')
+        scan()
+
+
+# 3. Every localization key used by the Swift Host, workers and Reference resolves.
 prefix_count = verify_source_keys(list(player_source_paths(ROOT)), TABLES, root=ROOT)
 assert prefix_count >= 5, prefix_count
 
@@ -106,56 +155,6 @@ for scope in ("Sources", "Modules"):
         assert not hits, f"{relative} has authored Chinese operator messages at lines {hits}"
 
 
-# 4. Every CoreSaveError subclass & Core server protocol failure carries a Host key.
-def subclasses(base):
-    for subclass in base.__subclasses__():
-        yield subclass
-        yield from subclasses(subclass)
-
-
-save_errors = [cls for cls in subclasses(CoreSaveError) if not cls.__name__.startswith("_")]
-assert save_errors
-for cls in save_errors:
-    assert getattr(cls, "presentation_key", "") in TABLES["host"]["en"], cls.__name__
-
-SERVER_PROBE = r"""
-import sys
-sys.path.insert(0, sys.argv[1])
-from core.adapter import GameAdapter, GameAdapterContext
-import core.server as server
-class Fixture(GameAdapter):
-    def __init__(self):
-        super().__init__(GameAdapterContext('fixture', 'Fixture', 1, None, {}))
-    def dispatch(self, command, params, request_id):
-        return {}
-    def close(self):
-        pass
-server.create_adapter = lambda game_id: Fixture()
-server.main(['--game', 'fixture'])
-"""
-with tempfile.TemporaryDirectory(prefix="mgt-localization-") as temporary:
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("MGT_")}
-    environment.update(HOME=temporary, CFFIXED_USER_HOME=temporary)
-    requests = (
-        "not json",
-        '{"id": "", "command": "status", "params": {}}',
-        '{"id": "a", "command": "status", "params": {}}',
-        '{"id": "a", "command": "other", "params": {}}',
-        '{"id": "b", "command": "status", "params": {"v": NaN}}',
-    )
-    served = subprocess.run(
-        [sys.executable, "-c", SERVER_PROBE, str(ROOT / "Backend")],
-        input="\n".join(requests) + "\n",
-        capture_output=True,
-        text=True,
-        env=environment,
-        timeout=60,
-    )
-    replies = [json.loads(line) for line in served.stdout.splitlines() if line.strip()]
-    assert [reply.get("ok") for reply in replies] == [False, False, True, False, False], (replies, served.stderr)
-    for reply in replies:
-        if reply.get("ok") is False:
-            assert reply["error"]["presentation"] in TABLES["host"]["en"], reply
-            assert reply["error"].get("diagnostic"), reply
-
+# Dynamic protocol-failure presentation and diagnostic text are now exercised
+# with a prebuilt Swift worker in test_reference_swift_worker.py.
 print("localization_completeness_ok")

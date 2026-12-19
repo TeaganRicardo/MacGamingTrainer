@@ -417,6 +417,41 @@ def expected_payload(wardrobe=True, head="BaseFlame"):
     return payload
 
 
+def check_affix_descriptor_deduplication(binary, work):
+    ids = [f"Affix{ordinal}" for ordinal in range(60)]
+    en = {key: "Fixture effect " * 9 + key for key in ids}
+    zh = {key: "测试词条效果" * 10 + key for key in ids}
+    choices = {key: {"id": key, "title": en[key], "category": "common",
+                     "names": {"en": en[key], "zh-CN": zh[key]}} for key in ids}
+    orders = [ids[start:start + 35][::direction]
+              for start, direction in enumerate((1, -1, 1, -1, 1))]
+    equipment = ["2:QuickSword:3:-:-:-:" + ",".join(order) for order in orders]
+    trailing = [*TRAILING[:11], *equipment, "-", *TRAILING[17:]]
+    fixture = {
+        "pid": 1234,
+        "catalog": {
+            "rows": {**rows, "affix": [{"id": key, "group": 2, "desc": key} for key in ids]},
+            "names": {"en": en, "zh-CN": zh},
+        },
+        "steps": [{"sequence": 7, "receipt": wire(trailing=trailing)}],
+    }
+    step, = run(binary, work, "dedup-affixes", fixture)["steps"]
+    live = step["payload"]
+    table = live["compatibleAffixChoices"]
+    assert set(table) == {key for order in orders for key in order}, table
+    slots = ["weapon1", "weapon2", "skill1", "skill2", "amulet"]
+    assert [item["slot"] for item in live["equipment"]] == slots
+    for item, order in zip(live["equipment"], orders, strict=True):
+        assert [table[key] for key in item["compatibleAffixes"]] == [choices[key] for key in order]
+
+    expanded = {**live, "equipment": [
+        {**item, "compatibleAffixes": [table[key] for key in item["compatibleAffixes"]]}
+        for item in live["equipment"]
+    ]}
+    del expanded["compatibleAffixChoices"]
+    assert len(json.dumps(live, ensure_ascii=False).encode()) < len(json.dumps(expanded, ensure_ascii=False).encode()) // 2
+
+
 def archive(rows, names, version=0):
     prefix = "<QII" if version else "<III"
     payload = bytearray()
@@ -463,6 +498,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
         )]
         sources += [WORKER / "DeadCellsJSON.swift"]
     compile_swift_test(modules=[], flags=(), harness_sources=[main, *sources], output=binary)
+
+    check_affix_descriptor_deduplication(binary, work)
 
     def catalog_document(steps, **catalog):
         return {"pid": 1234, "catalog": {"rows": rows, "names": names} if not catalog else catalog,

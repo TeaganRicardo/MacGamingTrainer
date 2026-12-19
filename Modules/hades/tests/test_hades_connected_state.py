@@ -16,6 +16,7 @@ from build_swift_worker import worker_inputs
 from hades_connected_locks_case import run as run_locks
 from hades_connected_preferences_case import run as run_preferences
 from hades_hero_values_case import run as run_hero_values
+from hades_preference_versions_case import run as run_preference_versions
 from portable_worker_fixture import LINUX_FLAGS
 
 
@@ -35,12 +36,13 @@ with tempfile.TemporaryDirectory(prefix="hades-connected-state-") as temporary:
             "HadesConnectedPreferences", "HadesHeroValues", "HadesPermanentResource",
         )),
         *(FIXTURES / f"{name}.swift" for name in (
-            "ConnectedState", "ConnectedPreferences", "ConnectedLocks", "HeroValues",
+            "ConnectedState", "ConnectedPreferences", "ConnectedLocks", "HeroValues", "PreferenceVersions",
         )),
         "-o", binary,
     ], check=True, timeout=90)
     failures = []
-    for name, run in (("preferences", run_preferences), ("locks", run_locks), ("hero-values", run_hero_values)):
+    for name, run in (("preferences", run_preferences), ("locks", run_locks), ("hero-values", run_hero_values),
+                      ("preference-versions", run_preference_versions)):
         try:
             run(binary)
         except Exception:

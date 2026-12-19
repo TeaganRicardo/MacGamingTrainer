@@ -20,30 +20,7 @@ from games.hades.adapter import HadesAdapter  # noqa: E402
 from games.hades.lldb_worker import HadesLLDBWorker  # noqa: E402
 from games.hades.preferences import HadesPreferenceStore  # noqa: E402
 from games.hades.schema import DEFAULT_PREFERENCES  # noqa: E402
-from lua_runtime_support import require_lua52  # noqa: E402
-
-LUA = require_lua52('Hades desired-state replay')
-
-NATIVE = r'''
-SaveIgnores = {}
-GameState = { Resources = { MetaPoints = 5 } }
-function UpdateHealthUI() end
-function UpdateMoneyUI(value) end
-function UpdateRerollUI(value) end
-function UpdateResourceUI(name, value) end
-function ValidateMaxHealth() end
-function AddOutgoingDamageModifier(unit, modifier) table.insert(unit.OutgoingDamageModifiers, modifier) end
-function AddIncomingDamageModifier(unit, modifier) table.insert(unit.IncomingDamageModifiers, modifier) end
-local thingProperties = {}
-function GetThingDataValue(args) return thingProperties[args.Property] or false end
-function SetThingProperty(args) thingProperties[args.Property] = args.Value end
-function SetPlayerInvulnerable(flag) CurrentRun.Hero.InvulnerableFlags[flag]=true; CurrentRun.InvulnerableFlags[flag]=true end
-function SetPlayerVulnerable(flag) CurrentRun.Hero.InvulnerableFlags[flag]=nil; CurrentRun.InvulnerableFlags[flag]=nil end
--- Native spending refreshes the HUD, which is where the resident enforces a gold lock.
-function SpendMoney(amount) CurrentRun.Money = CurrentRun.Money - amount; UpdateMoneyUI(CurrentRun.Money) end
-CurrentRun = { Hero = { ObjectId = 40000, Health = 50, MaxHealth = 50, Traits = {}, InvulnerableFlags = {},
-  OutgoingDamageModifiers = {}, IncomingDamageModifiers = {} }, Money = 100, NumRerolls = 3, InvulnerableFlags = {} }
-'''
+from hades_native_lua_fixture import LUA, NATIVE  # noqa: E402
 
 
 class PersistentGameLua:

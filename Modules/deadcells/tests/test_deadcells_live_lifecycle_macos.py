@@ -241,9 +241,10 @@ for line in sys.stdin:
 """
 
 
-HOST_TRANSITION_WORKER = r"""
-# Handwritten Host replies for the #1518 ownership journey; no adapter or game fixture.
+HOST_OBSERVATION_WORKER = r"""
+# Handwritten Host replies for transitions and occupied admission; no game fixture.
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -258,6 +259,7 @@ def gear(slot, token, item):
 
 
 assert sys.flags.isolated and sys.flags.no_site
+occupied = os.environ["MGT_DEADCELLS_FIXTURE_MODE"] == "occupied"
 home = Path.home()
 advance = home / "advance"
 run, profile, gold = 12, 41, 7
@@ -271,6 +273,7 @@ for line in sys.stdin:
     step = None
     scope = {"kind": "independent"}
     if command.startswith("live_"):
+        assert not occupied, f"Occupied ownership unexpectedly reached the worker: {command}"
         with (home / "live-requests.log").open("a") as trace:
             trace.write(command + "\n")
     if command in ("status", "core.save.apply_staged"):
@@ -357,7 +360,7 @@ let monitor = TrainerTargetProcessMonitor(snapshot: {
 let client = BackendClient(
     process: BackendProcess(
         executableURL: URL(fileURLWithPath: CommandLine.arguments[1]),
-        argumentsPrefix: mode == "host-transitions" ? ["-I", "-S", "-u"] : ["-u"]
+        argumentsPrefix: ["host-transitions", "occupied"].contains(mode) ? ["-I", "-S", "-u"] : ["-u"]
     )
 )
 let session = mode == "occupied"
@@ -1023,11 +1026,12 @@ def main() -> None:
         ):
             home = temp / mode
             home.mkdir()
+            passive = mode in ("host-transitions", "occupied")
             script = worker
-            if mode == "host-transitions":
+            if passive:
                 module = json.loads((ROOT / "Modules/deadcells/module.json").read_text())
-                script = home / "host-transitions.py"
-                script.write_text(HOST_TRANSITION_WORKER.replace("__MODULE_PROTOCOL__", str(module["protocolVersion"])))
+                script = home / "host-observation.py"
+                script.write_text(HOST_OBSERVATION_WORKER.replace("__MODULE_PROTOCOL__", str(module["protocolVersion"])))
             result = launch_fixture(
                 [str(binary), FixtureWorker(sys.executable), str(script)],
                 journey=f"deadcells.live_lifecycle.{mode}",
@@ -1043,7 +1047,7 @@ def main() -> None:
                     "CFFIXED_USER_HOME": str(home),
                     "TMPDIR": str(home),
                     "MGT_DEADCELLS_FIXTURE_MODE": mode,
-                    **({} if mode == "host-transitions" else {"MGT_DEADCELLS_FIXTURE_REPO": str(ROOT)}),
+                    **({} if passive else {"MGT_DEADCELLS_FIXTURE_REPO": str(ROOT)}),
                     "PYTHONDONTWRITEBYTECODE": "1",
                 },
                 text=True,

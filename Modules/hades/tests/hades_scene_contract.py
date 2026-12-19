@@ -1,7 +1,8 @@
 """Independent #1527 replay: python3 -I -S hades_scene_contract.py /path/to/ResidentScene.
 
 Reuse the #1523 Swift probe, not the Python adapter, Lua generator or recovery
-decoder. The differential test still owns compilation and full shipping parity.
+decoder. The outer test also compiles the probe and verifies the shipped Lua
+script's own observations in a separate disposable fixture.
 """
 
 import json

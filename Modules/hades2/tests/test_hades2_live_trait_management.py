@@ -4,22 +4,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 LUA = (ROOT / "Modules/hades2/runtime/hades.lua").read_text()
-CATALOG = (ROOT / "Modules/hades2/backend/catalog.py").read_text()
+CATALOG = (ROOT / "Modules/hades2/worker/Hades2CatalogLocalization.swift").read_text()
 TYPES = (ROOT / "Modules/hades2/frontend/Hades2Types.swift").read_text()
 
 
 def test_current_run_traits_reuse_official_bilingual_localization_seam():
-    assert "currentRunTraits" in CATALOG
-    assert "displayName" in CATALOG
-    assert "englishName" in CATALOG
-    assert "_SPECIAL_SOURCE_LOCALIZATION_IDS" in CATALOG
-    assert "sourceName" in CATALOG
-    assert "sourceEnglishName" in CATALOG
-
-    assert "displayName" in TYPES
-    assert "englishName" in TYPES
-    assert "sourceName" in TYPES
-    assert "sourceEnglishName" in TYPES
+    assert 'project("currentRunTraits") { labels.mounted(&$0) }' in CATALOG
+    assert "terms.sourceIDs[$0] ?? $0" in CATALOG
+    mounted = CATALOG[CATALOG.index("func mounted("):]
+    assert "names(row.firstName(\"displayId\") ?? id)" in mounted
+    assert "sourceID($0)" in mounted
+    for key in ("displayName", "englishName", "sourceName", "sourceEnglishName"):
+        assert f'row["{key}"]' in mounted
+        assert key in TYPES
 
 
 def test_special_npc_ownership_comes_from_native_source_data():

@@ -11,6 +11,7 @@ import tempfile
 
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
+from module_contract_helpers import LANGUAGES, load_strings_table
 from portable_worker_fixture import launch_worker_fixture, worker_exchange
 from reference_module_project import MODULE_ID, create_swift_project, tool
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
@@ -350,7 +351,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     )
 
     driver = ROOT / "tests/fixtures/reference_fixture/worker_framing.py"
+    shared_host_keys = set.intersection(*(set(load_strings_table(ROOT / f"Resources/Localization/{lang}.lproj/Host.strings"))
+                                          for lang in LANGUAGES))
+    keys = root / "host-presentation-keys.json"
+    keys.write_text(json.dumps(sorted(shared_host_keys)), encoding="utf-8")
     launch_worker_fixture(
-        [sys.executable, "-I", "-S", str(driver), str(worker), str(manifest)],
+        [sys.executable, "-I", "-S", str(driver), str(worker), str(manifest), str(keys)],
         cwd=root, check=True, journey="native.reference_swift_worker_controls", budgets=JOURNEY_BUDGETS,
     )

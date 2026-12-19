@@ -8,140 +8,10 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "tests")]
+sys.path.insert(0, str(ROOT / "tests"))
 
-from core.cheats import (  # noqa: E402
-    CheatBackendAction,
-    CheatCatalog,
-    CheatDefinition,
-    CheatLabel,
-)
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test  # noqa: E402
 
-
-def _assert_raises_value_error(fn, message: str) -> None:
-    try:
-        fn()
-    except ValueError:
-        return
-    raise AssertionError(message)
-
-
-valid_catalog = CheatCatalog(
-    (
-        CheatDefinition(
-            id="infiniteHealth",
-            kind="toggle",
-            label=CheatLabel(zh_cn="无限生命", en="Infinite Life"),
-            action=CheatBackendAction("set_feature", {"feature": "infiniteHealth"}, "value"),
-            shortcut_id="infiniteHealth",
-            aliases=("fullHealth",),
-            default_value=False,
-        ),
-        CheatDefinition(
-            id="gameSpeed",
-            kind="value",
-            label=CheatLabel(zh_cn="游戏速度", en="Game Speed"),
-            action=CheatBackendAction("set_feature", {"feature": "gameSpeed"}, "value"),
-            default_value=1.0,
-        ),
-        CheatDefinition(
-            id="healthLock",
-            kind="lock",
-            label=CheatLabel(zh_cn="锁定生命值", en="Lock Life"),
-            action=CheatBackendAction("lock_vital", {"vital": "health"}, "locked"),
-        ),
-        CheatDefinition(
-            id="disableAll",
-            kind="one_shot",
-            label=CheatLabel(zh_cn="禁用全部", en="Disable All"),
-            action=CheatBackendAction("disable_all"),
-            shortcut_id="disableAll",
-        ),
-    ),
-    retired_ids=("retiredToggle",),
-)
-assert valid_catalog.ids() == ("infiniteHealth", "gameSpeed", "healthLock", "disableAll")
-assert valid_catalog.ids_for_kind("toggle") == ("infiniteHealth",)
-assert valid_catalog.resolve_id("fullHealth") == "infiniteHealth"
-assert valid_catalog.resolve_id("retiredToggle") is None
-assert valid_catalog.definition("fullHealth").id == "infiniteHealth"
-assert valid_catalog.resolve_shortcut_id("fullHealth") == "infiniteHealth"
-valid_catalog.validate_commands({"set_feature", "lock_vital", "disable_all"})
-
-assert valid_catalog.migrate_identity_map(
-    {"fullHealth": True, "retiredToggle": True, "unknownKey": 5},
-    defaults={"infiniteHealth": False, "gameSpeed": 1.0},
-) == {"infiniteHealth": True, "gameSpeed": 1.0}
-
-assert valid_catalog.migrate_identity_map(
-    {"fullHealth": True, "infiniteHealth": False},
-    defaults={"infiniteHealth": True, "gameSpeed": 1.0},
-) == {"infiniteHealth": False, "gameSpeed": 1.0}
-
-assert valid_catalog.migrate_shortcut_payload(
-    {
-        "_layoutVersion": 1,
-        "fullHealth": {"keyCode": 19, "modifiers": 6144, "keyLabel": "2"},
-        "retiredToggle": {"keyCode": 20, "modifiers": 6144, "keyLabel": "3"},
-    }
-) == {
-    "_layoutVersion": 1,
-    "infiniteHealth": {"keyCode": 19, "modifiers": 6144, "keyLabel": "2"},
-}
-
-_assert_raises_value_error(lambda: valid_catalog.validate_commands({"set_feature"}), "missing command accepted")
-_assert_raises_value_error(lambda: CheatLabel(zh_cn="   ", en="Valid"), "blank zh_cn label accepted")
-_assert_raises_value_error(lambda: CheatBackendAction(" "), "blank command accepted")
-_assert_raises_value_error(
-    lambda: CheatCatalog(
-        (
-            CheatDefinition("dup", "toggle", CheatLabel("a", "a"), CheatBackendAction("set_feature")),
-            CheatDefinition("dup", "toggle", CheatLabel("b", "b"), CheatBackendAction("set_feature")),
-        )
-    ),
-    "duplicate cheat id accepted",
-)
-_assert_raises_value_error(
-    lambda: CheatCatalog(
-        (CheatDefinition("badKind", "invalid", CheatLabel("a", "a"), CheatBackendAction("set_feature")),)  # type: ignore[arg-type]
-    ),
-    "invalid cheat kind accepted",
-)
-_assert_raises_value_error(
-    lambda: CheatCatalog(
-        (
-            CheatDefinition("a", "toggle", CheatLabel("a", "a"), CheatBackendAction("set_feature"), shortcut_id="same"),
-            CheatDefinition("b", "toggle", CheatLabel("b", "b"), CheatBackendAction("set_feature"), shortcut_id="same"),
-        )
-    ),
-    "duplicate shortcut_id accepted",
-)
-_assert_raises_value_error(
-    lambda: CheatCatalog(
-        (
-            CheatDefinition("a", "toggle", CheatLabel("a", "a"), CheatBackendAction("set_feature"), aliases=("b",)),
-            CheatDefinition("b", "toggle", CheatLabel("b", "b"), CheatBackendAction("set_feature")),
-        )
-    ),
-    "alias colliding with canonical id accepted",
-)
-_assert_raises_value_error(
-    lambda: CheatCatalog(
-        (
-            CheatDefinition("a", "toggle", CheatLabel("a", "a"), CheatBackendAction("set_feature"), aliases=("shared",)),
-            CheatDefinition("b", "toggle", CheatLabel("b", "b"), CheatBackendAction("set_feature"), aliases=("shared",)),
-        )
-    ),
-    "duplicate alias accepted",
-)
-_assert_raises_value_error(
-    lambda: CheatCatalog(
-        (CheatDefinition("a", "toggle", CheatLabel("a", "a"), CheatBackendAction("set_feature"), aliases=("retired",)),),
-        retired_ids=("retired",),
-    ),
-    "retired alias collision accepted",
-)
 
 with tempfile.TemporaryDirectory(prefix="mgt-core-cheat-swift-") as td:
     root = Path(td)
@@ -173,9 +43,23 @@ struct CoreCheatDefinitionHarness {
                 shortcutID: "alpha",
                 aliases: ["oldAlpha"]
             ),
+            TrainerCheatDefinition(id: "speed", kind: .value, label: .key("host.speed"), icon: .bolt,
+                                   action: TrainerCheatActionSpec(command: "set_value", valueParam: "value")),
+            TrainerCheatDefinition(id: "healthLock", kind: .lock, label: .key("host.health"), icon: .bolt,
+                                   action: TrainerCheatActionSpec(command: "set_lock", valueParam: "locked")),
+            TrainerCheatDefinition(id: "disable", kind: .oneShot, label: .key("host.disable"), icon: .bolt,
+                                   action: TrainerCheatActionSpec(command: "disable_all")),
         ], retiredIDs: ["oldRetired"])
         check(valid.resolveID("oldAlpha") == "alpha", "alias did not resolve")
         check(valid.resolveShortcutID("oldAlpha") == "alpha", "shortcut alias did not resolve")
+        check(valid.definitions.map(\\.id) == ["alpha", "speed", "healthLock", "disable"], "catalog order changed")
+        check(valid.definitions(ofKind: .toggle).map(\\.id) == ["alpha"], "toggle filtering changed")
+        check(valid.definition(id: "oldAlpha")?.id == "alpha", "alias definition lookup did not resolve")
+        check(valid.resolveID("oldRetired") == nil && valid.resolveShortcutID("oldRetired") == nil,
+              "retired identity resolved as active")
+        check(valid.legacyAliasMap() == ["oldAlpha": "alpha"], "legacy mappings include unknown IDs")
+        check(TrainerCheatKind(rawValue: "invalid") == nil && TrainerCheatKind.oneShot.rawValue == "one_shot",
+              "wire kind acceptance changed")
 
         let invalidDefs = [
             TrainerCheatDefinition(
@@ -208,6 +92,7 @@ struct CoreCheatDefinitionHarness {
         ]
         let issues = TrainerCheatCatalog.validationErrors(definitions: invalidDefs, retiredIDs: ["oldRetired"])
         check(issues.contains(.emptyID), "missing emptyID issue")
+        check(issues.contains(.emptyCommand("")) && issues.contains(.emptyShortcutID("")), "missing command/shortcut validation")
         check(issues.contains(.emptyLabel("")), "missing empty label issue")
         check(issues.contains(.emptyLabel("collision")), "missing whitespace-only label issue")
         check(issues.contains(.duplicateID("collision")), "missing duplicateID issue")

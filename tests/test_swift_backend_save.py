@@ -1,5 +1,6 @@
 """Exercise Save recovery, marker interchange and Swift preference versions on synthetic trees."""
 
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -10,82 +11,59 @@ from macos_fixture_watchdog_reporting import main as check_watchdog_reporting
 from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
 from swift_test_compiler import PACKAGE_FLAGS
 
-sys.path.insert(0, str(ROOT / "Backend"))
-from core.module_manifest import SaveManagementSpec, SaveRootSpec
-from core.save_service import CoreSaveService
-from core.save_editor import CatalogSaveWorkspace, SaveDomainSpec, SaveEditorSpec, SaveFieldCatalog, SaveFieldSpec
-from core.structured_save_edit import StructuredSaveEligibility
-
-
-def service(home):
-    spec = SaveManagementSpec(
-        (SaveRootSpec("main", str(home / "fixture"), ("*.json", "extras/*.json")),),
-        provider=None, hot_backup=True, restore_policy="stoppedOnly", staged_restore=True,
-    )
-    return CoreSaveService("reference_fixture", spec, home / "data", lambda: False)
-
-
-def compare_paired_drafts(root, run):
-    class Codec:
-        def encode(self, doc):
-            if doc["life"] > doc["maxLife"] or doc["active"] > doc["absorbed"]:
-                raise ValueError("Invalid paired values")
-            return json.dumps(doc, sort_keys=True).encode()
-
-        def decode(self, raw):
-            return json.loads(raw)
-
-        def load(self, path):
-            return self.decode(path.read_bytes())
-
-    def write_life(doc, value):
-        doc["life"] = doc["mirror"] = value
-
-    fields = tuple(
-        SaveFieldSpec(key, "player", (key,), {"en": key}, "stats", {"en": "Stats"},
-                      "hero", {"en": "Hero"}, "integer", write=write_life if key == "life" else None)
-        for key in ("life", "maxLife", "active", "absorbed")
-    )
-    source = {"rootId": "main", "relativePath": "Slot1.json"}
-    spec = SaveEditorSpec(
-        Codec(), StructuredSaveEligibility(editor_files=lambda _: [source], is_source=lambda _: True),
-        SaveFieldCatalog((SaveDomainSpec("player", {"en": "Player"}, icon="bag"),), fields),
-    )
-    old, new = root / "python", root / "swift"
-    for home in (old, new):
-        (home / "fixture").mkdir(parents=True)
-        (home / "fixture/Slot1.json").write_bytes(Codec().encode(
-            dict(life=70, mirror=42, maxLife=100, active=0, absorbed=0)
-        ))
-    editor = CatalogSaveWorkspace.registry(lambda: service(old), spec).handle
-    opened = editor("open", {"source": source})
-    identity = {k: opened[k] for k in ("workspaceId", "baselineGeneration")}
-
+def check_paired_drafts(root, run):
     def stage(key, value):
         return dict(command="stage", entryId=key, operation="set", value=value)
 
     review = {"command": "review"}
     unstage = dict(command="unstage", entryId="maxLife")
-    plan = [
-        stage("life", 70), stage("maxLife", 200), stage("life", 150), stage("maxLife", 220),
-        stage("maxLife", 120), review, stage("life", 160), unstage, review, stage("life", 70),
-        unstage, {"command": "cancel"}, stage("absorbed", 3), stage("active", 2),
-        stage("absorbed", 1), review, stage("active", 3), stage("active", 0), stage("absorbed", 0),
-        review, stage("life", False), stage("life", 70.0), stage("absorbed", False), review,
+    # Expected staged operations are explicit: a refusal leaves the previous
+    # paired draft unchanged. A no-op must neither touch disk nor stage a row.
+    cases = [
+        (stage("life", 70), []),
+        (stage("maxLife", 200), ["maxLife=200"]),
+        (stage("life", 150), ["maxLife=200", "life=150"]),
+        (stage("maxLife", 220), ["maxLife=220", "life=150"]),
+        (stage("maxLife", 120), ["failure"]),
+        (review, ["maxLife=220", "life=150"]),
+        (stage("life", 160), ["maxLife=220", "life=160"]),
+        (unstage, ["failure"]),
+        (review, ["maxLife=220", "life=160"]),
+        (stage("life", 70), ["maxLife=220"]),
+        (unstage, []),
+        ({"command": "cancel"}, []),
+        (stage("absorbed", 3), ["absorbed=3"]),
+        (stage("active", 2), ["absorbed=3", "active=2"]),
+        (stage("absorbed", 1), ["failure"]),
+        (review, ["absorbed=3", "active=2"]),
+        (stage("active", 3), ["absorbed=3", "active=3"]),
+        (stage("active", 0), ["absorbed=3"]),
+        (stage("absorbed", 0), []),
+        (review, []),
+        (stage("life", False), ["failure"]),
+        (stage("life", 70.0), ["failure"]),
+        (stage("absorbed", False), ["failure"]),
+        (review, []),
     ]
-    expected = []
-    for request in plan:
-        params = identity | request
-        try:
-            result = editor(params.pop("command"), params)
-            expected.append([a["id"] + "=" + a["after"] for a in result["actions"]])
-        except ValueError:
-            expected.append(["failure"])
-    assert expected[2] == ["maxLife=200", "life=150"] and expected[13] == ["absorbed=3", "active=2"]
-    (new / "plan.json").write_text(json.dumps(plan))
-    run(new, "paired")
-    actual = json.loads((new / "answers.json").read_text())
-    assert actual == expected, [(q, a, b) for q, a, b in zip(plan, actual, expected) if a != b]
+    slot = root / "fixture/Slot1.json"
+    slot.parent.mkdir(parents=True)
+    original = b'{"absorbed": 0, "active": 0, "life": 70, "maxLife": 100, "mirror": 42}'
+    slot.write_bytes(original)
+    (root / "plan.json").write_text(json.dumps([command for command, _ in cases]))
+    run(root, "paired")
+    actual = json.loads((root / "answers.json").read_text())
+    assert len(actual) == len(cases)
+    assert all(observed == expected for observed, (_, expected) in zip(actual, cases)), (cases, actual)
+    assert json.loads(slot.read_bytes()) == json.loads(original) | {"K": 7, "resource": 0}
+
+
+def recovery_marker(home, target, baseline):
+    folder, = (home / "data/reference_fixture/saves/transactions").glob(".rollback-*")
+    marker = folder / "unresolved-targets.json"
+    recorded, = json.loads(marker.read_bytes())["targets"]
+    assert recorded == {"rootId": "main", "relativePath": "Slot1.json", "path": str(target),
+                        "sha256": sha256(baseline).hexdigest(), "resolved": False}, recorded
+    return folder, marker
 
 
 def main():
@@ -106,13 +84,14 @@ def main():
             ROOT / "tests/fixtures/reference_fixture/SaveTransactionJourney.swift", "-o", binary,
         ], check=True, timeout=90)
 
-        def run(home, action, expected=0, *, operands=()):
+        def run(home, action, expected=0, *, operands=(), capture=False):
             result = launch_worker_fixture(
                 [str(binary), str(home), action, *map(str, operands)],
                 journey="native.swift_save_transactions",
-                budgets={"native.swift_save_transactions": 20.0},
+                budgets={"native.swift_save_transactions": 20.0}, capture_output=capture,
             )
-            assert result.returncode == expected, (action, result.returncode)
+            assert result.returncode == expected, (action, result.returncode, result.stderr)
+            return result.stdout
 
         run(
             root / "reference-history",
@@ -129,30 +108,35 @@ def main():
                 [sys.executable, "-I", "-S", str(ROOT / "tests/fixtures/reference_fixture/worker_storage.py"),
                  mode, str(binary)], cwd=root, check=True, journey=journey, budgets={journey: seconds},
             )
-        compare_paired_drafts(root, run)
+        check_paired_drafts(root / "paired-drafts", run)
         home = root / "main"
         run(home, "normal")
-        previous = service(home)
-        state = previous.list_state()
-        assert not state["recoveryPaths"] and all(row["valid"] for row in state["snapshots"])
-        assert state["retention"]["maxCount"] == 1
-        assert state["storageUsage"]["protectedCount"] >= 2
-        manual = next(row for row in state["snapshots"] if row["name"] == "手动")
+        def state(home, action="list"):
+            return json.loads(run(home, action, capture=True))
+
+        current = state(home)
+        assert not current["recoveryPaths"] and all(row["valid"] for row in current["snapshots"])
+        assert current["retention"]["maxCount"] == 1
+        assert current["storageUsage"]["protectedCount"] >= 2
+        manual = next(row for row in current["snapshots"] if row["name"] == "手动")
         assert manual["hot"] and manual["protected"] and manual["fileCount"] == 3
         slot = home / "fixture/Slot1.json"
         original = slot.read_bytes()
-        # Python stages; Swift claims. Both preserve the same set of paths.
-        previous._stage(manual["id"], True)
+        # Historical on-disk shape: write the intent independently, without
+        # going through the Swift producer that we expect to consume it.
+        marker = home / "data/reference_fixture/saves/staged-restore.json"
+        intent = json.dumps({"snapshotId": manual["id"], "preserveCurrent": True, "stagedAt": "2026-01-01T00:00:00Z"})
+        marker.write_text(intent)
         slot.write_bytes(b"modified")
         run(home, "claim")
-        assert slot.read_bytes() == original and previous.pending_restore() is None
-        previous._stage(manual["id"], True)
-        marker = previous._staged_path()
+        assert slot.read_bytes() == original and state(home)["pendingRestore"] is None
+        assert not marker.exists()
         claim = marker.with_name(".staged-restore-applying-interrupted.json")
-        marker.rename(claim)
+        claim.write_text(intent)
+        old_bytes = claim.read_bytes()
         run(home, "indeterminate")
-        assert claim.is_file() and previous.pending_restore()["indeterminate"]
-        previous.cancel_staged()
+        assert claim.read_bytes() == old_bytes and state(home)["pendingRestore"]["indeterminate"]
+        assert state(home, "cancel-staged")["operation"]["cancelled"] and not claim.exists()
 
         for action, code in (("killed", 73), ("interrupted", 0)):
             case = root / action
@@ -161,16 +145,13 @@ def main():
             selected.write_bytes(original)
             run(case, action, code)
             run(case, "verify")
-            old = service(case)
-            records = old.recovery_targets()
-            assert len(records) == 1 and records[0]["targetPath"] == str(selected), records
-            preserved = Path(records[0]["recoveryPath"])
+            preserved, marker = recovery_marker(case, selected, original)
             copy = preserved / "files/main/Slot1.json"
             assert copy.read_bytes() == original and json.loads(selected.read_bytes())["gold"] == 81
-            # Explicit owner recovery, followed by an old-worker restart. Both
-            # tools leave recovery evidence on disk even after resolution.
+            # Restore the exact captured bytes, then start another Swift worker.
             selected.write_bytes(copy.read_bytes())
-            assert service(case).recovery_targets() == ()
+            assert str(preserved) in state(case, "resolve-recovery")["recoveryPaths"]
+            assert json.loads(marker.read_bytes())["targets"][0]["resolved"] is True
             assert copy.read_bytes() == original
 
         for action in ("moved", "moved-two-writers"):
@@ -180,9 +161,7 @@ def main():
             selected.write_bytes(original)
             run(case, action)
             assert selected.read_bytes() == b"unrelated"
-            record, = service(case).recovery_targets()
-            assert record["targetPath"] == str(selected)
-            recovery = Path(record["recoveryPath"])
+            recovery, _ = recovery_marker(case, selected, original)
             assert (recovery / "files/main/Slot1.json").read_bytes() == original
             row, = json.loads((recovery / "hot-files.json").read_text())["files"]
             assert row["target"] == str(selected) and not Path(row["holdingPath"]).exists()
@@ -196,11 +175,11 @@ def main():
                 assert live.read_bytes() == b"concurrent-live"
             else:
                 assert json.loads(live.read_bytes())["gold"] == 81
-            # Switching back to Python must not restore or prune any evidence.
-            assert str(recovery) in service(case).list_state()["recoveryPaths"]
+            # Inventory after a restart must not restore or prune any evidence.
+            assert str(recovery) in state(case)["recoveryPaths"]
             assert selected.read_bytes() == b"unrelated" and live.is_file() and held.is_file()
 
-        # The Python snapshot is intact but a member was modified afterwards.
+        # An otherwise intact snapshot must reject a member modified after capture.
         member = Path(manual["path"]) / "files/main/Slot1.json"
         member.write_bytes(b"invalid")
         run(home, "tamper")
