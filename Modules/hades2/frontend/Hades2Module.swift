@@ -115,10 +115,10 @@ private extension Hades2WorkbenchEntry {
             unavailable(available, admissionIssue: model.desiredEditUnavailableReason)
         }
 
-        let speedAvailable = model.canEditDesired && model.featureSupport["gameSpeed"] == true
+        let speedAvailable = model.canEditDesired && model.settings.featureSupport["gameSpeed"] == true
         if let shortcut {
             if let family = shortcut.gatheringFamily {
-                let target = model.gatheringTargets[family]
+                let target = model.rooms.gatheringTargets[family]
                 return unavailable(model.canGenerateGathering(family),
                     reason: target?.reason ?? (target == nil ? "hades2.gathering.unavailable.scene" : nil))
             }
@@ -129,9 +129,9 @@ private extension Hades2WorkbenchEntry {
                 return unavailable(model.canMatureGarden, reason: "hades2.garden.unavailable")
             case .generateChamberFacility:
                 return unavailable(model.canGenerateFacility,
-                    reason: model.selectedFacility?.reason ?? model.facilityReason)
+                    reason: model.rooms.selectedFacility?.reason ?? model.rooms.facilityReason)
             case .generateChaosGate:
-                let target = model.chaosGateTarget
+                let target = model.rooms.chaosGateTarget
                 return unavailable(model.canGenerateChaosGate,
                     reason: target?.reason ?? (target == nil ? "hades2.chaosGate.unavailable.scene" : nil))
             case .applyWorldExit:
@@ -139,7 +139,7 @@ private extension Hades2WorkbenchEntry {
             case .applyNextOccurrence:
                 return model.occurrenceActionUnavailable.map { localization.string($0) }
             case .spawnOlympian, .spawnPickup:
-                let selection = shortcut == .spawnOlympian ? model.selectedOlympianReward : model.selectedPickupReward
+                let selection = shortcut == .spawnOlympian ? model.boonCatalog.selectedOlympianReward : model.boonCatalog.selectedPickupReward
                 return unavailable(model.canSpawnBoon(selection))
             case .spawnSpecial:
                 return unavailable(model.canPerformSelectedSpecialReward,
@@ -181,31 +181,31 @@ private extension Hades2WorkbenchEntry {
         case "hades2.vital.armor": return unavailable(model.canSetVital("armor"))
         case "hades2.vital.runGold":
             return unavailable(
-                model.canEditRunGold || (model.canSetResource && (!model.infiniteMoney || model.moneyLocked)),
+                model.canEditRunGold || (model.canSetResource && (!model.settings.infiniteMoney || model.values.moneyLocked)),
                 admissionIssue: model.resourceEditUnavailableReason
             )
         case "hades2.metric.rerolls":
-            return unavailable(model.canEditRerolls || (model.canSetRerolls && (!model.infiniteRerolls || model.rerollsLocked)))
+            return unavailable(model.canEditRerolls || (model.canSetRerolls && (!model.settings.infiniteRerolls || model.values.rerollsLocked)))
         case "hades2.metric.spellCharge": return unavailable(model.canEditSpellCharge)
         case "hades2.metric.biomeTime":
-            return unavailable(model.canEditBiomeTime || (model.biomeTimeLocked && model.canChangeBiomeTimeLock(false)))
+            return unavailable(model.canEditBiomeTime || (model.values.biomeTimeLocked && model.canChangeBiomeTimeLock(false)))
         case "hades2.feature.damageMultiplier", "hades2.chaosGate.probability", "hades2.gathering.title":
             return desiredUnavailable(model.canEditDesired)
         case "hades2.rarity.minimum":
             return desiredUnavailable(model.canEditDesired && model.supportsFeature(.boonRarityEnabled))
         case "hades2.gathering.restoreNative":
-            let hasOverride = section == .rooms ? model.chaosGateProbability != nil : !model.gatheringProbabilities.isEmpty
+            let hasOverride = section == .rooms ? model.rooms.chaosGateProbability != nil : !model.rooms.gatheringProbabilities.isEmpty
             return desiredUnavailable(model.canEditDesired && hasOverride)
         case "hades2.feature.forceLegendary", "hades2.feature.forceDuo":
-            return desiredUnavailable(model.canEditDesired && model.boonRarityEnabled && model.supportsFeature(.boonRarityEnabled))
+            return desiredUnavailable(model.canEditDesired && model.settings.boonRarityEnabled && model.supportsFeature(.boonRarityEnabled))
         case "hades2.resource.materials":
-            return unavailable(model.canUseMaterialEditor && model.resources.contains { $0.id != "Money" },
+            return unavailable(model.canUseMaterialEditor && model.materials.resources.contains { $0.id != "Money" },
                                admissionIssue: model.resourceEditUnavailableReason)
-        case "hades2.section.elements": return unavailable(model.canSetElements && !model.elements.compactMap { $0.count }.isEmpty)
-        case "hades2.traits.manager": return unavailable(!model.currentRunTraits.isEmpty, reason: "hades2.traits.empty")
+        case "hades2.section.elements": return unavailable(model.canSetElements && !model.values.elements.compactMap { $0.count }.isEmpty)
+        case "hades2.traits.manager": return unavailable(!model.traits.currentRunTraits.isEmpty, reason: "hades2.traits.empty")
         case "hades2.traits.targetLevel", "hades2.traits.targetRarity":
             let isLevel = titleKey == "hades2.traits.targetLevel"
-            guard let trait = model.selectedManagedTrait else {
+            guard let trait = model.traits.selectedManagedTrait else {
                 return unavailable(false, reason: "hades2.traits.empty")
             }
             let supported = isLevel ? trait.canIncreaseLevel : trait.canSetRarity
@@ -215,17 +215,17 @@ private extension Hades2WorkbenchEntry {
             }
             return unavailable(model.canMutateTraits && supported)
         case "hades2.traits.remainingUses":
-            return unavailable(model.canMutateTraits && model.selectedManagedTrait?.canSetRemainingUses == true,
+            return unavailable(model.canMutateTraits && model.traits.selectedManagedTrait?.canSetRemainingUses == true,
                 reason: "hades2.error.traitDurationUnavailable")
         case "hades2.traits.expireNow":
-            return unavailable(model.canMutateTraits && model.selectedManagedTrait?.canExpire == true,
+            return unavailable(model.canMutateTraits && model.traits.selectedManagedTrait?.canExpire == true,
                 reason: "hades2.error.traitExpiryUnavailable")
         case "hades2.traits.chaos.advance":
-            let trait = model.selectedManagedTrait
+            let trait = model.traits.selectedManagedTrait
             return unavailable(model.canMutateTraits && trait?.canAdvanceLifecycle == true
                 && trait?.hasTemporaryContextualControls == false, reason: "hades2.error.chaosLifecycleUnavailable")
         case "hades2.traits.remove":
-            return unavailable(model.canMutateTraits && model.selectedManagedTrait?.canRemove == true,
+            return unavailable(model.canMutateTraits && model.traits.selectedManagedTrait?.canRemove == true,
                 reason: "hades2.error.traitRemovalUnavailable")
         case "hades2.saveEditor.title", "host.saveManagement", "hades2.manage.profiles", "hades2.manage.diagnostics",
              "host.refreshStatus", "hades2.manage.prepareSigning", "hades2.manage.restoreSigning":

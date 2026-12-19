@@ -13,7 +13,7 @@ struct Hades2GatheringPanel: View {
 
     private func synchronize(_ families: [Hades2GatheringFamily] = Hades2GatheringFamily.allCases) {
         for family in families where focusedFamily != family {
-            percentages[family] = model.gatheringProbabilities[family].map { String(format: "%g", $0) } ?? ""
+            percentages[family] = model.rooms.gatheringProbabilities[family].map { String(format: "%g", $0) } ?? ""
         }
     }
 
@@ -28,7 +28,7 @@ struct Hades2GatheringPanel: View {
                         get: { percentages[family] ?? "" },
                         set: { percentages[family] = $0 }
                     ),
-                    hasOverride: model.gatheringProbabilities[family] != nil,
+                    hasOverride: model.rooms.gatheringProbabilities[family] != nil,
                     enabled: model.canEditDesired,
                     probabilityLabel: text("hades2.gathering.percent"),
                     nativeLabel: text("hades2.gathering.native"),
@@ -43,14 +43,14 @@ struct Hades2GatheringPanel: View {
                     onReset: { model.setGatheringProbability(family, probability: nil) },
                     generateLabel: text("hades2.gathering.generate"),
                     generateShortcutText: model.shortcutText(family.shortcutAction),
-                    generateHelp: model.gatheringTargets[family]?.reason.map { text($0) }
-                        ?? (model.gatheringTargets[family] == nil
+                    generateHelp: model.rooms.gatheringTargets[family]?.reason.map { text($0) }
+                        ?? (model.rooms.gatheringTargets[family] == nil
                             ? text("hades2.gathering.unavailable.scene")
                             : text("hades2.gathering.generateHelp")),
                     canGenerate: model.canGenerateGathering(family, for: .presentation),
                     onGenerate: { _ = model.generateGathering(family) },
                     currentActionOwner: {
-                        model.gatheringTargets[family]?.scopeToken.map {
+                        model.rooms.gatheringTargets[family]?.scopeToken.map {
                             .init(scopeToken: $0, editGeneration: model.editGeneration)
                         }
                     }
@@ -66,7 +66,7 @@ struct Hades2GatheringPanel: View {
             focusedFamily = nil
             synchronize()
         }
-        .onChange(of: model.gatheringProbabilities) { previous, current in
+        .onChange(of: model.rooms.gatheringProbabilities) { previous, current in
             synchronize(Hades2GatheringFamily.allCases.filter { previous[$0] != current[$0] })
         }
     }

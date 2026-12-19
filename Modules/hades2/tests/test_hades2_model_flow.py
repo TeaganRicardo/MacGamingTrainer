@@ -455,6 +455,22 @@ struct Main {
             break
         }
         do {
+            let values = Hades2Values()
+            values.applyObservation(Hades2StatePatch(["health": 42, "healthLocked": true]))
+            values.applyObservation(Hades2StatePatch(["money": 15]))
+            check(values.health == 42 && values.healthLocked && values.money == 15,
+                  "A sparse values patch erased an unrelated observation")
+            values.applyObservation(Hades2StatePatch(["health": NSNull()]))
+            check(values.health == nil && values.money == 15, "Explicit null did not retire just the health value")
+            let catalog = Hades2BoonCatalog()
+            catalog.exactBoonSearch = "Zeus"
+            catalog.acquisitionLevel = "4"
+            catalog.retireLiveCatalog()
+            check(catalog.exactBoonSearch == "Zeus" && catalog.acquisitionLevel == "4",
+                  "Losing a catalog owner erased the browser draft")
+            check(Hades2ConnectionPresentation.title(status: "ready", scene: "run", exiting: false, startFailed: true)
+                    == TrainerTextToken(key: "hades2.status.backendStopped"),
+                  "A startup failure must outrank an older ready scene")
             let profileSection = Hades2ProfileSection()
             profileSection.applyShortcutResult(.storageUnavailable)
             check(profileSection.warning?.key == "host.hotkeys.layoutUnavailable",
@@ -558,11 +574,11 @@ struct Main {
                 "occupied-target search did not give its controls' ownership reason"
             )
             check(!model.canDisableAll, "an occupied target left Disable All enabled")
-            let originalSpeed = model.gameSpeed
-            let originalRarity = model.boonRarityTarget
-            let originalMultiplier = model.damageMultiplier
-            let originalGathering = model.gatheringProbabilities[.flora]
-            let originalChaos = model.chaosGateProbability
+            let originalSpeed = model.settings.gameSpeed
+            let originalRarity = model.settings.boonRarityTarget
+            let originalMultiplier = model.settings.damageMultiplier
+            let originalGathering = model.rooms.gatheringProbabilities[.flora]
+            let originalChaos = model.rooms.chaosGateProbability
             var featureAccepted: Bool?
             var rarityAccepted: Bool?
             var disableAllAccepted: Bool?
@@ -579,17 +595,17 @@ struct Main {
             model.performShortcut(.invincibility)
             let rejectedSpeedEdit = model.completeTextEdit(.gameSpeed, text: "2.0", generation: model.editGeneration)
             let rejectedMultiplierEdit = model.completeTextEdit(.multiplier("damageMultiplier"), text: "5", generation: model.editGeneration)
-            check(featureAccepted == false && !model.invincibility, "the rejected toggle changed the visible value")
-            check(model.gameSpeed == originalSpeed && rejectedSpeedEdit == String(format: "%.1f", originalSpeed),
+            check(featureAccepted == false && !model.settings.invincibility, "the rejected toggle changed the visible value")
+            check(model.settings.gameSpeed == originalSpeed && rejectedSpeedEdit == String(format: "%.1f", originalSpeed),
                   "the rejected speed changed the visible value")
-            check(model.damageMultiplier == originalMultiplier && rejectedMultiplierEdit == "1",
+            check(model.settings.damageMultiplier == originalMultiplier && rejectedMultiplierEdit == "1",
                   "the rejected multiplier changed the visible value")
-            check(model.gatheringProbabilities[.flora] == originalGathering,
+            check(model.rooms.gatheringProbabilities[.flora] == originalGathering,
                   "the rejected gathering probability changed the visible value")
-            check(model.chaosGateProbability == originalChaos,
+            check(model.rooms.chaosGateProbability == originalChaos,
                   "the rejected chaos probability changed the visible value")
-            check(rarityAccepted == false && model.boonRarityTarget == originalRarity
-                && !model.boonForceLegendary && !model.boonForceDuo, "the rejected rarity changed the visible value")
+            check(rarityAccepted == false && model.settings.boonRarityTarget == originalRarity
+                && !model.settings.boonForceLegendary && !model.settings.boonForceDuo, "the rejected rarity changed the visible value")
             check(disableAllAccepted == false, "the occupied Disable All call did not fail closed")
 
             model.applyBackendPayload([
@@ -623,29 +639,29 @@ struct Main {
         for current in [makeTrait(generationID: "generation-56"), makeTrait(runID: "run-table-2"),
                         makeTrait(level: 3)] {
             try withModel(expectedNewCommands: 0) { model in
-                model.currentRunTraits = [current]
+                model.traits.currentRunTraits = [current]
                 model.setTraitLevel(trait, targetLevel: "5")
             }
         }
         try withModel(expectedNewCommands: 0) { model in
-            model.currentRunTraits = [makeTrait(generationID: "generation-e\u{0301}")]
+            model.traits.currentRunTraits = [makeTrait(generationID: "generation-e\u{0301}")]
             model.removeTrait(makeTrait(generationID: "generation-\u{00e9}"))
         }
         try withModel(expectedNewCommands: 0) { $0.removeTrait(trait) }  // Already absent.
         try withModel(expectedNewCommands: 1) { model in
-            model.currentRunTraits = [trait]
+            model.traits.currentRunTraits = [trait]
             model.setTraitLevel(trait, targetLevel: "5")
         }
         try withModel(expectedNewCommands: 1) { model in
-            model.currentRunTraits = [makeTrait(displayName: "Omega Explosion")]
+            model.traits.currentRunTraits = [makeTrait(displayName: "Omega Explosion")]
             model.setTraitRarity(trait, rarity: "Epic")
         }
         try withModel(expectedNewCommands: 1) { model in
-            model.currentRunTraits = [trait]
+            model.traits.currentRunTraits = [trait]
             model.removeTrait(trait)
         }
         try withModel(expectedNewCommands: 1) { model in
-            model.currentRunTraits = [chaosTrait]
+            model.traits.currentRunTraits = [chaosTrait]
             model.advanceTraitLifecycle(chaosTrait)
         }
 
@@ -669,12 +685,12 @@ struct Main {
                 rarityCapability: .none,
                 removalCapability: .none
             )
-            model.currentRunTraits = [blocked]
+            model.traits.currentRunTraits = [blocked]
             model.setTraitLevel(blocked, targetLevel: "5")
             model.setTraitRarity(blocked, rarity: "Epic")
             model.removeTrait(blocked)
             model.advanceTraitLifecycle(blocked)
-            model.currentRunTraits = [trait, chaosTrait]
+            model.traits.currentRunTraits = [trait, chaosTrait]
             model.capabilities["traitMutation"] = false
             model.scene = "loading"
             model.setTraitLevel(trait, targetLevel: "5")
@@ -707,29 +723,29 @@ struct Main {
                                  title: "上局祝福", englishTitle: "Boons from Last Night")
         try withModel(expectedNewCommands: 0) { model in
             model.capabilities["acquireExactReward"] = true
-            model.boons = [exact, special, echo]
-            model.selectedExactBoon = echo.id
+            model.boonCatalog.boons = [exact, special, echo]
+            model.boonCatalog.selectedExactBoon = echo.id
             for query in [" Echo  last night ", "Echo 上局祝福"] {
-                model.exactBoonSearch = query
+                model.boonCatalog.exactBoonSearch = query
                 check(model.filteredExactBoonOptions.map(\.id) == [echo.id]
                         && model.visibleExactBoon?.id == echo.id && model.canAcquireSelectedExactBoon,
                       "source plus native title search lost the exact visible/authorized row")
             }
-            model.exactBoonSearch = "Artemis last night"
+            model.boonCatalog.exactBoonSearch = "Artemis last night"
             check(model.filteredExactBoonOptions.isEmpty && model.visibleExactBoon == nil
-                    && !model.canAcquireSelectedExactBoon && model.selectedExactBoon == echo.id,
+                    && !model.canAcquireSelectedExactBoon && model.boonCatalog.selectedExactBoon == echo.id,
                   "search combined terms across entries or replaced the player's selection")
         }
         try withModel(expectedNewCommands: 1) { model in
             model.capabilities["acquireExactReward"] = true
             model.capabilities["spawnReward"] = false
-            model.boons = [exact, special, echo]
+            model.boonCatalog.boons = [exact, special, echo]
             check(model.exactBoonOptions.map(\.id) == [exact.id, echo.id], "exact catalog omitted a native acquisition source")
             check(!model.specialRewardOptions.contains { $0.id == exact.id }, "exact trait leaked into Character Rewards")
             check(model.specialRewardOptions.contains { $0.id == special.id }, "non-boon character reward disappeared")
             check(model.specialRewardOptions.contains { $0.id == "native-choice:Artemis" }, "native character choice entry disappeared")
-            model.selectedExactBoon = exact.id
-            model.acquisitionLevel = "3"
+            model.boonCatalog.selectedExactBoon = exact.id
+            model.boonCatalog.acquisitionLevel = "3"
             check(model.acquireExactBoon(exact.id), "exact acquisition was rejected")
         }
         let afterExact = commands(at: commandLog)
@@ -761,10 +777,10 @@ struct Main {
         )
         try withModel(expectedNewCommands: 1) { model in
             model.capabilities["acquireChaosPair"] = true
-            model.boons = [chaosBlessing, chaosCurse]
-            model.selectedChaosBlessing = chaosBlessing.id
-            model.selectedChaosCurse = chaosCurse.id
-            model.acquisitionRarity = "Epic"
+            model.boonCatalog.boons = [chaosBlessing, chaosCurse]
+            model.boonCatalog.selectedChaosBlessing = chaosBlessing.id
+            model.boonCatalog.selectedChaosCurse = chaosCurse.id
+            model.boonCatalog.acquisitionRarity = "Epic"
             check(model.acquireChaosPair(
                 blessingReward: chaosBlessing.id,
                 curseReward: chaosCurse.id
@@ -796,37 +812,37 @@ struct Main {
         }
         try withModel(expectedNewCommands: 0) { model in
             model.applyBackendPayload(traitStatus(4141, generation: "generation-55"))
-            guard let old = model.currentRunTraits.first else { fail("initial trait was not decoded") }
-            model.selectedManagedTraitID = old.id
+            guard let old = model.traits.currentRunTraits.first else { fail("initial trait was not decoded") }
+            model.traits.selectedManagedTraitID = old.id
             model.applyBackendPayload(traitStatus(4141))
-            check(model.selectedManagedTrait == old && model.currentRunTraitScope.identityScope == "generation-55-scope",
+            check(model.traits.selectedManagedTrait == old && model.traits.currentRunTraitScope.identityScope == "generation-55-scope",
                   "same-owner sparse status cleared a valid trait observation")
             model.applyBackendPayload(traitStatus(5151))
             model.setTraitLevel(old, targetLevel: "5")
-            check(model.currentRunTraits.isEmpty && model.currentRunTraitScope == .currentRun
-                  && model.selectedManagedTraitID.isEmpty, "replacement kept the earlier process's trait owner")
+            check(model.traits.currentRunTraits.isEmpty && model.traits.currentRunTraitScope == .currentRun
+                  && model.traits.selectedManagedTraitID.isEmpty, "replacement kept the earlier process's trait owner")
         }
         try withModel(expectedNewCommands: 0) { model in
             model.applyBackendPayload(traitStatus(4141, generation: "generation-55"))
-            guard let old = model.currentRunTraits.first else { fail("initial trait was not decoded") }
-            model.selectedManagedTraitID = old.id
+            guard let old = model.traits.currentRunTraits.first else { fail("initial trait was not decoded") }
+            model.traits.selectedManagedTraitID = old.id
             // The worker may echo decoded counters and traits when it retires
             // the connection, but explicitly marks those observations stale.
             var disconnected = traitStatus(4141, generation: "generation-55", connected: false)
             disconnected["hasCurrentRuntimeObservations"] = false
             model.applyBackendPayload(disconnected)
-            check(model.currentRunTraits.isEmpty && model.currentRunTraitScope == .currentRun
-                  && model.selectedManagedTraitID.isEmpty, "disconnected reply restored its echoed trait observation")
+            check(model.traits.currentRunTraits.isEmpty && model.traits.currentRunTraitScope == .currentRun
+                  && model.traits.selectedManagedTraitID.isEmpty, "disconnected reply restored its echoed trait observation")
             model.applyBackendPayload(traitStatus(4141))
             model.setTraitLevel(old, targetLevel: "5")
         }
         try withModel(expectedNewCommands: 1) { model in
             model.applyBackendPayload(traitStatus(4141, generation: "generation-55"))
-            model.selectedManagedTraitID = model.currentRunTraits.first?.id ?? ""
+            model.traits.selectedManagedTraitID = model.traits.currentRunTraits.first?.id ?? ""
             model.applyBackendPayload(traitStatus(5151, generation: "generation-56"))
-            guard let fresh = model.currentRunTraits.first else { fail("replacement trait was not decoded") }
-            check(fresh.generationID == "generation-56" && model.selectedManagedTraitID.isEmpty
-                  && model.currentRunTraitScope.identityScope == "generation-56-scope",
+            guard let fresh = model.traits.currentRunTraits.first else { fail("replacement trait was not decoded") }
+            check(fresh.generationID == "generation-56" && model.traits.selectedManagedTraitID.isEmpty
+                  && model.traits.currentRunTraitScope.identityScope == "generation-56-scope",
                   "the replacement packet did not supply its own trait observation")
             model.setTraitLevel(fresh, targetLevel: "5")
         }
@@ -838,19 +854,19 @@ struct Main {
         // The same Core level editor serves multiple native targets. A target
         // change resets its draft; unchanged observations retain the draft.
         try withModel(expectedNewCommands: 0) { model in
-            model.boons = [exact, chaosBlessing, chaosCurse]
-            model.selectedExactBoon = exact.id
+            model.boonCatalog.boons = [exact, chaosBlessing, chaosCurse]
+            model.boonCatalog.selectedExactBoon = exact.id
             check(model.activateAcquisition(.exact), "exact target could not activate")
-            model.acquisitionLevel = "7"
-            model.selectedChaosBlessing = chaosBlessing.id
-            model.selectedChaosCurse = chaosCurse.id
+            model.boonCatalog.acquisitionLevel = "7"
+            model.boonCatalog.selectedChaosBlessing = chaosBlessing.id
+            model.boonCatalog.selectedChaosCurse = chaosCurse.id
             check(model.activateAcquisition(.chaos), "Chaos target could not activate")
-            check(model.acquisitionLevel == "1", "Hades II retained another target's draft level")
-            model.acquisitionLevel = "4"
+            check(model.boonCatalog.acquisitionLevel == "1", "Hades II retained another target's draft level")
+            model.boonCatalog.acquisitionLevel = "4"
             check(model.activateAcquisition(.chaos), "unchanged Chaos target lost its selection")
-            check(model.acquisitionLevel == "4", "unchanged Chaos target reset the level draft")
+            check(model.boonCatalog.acquisitionLevel == "4", "unchanged Chaos target reset the level draft")
             check(model.activateAcquisition(.exact), "return to exact target refused")
-            check(model.acquisitionLevel == "1", "returning to exact reused the Chaos level draft")
+            check(model.boonCatalog.acquisitionLevel == "1", "returning to exact reused the Chaos level draft")
         }
 
         func roomReport(_ pid: Int, scope: String? = nil) -> [String: Any] {
@@ -886,13 +902,13 @@ struct Main {
             check(!model.canMatureGarden && !model.canGenerateGathering(.flora) && !model.canGenerateChaosGate
                   && !model.canGenerateFacility && !model.canApplyWorldExit && !model.occurrenceActionAvailable,
                   "replacement report inherited old room targets or leases")
-            check(model.selectedWorldExitToken.isEmpty && model.selectedWorldExitTarget.isEmpty
-                  && model.selectedNextOccurrenceTarget.isEmpty && model.selectedFacilityID.isEmpty,
+            check(model.rooms.selectedWorldExitToken.isEmpty && model.rooms.selectedWorldExitTarget.isEmpty
+                  && model.rooms.selectedNextOccurrenceTarget.isEmpty && model.rooms.selectedFacilityID.isEmpty,
                   "replacement report kept an old room selection")
-            check(model.gatheringProbabilities[.flora] == 45, "replacement report discarded durable gathering intent")
+            check(model.rooms.gatheringProbabilities[.flora] == 45, "replacement report discarded durable gathering intent")
             model.applyBackendPayload(roomReport(5151, scope: "fresh"))
-            check(model.canMatureGarden && model.gardenScopeToken == "fresh-garden"
-                  && model.selectedWorldExitToken == "fresh-exit" && model.occurrenceActionAvailable,
+            check(model.canMatureGarden && model.rooms.gardenScopeToken == "fresh-garden"
+                  && model.rooms.selectedWorldExitToken == "fresh-exit" && model.occurrenceActionAvailable,
                   "replacement owner's own room observation did not re-enable actions")
         }
 
@@ -935,7 +951,7 @@ struct Main {
                       && !model.canGenerateFacility && !model.canGenerateChaosGate,
                       "a sparse reconnect re-armed an echoed room target")
                 model.applyBackendPayload(roomReport(4141, scope: "fresh"))
-                check(model.selectedWorldExitToken == "fresh-exit" && model.occurrenceActionAvailable
+                check(model.rooms.selectedWorldExitToken == "fresh-exit" && model.occurrenceActionAvailable
                       && model.canGenerateFacility && model.canGenerateChaosGate,
                       "verified room targets did not recover")
             }
@@ -1000,7 +1016,7 @@ struct Main {
         // Control: the same resource edit reaches the current owner before a reset.
         observedModel.setResource("Money", amount: "124")
         waitFor("pre-reset edit did not reach the current owner") {
-            observedModel.money == 124 && !observedModel.busy
+            observedModel.values.money == 124 && !observedModel.busy
         }
         let catalogRows: [[String: Any]] = [
             ["id": "BrowseStatic", "name": "Browse Static", "kind": "loot", "group": "pickup"],
@@ -1019,9 +1035,9 @@ struct Main {
         observedModel.refreshFromHost()
         waitFor("held status did not start") { commands(at: commandLog).count == resetBaseline + 1 }
         observedModel.setResource("Money", amount: "777")
-        let sameProcessAcknowledgedSpeed = observedModel.gameSpeed
+        let sameProcessAcknowledgedSpeed = observedModel.settings.gameSpeed
         observedModel.performShortcut(.increaseGameSpeed)
-        check(observedModel.gameSpeed > sameProcessAcknowledgedSpeed
+        check(observedModel.settings.gameSpeed > sameProcessAcknowledgedSpeed
               && commands(at: commandLog).count == resetBaseline + 1,
               "speed step was not pending on the old runtime observation")
         let runLogHandle = try FileHandle(forWritingTo: runLog)
@@ -1038,9 +1054,9 @@ struct Main {
         }
         check(observedModel.busy && observedModel.status == "waiting" && !observedModel.canEditRunGold,
               "the reset did not immediately withdraw ownership while the old status was held")
-        check(observedModel.gameSpeed == sameProcessAcknowledgedSpeed,
+        check(observedModel.settings.gameSpeed == sameProcessAcknowledgedSpeed,
               "same-process reset left the retired speed intent visible while its command awaited cancellation")
-        check(observedModel.boons.isEmpty && observedModel.browsableBoons.map(\.id) == ["BrowseStatic"],
+        check(observedModel.boonCatalog.boons.isEmpty && observedModel.browsableBoons.map(\.id) == ["BrowseStatic"],
               "same-PID reset left a retired native offer browsable while status was held")
         try FileManager.default.removeItem(at: holdStatus)
         try Data().write(to: releaseStatus)
@@ -1051,24 +1067,24 @@ struct Main {
         // operation dispatched after the old status was released.
         let resetCommands = commands(at: commandLog).dropFirst(resetBaseline).compactMap { $0["command"] as? String }
         check(observedModel.status == "waiting" && !observedModel.canEditRunGold
-              && observedModel.money != 999 && resetCommands == ["status", "runtime_reset"],
+              && observedModel.values.money != 999 && resetCommands == ["status", "runtime_reset"],
               "retired runtime reopened controls or dispatched an old edit: \(observedModel.status), "
-                + "editable=\(observedModel.canEditRunGold), money=\(String(describing: observedModel.money)), \(resetCommands)")
-        check(observedModel.boons.isEmpty && observedModel.browsableBoons.map(\.id) == ["BrowseStatic"],
+                + "editable=\(observedModel.canEditRunGold), money=\(String(describing: observedModel.values.money)), \(resetCommands)")
+        check(observedModel.boonCatalog.boons.isEmpty && observedModel.browsableBoons.map(\.id) == ["BrowseStatic"],
               "old reply repopulated browsable native offers before the reset acknowledgement")
-        check(observedModel.damageMultiplier == 2.0, "native reset erased durable desired intent")
+        check(observedModel.settings.damageMultiplier == 2.0, "native reset erased durable desired intent")
         try writeObservation(speed: 1.0, money: 222)
         try Data().write(to: releaseRuntimeReset)
         waitFor("deferred lifecycle refresh did not verify the same PID's new owner") {
             observedModel.connected && observedModel.pid == 4141 && observedModel.status == "ready"
-                && observedModel.canEditRunGold && observedModel.money == 222 && !observedModel.busy
+                && observedModel.canEditRunGold && observedModel.values.money == 222 && !observedModel.busy
         }
         pump(noPollingObservationWindow)
         let lifecycleCommands = commands(at: commandLog).dropFirst(resetBaseline).compactMap { $0["command"] as? String }
         check(lifecycleCommands == ["status", "runtime_reset", "status"],
               "one lifecycle event did not yield exactly one deferred refresh: \(lifecycleCommands)")
         observedModel.setResource("Money", amount: "223")
-        waitFor("new runtime owner rejected a fresh edit") { observedModel.money == 223 && !observedModel.busy }
+        waitFor("new runtime owner rejected a fresh edit") { observedModel.values.money == 223 && !observedModel.busy }
         // Manual detach belongs to the process, even if admitted before the
         // next Lua reset. Its verified reply must settle before reset replies.
         try FileManager.default.removeItem(at: releaseRuntimeReset)
@@ -1115,32 +1131,32 @@ struct Main {
         waitFor("native main-menu event was not observed") {
             observedModel.connected && observedModel.scene == "main_menu"
         }
-        check(observedModel.boons.isEmpty && observedModel.browsableBoons.map(\.id) == ["BrowseStatic"],
+        check(observedModel.boonCatalog.boons.isEmpty && observedModel.browsableBoons.map(\.id) == ["BrowseStatic"],
               "main menu retired the runtime controls but not the runtime-only catalog")
         try FileManager.default.removeItem(at: holdStatus)
         try Data().write(to: releaseStatus)
         waitFor("pre-menu status did not settle") { !observedModel.busy }
         let menuCommands = commands(at: commandLog).dropFirst(menuBaseline).compactMap { $0["command"] as? String }
         check(observedModel.scene == "main_menu" && !observedModel.canEditRunGold
-              && observedModel.money != 999 && menuCommands == ["status"],
+              && observedModel.values.money != 999 && menuCommands == ["status"],
               "pre-menu observations or edits crossed the menu boundary: \(menuCommands), "
-              + "scene=\(observedModel.scene), money=\(String(describing: observedModel.money))")
+              + "scene=\(observedModel.scene), money=\(String(describing: observedModel.values.money))")
         try writeObservation(speed: 1.0, money: 225)
         observedModel.refreshFromHost()
         waitFor("model could not observe a ready owner after main menu") {
             observedModel.connected && observedModel.status == "ready" && observedModel.canEditRunGold
-                && observedModel.money == 225 && !observedModel.busy
+                && observedModel.values.money == 225 && !observedModel.busy
         }
         let beforeCommit = commands(at: commandLog).count
         let commit = observedModel.completeTextEdit(.gameSpeed, text: "1.7", generation: observedModel.editGeneration)
         check(commit == "1.7", "explicit numeric commit was not normalized")
         waitFor("explicit commit did not finish") { commands(at: commandLog).count == beforeCommit + 1 && !observedModel.busy }
-        check(observedModel.gameSpeed == 1.7, "committed observation was not projected")
+        check(observedModel.settings.gameSpeed == 1.7, "committed observation was not projected")
         let featureBefore = commands(at: commandLog).count
         var featureDone: Bool? = nil
         observedModel.feature(.invincibility, value: true, completion: { featureDone = $0 })
         waitFor("desired/active feature receipt was not delivered") { featureDone != nil && !observedModel.busy }
-        check(featureDone == true && observedModel.invincibility && observedModel.activeFeatures["invincibility"] == true,
+        check(featureDone == true && observedModel.settings.invincibility && observedModel.settings.activeFeatures["invincibility"] == true,
               "desired state and runtime observation diverged")
         check(!observedModel.isFeatureActivationPending(.invincibility),
               "completed feature intent stayed pending")
@@ -1173,7 +1189,7 @@ struct Main {
         waitFor("feature reset did not complete") { disableDone != nil && !observedModel.busy }
         try writeObservation(speed: 2.3)
         observedModel.refreshFromHost()
-        waitFor("external observation did not refresh") { observedModel.gameSpeed == 2.3 && !observedModel.busy }
+        waitFor("external observation did not refresh") { observedModel.settings.gameSpeed == 2.3 && !observedModel.busy }
         let beforeInvalid = commands(at: commandLog).count
         let rejected = observedModel.completeTextEdit(.gameSpeed, text: "invalid", generation: observedModel.editGeneration)
         check(rejected == "2.3" && observedModel.feedbackNotice != nil,
@@ -1185,7 +1201,7 @@ struct Main {
         observedSession.send("late-observation", operation: "late", announceSuccess: false,
             completion: { success in
                 // Check before the next status can retire these rows again.
-                check(observedModel.currentRunTraits.isEmpty && observedModel.worldOccurrence == nil,
+                check(observedModel.traits.currentRunTraits.isEmpty && observedModel.rooms.worldOccurrence == nil,
                       "an old target's partial reply re-established retired action owners")
                 lateDone = success
             })
@@ -1214,14 +1230,14 @@ struct Main {
         check(queuedDisconnectDone == false
               && !commands(at: commandLog).dropFirst(beforeReplacement).contains { $0["command"] as? String == "disconnect" },
               "the previous process's queued detach crossed the target replacement")
-        check(observedModel.health != 999, "a sparse reply adopted runtime state from the previous lifetime")
+        check(observedModel.values.health != 999, "a sparse reply adopted runtime state from the previous lifetime")
         notices.cancel()
 
         var mismatchedDone: Bool?
         observedSession.send("stale-pid", operation: "stale", announceSuccess: false,
             completion: { mismatchedDone = $0 })
         waitFor("stale PID reply did not settle") { mismatchedDone != nil && !observedModel.busy }
-        check(mismatchedDone == true && observedModel.connected && observedModel.pid == 5151 && observedModel.health != 999,
+        check(mismatchedDone == true && observedModel.connected && observedModel.pid == 5151 && observedModel.values.health != 999,
               "late reply adopted the previous target PID after rapid replacement")
 
         // A queued speed step is retired with the current target. The first
@@ -1229,14 +1245,14 @@ struct Main {
         // a live request that Core will cancel before it reaches the worker.
         try FileManager.default.removeItem(at: release)
         let speedBaseline = commands(at: commandLog).count
-        let acknowledgedSpeed = observedModel.gameSpeed
+        let acknowledgedSpeed = observedModel.settings.gameSpeed
         let expectedDetachedSpeed = (acknowledgedSpeed * 10 + 1).rounded() / 10
         observedSession.send("late-observation", operation: "speed-owner-drain", announceSuccess: false)
         waitFor("speed owner fixture did not hold the queue") {
             commands(at: commandLog).last?["command"] as? String == "late-observation"
         }
         observedModel.performShortcut(.increaseGameSpeed)
-        check(observedModel.gameSpeed == expectedDetachedSpeed && commands(at: commandLog).count == speedBaseline + 1,
+        check(observedModel.settings.gameSpeed == expectedDetachedSpeed && commands(at: commandLog).count == speedBaseline + 1,
               "the old owner's step did not stay queued")
         try JSONSerialization.data(withJSONObject: ["connected": false, "status": "disconnected",
                                                    "gameSpeed": acknowledgedSpeed]).write(to: observation)
@@ -1254,7 +1270,7 @@ struct Main {
             }
         }
         waitFor("fresh detached step did not settle") { !observedModel.busy && !detachedSpeedWrites().isEmpty }
-        check(detachedSpeedWrites() == [expectedDetachedSpeed] && observedModel.gameSpeed == expectedDetachedSpeed,
+        check(detachedSpeedWrites() == [expectedDetachedSpeed] && observedModel.settings.gameSpeed == expectedDetachedSpeed,
               "the canceled speed step changed the first detached input: \(detachedSpeedWrites())")
         try JSONSerialization.data(withJSONObject: ["connected": false, "status": "disconnected",
                                                    "pid": 5151, "gameSpeed": expectedDetachedSpeed]).write(to: observation)
@@ -1281,7 +1297,7 @@ struct Main {
         monitor.refresh()
         try Data().write(to: release)
         waitFor("quit did not drain the pending reply") { quitReply != nil && !observedModel.busy }
-        check(quitReply == true && observedModel.health != 999,
+        check(quitReply == true && observedModel.values.health != 999,
               "quit admitted the previous target's runtime observation after exit")
         let beforeShutdown = commands(at: commandLog).count
         var shutdownFinished = false
@@ -1327,7 +1343,7 @@ struct Main {
         }
         discoveryModel.exportDiagnostics(saveHandler: captureDiagnostics)
         waitFor("detached diagnostic did not export") {
-            !discoveryModel.busy && exportedDiagnostics.count == 1 && discoveryModel.diagnostics.first?.status == .unknown
+            !discoveryModel.busy && exportedDiagnostics.count == 1 && discoveryModel.management.diagnostics.first?.status == .unknown
         }
         let discoveryBaseline = commands(at: discoveryCommandLog).count
         try Data().write(to: holdDiscoveryScan)
@@ -1365,7 +1381,7 @@ struct Main {
         discoveryLogSink.append("replacement diagnostic scope H2")
         try Data().write(to: discoveryStem.appendingPathExtension("release_diagnostics"))
         waitFor("retired diagnostic report settled") { !discoveryModel.busy }
-        check(!discoveryModel.diagnostics.contains { $0.detail.key == "6161" } && exportedDiagnostics.count == 1,
+        check(!discoveryModel.management.diagnostics.contains { $0.detail.key == "6161" } && exportedDiagnostics.count == 1,
               "diagnostics from a retired PID reached the current sheet or export")
         try FileManager.default.removeItem(at: holdDiagnostics)
         discoveryModel.exportDiagnostics(saveHandler: captureDiagnostics)
@@ -1373,7 +1389,7 @@ struct Main {
         let freshReport = exportedDiagnostics[1]
         check((freshReport["state"] as? [String: Any])?["pid"] as? Int == 7171
               && (freshReport["logs"] as? [String: String])?["host.log"]?.contains("replacement diagnostic scope H2") == true
-              && discoveryModel.diagnostics.first?.detail.key == "7171",
+              && discoveryModel.management.diagnostics.first?.detail.key == "7171",
               "the current diagnostic omitted its report or matching log scope")
         let targetLogs = freshReport["logs"] as! [String: String]
         let targetManifest = try JSONSerialization.jsonObject(with: Data(targetLogs["manifest.json"]!.utf8)) as! [String: Any]
@@ -1559,14 +1575,14 @@ struct Main {
                 && model.connected && !model.canDisableAll
                 && model.backendStatus.admissionIssue(for: Hades2Command.disableAll, connected: true) != nil,
               "unknown outcome did not keep live Disable All blocked while permitting refresh")
-        check(model.health == 73, "fixture did not start with a previous runtime observation")
+        check(model.values.health == 73, "fixture did not start with a previous runtime observation")
         model.refreshFromHost()
         waitFeedback("read-only refresh projects recovery") {
             !model.busy && model.recoveryText?.key == "hades2.error.restartRequired"
         }
         check(model.status == "restart_required" && !model.hostActionsEnabled && model.feedbackNotice == nil,
               "read-only refresh released recovery or announced a successful operation")
-        check(model.health == nil, "unverified process identity retained a previous runtime observation")
+        check(model.values.health == nil, "unverified process identity retained a previous runtime observation")
         check(model.currentIssues.contains { $0.id == "operation" && $0.text == unknown.text }
                 && model.currentIssues.contains { $0.id == "pendingLock.rerolls" },
               "successful read-only observation erased an unknown receipt or pending lock")
@@ -1587,7 +1603,7 @@ struct Main {
         model.disableAll(completion: { resetAccepted = $0 })
         waitFeedback("detached durable reset completed") { resetAccepted != nil && !model.busy }
         let resetCommands = commands(at: commandLog).dropFirst(beforeReset).compactMap { $0["command"] as? String }
-        check(resetAccepted == true && resetCommands == ["reset_desired"] && model.damageMultiplier == 1
+        check(resetAccepted == true && resetCommands == ["reset_desired"] && model.settings.damageMultiplier == 1
                 && model.backendStatus.requiresTargetRestart && !model.hostActionsEnabled,
               "detached durable reset touched runtime or cleared target recovery: \(resetCommands)")
         model.applyBackendPayload(["desiredLocks": [String: Any]()])
@@ -1757,7 +1773,7 @@ struct Main {
                                    styleMask: [.titled], backing: .buffered, defer: false)
         draftWindow.isReleasedWhenClosed = false
         enableNativeAccessibility()
-        model.numericControlsExpanded = true
+        model.values.numericControlsExpanded = true
         let values = NSHostingView(rootView: Hades2ValuesSection(model: model)
             .environmentObject(localization).trainerTheme(.standard))
         draftWindow.contentView = values
@@ -1782,7 +1798,7 @@ struct Main {
                 }
             }
         }
-        model.numericControlsExpanded = false
+        model.values.numericControlsExpanded = false
         let draftHost = NSHostingView(rootView: Hades2ResourcesSection(model: model)
             .environmentObject(localization).trainerTheme(.standard))
         draftWindow.contentView = draftHost
@@ -1813,7 +1829,7 @@ struct Main {
         model.lockResource("MetaCurrency", locked: true)
         try Data().write(to: releaseMaterial)
         waitEdit("material status changed its observation") {
-            !model.busy && model.resources.first(where: { $0.id == "MetaCurrency" })?.count == 18
+            !model.busy && model.materials.resources.first(where: { $0.id == "MetaCurrency" })?.count == 18
         }
         try FileManager.default.removeItem(at: holdMaterial)
         try FileManager.default.removeItem(at: releaseMaterial)
@@ -1828,7 +1844,7 @@ struct Main {
               "could not complete the retained Hades II material draft")
         waitEdit("retained Hades II material draft committed once") {
             !model.busy && sent("set_resource").count == beforeMaterialWrites + 1
-                && model.resources.first(where: { $0.id == "MetaCurrency" })?.count == 345
+                && model.materials.resources.first(where: { $0.id == "MetaCurrency" })?.count == 345
         }
         check(draftWindow.makeFirstResponder(field), "replacement control could not focus the material field")
         guard let retiredEditor = field.currentEditor() as? NSTextView else { fail("missing replacement-control editor") }
@@ -1845,7 +1861,7 @@ struct Main {
         waitEdit("replacement control still had a paused draft") {
             draftHost.layoutSubtreeIfNeeded()
             return !model.busy && field.isEnabled && field.currentEditor() == nil && field.stringValue == "456"
-                && model.resources.first(where: { $0.id == "MetaCurrency" })?.count == 19
+                && model.materials.resources.first(where: { $0.id == "MetaCurrency" })?.count == 19
         }
         try FileManager.default.removeItem(at: holdMaterial)
         try FileManager.default.removeItem(at: releaseMaterial)
@@ -1853,7 +1869,7 @@ struct Main {
         waitEdit("replacement retired the amount and paused draft pending its first material observation") {
             draftHost.layoutSubtreeIfNeeded()
             guard let current = materialField(in: draftHost) else { return false }
-            return model.resources.isEmpty && !current.isEnabled
+            return model.materials.resources.isEmpty && !current.isEnabled
                 && current.currentEditor() == nil && current.stringValue.isEmpty
         }
         check(sent("set_resource").count == beforeMaterialWrites + 1,
@@ -1864,7 +1880,7 @@ struct Main {
             draftHost.layoutSubtreeIfNeeded()
             guard let current = materialField(in: draftHost) else { return false }
             return !model.busy && current.isEnabled && current.stringValue == "19"
-                && model.resources.first(where: { $0.id == "MetaCurrency" })?.count == 19
+                && model.materials.resources.first(where: { $0.id == "MetaCurrency" })?.count == 19
         }
         let replacementField = materialField(in: draftHost)!
         check(draftWindow.makeFirstResponder(replacementField) && draftWindow.makeFirstResponder(nil),
@@ -1887,7 +1903,7 @@ struct Main {
         waitEdit("material mutation returned a new observation") {
             draftHost.layoutSubtreeIfNeeded()
             return !model.busy && replacementField.isEnabled
-                && model.resources.first(where: { $0.id == "MetaCurrency" })?.count == 20
+                && model.materials.resources.first(where: { $0.id == "MetaCurrency" })?.count == 20
         }
         check(draftWindow.makeFirstResponder(replacementField) && draftWindow.makeFirstResponder(nil),
               "could not focus and leave the material field after mutation")
@@ -1905,8 +1921,8 @@ struct Main {
         check(searchResult("hades2.stat.dashInterval")?.isAvailable == false
                 && searchResult("hades2.stat.dashInterval")?.unavailableReason == localization.string("hades2.stat.dashIntervalUnavailable"),
               "dash interval search did not explain its unavailable metric")
-        model.statSupport = ["dashInterval": true]
-        model.statAvailable = ["dashInterval": true]
+        model.values.statSupport = ["dashInterval": true]
+        model.values.statAvailable = ["dashInterval": true]
         check(searchResult("hades2.stat.dashInterval")?.isAvailable == true && searchResult("hades2.stat.dashInterval")?.unavailableReason == nil,
               "search retained refusal for available dash")
         model.capabilities["spawnReward"] = true
@@ -1924,17 +1940,17 @@ struct Main {
             ],
             "chaosGateProbability": 50.0,
         ])
-        model.selectedSpecialReward = "choice"
+        model.boonCatalog.selectedSpecialReward = "choice"
         check(searchResult("hades2.spawn.characterRewards", id: "shortcut.spawnSpecial")?.isAvailable == false,
               "search used wrong character reward capability")
-        model.selectedSpecialReward = "drop"
+        model.boonCatalog.selectedSpecialReward = "drop"
         check(searchResult("hades2.spawn.characterRewards", id: "shortcut.spawnSpecial")?.isAvailable == true,
               "search refused spawnable reward")
-        model.selectedManagedTraitID = "g:r:fixed"
+        model.traits.selectedManagedTraitID = "g:r:fixed"
         check(searchResult("hades2.traits.remove")?.isAvailable == false
                 && searchResult("hades2.traits.targetLevel")?.unavailableReason == localization.string("hades2.traits.limitation.permanentProgressionOwned"),
               "search used wrong trait capability or limitation")
-        model.selectedManagedTraitID = "g:r:editable"
+        model.traits.selectedManagedTraitID = "g:r:editable"
         check(searchResult("hades2.traits.remove")?.isAvailable == true && searchResult("hades2.traits.targetLevel")?.isAvailable == true,
               "search refused editable/removable trait")
         check(searchResult("hades2.gathering.restoreNative", id: "hades2.chaosGate.restoreNative")?.isAvailable == true,
@@ -1950,17 +1966,17 @@ struct Main {
         complete(.rerolls, "24", command: "set_rerolls")
         complete(.counter("spellCharge"), "25.5", command: "set_counter")
         complete(.biomeTime, "06:30", command: "set_counter")
-        check((sent("set_counter").last?["params"] as? [String: Any])?["value"] as? Double == 390 && model.biomeTime == 390,
+        check((sent("set_counter").last?["params"] as? [String: Any])?["value"] as? Double == 390 && model.values.biomeTime == 390,
               "biomeTime did not normalize 06:30 to 390 seconds")
         model.applyBackendPayload(["biomeTime": NSNull(), "biomeTimeLocked": true])
         model.lockBiomeTime(false)
-        waitEdit("unlock unavailable biome timer") { !model.biomeTimeLocked && !model.busy && sent("lock_biome_time").count == 1 }
+        waitEdit("unlock unavailable biome timer") { !model.values.biomeTimeLocked && !model.busy && sent("lock_biome_time").count == 1 }
         model.applyBackendPayload(["health": NSNull(), "maxHealth": 80, "healthLocked": true])
-        check(model.health == nil && model.maxHealth == 80 && model.healthLocked && model.canSetVital("health"),
+        check(model.values.health == nil && model.values.maxHealth == 80 && model.values.healthLocked && model.canSetVital("health"),
               "vital state lost maxHealth or unlock readiness when current health became unavailable")
         model.lockVital("health", locked: false)
         waitEdit("unlock active vital lock without current sample") {
-            !model.healthLocked && !model.busy && sent("lock_vital").count == 1
+            !model.values.healthLocked && !model.busy && sent("lock_vital").count == 1
         }
         let vitalUnlock = sent("lock_vital").last?["params"] as? [String: Any]
         check(vitalUnlock?["vital"] as? String == "health" && vitalUnlock?["locked"] as? Bool == false,
@@ -1968,24 +1984,24 @@ struct Main {
         complete(.element("Fire"), "26", command: "set_element")
         complete(.stat("dodge"), "27.5", command: "set_stat")
 
-        model.critValue = nil
-        model.critLocked = false
+        model.values.critValue = nil
+        model.values.critLocked = false
         let statCountBeforeNil = sent("set_stat").count
         check(!model.canLockStat("crit"), "unedited crit should not allow locking")
         model.lockStat("crit", locked: true)
         pump(0.10)
         check(sent("set_stat").count == statCountBeforeNil, "locking unedited crit sent set_stat")
         complete(.stat("crit"), "28", command: "set_stat")
-        check((sent("set_stat").last?["params"] as? [String: Any])?["locked"] == nil && !model.critLocked && model.critValue == 28,
+        check((sent("set_stat").last?["params"] as? [String: Any])?["locked"] == nil && !model.values.critLocked && model.values.critValue == 28,
               "unlocked stat edit must not engage lock")
         check(model.canLockStat("crit"), "edited crit should allow locking")
         let beforeCritLock = sent("set_stat").count
         model.lockStat("crit", locked: true)
-        waitEdit("lock crit") { sent("set_stat").count == beforeCritLock + 1 && !model.busy && model.critLocked }
+        waitEdit("lock crit") { sent("set_stat").count == beforeCritLock + 1 && !model.busy && model.values.critLocked }
         model.lockStat("crit", locked: false)
         waitEdit("unlock crit preserves value") { sent("set_stat").count == beforeCritLock + 2 && !model.busy }
         let unlockParams = sent("set_stat").last?["params"] as? [String: Any]
-        check(!model.critLocked && model.critValue == 28 && unlockParams?["preserveValue"] as? Bool == true,
+        check(!model.values.critLocked && model.values.critValue == 28 && unlockParams?["preserveValue"] as? Bool == true,
               "unlocking crit did not preserve value or clear lock")
 
         check(model.completeTextEdit(.stat("grasp"), text: "21.5", generation: model.editGeneration) == "21",
@@ -2001,7 +2017,7 @@ struct Main {
         pump(0.15)
         check(sent("set_desired").count == speedCount, "invalid speed submitted")
         complete(.gameSpeed, "2.36", command: "set_desired")
-        check(model.gameSpeed == 2.4, "speed precision did not normalize once")
+        check(model.settings.gameSpeed == 2.4, "speed precision did not normalize once")
 
         // The same click can finish editing the probability and activate Generate.
         let beforeGathering = commands(at: commandLog).count
@@ -2012,7 +2028,7 @@ struct Main {
         check(!model.generateGathering(.mining), "a second Generate was admitted while one was queued")
         waitEdit("gathering edit and Generate completed") { generated != nil && !model.busy }
         let gatheringCommands = commands(at: commandLog).dropFirst(beforeGathering).compactMap { $0["command"] as? String }
-        check(generated == true && model.gatheringProbabilities[.mining] == 35.5
+        check(generated == true && model.rooms.gatheringProbabilities[.mining] == 35.5
                 && gatheringCommands == ["set_gathering_desired", "generate_gathering"],
               "Generate must follow the completed edit exactly once: \(gatheringCommands)")
 
@@ -2028,19 +2044,19 @@ struct Main {
         model.lockStat("dodge", locked: true)
         waitEdit("queued stat locks ordered") { sent("set_stat").count == beforeLocks + 5 && !model.busy }
         let locks = sent("set_stat").suffix(5).compactMap { $0["params"] as? [String: Any] }
-        check(locks.map { $0["locked"] as? Bool } == [nil, true, false, nil, true] && model.dodgeLocked && model.dodgeValue == 44.4,
+        check(locks.map { $0["locked"] as? Bool } == [nil, true, false, nil, true] && model.values.dodgeLocked && model.values.dodgeValue == 44.4,
               "queued lock/unlock/lock changed order or dropped final intent")
 
         let preProfileGeneration = model.editGeneration
         let moneyBeforeProfileBarrier = sent("set_resource").count
         model.loadProfile("fixture-replacement")
         waitEdit("replacement profile loaded") {
-            !model.busy && model.money == 200 && model.editGeneration != preProfileGeneration
+            !model.busy && model.values.money == 200 && model.editGeneration != preProfileGeneration
         }
         check(model.completeTextEdit(.resource("Money"), text: "444", generation: preProfileGeneration) == "200",
               "stale profile edit returned wrong restored value")
         pump(0.10)
-        check(model.money == 200 && sent("set_resource").count == moneyBeforeProfileBarrier,
+        check(model.values.money == 200 && sent("set_resource").count == moneyBeforeProfileBarrier,
               "stale profile generation edit affected replacement profile")
 
         model.disconnectFromHost()
@@ -2053,7 +2069,7 @@ struct Main {
         let desiredBeforeDisconnect = sent("set_desired").count
         _ = model.completeTextEdit(.multiplier("damageMultiplier"), text: "8", generation: model.editGeneration)
         waitEdit("detached desired accepted") { sent("set_desired").count == desiredBeforeDisconnect + 1 && !model.busy }
-        check(!model.connected && model.damageMultiplier == 8, "detached desired configuration rejected")
+        check(!model.connected && model.settings.damageMultiplier == 8, "detached desired configuration rejected")
         session.stop(suppressTerminationError: true)
         try? FileManager.default.removeItem(at: commandLog)
     }

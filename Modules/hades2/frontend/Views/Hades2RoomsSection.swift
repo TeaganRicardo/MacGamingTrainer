@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct Hades2RoomsSection: View {
-    @Bindable var model: Hades2TrainerModel
+    let model: Hades2TrainerModel
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
@@ -17,9 +17,9 @@ struct Hades2RoomsSection: View {
             rewardSpawningPanel(choices)
         }
         .trainerSectionTarget(Hades2WorkbenchSection.rooms.id)
-        .onChange(of: model.occurrenceTargets.map(\.id), initial: true) { _, ids in
-            if !model.selectedNextOccurrenceTarget.isEmpty && !ids.contains(model.selectedNextOccurrenceTarget) {
-                model.selectedNextOccurrenceTarget = ""
+        .onChange(of: model.rooms.occurrenceTargets.map(\.id), initial: true) { _, ids in
+            if !model.rooms.selectedNextOccurrenceTarget.isEmpty && !ids.contains(model.rooms.selectedNextOccurrenceTarget) {
+                model.rooms.selectedNextOccurrenceTarget = ""
             }
         }
         .onChange(of: choices.ids, initial: true) { _, _ in
@@ -161,7 +161,7 @@ struct Hades2RoomsSection: View {
         default: localized = nil
         }
         if let localized { return localized }
-        if let option = model.boons.first(where: { $0.id == id }) {
+        if let option = model.boonCatalog.boons.first(where: { $0.id == id }) {
             let name = Hades2Presentation.boonName(option, using: localization)
             if name != id { return name }
         }
@@ -269,7 +269,7 @@ struct Hades2RoomsSection: View {
     }
 
     private func worldRewardDescription(_ identity: String) -> String? {
-        guard let option = model.boons.first(where: { $0.id == identity }) else { return nil }
+        guard let option = model.boonCatalog.boons.first(where: { $0.id == identity }) else { return nil }
         return Hades2Presentation.description(option.officialDescription, using: localization)
     }
 
@@ -286,7 +286,7 @@ struct Hades2RoomsSection: View {
                 id: choice.id,
                 label: worldExitChoiceItemLabel(text("hades2.worldActions.anyReward"), choice: choice, in: exit),
                 enabled: true,
-                selected: model.selectedWorldExitTarget == choice.id
+                selected: model.rooms.selectedWorldExitTarget == choice.id
             ))
         }
         if !gods.isEmpty {
@@ -298,7 +298,7 @@ struct Hades2RoomsSection: View {
                     label: worldExitChoiceItemLabel(worldActionRewardLabel(reward.id), choice: choice, in: exit,
                         enabled: reward.enabled, reason: reward.reason),
                     enabled: reward.enabled,
-                    selected: model.selectedWorldExitTarget == choice.id,
+                    selected: model.rooms.selectedWorldExitTarget == choice.id,
                     toolTip: worldRewardDescription(reward.id)
                 ))
             }
@@ -312,7 +312,7 @@ struct Hades2RoomsSection: View {
                     label: worldExitChoiceItemLabel(worldActionRewardLabel(reward.id), choice: choice, in: exit,
                         enabled: reward.enabled, reason: reward.reason),
                     enabled: reward.enabled,
-                    selected: model.selectedWorldExitTarget == choice.id,
+                    selected: model.rooms.selectedWorldExitTarget == choice.id,
                     toolTip: worldRewardDescription(reward.id)
                 ))
             }
@@ -324,7 +324,7 @@ struct Hades2RoomsSection: View {
     /// One choice sets the room type and the reward together (#832).
     private func worldExitTargetMenu(_ exit: Hades2WorldExit?) -> some View {
         let title: TrainerPopupLabel
-        if let exit, let choice = model.selectedWorldExitChoice,
+        if let exit, let choice = model.rooms.selectedWorldExitChoice,
            exit.isEnabled(choice) || model.selectedWorldExitWillUndo {
             title = worldExitChoiceLabel(choice, in: exit)
         } else {
@@ -349,7 +349,7 @@ struct Hades2RoomsSection: View {
                     label: worldExitChoiceItemLabel(worldActionRoomLabel(room.id), choice: choice, in: exit,
                         includesRoom: true, enabled: room.enabled, reason: room.reason),
                     enabled: room.enabled,
-                    selected: model.selectedWorldExitTarget == choice.id
+                    selected: model.rooms.selectedWorldExitTarget == choice.id
                 )
             }
         } else {
@@ -361,32 +361,32 @@ struct Hades2RoomsSection: View {
             accessibilityLabel: text("hades2.worldActions.target"),
             accessibilityIdentifier: "hades2.worldActions.target"
         ) { selectedID in
-            model.selectedWorldExitTarget = selectedID
+            model.rooms.selectedWorldExitTarget = selectedID
         }
     }
 
     private var worldExitPanel: some View {
-        let exit = model.selectedWorldExit
+        let exit = model.rooms.selectedWorldExit
         let actionReason = model.selectedWorldExitActionUnavailable(for: .presentation)
         return TrainerDualPickerActionRow(
             title: text("hades2.worldActions.modifyExit"),
             icon: ShortcutAction.applyWorldExit.icon,
             tint: model.canSelectWorldExit ? theme.accent : theme.inactive,
-            emphasized: model.selectedWorldExitLease != nil
+            emphasized: model.rooms.selectedWorldExitLease != nil
         ) {
             TrainerNestedPopupButton(
                 title: exit.map(worldExitLabel)
                     ?? TrainerPopupLabel(primary: text("hades2.worldActions.noExit")),
-                entries: model.worldActionExits.map { row in
+                entries: model.rooms.worldActionExits.map { row in
                     .item(id: row.doorToken, label: worldExitLabel(row), enabled: true,
-                          selected: row.doorToken == model.selectedWorldExitToken,
+                          selected: row.doorToken == model.rooms.selectedWorldExitToken,
                           toolTip: worldRewardDescription(row.reward))
                 },
                 accessibilityLabel: text("hades2.worldActions.exit"),
                 accessibilityIdentifier: "hades2.worldActions.currentExit"
             ) { selectedID in
-                model.selectedWorldExitToken = selectedID
-                model.repairWorldActionSelection()
+                model.rooms.selectedWorldExitToken = selectedID
+                model.rooms.repairWorldActionSelection()
             }
             .trainerPicker(.layoutAllocated, state: model.canSelectWorldExit ? .interactive : .unavailable)
         } secondPicker: {
@@ -413,12 +413,12 @@ struct Hades2RoomsSection: View {
     }
 
     private var nextOccurrencePanel: some View {
-        let characters = model.occurrenceTargets.filter { $0.kind == "character" }
-        let shops = model.occurrenceTargets.filter { $0.kind == "shop" }
-        let pending = model.activeWorldOccurrenceTarget != nil
+        let characters = model.rooms.occurrenceTargets.filter { $0.kind == "character" }
+        let shops = model.rooms.occurrenceTargets.filter { $0.kind == "shop" }
+        let pending = model.rooms.activeWorldOccurrenceTarget != nil
         let actionReason = model.occurrenceActionUnavailable(for: .presentation)
         let statusKey: String
-        switch model.worldOccurrence?.reason {
+        switch model.rooms.worldOccurrence?.reason {
         case "incompatible": statusKey = "hades2.occurrence.status.incompatible"
         case "required_progression": statusKey = "hades2.occurrence.status.requiredProgression"
         case "selected": statusKey = "hades2.occurrence.status.selected"
@@ -432,8 +432,8 @@ struct Hades2RoomsSection: View {
                 emphasized: pending,
                 layout: .pickerAction
             ) {
-                Picker(text("hades2.occurrence.title"), selection: $model.selectedNextOccurrenceTarget) {
-                    if model.occurrenceTargets.isEmpty {
+                Picker(text("hades2.occurrence.title"), selection: Bindable(model.rooms).selectedNextOccurrenceTarget) {
+                    if model.rooms.occurrenceTargets.isEmpty {
                         Text(text("hades2.occurrence.noRequest")).tag("")
                     }
                     if !characters.isEmpty {
@@ -498,28 +498,28 @@ struct Hades2RoomsSection: View {
     }
 
     private func repairRewardSelection(_ choices: RewardChoices) {
-        if !choices.olympian.contains(where: { $0.id == model.selectedOlympianReward }) {
-            model.selectedOlympianReward = choices.olympian.first?.id ?? ""
+        if !choices.olympian.contains(where: { $0.id == model.boonCatalog.selectedOlympianReward }) {
+            model.boonCatalog.selectedOlympianReward = choices.olympian.first?.id ?? ""
         }
-        if !choices.pickups.contains(where: { $0.id == model.selectedPickupReward }) {
-            model.selectedPickupReward = choices.pickups.first?.id ?? ""
+        if !choices.pickups.contains(where: { $0.id == model.boonCatalog.selectedPickupReward }) {
+            model.boonCatalog.selectedPickupReward = choices.pickups.first?.id ?? ""
         }
-        if !choices.special.contains(where: { $0.id == model.selectedSpecialReward }) {
-            model.selectedSpecialReward = choices.special.first?.id ?? ""
+        if !choices.special.contains(where: { $0.id == model.boonCatalog.selectedSpecialReward }) {
+            model.boonCatalog.selectedSpecialReward = choices.special.first?.id ?? ""
         }
     }
 
     private func rewardSpawningPanel(_ choices: RewardChoices) -> some View {
         let rewards = choices.special
-        let opensChoice = rewards.first { $0.id == model.selectedSpecialReward }?.kind == "native_choice"
+        let opensChoice = rewards.first { $0.id == model.boonCatalog.selectedSpecialReward }?.kind == "native_choice"
         return VStack(spacing: 1) {
-            spawnRow(title: text("hades2.spawn.olympianBoons"), icon: ShortcutAction.spawnOlympian.icon, options: choices.olympian, selection: $model.selectedOlympianReward, shortcut: .spawnOlympian, actionEnabled: model.canSpawnBoon(model.selectedOlympianReward, for: .presentation), onAction: model.spawnBoon)
-            spawnRow(title: text("hades2.spawn.pickupRewards"), icon: ShortcutAction.spawnPickup.icon, options: choices.pickups, selection: $model.selectedPickupReward, shortcut: .spawnPickup, actionEnabled: model.canSpawnBoon(model.selectedPickupReward, for: .presentation), onAction: model.spawnBoon)
+            spawnRow(title: text("hades2.spawn.olympianBoons"), icon: ShortcutAction.spawnOlympian.icon, options: choices.olympian, selection: Bindable(model.boonCatalog).selectedOlympianReward, shortcut: .spawnOlympian, actionEnabled: model.canSpawnBoon(model.boonCatalog.selectedOlympianReward, for: .presentation), onAction: model.spawnBoon)
+            spawnRow(title: text("hades2.spawn.pickupRewards"), icon: ShortcutAction.spawnPickup.icon, options: choices.pickups, selection: Bindable(model.boonCatalog).selectedPickupReward, shortcut: .spawnPickup, actionEnabled: model.canSpawnBoon(model.boonCatalog.selectedPickupReward, for: .presentation), onAction: model.spawnBoon)
             spawnRow(
                 title: text("hades2.spawn.characterRewards"),
                 icon: ShortcutAction.spawnSpecial.icon,
                 options: rewards,
-                selection: $model.selectedSpecialReward,
+                selection: Bindable(model.boonCatalog).selectedSpecialReward,
                 shortcut: .spawnSpecial,
                 actionEnabled: model.canPerformSelectedSpecialReward(for: .presentation),
                 actionTitleKey: opensChoice ? "hades2.spawn.open" : "hades2.spawn.generate",
