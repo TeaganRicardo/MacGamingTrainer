@@ -230,7 +230,7 @@ final class DeadCellsLiveSession {
                       observation.outcome == "-" || observation.outcome == "blocked" else { return .contradicted }
                 return .accepted
             })
-        } catch let refused as Refused where refused.refusal == .notInRun {
+        } catch let refused as Refused where refused.refusal == .notInRun || refused.refusal == .notStarted {
             // Nothing may be written to the last run now.
             if let owner = session.binding, let previous = session.observed {
                 try? session.observe(previous, for: owner, verifiedReady: false)
