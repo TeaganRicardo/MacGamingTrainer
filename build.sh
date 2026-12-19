@@ -272,17 +272,8 @@ ACCENT_COLOR_NAME="AccentColor"
 ACTOOL="$(xcrun --find actool 2>/dev/null || true)"
 [[ -n "$ACTOOL" ]] || { echo "Xcode developer tools must provide actool." >&2; exit 1; }
 ASSET_INFO_PLIST="$GENERATED_DIR/asset-catalog-info.plist"
-"$ACTOOL" "$ASSET_CATALOG" \
-    --compile "${CONTENTS}/Resources" \
-    --platform macosx \
-    --minimum-deployment-target "$MIN_MACOS" \
-    --accent-color "$ACCENT_COLOR_NAME" \
-    --output-partial-info-plist "$ASSET_INFO_PLIST" \
-    --errors --warnings --output-format human-readable-text
-[[ -f "${CONTENTS}/Resources/Assets.car" ]] || { echo "Asset catalog compilation produced no Assets.car." >&2; exit 1; }
-[[ "$(plutil -extract NSAccentColorName raw -o - "$ASSET_INFO_PLIST" 2>/dev/null || true)" == "$ACCENT_COLOR_NAME" ]] || {
-    echo "Asset catalog compilation did not declare the application accent color." >&2; exit 1;
-}
+"$PYTHON" "$ROOT/Tools/app_asset_catalog.py" "$ACTOOL" "$ASSET_CATALOG" \
+    "${CONTENTS}/Resources" "$ASSET_INFO_PLIST" "$SDK" "$MIN_MACOS" "$ACCENT_COLOR_NAME"
 
 HAS_ICON=0
 if [[ -f "$ROOT/AppIcon.icns" ]]; then
