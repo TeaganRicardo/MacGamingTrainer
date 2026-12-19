@@ -1,7 +1,7 @@
 import SwiftUI
 import TrainerCore
 
-extension HadesTrainerModel {
+extension HadesModel {
     /// Hero-owned value edits retain the Hero observed when editing began.
     /// Permanent resource edits commit against the loaded save. Both kinds of
     /// live draft expire when the runtime retires those owners, even at the same PID.

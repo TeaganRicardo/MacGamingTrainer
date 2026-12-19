@@ -92,7 +92,7 @@ func wait(_ reason: String, _ test: () -> Bool) {
 // A counter isolates the native action guard from the model's own refusal.
 // A real Return equivalent must activate the same control on both sides.
 private struct KeyboardActionProbe: View {
-    let model: HadesTrainerModel
+    let model: HadesModel
     let perform: () -> Void
     var body: some View {
         TrainerSecondaryActionButton(title: "Test Return", enabled: model.shortcutUnavailableReason(.openSellTraits, for: .presentation) == nil, action: perform)
@@ -122,7 +122,7 @@ private struct KeyboardActionProbe: View {
         )
         let model = makeFixtureModel(HadesGameModule.self, session: session, logSink: TrainerLogSink(url: hostLog),
             backendScriptURL: worker) {
-            HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
+            HadesModel(services: $0, defaults: InMemoryDefaults(),
                 runLogDirectoryURL: worker.deletingLastPathComponent(), hotkeyFeedback: { feedback.append($0) })
         }
         defer { session.stop() }
@@ -141,7 +141,7 @@ private struct KeyboardActionProbe: View {
         let search = HadesGameModule.workbenchSearch(model: model)!
         let coldModel = makeFixtureModel(HadesGameModule.self, session: TrainerBackendSession(bundledFor: HadesGameModule.descriptor),
             logSink: TrainerLogSink(url: hostLog)) {
-            HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
+            HadesModel(services: $0, defaults: InMemoryDefaults(),
                 runLogDirectoryURL: worker.deletingLastPathComponent())
         }
         // A retired room may not supply a Hero or last-seen values. A subsequent
@@ -230,7 +230,7 @@ private struct KeyboardActionProbe: View {
                 targetMonitor: TrainerTargetProcessMonitor(snapshot: {
                     .init(isRunning: false, launchGeneration: 0)
                 }), localization: observationLocalization,
-                makeModel: { HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
+                makeModel: { HadesModel(services: $0, defaults: InMemoryDefaults(),
                     runLogDirectoryURL: observationWorker.deletingLastPathComponent(),
                     hotkeyFeedback: { shortcutResponses.append($0) }) })
             defer { observationSession.stop() }
@@ -249,7 +249,7 @@ private struct KeyboardActionProbe: View {
                 .environmentObject(observationLocalization).trainerTheme(.standard))
             window.contentView = host
             defer { window.close() }
-            let expected = ["HadesTrainerView", "HadesValuesSection", "HadesCommonControlsSection",
+            let expected = ["HadesView", "HadesValuesSection", "HadesCommonControlsSection",
                             "HadesBoonsSection", "HadesResourcesSection", "HadesRoomsPanel",
                             "HadesManagementSection"]
             wait("workbench observation: all views mounted") {
@@ -478,7 +478,7 @@ private struct KeyboardActionProbe: View {
             condition("the rendered Sell Boons action restored after reply") { HadesSectionProbe.sellStates.last == true }
             let connectedRefresh = HadesSectionProbe.counts
             print("hades_observation connected_refresh \(connectedRefresh.sorted { $0.key < $1.key }) host_publishes=\(hostPublishes)")
-            check(connectedRefresh["HadesTrainerView"] == nil
+            check(connectedRefresh["HadesView"] == nil
                     && connectedRefresh["HadesValuesSection"] == nil
                     && connectedRefresh["HadesCommonControlsSection"] == nil,
                   "connected Refresh re-evaluated the page or unrelated sections: \(connectedRefresh)")
@@ -755,7 +755,7 @@ private struct KeyboardActionProbe: View {
             print("connected_toggle held=\(heldViews) all=\(HadesSectionProbe.counts) sell=\(HadesSectionProbe.sellStates) switch=\(HadesSectionProbe.switchStates)")
             check(observed.settings.isActive(.invincibility) && observed.canOpenSellTraitsAction
                   && !HadesSectionProbe.switchStates.isEmpty && HadesSectionProbe.switchStates.allSatisfy { $0 }
-                  && HadesSectionProbe.counts["HadesTrainerView"] == nil,
+                  && HadesSectionProbe.counts["HadesView"] == nil,
                   "connected switch regressed or page re-evaluated during a confirmed toggle")
             // The page frame owns the page environment. Rebuilding it updates
             // every control, even when no section body runs.
@@ -845,7 +845,7 @@ private struct KeyboardActionProbe: View {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            let host = NSHostingView(rootView: HadesTrainerView(model: model)
+            let host = NSHostingView(rootView: HadesView(model: model)
                 .environmentObject(localization).trainerTheme(.standard))
             window.contentView = host
             defer { window.close() }
@@ -908,7 +908,7 @@ private struct KeyboardActionProbe: View {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            let host = NSHostingView(rootView: HadesTrainerView(model: model)
+            let host = NSHostingView(rootView: HadesView(model: model)
                 .environmentObject(localization).trainerTheme(.standard))
             window.contentView = host
             defer { window.close() }
@@ -964,7 +964,7 @@ private struct KeyboardActionProbe: View {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: viewportWidth, height: 3000),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            let host = NSHostingView(rootView: HadesTrainerView(model: model)
+            let host = NSHostingView(rootView: HadesView(model: model)
                 .frame(width: viewportWidth).environmentObject(localization).trainerTheme(.standard))
             window.contentView = host
             defer { window.close() }
@@ -1241,7 +1241,7 @@ private struct KeyboardActionProbe: View {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 2400),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            let host = NSHostingView(rootView: HadesTrainerView(model: model).frame(width: 760)
+            let host = NSHostingView(rootView: HadesView(model: model).frame(width: 760)
                 .environmentObject(localization).trainerTheme(.standard))
             window.contentView = host
             defer { window.close() }
@@ -1311,12 +1311,12 @@ private struct KeyboardActionProbe: View {
 '''
 
 OBSERVATION_VIEWS = {
-    "HadesTrainerView": "HadesTrainerView.swift",
+    "HadesView": "HadesView.swift",
     "HadesValuesSection": "Views/HadesValuesSection.swift",
     "HadesCommonControlsSection": "Views/HadesCommonControlsSection.swift",
     "HadesBoonsSection": "Views/HadesBoonsSection.swift",
     "HadesResourcesSection": "Views/HadesResourcesSection.swift",
-    "HadesRoomsPanel": "HadesRoomsPanel.swift",
+    "HadesRoomsPanel": "Views/HadesRoomsPanel.swift",
     "HadesManagementSection": "Views/HadesManagementSection.swift",
 }
 

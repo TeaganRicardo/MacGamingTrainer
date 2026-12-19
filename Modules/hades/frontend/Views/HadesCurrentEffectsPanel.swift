@@ -3,7 +3,7 @@ import SwiftUI
 import TrainerCore
 
 struct HadesCurrentEffectsPanel: View {
-    let model: HadesTrainerModel
+    let model: HadesModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var search = ""
@@ -199,7 +199,7 @@ private struct HadesCurrentTraitPlaceholderRow: View {
 }
 
 private struct HadesCurrentTraitRow: View {
-    let model: HadesTrainerModel
+    let model: HadesModel
     let trait: HadesCurrentTrait
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
@@ -226,7 +226,7 @@ private struct HadesCurrentTraitRow: View {
         return rarities[index + 1]
     }
 
-    init(model: HadesTrainerModel, trait: HadesCurrentTrait) {
+    init(model: HadesModel, trait: HadesCurrentTrait) {
         self.model = model
         self.trait = trait
         let catalogEntry = model.boons.catalog.first { $0.id == trait.name }
