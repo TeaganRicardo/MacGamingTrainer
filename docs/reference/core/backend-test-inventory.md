@@ -265,6 +265,12 @@ fields. The separate legacy pass decodes the same generated corpus and
 checks both Swift outputs; Python-authored edit comparisons still run.
 This does not remove the Python adapter import from the outer test.
 
+The [native-source refresh fixture](../../../Modules/hades2/tests/hades2_save_native_source_refresh.py)
+counts real reads in the Swift Save-only worker. Warm searches reuse parsed
+source evidence without reusing another save's observations. In-place edits,
+replacement, membership changes and StoryReset verification refresh evidence;
+each deliberate Detail still reads and hashes the selected files.
+
 **Dead Cells (#1530).** Offline Save, settings, profiles, catalog and
 Workshop coverage no longer imports the retired Python adapter. See the
 [remaining Dead Cells imports](#remaining-dead-cells-legacy-imports-1530)

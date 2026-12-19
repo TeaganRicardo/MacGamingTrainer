@@ -36,6 +36,7 @@ from hades2_save_field_meanings import exercise as check_field_meanings
 from hades2_save_gift_transactions import exercise as check_gift_transactions
 from hades2_save_history import exercise as check_history
 from hades2_save_history_mutations import exercise as check_history_mutations
+from hades2_save_native_source_refresh import exercise as check_source_refresh
 from hades2_save_arcana_equipment import exercise as check_arcana_equipment
 from hades2_save_narrative_edits import exercise as check_narrative_edits
 from hades2_save_permanent_progression import exercise as check_permanent_progression
@@ -351,6 +352,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("history_mutations", check_history_mutations, worker),
         ("arcana_equipment", check_arcana_equipment, worker),
         ("narrative_edits", check_narrative_edits, worker),
+        ("native_source_refresh", check_source_refresh, worker),
         ("permanent_progression", check_permanent_progression, worker),
         ("quest_workflow", check_quest_workflow, worker),
         ("resource_mutations", check_resource_mutations, worker),
