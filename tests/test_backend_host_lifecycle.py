@@ -254,6 +254,7 @@ class BackendHostLifecycle(unittest.TestCase):
         ), encoding="utf-8")
         compile_swift_test(
             modules=[portable_runtime_core_module(ROOT)],
+            support_flags=("-parse-as-library", "-swift-version", "6", "-strict-concurrency=complete"),
             harness_sources=[
                 ROOT / "ContractFixtures/reference_module/frontend/Generated/ReferenceFixtureCommand.generated.swift",
                 harness,

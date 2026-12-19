@@ -62,7 +62,7 @@ enum BackendTargetScope {
 
 /// The Host creates the private directory. The selected worker opens that same
 /// directory. Both endpoints use identical atomic publication and consumption.
-class BackendFileChannel {
+final class BackendFileChannel: Sendable {
     let directory: URL
     let inlineBytes: Int
     private let descriptor: Int32
