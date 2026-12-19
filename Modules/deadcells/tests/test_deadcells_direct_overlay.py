@@ -55,6 +55,7 @@ from hl_bytecode import (  # noqa: E402
     ParamTypeDef,
     ProtoDef,
     Reg,
+    RegList,
     Type,
     VarInt,
     decode_debug_bytes,
@@ -205,6 +206,11 @@ def _make_hotpatch_bytecode() -> tuple[bytes, bytes]:
     is populated by the fixture, so rt->compareFun becomes a native code pointer;
     the patched Boot.update (findex 2) compares two String registers with JEq,
     forcing jit.c:2126/2141 through the compareFun path.
+
+    It then creates a StockFirst and an OverlayFirst and calls a method on each.
+    Neither class has an instance when the overlay is installed; the fixture
+    creates the first StockFirst from stock code and leaves the first
+    OverlayFirst to the overlay.
     """
     code = Bytecode()
     code.version = VarInt(4)
@@ -221,7 +227,8 @@ def _make_hotpatch_bytecode() -> tuple[bytes, bytes]:
     def add_str(value: str) -> sIndex:
         return code.add_string(value)
 
-    # 0 void, 1 i32, 2 hbytes, 3 hdyn, 4 String, 5 Unproto, 6 compare fun, 7 boot fun.
+    # 0 void, 1 i32, 2 hbytes, 3 hdyn, 4 String, 5 Unproto, 6 compare fun, 7 boot fun,
+    # 8 StockFirst, 9 its method fun, 10 OverlayFirst, 11 its method fun.
     code.types = [Type(HVOID, None), Type(HI32, None), Type(HBYTES, None), Type(HDYN, None)]
     t_string = len(code.types)
     code.types.append(Type(HOBJ, Obj(
@@ -237,6 +244,15 @@ def _make_hotpatch_bytecode() -> tuple[bytes, bytes]:
     code.types.append(Type(HFUN, Fun([tIndex(t_string), tIndex(3)], tIndex(1))))
     t_boot_fun = len(code.types)
     code.types.append(Type(HFUN, Fun([tIndex(t_string), tIndex(t_string)], tIndex(1))))
+    late_classes: list[tuple[int, int]] = []
+    for findex, name in ((3, "StockFirst"), (4, "OverlayFirst")):
+        t_class = len(code.types)
+        code.types.append(Type(HOBJ, Obj(
+            name=add_str(name), super=tIndex(-1), global_value=VarInt(0), fields=[],
+            proto=[ProtoDef(add_str("poke"), VarInt(findex), VarInt(0))], bindings=[])))
+        code.types.append(Type(HFUN, Fun([tIndex(t_class)], tIndex(1))))
+        late_classes.append((findex, t_class))
+    t_stock_first, t_overlay_first = (t_class for _, t_class in late_classes)
 
     def add_fn(findex: int, type_index: int, regs: list[int], ops: list[Opcode]) -> None:
         dbg = DebugInfo(encode_debug_pairs([(0, i + 1) for i in range(len(ops))]), len(ops))
@@ -249,12 +265,19 @@ def _make_hotpatch_bytecode() -> tuple[bytes, bytes]:
                                 Opcode("Ret", {"ret": Reg(0)})])
     add_fn(1, t_cmp_fun, [t_string, 3, 1], [Opcode("Int", {"dst": Reg(2), "ptr": VarInt(0)}),
                                              Opcode("Ret", {"ret": Reg(2)})])
-    add_fn(2, t_boot_fun, [t_string, t_string, 1], [
+    add_fn(2, t_boot_fun, [t_string, t_string, 1, t_stock_first, t_overlay_first, 1], [
         Opcode("Int", {"dst": Reg(2), "ptr": VarInt(0)}),
         Opcode("JEq", {"a": Reg(0), "b": Reg(1), "offset": VarInt(1)}),
         Opcode("Int", {"dst": Reg(2), "ptr": VarInt(0)}),
+        Opcode("New", {"dst": Reg(3)}),
+        Opcode("CallMethod", {"dst": Reg(5), "field": VarInt(0), "args": RegList([Reg(3)])}),
+        Opcode("New", {"dst": Reg(4)}),
+        Opcode("CallMethod", {"dst": Reg(5), "field": VarInt(0), "args": RegList([Reg(4)])}),
         Opcode("Ret", {"ret": Reg(2)}),
     ])
+    for findex, t_class in late_classes:
+        add_fn(findex, t_class + 1, [t_class, 1], [Opcode("Int", {"dst": Reg(1), "ptr": VarInt(0)}),
+                                                   Opcode("Ret", {"ret": Reg(1)})])
     code.global_types = [tIndex(1)]
     stock_raw = code.serialise()
     overlay = Bytecode.from_bytes(stock_raw)
@@ -624,6 +647,7 @@ class DirectOverlayTests(unittest.TestCase):
         self.assertGreaterEqual(result["unprotoType"], 0)
         self.assertTrue(result["sawNullC2hl"])
         self.assertTrue(result.get("executedBoot"))
+        self.assertTrue(result.get("sharedClassTables"))
         if platform.system() == "Darwin":
             self.assertTrue(result["realTrampolines"])
 
