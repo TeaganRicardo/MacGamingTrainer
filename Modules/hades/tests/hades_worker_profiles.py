@@ -1,20 +1,68 @@
-"""Compare Hades preset mutations through BackendProcess against isolated Python state."""
+"""Check Hades offline profiles/preferences against the pre-migration wire and disk contract."""
 
 from datetime import datetime
+import gzip
+from hashlib import sha256
 import json
-from unittest.mock import patch
-
-from core.adapter import GameAdapterContext
-from core.protocol import JsonlRequestRouter
-from games.hades import config
-from games.hades.adapter import HadesAdapter
-from games.hades.profiles import HadesProfileStore
-from games.hades.recovery import HadesRecoveryJournal
-from games.hades.schema import DEFAULT_FEATURES
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
 
 
-def check_profile_worker(root, manifest, host, invoke, records):
-    native, oracle = root / "swift-profiles", root / "python-profiles"
+# Historical input domains and defaults, independent of the current implementation.
+FEATURES = {
+    **dict.fromkeys(("invincibility", "infiniteMoney", "infiniteRerolls", "fullGodGauge", "infiniteHealth",
+                     "infiniteAmmo", "forceEnableRerolls", "autoFishing", "freezeTightDeadline",
+                     "boonRarityEnabled", "moneyMultiplierEnabled", "resourceMultiplierEnabled"), False),
+    "damageMultiplier": 1, "incomingDamageMultiplier": 1, "moveSpeedMultiplier": 1, "attackSpeedMultiplier": 1,
+    "dashBonus": 0, "dodgeBonus": 0, "dashIntervalMultiplier": 1, "criticalBonus": 0,
+    "enemyProjectileSpeedMultiplier": 1, "enemyHealthMultiplier": 1, "attackHitboxMultiplier": 1,
+    "specialHitboxMultiplier": 1, "castDurationMultiplier": 1, "moneyMultiplier": 2, "resourceMultiplier": 2,
+}
+
+
+def preference_records():
+    current = {**FEATURES, "boonRarityTarget": "Heroic", "boonForceLegendary": True, "boonForceDuo": False,
+               "fishingChance": 0, "chaosGateChance": 12.5, "gameSpeed": 1.25, "healthLock": {"current": 8, "max": 10},
+               "moneyLock": None, "rerollsLock": 0, "resourceLocks": {"Gems": 4}}
+    legacy = dict(invincibility=True, moneyNoDecrease=True, rerollsNoDecrease=False, fullGodGauge=False,
+                  damageMultiplier=2, moveSpeedMultiplier=3, attackSpeedMultiplier=4, dashBonus=5)
+    records = {
+        "Current": {"schemaVersion": 10, "features": current, "shortcuts": {"_layoutVersion": 1}},
+        "旧版": {"schemaVersion": 1, "features": legacy},
+        "Future": {"schemaVersion": 11},
+        "Invalid": {"schemaVersion": 10, "features": dict(current, gameSpeed=True)},
+    }
+    previous = dict(current)
+    for version, omitted in [
+        (9, ["attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier"]),
+        (8, ["criticalBonus", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier"]),
+        (7, ["dodgeBonus", "dashIntervalMultiplier"]),
+        (6, ["autoFishing", "freezeTightDeadline"]),
+        (5, ["moneyMultiplierEnabled", "resourceMultiplierEnabled", "moneyMultiplier", "resourceMultiplier", "resourceLocks"]),
+        (4, ["fishingChance", "chaosGateChance"]),
+        (3, ["boonForceLegendary", "boonForceDuo"]),
+    ]:
+        previous = {key: value for key, value in previous.items() if key not in omitted}
+        records[str(version)] = {"schemaVersion": version, "features": previous}
+    aliases = {"infiniteHealth": "fullHealth", "infiniteMoney": "moneyNoDecrease",
+               "infiniteRerolls": "rerollsNoDecrease", "forceEnableRerolls": "forceRerolls"}
+    records["2"] = {"schemaVersion": 2, "features": {aliases.get(key, key): val for key, val in previous.items()}}
+    return records
+
+
+def check_profile_worker(native, run, records):
+    directory = native / "Library/Application Support/MacGamingTrainer/hades"
+    folder = directory / "profiles"
+    folder.mkdir(parents=True)
+    fixture = Path(__file__).with_name("fixtures") / "hades_profile_contract.json.gz"
+    with gzip.open(fixture, "rt", encoding="utf-8") as source:
+        archived = iter(json.load(source)["batches"])
+    stamps = {}
+
+    def profile(name):
+        return folder / (sha256(name.encode()).hexdigest() + ".json")
+
     chord = {"keyCode": 1, "modifiers": 256, "keyLabel": "S"}
     legacy = {"moneyNoDecrease": chord, "fullHealth": chord, "infiniteHealth": dict(chord, keyCode=2)}
     future = dict(records["Future"], opaque={"name": "nested", "n": 2**69})
@@ -22,53 +70,54 @@ def check_profile_worker(root, manifest, host, invoke, records):
     rows["Wide"] = dict(future, schemaVersion=2**64 + 1)
     rows["Huge"] = dict(future, schemaVersion=10**32 - 1)
     rows["Opaque"] = dict(records["Current"], shortcuts={"_layoutVersion": 42, "unknown": {"n": 2**69}})
-    context = GameAdapterContext.from_manifest(manifest, home=oracle)
-    store = HadesProfileStore(context.data_dir / "profiles")
-    total = 0
     rows["Locked"] = dict(records["Current"], features=dict(records["Current"]["features"], moneyLock=0))
-    for home in (native, oracle):
-        profiles = HadesProfileStore(GameAdapterContext.from_manifest(manifest, home=home).data_dir / "profiles")
-        profiles.root.mkdir(parents=True)
-        for name, fields in rows.items():
-            document = {"gameID": "hades", "name": name, "updatedAt": "2026-12-12", **fields}
-            profiles.path(name).write_text(json.dumps(document))
-
-    def documents(home):
-        directory = GameAdapterContext.from_manifest(manifest, home=home).data_dir
-        return {p.relative_to(directory): json.loads(p.read_text()) for p in directory.rglob("*.json")}
+    for name, fields in rows.items():
+        document = {"gameID": "hades", "name": name, "updatedAt": "2026-12-12", **fields}
+        profile(name).write_text(json.dumps(document))
 
     def request(command, name=None, **params):
         if name is not None:
             params["name"] = name
         return {"command": command, "params": params}
 
+    total = 0
+
+    def expand(value):
+        if isinstance(value, list):
+            return [expand(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        fields = {key: expand(item) for key, item in value.items()}
+        if fields.get("updatedAt") == "$save-time":
+            fields["updatedAt"] = stamps[fields["name"]]
+        return fields
+
     def compare(*batch):
         nonlocal total
         total += len(batch)
         for n, item in enumerate(batch):
             item.setdefault("id", str(n))
-        actual = invoke(native, host, batch)["replies"]
-        with patch.object(config, "HOME", oracle), patch("logging.exception"):
-            adapter = HadesAdapter(context, runtime=object(), locate_process=lambda: None,
-                                   recovery=HadesRecoveryJournal(context.data_dir / "runtime-request.json"))
-            router = JsonlRequestRouter(adapter, save_data_root=oracle / "save", target_running_probe=lambda: False)
-            for item, result in zip(batch, actual, strict=True):
-                # Preserve the worker's clock for Python's independent write.
-                if item["command"] == "save_profile" and result["ok"]:
-                    name = item["params"]["name"].strip()
-                    stamp = next(row["updatedAt"] for row in result["result"]["profiles"] if row["name"] == name)
-                    assert datetime.fromisoformat(stamp).tzinfo
-                    adapter.profiles._store._timestamp = lambda stamp=stamp: stamp
-                expected = router.handle(item)
-                for receipt in (result, expected):
-                    if "error" in receipt:
-                        receipt["error"].pop("diagnostic", None)  # OS and codec messages differ.
-                assert result == expected, (item, result, expected)
-        assert documents(native) == documents(oracle)
+        actual = run(*batch)
+        contract = next(archived)
+        for item, reply, vector in zip(batch, actual, contract["replies"], strict=True):
+            if item["command"] == "save_profile" and reply["ok"]:
+                name = item["params"]["name"].strip()
+                stamp = next(row["updatedAt"] for row in reply["result"]["profiles"] if row["name"] == name)
+                assert datetime.fromisoformat(stamp).tzinfo
+                stamps[name] = stamp
+            # Error code, presentation and arguments are stable, not the OS diagnostic.
+            if "error" in reply:
+                reply = {**reply, "error": {key: value for key, value in reply["error"].items() if key != "diagnostic"}}
+            wanted = expand(vector)
+            assert reply == wanted, (item, {key: (reply.get(key), wanted.get(key)) for key in reply.keys() | wanted.keys()
+                                            if reply.get(key) != wanted.get(key)})
+        documents = {path.relative_to(directory).as_posix(): json.loads(path.read_bytes())
+                     for path in directory.rglob("*.json")}
+        assert documents == expand(contract["documents"]), (batch[-1], documents)
         return actual
 
     replay = request("load_profile", "旧版")
-    future_id = store.path("Future").stem
+    future_id = profile("Future").stem
     manage = "manage_newer_profile"
     replies = compare(
         request("status"), request("save_profile", "default"),
@@ -83,16 +132,16 @@ def check_profile_worker(root, manifest, host, invoke, records):
         request(manage, profileId=future_id, action="export"),
         request(manage, "Copy", profileId=future_id, action="copy"),
         request(manage, "Copy", profileId=future_id, action="copy"),
-        request(manage, profileId=store.path("Copy").stem, action="export"),
+        request(manage, profileId=profile("Copy").stem, action="export"),
         request(manage, profileId=future_id, action="delete"),
         request(manage, profileId=future_id, action="delete"), request(manage, profileId="../other", action="copy"),
     )
     compare(
-        *(request(manage, action="export", profileId=store.path(name).stem) for name in ("Wide", "Huge")),
+        *(request(manage, action="export", profileId=profile(name).stem) for name in ("Wide", "Huge")),
         *(request(action, "Wide") for action in ("load_profile", "save_profile", "delete_profile")),
-        request(manage, "Wide Copy", action="copy", profileId=store.path("Wide").stem),
-        request(manage, action="export", profileId=store.path("Wide Copy").stem),
-        request(manage, action="delete", profileId=store.path("Wide Copy").stem),
+        request(manage, "Wide Copy", action="copy", profileId=profile("Wide").stem),
+        request(manage, action="export", profileId=profile("Wide Copy").stem),
+        request(manage, action="delete", profileId=profile("Wide Copy").stem),
     )
     assert replies[2]["result"]["shortcuts"] == {"infiniteMoney": chord, "infiniteHealth": dict(chord, keyCode=2)}
     compare(request("status"), request("load_profile", "预设"), request("status"))
@@ -102,7 +151,7 @@ def check_profile_worker(root, manifest, host, invoke, records):
         return request("set_feature", feature=key, value=value)
 
     edits = [request("load_profile", "Locked")]
-    for key, initial in DEFAULT_FEATURES.items():
+    for key, initial in FEATURES.items():
         boolean = type(initial) is bool
         edits.extend([set_feature(key, True if boolean else 3), set_feature(key, 1 if boolean else True)])
     for key, values in {
@@ -131,16 +180,12 @@ def check_profile_worker(root, manifest, host, invoke, records):
     compare(request("status"), request("disable_all"), request("status"))
     compare(request("status"), request("load_profile", "Edited"), request("reload_preferences"))
     for name in ("Invalid", "Future"):
-        for home in (native, oracle):
-            folder = GameAdapterContext.from_manifest(manifest, home=home).data_dir
-            (folder / "preferences.json").write_text(json.dumps(records[name]))
+        (directory / "preferences.json").write_text(json.dumps(records[name]))
         compare(set_feature("dashBonus", 2), request("save_profile", "Current"),
                 request("load_profile", "Current"), request("status"), request("disable_all"), request("status"))
     # Offline edits keep an unresolved live request intact, including after restart.
-    for home in (native, oracle):
-        folder = GameAdapterContext.from_manifest(manifest, home=home).data_dir
-        (folder / "preferences.json").write_text(json.dumps(records["旧版"]))
-        (folder / "runtime-request.json").write_text(json.dumps({"pid": 77, "identity": "fixture", "method": "set_feature"}))
+    (directory / "preferences.json").write_text(json.dumps(records["旧版"]))
+    (directory / "runtime-request.json").write_text(json.dumps({"pid": 77, "identity": "fixture", "method": "set_feature"}))
     edit = set_feature("gameSpeed", 1.25)
     compare(edit, set_feature("gameSpeed", 2), edit, request("status"))
     restarted = compare(request("status"), request("reload_preferences"))
@@ -148,24 +193,38 @@ def check_profile_worker(root, manifest, host, invoke, records):
     assert restarted[0]["result"]["features"]["gameSpeed"]["desired"] == 2
 
     # §10.1: unlike the legacy writer, never clobber unreadable version metadata.
-    directory = GameAdapterContext.from_manifest(manifest, home=native).data_dir
+    assert next(archived, None) is None, "Unexercised profile contract batches"
     preferences = directory / "preferences.json"
-    profiles = HadesProfileStore(directory / "profiles")
     bad = [b"{}", b'{"schemaVersion":0}', b'{"schemaVersion":true}', b'{"schemaVersion":-1}', b'{"schemaVer']
     attempts = []
     for i, raw in enumerate(bad):
         preferences.write_bytes(raw)
         writes = [dict(request("load_profile", "Current"), id="load"),
                   dict(set_feature("dashBonus", 2), id="edit"), dict(request("disable_all"), id="reset")]
-        assert all(not r["ok"] for r in invoke(native, host, writes)["replies"])
+        assert all(not r["ok"] for r in run(*writes))
         assert preferences.read_bytes() == raw, raw
         name = f"Invalid-{i}"
-        profiles.path(name).write_bytes(raw)
+        profile(name).write_bytes(raw)
         for command in ("load_profile", "save_profile", "delete_profile"):
             attempts.append(dict(request(command, name), id=str(len(attempts))))
     preferences.write_text(json.dumps(records["旧版"]))
-    assert all(not r["ok"] for r in invoke(native, host, attempts)["replies"])
+    assert all(not r["ok"] for r in run(*attempts))
     for i, raw in enumerate(bad):
-        assert profiles.path(f"Invalid-{i}").read_bytes() == raw
-    print(f"Hades Swift profiles and preferences: {total} Host receipts and persisted documents matched Python; "
+        assert profile(f"Invalid-{i}").read_bytes() == raw
+    print(f"Hades Swift profiles and preferences: {total} worker replies and persisted documents matched the independent contract; "
           f"{len(attempts) + len(bad) * len(writes)} unreadable-version requests refused with bytes intact")
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().with_name("fixtures")))
+    from hades_storage_contract import exchange
+
+    host, worker, manifest = map(Path, sys.argv[1:4])
+    with TemporaryDirectory(prefix="hades-profiles-") as temporary:
+        home = Path(temporary).resolve()
+
+        def run(*batch):
+            return exchange(home, host, worker, manifest, *batch)
+
+        check_profile_worker(home, run, preference_records())
+    assert not {"core", "games", "debugger"}.intersection(sys.modules)
