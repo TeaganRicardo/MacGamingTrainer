@@ -1,37 +1,40 @@
-"""Compare paired Mirror unlocks against Python without using personal saves."""
+"""Verify paired Mirror unlocks and exact Progression save bytes."""
 
 import json
 from pathlib import Path
 
-from games.hades import save_values
-from games.hades.save_document import HadesSaveDocument, HadesSaveValueError, encode_lua
-from games.hades.save_workspace import HadesSaveWorkspace
-from hades_save import Entries, RawNumber, build_save
-from hades_save_comparison import compare_stored_rows, environment
+from hades_save import Entries, RawNumber, build_save, check_edited_save, roots
+from hades_save_evidence import captured_results, check_results, typed_counter, verified_checkpoint
 
 
-def check_mirror(home, saves, service, request, run):
+def check_mirror(saves, snapshots, request, run):
     catalog = Path(__file__).resolve().parents[2] / "data/save_catalog.json"
     data = json.loads(catalog.read_text())
     pairs = data["mirrorRows"]
     ids = [f"mirror:{n}" for n in range(1, len(pairs) + 1)]
     source = {"rootId": "main", "relativePath": "Profile1.sav"}
     target = {"rootId": "main", "relativePath": "Profile2.sav"}
-    oracle, py_service = environment(home / "mirror", running=True)
+    # Historical bilingual projections and receipts with only request-local IDs normalized.
+    evidence = captured_results("hades_save_mirror_receipts.json.gz")
     state = {"GameState": {"Resources": {"MetaPoints": 5}, "Future": Entries([("dup", 1), ("dup", 2)])}}
     extra = (b"\xff", RawNumber("010000000000f87f"), None)
     initial = build_save(state=state, extra=extra)
-    for folder in (oracle, saves):
-        (folder / "Profile1.sav").write_bytes(initial)
+    (saves / "Profile1.sav").write_bytes(initial)
+    (saves / "Profile2.sav").write_bytes(build_save(352))
 
     def edit(label, command, **params):
         return request(label, "save_editor_" + command, workspaceId="$open", baselineGeneration="$open", **params)
 
     def stage(label, key, value):
-        return edit(label, "stage", entryId=key, operation="set", value=save_values.typed(value))
+        wire_value = {"luaType": "string", "value": value} if isinstance(value, str) else typed_counter(value)
+        return edit(label, "stage", entryId=key, operation="set", value=wire_value)
 
-    def projected(ws, **params):
-        return ws.query(domain="progression", limit=200, **params)["rows"]
+    def normalized(value, opened):
+        return json.loads(json.dumps(value).replace(opened["baselineGeneration"], "$generation")
+                          .replace(opened["workspaceId"], "$workspace"))
+
+    def snapshot_ids():
+        return {manifest.parent.name for manifest in snapshots.glob("*/manifest.json")}
 
     first, second = (data["names"][key] for key in pairs[0])
     searches = [("en", first["zh-CN"]), ("zh-CN", second["en"].upper()),
@@ -39,7 +42,7 @@ def check_mirror(home, saves, service, request, run):
 
     # Create all pairs on a missing owner, then switch them all off after a new open.
     for enabled, selected in [(True, source), (False, target)]:
-        snapshot_count = len(service.list_state()["snapshots"])
+        before_snapshots = snapshot_ids()
         previous = (saves / "Profile2.sav").read_bytes()
         apply = edit("apply", "apply", draftEntryIds=[ids[0], "resource:MetaPoints"])
         batch = [
@@ -61,73 +64,56 @@ def check_mirror(home, saves, service, request, run):
         by_id = {reply["id"]: reply for reply in replies}
         assert not by_id["wrong-type"]["ok"] and not by_id["unknown"]["ok"]
         results = {key: reply["result"] for key, reply in by_id.items() if reply["ok"]}
-        ws = HadesSaveWorkspace.open(py_service, source=selected, target=target)
-        generation = ws.baseline_generation
-
-        def normalized(expected):
-            return json.loads(json.dumps(expected).replace(generation, results["open"]["baselineGeneration"]))
-
-        for label, language in (("english", "en"), ("chinese", "zh-CN")):
-            rows = normalized(projected(ws, language=language))
+        expected = evidence["modes"][str(enabled).lower()]
+        for label in ("english", "chinese"):
+            rows = results[label]["rows"]
             assert [row["id"] for row in rows[:len(ids)]] == ids
-            assert results[label]["rows"] == rows, (label, results[label]["rows"][0], rows[0])
-        expected = normalized(ws.query(domain="resources")["rows"])
-        assert [row["id"] for row in results["default"]["rows"]] == [row["id"] for row in expected]
+            assert normalized(rows, results["open"]) == expected[label]
+        row_ids = [row["id"] for row in results["default"]["rows"]]
+        assert normalized(row_ids, results["open"]) == expected["default"]
         page = results["partial"]
         assert page["rows"] == results["english"]["rows"][3:7]
         assert (page["offset"], page["limit"], page["nextOffset"], page["total"]) == (3, 4, 7, len(results["english"]["rows"]))
-        for i, (lang, term) in enumerate(searches):
-            rows = normalized(projected(ws, language=lang, query=term))
-            page = results[f"search{i}"]
-            assert page["rows"] == rows and page["total"] == len(rows)
+        for i in range(len(searches)):
+            label = f"search{i}"
+            page = results[label]
+            rows = page["rows"]
+            assert normalized(rows, results["open"]) == expected[label] and page["total"] == len(rows)
             assert len({row["id"] for row in rows}) == len(rows)
-        assert results["detail"] == normalized(ws.detail(ids[-1], "zh-CN"))
+        for label in ("detail", "same", "initial", "mixed", "cancel", *ids, "review"):
+            assert normalized(results[label], results["open"]) == expected[label], label
         assert results["same"]["count"] == 0
-        for label in ("initial", "mixed", "cancel", *ids):
-            if label == "cancel":
-                expected = ws.cancel(baseline_generation=generation)
-            else:
-                params = next(req["params"] for req in batch if req["id"] == label)
-                expected = ws.stage(params["entryId"], "set", params["value"], baseline_generation=generation)
-            assert results[label] == normalized(expected), (label, results[label], expected)
-        assert results["retarget"]["review"] == normalized(ws.review())
-        assert results["review"] == normalized(ws.review("zh-CN"))
+        assert normalized(results["retarget"]["review"], results["open"]) == expected["retarget"]
         assert results["review"]["effectCount"] == 2 * len(ids)
-        receipt = ws.apply(baseline_generation=generation, draft_entry_ids=apply["params"]["draftEntryIds"])
         applied = results["apply"]
-        assert applied["continuousDraftEntryIds"] == receipt["continuousDraftEntryIds"] == ["resource:MetaPoints"]
+        assert applied["continuousDraftEntryIds"] == ["resource:MetaPoints"]
         assert applied["changeCount"] == len(ids) and applied["hot"] and applied["verified"]
-        assert len(service.list_state()["snapshots"]) == snapshot_count + 1
-        checkpoint = service.store.load_verified_snapshot(applied["previousSnapshotId"])
-        assert (checkpoint["root"] / "files/main/Profile2.sav").read_bytes() == previous
+        sid = applied["previousSnapshotId"]
+        assert snapshot_ids() == before_snapshots | {sid} and sid not in before_snapshots
+        assert (verified_checkpoint(snapshots, sid) / "main/Profile2.sav").read_bytes() == previous
         state["GameState"]["MetaUpgradesUnlocked"] = {key: enabled for pair in pairs for key in pair}
-        wanted = HadesSaveDocument.from_bytes(build_save(state=state, extra=extra))
-        for folder in (oracle, saves):
-            actual = HadesSaveDocument.load(folder / "Profile2.sav")
-            assert actual.header == wanted.header and encode_lua(actual.lua_values) == encode_lua(wanted.lua_values)
-            assert (folder / "Profile1.sav").read_bytes() == initial
+        check_edited_save(saves / "Profile2.sav", roots(state, *extra))
+        assert (saves / "Profile1.sav").read_bytes() == initial
 
     left, right = pairs[0]
-    for custom in ({"GameState": {"MetaUpgradesUnlocked": {left: True, right: False}}},
-                   {"GameState": {"MetaUpgradesUnlocked": Entries([(left, False), (left, True)])}},
-                   {"GameState": {"MetaUpgradesUnlocked": 8}}, {}):
-        raw = build_save(state=custom)
-        for folder in (oracle, saves):
-            (folder / "Profile1.sav").write_bytes(raw)
+    variants = ({"GameState": {"MetaUpgradesUnlocked": {left: True, right: False}}},
+                {"GameState": {"MetaUpgradesUnlocked": Entries([(left, False), (left, True)])}},
+                {"GameState": {"MetaUpgradesUnlocked": 8}}, {})
+    assert len(variants) == len(evidence["special"])
+    for variant, expected in zip(variants, evidence["special"]):
+        raw = build_save(state=variant)
+        (saves / "Profile1.sav").write_bytes(raw)
         opened, page, same, change = run(
             request("open", "save_editor_open", source=source),
             edit("page", "query", domain="progression"),
             stage("off", ids[0], False), stage("on", ids[0], True),
         )
-        results = {"open": opened["result"]}
-        ws = HadesSaveWorkspace.open(py_service, source=source)
-        generation = ws.baseline_generation
-        rows = normalized(projected(ws))
-        assert page["result"]["rows"] == rows
+        rows = page["result"]["rows"]
+        assert normalized(rows, opened["result"]) == expected["rows"]
         if any(row["id"] == ids[0] for row in rows):
             assert same["result"]["count"] == 0
-            expected = ws.stage(ids[0], "set", save_values.typed(True), baseline_generation=generation)
-            assert change["result"] == normalized(expected) and expected["effectCount"] == 1
+            assert normalized(change["result"], opened["result"]) == expected["change"]
+            assert change["result"]["effectCount"] == 1
         else:
             assert not same["ok"] and not change["ok"]
         assert (saves / "Profile1.sav").read_bytes() == raw
@@ -150,13 +136,21 @@ def check_mirror(home, saves, service, request, run):
     }
     raw = build_save(state={"GameState": game}, extra=extra)
     previous = build_save(74)
-    for folder in (saves, oracle):
-        (folder / "Profile1.sav").write_bytes(raw)
-        (folder / "Profile2.sav").write_bytes(previous)
+    (saves / "Profile1.sav").write_bytes(raw)
+    (saves / "Profile2.sav").write_bytes(previous)
     prefix = "p:$open:0/1/"
     a, b, c, d = [prefix + "1/" + str(i) for i in (1, 3, 5, 7)]
 
+    def query(key, **opts):
+        return edit(key, "query", domain="progression", **opts)
+
     edits = [
+        query("first", limit=200), query("last", offset=150, language="zh-CN"),
+        query("nested", parentId=prefix + "7"), query("row", query="圣镜天赋行 #12"),
+        query("pair", query=first["zh-CN"] + " " + second["en"]),
+        query("mutator", query="挑战条件"), query("assist", query="Companion unlocks", language="zh-CN"),
+        edit("assistDetail", "detail", entryId=prefix + "11/1"),
+        *(edit("talent" + str(i), "detail", entryId=prefix + "1/" + str(2*i + 1)) for i in range(len(talents))),
         stage("half", ids[0], True), stage("same", b, True), stage("undoRaw", b, False),
         stage("removePair", ids[0], False), stage("physical", b, True), stage("both", ids[0], True),
         edit("dropPair", "unstage", entryId=ids[0]), edit("clear", "cancel"),
@@ -177,28 +171,27 @@ def check_mirror(home, saves, service, request, run):
                            *edits, *conflicts, edit("retained", "review", language="zh-CN"),
                            apply, apply, stage("stale", a, False))
     actual = {r["id"]: r for r in replies}
-    ws = HadesSaveWorkspace.open(py_service, source=source, target=target)
-    compare_stored_rows(ws, opened, edits, actual)
+    expected = evidence["expert"]
+    assert {item["id"] for item in edits} == expected.keys()
+    check_results(opened["result"], actual, expected)
     for bad in conflicts:
         assert actual[bad["id"]]["error"]["presentation"] == "hades.saveEditor.error.overlappingActions", bad["id"]
-        item = bad["params"]
-        try:
-            ws.stage(item["entryId"].replace("$open", ws.baseline_generation), "set", item["value"],
-                     baseline_generation=ws.baseline_generation)
-        except HadesSaveValueError:
-            pass
-        else:
-            raise AssertionError(bad["id"])
     assert actual["retained"]["result"] == actual["review"]["result"]
     assert replies[-3] == replies[-2] and actual["stale"]["error"]["code"] == "stale_baseline"
     applied = actual["apply"]["result"]
-    expected = ws.apply(baseline_generation=ws.baseline_generation)
-    assert applied["hot"] and applied["verified"] and applied["changeCount"] == expected["changeCount"]
-    saved = HadesSaveDocument.load(saves / "Profile2.sav")
-    wanted = HadesSaveDocument.load(oracle / "Profile2.sav")
-    assert saved.header == wanted.header and encode_lua(saved.lua_values) == encode_lua(wanted.lua_values)
+    assert applied["hot"] and applied["verified"] and applied["changeCount"] == 10
+    for talent in (right, *pairs[1]):
+        unlocked[talent] = True
+    game["MetaUpgradeStagesUnlocked"] = 0
+    game["MetaUpgradesSelected"].entries[12] = (1, left)
+    game["MetaUpgradeState"][metadata[0]] = 42
+    game["AssistUnlocks"]["FuryAssistTrait"] = False
+    game["MetaUpgrades"][metadata[0]] = 0
+    game["ActiveMutators"].entries[0] = (metadata[0], 7)
+    check_edited_save(saves / "Profile2.sav", roots({"GameState": game}, *extra))
     assert (saves / "Profile1.sav").read_bytes() == raw
     sid = applied["previousSnapshotId"]
+    assert (verified_checkpoint(snapshots, sid) / "main/Profile2.sav").read_bytes() == previous
     _, restored = run(request("open", "save_editor_open", source=target, target=target),
                       request("restore", "core.save.restore", snapshotId=sid, preserveCurrent=True))
     assert restored["result"]["operation"]["restored"] and (saves / "Profile2.sav").read_bytes() == previous
