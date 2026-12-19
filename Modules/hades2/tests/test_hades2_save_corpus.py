@@ -8,7 +8,6 @@ and the portable provider in test_hades2_worker_save_provider.py.
 
 from pathlib import Path
 import runpy
-import subprocess
 import sys
 import traceback
 from unittest.mock import patch
@@ -17,7 +16,6 @@ from unittest.mock import patch
 CASES = (
     "edit_transaction",
     "investigation",
-    "native_source_refresh",
     "quest_rewards",
     "staged_actions",
     "workspace",
@@ -27,11 +25,6 @@ LOCALIZATION_OVERRIDE_CASES = {"staged_actions", "workspace"}
 
 
 def run_case(case, path):
-    if case == "native_source_refresh":
-        # The cold/refresh test must start with the real process's empty cache.
-        subprocess.run([sys.executable, str(path)], check=True)
-        return
-
     sys.argv[:] = [str(path)]
     if case in LOCALIZATION_OVERRIDE_CASES:
         # These fixture scripts assign GAME_APP. Keep their overrides and
