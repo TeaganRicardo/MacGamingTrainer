@@ -47,10 +47,12 @@ struct Hades2ChamberFacilityPanel: View {
                 },
                 accessibilityLabel: text("hades2.facility.title"),
                 accessibilityIdentifier: "hades2.facility.selection"
-            ) { model.rooms.selectedFacilityID = $0 }
+            ) { selection in
+                if model.canSelectFacility { model.rooms.selectedFacilityID = selection }
+            }
             .trainerPicker(
                 .rowAction,
-                state: model.connected && !model.rooms.facilityOptions.isEmpty ? .interactive : .unavailable
+                state: model.canSelectFacility ? .interactive : .unavailable
             )
             .help(model.rooms.selectedFacility.flatMap {
                 Hades2Presentation.description($0.officialDescription, using: localization)

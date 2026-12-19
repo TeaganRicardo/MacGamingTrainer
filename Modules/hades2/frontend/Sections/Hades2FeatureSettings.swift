@@ -207,7 +207,7 @@ extension Hades2TrainerModel {
             requiresTrustedTarget: request.command.requiresTrustedTarget(connected: connected)
         )
         var completed = false
-        send(request, title: "hades2.op.updateGameSpeed", allowsFollowingAction: true, announceSuccess: false,
+        send(request, title: "hades2.op.updateGameSpeed", interaction: .queuedEdit, announceSuccess: false,
              completion: { [weak self] success in
             completed = true
             if let self, let index = self.settings.pendingGameSpeedIntents.firstIndex(where: { $0.requestID == intent.requestID }) {
