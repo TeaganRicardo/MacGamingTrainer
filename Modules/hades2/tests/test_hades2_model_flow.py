@@ -299,6 +299,7 @@ harness = r'''
 import AppKit
 import Combine
 import Foundation
+import Observation
 import SwiftUI
 
 private func fail(_ message: String) -> Never {
@@ -981,6 +982,26 @@ struct Main {
         }
         detached.hostTargetLifetimeChanged(observation: target)
         check(!observedSession.isStarted, "a module lifetime notification started the worker")
+
+        @MainActor final class ConnectionInvalidation { var occurred = false }
+        func track(_ read: () -> Hades2Presentation.Text) -> ConnectionInvalidation {
+            let invalidation = ConnectionInvalidation()
+            _ = withObservationTracking(read) {
+                MainActor.assumeIsolated { invalidation.occurred = true }
+            }
+            return invalidation
+        }
+        let disconnectedTitle = track { detached.statusTitle }
+        detached.scene = "loading"
+        check(!disconnectedTitle.occurred, "a disconnected connection title observed scene changes")
+        let undetectedVersion = track { detached.connectionDetailText }
+        detached.pid = 4141
+        check(!undetectedVersion.occurred, "a connection detail without a version observed PID changes")
+        detached.status = "waiting"
+        detached.version = "fixture"
+        check(disconnectedTitle.occurred && undetectedVersion.occurred,
+              "connection presentation did not observe a status or version change")
+
         // A temporary stand-in for the game's own log; never the real one.
         let runLogFolder = folder.appendingPathComponent("run-log", isDirectory: true)
         try FileManager.default.createDirectory(at: runLogFolder, withIntermediateDirectories: true)
