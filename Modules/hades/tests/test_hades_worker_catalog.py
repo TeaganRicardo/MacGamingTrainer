@@ -30,9 +30,8 @@ from package_app import stage_runtime
 from product_support import load_selection
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
-from hades_catalog_contract import HadesCatalogContract, SEARCH_IDS
+from hades_catalog_contract import HadesCatalogContract
 from hades_journey_budgets import JOURNEY_BUDGETS
-from hades_worker_profiles import check_profile_worker
 from hades_worker_legacy_settings_backup import check_legacy_settings_backup
 from hades_worker_recovery import check_recovery_worker
 from hades_worker_session import check_worker_session
@@ -52,17 +51,6 @@ def foundation_path(path):
     return short if short != resolved and os.path.realpath(short) == resolved else resolved
 
 
-def queries():
-    yield {}
-    yield {"language": "en"}
-    for kind in ("boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"):
-        yield {"kind": kind}
-    for query in SEARCH_IDS:
-        yield {"query": query, **({"language": "en"} if query == "宙斯 闪电攻击" else {})}
-    for key in ("kind", "language", "query"):
-        yield {key: None}
-
-
 with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     root = Path(temporary)
     binary = root / "worker"
@@ -72,11 +60,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     manifest = load_manifest("hades").runtime
     oracle_manifest = GameModuleManifest.load(manifest.source_path, layout="source")
     catalog_contract = HadesCatalogContract(manifest.source_path.parent / "data")
-    requests = [{"id": "hi", "command": "hello", "params": {}}]
-    requests += [{"id": str(i), "command": "catalog", "params": query} for i, query in enumerate(queries())]
-    requests.append(requests[1])  # A replay gets a distinct consumable frame.
-    requests.append({"id": "0", "command": "catalog", "params": {"language": "en"}})
-    requests.append({"id": "profiles", "command": "list_profiles", "params": {}})
     source = root / "main.swift"
     source.write_text("import Foundation\n" + main_actor_entrypoint(r"""
     let args = CommandLine.arguments
@@ -300,14 +283,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     packaged = moved / "Contents/Resources"
     assert not (packaged / "Python").exists() and not (packaged / "Backend").exists()
     assert not list(packaged.rglob("*.py"))
-    home = root / "package-home"
-    home.mkdir()
-    hello, catalog = invoke(home, host, requests[:2], worker=moved / "Contents/Helpers/hades-worker",
-                            module=packaged / "Modules/hades/module.json")["replies"]
-    assert hello["ok"] and hello["result"]["game"] == manifest.public_metadata()
-    assert catalog["ok"] and catalog["result"] == catalog_contract.result({})
+    for label, worker, module in (
+        ("checkout", binary, fixture),
+        ("moved-package", moved / "Contents/Helpers/hades-worker", packaged / "Modules/hades/module.json"),
+    ):
+        launch_fixture(
+            [sys.executable, "-I", "-S", str(Path(__file__).with_name("hades_catalog_contract.py")),
+             str(host), FixtureWorker(str(worker)), str(module), label],
+            cwd=root, check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
+        )
 
-    run(0, requests)
     current = default_preferences()
     current.update(healthLock={"current": 8, "max": 10}, rerollsLock=0, resourceLocks={"Gems": 4},
                    gameSpeed=1.25, boonForceLegendary=True, fishingChance=0, chaosGateChance=12.5)
@@ -340,7 +325,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     read = [disconnect, disconnect, dict(disconnect, id="disconnect-again"),
             {"id": "invalid", "command": "catalog", "params": {"query": None}},
             {"id": "valid", "command": "catalog", "params": {"query": "AmmoBoltTrait"}},
-            requests[-1], {"id": "observe", "command": "observe_status", "params": {"diagnostics": False}},
+            {"id": "profiles", "command": "list_profiles", "params": {}},
+            {"id": "observe", "command": "observe_status", "params": {"diagnostics": False}},
             {"id": "status", "command": "status"}, {"id": "reload", "command": "reload_preferences"},
             {"id": "bad", "command": "catalog", "params": {"query": None}},
             {"id": "diagnose", "command": "diagnostics", "params": {}},
@@ -360,7 +346,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     symbols.write_text(json.dumps({"symbols": {"changed": 2, "also": 1}}))
     run(11, [*read, *detached], records["Current"], installed=True, selected=True)
     check_recovery_worker(root, oracle_manifest, host, invoke, suffix)
-    check_profile_worker(root, oracle_manifest, host, invoke, records)
+    profile = Path(__file__).with_name("hades_worker_profiles.py")
+    launch_fixture([sys.executable, "-I", "-S", str(profile), str(host), FixtureWorker(str(binary)), str(fixture)],
+                   cwd=root, check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS)
     check_legacy_settings_backup(root, host, invoke)
     storage = Path(__file__).with_name("fixtures") / "hades_storage_contract.py"
     launch_fixture([sys.executable, "-I", "-S", str(storage), str(host), FixtureWorker(str(binary)), str(fixture)],
@@ -390,4 +378,4 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         assert refused["error"]["code"] == "operation_failed" and not refused["state"]["connected"]
         assert refused["error"]["presentation"] == "hades.error.directLibraryMissing"
         check_worker_session(root, launcher, invoke, metadata["steamAppId"])
-    print(f"Hades Swift worker: {len(requests) + 10 * len(read) + 2 * len(detached) + 1} full Host receipt comparisons match")
+    print(f"Hades Swift worker: {11 * len(read) + 2 * len(detached) + 1} mixed Host receipt comparisons match")
