@@ -603,7 +603,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
         }
 
         let defaults = InMemoryDefaults()
-        let client = BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1))
+        let client = BackendClient(process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.1))
         let session = TrainerBackendSession(client: client)
         var resetFeedback: [TrainerHotkeyFeedback] = []
         // A temporary Hades support folder: journeys write native log lines here.
@@ -1817,7 +1817,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                   "the owner lost Disable All")
             var occupiedFeedback: [TrainerHotkeyFeedback] = []
             let occupiedSession = TrainerBackendSession(
-                client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1)),
+                client: BackendClient(process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.1)),
                 acquireTargetOwnership: { .occupied(ownerPID: 100) }
             )
             let occupied = makeFixtureModel(HadesGameModule.self, session: occupiedSession,
@@ -2731,7 +2731,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
 
             // 3. Management context, per-action gates, and post-shutdown lifetime isolation.
             let menuSession = TrainerBackendSession(client: BackendClient(
-                process: BackendProcess(executableURL: python, forceKillDelay: 0.1)))
+                process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.1)))
             let menuContext = TrainerGameContext<HadesGameModule>(
                 session: menuSession,
                 backendScriptURL: folder.appendingPathComponent("worker.py"),
@@ -3090,7 +3090,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             try setConnection(true, heroReady: true)
             model.backendWillRestart()
             check(model.feedback == nil, "backendWillRestart did not clear notice")
-            let termSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python, forceKillDelay: 0.1)))
+            let termSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.1)))
             let termLog = TrainerLogSink(url: folder.appendingPathComponent("term.log"))
             let termServices = TrainerModuleServices(
                 descriptor: HadesGameModule.descriptor,

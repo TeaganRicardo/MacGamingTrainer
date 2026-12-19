@@ -151,25 +151,31 @@ package final class TrainerBackendSession {
     private var uncertainFailure: BackendFailure?
     private var untrustedTargetLifetimeID: UUID?
 
-    /// The generated binding chooses the executable once per context. Never
-    /// discover a route by probing for files, including during recovery.
-    init(
-        client: BackendClient? = nil,
-        bundledFor descriptor: GameModuleDescriptor? = nil,
+    private init(
+        client: BackendClient,
+        packagedWorker: (id: String, executable: URL, manifest: URL)?,
+        acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)?
+    ) {
+        self.client = client
+        self.packagedWorker = packagedWorker
+        self.acquireTargetOwnership = acquireTargetOwnership
+        refreshTargetOwnership()
+    }
+
+    convenience init(client: BackendClient, acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)? = nil) {
+        self.init(client: client, packagedWorker: nil, acquireTargetOwnership: acquireTargetOwnership)
+    }
+
+    /// The generated binding chooses the executable once per context, including during recovery.
+    convenience init(
+        bundledFor descriptor: GameModuleDescriptor,
         contentsURL: URL = Bundle.main.bundleURL.appendingPathComponent("Contents"),
         acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)? = nil
     ) {
-        if let descriptor, descriptor.swiftWorker {
-            let executable = contentsURL.appendingPathComponent("Helpers/\(descriptor.id)-worker")
-            let manifest = contentsURL.appendingPathComponent("Resources/Modules/\(descriptor.id)/module.json")
-            packagedWorker = (descriptor.id, executable, manifest)
-            self.client = BackendClient(process: BackendProcess(executableURL: executable, argumentsPrefix: []))
-        } else {
-            packagedWorker = nil
-            self.client = client ?? BackendClient()
-        }
-        self.acquireTargetOwnership = acquireTargetOwnership
-        refreshTargetOwnership()
+        let executable = contentsURL.appendingPathComponent("Helpers/\(descriptor.id)-worker")
+        let manifest = contentsURL.appendingPathComponent("Resources/Modules/\(descriptor.id)/module.json")
+        self.init(client: BackendClient(process: BackendProcess(executableURL: executable)),
+                  packagedWorker: (descriptor.id, executable, manifest), acquireTargetOwnership: acquireTargetOwnership)
     }
 
     func refreshTargetOwnership() {
@@ -540,10 +546,8 @@ package final class TrainerBackendSession {
         } else if let backendScriptURL {
             scriptURL = backendScriptURL
         } else {
-            guard let resourceURL = Bundle.main.resourceURL else {
-                throw BackendDiagnostic.fixedError("App Resources directory is unavailable.", domain: "TrainerBackendSession", code: 1)
-            }
-            scriptURL = resourceURL.appendingPathComponent("Backend/core/server.py")
+            throw BackendDiagnostic.fixedError("No worker entrypoint configured for \(descriptor.id).",
+                                               domain: "TrainerBackendSession", code: 1)
         }
         guard FileManager.default.fileExists(atPath: scriptURL.path) else {
             throw BackendDiagnostic.fixedError("Backend entrypoint is missing: \(scriptURL.path)",

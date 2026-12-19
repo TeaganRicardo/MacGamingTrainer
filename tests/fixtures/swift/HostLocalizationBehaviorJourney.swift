@@ -180,11 +180,9 @@ struct LocalizationBehaviorTest {
         }
         let coordinatorLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         coordinatorLocalization.language = .en
-        let alphaContext = TrainerGameContext<AlphaModule>(session: TrainerBackendSession(),
-            backendScriptURL: FileManager.default.temporaryDirectory.appendingPathComponent("missing-alpha.py"),
+        let alphaContext = TrainerGameContext<AlphaModule>(session: TrainerBackendSession(bundledFor: AlphaModule.descriptor),
             logSink: TrainerLogSink(gameID: "alpha", homeDirectory: FileManager.default.temporaryDirectory))
-        let betaContext = TrainerGameContext<BetaModule>(session: TrainerBackendSession(),
-            backendScriptURL: FileManager.default.temporaryDirectory.appendingPathComponent("missing-beta.py"),
+        let betaContext = TrainerGameContext<BetaModule>(session: TrainerBackendSession(bundledFor: BetaModule.descriptor),
             logSink: TrainerLogSink(gameID: "beta", homeDirectory: FileManager.default.temporaryDirectory))
         defer {
             alphaContext.session.stop(suppressTerminationError: true)
