@@ -268,7 +268,17 @@ jobs:
           echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache/modules" >> "$GITHUB_ENV"
           echo "MGT_SWIFT_TEST_WORKER_CACHE_DIR=$RUNNER_TEMP/swift-test-cache/workers" >> "$GITHUB_ENV"
           echo "core=$CORE_INPUTS" >> "$GITHUB_OUTPUT"
-          toolchain="$( { xcrun swiftc --version; xcrun --sdk macosx --show-sdk-build-version; } | shasum -a 256 | cut -c1-16)"
+          snapshot="$(PYTHONPATH=tests python3 -c 'import json; from swift_test_compiler import job_toolchain_snapshot; print(json.dumps(job_toolchain_snapshot()))')"
+          version="$(jq -r '.identity.swiftc_version' <<< "$snapshot")"
+          sdk="$(jq -er '.identity.sdk_path | select(length > 0)' <<< "$snapshot")"
+          sdk_build="$(xcrun --sdk macosx --show-sdk-build-version)"
+          {
+            echo "MGT_SWIFT_TEST_JOB_TOOLCHAIN=$snapshot"
+            echo "MGT_SWIFT_TEST_WORKER_SDK=$sdk"
+            echo "MGT_SWIFT_BUILD_SDK_VERSION=$sdk_build"
+            printf 'MGT_SWIFT_BUILD_COMPILER_VERSION<<MGT_SWIFT_VERSION\n%s\nMGT_SWIFT_VERSION\n' "$version"
+          } >> "$GITHUB_ENV"
+          toolchain="$(printf '%s\n%s\n' "$version" "$sdk_build" | shasum -a 256 | cut -c1-16)"
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
           scopes_hash="$(python3 -c '
           import hashlib, json, os, pathlib
@@ -315,10 +325,6 @@ jobs:
       - name: Run macOS tests (${{ matrix.job.name }})
         run: |
           touch "$RUNNER_TEMP/tests-started"
-          MGT_SWIFT_TEST_WORKER_SDK="$(xcrun --sdk macosx --show-sdk-path)"
-          MGT_SWIFT_BUILD_COMPILER_VERSION="$(swiftc --version)"
-          MGT_SWIFT_BUILD_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-build-version)"
-          export MGT_SWIFT_TEST_WORKER_SDK MGT_SWIFT_BUILD_COMPILER_VERSION MGT_SWIFT_BUILD_SDK_VERSION
           result=0
           while IFS= read -r scope; do
             started=$SECONDS
