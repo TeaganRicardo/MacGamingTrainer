@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
-from manifest_contract import HOST_PROTOCOL_VERSION, AppResource, GameModuleManifest, ManifestError
+from manifest_contract import HOST_PROTOCOL_VERSION, AppResource, GameModuleManifest, ManifestError, read_module_manifest
 from module_inventory import (
     ModuleInventoryError, find_module_manifest,
 )
@@ -203,7 +203,7 @@ def product_app_spec(raw, executable):
 def load_manifest(game_id: str) -> BuildManifest:
     path = manifest_path(game_id)
     resolved_root = ROOT.resolve()
-    raw = json.loads(path.read_text(encoding='utf-8'))
+    raw = read_module_manifest(path)
     req = raw.get('buildRequirements', {})
     if not isinstance(req, dict) or req.get('swiftWorker') is not True:
         raise ManifestError('buildRequirements.swiftWorker must be true.')
