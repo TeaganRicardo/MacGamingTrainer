@@ -81,30 +81,12 @@ final class BackendClient {
             } else {
                 guard message["result"] == nil,
                       let detail = message["error"] as? [String: Any],
-                      let code = detail["code"] as? String,
-                      let presentation = detail["presentation"] as? String else { return nil }
-                let diagnostic = detail["diagnostic"] as? String
-                let recoveryPath = detail["recoveryPath"] as? String
-                let arguments = detail["arguments"] as? [String]
-                let outcomeUnknown = Self.jsonBoolean(detail["outcomeUnknown"])
-                let terminal = Self.jsonBoolean(detail["terminal"])
-                guard detail["diagnostic"] == nil || diagnostic != nil,
-                      detail["recoveryPath"] == nil || recoveryPath != nil,
-                      detail["arguments"] == nil || arguments != nil,
-                      detail["outcomeUnknown"] == nil || outcomeUnknown != nil,
-                      detail["terminal"] == nil || terminal != nil,
-                      code != "outcome_unknown" || outcomeUnknown != false else { return nil }
-
+                      let values = try? detail.mapValues(BackendValue.init),
+                      let error = try? JSONDecoder().decode(BackendFailure.self, from: JSONEncoder().encode(values))
+                else { return nil }
                 result = nil
-                failure = BackendFailure(
-                    code: code,
-                    presentation: presentation,
-                    diagnostic: diagnostic,
-                    recoveryPath: recoveryPath,
-                    presentationArguments: arguments ?? [],
-                    outcomeUnknown: outcomeUnknown ?? (code == "outcome_unknown")
-                )
-                self.terminal = terminal ?? false
+                failure = error
+                terminal = error.terminal
             }
         }
 

@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 #if canImport(Darwin)
 import Darwin
@@ -41,6 +42,7 @@ package struct BackendFailure: Equatable {
     /// knowing the wording, and the owning module renders the sentence.
     package let presentationArguments: [String]
     package var outcomeUnknown = false
+    var terminal = false
 }
 
 enum BackendTargetScope {
@@ -49,7 +51,7 @@ enum BackendTargetScope {
     init(evidence: [String: Any]?) {
         switch evidence?["kind"] as? String {
         case "independent": self = .independent
-        case "process": self = .process(evidence?["pid"] as? Int)
+        case "process": self = .process((evidence?["pid"] as? NSNumber).flatMap(Int.init(exactly:)))
         default: self = .observation
         }
     }
@@ -57,6 +59,213 @@ enum BackendTargetScope {
     var isProcess: Bool {
         if case .process = self { return true }
         return false
+    }
+}
+
+/// The two endpoints compile the same envelope. A module owns its body type.
+struct BackendRequest<Parameters: Codable>: Codable {
+    let id: String
+    let command: String
+    let params: Parameters
+}
+
+struct BackendHello: Codable {
+    let backendVersion: String
+    let hostProtocolVersion: Int
+    let game: BackendFields
+}
+
+/// Open module data stays JSON, with no lossy conversion through Double.
+/// The request tokenizer preserves numeric kinds even for 1.0 and 1e0.
+typealias BackendFields = [String: BackendValue]
+enum BackendValue: Codable, Equatable {
+    case null, bool(Bool), integer(Int64), unsigned(UInt64), real(Double)
+    case string(String), object(BackendFields), array([Self])
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() { self = .null }
+        else if let flag = try? value.decode(Bool.self) { self = .bool(flag) }
+        else if let number = try? value.decode(Int64.self) { self = .integer(number) }
+        else if let number = try? value.decode(UInt64.self) { self = .unsigned(number) }
+        else if let number = try? value.decode(Double.self) { self = .real(number) }
+        else if let text = try? value.decode(String.self) { self = .string(text) }
+        else if let array = try? value.decode([Self].self) { self = .array(array) }
+        else { self = .object(try value.decode(BackendFields.self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var field = encoder.singleValueContainer()
+        switch self {
+        case .null: try field.encodeNil()
+        case .bool(let flag): try field.encode(flag)
+        case .integer(let number): try field.encode(number)
+        case .unsigned(let number): try field.encode(number)
+        case .real(let number): try field.encode(number)
+        case .string(let text): try field.encode(text)
+        case .array(let items): try field.encode(items)
+        case .object(let fields): try field.encode(fields)
+        }
+    }
+
+    /// Temporary bridge for modules still exposing Foundation payloads.
+    init(_ field: Any) throws {
+        switch field {
+        case is NSNull: self = .null
+        case let number as NSNumber:
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { self = .bool(number.boolValue) }
+            else if CFNumberIsFloatType(unsafeBitCast(number, to: CFNumber.self)) { self = .real(number.doubleValue) }
+            else if let value = Int64(exactly: number) { self = .integer(value) }
+            else if let value = UInt64(exactly: number) { self = .unsigned(value) }
+            else { throw CocoaError(.propertyListWriteInvalid) }
+        case let text as String: self = .string(text)
+        case let fields as [String: Any]: self = .object(try fields.mapValues(Self.init))
+        case let items as [Any]: self = .array(try items.map(Self.init))
+        case Optional<Any>.none: self = .null
+        default: throw CocoaError(.propertyListWriteInvalid)
+        }
+    }
+
+    var foundation: Any {
+        switch self {
+        case .null: return NSNull()
+        case .bool(let flag): return NSNumber(value: flag)
+        case .integer(let value): return NSNumber(value: value)
+        case .unsigned(let value): return NSNumber(value: value)
+        case .real(let value): return NSNumber(value: value)
+        case .string(let text): return text
+        case .array(let array): return array.map(\.foundation)
+        case .object(let fields): return fields.mapValues(\.foundation)
+        }
+    }
+}
+
+private extension KeyedDecodingContainer {
+    // A missing optional is legal. An explicitly null or mistyped field is not.
+    func optional<T: Decodable>(_ kind: T.Type, _ key: Key) throws -> T? {
+        contains(key) ? try decode(kind, forKey: key) : nil
+    }
+}
+
+extension BackendFailure: Codable {
+    private enum Keys: String, CodingKey {
+        case code, presentation, diagnostic, arguments, recoveryPath, outcomeUnknown, terminal
+    }
+
+    package init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        code = try fields.decode(String.self, forKey: .code)
+        presentation = try fields.decode(String.self, forKey: .presentation)
+        diagnostic = try fields.optional(String.self, .diagnostic)
+        recoveryPath = try fields.optional(String.self, .recoveryPath)
+        presentationArguments = try fields.optional([String].self, .arguments) ?? []
+        outcomeUnknown = try fields.optional(Bool.self, .outcomeUnknown) ?? (code == "outcome_unknown")
+        terminal = try fields.optional(Bool.self, .terminal) ?? false
+        if code == "outcome_unknown" && !outcomeUnknown {
+            throw DecodingError.dataCorruptedError(forKey: .outcomeUnknown, in: fields,
+                                                   debugDescription: "Contradictory outcome.")
+        }
+    }
+
+    package func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: Keys.self)
+        try fields.encode(code, forKey: .code)
+        try fields.encode(presentation, forKey: .presentation)
+        try fields.encodeIfPresent(diagnostic, forKey: .diagnostic)
+        try fields.encodeIfPresent(recoveryPath, forKey: .recoveryPath)
+        if !presentationArguments.isEmpty { try fields.encode(presentationArguments, forKey: .arguments) }
+        if outcomeUnknown && (terminal || code != "outcome_unknown") {
+            try fields.encode(true, forKey: .outcomeUnknown)
+        }
+        if terminal { try fields.encode(true, forKey: .terminal) }
+    }
+}
+
+extension BackendTargetScope: Codable {
+    private enum Keys: String, CodingKey { case kind, pid }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        switch try fields.decode(String.self, forKey: .kind) {
+        case "independent": self = .independent
+        case "process": self = .process(try fields.decodeIfPresent(Int.self, forKey: .pid))
+        default: self = .observation
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .independent: try fields.encode("independent", forKey: .kind)
+        case .observation: try fields.encode("observation", forKey: .kind)
+        case .process(let pid):
+            try fields.encode("process", forKey: .kind)
+            try fields.encode(pid, forKey: .pid)
+        }
+    }
+}
+
+struct BackendResult<Body: Codable>: Codable {
+    let id: String?
+    let identity: BackendProtocolExpectation
+    let targetScope: BackendTargetScope?
+    let state: BackendFields?
+    let outcome: Outcome
+
+    enum Outcome {
+        case success(Body)
+        case failure(BackendFailure)
+    }
+
+    private enum Keys: String, CodingKey {
+        case type, id, ok, gameID, protocolVersion, moduleProtocolVersion, targetScope, result, state, error
+    }
+
+    init(id: String?, identity: BackendProtocolExpectation, targetScope: BackendTargetScope?,
+         state: BackendFields? = nil, outcome: Outcome) {
+        self.id = id
+        self.identity = identity
+        self.targetScope = targetScope
+        self.state = state
+        self.outcome = outcome
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        id = try fields.decode(String?.self, forKey: .id)
+        guard try fields.decode(String.self, forKey: .type) == "result" else {
+            throw DecodingError.dataCorruptedError(forKey: .type, in: fields, debugDescription: "Expected result.")
+        }
+        identity = try BackendProtocolExpectation(gameID: fields.decode(String.self, forKey: .gameID),
+            hostProtocolVersion: fields.decode(Int.self, forKey: .protocolVersion),
+            moduleProtocolVersion: fields.decode(Int.self, forKey: .moduleProtocolVersion))
+        targetScope = try fields.optional(BackendTargetScope.self, .targetScope)
+        state = try fields.optional(BackendFields.self, .state)
+        let success = try fields.decode(Bool.self, forKey: .ok)
+        guard fields.contains(.result) == success, fields.contains(.error) != success else {
+            throw DecodingError.dataCorruptedError(forKey: .ok, in: fields, debugDescription: "Inconsistent result.")
+        }
+        if success { outcome = .success(try fields.decode(Body.self, forKey: .result)) }
+        else { outcome = .failure(try fields.decode(BackendFailure.self, forKey: .error)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: Keys.self)
+        try fields.encode(id, forKey: .id)
+        try fields.encode("result", forKey: .type)
+        try fields.encode(identity.gameID, forKey: .gameID)
+        try fields.encode(identity.hostProtocolVersion, forKey: .protocolVersion)
+        try fields.encode(identity.moduleProtocolVersion, forKey: .moduleProtocolVersion)
+        try fields.encodeIfPresent(targetScope, forKey: .targetScope)
+        try fields.encodeIfPresent(state, forKey: .state)
+        switch outcome {
+        case .success(let body):
+            try fields.encode(true, forKey: .ok)
+            try fields.encode(body, forKey: .result)
+        case .failure(let error):
+            try fields.encode(false, forKey: .ok)
+            try fields.encode(error, forKey: .error)
+        }
     }
 }
 
@@ -83,11 +292,22 @@ class BackendFileChannel {
     static func posixError() -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
 
     func encode(_ object: [String: Any]) throws -> Data {
-        guard JSONSerialization.isValidJSONObject(object) else {
-            throw Self.failure("Backend request contains an unencodable JSON value.")
+        if object.count == 3, let id = object["id"] as? String, let command = object["command"] as? String,
+           let params = object["params"] as? [String: Any] {
+            return try encode(BackendRequest(id: id, command: command, params: params.mapValues(BackendValue.init)))
         }
-        let payload = try JSONSerialization.data(withJSONObject: object)
-        return try frame(payload, id: object["id"] as? String)
+        return try frame(JSONEncoder().encode(object.mapValues(BackendValue.init)), id: object["id"] as? String)
+    }
+
+    func encode<Parameters>(_ request: BackendRequest<Parameters>) throws -> Data {
+        try frame(JSONEncoder().encode(request), id: request.id)
+    }
+
+    private struct FileControl: Encodable {
+        let id: String
+        let type = "mgt.file"
+        let file: String
+        let bytes: Int
     }
 
     /// Duplicate replies reuse their frozen JSON, never a consumed payload file.
@@ -111,9 +331,7 @@ class BackendFileChannel {
         try handle.close()
         guard renameat(descriptor, temporary, descriptor, name) == 0 else { throw Self.posixError() }
         do {
-            var control = try JSONSerialization.data(withJSONObject: [
-                "id": id, "type": "mgt.file", "file": name, "bytes": payload.count,
-            ])
+            var control = try JSONEncoder().encode(FileControl(id: id, file: name, bytes: payload.count))
             control.append(10)
             return control
         } catch {

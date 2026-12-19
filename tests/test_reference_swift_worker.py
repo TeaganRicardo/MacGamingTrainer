@@ -305,6 +305,22 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     manifest = module / "module.json"
     exercise_host(root, worker, manifest, env)
 
+    # Exact JSON numbers and replay identity survive the same dispatch as
+    # ordinary Reference commands. Dictionary insertion order is irrelevant.
+    wide = [-(2**63), 2**63 - 1, 2**64 - 1, True, False, None, {"n": "0"}]
+    echoed, duplicate, conflict, missing, explicit, rejected = worker_exchange(worker, manifest, home, [
+        {"id": "wide", "command": "status", "params": {"probe": "echo", "text": wide}},
+        {"id": "wide", "command": "status", "params": {"text": wide, "probe": "echo"}},
+        {"id": "wide", "command": "status", "params": {"probe": "echo", "text": [*wide, 0]}},
+        {"id": "omitted", "command": "status"},
+        {"id": "omitted", "command": "status", "params": {}},
+        {"id": "null", "command": "status", "params": None},
+    ])
+    assert echoed == duplicate and echoed["result"]["echo"] == wide
+    assert [type(value) for value in echoed["result"]["echo"]] == [int, int, int, bool, bool, type(None), dict]
+    assert conflict["error"]["code"] == explicit["error"]["code"] == "duplicate_conflict"
+    assert missing["ok"] and rejected["error"]["code"] == "invalid_request"
+
     # Kill the worker after reserving a mutation, then restart with the same
     # home and synthetic lifetime. Unknown is a durable receipt, not a replay.
     scratch = root / "restart"
