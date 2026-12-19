@@ -51,10 +51,7 @@ extension Hades2DetachedScan {
             ok: (try? symbols?.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
             status: symbols == nil ? "unknown" : nil)
         let roots = service.spec.roots.map { service.roots[$0.id]! }
-        let present = roots.allSatisfy { url in
-            guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
-            return values.isDirectory == true && values.isSymbolicLink == false
-        }
+        let present = roots.allSatisfy { (try? saveDirectory($0)) == true }
         add("saves", roots.map(\.path).joined(separator: " · "), ok: present, status: roots.isEmpty ? "unknown" : nil)
 
         if let install {
