@@ -1,8 +1,8 @@
 import SwiftUI
 import TrainerCore
 
-struct HadesTrainerView: View {
-    let model: HadesTrainerModel
+struct HadesView: View {
+    let model: HadesModel
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {

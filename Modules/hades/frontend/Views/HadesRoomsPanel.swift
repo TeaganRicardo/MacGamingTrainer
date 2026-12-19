@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct HadesGatheringPanel: View {
-    let model: HadesTrainerModel
+    let model: HadesModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var resource = "MetaPoints"
@@ -10,7 +10,7 @@ struct HadesGatheringPanel: View {
     @State private var capturedTarget: HadesHeroTarget?
     @State private var fishingInput = ""
     @State private var fishingEditing = false
-    @State private var fishingEditOwner: HadesTrainerModel.OccurrenceActionOwner?
+    @State private var fishingEditOwner: HadesModel.OccurrenceActionOwner?
 
     private func text(_ key: String) -> String { localization.string(key) }
 
@@ -91,17 +91,17 @@ struct HadesGatheringPanel: View {
             .environment(\.trainerDraftGeneration, profileGeneration)
             .onChange(of: profileGeneration) { _, _ in
                 fishingEditing = false
-                fishingInput = model.rooms.fishingChance.map(HadesTrainerModel.displayText) ?? ""
+                fishingInput = model.rooms.fishingChance.map(HadesModel.displayText) ?? ""
             }
             .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
             .onChange(of: model.rooms.fishingChance, initial: true) { _, value in
                 if !fishingEditing {
-                    fishingInput = value.map(HadesTrainerModel.displayText) ?? ""
+                    fishingInput = value.map(HadesModel.displayText) ?? ""
                 }
             }
             .onChange(of: model.rooms.fishingChanceRevision) { _, _ in
                 if !fishingEditing {
-                    fishingInput = model.rooms.fishingChance.map(HadesTrainerModel.displayText) ?? ""
+                    fishingInput = model.rooms.fishingChance.map(HadesModel.displayText) ?? ""
                 }
             }
         }
@@ -110,12 +110,12 @@ struct HadesGatheringPanel: View {
 }
 
 struct HadesRoomsPanel: View {
-    let model: HadesTrainerModel
+    let model: HadesModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var chaosGateInput = ""
     @State private var chaosGateEditing = false
-    @State private var chaosGateEditOwner: HadesTrainerModel.OccurrenceActionOwner?
+    @State private var chaosGateEditOwner: HadesModel.OccurrenceActionOwner?
 
     private static let worldActionGodIDs: Set<String> = [
         "ZeusUpgrade", "PoseidonUpgrade", "AthenaUpgrade", "AphroditeUpgrade", "AresUpgrade",
@@ -581,17 +581,17 @@ struct HadesRoomsPanel: View {
         .environment(\.trainerDraftGeneration, profileGeneration)
         .onChange(of: profileGeneration) { _, _ in
             chaosGateEditing = false
-            chaosGateInput = model.rooms.chaosGateChance.map(HadesTrainerModel.displayText) ?? ""
+            chaosGateInput = model.rooms.chaosGateChance.map(HadesModel.displayText) ?? ""
         }
         .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
         .onChange(of: model.rooms.chaosGateChance, initial: true) { _, value in
             if !chaosGateEditing {
-                chaosGateInput = value.map(HadesTrainerModel.displayText) ?? ""
+                chaosGateInput = value.map(HadesModel.displayText) ?? ""
             }
         }
         .onChange(of: model.rooms.chaosGateChanceRevision) { _, _ in
             if !chaosGateEditing {
-                chaosGateInput = model.rooms.chaosGateChance.map(HadesTrainerModel.displayText) ?? ""
+                chaosGateInput = model.rooms.chaosGateChance.map(HadesModel.displayText) ?? ""
             }
         }
     }

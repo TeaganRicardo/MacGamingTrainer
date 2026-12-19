@@ -72,7 +72,7 @@ struct HadesWorkbenchEntry: Identifiable {
     var requiresExpandedMetrics: Bool { id.hasPrefix("numeric.") }
 
     @MainActor
-    func unavailableReason(model: HadesTrainerModel) -> TrainerTextToken? {
+    func unavailableReason(model: HadesModel) -> TrainerTextToken? {
         if let shortcut { return model.shortcutUnavailableReason(shortcut) }
         if requiresExpandedMetrics { return model.intentUnavailableReason }
         if resource != nil { return model.resourceEditorUnavailableReason }
@@ -107,9 +107,9 @@ struct HadesWorkbenchEntry: Identifiable {
         case "world.trove", "world.well", "world.purge":
             return model.chamberObjectUnavailableReason(String(id.dropFirst("world.".count)))
         case "host.refreshStatus", "hades.manage.profiles", "hades.manage.diagnostics":
-            return model.hostActionsEnabled ? nil : HadesTrainerModel.workbenchUnavailable
+            return model.hostActionsEnabled ? nil : HadesModel.workbenchUnavailable
         case "hades.saveEditor.title", "host.saveManagement":
-            return model.canUseBackend ? nil : HadesTrainerModel.workbenchUnavailable
+            return model.canUseBackend ? nil : HadesModel.workbenchUnavailable
         default:
             // Catalog pickers, locally scoped selections and other read-only
             // navigation still have a usable destination without a game lease.
