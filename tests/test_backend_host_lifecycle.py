@@ -283,6 +283,9 @@ class BackendHostLifecycle(unittest.TestCase):
                 self.assertEqual(owner.returncode, 0)
             self.run_case(args[1:], "acquired")
 
+    def test_request_interaction(self):
+        self.run_case(["interaction"], "backend_request_interaction_ok")
+
     def test_client_reliability(self):
         with tempfile.TemporaryDirectory(prefix="mgt-async-client-") as root:
             worker = Path(root) / "worker.py"

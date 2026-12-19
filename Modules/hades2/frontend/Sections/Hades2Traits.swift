@@ -34,15 +34,19 @@ final class Hades2Traits {
 }
 
 extension Hades2TrainerModel {
+    var canSelectManagedTrait: Bool {
+        !waitingForForegroundScene(.traits) && !traits.currentRunTraits.isEmpty
+    }
+
     var canMutateTraits: Bool { canMutateTraits(for: .admission) }
     func canMutateTraits(for use: Availability) -> Bool {
-        connected && capabilities["traitMutation"] == true && permitsAction(use) && !exiting
+        connected && capabilities["traitMutation"] == true && permitsSceneAction(use, observing: .traits) && !exiting
     }
     var openSellTraitsUnavailable: TrainerTextToken? { openSellTraitsUnavailable(for: .admission) }
     func openSellTraitsUnavailable(for use: Availability) -> TrainerTextToken? {
         guard connected, !exiting else { return presentation("hades2.workbench.unavailable") }
         guard capabilities["sellTraits"] == true else { return presentation("hades2.error.sellNeedsTraitOwner") }
-        return permitsAction(use) ? nil : presentation("hades2.workbench.unavailable")
+        return permitsSceneAction(use, observing: .traits) ? nil : presentation("hades2.workbench.unavailable")
     }
     var canOpenSellTraits: Bool { openSellTraitsUnavailable == nil }
     @discardableResult

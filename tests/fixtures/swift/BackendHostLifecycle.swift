@@ -318,7 +318,8 @@ private func checkReplyCallbacks(args: [String]) throws {
         fail("a matching PID superseded the observation epoch")
     }
     let independent = scoped("independent profile", ["kind": "independent"], ["profile": "stored"], retireSamePID: true)
-    if applied.last?["profile"] as? String != "stored" || session.acceptsCurrentReply(independent) {
+    if !independent.targetAccepted || applied.last?["profile"] as? String != "stored"
+        || session.acceptsCurrentReply(independent) {
         fail("an independent result was lost or reused as a diagnostic")
     }
     let staleError = scoped("retired error with committed receipt", ["kind": "process", "pid": 42],
@@ -955,6 +956,27 @@ private func checkSessionRecovery(args: [String]) throws {
     print("backend_session_recovery_ok")
 }
 
+private func checkRequestInteraction() {
+    typealias Interaction = TrainerRequestInteraction
+    guard Interaction.barrier.blocksFollowingAction,
+          !Interaction.queuedEdit.blocksFollowingAction,
+          !Interaction.observation.blocksFollowingAction else { fail("request reservation policy changed") }
+
+    for active: Interaction in [.queuedEdit, .observation] {
+        guard Interaction.permitsFollowingAction(busy: true, blockingRequests: 0, active: active),
+              !Interaction.permitsFollowingAction(busy: true, blockingRequests: 0, active: active, waitingForObservation: true),
+              !Interaction.permitsFollowingAction(busy: true, blockingRequests: 1, active: active)
+        else { fail("a permitted follower bypassed its dependency or a queued barrier: \(active)") }
+    }
+    guard Interaction.permitsFollowingAction(busy: false, blockingRequests: 0, active: nil),
+          !Interaction.permitsFollowingAction(busy: true, blockingRequests: 0, active: nil),
+          !Interaction.permitsFollowingAction(busy: false, blockingRequests: 0, active: nil, waitingForObservation: true),
+          !Interaction.permitsFollowingAction(busy: false, blockingRequests: 1, active: nil),
+          !Interaction.permitsFollowingAction(busy: true, blockingRequests: 0, active: .barrier)
+    else { fail("idle, pending, unclassified busy or barrier admission changed") }
+    print("backend_request_interaction_ok")
+}
+
 @main
 struct BackendHostLifecycle {
     @MainActor
@@ -983,6 +1005,8 @@ struct BackendHostLifecycle {
             try checkClientReliability(args: args)
         case "reply":
             try checkReplyCallbacks(args: args)
+        case "interaction":
+            checkRequestInteraction()
         case "session":
             try checkSessionRecovery(args: args)
         case "pipe":

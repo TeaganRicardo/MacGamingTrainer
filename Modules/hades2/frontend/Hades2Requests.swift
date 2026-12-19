@@ -6,7 +6,7 @@ extension Hades2TrainerModel {
         _ request: Hades2Request,
         title: String,
         titleArguments: [String] = [],
-        allowsFollowingAction: Bool = false,
+        interaction: TrainerRequestInteraction = .barrier,
         repeatableSpawn: Bool = false,
         announceSuccess: Bool = true,
         onReply: ((BackendReply) -> Void)? = nil,
@@ -14,11 +14,19 @@ extension Hades2TrainerModel {
     ) {
         let identity = UUID()
         var previousFailureReceiptID: String?
-        let observesMaterials = request.command == .status || request.command == .observeStatus
+        let observesScene = request.command == .status
+        let observesMaterials = observesScene || request.command == .observeStatus
         let setting = request.command == .setDesired || request.command == .setBoonRarityDesired
             || request.command == .setGatheringDesired || request.command == .setChaosGateDesired
-        if setting { pendingSettings += 1 } else { pendingOtherRequests += 1 }
-        if !allowsFollowingAction { pendingBlockingRequests += 1 }
+        let foregroundObservation = interaction == .observation
+        if foregroundObservation {
+            beginForegroundSceneObservation()
+        } else if setting {
+            pendingSettings += 1
+        } else {
+            pendingOtherRequests += 1
+        }
+        if interaction.blocksFollowingAction { pendingBlockingRequests += 1 }
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
         projectRequests()
         api.request(
@@ -28,16 +36,18 @@ extension Hades2TrainerModel {
             operationArguments: titleArguments,
             announceSuccess: announceSuccess,
             started: { [weak self] in
-                self?.activeEditRequest = allowsFollowingAction ? identity : nil
+                self?.activeRequestInteraction = interaction.blocksFollowingAction ? nil : (identity, interaction)
                 self?.projectRequests()
                 previousFailureReceiptID = self?.notices.transientFailureReceiptID
                 if observesMaterials { self?.materials.activeStatusRequestID = identity }
+                if observesScene { self?.projectedStatusSceneEvidence = [] }
             },
             // Session has now applied the payload and any generic envelope.
             // Even a receipt with no generic publication ends its suppression
             // here, so a later transport/recovery failure is a new event.
             reply: { [weak self] reply in
                 if let self {
+                    if observesScene { self.acceptForegroundSceneObservation(reply) }
                     if reply.success, let previousFailureReceiptID,
                        self.notices.transientFailureReceiptID == previousFailureReceiptID {
                         self.notices.errorToken = nil
@@ -49,16 +59,33 @@ extension Hades2TrainerModel {
             },
             completion: { [weak self] success in
                 if let self {
-                    if self.activeEditRequest == identity { self.activeEditRequest = nil }
-                    if self.materials.activeStatusRequestID == identity { self.materials.activeStatusRequestID = nil }
-                    if !allowsFollowingAction { self.pendingBlockingRequests -= 1 }
+                    if self.activeRequestInteraction?.id == identity { self.activeRequestInteraction = nil }
+                    if self.materials.activeStatusRequestID == identity {
+                        self.materials.activeStatusRequestID = nil
+                        if observesScene { self.projectedStatusSceneEvidence = nil }
+                    }
+                    if interaction.blocksFollowingAction { self.pendingBlockingRequests -= 1 }
                     if repeatableSpawn { self.pendingRepeatableSpawns -= 1 }
-                    if setting { self.pendingSettings -= 1 } else { self.pendingOtherRequests -= 1 }
+                    if foregroundObservation {
+                        self.foregroundObservationPending = false
+                    } else if setting {
+                        self.pendingSettings -= 1
+                    } else {
+                        self.pendingOtherRequests -= 1
+                    }
                     self.projectRequests()
                 }
                 completion?(success)
             }
         )
+    }
+
+    /// A transport receipt alone does not refresh an old selection. The
+    /// current target's room snapshot must already have reached its owner.
+    private func acceptForegroundSceneObservation(_ reply: BackendReply) {
+        guard let projectedStatusSceneEvidence, !sceneObservationsNeedingRefresh.isEmpty,
+              reply.success, reply.result != nil, backendSession.acceptsCurrentReply(reply) else { return }
+        sceneObservationsNeedingRefresh.subtract(projectedStatusSceneEvidence)
     }
 
     /// The model never embeds localized copy. Notices and errors carry a token
@@ -91,7 +118,7 @@ extension Hades2TrainerModel {
         completion: ((Bool) -> Void)? = nil
     ) {
         send(request, title: title, titleArguments: titleArguments,
-             allowsFollowingAction: true, announceSuccess: false,
+             interaction: .queuedEdit, announceSuccess: false,
              completion: completion)
     }
 }

@@ -49,6 +49,22 @@ for raw in sys.stdin:
         deadline = time.monotonic() + 5
         while not release.exists() and time.monotonic() < deadline:
             time.sleep(0.005)
+    if req['command'] == 'status' and pathlib.Path(__file__).with_suffix('.reject_foreground_probe').exists():
+        print(json.dumps({
+            'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+            'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game, 'ok': False,
+            'targetScope': {'kind': 'process', 'pid': result['pid']},
+            'error': {'code': 'fixture_foreground_failed', 'presentation': 'fixture.foreground.failed',
+                      'presentationArguments': []},
+        }), flush=True)
+        continue
+    for command, fixture in [('status', 'foreground_probe'), ('spawn_reward', 'foreground_follower')]:
+        if req['command'] == command and pathlib.Path(__file__).with_suffix('.hold_' + fixture).exists():
+            release = pathlib.Path(__file__).with_suffix('.release_' + fixture)
+            deadline = time.monotonic() + 5
+            while not release.exists() and time.monotonic() < deadline:
+                time.sleep(0.005)
+            assert release.exists(), fixture
     if req['command'] == 'runtime_reset':
         release = pathlib.Path(__file__).with_suffix('.release_runtime_reset')
         deadline = time.monotonic() + 5
@@ -319,6 +335,33 @@ private func commands(at url: URL) -> [[String: Any]] {
     guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
     return text.split(separator: "\n").compactMap {
         try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+    }
+}
+
+@MainActor
+private struct ForegroundActionProbe: View {
+    let model: Hades2TrainerModel
+    let reward: String
+    let mounted: (UUID) -> Void
+    @State private var identity = UUID()
+
+    var body: some View {
+        VStack {
+            TrainerSecondaryActionButton(
+                title: "Fixture reward",
+                enabled: model.canSpawnBoon(reward, for: .presentation)
+            ) {
+                model.spawnBoon(reward)
+            }
+            .onAppear { mounted(identity) }
+            TrainerSecondaryActionButton(
+                title: "Fixture occurrence",
+                enabled: model.occurrenceActionUnavailable(for: .presentation) == nil
+            ) {
+                _ = model.toggleNextOccurrence()
+            }
+        }
+        .environment(\.trainerActionPause, model.settingPause)
     }
 }
 
@@ -1023,6 +1066,195 @@ struct Main {
         guard logSink.currentSessionURL() != nil else { fail("startup did not open a target log session") }
         let startupLog = try String(contentsOf: logSink.currentLogURL(), encoding: .utf8)
         check(startupLog.contains("request scan · "), "startup request was not recorded in the target session")
+
+        // A held foreground status (one-shot not yet consumed by the game)
+        // keeps unrelated controls mounted and usable while protecting a stale lease.
+        do {
+            let reward = "foreground-fixture-reward"
+            let originalObservation = try Data(contentsOf: observation)
+            guard let original = try JSONSerialization.jsonObject(with: originalObservation) as? [String: Any] else {
+                fail("missing original fixture observation")
+            }
+            var previous = roomReport(4141, scope: "foreground-old")
+            previous.merge(traitStatus(4141, generation: "foreground-trait")) { existing, _ in existing }
+            previous["capabilities"] = [
+                "worldActions": true, "spawnReward": true, "matureGarden": true, "traitMutation": true
+            ]
+            observedModel.applyBackendPayload(previous)
+            guard let trait = observedModel.traits.currentRunTraits.first else { fail("missing scoped trait fixture") }
+            observedModel.traits.selectedManagedTraitID = trait.id
+            observedModel.boonCatalog.boons = [makeBoon(id: reward, group: "pickup")]
+            var current = previous
+            current["worldActions"] = roomReport(4141, scope: "foreground-fresh")["worldActions"]
+            try JSONSerialization.data(withJSONObject: current).write(to: observation)
+
+            NSApplication.shared.setActivationPolicy(.prohibited)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 180),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            enableNativeAccessibility()
+            var mounts: [UUID] = []
+            let host = NSHostingView(rootView: ForegroundActionProbe(
+                model: observedModel, reward: reward, mounted: { mounts.append($0) }
+            ).trainerTheme(.standard))
+            window.contentView = host
+            func enabled(_ label: String) -> Bool? {
+                host.layoutSubtreeIfNeeded()
+                return namedNativeControl(host, role: "AXButton", name: label)?.enabled
+            }
+            waitFor("foreground fixture controls did not mount") {
+                enabled("Fixture reward") == true && enabled("Fixture occurrence") == true && mounts.count == 1
+            }
+            check(observedModel.canMatureGarden && observedModel.canSelectWorldExitTarget
+                    && observedModel.canSelectFacility && observedModel.canGenerateFacility
+                    && observedModel.canGenerateGathering(.flora) && observedModel.canGenerateChaosGate
+                    && observedModel.canSelectManagedTrait && observedModel.canMutateTraits,
+                  "foreground fixture did not arm each scoped control")
+            let selectedFacility = observedModel.rooms.selectedFacilityID
+            let pauseIdentity = observedModel.settingPause
+            let probeHold = worker.deletingPathExtension().appendingPathExtension("hold_foreground_probe")
+            let probeRelease = worker.deletingPathExtension().appendingPathExtension("release_foreground_probe")
+            let writeHold = worker.deletingPathExtension().appendingPathExtension("hold_foreground_follower")
+            let writeRelease = worker.deletingPathExtension().appendingPathExtension("release_foreground_follower")
+            try Data().write(to: probeHold)
+            try Data().write(to: writeHold)
+            let before = commands(at: commandLog).count
+            func sent() -> [String] {
+                commands(at: commandLog).dropFirst(before).compactMap { $0["command"] as? String }
+            }
+
+            observedModel.hostDidBecomeActive()
+            waitFor("foreground didn't send the held status or separate its control states") {
+                sent() == ["status"] && observedModel.busy
+                    && enabled("Fixture reward") == true && enabled("Fixture occurrence") == false
+            }
+            check(mounts.count == 1 && observedModel.settingPause === pauseIdentity && !pauseIdentity.visiblyBlocked,
+                  "foreground status remounted or dimmed the unrelated control")
+            check(!observedModel.toggleNextOccurrence() && !observedModel.toggleSelectedWorldExit()
+                    && !observedModel.matureGarden() && !observedModel.canSelectWorldExitTarget,
+                  "a scoped action or selector accepted stale foreground state")
+            observedModel.hostDidBecomeActive()
+            var writeResult: Bool?
+            check(observedModel.spawnBoon(reward, completion: { writeResult = $0 }),
+                  "an unrelated mutation could not reserve the existing FIFO")
+            pump(0.03)
+            check(sent() == ["status"] && observedModel.backendStatus.operation.key == "hades2.op.probeScene",
+                  "the queued write or a repeated activation overtook the status receipt")
+            check(!observedModel.canAcceptRuntimeAction, "a real queued write did not reserve its barrier")
+
+            try Data().write(to: probeRelease)
+            waitFor("status did not apply its fresh occurrence before dispatching the queued write") {
+                sent() == ["status", "spawn_reward"]
+                    && observedModel.rooms.worldOccurrence?.leaseToken == "foreground-fresh-occurrence"
+                    && observedModel.busy && writeResult == nil
+            }
+            check(!observedModel.toggleNextOccurrence(), "the in-flight write did not keep its barrier")
+            try Data().write(to: writeRelease)
+            waitFor("foreground follower did not settle and re-enable scoped actions") {
+                writeResult == true && !observedModel.busy
+                    && enabled("Fixture reward") == true && enabled("Fixture occurrence") == true
+            }
+            check(mounts.count == 1 && observedModel.settingPause === pauseIdentity,
+                  "the observation/write cycle remounted the unrelated control")
+            for url in [probeHold, probeRelease, writeHold, writeRelease] {
+                try FileManager.default.removeItem(at: url)
+            }
+            let rejected = worker.deletingPathExtension().appendingPathExtension("reject_foreground_probe")
+            try Data().write(to: rejected)
+            observedModel.hostDidBecomeActive()
+            waitFor("failed foreground status did not settle") {
+                sent() == ["status", "spawn_reward", "status"] && !observedModel.busy
+                    && observedModel.backendStatus.errorCode == "fixture_foreground_failed"
+            }
+            check(observedModel.waitingForForegroundScene(.world) && observedModel.canSpawnBoon(reward)
+                    && !observedModel.toggleNextOccurrence() && !observedModel.canSelectWorldExitTarget,
+                  "a failed status exposed the old lease or blocked the unrelated action")
+            try FileManager.default.removeItem(at: rejected)
+
+            var sparse = current
+            sparse.removeValue(forKey: "worldActions")
+            try JSONSerialization.data(withJSONObject: sparse).write(to: observation)
+            observedModel.hostDidBecomeActive()
+            waitFor("foreground retry with sparse results did not settle") {
+                sent() == ["status", "spawn_reward", "status", "status"] && !observedModel.busy
+            }
+            check(observedModel.waitingForForegroundScene(.world) && observedModel.canSpawnBoon(reward)
+                    && observedModel.rooms.worldOccurrence?.leaseToken == "foreground-fresh-occurrence"
+                    && !observedModel.toggleNextOccurrence() && !observedModel.canSelectWorldExitTarget,
+                  "a sparse status treated the old lease as a fresh observation")
+            check(observedModel.canMatureGarden && observedModel.canGenerateFacility && observedModel.canSelectManagedTrait,
+                  "sparse world evidence blocked other domains that actually received fresh fields")
+
+            var recovered = current
+            guard var freshWorld = recovered["worldActions"] as? [String: Any] else {
+                fail("missing replacement world snapshot")
+            }
+            freshWorld.removeValue(forKey: "occurrence")
+            recovered["worldActions"] = freshWorld
+            var worldOnly = recovered
+            for key in ["gardenScopeToken", "facilityOptions", "gatheringTargets", "chaosGateTarget", "currentRunTraits"] {
+                worldOnly.removeValue(forKey: key)
+            }
+            try JSONSerialization.data(withJSONObject: worldOnly).write(to: observation)
+            observedModel.hostDidBecomeActive()
+            let worldOnlyCommands = ["status", "spawn_reward", "status", "status", "status"]
+            waitFor("a world-only status did not reopen the world selectors") {
+                sent() == worldOnlyCommands && !observedModel.busy
+                    && !observedModel.waitingForForegroundScene(.world) && observedModel.canSelectWorldExitTarget
+                    && observedModel.canSelectWorldOccurrenceTarget && observedModel.rooms.worldOccurrence == nil
+            }
+            check(!observedModel.canSelectFacility && !observedModel.generateChamberFacility()
+                    && !observedModel.matureGarden() && !observedModel.generateGathering(.flora)
+                    && !observedModel.generateChaosGate() && !observedModel.canSelectManagedTrait
+                    && !observedModel.canMutateTraits && observedModel.canSpawnBoon(reward),
+                  "a fresh world snapshot re-enabled a different domain with stale scope")
+            check(observedModel.rooms.selectedFacilityID == selectedFacility
+                    && observedModel.traits.selectedManagedTraitID == trait.id,
+                  "an omitted domain erased a local selection")
+            observedModel.setTraitLevel(trait, targetLevel: "3")
+
+            // Presence/read-only status may replay full cached state. It must
+            // not be accepted as a fresh observation of any of its scopes.
+            try JSONSerialization.data(withJSONObject: recovered).write(to: observation)
+            observedModel.send(.observeStatus, title: "host.refreshStatus", announceSuccess: false)
+            let cacheReplayCommands = worldOnlyCommands + ["observe_status"]
+            waitFor("cached presence status did not settle") {
+                sent() == cacheReplayCommands && !observedModel.busy
+            }
+            check(!observedModel.canMatureGarden && !observedModel.canSelectFacility
+                    && !observedModel.canSelectManagedTrait && observedModel.canSpawnBoon(reward),
+                  "cached presence status incorrectly refreshed scoped controls")
+
+            var facilityOnly = worldOnly
+            facilityOnly.removeValue(forKey: "worldActions")
+            facilityOnly["facilityOptions"] = recovered["facilityOptions"]
+            try JSONSerialization.data(withJSONObject: facilityOnly).write(to: observation)
+            observedModel.refreshFromHost()
+            waitFor("a facility-only status did not reopen its own controls") {
+                sent() == cacheReplayCommands + ["status"] && !observedModel.busy
+                    && observedModel.canSelectFacility && observedModel.canGenerateFacility
+            }
+            check(!observedModel.canMatureGarden && !observedModel.canSelectManagedTrait
+                    && observedModel.canSelectWorldExitTarget,
+                  "a facility snapshot unlocked another domain or retired the verified world")
+
+            try JSONSerialization.data(withJSONObject: recovered).write(to: observation)
+            observedModel.refreshFromHost()
+            waitFor("a full status did not reopen remaining scoped controls") {
+                sent() == cacheReplayCommands + ["status", "status"] && !observedModel.busy
+                    && observedModel.canMatureGarden && observedModel.canGenerateGathering(.flora)
+                    && observedModel.canGenerateChaosGate && observedModel.canSelectManagedTrait
+                    && observedModel.canMutateTraits
+            }
+            check(mounts.count == 1 && observedModel.settingPause === pauseIdentity,
+                  "retry or recovery remounted the unrelated control")
+            try originalObservation.write(to: observation)
+            observedModel.applyBackendPayload(original)
+            observedModel.rooms.retireTargets()
+            observedModel.traits.retire()
+            observedModel.boonCatalog.retireLiveCatalog()
+        }
 
         // Runtime refresh is event-driven. A connected, idle model sends no
         // background requests. One observed reset/ready cycle in the game log
