@@ -7,7 +7,7 @@
 extern int LZ4_compress_default(const char *src, char *dst, int srcSize, int dstCapacity);
 extern int LZ4_decompress_safe(const char *src, char *dst, int compressedSize, int dstCapacity);
 
-enum { COMPRESSION_LZ4_RAW = 0x101 };
+static const int COMPRESSION_LZ4_RAW = 0x101;
 
 static inline size_t compression_encode_buffer(uint8_t *dst, size_t cap,
                                                 const uint8_t *src, size_t size,
