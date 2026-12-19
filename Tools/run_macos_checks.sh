@@ -41,7 +41,7 @@ else
   tests="$(python3 Tools/test_platform.py macos --scope "$scope")" || { echo "ERROR: macOS test discovery failed for scope '$scope'" >&2; exit 2; }
 fi
 printf '%s\n' "$tests" > "$LANE_TMP/full-tests"
-if [ -n "$shard" ]; then
+if [ -n "$shard" ] && [ "$shard" != "1/1" ]; then
   tests="$(python3 Tools/test_platform.py macos --scope "$scope" --shard "$shard")" ||
     { echo "ERROR: could not shard the macOS tests" >&2; exit 2; }
 fi

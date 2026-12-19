@@ -124,7 +124,13 @@ jobs:
         id: linux-swift-cache
         run: |
           echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache" >> "$GITHUB_ENV"
-          toolchain="$({ command -v swiftc >/dev/null 2>&1 && swiftc --version || echo none; } | sha256sum | cut -c1-16)"
+          version=none
+          if command -v swiftc >/dev/null 2>&1 &&
+            snapshot="$(PYTHONPATH=tests python3 -c 'import json; from swift_test_compiler import job_toolchain_snapshot; print(json.dumps(job_toolchain_snapshot()))')"; then
+            version="$(jq -r '.identity.swiftc_version' <<< "$snapshot")"
+            echo "MGT_SWIFT_TEST_JOB_TOOLCHAIN=$snapshot" >> "$GITHUB_ENV"
+          fi
+          toolchain="$(printf '%s\n' "$version" | sha256sum | cut -c1-16)"
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
           python3 - "$LANE_SCOPES" "$GITHUB_OUTPUT" <<'PY'
           import hashlib

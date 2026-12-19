@@ -73,6 +73,7 @@ WHOLE_MODULE_FLAGS = ("-whole-module-optimization", "-num-threads", str(max(1, m
 MAX_CACHE_ENTRIES = 16
 CACHE_ENV_VAR = "MGT_SWIFT_TEST_CACHE"
 CACHE_DIR_ENV_VAR = "MGT_SWIFT_TEST_CACHE_DIR"
+JOB_TOOLCHAIN_ENV_VAR = "MGT_SWIFT_TEST_JOB_TOOLCHAIN"
 _CLT_SDK_PREFIX = "/Library/Developer/CommandLineTools/"
 # Runs with the checkout's own Tools, which read that checkout's manifests.
 _LAYOUT_PROGRAM = """
@@ -251,6 +252,23 @@ def _probe_toolchain_cached(
     }
 
 
+def _probe_request(
+    swiftc: str, sdk_root: str, developer_dir: str, env: Mapping[str, str],
+) -> tuple[str, str, str, str]:
+    return (
+        swiftc,
+        (sdk_root or env.get("SDKROOT", "")).strip(),
+        (developer_dir or env.get("DEVELOPER_DIR", "")).strip(),
+        env.get("PATH", os.environ.get("PATH", "")),
+    )
+
+
+def job_toolchain_snapshot() -> dict:
+    """Resolve the default hosted toolchain once before launching test drivers."""
+    request = _probe_request(resolve_swiftc(), "", "", os.environ)
+    return {"request": request, "identity": _probe_toolchain_cached(*request)}
+
+
 def probe_toolchain(
     swiftc: str,
     sdk_root: str = "",
@@ -260,10 +278,18 @@ def probe_toolchain(
 ) -> dict[str, str]:
     """Capture compiler and macOS SDK identity strings for cache keying."""
     base_env = os.environ if environ is None else environ
-    cleaned_sdk = (sdk_root or base_env.get("SDKROOT", "")).strip()
-    dev_dir = (developer_dir or base_env.get("DEVELOPER_DIR", "")).strip()
-    path_env = base_env.get("PATH", os.environ.get("PATH", ""))
-    return _probe_toolchain_cached(swiftc, cleaned_sdk, dev_dir, path_env)
+    request = _probe_request(swiftc, sdk_root, developer_dir, base_env)
+    snapshot = base_env.get(JOB_TOOLCHAIN_ENV_VAR)
+    if snapshot:
+        record = json.loads(snapshot)
+        identity = record["identity"]
+        if (
+            record["request"] == list(request)
+            and identity["resolved_swiftc"] == str(Path(swiftc).resolve())
+            and identity["arch"] == platform.machine()
+        ):
+            return identity
+    return _probe_toolchain_cached(*request)
 
 
 probe_toolchain.cache_clear = _probe_toolchain_cached.cache_clear
