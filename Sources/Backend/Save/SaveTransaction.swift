@@ -185,24 +185,15 @@ extension CoreSaveService {
         _ = try saveDirectory(transactions, create: true)
         let parent = URL(fileURLWithPath: transactions.savePhysicalPath)
         let nonce = saveNonce()
-        let preparing = parent.appendingPathComponent(".preparing-" + nonce, isDirectory: true)
-        let root = parent.appendingPathComponent(".rollback-" + nonce, isDirectory: true)
-        let marker = root.appendingPathComponent("unresolved-targets.json")
-        guard mkdir(preparing.path, 0o700) == 0 else { throw savePOSIXError() }
-        // Publish a known-empty write set before capture. Old markerless
-        // recovery folders retain their conservative interpretation.
-        let owner = try SaveDirectory(root: preparing)
+        // An interrupted capture has not touched live files. Keep it private
+        // until the complete baseline and recovery metadata are durable.
+        var root = parent.appendingPathComponent(".preparing-" + nonce, isDirectory: true)
+        let published = parent.appendingPathComponent(".rollback-" + nonce, isDirectory: true)
+        var marker: URL { root.appendingPathComponent("unresolved-targets.json") }
+        guard mkdir(root.path, 0o700) == 0 else { throw savePOSIXError() }
+        let owner = try SaveDirectory(root: root)
         guard flock(owner.fd, LOCK_EX) == 0 else { throw savePOSIXError() }
         defer { _ = flock(owner.fd, LOCK_UN) }
-        do {
-            try writeSaveJSON(recoveryMarker(paths: [:], baseline: [:]),
-                              at: preparing.appendingPathComponent(marker.lastPathComponent))
-            try saveMove(AT_FDCWD, preparing.path, root.path)
-        } catch {
-            do { try FileManager.default.removeItem(at: preparing) }
-            catch { NSLog("Save preparation cleanup failed: %@", SaveFailure.diagnostic(for: error)) }
-            throw error
-        }
         var changes = [SaveChange]()
         var checkpoint: SaveSnapshot?
         var paths = [SaveKey: String]()
@@ -221,7 +212,6 @@ extension CoreSaveService {
             if let owned, !owned.isSubset(of: baseline.keys) {
                 throw SaveFailure.changed("The selected save is no longer present.")
             }
-            let sources = Dictionary(uniqueKeysWithValues: (snapshot?.files ?? capture.files).map { ($0.key, $0) })
             for key in desired.keys.sorted() + keys.subtracting(desired.keys).sorted() {
                 changes.append(try SaveChange(file: live(key), baseline: baseline[key], desired: desired[key]))
             }
@@ -242,7 +232,13 @@ extension CoreSaveService {
             try writeSaveJSON(recoveryMarker(paths: paths, baseline: baseline), at: marker)
             try writeSaveJSON(["reason": "Interrupted save transaction.", "files": changes.map(\.note)],
                               at: root.appendingPathComponent("hot-files.json"))
+            try saveMove(AT_FDCWD, root.path, published.path)
+            root = published
             BackendFiles.syncDirectory(transactions)
+            let sourceFiles = snapshot?.files ?? capture.files.map { copy in
+                SaveFile(key: copy.key, url: root.appendingPathComponent("files/" + copy.key.rootID + "/" + copy.key.relativePath))
+            }
+            let sources = Dictionary(uniqueKeysWithValues: sourceFiles.map { ($0.key, $0) })
             for change in changes {
                 let key = change.file.key
                 if let source = sources[key] { try change.stage(source, data: edits[key]) }

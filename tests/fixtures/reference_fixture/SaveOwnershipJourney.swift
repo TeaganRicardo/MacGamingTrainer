@@ -80,6 +80,27 @@ func exerciseSaveOwnership(home: URL, action: String) throws {
         try SaveTransactionJourney.require(try slot.data() == bytes(22), "new restore wrote the wrong bytes")
         try SaveTransactionJourney.require(try service.applyStaged(expected: b.id)["applied"] as? Bool == false,
                                            "repeated restore")
+    case "ownership-restage-identity":
+        let snapshot = try service.backup(name: "Saved slot")
+        try bytes(33).write(to: slot.url)
+        hot = true
+        _ = try service.restore(snapshot.id, preserve: true)
+        let first = try service.stagedState().marker!
+        try SaveTransactionJourney.require(try service.stagedMarkerIsCurrent(first), "first stage not current")
+
+        _ = try service.restore(snapshot.id, preserve: true)
+        let second = try service.stagedState().marker!
+        try SaveTransactionJourney.require(try !service.stagedMarkerIsCurrent(first), "two identical requests shared an identity")
+        try SaveTransactionJourney.require(try service.stagedMarkerIsCurrent(second), "second stage not current")
+        try SaveTransactionJourney.require(try slot.data() == bytes(33), "staging changed live bytes")
+
+        hot = false
+        let applied = try service.applyStaged(expected: snapshot.id)
+        try SaveTransactionJourney.require(applied["applied"] as? Bool == true, "current restore did not apply")
+        try SaveTransactionJourney.require(try slot.data() == bytes(1), "current restore installed the wrong bytes")
+        try SaveTransactionJourney.require(try !service.stagedMarkerIsCurrent(second), "completed restore still pending")
+        try SaveTransactionJourney.require(try service.applyStaged(expected: snapshot.id)["applied"] as? Bool == false,
+                                           "completed restore replayed")
     case "ownership-stage-peer":
         let id = CommandLine.arguments[3]
         let result = try service.restore(id, preserve: true)

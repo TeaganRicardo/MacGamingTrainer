@@ -58,6 +58,8 @@ def transactions(base, run):
 
     home = slot_home("pre-install-loss")
     run(home, "ownership-capture", 74)
+    transactions_dir = home / "data/reference_fixture/saves/transactions"
+    assert not list(transactions_dir.glob(".rollback-*")), "partial capture was published for recovery"
     assert (home / "fixture/Slot1.json").read_bytes() == original
     assert (home / "fixture/Slot2.json").read_bytes() == b'{"formatVersion":1,"gold":2}'
     # The new slot was never in the capture, let alone written by the interrupted owner.
@@ -74,6 +76,7 @@ def transactions(base, run):
     assert (legacy / "Slot1.json").read_bytes() == original
 
     run(slot_home("replace-staged"), "ownership-staged")
+    run(slot_home("restage-identity"), "ownership-restage-identity")
     retention(base, run)
 
 
