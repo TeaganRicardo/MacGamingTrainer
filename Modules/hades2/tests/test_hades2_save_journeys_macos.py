@@ -33,6 +33,7 @@ from hades2_save_container_contract import exercise as check_container_contract
 from hades2_save_discovery import exercise as check_discovery
 from hades2_save_entity_workspace import exercise as check_entity_workspace
 from hades2_save_field_meanings import exercise as check_field_meanings
+from hades2_save_gift_transactions import exercise as check_gift_transactions
 from hades2_save_history import exercise as check_history
 from hades2_save_history_mutations import exercise as check_history_mutations
 from hades2_save_arcana_equipment import exercise as check_arcana_equipment
@@ -345,6 +346,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("discovery", check_discovery, worker),
         ("entity_workspace", check_entity_workspace, worker),
         ("field_meanings", check_field_meanings, worker),
+        ("gift_transactions", check_gift_transactions, worker),
         ("history", check_history, worker),
         ("history_mutations", check_history_mutations, worker),
         ("arcana_equipment", check_arcana_equipment, worker),
