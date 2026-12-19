@@ -1,5 +1,9 @@
+#if canImport(Darwin)
 import CryptoKit
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// One selected installation, shared by the serialized resident and offline Save requests.

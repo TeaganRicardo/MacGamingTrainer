@@ -1,42 +1,40 @@
-"""Portable legacy Hades II Save history scaling checks.
-
-The retained legacy cases protect behavior not yet covered by an independent
-Swift oracle, including structural scaling and owner ambiguity.
-"""
+"""Linux Save regression suite: real Swift file transactions and independent Hades II bytes."""
 
 from pathlib import Path
-import runpy
 import sys
 import traceback
-import unittest
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = Path(__file__).with_name("fixtures")
-sys.path.insert(0, str(ROOT / "Backend"))
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
-# Use one interpreter and fresh case namespaces. Each case retains its own
-# disposable input saves, and a failure does not suppress the other families.
+from hades2_save_advanced_contract import exercise as advanced
+from hades2_save_edit_transactions import exercise as transactions
+from hades2_save_fixture_build import compile_journey_worker
+from hades2_save_history_scaling import exercise as history_scaling
+from hades2_save_investigation import exercise as investigation
+from hades2_save_staged_actions import exercise as staged
+from hades2_save_workspace import exercise as workspace
+
+
 CASES = (
-    ("history_scaling", "HistoryScalingTests"),
+    ("advanced_contract", advanced), ("edit_transactions", transactions),
+    ("history_scaling", history_scaling), ("investigation", investigation),
+    ("staged_actions", staged), ("workspace", workspace),
 )
 
 
-def main():
-    failed = []
-    for name, test_class in CASES:
-        print(f"hades2_offline_save_contract:{name}", flush=True)
-        try:
-            case = runpy.run_path(str(FIXTURES / f"save_offline_{name}.py"))
-            if test_class is not None:
-                suite = unittest.defaultTestLoader.loadTestsFromTestCase(case[test_class])
-                if not unittest.TextTestRunner().run(suite).wasSuccessful():
-                    failed.append(name)
-        except Exception:
-            traceback.print_exc()
-            failed.append(name)
-    if failed:
-        raise SystemExit("Failed Hades II offline Save contracts: " + ", ".join(failed))
-
-
 if __name__ == "__main__":
-    main()
+    with TemporaryDirectory(prefix="mgt-hades2-offline-save-") as tmp:
+        binary = Path(tmp) / "hades2-save-worker"
+        compile_journey_worker(binary)
+        failures = []
+        for name, case in CASES:
+            try:
+                case(binary)
+            except (Exception, SystemExit) as error:
+                print(f"FAILED Hades II Save: {name}: {error}", file=sys.stderr, flush=True)
+                traceback.print_exc()
+                failures.append(name)
+        if failures:
+            raise SystemExit("Failed Hades II Save cases: " + ", ".join(failures))

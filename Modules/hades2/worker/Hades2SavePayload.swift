@@ -279,7 +279,10 @@ extension Hades2SaveAdvanced {
         }
 
         private static func decode(_ node: SaveObject, depth: Int = 0) throws -> LuaValue {
-            guard depth <= 128, let kind = node["luaType"] as? String else { throw invalidValue }
+            guard depth <= 128 else {
+                throw SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaMutation", "Luabins nesting exceeds 128.")
+            }
+            guard let kind = node["luaType"] as? String else { throw invalidValue }
             if kind == "table" {
                 guard let items = node["entries"] as? [SaveObject],
                       let array = BackendFiles.integer(node["arraySize"] ?? 0), (0...items.count).contains(array),

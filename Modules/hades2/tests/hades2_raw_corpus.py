@@ -237,11 +237,19 @@ def refused():
 def unpack_lz4(block, limit):
     import ctypes
 
+    import sys
+
+    buffer = ctypes.create_string_buffer(limit)
+    if sys.platform == "linux":
+        decode = ctypes.CDLL("liblz4.so.1").LZ4_decompress_safe
+        decode.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        decode.restype = ctypes.c_int
+        count = decode(block, buffer, len(block), limit)
+        return buffer.raw[:count] if count > 0 else b""
     decode = ctypes.CDLL("/usr/lib/libcompression.dylib").compression_decode_buffer
     decode.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t,
                        ctypes.c_void_p, ctypes.c_int]
     decode.restype = ctypes.c_size_t
-    buffer = ctypes.create_string_buffer(limit)
     count = decode(buffer, limit, block, len(block), None, 0x101)  # COMPRESSION_LZ4_RAW
     return buffer.raw[:count]
 

@@ -401,6 +401,8 @@ struct Hades2SaveHistory {
                     }
                 }
             }
+            let traitPrefix = (owner + ":trait:").utf8
+            if let requested, !requested.contains(where: { $0.utf8.starts(with: traitPrefix) }) { continue }
             do {
                 guard let cache = try run.child("TraitCache") else { continue }
                 for (id, count, repeated) in named(cache) {

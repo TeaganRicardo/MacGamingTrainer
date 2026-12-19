@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 
 struct Hades2InstalledSourceStamp: Equatable {
     let device: dev_t
@@ -15,7 +19,12 @@ struct Hades2InstalledSourceStamp: Equatable {
         inode = info.st_ino
         mode = info.st_mode
         size = info.st_size
-        modified = info.st_mtimespec.tv_sec &* 1_000_000_000 &+ info.st_mtimespec.tv_nsec
-        changed = info.st_ctimespec.tv_sec &* 1_000_000_000 &+ info.st_ctimespec.tv_nsec
+        #if canImport(Darwin)
+        let (mtime, ctime) = (info.st_mtimespec, info.st_ctimespec)
+        #else
+        let (mtime, ctime) = (info.st_mtim, info.st_ctim)
+        #endif
+        modified = mtime.tv_sec &* 1_000_000_000 &+ mtime.tv_nsec
+        changed = ctime.tv_sec &* 1_000_000_000 &+ ctime.tv_nsec
     }
 }
