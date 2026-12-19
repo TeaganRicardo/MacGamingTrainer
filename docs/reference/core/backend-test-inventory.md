@@ -26,10 +26,12 @@ declared source bytes. These are staging checks, not new signed-archive runs.
 `Sources/Backend/` is the active Swift implementation. Packaged destinations
 such as Hades’ `backend/runtime.lua` are resources, not checkout directories.
 
-**Remaining comparison code.** At `5e4520c7`, an AST scan of tracked
-`Tools/`, `tests/`, and each module’s `tools/` and `tests/` found 92 Python
-files directly importing `core`, `games`, or `debugger` (including submodules):
-6 shared tests/helpers, 25 Hades, 53 Hades II and 5 Dead Cells tests/helpers,
+**Remaining comparison code.** An AST comparison against the merged #1859 baseline
+(`864b42c3`) scanned tracked
+`Tools/`, `tests/`, and each module’s `tools/` and `tests/`. Files directly
+importing `core`, `games`, or `debugger` (including submodules) fell from 100
+to 90, and import sites from 398 to 354. The remaining files are
+6 shared tests/helpers, 24 Hades, 52 Hades II and 5 Dead Cells tests/helpers,
 plus 3 Dead Cells developer tools. This counts files, not scheduled tests, and
 does not include dynamic imports or path-only dependencies. Do not remove the
 old source trees or suppress the remaining checks on the strength of a
