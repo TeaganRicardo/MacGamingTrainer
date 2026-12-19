@@ -40,6 +40,17 @@ uses its separate historical checkout; the current sample writer does not.
 Remaining Python tests and developer tools are distinct from the shipped
 Swift runtime.
 
+**Offline Save migration (#1728).** Against `93d2958f`, the combined Hades
+Save fixtures and retired shared Save transaction helper reduce direct legacy
+imports from 69 files / 273 statements to 45 / 162. The remaining split is Core
+3 / 5, Hades 8 / 44, Hades II 26 / 96, and Dead Cells 8 / 17 (including three
+tools). These are static top-level package imports across tracked tests and
+tools, not a count of behavioral assertions or embedded imports. The platform
+selector lists 113 Linux and 36 macOS entries (148 unique; Reference is shared).
+The retired source trees still contain 122 tracked files: 40 Core, 27 Hades,
+45 Hades II, 10 Dead Cells, and none in the Reference template. Only the unused
+Dead Cells config leaf is deleted here. Source-tree deletion is not complete.
+
 In #1869, the Hades II offline profile fixture checks 215 frozen historical
 reply envelopes and the matching persisted documents without running the retired
 peer. The native schema fixture checks retired one-shot fields across eight

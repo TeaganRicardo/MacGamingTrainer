@@ -11,11 +11,89 @@ enum WorkerConfiguration {
     static let gameJSON = hello["gameJSON"] as! String
 }
 
+/// Faults are armed only by the disposable Save transaction tests; ordinary journeys use the real provider.
+private final class Hades2TransactionProbe: SaveProvider {
+    let root: URL
+    let names: Hades2SaveProvider
+    let mode: String
+    let original: Data
+    var installedReads = 0
+    var fired = false
+
+    init(_ root: URL, mode: String, names: Hades2SaveProvider) throws {
+        self.root = root
+        self.mode = mode
+        self.names = names
+        original = try Data(contentsOf: root.appendingPathComponent("transaction-original.sav"))
+    }
+
+    func describeSnapshot(files: [SaveFile], createdAt: String) -> [String: Any]? {
+        names.describeSnapshot(files: files, createdAt: createdAt)
+    }
+
+    func restoreBusy(files: [SaveFile]) throws -> Bool {
+        guard mode == "busy", !fired else { return false }
+        precondition(files.contains { $0.key.relativePath == "Profile1.sav" })
+        try record("busy")
+        return true
+    }
+
+    func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
+        let keys = declared.map(\.key)
+        guard !fired, mode != "busy", let file = declared.first(where: { $0.key.relativePath == "Profile1.sav" }),
+              try file.data() != original else { return keys }
+        installedReads += 1
+        if mode == "after-reopen" && installedReads == 1 { return keys }
+        try record(mode)
+        switch mode {
+        case "lost-ack", "exit-during-rollback":
+            throw SaveFailure.restore("The installed fixture was not acknowledged.")
+        case "after-reopen":
+            // Second post-install resolve: the codec's exact round-trip already succeeded.
+            try Data(contentsOf: root.appendingPathComponent("transaction-newer.sav")).write(to: file.url, options: .atomic)
+        case "failed-rollback":
+            let directory = file.url.deletingLastPathComponent()
+            let holds = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasPrefix(".trainer-hot-save-") }
+            precondition(holds.count == 1)
+            try FileManager.default.removeItem(at: holds[0])
+            throw SaveFailure.restore("The disposable rollback holder was interrupted.")
+        case "exit-after-install":
+            // Simulate process loss after the exchange, before the request can be acknowledged.
+            exit(73)
+        default:
+            preconditionFailure("Unknown Save transaction fixture mode: \(mode)")
+        }
+        return keys
+    }
+
+    private func record(_ event: String) throws {
+        fired = true
+        try Data("\(event) \(installedReads)".utf8).write(to: root.appendingPathComponent("transaction-event"))
+    }
+}
+
+enum Hades2RollbackInterruption {
+    static func beforeReplacement(_ target: String) throws {
+        let root = WorkerConfiguration.base
+        let event = root.appendingPathComponent("transaction-event")
+        guard FileManager.default.fileExists(atPath: event.path),
+              try String(contentsOf: event, encoding: .utf8) == "exit-during-rollback 1" else { return }
+        precondition(target == root.appendingPathComponent("saves/Profile1.sav").path)
+        try Data("exit-during-rollback 2".utf8).write(to: event)
+        exit(73)
+    }
+}
+
 final class SelectedWorkerAdapter: WorkerAdapter {
     private let base = WorkerConfiguration.base
     private let codec: Hades2SaveCodec
     private let saves: WorkerSave<Hades2SaveCodec>
     private let commands: FileHandle
+    #if HADES2_HISTORY_VISITS
+    private let reportHistory = FileManager.default.fileExists(
+        atPath: WorkerConfiguration.base.appendingPathComponent("history-visits.enabled").path)
+    #endif
 
     init(dataDirectory: URL) throws {
         let game = base.appendingPathComponent("native-game")
@@ -28,8 +106,12 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         }
         let root = base
         let fs = FileManager.default
+        let modeURL = root.appendingPathComponent("transaction-mode")
+        let provider: SaveProvider = try fs.fileExists(atPath: modeURL.path)
+            ? Hades2TransactionProbe(root, mode: String(contentsOf: modeURL, encoding: .utf8), names: installation.provider)
+            : installation.provider
         saves = try WorkerSave(dataDirectory: root.appendingPathComponent("data"), codec: codec,
-                               provider: installation.provider, running: {
+                               provider: provider, running: {
             let running = root.appendingPathComponent(".target-running")
             let launch = root.appendingPathComponent(".launch-after-staging")
             if fs.fileExists(atPath: launch.path),
@@ -45,6 +127,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
     }
 
     func dispatch(_ command: String, params: SaveObject, requestID: String) throws -> WorkerReply {
+        if command == "core.save.list" {
+            return WorkerReply(try saves.service.manage(command, params: params))
+        }
         precondition(command.hasPrefix("save_editor_"))
         var record = try JSONSerialization.data(withJSONObject: ["command": command, "params": params, "id": requestID])
         record.append(10)
@@ -56,6 +141,14 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             Thread.sleep(forTimeInterval: 0.005)
         }
         defer { codec.finishRequest() }
+        #if HADES2_HISTORY_VISITS
+        if reportHistory {
+            let (result, visits) = try Hades2HistoryVisitProbe.measure {
+                try saves.hades2(command, params: params)
+            }
+            return WorkerReply(result.merging(["historyPhysicalVisits": visits]) { _, added in added })
+        }
+        #endif
         return WorkerReply(try saves.hades2(command, params: params))
     }
 

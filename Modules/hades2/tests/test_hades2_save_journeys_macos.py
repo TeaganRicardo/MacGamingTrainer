@@ -25,7 +25,8 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path[:0] = [str(FIXTURES.parent), str(ROOT / "Tools")]
 from fixtures.hades2_journey_setup import stage
 from fixtures.hades2_journey_reader import read_save
-from hades2_save_fixture_build import compile_save_fixture
+from hades2_save_fixture_build import compile_journey_worker
+from test_hades2_offline_save_contracts import CASES as OFFLINE_CASES
 from hades2_save_adoption import exercise as check_offline_adoption
 from hades2_dialogue_reset_journey import exercise as check_dialogue_reset
 from hades2_save_command_contract import exercise as check_command_contract
@@ -324,7 +325,7 @@ def _run_container_journey(binary: Path) -> None:
 with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_dir:
     binary = Path(build_dir) / "hades2-save-journeys"
     worker = binary.with_name("hades2-save-worker")
-    compile_save_fixture(worker, [FIXTURES / "Hades2JourneyWorker.swift", FIXTURES / "Hades2QuestRewardProbe.swift"], jsonl=True)
+    compile_journey_worker(worker)
     compile_swift_test(
         games=("hades2",),
         harness_sources=[
@@ -341,6 +342,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
     )
     failures: list[str] = []
     for name, fn, executable in (
+        *((name, case, worker) for name, case in OFFLINE_CASES),
         ("adoption", check_offline_adoption, worker),
         ("dialogue_reset", check_dialogue_reset, worker),
         ("command_contract", check_command_contract, worker),

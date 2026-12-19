@@ -120,7 +120,8 @@ def exercise(binary):
             target.write_bytes(build_save(marker="not-the-source"))
             (base / f"edit-{depth}.json").write_text(json.dumps(wire(deep_value(depth, "edited"))))
 
-        launch_fixture([binary, base, "deep", *map(str, DEPTHS)], journey="hades.save_deep", provisional=True,
+        (base / "depths.json").write_text(json.dumps(DEPTHS))
+        launch_fixture([binary, base, "deep"], journey="hades.save_deep", provisional=True,
                        env=dict(os.environ, HOME=str(base)), check=True)
         for depth in DEPTHS:
             assert json.loads((base / f"detail-{depth}.json").read_bytes()) == wire(deep_value(depth)), depth

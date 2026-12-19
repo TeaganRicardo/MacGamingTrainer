@@ -45,6 +45,15 @@ struct HadesSaveResources: SaveEditorCodec {
     typealias Document = HadesSaveDocument
     private static let maximum = 9_007_199_254_740_991
 
+    func failure(_ refusal: SaveEditorRefusal) -> SaveFailure {
+        let suffix = switch refusal {
+        case .unknownDetail: "invalidQuery"
+        case .unsupportedEdit: "invalidMutation"
+        case .emptyDraft: "noChanges"
+        }
+        return SaveFailure("save_editor_invalid", "hades.saveEditor.error." + suffix, refusal.failure.description)
+    }
+
     func sources(_ files: [SaveFile]) -> [SaveObject] { HadesSaveProvider.editorFiles(files) }
     // HadesWorker resolves the active marker against the verified snapshot.
     func defaultSource(_ files: [SaveFile]) -> SaveKey? { nil }

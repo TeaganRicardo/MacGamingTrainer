@@ -78,7 +78,7 @@
 
 `save_document.py:66-123` 的 `LuaTable` 无损保留 luabins 的相同物理键，而 `__getitem__`、`__setitem__`、`__delitem__` 只处理**第一次匹配**。`save_workspace._resource_descriptor` 用 `resources.get(id)`；`_apply_intent` 后续用 `owner[key] = newValue`，没有检测重复键。因而对于临时合成的 `LuaTable(0, 2, [("MetaCurrency", 5.0), ("MetaCurrency", 99.0)])`，当前 API 会以 5 作为可编辑预览，写入后第二个同名物理值 99 仍留存。这是安全操作语义歧义；**尚无证据真实游戏正常输出重复键**，但保存模型允许解析，不应该被一项「编辑成功」掩盖。统计、长期成长、武器等其他路径也缺少统一唯一 owner 约束，不能再逐领域重复局部补丁。
 
-`save_workspace._advanced_rows:334-360` 的 ID 仅由 JSON 路径构造。同层相同键的两个物理行会有相同 ID，`Hades2SaveEditorView.swift:198-204` `ForEach` 不能可靠区分，而且 `_lua_path` 总走首个同名键，无法真实钻取第二个表。`test_hades2_save_advanced_identity.py` 只覆盖「数字/字符串/布尔不同类型」和带斜线的路径，没有覆盖**同类型重复物理键**。现由 `test_hades2_advanced_save_mutations.py` 在同一测试入口覆盖混合键往返、同类型重复键及跨领域拒写。**#416** 负责在统一 Hades 语义 owner 层修正，临时测试先 RED、跨领域 batch 应 fail-closed 且不可写磁盘，未知数据仍无损只读。
+`save_workspace._advanced_rows:334-360` 的 ID 仅由 JSON 路径构造。同层相同键的两个物理行会有相同 ID，`Hades2SaveEditorView.swift:198-204` `ForEach` 不能可靠区分，而且 `_lua_path` 总走首个同名键，无法真实钻取第二个表。`test_hades2_save_advanced_identity.py` 只覆盖「数字/字符串/布尔不同类型」和带斜线的路径，没有覆盖**同类型重复物理键**。现由 `hades2_save_advanced_contract.py` 在同一测试入口覆盖混合键往返、同类型重复键及跨领域拒写。**#416** 负责在统一 Hades 语义 owner 层修正，临时测试先 RED、跨领域 batch 应 fail-closed 且不可写磁盘，未知数据仍无损只读。
 
 ### F9：QuestStatus 是部分任务历史，不是完整命运清单生命周期
 
