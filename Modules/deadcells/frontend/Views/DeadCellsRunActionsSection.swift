@@ -115,7 +115,7 @@ private struct DeadCellsDropChanceRow: View {
             hasOverride: model.dropChance(function.id) >= 0,
             enabled: reason == nil || (editing && model.canKeepLiveDraft),
             probabilityLabel: localization.string("deadcells.dropChance.probability"),
-            nativeLabel: "deadcells.dropChance.stock",
+            nativeLabel: localization.string("deadcells.dropChance.stock"),
             resetLabel: localization.string("deadcells.dropChance.reset"),
             probabilityHelp: reason.map { localization.string($0) } ?? function.help?.resolve(using: localization) ?? "",
             onEditingChanged: { editing = $0 },

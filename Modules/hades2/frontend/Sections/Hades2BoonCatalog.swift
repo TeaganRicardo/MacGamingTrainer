@@ -437,6 +437,7 @@ extension Hades2TrainerModel {
             )
             return .dispatched
         case .reviewPending:
+            presentFeedback(presentation("hades2.acquisition.reviewChanged"), tone: .warning)
             return .reviewPending
         case .invalid:
             return .rejected
@@ -480,6 +481,7 @@ extension Hades2TrainerModel {
             )
             return .dispatched
         case .reviewPending:
+            presentFeedback(presentation("hades2.acquisition.reviewChanged"), tone: .warning)
             return .reviewPending
         case .invalid:
             return .rejected

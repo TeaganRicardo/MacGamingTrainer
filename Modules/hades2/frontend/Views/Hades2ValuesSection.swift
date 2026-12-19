@@ -176,7 +176,11 @@ struct Hades2ValuesSection: View {
         ) {
             model.lockResource("Money", locked: !model.values.moneyLocked)
         }
-        .environment(\.trainerUnavailableFieldHelp, model.resourceEditUnavailableReason.map { localization.string($0) })
+        .environment(
+            \.trainerUnavailableFieldHelp,
+            model.resourceEditUnavailableReason.map { localization.string($0) }
+                ?? text("hades2.workbench.unavailable")
+        )
     }
 
     private var expandedSessionMetrics: some View {
@@ -265,6 +269,11 @@ struct Hades2ValuesSection: View {
             suffix: "×", editable: model.canEditDesired,
             onCommit: model.textCompletion(.multiplier("damageMultiplier"), localization: localization)
         )
+        .environment(
+            \.trainerUnavailableFieldHelp,
+            model.desiredEditUnavailableReason.map { localization.string($0) }
+                ?? text("hades2.workbench.unavailable")
+        )
     }
 
     private func editableVitalMetric(_ title: String, icon: TrainerSemanticIcon, current: Binding<String>, maximum: Binding<String>,
@@ -288,6 +297,7 @@ struct Hades2ValuesSection: View {
             maximumObserved: model.vitalValue(vital, field: "max") != nil,
             onLock: { model.lockVital(vital, locked: !locked) }
         )
+        .environment(\.trainerUnavailableFieldHelp, text("hades2.workbench.unavailable"))
     }
 
     private func editableAmountMetric(_ title: String, icon: TrainerSemanticIcon, text: Binding<String>, focus: EditField, color: Color,
@@ -308,6 +318,7 @@ struct Hades2ValuesSection: View {
             onLock: onLock,
             onCommit: model.textCompletion(edit, localization: localization)
         )
+        .environment(\.trainerUnavailableFieldHelp, self.text("hades2.workbench.unavailable"))
     }
 
     private func editableCounterMetric(_ title: String, icon: TrainerSemanticIcon, text: Binding<String>, focus: EditField,
@@ -324,6 +335,17 @@ struct Hades2ValuesSection: View {
             editable: model.canEditSpellCharge,
             observed: model.values.spellCharge != nil
         )
+        .environment(\.trainerUnavailableFieldHelp, self.text("hades2.workbench.unavailable"))
+    }
+
+    private func statUnavailableHelp(_ stat: String) -> String {
+        if model.values.statSupport[stat] == false {
+            return text("hades2.workbench.unsupported")
+        }
+        if let boonStat = Hades2BoonStat(rawValue: stat), !model.canEditStat(stat) {
+            return text(boonStat.unavailableKey)
+        }
+        return text("hades2.workbench.unavailable")
     }
 
     private func editableStatMetric(stat: String, text: Binding<String>, focus: EditField,
@@ -346,5 +368,6 @@ struct Hades2ValuesSection: View {
             onLock: { model.lockStat(stat, locked: !locked) },
             onCommit: model.textCompletion(.stat(stat), localization: localization)
         )
+        .environment(\.trainerUnavailableFieldHelp, statUnavailableHelp(stat))
     }
 }

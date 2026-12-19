@@ -41,6 +41,30 @@ struct HadesBoonsSection: View {
         .trainerSectionTarget(HadesWorkbenchSection.boons.id)
     }
 
+    private func forceLegendary(enabled: Bool, help: String) -> some View {
+        TrainerCheckboxControl(
+            title: text("hades.rarity.forceLegendary"),
+            isOn: model.settings.effectiveBoonForceLegendary,
+            enabled: enabled,
+            onChange: model.setBoonForceLegendary
+        )
+        .help(help)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityIdentifier("hades.feature.forceLegendary")
+    }
+
+    private func forceDuo(enabled: Bool, help: String) -> some View {
+        TrainerCheckboxControl(
+            title: text("hades.rarity.forceDuo"),
+            isOn: model.settings.effectiveBoonForceDuo,
+            enabled: enabled,
+            onChange: model.setBoonForceDuo
+        )
+        .help(help)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityIdentifier("hades.feature.forceDuo")
+    }
+
     private var boonRarityPanel: some View {
         let definition = HadesFeature.boonRarityEnabled.cheatDefinition
         let title = definition.label.resolve(using: localization)
@@ -55,25 +79,15 @@ struct HadesBoonsSection: View {
             opacity: controlState.opacity,
             helpText: definition.help?.resolve(using: localization) ?? ""
         ) {
-            HStack(spacing: 8) {
-                TrainerCheckboxControl(
-                    title: text("hades.rarity.forceLegendary"),
-                    isOn: model.settings.effectiveBoonForceLegendary,
-                    enabled: forceReason == nil,
-                    onChange: model.setBoonForceLegendary
-                )
-                .help(forceHelp)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityIdentifier("hades.feature.forceLegendary")
-                TrainerCheckboxControl(
-                    title: text("hades.rarity.forceDuo"),
-                    isOn: model.settings.effectiveBoonForceDuo,
-                    enabled: forceReason == nil,
-                    onChange: model.setBoonForceDuo
-                )
-                .help(forceHelp)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityIdentifier("hades.feature.forceDuo")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    forceLegendary(enabled: forceReason == nil, help: forceHelp)
+                    forceDuo(enabled: forceReason == nil, help: forceHelp)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    forceLegendary(enabled: forceReason == nil, help: forceHelp)
+                    forceDuo(enabled: forceReason == nil, help: forceHelp)
+                }
             }
             Picker(text("hades.minimumRarity"), selection: Binding(
                 get: { model.settings.effectiveBoonRarityTarget },

@@ -191,9 +191,10 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
     let shortcutText: String?
     let itemLabel: (Item) -> String
     let itemDescription: ((Item) -> String?)?
+    let actionHelp: String?
     let onAction: (String) -> Void
 
-    package init(title: String?, icon: TrainerSemanticIcon?, pickerLabel: String, selection: Binding<String>, sections: [TrainerPickerSection<Item>], enabled: Bool, actionEnabled: Bool? = nil, inline: Bool = false, emptyLabel: String, actionTitle: String, shortcutText: String?, itemLabel: @escaping (Item) -> String, itemDescription: ((Item) -> String?)? = nil, onAction: @escaping (String) -> Void) {
+    package init(title: String?, icon: TrainerSemanticIcon?, pickerLabel: String, selection: Binding<String>, sections: [TrainerPickerSection<Item>], enabled: Bool, actionEnabled: Bool? = nil, inline: Bool = false, emptyLabel: String, actionTitle: String, shortcutText: String?, itemLabel: @escaping (Item) -> String, itemDescription: ((Item) -> String?)? = nil, actionHelp: String? = nil, onAction: @escaping (String) -> Void) {
         self.title = title
         self.icon = icon
         self.pickerLabel = pickerLabel
@@ -207,6 +208,7 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
         self.shortcutText = shortcutText
         self.itemLabel = itemLabel
         self.itemDescription = itemDescription
+        self.actionHelp = actionHelp
         self.onAction = onAction
     }
 
@@ -277,7 +279,8 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
         TrainerSecondaryActionButton(
             title: actionTitle,
             enabled: actionAvailable,
-            widthRole: .compactRow
+            widthRole: .compactRow,
+            helpText: actionHelp
         ) {
             guard actionAvailable else { return }
             onAction(selection)
@@ -289,7 +292,7 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
             if inline {
                 if let title, let icon {
                     TrainerLabeledControlRow(title: title, icon: icon, tint: state.indicatorColor,
-                                             emphasized: state.isOn, layout: .pickerAction) {
+                                             emphasized: state.isOn, helpText: actionHelp ?? "", layout: .pickerAction) {
                         optionPicker
                         actionControls
                     }

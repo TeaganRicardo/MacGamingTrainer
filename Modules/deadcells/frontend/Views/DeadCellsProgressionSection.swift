@@ -30,11 +30,7 @@ struct DeadCellsProgressionSection: View {
             }
             VStack(spacing: 1) {
                 DeadCellsBlueprintDiscoveryRow(model: model, owner: owner, function: workbench.unlockBlueprint, category: "gear")
-                if let runes = model.livePermanentRunes {
-                    DeadCellsRuneGrantRow(model: model, runes: runes)
-                } else {
-                    unavailableRuneRow
-                }
+                DeadCellsRuneGrantRow(model: model, runes: model.livePermanentRunes)
                 DeadCellsBlueprintDiscoveryRow(model: model, owner: owner, function: workbench.unlockOutfit, category: "outfit")
                 collectorRow
             }
@@ -63,6 +59,8 @@ struct DeadCellsProgressionSection: View {
                 Text("\(name) · \(progress)")
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(-1)
             }
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
@@ -72,22 +70,6 @@ struct DeadCellsProgressionSection: View {
                     model.completeCollectorBlueprint()
                 }
             }
-        }
-    }
-
-    private var unavailableRuneRow: some View {
-        let rune = DeadCellsWorkbench.unlockRune
-        let title = localization.string(rune.titleKey)
-        let reason = localization.string(model.liveValueUnavailableReason)
-        return TrainerLabeledControlRow(title: title, icon: rune.icon, tint: theme.inactive,
-                                        emphasized: false, helpText: reason, layout: .pickerAction) {
-            TrainerNestedPopupButton(
-                title: TrainerPopupLabel(primary: localization.string("deadcells.status.notLoaded")),
-                entries: [], accessibilityLabel: title, accessibilityIdentifier: "deadcells.unlockRune.choice"
-            ) { _ in }
-            .trainerPicker(.rowAction, state: .unavailable)
-            TrainerSecondaryActionButton(title: localization.string(rune.titleKey + ".action"),
-                                         enabled: false, helpText: reason, accessibilityLabel: title) {}
         }
     }
 
@@ -172,7 +154,7 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
 
 private struct DeadCellsRuneGrantRow: View {
     let model: DeadCellsModel
-    let runes: DeadCellsLiveObservation.PermanentRunes
+    let runes: DeadCellsLiveObservation.PermanentRunes?
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var selection: String?
@@ -181,35 +163,53 @@ private struct DeadCellsRuneGrantRow: View {
         let owner = model.progressionOwner
         let function = DeadCellsWorkbench.unlockRune
         let title = localization.string(function.titleKey)
-        let choices = runes.grants.filter { $0.choice != nil }
-        let selected = choices.first { $0.id == selection } ?? choices.first { $0.available && !$0.owned } ?? choices.first
-        let reason = selected.map { model.runeGrantUnavailable($0) } ?? model.liveValueUnavailableReason
-        let help = reason.map { localization.string($0) } ?? ""
+        let choices = runes?.grants.filter { $0.choice != nil } ?? []
+        let selected = choices.first { $0.id == selection }
+            ?? choices.first { $0.available && !$0.owned }
+            ?? choices.first
+        let reason = runes == nil
+            ? model.liveValueUnavailableReason
+            : (selected.map { model.runeGrantUnavailable($0) } ?? model.liveValueUnavailableReason)
+        let canGrant = reason == nil && selected != nil
+        let help = reason.map { localization.string($0) }
+            ?? (selected == nil ? localization.string("deadcells.status.notAvailableInRun") : "")
         TrainerLabeledControlRow(
-            title: title, icon: function.icon, tint: reason == nil ? theme.accent : theme.inactive,
+            title: title, icon: function.icon, tint: canGrant ? theme.accent : theme.inactive,
             emphasized: false, helpText: help, layout: .pickerAction
         ) {
             TrainerNestedPopupButton(
-                title: TrainerPopupLabel(primary: selected?.choice.map(choiceTitle) ?? "—"),
+                title: selected.map(runeLabel) ?? TrainerPopupLabel(primary: "—"),
                 entries: choices.compactMap { rune in
                     guard let choice = rune.choice else { return nil }
-                    return .item(id: rune.id, label: TrainerPopupLabel(primary: choiceTitle(choice)),
-                                 enabled: true, selected: rune.id == selected?.id,
+                    return .item(id: rune.id, label: runeLabel(rune),
+                                 enabled: !rune.owned && rune.available, selected: rune.id == selected?.id,
                                  toolTip: model.equipment.officialItemDescription(choice.id, language: localization.language))
                 },
                 accessibilityLabel: title,
-                accessibilityIdentifier: "deadcells.unlockRune.choice"
+                accessibilityIdentifier: "deadcells.unlockRune.choice",
+                toolTip: selected == nil ? (help.isEmpty ? nil : help) : nil
             ) { id in
                 if owner == model.progressionOwner { selection = id }
             }
-            .trainerPicker(.rowAction)
+            .trainerPicker(.rowAction, state: !choices.isEmpty ? .interactive : .unavailable)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
-                enabled: reason == nil, helpText: help, accessibilityLabel: title
+                enabled: canGrant, helpText: help, accessibilityLabel: title
             ) {
                 if owner == model.progressionOwner, let selected { model.grantLiveRune(selected) }
             }
         }
+    }
+
+    private func runeLabel(_ rune: DeadCellsLiveObservation.PermanentRunes.Grant) -> TrainerPopupLabel {
+        let primary = rune.choice.map(choiceTitle) ?? "—"
+        var suffixes: [String] = []
+        if rune.owned {
+            suffixes.append(" · " + localization.string("deadcells.feature.unlockRune.owned"))
+        } else if !rune.available {
+            suffixes.append(" · " + localization.string("deadcells.feature.unlockRune.unavailable"))
+        }
+        return TrainerPopupLabel(primary: primary, mutedSuffixes: suffixes)
     }
 
     private func choiceTitle(_ choice: DeadCellsLiveChoice) -> String {

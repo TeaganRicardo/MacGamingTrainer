@@ -127,7 +127,8 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
             context.coordinator.selectedToolTip = selectedToolTip(in: entries)
         }
 
-        let closedToolTip = toolTip ?? context.coordinator.selectedToolTip
+        let explicitToolTip = toolTip.flatMap { $0.isEmpty ? nil : $0 }
+        let closedToolTip = explicitToolTip ?? context.coordinator.selectedToolTip
         context.coordinator.descriptionHover.closedText = closedToolTip
         button.setAccessibilityHelp(closedToolTip)
 

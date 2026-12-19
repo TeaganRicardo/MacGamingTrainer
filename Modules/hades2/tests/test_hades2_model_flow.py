@@ -2162,6 +2162,215 @@ struct Main {
               "could not focus and leave the material field after mutation")
         check(replacementField.stringValue == "20" && sent("set_resource").count == beforeMaterialWrites + 1,
               "mutating shortcut retained or wrote the stale material draft")
+
+        // Constant-height + non-reflowing feedback regression checks on
+        // Hades2CurrentRunEffectsPanel, Hades2RoomsSection, and Hades2BoonAcquisitionPanel.
+        do {
+            let priorCapabilities = model.capabilities
+            let priorTraits = model.traits.currentRunTraits
+            let priorSelectedTrait = model.traits.selectedManagedTraitID
+            let priorBoons = model.boonCatalog.boons
+            let priorSelectedExact = model.boonCatalog.selectedExactBoon
+            let priorExactSearch = model.boonCatalog.exactBoonSearch
+            let priorChaosBlessing = model.boonCatalog.selectedChaosBlessing
+            let priorChaosCurse = model.boonCatalog.selectedChaosCurse
+            let priorAcqLevel = model.boonCatalog.acquisitionLevel
+            let priorAcqRarity = model.boonCatalog.acquisitionRarity
+            let priorOccurrenceTargets = model.rooms.occurrenceTargets
+            let priorLanguage = localization.language
+            let uiWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 1200),
+                                    styleMask: [.titled], backing: .buffered, defer: false)
+            uiWindow.isReleasedWhenClosed = false
+            defer {
+                uiWindow.contentView = nil
+                uiWindow.close()
+                localization.language = priorLanguage
+                model.capabilities = priorCapabilities
+                model.traits.currentRunTraits = priorTraits
+                model.traits.selectedManagedTraitID = priorSelectedTrait
+                model.boonCatalog.boons = priorBoons
+                model.boonCatalog.selectedExactBoon = priorSelectedExact
+                model.boonCatalog.exactBoonSearch = priorExactSearch
+                model.boonCatalog.selectedChaosBlessing = priorChaosBlessing
+                model.boonCatalog.selectedChaosCurse = priorChaosCurse
+                model.boonCatalog.acquisitionLevel = priorAcqLevel
+                model.boonCatalog.acquisitionRarity = priorAcqRarity
+                model.rooms.occurrenceTargets = priorOccurrenceTargets
+                if let notice = model.feedbackNotice { model.dismissFeedback(notice.id) }
+            }
+            func uiPopup(in view: NSView, _ id: String) -> NSPopUpButton? {
+                if let popup = view as? NSPopUpButton, popup.accessibilityIdentifier() == id { return popup }
+                return view.subviews.lazy.compactMap { uiPopup(in: $0, id) }.first
+            }
+            func uiFields(in view: NSView) -> [NSTextField] {
+                ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(uiFields(in:))
+            }
+
+            // 1) Hades2CurrentRunEffectsPanel limitation tooltips & constant height.
+            model.capabilities["traitMutation"] = true
+            let editablePayload: [String: Any] = [
+                "generationId": "ui-gen", "runId": "ui-run", "instanceId": "edit-1",
+                "name": "FixtureEditable", "englishName": "Editable Effect", "displayName": "可编辑效果",
+                "sourceGroup": ["id": "fixture-source", "title": "来源", "englishTitle": "Source"],
+                "level": 2, "rarity": "Common", "availableRarities": ["Common", "Rare"],
+                "levelCapability": "increaseOne", "levelReason": "",
+                "rarityCapability": "setExact", "rarityReason": "",
+                "removalCapability": "singleInstanceForce", "removalReason": "",
+            ]
+            let limitedPayload: [String: Any] = [
+                "generationId": "ui-gen", "runId": "ui-run", "instanceId": "limit-1",
+                "name": "FixtureLimited", "englishName": "Limited Effect", "displayName": "受限效果",
+                "sourceGroup": ["id": "fixture-source", "title": "来源", "englishTitle": "Source"],
+                "level": 1, "rarity": "", "availableRarities": [],
+                "levelCapability": "none", "levelReason": "ownerSpecificLifecycle",
+                "rarityCapability": "none", "rarityReason": "notMeaningful",
+                "removalCapability": "none", "removalReason": "permanentProgressionOwned",
+            ]
+            let pair = Hades2StatePatch(["currentRunTraits": [editablePayload, limitedPayload]]).currentRunTraits ?? []
+            check(pair.count == 2, "UI check failed to decode editable and limited traits")
+            model.traits.currentRunTraits = pair
+            let effectsHost = NSHostingView(rootView: Hades2CurrentRunEffectsPanel(model: model)
+                .frame(width: 760).environmentObject(localization).trainerTheme(.standard))
+            uiWindow.contentView = effectsHost
+            for language in [TrainerPresentationLanguage.en, .zhCN] {
+                localization.language = language
+                model.traits.selectedManagedTraitID = pair[0].id
+                waitEdit("effectsHost editable trait did not render") {
+                    effectsHost.layoutSubtreeIfNeeded()
+                    return uiPopup(in: effectsHost, "hades2.traits.targetRarity")?.isEnabled == true
+                }
+                let editableHeight = effectsHost.fittingSize.height
+                model.traits.selectedManagedTraitID = pair[1].id
+                let levelHelp = localization.string("hades2.traits.limitation.ownerSpecificLifecycle")
+                let rarityHelp = localization.string("hades2.traits.limitation.notMeaningful")
+                let removalHelp = localization.string("hades2.traits.limitation.permanentProgressionOwned")
+                waitEdit("effectsHost limited trait did not update controls") {
+                    effectsHost.layoutSubtreeIfNeeded()
+                    return uiPopup(in: effectsHost, "hades2.traits.targetRarity")?.isEnabled == false
+                        && uiPopup(in: effectsHost, "hades2.traits.targetRarity")?.accessibilityHelp() == rarityHelp
+                }
+                check(abs(effectsHost.fittingSize.height - editableHeight) <= 1,
+                      "Hades2CurrentRunEffectsPanel changed height under trait limitations")
+                let controls = nativeAccessibilityControls(effectsHost)
+                check(!controls.contains { node in
+                    node.role == "AXStaticText" && [levelHelp, rarityHelp, removalHelp].contains(where: { node.text?.contains($0) == true })
+                }, "Hades2CurrentRunEffectsPanel rendered an inline limitation caption")
+                let levelField = uiFields(in: effectsHost).first {
+                    $0.accessibilityLabel() == localization.string("hades2.traits.targetLevel")
+                }
+                check(levelField?.isEnabled == false && levelField?.accessibilityHelp() == levelHelp && levelField?.toolTip == levelHelp,
+                      "disabled level field missed trait limitation tooltip")
+                check(controls.first { $0.role == "AXButton" && $0.label == localization.string("hades2.traits.applyLevel") }.map { !$0.enabled && $0.help == levelHelp } == true,
+                      "disabled Set Level button missed trait limitation help")
+                check(controls.first { $0.role == "AXButton" && $0.label == localization.string("hades2.traits.applyRarity") }.map { !$0.enabled && $0.help == rarityHelp } == true,
+                      "disabled Set Rarity button missed trait limitation help")
+                let removeBtn = controls.first { $0.identifier == "hades2.traits.remove" }
+                check(removeBtn?.enabled == false && removeBtn?.help == removalHelp && (removeBtn?.frame.width ?? 0) > 0,
+                      "disabled Remove button missed trait limitation help or layout width")
+            }
+
+            // 2) Hades2RoomsSection nextOccurrencePanel muted badge + constant height.
+            model.capabilities["worldActions"] = true
+            let roomsHost = NSHostingView(rootView: Hades2RoomsSection(model: model)
+                .frame(width: 760).environmentObject(localization).trainerTheme(.standard))
+            uiWindow.contentView = roomsHost
+            for language in [TrainerPresentationLanguage.en, .zhCN] {
+                localization.language = language
+                model.applyBackendPayload([
+                    "occurrenceTargets": [["id": "shop:Charon", "kind": "shop", "sourceId": "Charon"]],
+                    "worldActions": ["exits": []],
+                ])
+                waitEdit("roomsHost idle occurrence did not render") {
+                    roomsHost.layoutSubtreeIfNeeded()
+                    return uiPopup(in: roomsHost, "hades2.occurrence.target")?.isEnabled == true
+                }
+                let idleHeight = roomsHost.fittingSize.height
+                let cases: [(String, String, String, Bool)] = [
+                    ("waiting", "hades2.occurrence.badge.waiting", "hades2.occurrence.status.waiting", false),
+                    ("selected", "hades2.occurrence.badge.selected", "hades2.occurrence.status.selected", false),
+                    ("incompatible", "hades2.occurrence.badge.incompatible", "hades2.occurrence.status.incompatible", true),
+                    ("required_progression", "hades2.occurrence.badge.requiredProgression", "hades2.occurrence.status.requiredProgression", true),
+                ]
+                for (reason, badgeKey, statusKey, isWarning) in cases {
+                    model.applyBackendPayload([
+                        "occurrenceTargets": [["id": "shop:Charon", "kind": "shop", "sourceId": "Charon"]],
+                        "worldActions": [
+                            "exits": [],
+                            "occurrence": ["target": "shop:Charon", "leaseToken": "tok-\(reason)", "reason": reason],
+                        ],
+                    ])
+                    let statusText = localization.string(statusKey)
+                    let badgeText = (isWarning ? "⚠︎ " : "") + localization.string(badgeKey)
+                    waitEdit("roomsHost occurrence \(reason) badge/help did not update") {
+                        roomsHost.layoutSubtreeIfNeeded()
+                        return uiPopup(in: roomsHost, "hades2.occurrence.target")?.accessibilityHelp() == statusText
+                    }
+                    check(abs(roomsHost.fittingSize.height - idleHeight) <= 1,
+                          "Hades2RoomsSection changed height for occurrence reason \(reason)")
+                    check(!nativeAccessibilityControls(roomsHost).contains { $0.role == "AXStaticText" && $0.text == statusText },
+                          "nextOccurrencePanel rendered an inline status caption for \(reason)")
+                    let occPopup = uiPopup(in: roomsHost, "hades2.occurrence.target")!
+                    let attrTitle = (occPopup.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle
+                    let charonTitle = localization.string("hades2.occurrence.target.Charon")
+                    check(attrTitle?.string.hasPrefix(charonTitle + " · ") == true
+                          && attrTitle?.string.hasSuffix(" · " + badgeText) == true,
+                          "occurrence closed title '\(attrTitle?.string ?? "nil")' missing '\(badgeText)'")
+                    let suffixColor = attrTitle?.attribute(.foregroundColor, at: charonTitle.utf16.count, effectiveRange: nil) as? NSColor
+                    check(suffixColor == .secondaryLabelColor || suffixColor == .tertiaryLabelColor,
+                          "occurrence badge suffix was not muted: \(String(describing: suffixColor))")
+                }
+            }
+            model.applyBackendPayload(["occurrenceTargets": [], "worldActions": ["exits": []]])
+
+            // 3) Hades2BoonAcquisitionPanel review feedback without height-shifting notice.
+            localization.language = .en
+            model.capabilities["acquireExactReward"] = true
+            model.capabilities["acquireChaosPair"] = true
+            model.boonCatalog.boons = [
+                makeBoon(id: "trait:ExactTestBoon", group: "exact", acquisitionMode: "boon",
+                         rarities: ["Common", "Rare", "Epic", "Heroic"], supportsLevel: true),
+                makeBoon(id: "ChaosBless", group: "exact", acquisitionMode: "chaosBlessing",
+                         rarities: ["Common", "Rare"], supportsLevel: false),
+                makeBoon(id: "ChaosCurse", group: "exact", acquisitionMode: "chaosCurse",
+                         rarities: ["Common"], supportsLevel: false),
+            ]
+            model.boonCatalog.selectedExactBoon = "trait:ExactTestBoon"
+            model.boonCatalog.exactBoonSearch = ""
+            model.boonCatalog.selectedChaosBlessing = "ChaosBless"
+            model.boonCatalog.selectedChaosCurse = "ChaosCurse"
+            check(model.activateAcquisition(.chaos), "UI check failed to activate .chaos target")
+            let acqHost = NSHostingView(rootView: Hades2BoonAcquisitionPanel(model: model)
+                .frame(width: 760).environmentObject(localization).trainerTheme(.standard))
+            uiWindow.contentView = acqHost
+            waitEdit("BoonAcquisitionPanel did not render Acquire buttons") {
+                acqHost.layoutSubtreeIfNeeded()
+                return nativeAccessibilityControls(acqHost).contains {
+                    $0.role == "AXButton" && $0.label == localization.string("hades2.spawn.acquire") && $0.enabled
+                }
+            }
+            let preReviewHeight = acqHost.fittingSize.height
+            model.boonCatalog.acquisitionLevel = "7"
+            check(!model.acquireExactBoon("trait:ExactTestBoon"), "acquisition bypassed review")
+            check(model.boonCatalog.acquisitionReviewAction == .exact, "did not enter .exact review")
+            let reviewText = localization.string("hades2.acquisition.reviewChanged")
+            waitEdit("Confirm button did not appear for .exact review") {
+                acqHost.layoutSubtreeIfNeeded()
+                return namedNativeControl(acqHost, role: "AXButton",
+                                        name: localization.string("hades2.acquisition.confirm"))?.enabled == true
+            }
+            check(abs(acqHost.fittingSize.height - preReviewHeight) <= 1,
+                  "Hades2BoonAcquisitionPanel height shifted when entering .exact review")
+            check(namedNativeControl(acqHost, role: "AXStaticText", name: reviewText) == nil
+                  && !nativeAccessibilityControls(acqHost).contains(where: { $0.identifier == "hades2.acquisition.review" }),
+                  "inline review notice rendered inside BoonAcquisitionPanel")
+            check(model.feedbackNotice?.text.key == "hades2.acquisition.reviewChanged"
+                  && model.feedbackNotice?.tone == .warning,
+                  "entering .exact review did not emit warning toast feedback")
+            check(namedNativeControl(acqHost, role: "AXButton",
+                                   name: localization.string("hades2.acquisition.confirm"))?.help == reviewText,
+                  "Confirm button missing reviewChanged tooltip")
+        }
+
         draftWindow.close()
 
         // Capability-scoped workbenchSearch availability.

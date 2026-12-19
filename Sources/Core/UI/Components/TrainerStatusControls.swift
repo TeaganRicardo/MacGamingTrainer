@@ -95,11 +95,6 @@ struct TrainerConnectionStatusCard: View {
         }
     }
 
-    private var unavailableReasonToken: TrainerTextToken? {
-        guard backendAvailable, case .unavailable(_, let reason) = primaryActionOverride else { return nil }
-        return reason
-    }
-
     func performPrimaryAction() {
         guard primaryActionEnabled else { return }
         if !backendAvailable {
@@ -114,40 +109,32 @@ struct TrainerConnectionStatusCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 0) {
-                if showsPrimaryButton {
-                    let eligible = backendAvailable && connectionMode != .offlineOnly && primaryActionOverride == nil
-                    let button = TrainerPrimaryActionButton(
-                        title: primaryButtonTitle,
-                        enabled: primaryActionEnabled || (eligible && pause?.active == true),
-                        widthRole: .connection,
-                        action: performPrimaryAction
-                    )
-                    .contentTransition(.opacity)
-                    .animation(
-                        TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
-                        value: primaryButtonTitle
-                    )
-                    button.help(primaryButtonHelp ?? "")
-                }
-                Spacer(minLength: 8)
-                TrainerActionButton(title: localization.localized("host.refreshStatus"),
-                                    enabled: backendAvailable && (refreshEnabled || pause?.active == true),
-                                    action: onRefresh) {
-                    TrainerGlyph(TrainerSemanticIcon.Tool.refreshStatus)
-                        .frame(width: theme.sidebarTrailingColumnWidth)
-                        .contentShape(Rectangle())
-                }
-                .help(localization.localized("host.refreshStatusHelp"))
-                .accessibilityLabel(localization.localized("host.refreshStatus"))
+        HStack(spacing: 0) {
+            if showsPrimaryButton {
+                let eligible = backendAvailable && connectionMode != .offlineOnly && primaryActionOverride == nil
+                let button = TrainerPrimaryActionButton(
+                    title: primaryButtonTitle,
+                    enabled: primaryActionEnabled || (eligible && pause?.active == true),
+                    widthRole: .connection,
+                    action: performPrimaryAction
+                )
+                .contentTransition(.opacity)
+                .animation(
+                    TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
+                    value: primaryButtonTitle
+                )
+                button.help(primaryButtonHelp ?? "")
             }
-            if let unavailableReasonToken {
-                Text(localization.string(unavailableReasonToken))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            TrainerActionButton(title: localization.localized("host.refreshStatus"),
+                                enabled: backendAvailable && (refreshEnabled || pause?.active == true),
+                                action: onRefresh) {
+                TrainerGlyph(TrainerSemanticIcon.Tool.refreshStatus)
+                    .frame(width: theme.sidebarTrailingColumnWidth)
+                    .contentShape(Rectangle())
             }
+            .help(localization.localized("host.refreshStatusHelp"))
+            .accessibilityLabel(localization.localized("host.refreshStatus"))
         }
     }
 }

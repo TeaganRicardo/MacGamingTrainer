@@ -46,7 +46,10 @@ struct Hades2ChamberFacilityPanel: View {
                           toolTip: Hades2Presentation.description(facility.officialDescription, using: localization))
                 },
                 accessibilityLabel: text("hades2.facility.title"),
-                accessibilityIdentifier: "hades2.facility.selection"
+                accessibilityIdentifier: "hades2.facility.selection",
+                toolTip: model.rooms.selectedFacility.flatMap {
+                    Hades2Presentation.description($0.officialDescription, using: localization)
+                } ?? help
             ) { selection in
                 if model.canSelectFacility { model.rooms.selectedFacilityID = selection }
             }
@@ -54,9 +57,6 @@ struct Hades2ChamberFacilityPanel: View {
                 .rowAction,
                 state: model.canSelectFacility ? .interactive : .unavailable
             )
-            .help(model.rooms.selectedFacility.flatMap {
-                Hades2Presentation.description($0.officialDescription, using: localization)
-            } ?? help)
             TrainerShortcutBadgeSlot(text: model.shortcutText(.generateChamberFacility))
             TrainerSecondaryActionButton(
                 title: text("hades2.facility.generate"),

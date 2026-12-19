@@ -1249,6 +1249,10 @@ private struct KeyboardActionProbe: View {
                 if let button = view as? NSPopUpButton, button.accessibilityIdentifier() == id { return button }
                 return view.subviews.lazy.compactMap { popup($0, id: id) }.first
             }
+            func textField(_ view: NSView, id: String) -> NSTextField? {
+                if let field = view as? NSTextField, field.accessibilityIdentifier() == id { return field }
+                return view.subviews.lazy.compactMap { textField($0, id: id) }.first
+            }
             func checkMuted(_ title: NSAttributedString?, primary: String, metadata: String) {
                 guard let title, title.string == primary + " · " + metadata else {
                     fatalError("wrong door/target title: \(title?.string ?? "(missing)")")
@@ -1261,6 +1265,7 @@ private struct KeyboardActionProbe: View {
                 }, "door/target secondary text was not muted")
             }
             let beforeLabels = commands()
+            var editableHeightByLanguage: [TrainerPresentationLanguage: CGFloat] = [:]
             for language in [TrainerPresentationLanguage.en, .zhCN] {
                 localization.language = language
                 let doorTitle = localization.string("hades.worldActions.exitNumber", arguments: ["1"])
@@ -1275,6 +1280,7 @@ private struct KeyboardActionProbe: View {
                             $0.identifier == "hades.currentTrait.remove" && $0.role == "AXButton" && $0.label == removeTitle && $0.enabled
                         }
                 }
+                editableHeightByLanguage[language] = host.fittingSize.height
                 let door = popup(host, id: "hades.worldActions.currentExit")!
                 let target = popup(host, id: "hades.worldActions.target")!
                 let selectedDoor = door.menu?.items.first { $0.representedObject as? String == "fixture:door" }
@@ -1287,6 +1293,68 @@ private struct KeyboardActionProbe: View {
                 check(remove.frame.width > 0 && remove.frame.minX >= available.minX && remove.frame.maxX <= available.maxX,
                       "Remove spills outside the 760-point workbench: \(remove.frame)")
             }
+            // Limited trait routes explanation to control tooltips (no inline caption / height shift),
+            // and an active world exit lease displays Undo rather than Cancel.
+            model.applyBackendPayload([
+                "connected": true, "pid": 77, "heroReady": true, "resourcesReady": true, "scene": "run",
+                "target": ["heroId": "run:hero:1"], "resources": ["Gems": 12],
+                "traits": [["instanceId": "fixture-trait", "name": "FixtureTrait", "rarity": "Common",
+                            "level": 2, "canEdit": false, "canRemove": false, "limitation": "duplicateName"]],
+                "world": [
+                    "roomId": "room:1", "objects": [], "canFish": false, "canChaos": false,
+                    "doors": [[
+                        "id": "fixture:door", "number": 1, "roomKind": "combat", "reward": "FixtureReward",
+                        "targets": [["id": "combat", "kind": "roomCategory", "acceptsReward": true],
+                                    ["id": "FixtureReward", "kind": "reward"]],
+                        "activeLease": ["room": "combat", "reward": "FixtureReward", "leaseToken": "fixture-lease"],
+                    ]],
+                ] as [String: Any],
+            ])
+            let limitationText = localization.string("hades.limitation.duplicateName")
+            let undoLabel = localization.string("hades.worldActions.undo")
+            wait("limited trait and active door Undo did not update") {
+                host.layoutSubtreeIfNeeded()
+                let controls = nativeAccessibilityControls(host)
+                return controls.contains { $0.identifier == "hades.currentTrait.remove" && !$0.enabled }
+                    && controls.contains { $0.identifier == "hades.worldActions.apply" && $0.label == undoLabel }
+            }
+            check(abs(host.fittingSize.height - (editableHeightByLanguage[.zhCN] ?? 0)) <= 1,
+                  "limited trait shifted HadesTrainerView height")
+            let controlsAfterLimit = nativeAccessibilityControls(host)
+            check(!controlsAfterLimit.contains { $0.role == "AXStaticText" && $0.text == limitationText },
+                  "limited trait rendered an inline AXStaticText limitation caption")
+            check(textField(host, id: "hades.currentTrait.level")?.isEnabled == false
+                  && textField(host, id: "hades.currentTrait.level")?.accessibilityHelp() == limitationText,
+                  "disabled level field did not expose Hades trait limitation help")
+            check(popup(host, id: "hades.currentTrait.rarity")?.isEnabled == false
+                  && popup(host, id: "hades.currentTrait.rarity")?.accessibilityHelp() == limitationText,
+                  "disabled rarity popup did not expose Hades trait limitation help")
+            check(controlsAfterLimit.first { $0.role == "AXButton" && $0.label == localization.string("hades.setLevel") }?.help == limitationText,
+                  "disabled Set Level button did not expose Hades trait limitation help")
+            check(controlsAfterLimit.first { $0.role == "AXButton" && $0.label == localization.string("hades.setRarity") }?.help == limitationText,
+                  "disabled Set Rarity button did not expose Hades trait limitation help")
+            check(controlsAfterLimit.first { $0.identifier == "hades.currentTrait.remove" }?.help == limitationText,
+                  "disabled Remove button did not expose Hades trait limitation help")
+
+            model.applyBackendPayload([
+                "connected": true, "pid": 77, "heroReady": true, "resourcesReady": true, "scene": "run",
+                "target": ["heroId": "run:hero:1"], "resources": ["Gems": 12],
+                "traits": [["instanceId": "fixture-trait-1", "name": "FixtureTrait", "rarity": "Common",
+                            "level": 1, "canEdit": true, "canRemove": true, "limitation": ""]],
+                "world": [
+                    "roomId": "room:1", "objects": [], "canFish": false, "canChaos": false,
+                    "doors": [["id": "fixture:door", "number": 1, "roomKind": "combat", "reward": "FixtureReward",
+                               "targets": [["id": "combat", "kind": "roomCategory", "acceptsReward": true],
+                                           ["id": "FixtureReward", "kind": "reward"]]]],
+                ] as [String: Any],
+            ])
+            wait("level:1 editable trait did not enable Remove") {
+                host.layoutSubtreeIfNeeded()
+                return nativeAccessibilityControls(host).contains {
+                    $0.identifier == "hades.currentTrait.remove" && $0.enabled && $0.label == localization.string("hades.remove")
+                }
+            }
+            let singleLineTraitHeight = host.fittingSize.height
             model.applyBackendPayload(["connected": false, "pid": 77, "heroReady": false, "resourcesReady": false])
             wait("placeholder Remove remains mounted and disabled") {
                 host.layoutSubtreeIfNeeded()
@@ -1294,6 +1362,8 @@ private struct KeyboardActionProbe: View {
                     $0.identifier == "hades.currentTrait.remove" && !$0.enabled
                 }
             }
+            check(abs(host.fittingSize.height - singleLineTraitHeight) <= 1,
+                  "empty vs single-line trait changed HadesCurrentTraitControls height")
             check(commands() == beforeLabels, "rendering door labels and Remove dispatched a runtime action")
         }
         phase("worker shutdown")
