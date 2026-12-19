@@ -548,6 +548,11 @@ def _macos_test_lanes(scopes: list[str], root: Path) -> list[dict]:
 def ci_plan(base: str, root: Path = ROOT, *, macos: bool = False) -> dict:
     """Compute the full CI plan (scopes, App builds, and macOS test lanes) for base..HEAD."""
     modules = set(discover_module_ids(root))
+    if not macos:
+        for module in sorted(modules):
+            reference = Path("docs/reference") / module
+            if (root / reference).exists():
+                raise ModuleInventoryError(f"{reference}: game-specific reference belongs under Modules/{module}/")
     all_scopes = ["core", *sorted(modules)]
     full_run = os.environ.get("MGT_CI_FULL") == "1"
     paths: list[str] = []
@@ -615,7 +620,11 @@ def main() -> None:
     if args.artifacts:
         print(json.dumps(artifact_plan(args.base)))
         return
-    print(json.dumps(ci_plan(args.base, macos=args.macos_plan)))
+    try:
+        plan = ci_plan(args.base, macos=args.macos_plan)
+    except ModuleInventoryError as error:
+        parser.exit(2, f"{error}\n")
+    print(json.dumps(plan))
 
 
 if __name__ == "__main__":

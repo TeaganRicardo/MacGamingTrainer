@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
 from ci_scope import artifact_plan, ci_plan, documentation_only, proposed_tests
+from module_inventory import ModuleInventoryError
 from test_platform import estimated_seconds, platform_for_test, select_tests, tracked_tests
 
 ALPHA = "Modules/alpha/tests/test_alpha.py"
@@ -388,6 +389,26 @@ def check_scenarios(root: Path) -> None:
             plan = ci_plan("HEAD", root, macos=True)
             assert plan["app"] and plan["diagnostics"] == ["alpha", "beta"]
             assert plan["scopes"] == ["core", "alpha", "beta"]
+
+    # Shared reference docs stay cheap, but cannot reintroduce a forbidden game root.
+    shared_reference = git("rev-parse", "HEAD")
+    write("docs/reference/core/guide.md", "Shared reference")
+    before_misplaced = commit()
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0", "GITHUB_EVENT_NAME": "pull_request"}):
+        assert not ci_plan(shared_reference, root)["run"]
+        assert not ci_plan(shared_reference, root, macos=True)["run"]
+        write("docs/reference/alpha/guide.md", "Misplaced game reference")
+        misplaced = commit()
+        try:
+            ci_plan(before_misplaced, root)
+        except ModuleInventoryError as error:
+            assert "docs/reference/alpha" in str(error)
+        else:
+            raise AssertionError("docs-only CI accepted a forbidden game reference directory")
+        assert not ci_plan(before_misplaced, root, macos=True)["run"]
+        git("rm", "-q", "docs/reference/alpha/guide.md")
+        commit()
+        assert not ci_plan(misplaced, root)["run"], "removing a misplaced document needs no test runner"
 
 
 def check_linux_only_test_scoping(root: Path) -> None:
