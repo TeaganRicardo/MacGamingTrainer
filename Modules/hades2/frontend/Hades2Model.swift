@@ -36,8 +36,8 @@ final class Hades2TrainerModel: TrainerHostModel {
     var foregroundObservationPending = false
     enum SceneObservation: Hashable { case world, garden, facility, gathering, chaosGate, traits }
     var sceneObservationsNeedingRefresh: Set<SceneObservation> = []
-    // Only read by the current status completion, after projection and Core acceptance.
-    @ObservationIgnored var projectedSceneEvidence: Set<SceneObservation> = []
+    // Only a dispatched live status collects proof that scene fields were applied.
+    @ObservationIgnored var projectedStatusSceneEvidence: Set<SceneObservation>?
 
     func waitingForForegroundScene(_ observation: SceneObservation) -> Bool {
         foregroundObservationPending || sceneObservationsNeedingRefresh.contains(observation)
@@ -527,8 +527,8 @@ final class Hades2TrainerModel: TrainerHostModel {
         applyDesiredPatch(patch)
         if observesRuntime {
             rooms.applyObservation(patch)
-            if !sceneObservationsNeedingRefresh.isEmpty {
-                projectedSceneEvidence = patch.sceneObservationsRefreshed
+            if projectedStatusSceneEvidence != nil, !sceneObservationsNeedingRefresh.isEmpty {
+                projectedStatusSceneEvidence = patch.sceneObservationsRefreshed
             }
         }
         if patch.warningArguments.isPresent { warningArguments = patch.warningArguments.value ?? [:] }

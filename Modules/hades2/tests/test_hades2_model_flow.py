@@ -1214,13 +1214,25 @@ struct Main {
                   "an omitted domain erased a local selection")
             observedModel.setTraitLevel(trait, targetLevel: "3")
 
+            // Presence/read-only status may replay full cached state. It must
+            // not be accepted as a fresh observation of any of its scopes.
+            try JSONSerialization.data(withJSONObject: recovered).write(to: observation)
+            observedModel.send(.observeStatus, title: "host.refreshStatus", announceSuccess: false)
+            let cacheReplayCommands = worldOnlyCommands + ["observe_status"]
+            waitFor("cached presence status did not settle") {
+                sent() == cacheReplayCommands && !observedModel.busy
+            }
+            check(!observedModel.canMatureGarden && !observedModel.canSelectFacility
+                    && !observedModel.canSelectManagedTrait && observedModel.canSpawnBoon(reward),
+                  "cached presence status incorrectly refreshed scoped controls")
+
             var facilityOnly = worldOnly
             facilityOnly.removeValue(forKey: "worldActions")
             facilityOnly["facilityOptions"] = recovered["facilityOptions"]
             try JSONSerialization.data(withJSONObject: facilityOnly).write(to: observation)
             observedModel.refreshFromHost()
             waitFor("a facility-only status did not reopen its own controls") {
-                sent() == worldOnlyCommands + ["status"] && !observedModel.busy
+                sent() == cacheReplayCommands + ["status"] && !observedModel.busy
                     && observedModel.canSelectFacility && observedModel.canGenerateFacility
             }
             check(!observedModel.canMatureGarden && !observedModel.canSelectManagedTrait
@@ -1230,7 +1242,7 @@ struct Main {
             try JSONSerialization.data(withJSONObject: recovered).write(to: observation)
             observedModel.refreshFromHost()
             waitFor("a full status did not reopen remaining scoped controls") {
-                sent() == worldOnlyCommands + ["status", "status"] && !observedModel.busy
+                sent() == cacheReplayCommands + ["status", "status"] && !observedModel.busy
                     && observedModel.canMatureGarden && observedModel.canGenerateGathering(.flora)
                     && observedModel.canGenerateChaosGate && observedModel.canSelectManagedTrait
                     && observedModel.canMutateTraits

@@ -14,7 +14,8 @@ extension Hades2TrainerModel {
     ) {
         let identity = UUID()
         var previousFailureReceiptID: String?
-        let observesMaterials = request.command == .status || request.command == .observeStatus
+        let observesScene = request.command == .status
+        let observesMaterials = observesScene || request.command == .observeStatus
         let setting = request.command == .setDesired || request.command == .setBoonRarityDesired
             || request.command == .setGatheringDesired || request.command == .setChaosGateDesired
         let foregroundObservation = interaction == .observation
@@ -38,17 +39,15 @@ extension Hades2TrainerModel {
                 self?.activeRequestInteraction = interaction.blocksFollowingAction ? nil : (identity, interaction)
                 self?.projectRequests()
                 previousFailureReceiptID = self?.notices.transientFailureReceiptID
-                if observesMaterials {
-                    self?.materials.activeStatusRequestID = identity
-                    self?.projectedSceneEvidence.removeAll()
-                }
+                if observesMaterials { self?.materials.activeStatusRequestID = identity }
+                if observesScene { self?.projectedStatusSceneEvidence = [] }
             },
             // Session has now applied the payload and any generic envelope.
             // Even a receipt with no generic publication ends its suppression
             // here, so a later transport/recovery failure is a new event.
             reply: { [weak self] reply in
                 if let self {
-                    if observesMaterials { self.acceptForegroundSceneObservation(reply) }
+                    if observesScene { self.acceptForegroundSceneObservation(reply) }
                     if reply.success, let previousFailureReceiptID,
                        self.notices.transientFailureReceiptID == previousFailureReceiptID {
                         self.notices.errorToken = nil
@@ -61,7 +60,10 @@ extension Hades2TrainerModel {
             completion: { [weak self] success in
                 if let self {
                     if self.activeRequestInteraction?.id == identity { self.activeRequestInteraction = nil }
-                    if self.materials.activeStatusRequestID == identity { self.materials.activeStatusRequestID = nil }
+                    if self.materials.activeStatusRequestID == identity {
+                        self.materials.activeStatusRequestID = nil
+                        if observesScene { self.projectedStatusSceneEvidence = nil }
+                    }
                     if interaction.blocksFollowingAction { self.pendingBlockingRequests -= 1 }
                     if repeatableSpawn { self.pendingRepeatableSpawns -= 1 }
                     if foregroundObservation {
@@ -81,9 +83,9 @@ extension Hades2TrainerModel {
     /// A transport receipt alone does not refresh an old selection. The
     /// current target's room snapshot must already have reached its owner.
     private func acceptForegroundSceneObservation(_ reply: BackendReply) {
-        guard !sceneObservationsNeedingRefresh.isEmpty, reply.success, reply.result != nil,
-              backendSession.acceptsCurrentReply(reply) else { return }
-        sceneObservationsNeedingRefresh.subtract(projectedSceneEvidence)
+        guard let projectedStatusSceneEvidence, !sceneObservationsNeedingRefresh.isEmpty,
+              reply.success, reply.result != nil, backendSession.acceptsCurrentReply(reply) else { return }
+        sceneObservationsNeedingRefresh.subtract(projectedStatusSceneEvidence)
     }
 
     /// The model never embeds localized copy. Notices and errors carry a token
