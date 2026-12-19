@@ -195,16 +195,23 @@ struct TrainerFeatureMultiplierRow: View {
     let icon: TrainerSemanticIcon
     let state: TrainerFeatureControlState
     @Binding var text: String
+    let valueID: String?
+    let valueLabel: String?
+    let percentPreset: String?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
     var onEditingChanged: (Bool) -> Void = { _ in }
     let shortcutText: String?
     let action: () -> Void
 
-    init(title: String, icon: TrainerSemanticIcon, state: TrainerFeatureControlState, text: Binding<String>, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onEditingChanged: @escaping (Bool) -> Void = { _ in }, shortcutText: String?, action: @escaping () -> Void) {
+    init(title: String, icon: TrainerSemanticIcon, state: TrainerFeatureControlState, text: Binding<String>,
+         valueID: String?, valueLabel: String?, percentPreset: String?, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onEditingChanged: @escaping (Bool) -> Void = { _ in }, shortcutText: String?, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.state = state
         self._text = text
+        self.valueID = valueID
+        self.valueLabel = valueLabel
+        self.percentPreset = percentPreset
         self.onCommit = onCommit
         self.onEditingChanged = onEditingChanged
         self.shortcutText = shortcutText
@@ -215,8 +222,12 @@ struct TrainerFeatureMultiplierRow: View {
         TrainerLabeledControlRow(title: title, icon: icon, tint: state.indicatorColor,
                                 emphasized: state.isOn, opacity: state.opacity) {
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
-                TrainerNumberField(text: $text, placeholder: "2", accessibilityLabel: title, width: theme.inlineFieldWidth, enabled: state.canEditValue, onEditingChanged: onEditingChanged, onCommit: onCommit)
-                Text("×").foregroundStyle(.secondary)
+                TrainerNumberField(text: $text, placeholder: percentPreset ?? "2",
+                    accessibilityLabel: valueLabel ?? title, accessibilityIdentifier: valueID,
+                    width: percentPreset == nil ? theme.inlineFieldWidth : theme.occurrenceFieldWidth,
+                    enabled: state.canEditValue,
+                    onEditingChanged: onEditingChanged, onCommit: onCommit)
+                Text(percentPreset == nil ? "×" : "%").foregroundStyle(.secondary).accessibilityHidden(true)
             }
             TrainerShortcutBadgeSlot(text: shortcutText)
             TrainerToggleControl(

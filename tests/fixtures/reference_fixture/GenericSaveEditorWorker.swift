@@ -6,6 +6,7 @@ private struct Field {
     let id, domain, english, chinese, owner, ownerEnglish, ownerChinese, group, groupEnglish, groupChinese, type: String
     var choices: [[String]] = []
     var range: ClosedRange<Double>? = nil
+    var relativePercentBasis: String? = nil
     var canUnset = false
     var editable = true
     var warning: String? = nil
@@ -20,7 +21,7 @@ private struct Field {
     func row(_ document: SaveObject, zh: Bool) -> SaveObject {
         let value = path.reduce(document as Any?) { ($0 as? SaveObject)?[$1] }
         let display = saveBool(value).map { $0 ? "true" : "false" } ?? value.map { String(describing: $0) } ?? "∅"
-        return ["id": id, "domain": domain, "name": zh ? chinese : english, "englishName": english,
+        let raw: SaveObject = ["id": id, "domain": domain, "name": zh ? chinese : english, "englishName": english,
                 "ownerId": owner, "owner": zh ? ownerChinese : ownerEnglish,
                 "groupId": group, "group": zh ? groupChinese : groupEnglish, "valueType": type,
                 "value": value ?? NSNull(), "displayValue": display, "editable": editable,
@@ -28,6 +29,10 @@ private struct Field {
                 "choices": choices.map { ["value": $0[0], "name": zh ? $0[2] : $0[1]] },
                 "constraints": range.map { ["min": $0.lowerBound, "max": $0.upperBound] as Any } ?? NSNull(),
                 "warning": warning as Any? ?? NSNull(), "hasChildren": false]
+        if let relativePercentBasis, let value = value as? NSNumber {
+            return relativePercentSaveRow(raw, basis: relativePercentBasis, encoded: value)
+        }
+        return raw
     }
 }
 
@@ -72,7 +77,7 @@ private struct SampleJSONCodec: SaveEditorCodec {
               group: "currency", groupEnglish: "Currency", groupChinese: "货币", type: "integer", range: 0...999),
         Field(id: "inventory.speed", domain: "inventory", english: "Speed Multiplier", chinese: "速度倍率",
               owner: "inventory", ownerEnglish: "Stash", ownerChinese: "仓库",
-              group: "currency", groupEnglish: "Currency", groupChinese: "货币", type: "number", range: 0.5...5),
+              group: "currency", groupEnglish: "Currency", groupChinese: "货币", type: "number", range: 0.5...5, relativePercentBasis: "sampleSpeed"),
         Field(id: "inventory.bonusFlag", domain: "inventory", english: "Bonus Flag", chinese: "额外开关",
               owner: "inventory", ownerEnglish: "Stash", ownerChinese: "仓库",
               group: "currency", groupEnglish: "Currency", groupChinese: "货币", type: "boolean", canUnset: true),

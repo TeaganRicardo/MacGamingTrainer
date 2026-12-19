@@ -17,6 +17,11 @@
 "host.selection.notSelected" = "Not selected";
 "host.more" = "More";
 "host.value" = "Value";
+"host.percent.legacyFactor" = "Enter {0}% instead of a multiplication factor.";
+"host.percent.invalid" = "Enter a valid percentage.";
+"host.percent.range" = "Enter a percentage from {0}% to {1}%.";
+"host.percent.accessibility" = "{0}, percent";
+"host.percent.points" = "pp";
 "host.amount" = "Amount";
 "host.input.currentValue" = "Current {0}";
 "host.input.maximumValue" = "Maximum {0}";

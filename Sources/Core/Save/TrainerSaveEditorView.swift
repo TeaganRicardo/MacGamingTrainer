@@ -432,7 +432,7 @@ private struct TrainerSaveEditorFieldRow: View {
     private func scalarTextOrEmptyIfUnset(_ value: TrainerSaveEditorJSONValue?) -> String? {
         if let value {
             if value == .null { return "" }
-            return value.scalarText
+            return row.editorText(value)
         }
         return ""
     }
@@ -564,13 +564,13 @@ private struct TrainerSaveEditorFieldRow: View {
                 onCommit: { completed in
                     guard !model.confirmingClose else { return completed.text }
                     guard completed.changed else {
-                        return model.hasFailedDraft(row) ? completed.text : (effectiveValue?.scalarText ?? "")
+                        return model.hasFailedDraft(row) ? completed.text : (row.editorText(effectiveValue) ?? "")
                     }
                     return model.commitText(
                         row,
                         completion: completed,
                         workspace: workspace,
-                        localize: text
+                        localize: localization.string
                     )
                 }
             )

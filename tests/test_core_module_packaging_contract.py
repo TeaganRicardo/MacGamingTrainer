@@ -328,7 +328,7 @@ def test_packaged_module_runtime_staging() -> None:
             assert request("offline-edit", "set_gold", {"value": 100})["ok"] is False
             connect = request("connect", "connect")
             assert connect["ok"] is True
-            assert connect["result"] == {"connected": True, "enabled": False, "gold": 0}
+            assert connect["result"] == {"connected": True, "enabled": False, "gold": 0, "sampleScale": 1, "sampleChance": 25, "sampleOutput": 80}
             updated = request("edit", "set_gold", {"value": 100})
             assert updated["ok"] and updated["result"]["gold"] == 100
             for index, invalid in enumerate((True, -1, 10000, 1.5, "100")):
@@ -337,11 +337,11 @@ def test_packaged_module_runtime_staging() -> None:
 
             enabled = request("enable", "set_enabled", {"value": True})
             assert enabled["ok"] is True
-            assert enabled["result"] == {"connected": True, "enabled": True, "gold": 100}
+            assert enabled["result"] == {"connected": True, "enabled": True, "gold": 100, "sampleScale": 1, "sampleChance": 25, "sampleOutput": 80}
 
             disabled = request("disable", "disable_all")
             assert disabled["ok"] is True
-            assert disabled["result"] == {"connected": True, "enabled": False, "gold": 100}
+            assert disabled["result"] == {"connected": True, "enabled": False, "gold": 100, "sampleScale": 1, "sampleChance": 25, "sampleOutput": 80}
             assert request("enable", "set_enabled", {"value": True}) == enabled
             assert request("after-replay", "status")["result"]["enabled"] is False
 
@@ -383,7 +383,7 @@ def test_packaged_module_runtime_staging() -> None:
 
             status = request("status", "status")
             assert status["ok"] is True
-            assert status["result"] == {"connected": True, "enabled": False, "gold": 100}
+            assert status["result"] == {"connected": True, "enabled": False, "gold": 100, "sampleScale": 1, "sampleChance": 25, "sampleOutput": 80}
 
 if __name__ == "__main__":
     test_reference_module_manifest_bindings_and_purity()
