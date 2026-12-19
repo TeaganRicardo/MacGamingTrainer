@@ -69,6 +69,15 @@ struct BackendRequest<Parameters: Codable>: Codable {
     let params: Parameters
 }
 
+/// Erases only the concrete Codable parameter type, not its fields or numeric kinds.
+package struct BackendTypedParameters {
+    let encode: (String, String) throws -> Data
+
+    init<Fields: Codable>(_ fields: Fields) {
+        encode = { id, command in try JSONEncoder().encode(BackendRequest(id: id, command: command, params: fields)) }
+    }
+}
+
 struct BackendHello: Codable {
     let backendVersion: String
     let hostProtocolVersion: Int
@@ -428,11 +437,11 @@ class BackendFileChannel {
         var metadata = stat()
         guard fstat(file, &metadata) == 0 else { throw Self.posixError() }
         #if canImport(Glibc)
-        let fileType = metadata.st_mode & Glibc.S_IFMT
+        let regularFile = (metadata.st_mode & Glibc.S_IFMT) == Glibc.S_IFREG
         #else
-        let fileType = metadata.st_mode & mode_t(S_IFMT)
+        let regularFile = (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG)
         #endif
-        guard fileType == mode_t(S_IFREG), metadata.st_size == off_t(bytes) else {
+        guard regularFile, metadata.st_size == off_t(bytes) else {
             throw Self.failure("Invalid private message file type or length.")
         }
         guard let payload = try Self.readPayload(expectedBytes: bytes, using: handle.read(upToCount:)),

@@ -292,6 +292,10 @@ final class BackendProcess {
     }
 
     func send(_ object: [String: Any], completion: @escaping (SendFailure?) -> Void) {
+        send(frame: { try $0.encode(object) }, completion: completion)
+    }
+
+    func send(frame: @escaping (BackendFileChannel) throws -> Data, completion: @escaping (SendFailure?) -> Void) {
         guard let input, let task = process, let session = fileSession, task.isRunning else {
             completion(SendFailure(error: BackendFileSession.failure("Backend process is not running."), terminal: true))
             return
@@ -299,7 +303,7 @@ final class BackendProcess {
         writeQueue.async {
             let data: Data
             do {
-                data = try session.encode(object)
+                data = try frame(session)
             } catch {
                 DispatchQueue.main.async { completion(SendFailure(error: error, terminal: false)) }
                 return

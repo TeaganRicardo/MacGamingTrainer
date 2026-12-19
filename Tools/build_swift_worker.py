@@ -26,6 +26,7 @@ def worker_inputs(game_id: str) -> tuple[list[Path], str]:
         raise ValueError(f"{game_id} has no Swift worker")
     runtime = ROOT / "Sources/Core/Runtime"
     sources = [runtime / "TrainerJSON.swift", runtime / "BackendWire.swift", runtime / "TrainerTargetExecutable.swift"]
+    sources.append(ROOT / "Sources/Core/Save/TrainerSaveRequest.swift")
     for directory in (ROOT / "Sources/Backend", adapter):
         sources.extend(path for path in runtime_source_files(ROOT, directory) if path.suffix == ".swift")
     metadata = json.dumps(manifest.runtime.public_metadata(), ensure_ascii=False)

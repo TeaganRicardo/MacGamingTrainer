@@ -47,7 +47,7 @@ final class BackendClient {
         let id: String
         let admittedAt: TimeInterval
         let command: String
-        let params: [String: Any]
+        let frame: (BackendFileChannel) throws -> Data
         let operation: String
         let operationArguments: [String]
         let coalesceKey: String?
@@ -181,6 +181,7 @@ final class BackendClient {
     func send(
         _ command: String,
         params: [String: Any] = [:],
+        typedParameters: BackendTypedParameters? = nil,
         operation: String,
         operationArguments: [String] = [],
         coalesceKey: String? = nil,
@@ -206,11 +207,17 @@ final class BackendClient {
             completion?(false)
             return
         }
+        let id = UUID().uuidString
         let request = Request(
-            id: UUID().uuidString,
+            id: id,
             admittedAt: admissionStarted,
             command: command,
-            params: params,
+            frame: { session in
+                if let typedParameters {
+                    return try session.frame(typedParameters.encode(id, command), id: id)
+                }
+                return try session.encode(BackendRequest(id: id, command: command, params: params.mapValues(BackendValue.init)))
+            },
             operation: operation,
             operationArguments: operationArguments,
             coalesceKey: coalesceKey,
@@ -302,7 +309,7 @@ final class BackendClient {
         let sendStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
         scheduleTimeout(for: request)
         onLog?("request \(request.command) · \(request.id) · timeout=\(String(format: "%.1f", request.timeout))s")
-        process.send(["id": request.id, "command": request.command, "params": request.params]) { [weak self] failure in
+        process.send(frame: request.frame) { [weak self] failure in
             guard let self, self.current?.id == request.id, !self.terminalFailureReported else { return }
             BackendOperationProfile.emit("host.request_encode_write", id: request.id, command: request.command,
                 seconds: BackendOperationProfile.now() - sendStarted, log: self.onLog)

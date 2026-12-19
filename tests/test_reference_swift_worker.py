@@ -187,6 +187,21 @@ func exercise(_ executable: String, _ entry: String) throws {
     wait { outcomes.count == 4 }
     precondition(outcomes == [true, false, false, true] && observed == 77)
     precondition(session.currentStatus.requiresTargetRestart)
+
+    // Offline Save requests use the same client queue but must not inherit
+    // the unrelated game's trust requirement. Exercise the typed Host encoder
+    // through the real Reference worker, including the largest allowed limit.
+    var limits: [Int] = []
+    for request in [TrainerSaveRequest.retention(maxCount: 9, maxBytes: 9_007_199_254_740_991), .list] {
+        let wire = request.wire
+        session.send(wire.command.rawValue, typedParameters: BackendTypedParameters(wire.params),
+                     operation: wire.command.rawValue, requiresTrustedTarget: false, reply: { reply in
+            let retention = reply.result?["retention"] as? [String: Any]
+            limits.append(retention?["maxBytes"] as? Int ?? -1)
+        })
+    }
+    wait { limits.count == 2 }
+    precondition(limits == [9_007_199_254_740_991, 9_007_199_254_740_991])
     session.stop()
     wait { !session.isStarted }
 }

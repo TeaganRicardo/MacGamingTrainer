@@ -33,6 +33,7 @@ def main():
             *(backend / "State" / f"{name}.swift" for name in (
                 "BackendFiles", "BackendTargetProbe", "RuntimeRecovery", "SteamBundleInstall",
             )),
+            ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
             *sorted((backend / "Save").glob("*.swift")),
             worker / "HadesLuaBrowser.swift", worker / "HadesCatalog.swift",
             *sorted(worker.glob("HadesSave*.swift")),
