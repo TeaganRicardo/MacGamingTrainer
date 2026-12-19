@@ -51,6 +51,23 @@ package struct TrainerBackendStatus: Equatable {
     }
 }
 
+/// How a request affects admission to the existing serial queue, not execution order.
+package enum TrainerRequestInteraction: Equatable {
+    case barrier, queuedEdit, observation
+
+    package var blocksFollowingAction: Bool { self == .barrier }
+
+    /// The module identifies which controls depend on an outstanding observation.
+    /// An unrelated control may enqueue behind that read; it does not bypass it.
+    package static func permitsFollowingAction(
+        busy: Bool, blockingRequests: Int, active: Self?, waitingForObservation: Bool = false
+    ) -> Bool {
+        guard blockingRequests == 0, !waitingForObservation else { return false }
+        if let active { return !active.blocksFollowingAction }
+        return !busy
+    }
+}
+
 /// The part of `TrainerBackendStatus` that decides command admission. A module
 /// that keeps its controls off request churn (`busy`, `operation`, feedback)
 /// stores this projection instead of the whole status.
