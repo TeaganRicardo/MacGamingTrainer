@@ -32,6 +32,7 @@ from hades2_save_command_contract import exercise as check_command_contract
 from hades2_save_entity_workspace import exercise as check_entity_workspace
 from hades2_save_field_meanings import exercise as check_field_meanings
 from hades2_save_history import exercise as check_history
+from hades2_save_narrative_edits import exercise as check_narrative_edits
 from hades2_save_quest_workflow import exercise as check_quest_workflow
 
 
@@ -337,6 +338,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("entity_workspace", check_entity_workspace, worker),
         ("field_meanings", check_field_meanings, worker),
         ("history", check_history, worker),
+        ("narrative_edits", check_narrative_edits, worker),
         ("quest_workflow", check_quest_workflow, worker),
         ("editor", _run_editor_journey, binary),
         ("advanced", _run_advanced_journey, binary),

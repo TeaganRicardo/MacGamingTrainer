@@ -19,9 +19,9 @@ OWNERS = ("TextLinesRecord", "HubTextLinesRecord", "TextLinesChoiceRecord")
 MISSING = object()
 
 
-def repeat(field):
+def repeat(field, other=MISSING):
     def duplicate(table):
-        return [*table.items(), (field, table[field])]
+        return [*table.items(), (field, table[field] if other is MISSING else other)]
     return duplicate
 
 
@@ -38,13 +38,13 @@ OWNER_CASES = {
     "choice-not-table": ("companionMissing", ("GameState", "TextLinesChoiceRecord"), "not a table"),
     "choice-wrong-type": ("linkedHistory", ("GameState", "TextLinesChoiceRecord", SCENE), {}),
     "primary-repeat-scene": ("ambiguousOwner", ("GameState", "TextLinesRecord"), repeat(SCENE)),
-    "choice-repeat-owner": ("ambiguousOwner", ("GameState",), repeat("TextLinesChoiceRecord")),
-    "run-repeat-play": ("ambiguousOwner", ("CurrentRun", "TextLinesRecord"), repeat(SCENE)),
+    "choice-repeat-owner": ("ambiguousOwner", ("GameState",), repeat("TextLinesChoiceRecord", {SCENE: "Other choice"})),
+    "run-repeat-play": ("ambiguousOwner", ("CurrentRun", "TextLinesRecord"), repeat(SCENE, False)),
     "run-repeat-hub": ("ambiguousOwner", ("CurrentRun", "HubTextLinesRecord"), repeat(SCENE)),
-    "run-repeat-choice": ("ambiguousOwner", ("CurrentRun", "TextLinesChoiceRecord"), repeat(SCENE)),
+    "run-repeat-choice": ("ambiguousOwner", ("CurrentRun", "TextLinesChoiceRecord"), repeat(SCENE, "Other choice")),
     "room-repeat-play": ("ambiguousOwner", ("CurrentRun", "CurrentRoom", "TextLinesRecord"), repeat(SCENE)),
-    "run-repeat-owner": ("ambiguousOwner", ("CurrentRun",), repeat("TextLinesRecord")),
-    "room-repeat-owner": ("ambiguousOwner", ("CurrentRun", "CurrentRoom"), repeat("TextLinesRecord")),
+    "run-repeat-owner": ("ambiguousOwner", ("CurrentRun",), repeat("TextLinesRecord", {SCENE: False})),
+    "room-repeat-owner": ("ambiguousOwner", ("CurrentRun", "CurrentRoom"), repeat("TextLinesRecord", {SCENE: False})),
     "run-not-table": ("currentRun", ("CurrentRun", "TextLinesRecord"), "malformed"),
     "run-choice-wrong-type": ("linkedHistory", ("CurrentRun", "TextLinesChoiceRecord", SCENE), {}),
     "room-not-table": ("currentRun", ("CurrentRun", "CurrentRoom", "TextLinesRecord"), "malformed"),
@@ -134,7 +134,13 @@ def exercise(worker):
                     refusal = send("stage", **own, entryId=operation, operation="set", value=False, ok=False)
                     assert refusal["code"] == refusals[variant], (variant, refusal)
                     assert send("review", **own)["count"] == 0
-                    if variant not in {"unknown", "unknown-no-source", "no-source", "changed-hash"}:
+                    if variant in {"unknown", "unknown-no-source"}:
+                        investigation = send("query", **own, domain="investigate", search=scene, language="en")
+                        row, = [r for r in investigation["items"] if r["rawId"] == scene]
+                        reason = "notResettable" if variant == "unknown" else "sourceUnavailable"
+                        assert row["status"] == "recorded" and not row["canStage"] and not row["stageID"]
+                        assert row["blockReasonCode"] == reason, (variant, row)
+                    elif variant not in {"no-source", "changed-hash"}:
                         investigation = send("query", **own, domain="investigate", search=SCENE, language="en")
                         row, = [r for r in investigation["items"] if r["rawId"] == SCENE]
                         assert not row["canStage"] and not row["stageID"]

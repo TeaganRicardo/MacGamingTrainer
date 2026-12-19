@@ -16,12 +16,10 @@ from unittest.mock import patch
 
 CASES = (
     "container_edits",
-    "dialogue_ownership",
     "dialogue_presentation",
     "discovery",
     "edit_transaction",
     "investigation",
-    "narrative_editing",
     "native_source_refresh",
     "progression_workflows",
     "quest_rewards",
