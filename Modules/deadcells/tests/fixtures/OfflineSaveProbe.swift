@@ -228,6 +228,10 @@ private func checkProvider() throws {
         let flag = rows.first { $0["id"] as? String == "custom.curseHitOnePercent" }!
         precondition(flag["valueType"] as? String == "boolean" && flag["value"] as? Bool == true
             && flag["displayValue"] as? String == "true" && flag["relativePercentBasis"] == nil)
+        let count = rows.first { $0["id"] as? String == "custom.startingMoney" }!
+        precondition(count["valueType"] as? String == "integer" && count["value"] as? Int == 1
+            && count["displayValue"] as? String == "1" && count["relativePercentBasis"] == nil)
+        try expect("invalid_request") { try stage(doc, "custom.startingMoney", 1.5) }
         try expect("invalid_request") { try stage(doc, "custom.curseHitOnePercent", 0.75) }
         try expect("invalid_request") { try stage(doc, "custom.trapDamage", 0.75) }
         let review = try stage(doc, "custom.curseHitOnePercent", false)

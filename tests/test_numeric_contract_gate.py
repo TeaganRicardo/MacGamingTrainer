@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from ci_scope import ci_plan  # noqa: E402
 from command_metadata import CommandMetadataError, parse_command_contract  # noqa: E402
 from generate_module_commands import check_scoped_bindings, render_contract, render_manifest_commands  # noqa: E402
 from module_inventory import discover_module_ids  # noqa: E402
+from test_platform import select_tests  # noqa: E402
 
 CASE = TestCase()
 NUMERIC = {
@@ -206,7 +208,16 @@ def check_scopes(root, rows):
             assert plan["scopes"] == [scope], plan
             assert [lane["scopes"] for lane in plan["macos_jobs"]] == [[scope]], plan
 
+    def cli(scope):
+        return subprocess.run(
+            [sys.executable, "-B", root / "Tools/generate_module_commands.py", "--check", "--scope", scope],
+            cwd=root, text=True, capture_output=True, check=False,
+        )
+
     git("init", "-q", "--template=")
+    (root / "Tools").mkdir()
+    for name in ("generate_module_commands.py", "command_metadata.py", "module_inventory.py", "numeric_control.py"):
+        shutil.copyfile(ROOT / "Tools" / name, root / "Tools" / name)
     write("app.json", '{"modules":["product"]}')
     write("tests/test_core_model.py", 'MGT_PLATFORM = "macos"')
     write("Modules/product/tests/test_product_model.py", 'MGT_PLATFORM = "macos"')
@@ -228,11 +239,18 @@ let title = "6 × 4"
     assert check_scoped_bindings(root, "product") == ["product"]
 
     write("Modules/unbundled/tests/test_unbundled_model.py", 'MGT_PLATFORM = "macos"')
+    write("Modules/unbundled/tests/test_unbundled_numeric.py", 'MGT_PLATFORM = "both"')
     bad = [*rows, row("set_extra", value("missingCount", numeric=None))]
     declare("Modules/unbundled", "unbundled", bad, generate=False)
     new_pr = commit()
     check_plan(current, "unbundled")
     assert set(discover_module_ids(root)) == {"product", "unbundled"}
+    portable = "Modules/unbundled/tests/test_unbundled_numeric.py"
+    native = "Modules/unbundled/tests/test_unbundled_model.py"
+    assert select_tests("linux", root=root, scope="unbundled") == [portable]
+    assert select_tests("macos", root=root, scope="unbundled") == [native, portable]
+    rejected = cli("unbundled")
+    assert rejected.returncode == 2 and "unbundled: missingCount: explicit numeric declaration" in rejected.stderr, rejected
     with CASE.assertRaisesRegex(CommandMetadataError, "unbundled: missingCount: explicit numeric declaration"):
         check_scoped_bindings(root, "unbundled")
     fixed = deepcopy(bad)
@@ -256,6 +274,8 @@ let title = "6 × 4"
     )
     declare("Modules/unbundled", "unbundled", fixed)
     assert check_scoped_bindings(root, "unbundled") == ["unbundled"]
+    accepted = cli("unbundled")
+    assert accepted.returncode == 0 and accepted.stdout.strip() == "Checked command and numeric declarations: unbundled", accepted
     fixed_pr = commit()
     assert ci_plan(current, root)["scopes"] == ["unbundled"] and fixed_pr != new_pr
 

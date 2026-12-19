@@ -1,10 +1,12 @@
 """Check passive Swift Workshop goldens, collision and nonfinite refusals."""
 
+from decimal import Decimal
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest import TestCase
 
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/deadcells"
@@ -12,7 +14,7 @@ BACKEND = ROOT / "Sources/Backend"
 RUNTIME = ROOT / "Sources/Core/Runtime"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from offline_contract import pak  # noqa: E402
-from workshop_cases import check_workshop_goldens, check_workshop_percent  # noqa: E402
+from workshop_cases import check_workshop_goldens, check_workshop_inventory, check_workshop_percent  # noqa: E402
 from swift_test_compiler import SwiftModule, compile_swift_test  # noqa: E402
 
 HARNESS = r"""
@@ -125,6 +127,12 @@ FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: respo
 
 
 def main():
+    rules = MODULE / "data/workshop/rules.json"
+    inventory = json.loads(rules.read_text(encoding="utf-8"), parse_float=Decimal)
+    check_workshop_inventory(inventory)
+    with TestCase().assertRaisesRegex(AssertionError, r"deadcells Workshop uncoveredScale: operation/range coverage"):
+        check_workshop_inventory([*inventory, {"name": "uncoveredScale", "operation": "scale", "minimum": 0, "maximum": 2}])
+
     with tempfile.TemporaryDirectory(prefix="mgt-workshop-collision-") as tmp:
         root = Path(tmp).resolve()
         harness = root / "main.swift"
@@ -153,7 +161,6 @@ def main():
         source = root / "source.pak"
         original = pak(document % 123, 0)
         source.write_bytes(original)
-        rules = MODULE / "data/workshop/rules.json"
 
         def export(destination, fixture=source, *, nonfinite=False):
             command = [binary, rules, fixture, destination]
