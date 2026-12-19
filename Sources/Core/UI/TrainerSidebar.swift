@@ -119,7 +119,7 @@ struct TrainerSidebarCard<Actions: View>: View {
                     Text(descriptor.displayName)
                         .font(.headline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     statusIndicator
                 }
                 .frame(minHeight: 30)

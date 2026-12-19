@@ -172,6 +172,25 @@ if CommandLine.arguments.count == 4 {
 JOURNEY = r"""
 let args = CommandLine.arguments
 let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+// Render the actual header with its icon, status column and production insets.
+let game = DaveTheDiverGameModule.descriptor
+let appearance = DaveTheDiverGameModule.presentation
+precondition(game.displayName == "DAVE THE DIVER" && appearance.sidebarIcon != nil)
+let theme = TrainerTheme.standard
+@MainActor func headerHeight(_ width: CGFloat) -> CGFloat {
+    let token = TrainerTextToken(key: "host.connectGame")
+    let card = TrainerSidebarCard(
+        descriptor: game, presentation: appearance, connected: false, busy: false, targetRunning: false,
+        operationToken: token, statusToken: token, detailToken: token, selected: false
+    ) { EmptyView() }
+        .frame(width: width)
+        .trainerTheme(theme)
+        .environmentObject(localization)
+    return NSHostingView(rootView: card).fittingSize.height
+}
+let normal = headerHeight(theme.sidebarWidth - 2 * theme.sidebarPadding)
+let wide = headerHeight(theme.sidebarWidth * 2)
+precondition(wide > 0 && normal == wide, "Header wraps at sidebar width (\(normal) vs \(wide))")
 let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
     executableURL: URL(fileURLWithPath: args[2]), argumentsPrefix: [])))
 var observed = TrainerTargetObservation(isRunning: false, launchGeneration: 0)

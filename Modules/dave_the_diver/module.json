@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "dave_the_diver",
-  "displayName": "Dave the Diver",
+  "displayName": "DAVE THE DIVER",
   "protocolVersion": 1,
   "commandContract": {
     "metadata": "commands.json",
