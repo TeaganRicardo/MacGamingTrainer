@@ -4,6 +4,49 @@
 
 **Historical #1393 result:** the Reference module fit the local edit and offline case targets at the measured revision. The hosted Core job took longer with the extra coverage. This is not a post-cleanup baseline or a CI deadline. See the [cleanup status and hosted receipts](../reference/core/backend-test-inventory.md#phase-53-closeout-1729) for the current layout.
 
+## December 19 checkpoint (before source deletion)
+
+The original [#1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) closed against its dated Reference measurements below. Keep these newer observations separate: the 123 legacy Python sources still existed at [`aba76ec4`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/aba76ec42acd8b30ea9febc84fd8551d6a7c6223). This is not the final post-cleanup baseline.
+
+**Reference build:** [#1884](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1884) compared the same optimized Reference worker on `752ac262` (Apple silicon, macOS 27.3, Swift 6.4.4). The direct builder took 16.771 s clean and 16.503 s unchanged; SwiftPM took 23.297 s clean and 2.797 s unchanged. There was one sequential pair per builder on a shared Mac, with fresh output paths and no external build cache. These are build wall times, not module-edit, first-hello, or ready-worker latencies. No median or p95 is claimed for one sample.
+
+**Local Reference rerun.** [Raw samples](../reference/core/measurements/2026-12-19-reference-worker-loop.json) use `aba76ec4` product sources and the [updated benchmark harness](https://github.com/TeaganRicardo/MacGamingTrainer/commit/9bd241afb8ffb6b8e4132fe646b97c23fcdadcda). The old probes no longer changed the Reference setter or the typed reply envelope after #1885. Each edit sample now verifies the running worker's changed result, not just a rebuild. The isolated checkout contained the Reference template, shared Swift sources and Linux native stub; no game, App or macOS native module was run. Debian 13 x86-64, Intel Xeon Platinum 8573C VM (9 visible CPUs, 9.7 GiB), Swift 6.2.3, Python 3.12.16, four development compiler jobs, no external worker cache. `--clean` cleared development objects, not OS or toolchain caches. This shared VM is not the earlier AMD machine.
+
+Seconds, median / nearest-rank p95. There were only **three** clean samples, so their p95 is the maximum, not a tail estimate.
+
+| Local workload | n | Swift inputs compiled | Through compile | Link only | Through publication | CLI wall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Clean development | 3 | 38 | 4.266 / 6.042 | 0.399 / 0.469 | 4.709 / 6.585 | 4.825 / 6.732 |
+| No change | 20 | 0 | 0.178 / 0.199 | 0.000 / 0.000 | 0.254 / 0.332 | 0.363 / 0.453 |
+| Module body | 20 | 1 | 0.527 / 0.610 | 0.320 / 0.420 | 0.930 / 1.035 | 1.042 / 1.147 |
+| Shared interface | 20 | 7 | 1.687 / 1.981 | 0.340 / 0.546 | 2.115 / 2.687 | 2.224 / 2.822 |
+| Clean optimized | 3 | whole module | — | — | — | 34.920 / 35.135 |
+
+First development and optimized CLI builds took 6.732 and 34.920 s, respectively. The first module edit compiled in 0.554 s and was runnable in 1.016 s; its p95 stayed below the 3 s / 5 s targets. Every module edit compiled only `ReferenceWorker.swift`; the shared edit compiled seven inputs, including `BackendWire.swift` and its callers. The Host and sibling sentinels never compiled. Link time is not cumulative; publication and CLI wall are. No signing was performed.
+
+| Offline phase (ms, 20 fresh workers) | First | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Start through verified hello | 28.17 | 16.40 | 28.17 |
+| Of which: hello exchange | 26.31 | 15.28 | 26.31 |
+| Ready-worker case | 1.30 | 1.66 | 2.08 |
+
+The ready-worker case remains below 1 s; it is not an App restart or a live-game measurement.
+
+**Hosted checks:** these are successful main-push jobs. “Queue” is job creation to job start, “job” includes setup/teardown, and “test” is the test step alone. Entrypoints are counted from individual PASS lines; parallel jobs must not be added into a wall time.
+
+| Revision / lane | Entrypoints passed | Queue / job / test (s) |
+| --- | ---: | ---: |
+| `aba76ec4` · [Linux Core](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50452000748/job/155672073834) | 25 | 7 / 190 / 153 |
+| `aba76ec4` · [Linux modules](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50452000748/job/155672073874) | 90 | 5 / 103 / 65 |
+| `aba76ec4` · [macOS Core + Hades II](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50452000801/job/155673111226) | 22 | 3 / 611 / 582 |
+| `aba76ec4` · [macOS Dead Cells + Hades](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50452000801/job/155673111204) | 14 | 2 / 520 / 489 |
+
+Discovery at `aba76ec4` lists 115 Linux and 36 macOS entries, all accounted for above. These counts are per platform, not distinct tests across both platforms.
+
+**Updated scheduling estimates (Core Save only).** Three successful macOS ARM64 `core+hades2` shards used the same test entrypoints and timing script, runner family and a Swift test-cache prefix restore: [`2f40b113`](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50435106753/job/155617771344), [`e95cb824`](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50447238829/job/155660267093) and [`0b69c32a`](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50450657229/job/155669528158). In that order, Generic Save Editor took 24/16/11 s (median **16 s**, previously 8), and Save Manager took 34/31/26 s (median **31 s**, previously 23). These are entrypoint wall times, not queue times or assertion timeouts. The newer `aba76ec4` shard had a different cache namespace and no Swift cache restore (14 s / 26 s); it is not part of either median. No other weight was re-estimated on these two workloads.
+
+After #1728, repeat the clean, no-op, module-edit, shared-edit and ready-worker distributions on one revision, and refresh changed test weights from comparable successful jobs. Failed, skipped, cancelled and queued time are not successful test durations.
+
 ## Reproduce the offline run
 
 Use the [Reference prerequisites](../../ContractFixtures/reference_module/README.md) and a clean checkout. The benchmark is opt-in, not a discovered test. It installs the Swift Reference template in a disposable copy, edits only the copy, checks actual Swift driver inputs and verifies readbacks. No App, game, live process or user data is required.
@@ -53,7 +96,7 @@ entries. The [CI planner](../../Tools/ci_scope.py) assigns scopes and uses the
 hosted estimates to balance macOS lanes, not to select or skip individual tests.
 The [Dead Cells Save provider](../../Modules/deadcells/tests/test_deadcells_worker_save_provider.py)
 is now portable; the product archive and AppKit checks remain on macOS. The
-measurements below were not rerun, and the hosted weights were not refreshed.
+measurements below describe the historical revision, not the December checkpoint above.
 
 The [Linux contracts push on the benchmark base](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/49080967138) executed and passed **327/327** declared portable entrypoints (Core 84, Dead Cells 26, Hades 56, Hades II 161). Six are shared with macOS, not counted twice. This is runnable behavior, not line coverage. There were 56 additional macOS-only entrypoints (23 / 6 / 12 / 15 respectively), including AppKit/Host lifecycle, Darwin metadata and process probes, LLDB, signing/packaging and native module tests. Some shared entrypoints also have platform-specific branches. To list the exclusions exactly at the measured revision:
 
