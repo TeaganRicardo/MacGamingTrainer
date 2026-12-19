@@ -2,8 +2,8 @@
 
 Keep each old script's __main__, temporary saves, and oracle intact while
 reusing Python's loaded save codec, catalog and workspace modules when safe.
-The command contract, workspace adoption/eviction and hot/cold Apply cases
-run through the shipping codec in test_hades2_save_journeys_macos.py.
+Migrated cases run through the shipping codec in test_hades2_save_journeys_macos.py
+and the portable provider in test_hades2_worker_save_provider.py.
 """
 
 from pathlib import Path
@@ -20,9 +20,6 @@ CASES = (
     "dialogue_presentation",
     "discovery",
     "edit_transaction",
-    "entity_query",
-    "entity_workspace",
-    "field_meanings",
     "investigation",
     "narrative_editing",
     "native_source_refresh",
