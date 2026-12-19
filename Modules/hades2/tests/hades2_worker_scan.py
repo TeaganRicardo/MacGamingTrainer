@@ -126,9 +126,10 @@ def check_scan(sandbox, run):
         subprocess.run(["xcrun", "lipo", "-create", root / "x86_64", root / "arm64", "-output", root / "fat"], check=True)
         build["uuid"] = preparation._uuid(root / "fat")
         (root / "module.json").write_text(json.dumps(expected))
+        symbols = root / "backend/symbols.json"
         source_symbols = root / "runtime/symbols.json"
         source_symbols.parent.mkdir()
-        source_symbols.symlink_to(root / "backend/symbols.json")
+        source_symbols.symlink_to(symbols)
         steam = root / "Library/Application Support/Steam/steamapps"
 
         def install(folder, version, build_id, binary="fat"):
@@ -213,6 +214,9 @@ def check_scan(sandbox, run):
         cold = checks(native_reports([], "diagnostics")[0])
         assert not any(cold[key]["ok"] for key in ("install", "gameBuild", "officialText", "symbols", "saves"))
         assert cold["gameBuild"]["detail"] == "hades2.error.gameNotInstalled"
+        assert cold["symbols"] == {
+            "id": "symbols", "name": "hades2.diagnostics.check.symbols", "ok": False, "detail": str(symbols),
+        }, cold["symbols"]
         assert compare([])[0]["error"]["code"] == "not_installed"
         primary = install(steam, build["bundleVersion"], build["steamBuildID"])
         plist = primary / "Contents/Info.plist"
@@ -275,7 +279,6 @@ def check_scan(sandbox, run):
         assert not missing["symbols"]["ok"] and not missing["saves"]["ok"]
         saves = root / expected["saveManagement"]["roots"][0]["path"].removeprefix("~/")
         saves.mkdir(parents=True)
-        symbols = root / "backend/symbols.json"
         symbols.parent.mkdir()
         symbols.write_text("{}")
         text = primary / "Contents/Resources/Content/Game/Text/zh-CN/HelpText.sjson"
@@ -286,6 +289,7 @@ def check_scan(sandbox, run):
                           selected, report, [], report, dict(report, id="1"), set_money, stale=(4, 6))
         healthy = checks(replies[1])
         assert all(healthy[k]["ok"] for k in ("gameBuild", "install", "officialText", "saves", "symbols"))
+        assert healthy["symbols"] == {**cold["symbols"], "ok": True}, healthy["symbols"]
         assert healthy["officialText"]["detail"] == "测试"
         assert healthy["process"]["status"] == "unknown" and healthy["process"]["detailArguments"] == ["4242"]
         assert replies[2]["result"]["pid"] == 4242 and replies[12]["result"]["pid"] is None

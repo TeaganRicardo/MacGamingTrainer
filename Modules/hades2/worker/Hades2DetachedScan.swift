@@ -21,10 +21,11 @@ struct Hades2DetachedScan {
         guard let build = manifest["supportedBuild"] as? [String: Any],
               let bundle = build["bundleVersion"] as? String, let steam = build["steamBuildID"] as? String,
               let uuid = build["uuid"] as? String else { throw BackendTargetError.invalidManifest }
-        let backend = manifest["backend"] as? [String: Any]
-        symbols = (backend?["sourceDirectory"] as? String).map {
-            WorkerConfiguration.manifestURL.deletingLastPathComponent().appendingPathComponent($0 + "/symbols.json")
-        }
+        let stagedSymbols = "backend/symbols.json"
+        let resources = manifest["appResources"] as? [[String: String]] ?? []
+        symbols = resources.contains { $0["destination"] == stagedSymbols }
+            ? WorkerConfiguration.manifestURL.deletingLastPathComponent().appendingPathComponent(stagedSymbols)
+            : nil
         expectedVersion = bundle
         expectedBuild = steam
         expectedUUID = uuid
