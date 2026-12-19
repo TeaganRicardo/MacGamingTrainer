@@ -102,9 +102,8 @@ final class DaveLive {
                                       "directState": direct.state.rawValue,
                                       "liveRestartRequired": restart || direct.state == .restart]
         if pid == nil {
-            let setup = direct.preparation
-            payload["preparation"] = setup.rawValue
-            payload["canLaunch"] = direct.state == .absent && setup == .prepared
+            payload["preparation"] = direct.preparation.rawValue
+            payload["canLaunch"] = direct.canLaunch
         }
         guard let pid = pid ?? direct.observedPID else {
             return WorkerReply(payload, target: ["kind": "observation"])

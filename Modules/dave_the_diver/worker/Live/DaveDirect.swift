@@ -111,9 +111,18 @@ final class DaveDirect {
         #endif
     }
 
+    // Opening the Steam title does not require a resident Unity plug-in.
+    var canLaunch: Bool {
+        #if canImport(Darwin) && arch(arm64)
+        state == .absent && installation != nil
+        #else
+        false
+        #endif
+    }
+
     func launch() throws {
         #if canImport(Darwin) && arch(arm64)
-        guard let install = installation, preparation == .prepared, try !probe.isRunning(),
+        guard let install = installation, try !probe.isRunning(),
               let url = URL(string: "steam://run/\(appID)") else { throw DaveLive.unavailable }
         do { try verifyFiles(install.executable) } catch {
             throw WorkerFailure("incompatible", "daveTheDiver.status.incompatible")

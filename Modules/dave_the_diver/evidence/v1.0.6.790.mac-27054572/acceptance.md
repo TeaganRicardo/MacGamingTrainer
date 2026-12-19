@@ -53,6 +53,13 @@ pause, external time changes, disconnect and loss of a write acknowledgment.
 It also tests shortcut dispatch after entering a dive without focusing MGT.
 The portable contract checks worker behavior and localized resources.
 
+The sidebar test measures the production SwiftUI card with the official
+uppercase name, icon and status dot. Before the spacing change the card took
+60 points at the standard width and 58 with extra space. The test now
+requires the same height at both widths. The launch tests distinguish a
+stock installation, a detected game with no live session and an external
+compatible session. The last case must connect without a manual test action.
+
 This is not a full real-game run of the final artifact. In particular, the
 system-wide key chord did not produce a visible effect in the earlier
 automated UI trial. Check physical shortcuts and the final sidebar layout

@@ -1,12 +1,17 @@
-# Dave the Diver on Apple Silicon
+# DAVE THE DIVER on Apple Silicon
 
 The [manifest](../module.json) selects the exact [Steam build evidence](v1.0.6.790.mac-27054572/acceptance.md).
-Use the standalone build with a native ARM64 game. Exit the game once and
-choose **准备游戏** (Prepare Game). The confirmation covers a persistent
-change to the installed Unity settings and one native plug-in. After that,
-start the game from Steam, Finder or MGT. An already running prepared game
-can be connected after opening MGT. A stock process can be recognized while
-running but needs a restart after preparation.
+The sidebar opens the native Steam title with **启动游戏** (Launch Game).
+Discovery and launch leave the game installation unchanged. An unmodified
+running game is detected, but live controls remain unavailable. This module
+does not provide a cold connection to a stock game.
+
+For the existing plug-in mode, **游戏管理** (Game Management) offers
+**安装 Unity 插件** (Install Unity Plug-in) while the game is stopped.
+It changes the installed Unity settings and adds one native plug-in after
+confirmation. A compatible, responding session can be discovered regardless
+of whether Steam, Finder or MGT launched the game. Core decides when to
+connect and respects a manual disconnect during the same game lifetime.
 
 **全部关闭** (Disable All) releases the five switches and any game speed
 change still owned by this session. Disconnect also releases these effects.
@@ -19,7 +24,7 @@ Save backup and restore are separate Core Save operations.
 
 | Layer | Shared with other MGT modules | Dave-specific work |
 | --- | --- | --- |
-| Host | Target observation, connection policy, command admission and status, search, metric cards, shortcut settings and Time Warp slider | Expose a preparation action once, detect an external launch and wait for the Unity plug-in during startup. Recheck on activation or a shortcut from an empty scene. |
+| Host | Target observation, connection policy, command admission and status, search, metric cards, shortcut settings and Time Warp slider | Expose ordinary launch independently of plug-in management. Detect external launches and wait for a compatible session during plug-in startup. Recheck on activation or a shortcut from an empty scene. |
 | Worker | BackendTargetProbe, SteamBundleInstall and WorkerSteamLaunch | Check the running architecture, executable and Unity dependencies. Launch uses Steam's normal run URL. |
 | Startup | Require a compatible target and a responding peer before offering a live session | Use [Unity native plug-in startup](https://docs.unity3d.com/cn/6000.0/Manual/plug-in-inspector.html). The player calls UnityPluginLoad. An ARM64 main-queue callback services the resident consumer. |
 | Transport | MailboxEndpoint, CommandMailbox, MailboxConsumer and MailboxRendezvous | Allow only known toggles, bounded fields, status and reset. Match the request echo and observed values before acknowledging a change. |

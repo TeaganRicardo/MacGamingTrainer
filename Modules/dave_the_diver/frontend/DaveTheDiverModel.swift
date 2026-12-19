@@ -27,25 +27,25 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     var confirmSetup: DaveTheDiverCommand?
     private var preparation = "missing"
+    private var canLaunch = false
     private var launching = false
     @ObservationIgnored private var launchTimeout: Task<Void, Never>?
     @ObservationIgnored private var startupProbe: Task<Void, Never>?
 
     var connectionMode: TrainerHostConnectionMode {
         if liveAvailable { return .attachable }
-        return !gameRunning && ["stock", "prepared", "repair"].contains(preparation) ? .launchOwned : .offlineOnly
+        return !gameRunning && canLaunch ? .launchOwned : .offlineOnly
     }
 
     var launchActionFromHost: (@MainActor () -> Void)? {
-        guard !gameRunning, preparation == "prepared" else { return nil }
+        guard !gameRunning, canLaunch else { return nil }
         return launchGame
     }
 
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
         if launching { return .action(title: .init(key: "daveTheDiver.status.launching"), enabled: false) }
-        guard !gameRunning, preparation == "stock" || preparation == "repair" else { return nil }
-        return .action(title: .init(key: "daveTheDiver.manage.prepare"),
-                       enabled: setupReason(.prepare) == nil, perform: { self.confirmSetup = .prepare })
+        guard gameRunning, !liveAvailable else { return nil }
+        return .unavailable(title: .init(key: "host.connectGame"), reason: connectionDetailText)
     }
     private(set) var gameRunning: Bool
     var statusTitle: TrainerTextToken {
@@ -57,9 +57,8 @@ final class DaveTheDiverModel: TrainerHostModel {
         if liveAvailable { return .init(key: "daveTheDiver.status.ready") }
         if !gameRunning {
             switch preparation {
-            case "stock", "repair": return .init(key: "daveTheDiver.status.needsSetup")
-            case "prepared": return .init(key: "daveTheDiver.status.prepared")
-            case "conflict": return .init(key: "daveTheDiver.status.conflict")
+            case "stock", "prepared": return .init(key: "daveTheDiver.status.launchable")
+            case "conflict", "repair": return .init(key: "daveTheDiver.status.conflict")
             default: break
             }
         }
@@ -68,7 +67,7 @@ final class DaveTheDiverModel: TrainerHostModel {
             case "unsupported": return .init(key: "daveTheDiver.status.unsupported")
             case "incompatible": return .init(key: "daveTheDiver.status.incompatible")
             case "verified":
-                return .init(key: preparation == "prepared" ? "daveTheDiver.status.verified" : "daveTheDiver.status.setupRunning")
+                return .init(key: preparation == "prepared" ? "daveTheDiver.status.verified" : "daveTheDiver.status.noSession")
             default: break
             }
         }
@@ -136,7 +135,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     private func launchGame() {
-        guard !gameRunning, !launching, preparation == "prepared", unavailableReason(.launch) == nil else { return }
+        guard !gameRunning, !launching, canLaunch, unavailableReason(.launch) == nil else { return }
         launching = true
         services.session.send(DaveTheDiverCommand.launch, connected: false, operation: "host.launchGame",
                               announceSuccess: false, completion: { [weak self] success in
@@ -195,6 +194,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         stopWaiting()
         refreshing = nil
         sources = []
+        canLaunch = false
         clearLive()
     }
 
@@ -202,6 +202,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         stopWaiting()
         confirmSetup = nil
         preparation = "missing"
+        canLaunch = false
         clearLive()
         restartRequired = false
         gameRunning = observation.isRunning
@@ -221,7 +222,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     var hostActionsEnabled: Bool {
         if launching { return false }
         if connectionMode == .launchOwned {
-            return unavailableReason(preparation == "prepared" ? .launch : .prepare) == nil
+            return unavailableReason(.launch) == nil
         }
         return unavailableReason(liveAvailable ? (connected ? .disconnect : .connect) : .status) == nil
     }
@@ -332,6 +333,7 @@ final class DaveTheDiverModel: TrainerHostModel {
             restartRequired = payload["liveRestartRequired"] as? Bool == true
             directState = payload["directState"] as? String ?? "absent"
             if let setup = payload["preparation"] as? String { preparation = setup }
+            canLaunch = !gameRunning && payload["canLaunch"] as? Bool == true
             liveAvailable = present
             if gameRunning && directState == "verified" && preparation == "prepared" { observeStartup() }
             if present { stopWaiting() }

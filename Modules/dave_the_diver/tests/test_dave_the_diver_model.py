@@ -56,8 +56,8 @@ if CommandLine.arguments.count == 4 {
     let model = context.model
     waitFor("live discovery") { model.liveAvailable && model.hostActionsEnabled }
     precondition(model.connectionMode == .attachable)
-    if !model.connected { context.performConnectionAction() }
-    waitFor("verified connection") { model.connected && model.hostActionsEnabled }
+    // The compatible game was started externally. Only Core may request the initial connection.
+    waitFor("automatic connection to existing session") { model.connected && model.hostActionsEnabled }
     let oxygen = DaveTheDiverCheats.toggles.first { $0.id == "oxygen" }!
     let ammo = DaveTheDiverCheats.toggles.first { $0.id == "ammo" }!
     precondition(model.values.count == 11 && model.values[.oxygenLevel] == 40 && model.values[.rounds] == 4)
@@ -207,6 +207,15 @@ waitFor("initial inventory") { model.sources.count == 2 && !manager.busy && mode
 precondition(context.canOpenSaveManagementFromHost && !model.connected && model.connectionMode == .offlineOnly)
 precondition(!context.connectionStatusCard(onLaunch: nil).primaryActionEnabled)
 precondition(model.sources.map(\.detail.arguments) == [["4", "2"], ["2", "1"]])
+// An unmodified install gets the Host Launch action without a setup override.
+model.applyBackendPayload(["connected": false, "liveAvailable": false, "directState": "absent",
+                           "preparation": "stock", "canLaunch": true])
+let launchCard = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+precondition(model.primaryConnectionAction == nil && model.confirmSetup == nil)
+precondition(launchCard.primaryActionTitleKey == "host.launchGame" && launchCard.primaryActionEnabled)
+model.applyBackendPayload(["connected": false, "liveAvailable": false, "directState": "absent",
+                           "preparation": "missing", "canLaunch": false])
+precondition(model.launchActionFromHost == nil && !model.liveAvailable)
 let search = DaveTheDiverGameModule.workbenchSearch(model: model)!
 verifyCheatCatalog(searchIDs: search.search("", localization).map(\.id))
 let depth = search.search("", localization).first { $0.id == "daveTheDiver.search.depthBonus" }!
@@ -240,6 +249,11 @@ try checkPresence(false)
 observed = .init(isRunning: true, launchGeneration: 1, processIdentifier: 901)
 monitor.refresh()
 try checkPresence(true)
+model.applyBackendPayload(["connected": false, "liveAvailable": false, "pid": 901,
+                           "preparation": "stock", "directState": "verified"])
+precondition(model.connectionDetailText.key == "daveTheDiver.status.noSession")
+precondition(!model.connected && model.launchActionFromHost == nil && model.confirmSetup == nil)
+precondition(!context.connectionStatusCard(onLaunch: nil).primaryActionEnabled)
 context.restartBackend()
 waitFor("restart while game is present") { model.sources.count == 2 && model.hostActionsEnabled }
 try checkPresence(true)
@@ -333,8 +347,11 @@ def check_plugin(worker, root):
         return worker_exchange(worker, manifest, home,
                                [dict(command=name, id=str(i)) for i, name in enumerate(commands)])
 
-    before, setup, again = run("status", "prepare", "prepare")
-    assert before["result"]["preparation"] == "stock", before
+    before, = run("status")
+    assert before["result"]["preparation"] == "stock" and before["result"]["canLaunch"], before
+    assert not before["result"]["liveAvailable"] and not before["result"]["connected"], before
+    assert not plugin.exists() and settings.read_bytes() == original
+    setup, again = run("prepare", "prepare")
     assert setup["result"]["canLaunch"] and again["result"]["preparation"] == "prepared", setup
     assert settings.read_bytes() == prepared and plugin.read_bytes() == b"plugin-1"
     helper.write_bytes(b"plugin-2")
