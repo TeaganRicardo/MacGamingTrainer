@@ -58,16 +58,18 @@ struct Hades2SaveNarrative {
         return try savedRow(entry, state: state)
     }
 
-    func speech(_ cue: String, state: LuaValue) throws -> SaveObject? {
+    func speech(_ cue: String, state: @autoclosure () throws -> LuaValue) throws -> SaveObject? {
         var row: SaveObject = [
             "id": "speech:" + cue, "rawId": cue, "domain": "speechHistory", "path": ["GameState", "SpeechRecord", cue],
             "value": NSNull(), "valueType": "integer", "choices": [], "group": zh ? "语音历史" : "Speech history",
             "name": (zh ? "语音历史" : "Speech history") + " · " + cue, "englishName": "Speech history · " + cue,
             "editable": true, "mutationKinds": ["set"], "reasonCode": "editable",
         ]
-        var lookup = "SpeechRecord"
+        var lookup = "GameState"
         do {
-            guard let table = try state.child(lookup), case .table = table else { return nil }
+            let owner = try state()
+            lookup = "SpeechRecord"
+            guard let table = try owner.child(lookup), case .table = table else { return nil }
             lookup = cue
             switch try table.child(cue) {
             case nil, .null: return nil

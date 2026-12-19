@@ -25,13 +25,13 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path[:0] = [str(FIXTURES.parent), str(ROOT / "Tools")]
 from fixtures.hades2_journey_setup import stage
 from fixtures.hades2_journey_reader import read_save
-from hades2_save_fixture_build import compile_save_fixture
+from hades2_save_fixture_build import compile_journey_worker
+from test_hades2_offline_save_contracts import CASES as OFFLINE_CASES
 from hades2_save_adoption import exercise as check_offline_adoption
 from hades2_dialogue_reset_journey import exercise as check_dialogue_reset
 from hades2_save_command_contract import exercise as check_command_contract
 from hades2_save_container_contract import exercise as check_container_contract
 from hades2_save_discovery import exercise as check_discovery
-from hades2_save_edit_transactions import exercise as check_edit_transactions
 from hades2_save_entity_workspace import exercise as check_entity_workspace
 from hades2_save_field_meanings import exercise as check_field_meanings
 from hades2_save_gift_transactions import exercise as check_gift_transactions
@@ -325,7 +325,7 @@ def _run_container_journey(binary: Path) -> None:
 with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_dir:
     binary = Path(build_dir) / "hades2-save-journeys"
     worker = binary.with_name("hades2-save-worker")
-    compile_save_fixture(worker, [FIXTURES / "Hades2JourneyWorker.swift", FIXTURES / "Hades2QuestRewardProbe.swift"], jsonl=True)
+    compile_journey_worker(worker)
     compile_swift_test(
         games=("hades2",),
         harness_sources=[
@@ -342,12 +342,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
     )
     failures: list[str] = []
     for name, fn, executable in (
+        *((name, case, worker) for name, case in OFFLINE_CASES),
         ("adoption", check_offline_adoption, worker),
         ("dialogue_reset", check_dialogue_reset, worker),
         ("command_contract", check_command_contract, worker),
         ("container_contract", check_container_contract, worker),
         ("discovery", check_discovery, worker),
-        ("edit_transactions", check_edit_transactions, worker),
         ("entity_workspace", check_entity_workspace, worker),
         ("field_meanings", check_field_meanings, worker),
         ("gift_transactions", check_gift_transactions, worker),
