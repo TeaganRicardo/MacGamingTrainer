@@ -4,21 +4,60 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 TESTS = Path(__file__).resolve().parent
-sys.path[:0] = [str(TESTS.parents[2] / "Backend"), str(TESTS / "fixtures")]
+sys.path.insert(0, str(TESTS.parents[2] / "Backend"))
 
-from save_offline_relationship_transactions import SaveTransactionFixture, table
-from games.hades2.save_document import Hades2SaveDocument
+from core.module_manifest import SaveManagementSpec, SaveRootSpec
+from core.save_service import CoreSaveService
+from games.hades2.save_document import Hades2SaveDocument, Hades2SaveHeader, LuaTable
 from games.hades2.save_investigation import NativeDialogueInvestigation
 from games.hades2.save_id_catalog import QUEST_IDS
 from games.hades2 import save_quest_rewards
+from games.hades2.save_workspace import Hades2SaveWorkspace
+
+
+def table(items):
+    items = list(items.items()) if isinstance(items, dict) else list(items)
+    return LuaTable(0, len(items), items)
+
+class SaveTransactionFixture(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="mgt-gift-counts-")
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name).resolve()
+        self.saves = self.base / "saves"
+        self.saves.mkdir()
+        self.path = self.saves / "Profile1.sav"
+        self.state = table({"Resources": table({"GiftPoints": 20}), "Flags": table({}),
+            "GiftRecord": table({"Hecate": table([(1, "GiftPoints"), ("GiftPoints", 7), ("FutureGift", 2)]),
+                                 "Odysseus": table({"GiftPoints": 3})}),
+            "GiftResourceRecord": table({"GiftPoints": 11, "FutureGift": 2}),
+            "GiftTextLinesOrderRecord": table({"Hecate": table({1: "A", 2: "B"})}),
+            "TextLinesRecord": table({"A": True}), "KeepUnknown": "yes"})
+        self.current = table({"GiftRecord": table({"Hecate": table({"GiftPoints": 1})}),
+                              "GiftResourceRecord": table({"GiftPoints": 1})})
+        self.write()
+        spec = SaveManagementSpec((SaveRootSpec("main", str(self.saves), ("Profile*.sav",)),), None, True, "stoppedOnly", True)
+        self.service = CoreSaveService("hades2", spec, self.base / "data", lambda: False)
+        self.work = self.open()
+
+    def write(self):
+        header = Hades2SaveHeader(0x12, 0, 100, "Crossroads", 1, 0, 0, 0, 0, 0, 0,
+                                 ("GameState", "CurrentRun"), "Hub_Main", "F_Opening01")
+        self.path.write_bytes(Hades2SaveDocument(header, [table({"GameState": self.state, "CurrentRun": self.current})]).to_bytes())
+
+    def open(self):
+        target = {"rootId": "main", "relativePath": "Profile1.sav"}
+        return Hades2SaveWorkspace.open(
+            self.service, source=target, target=target, game_path=self.base / "AbsentHades2.app"
+        )
 
 
 class QuestRewardTests(SaveTransactionFixture):
-    # Reuse only the real Core/codec fixture, not its unrelated test methods.
     def setUp(self):
         super().setUp()
         self.scripts = self.base / "sources/Scripts"
