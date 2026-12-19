@@ -77,7 +77,7 @@ extension HadesTrainerModel {
     var scenePolicy: HadesScenePolicy { HadesScenePolicy(scene: scene) }
     var isHubScene: Bool { scenePolicy.isHub }
     var requiresTargetRestart: Bool { backendAccess.requiresTargetRestart }
-    var currentLaunch: TrainerTargetObservation { currentLaunch }
+    var currentLaunch: TrainerTargetObservation { services.targetObservation }
 
     func showWorkbenchSection(_ section: HadesWorkbenchSection) {
         if section == .values { values.numericControlsExpanded = true }
