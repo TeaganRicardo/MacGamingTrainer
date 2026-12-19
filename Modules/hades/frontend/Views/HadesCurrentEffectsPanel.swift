@@ -84,14 +84,7 @@ struct HadesCurrentEffectsPanel: View {
                 .frame(width: TrainerManagedRowLayout.searchWidth)
             }
 
-            if let selected {
-                HadesCurrentTraitRow(model: model, trait: selected)
-                    .id(selected.instanceId)
-            } else {
-                HadesCurrentTraitPlaceholderRow(
-                    unavailableHelp: model.traitActionUnavailableReason.map { localization.string($0) }
-                )
-            }
+            HadesCurrentTraitControls(model: model, trait: selected)
         }
         .trainerPanel()
         .onChange(of: matches.map(\.instanceId), initial: true) { _, ids in
@@ -107,108 +100,18 @@ struct HadesCurrentEffectsPanel: View {
     }
 }
 
-private struct HadesCurrentTraitPlaceholderRow: View {
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    @Environment(\.trainerTheme) private var theme
-    let unavailableHelp: String?
-
-    private func text(_ key: String) -> String {
-        localization.string(key)
-    }
-
-    var body: some View {
-        HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
-            HStack(spacing: TrainerTheme.inlinePairSpacing) {
-                Text(text("hades.level"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(width: 42, alignment: .trailing)
-                TrainerNumberField(
-                    text: .constant(""),
-                    placeholder: "—",
-                    accessibilityLabel: text("hades.level"),
-                    width: theme.inlineFieldWidth,
-                    enabled: false,
-                    onCommit: { $0.text }
-                )
-                .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
-                TrainerSecondaryActionButton(
-                    title: text("hades.setLevel"),
-                    enabled: false,
-                    widthRole: .compactRow,
-                    helpText: unavailableHelp,
-                    action: {}
-                )
-            }
-            .frame(
-                width: TrainerManagedRowLayout.numericAdjustmentWidth(
-                    compactActionWidth: theme.compactActionWidth,
-                    fieldWidth: theme.inlineFieldWidth
-                ),
-                alignment: .trailing
-            )
-
-            HStack(spacing: TrainerTheme.inlinePairSpacing) {
-                Text(text("hades.rarity"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(width: 48, alignment: .trailing)
-                Picker(text("hades.rarity"), selection: .constant("")) {
-                    Text("—").tag("")
-                }
-                .labelsHidden()
-                .trainerPicker(.compactValue, state: .unavailable)
-                TrainerSecondaryActionButton(
-                    title: text("hades.setRarity"),
-                    enabled: false,
-                    widthRole: .compactRow,
-                    helpText: unavailableHelp,
-                    action: {}
-                )
-            }
-            .frame(
-                width: TrainerManagedRowLayout.pickerAdjustmentWidth(
-                    compactActionWidth: theme.compactActionWidth,
-                    pickerWidth: theme.pickerCompactWidth
-                ),
-                alignment: .trailing
-            )
-
-            TrainerSecondaryActionButton(
-                title: text("hades.remove"),
-                enabled: false,
-                widthRole: .managedRow,
-                helpText: unavailableHelp,
-                role: .destructive,
-                action: {}
-            )
-            .accessibilityIdentifier("hades.currentTrait.remove")
-        }
-        .frame(
-            width: TrainerManagedRowLayout.trailingControlsWidth(
-                compactActionWidth: theme.compactActionWidth,
-                pickerWidth: theme.pickerCompactWidth,
-                fieldWidth: theme.inlineFieldWidth
-            ),
-            alignment: .trailing
-        )
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-}
-
-private struct HadesCurrentTraitRow: View {
+private struct HadesCurrentTraitControls: View {
     let model: HadesTrainerModel
-    let trait: HadesCurrentTrait
+    let trait: HadesCurrentTrait?
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @State private var rarity: String
-    @State private var level: String
+    @State private var rarity = ""
+    @State private var level = ""
     @State private var owner: HadesHeroTarget?
+    @State private var trackedTraitID: String?
 
-    private var entry: HadesCatalogEntry? { model.boons.catalog.first { $0.id == trait.name } }
-    private var rarities: [String] { entry?.rarities ?? [trait.rarity] }
+    private var entry: HadesCatalogEntry? { trait.flatMap { current in model.boons.catalog.first { $0.id == current.name } } }
+    private var rarities: [String] { trait.map { entry?.rarities ?? [$0.rarity] } ?? [] }
     private func text(_ key: String) -> String { localization.string(key) }
 
     static func suggestedLevel(for trait: HadesCurrentTrait, supportsLevel: Bool) -> String {
@@ -226,31 +129,45 @@ private struct HadesCurrentTraitRow: View {
         return rarities[index + 1]
     }
 
-    init(model: HadesTrainerModel, trait: HadesCurrentTrait) {
-        self.model = model
-        self.trait = trait
-        let catalogEntry = model.boons.catalog.first { $0.id == trait.name }
-        let options = catalogEntry?.rarities ?? [trait.rarity]
-        _rarity = State(initialValue: Self.suggestedRarity(for: trait, rarities: options))
-        _level = State(initialValue: Self.suggestedLevel(for: trait, supportsLevel: catalogEntry?.supportsLevel != false))
-        _owner = State(initialValue: model.target)
+    private var baseUnavailableHelp: String? {
+        if trait == nil {
+            return model.traitActionUnavailableReason.map { localization.string($0) } ?? text("hades.emptyTraits")
+        }
+        return model.liveEditUnavailableReason.map { localization.string($0) }
     }
 
-    private var unavailableHelp: String? {
-        model.liveEditUnavailableReason.map { localization.string($0) }
+    private var limitationHelp: String? {
+        guard let trait, !trait.canEdit, !trait.limitation.isEmpty else { return nil }
+        return text("hades.limitation.\(trait.limitation)")
+    }
+
+    private var levelHelp: String? {
+        baseUnavailableHelp
+            ?? (trait?.canEdit == true && entry?.supportsLevel == false ? text("hades.error.unsupportedTrait") : limitationHelp)
+    }
+
+    private var rarityHelp: String? {
+        baseUnavailableHelp ?? limitationHelp
+    }
+
+    private var removeHelp: String? {
+        baseUnavailableHelp
+            ?? (trait?.canRemove == false ? (limitationHelp ?? text("hades.error.unsupportedTrait")) : nil)
     }
 
     private var canApplyLevel: Bool {
-        guard model.canMutate, trait.canEdit, entry?.supportsLevel != false,
+        guard let trait, model.canMutate, trait.canEdit, entry?.supportsLevel != false,
               let amount = Int(level), (1...100).contains(amount) else { return false }
         return amount != trait.level
     }
 
     private var canApplyRarity: Bool {
-        model.canMutate && trait.canEdit && rarities.contains(rarity) && rarity != trait.rarity
+        guard let trait else { return false }
+        return model.canMutate && trait.canEdit && rarities.contains(rarity) && rarity != trait.rarity
     }
 
     private var removalLabel: String {
+        guard let trait else { return text("hades.remove") }
         if trait.canExpire == true && trait.blessing != nil {
             return text("hades.cancelCurse")
         }
@@ -265,6 +182,11 @@ private struct HadesCurrentTraitRow: View {
     }
 
     var body: some View {
+        let canEditLevel = model.canMutate && trait?.canEdit == true && entry?.supportsLevel != false
+        let canEditRarity = model.canMutate && trait?.canEdit == true
+        let primaryRarityTitle = (trait != nil && rarities.contains(rarity))
+            ? text("hades.rarity.\(rarity)")
+            : "—"
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: TrainerManagedRowLayout.rowSpacing) {
                 HStack(spacing: TrainerTheme.inlinePairSpacing) {
@@ -275,26 +197,29 @@ private struct HadesCurrentTraitRow: View {
                         .frame(width: 42, alignment: .trailing)
                     TrainerNumberField(
                         text: $level,
+                        placeholder: "—",
                         accessibilityLabel: text("hades.level"),
                         accessibilityIdentifier: "hades.currentTrait.level",
                         width: theme.inlineFieldWidth,
-                        enabled: model.canMutate && trait.canEdit && entry?.supportsLevel != false,
+                        enabled: canEditLevel,
                         onEditingChanged: { active in if active { owner = model.target } },
                         onCommit: { completion in
-                            guard completion.changed else { return completion.text }
+                            guard completion.changed, trait != nil else { return completion.text }
                             guard let amount = Int(completion.text), (1...100).contains(amount) else {
                                 return completion.rejected(message: text("hades.error.invalidValue"))
                             }
                             return String(amount)
                         }
                     )
-                    .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
+                    .id(trait?.instanceId)
+                    .environment(\.trainerUnavailableFieldHelp, levelHelp)
                     TrainerSecondaryActionButton(
                         title: text("hades.setLevel"),
                         enabled: canApplyLevel,
                         widthRole: .compactRow,
-                        helpText: unavailableHelp
+                        helpText: levelHelp
                     ) {
+                        guard let trait else { return }
                         guard let amount = Int(level), (1...100).contains(amount) else {
                             model.rejectInvalidValue()
                             return
@@ -316,21 +241,29 @@ private struct HadesCurrentTraitRow: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .frame(width: 48, alignment: .trailing)
-                    Picker(text("hades.rarity"), selection: $rarity) {
-                        ForEach(rarities, id: \.self) {
-                            Text(text("hades.rarity.\($0)")).tag($0)
-                        }
-                    }
-                    .labelsHidden()
-                    .trainerPicker(.compactValue,
-                        state: model.canMutate && trait.canEdit ? .interactive : .unavailable)
+                    TrainerNestedPopupButton(
+                        title: TrainerPopupLabel(primary: primaryRarityTitle),
+                        entries: trait == nil ? [] : rarities.map { option in
+                            .item(
+                                id: option,
+                                label: TrainerPopupLabel(primary: text("hades.rarity.\(option)")),
+                                enabled: true,
+                                selected: option == rarity
+                            )
+                        },
+                        accessibilityLabel: text("hades.rarity"),
+                        accessibilityIdentifier: "hades.currentTrait.rarity",
+                        toolTip: canEditRarity ? nil : rarityHelp
+                    ) { rarity = $0 }
+                    .trainerPicker(.compactValue, state: canEditRarity ? .interactive : .unavailable)
 
                     TrainerSecondaryActionButton(
                         title: text("hades.setRarity"),
                         enabled: canApplyRarity,
                         widthRole: .compactRow,
-                        helpText: unavailableHelp
+                        helpText: rarityHelp
                     ) {
+                        guard let trait else { return }
                         model.updateTrait(trait, rarity: rarity, level: trait.level, target: owner)
                     }
                 }
@@ -344,11 +277,12 @@ private struct HadesCurrentTraitRow: View {
 
                 TrainerSecondaryActionButton(
                     title: removalLabel,
-                    enabled: model.canMutate && trait.canRemove,
+                    enabled: model.canMutate && trait?.canRemove == true,
                     widthRole: .managedRow,
-                    helpText: unavailableHelp,
+                    helpText: removeHelp,
                     role: .destructive
                 ) {
+                    guard let trait else { return }
                     model.removeTrait(trait)
                 }
                 .accessibilityIdentifier("hades.currentTrait.remove")
@@ -363,18 +297,28 @@ private struct HadesCurrentTraitRow: View {
             )
             .frame(maxWidth: .infinity, alignment: .trailing)
 
-            if !trait.canEdit && !trait.limitation.isEmpty {
-                Text(text("hades.limitation.\(trait.limitation)"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            if trait.hasContextualControls {
+            if let trait, trait.hasContextualControls {
                 HadesEffectLifecycleControls(model: model, trait: trait)
+                    .id(trait.instanceId)
             }
         }
-        .onChange(of: trait) { old, updated in
+        .onChange(of: trait, initial: true) { old, updated in
+            guard let updated else {
+                trackedTraitID = nil
+                rarity = ""
+                level = ""
+                owner = model.target
+                return
+            }
             let supportsLevel = entry?.supportsLevel != false
+            if trackedTraitID != updated.instanceId {
+                trackedTraitID = updated.instanceId
+                rarity = Self.suggestedRarity(for: updated, rarities: rarities)
+                level = Self.suggestedLevel(for: updated, supportsLevel: supportsLevel)
+                owner = model.target
+                return
+            }
+            guard let old else { return }
             let oldSuggestedRarity = Self.suggestedRarity(for: old, rarities: rarities)
             let oldSuggestedLevel = Self.suggestedLevel(for: old, supportsLevel: supportsLevel)
             let unchangedRarity = rarity == old.rarity || rarity == oldSuggestedRarity
@@ -390,18 +334,21 @@ private struct HadesCurrentTraitRow: View {
             }
         }
         .onChange(of: rarities) { oldOptions, updatedOptions in
+            guard let trait else { return }
             let oldSuggestedRarity = Self.suggestedRarity(for: trait, rarities: oldOptions)
             if rarity == trait.rarity || rarity == oldSuggestedRarity {
                 rarity = Self.suggestedRarity(for: trait, rarities: updatedOptions)
             }
         }
         .onChange(of: entry?.supportsLevel) { oldSupports, supports in
+            guard let trait else { return }
             let oldSuggestedLevel = Self.suggestedLevel(for: trait, supportsLevel: oldSupports != false)
             if level == String(trait.level) || level == oldSuggestedLevel {
                 level = Self.suggestedLevel(for: trait, supportsLevel: supports != false)
             }
         }
         .onChange(of: model.target) { _, target in
+            guard let trait else { return }
             let supportsLevel = entry?.supportsLevel != false
             let suggestedLevelValue = Self.suggestedLevel(for: trait, supportsLevel: supportsLevel)
             let suggestedRarityValue = Self.suggestedRarity(for: trait, rarities: rarities)

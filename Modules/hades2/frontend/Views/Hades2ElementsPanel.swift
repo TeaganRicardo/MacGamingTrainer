@@ -70,6 +70,11 @@ struct Hades2ElementsPanel: View {
             onLock: { model.lockElement(element.id, locked: !element.locked) },
             onCommit: model.textCompletion(.element(element.id), localization: localization)
         )
+        .environment(
+            \.trainerUnavailableFieldHelp,
+            model.resourceEditUnavailableReason.map { localization.string($0) }
+                ?? localization.string("hades2.workbench.unavailable")
+        )
     }
 
     private func elementStyle(_ id: String) -> (icon: TrainerSemanticIcon, tint: Color) {

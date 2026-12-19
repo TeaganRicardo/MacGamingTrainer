@@ -31,7 +31,7 @@ struct DeadCellsEquipmentSection: View {
                                   item: item, action: model.reforgeLiveEquipment).id(target)
             }
             .trainerGroupedRows()
-            spawnPanel
+            DeadCellsEquipmentSpawnPanel(model: model)
             VStack(spacing: 1) {
                 DeadCellsWardrobeRow(model: model, kind: .outfit)
                     .id(model.wardrobeOwner(.outfit))
@@ -106,20 +106,6 @@ struct DeadCellsEquipmentSection: View {
             .id(generation)
             .trainerPicker(.rowValue, state: equipped.isEmpty ? .unavailable : .interactive)
         }
-    }
-
-    private var spawnPanel: some View {
-        let function = DeadCellsWorkbench.acquireEquipment
-        return TrainerAcquisitionPanel(
-            title: text(function.titleKey), icon: function.icon, search: Bindable(model.equipment).equipmentSearch,
-            searchPlaceholder: text("deadcells.feature.acquireEquipment.search"),
-            clearLabel: localization.localized("host.search.clear")
-        ) {
-            EmptyView()
-        } rows: {
-            DeadCellsEquipmentSpawnRows(model: model).id(model.runGeneration)
-        }
-        .onChange(of: model.runGeneration) { _, _ in model.equipment.equipmentSearch = "" }
     }
 
     private func equippedActionRow(
@@ -320,7 +306,7 @@ private func equipmentQualityTitle(_ quality: Int, localization: TrainerLocaliza
     }
 }
 
-private struct DeadCellsEquipmentSpawnRows: View {
+private struct DeadCellsEquipmentSpawnPanel: View {
     let model: DeadCellsModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
@@ -339,14 +325,20 @@ private struct DeadCellsEquipmentSpawnRows: View {
         let issue = model.spawnEquipmentIssue
         let canSpawn = chosen != nil && level != nil && issue == nil
         let reason = issue.map { localization.string($0) } ?? ""
-        VStack(alignment: .leading, spacing: theme.sectionSpacing) {
-            if available.isEmpty {
-                TrainerEmptyState(text: reason)
-            } else if choices.isEmpty {
-                TrainerEmptyState(text: text("host.resource.noMatches"))
-            }
-            VStack(spacing: 1) {
-                row(workbench.gearLevel.titleKey, icon: workbench.gearLevel.icon, enabled: !available.isEmpty, help: reason) {
+        let unavailableHelp = available.isEmpty && !reason.isEmpty ? reason : nil
+        return TrainerAcquisitionPanel(
+            title: text(workbench.acquireEquipment.titleKey),
+            icon: workbench.acquireEquipment.icon,
+            search: Bindable(model.equipment).equipmentSearch,
+            searchPlaceholder: text("deadcells.feature.acquireEquipment.search"),
+            clearLabel: localization.localized("host.search.clear")
+        ) {
+            HStack(spacing: TrainerTheme.inlineGroupSpacing) {
+                HStack(spacing: TrainerTheme.inlinePairSpacing) {
+                    Text(text(workbench.gearLevel.titleKey))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: true, vertical: false)
                     TrainerNumberField(
                         text: $levelDraft,
                         placeholder: "—",
@@ -356,32 +348,42 @@ private struct DeadCellsEquipmentSpawnRows: View {
                         enabled: !available.isEmpty,
                         onCommit: validateLevel
                     )
+                    .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
+                    .environment(\.trainerDraftGeneration, generation)
                 }
-                row(workbench.quality.titleKey, icon: workbench.quality.icon, enabled: !available.isEmpty, help: reason) {
-                    qualityPicker(enabled: !available.isEmpty)
-                }
-                TrainerLabeledControlRow(
-                    title: text("deadcells.feature.acquireEquipment.item"), icon: workbench.acquireEquipment.icon,
-                    tint: choices.isEmpty ? theme.inactive : theme.accent, emphasized: false,
-                    helpText: reason, layout: .pickerAction
-                ) {
-                    itemPicker(choices, chosen: chosen)
-                    TrainerShortcutBadgeSlot(text: nil)
-                    TrainerSecondaryActionButton(
-                        title: text(workbench.acquireEquipment.titleKey + ".action"),
-                        enabled: canSpawn, helpText: reason,
-                        accessibilityLabel: text(workbench.acquireEquipment.titleKey)
-                    ) {
-                        guard generation == model.runGeneration, let chosen, let level, let sceneID else { return }
-                        model.spawnLiveEquipment(chosen.id, level: level, quality: quality, sceneID: sceneID)
-                    }
-                    .accessibilityIdentifier("deadcells.acquireEquipment.action")
+
+                HStack(spacing: TrainerTheme.inlinePairSpacing) {
+                    Text(text(workbench.quality.titleKey))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: true, vertical: false)
+                    qualityPicker(enabled: !available.isEmpty, help: unavailableHelp)
                 }
             }
-            .trainerGroupedRows()
+        } rows: {
+            HStack(spacing: theme.rowContentSpacing) {
+                itemPicker(choices, chosen: chosen, available: available, reason: reason)
+                TrainerSecondaryActionButton(
+                    title: text(workbench.acquireEquipment.titleKey + ".action"),
+                    enabled: canSpawn,
+                    widthRole: .compactRow,
+                    helpText: reason,
+                    accessibilityLabel: text(workbench.acquireEquipment.titleKey)
+                ) {
+                    guard generation == model.runGeneration, let chosen, let level, let sceneID else { return }
+                    model.spawnLiveEquipment(chosen.id, level: level, quality: quality, sceneID: sceneID)
+                }
+                .accessibilityIdentifier("deadcells.acquireEquipment.action")
+            }
         }
         .onChange(of: choices.map(\.id)) { _, ids in
             if let selection, !ids.contains(selection) { self.selection = nil }
+        }
+        .onChange(of: model.runGeneration) { _, _ in
+            selection = nil
+            levelDraft = "1"
+            quality = 0
+            model.equipment.equipmentSearch = ""
         }
     }
 
@@ -406,7 +408,12 @@ private struct DeadCellsEquipmentSpawnRows: View {
         }
     }
 
-    private func itemPicker(_ choices: [DeadCellsLiveChoice], chosen: DeadCellsLiveChoice?) -> some View {
+    private func itemPicker(
+        _ choices: [DeadCellsLiveChoice],
+        chosen: DeadCellsLiveChoice?,
+        available: [DeadCellsLiveChoice],
+        reason: String
+    ) -> some View {
         let byName = Dictionary(grouping: model.liveSpawnChoices, by: name)
         func label(_ choice: DeadCellsLiveChoice) -> TrainerPopupLabel {
             let primary = name(choice)
@@ -416,20 +423,29 @@ private struct DeadCellsEquipmentSpawnRows: View {
             }
             return TrainerPopupLabel(primary: primary, mutedSuffixes: [" · " + category])
         }
+        let placeholder: String
+        if available.isEmpty {
+            placeholder = reason.isEmpty ? text("deadcells.feature.acquireEquipment.chooseItem") : reason
+        } else if choices.isEmpty {
+            placeholder = text("host.resource.noMatches")
+        } else {
+            placeholder = text("deadcells.feature.acquireEquipment.chooseItem")
+        }
         return TrainerNestedPopupButton(
-            title: chosen.map(label) ?? TrainerPopupLabel(primary: text("deadcells.feature.acquireEquipment.chooseItem")),
+            title: chosen.map(label) ?? TrainerPopupLabel(primary: placeholder),
             entries: choices.map { choice in
                 .item(id: choice.id, label: label(choice), enabled: true,
                       selected: choice.id == selection,
                       toolTip: model.equipment.officialItemDescription(choice.id, language: localization.language))
             },
             accessibilityLabel: text("deadcells.feature.acquireEquipment.item"),
-            accessibilityIdentifier: "deadcells.acquireEquipment.item"
+            accessibilityIdentifier: "deadcells.acquireEquipment.item",
+            toolTip: chosen == nil && !reason.isEmpty ? reason : nil
         ) { selection = $0 }
-        .trainerPicker(.rowAction, state: choices.isEmpty ? .unavailable : .interactive)
+        .trainerPicker(.expanding, state: choices.isEmpty ? .unavailable : .interactive)
     }
 
-    private func qualityPicker(enabled: Bool) -> some View {
+    private func qualityPicker(enabled: Bool, help: String?) -> some View {
         let title = text(DeadCellsWorkbench.quality.titleKey)
         return TrainerNestedPopupButton(
             title: TrainerPopupLabel(primary: equipmentQualityTitle(quality, localization: localization)),
@@ -439,20 +455,12 @@ private struct DeadCellsEquipmentSpawnRows: View {
                       enabled: enabled, selected: grade == quality)
             },
             accessibilityLabel: title,
-            accessibilityIdentifier: "deadcells.acquireEquipment.quality"
+            accessibilityIdentifier: "deadcells.acquireEquipment.quality",
+            toolTip: help
         ) { id in
             if let grade = Int(id) { quality = grade }
         }
-        .trainerPicker(.rowValue, state: enabled ? .interactive : .unavailable)
-    }
-
-    private func row<Control: View>(
-        _ key: String, icon: TrainerSemanticIcon, enabled: Bool = false, help: String, @ViewBuilder controls: () -> Control
-    ) -> some View {
-        TrainerLabeledControlRow(
-            title: text(key), icon: icon, tint: enabled ? theme.accent : theme.inactive,
-            emphasized: false, helpText: help, controls: controls
-        )
+        .trainerPicker(.compactValue, state: enabled ? .interactive : .unavailable)
     }
 
     private func name(_ choice: DeadCellsLiveChoice) -> String {

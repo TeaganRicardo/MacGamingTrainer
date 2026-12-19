@@ -402,10 +402,10 @@ struct HadesRoomsPanel: View {
             shortcutText: model.shortcutText(group.shortcut),
             itemLabel: { $0.name(language: localization.language) },
             itemDescription: { worldDescription($0.id) },
+            actionHelp: reason.map { localization.string($0) },
             onAction: { _ = model.spawnReward($0, in: group) }
         )
         .environment(\.trainerActionPause, model.settingPause)
-        .help(reason.map { localization.string($0) } ?? "")
     }
 
     private var worldExitRow: some View {
@@ -443,13 +443,13 @@ struct HadesRoomsPanel: View {
             TrainerShortcutBadgeSlot(text: model.shortcutText(.applyWorldExit))
         } action: {
             TrainerSecondaryActionButton(
-                title: text(model.rooms.selectedWorldExitLease != nil ? "hades.cancel" : "hades.apply"),
+                title: text(model.rooms.selectedWorldExitLease != nil ? "hades.worldActions.undo" : "hades.apply"),
                 enabled: reason == nil,
                 latched: model.rooms.selectedWorldExitLease != nil,
                 subduedLatched: true,
                 widthRole: .compactRow,
                 helpText: reason.map { localization.string($0) }
-                    ?? text(model.rooms.selectedWorldExitLease != nil ? "hades.cancel" : "hades.apply")
+                    ?? text(model.rooms.selectedWorldExitLease != nil ? "hades.worldActions.undo" : "hades.apply")
             ) {
                 _ = model.toggleSelectedWorldExit()
             }
