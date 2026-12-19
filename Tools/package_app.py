@@ -59,6 +59,38 @@ def prepare_swift_inputs(manifest_path: Path, root: Path, generated_dir: Path, l
     return lines
 
 
+def _assemble_executable(destination: Path, slices: list[Path]) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if len(slices) == 1:
+        shutil.copyfile(slices[0], destination)
+    else:
+        subprocess.run(["xcrun", "lipo", "-create", *slices, "-output", destination], check=True)
+    destination.chmod(0o755)
+
+
+def build_swiftpm_products(selection: dict, contents: Path, root: Path) -> None:
+    """Build one selected package graph per architecture and stage only its App and workers."""
+    from swift_module_layout import SWIFT_APP_MODULE
+
+    modules = ",".join(selection["moduleIDs"])
+    environment = dict(os.environ, MGT_SWIFTPM_MODULES=modules)
+    directories = []
+    for arch in selection["frontend"]["architectures"]:
+        # The selected catalog changes the App even when its product name is unchanged.
+        scratch = root / ".build" / "packaging" / modules / arch
+        command = ["xcrun", "swift", "build", "--package-path", root, "--scratch-path", scratch,
+                   "--configuration", "release", "--arch", arch]
+        subprocess.run(command, env=environment, check=True)
+        output = subprocess.check_output([*command, "--show-bin-path"], env=environment, text=True)
+        directories.append(Path(output.strip()))
+
+    host = contents / "MacOS" / selection["app"]["executable"]
+    _assemble_executable(host, [directory / SWIFT_APP_MODULE for directory in directories])
+    for game_id in selection["swiftWorkerIDs"]:
+        worker = contents / "Helpers" / f"{game_id}-worker"
+        _assemble_executable(worker, [directory / worker.name for directory in directories])
+
+
 def build_swift_workers(selection: dict, contents: Path, compiler: str, *, typecheck: bool) -> None:
     """Build only the selected workers, with a private slice set per executable."""
     from build_swift_worker import build_worker
@@ -76,14 +108,8 @@ def build_swift_workers(selection: dict, contents: Path, compiler: str, *, typec
                              typecheck=typecheck, compiler=compiler,
                              cache=Path(cache) if cache else None)
                 slices.append(binary)
-            if typecheck:
-                continue
-            worker.parent.mkdir(parents=True, exist_ok=True)
-            if len(slices) == 1:
-                shutil.copyfile(slices[0], worker)
-            else:
-                subprocess.run(["xcrun", "lipo", "-create", *slices, "-output", worker], check=True)
-            worker.chmod(0o755)
+            if not typecheck:
+                _assemble_executable(worker, slices)
 
 
 def sign_swift_workers(selection: dict, contents: Path, root: Path) -> None:
@@ -313,6 +339,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_swift.add_argument("generated", type=Path)
     p_swift.add_argument("lists", type=Path)
 
+    p_products = subparsers.add_parser("build-swiftpm-products")
+    p_products.add_argument("manifest", type=Path)
+    p_products.add_argument("contents", type=Path)
+
     p_workers = subparsers.add_parser("build-swift-workers")
     p_workers.add_argument("manifest", type=Path)
     p_workers.add_argument("contents", type=Path)
@@ -369,6 +399,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "prepare-swift-inputs":
             for line in prepare_swift_inputs(args.manifest, args.root, args.generated, args.lists):
                 print(line)
+        elif args.command == "build-swiftpm-products":
+            build_swiftpm_products(json.loads(args.manifest.read_text(encoding="utf-8")), args.contents, ROOT)
         elif args.command == "build-swift-workers":
             selection = json.loads(args.manifest.read_text(encoding="utf-8"))
             build_swift_workers(selection, args.contents, args.compiler, typecheck=args.typecheck)
