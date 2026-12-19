@@ -29,7 +29,7 @@ struct HadesCommonControlsSection: View {
                         state: featureState(feature),
                         shortcutText: HadesShortcutAction(rawValue: feature.rawValue).map(model.shortcutText)
                     ) {
-                        model.setFeature(feature, value: !model.isEnabled(feature))
+                        model.setFeature(feature, value: !model.settings.isEnabled(feature))
                     }
                 }
             }
@@ -65,7 +65,7 @@ struct HadesCommonControlsSection: View {
         return Binding(
             get: {
                 guard let value = Double(gameSpeedInput), value.isFinite else {
-                    return model.number(.gameSpeed)
+                    return model.settings.number(.gameSpeed)
                 }
                 return value
             },
@@ -108,7 +108,7 @@ struct HadesCommonControlsSection: View {
             onCommit: { completed in
                 guard completed.changed else { return completed.text }
                 guard generation == model.gameSpeedDraftGeneration else {
-                    return speedNumber(model.number(.gameSpeed))
+                    return speedNumber(model.settings.number(.gameSpeed))
                 }
                 guard let value = Double(completed.text), value.isFinite, (0...10).contains(value) else {
                     model.rejectInvalidValue()
@@ -123,7 +123,7 @@ struct HadesCommonControlsSection: View {
                 guard generation == model.gameSpeedDraftGeneration else { return }
                 gameSpeedPreview = preview
                 if preview == nil && !gameSpeedEditing {
-                    gameSpeedInput = speedNumber(model.number(.gameSpeed))
+                    gameSpeedInput = speedNumber(model.settings.number(.gameSpeed))
                 }
             }
         )
@@ -132,10 +132,10 @@ struct HadesCommonControlsSection: View {
         .onChange(of: generation) { _, _ in
             gameSpeedEditing = false
             gameSpeedPreview = nil
-            gameSpeedInput = speedNumber(model.number(.gameSpeed))
+            gameSpeedInput = speedNumber(model.settings.number(.gameSpeed))
         }
         .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
-        .onChange(of: model.number(.gameSpeed), initial: true) { _, value in
+        .onChange(of: model.settings.number(.gameSpeed), initial: true) { _, value in
             if !gameSpeedEditing && gameSpeedPreview == nil { gameSpeedInput = speedNumber(value) }
         }
     }

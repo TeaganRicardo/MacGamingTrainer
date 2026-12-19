@@ -693,7 +693,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             let readiness = "Done with boot load\nMainMenuScreen.sjson\nMainMenuScreen.sjson"
             func connectCount() -> Int { commands().filter { $0["command"] as? String == "connect" }.count }
             wait("detached startup status and catalog") {
-                !model.catalog.isEmpty && model.hostActionsEnabled && !model.connected
+                !model.boons.catalog.isEmpty && model.hostActionsEnabled && !model.connected
             }
             fixtureTarget = .init(isRunning: true, launchGeneration: 1, processIdentifier: 42)
             monitor.refresh()
@@ -724,14 +724,14 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 model.pid == 43 && model.status == "waiting" && model.hostActionsEnabled && !model.connected
             }
             check(connectCount() == 1 && model.runtimeOwnerGeneration == replacementGeneration
-                  && !model.canMutate && model.target == nil && model.health == nil,
+                  && !model.canMutate && model.target == nil && model.values.health == nil,
                   "old readiness or a retired Hero crossed launch generations")
 
             try modifyState { $0["connected"] = true }
             try appendRunLog(readiness)
             wait("current Connect acknowledged without a Hero") { model.connected && model.hostActionsEnabled }
             check(connectCount() == 2 && model.pid == 43 && !model.heroReady && !model.canMutate
-                  && model.target == nil && model.health == nil, "process readiness was treated as Hero readiness")
+                  && model.target == nil && model.values.health == nil, "process readiness was treated as Hero readiness")
             try updateState(hero: "run:current", health: 83)
             model.refreshFromHost()
             wait("old room status while already at the menu") { model.hostActionsEnabled }
@@ -739,7 +739,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                   "automatic menu connection accepted an unverified Hero")
             try appendRunLog("World::Begin() -> DeathArea\nend of postLoadTask")
             wait("owned status authorizes the current Hero") {
-                model.hostActionsEnabled && model.canMutate && model.target?.heroId == "run:current" && model.health == 83
+                model.hostActionsEnabled && model.canMutate && model.target?.heroId == "run:current" && model.values.health == 83
             }
 
             // A replacement while connected gets a reconciliation read first. Its
@@ -772,17 +772,17 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             return
         }
         wait("startup status/catalog replies: connected, catalog populated, trainer idle") {
-            model.connected && !model.catalog.isEmpty && !model.busy
+            model.connected && !model.boons.catalog.isEmpty && !model.busy
         }
         if journey == "model_controls" {
             check(model.scene == "main_menu" && !model.heroReady && !model.resourcesReady
-                  && model.target == nil && model.world == nil && model.health == nil
+                  && model.target == nil && model.rooms.world == nil && model.values.health == nil
                   && model.featurePresentation(.invincibility).phase == .waiting,
                   "Trainer startup at the menu accepted the previous room")
             try appendRunLog("World::Begin() -> DeathArea\nend of postLoadTask")
             wait("first verified room after Trainer startup") { model.canMutate && model.hostActionsEnabled }
         }
-        check(model.heroReady && model.health == 50, "catalog reply erased runtime observation")
+        check(model.heroReady && model.values.health == 50, "catalog reply erased runtime observation")
 
         func tail(_ offset: Int) -> [String] {
             commands().dropFirst(offset).compactMap { $0["command"] as? String }
@@ -889,7 +889,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             check(probabilityWire(editedOffset) == ["set_fishing_chance"],
                   "Generate crossed the boundary before the new probability was acknowledged")
             wait("native Generate is disabled during its own pending edit") { generateButton()?.enabled == false }
-            check(model.settingPause.active && model.pairedOccurrence == .generateFishing
+            check(model.settingPause.active && model.rooms.pairedOccurrence == .generateFishing
                   && model.shortcutUnavailableReason(.generateChaosGate, for: .presentation) == nil,
                   "only the paired action should dim for its own edit")
             check(!model.generateChaosGate() && !model.generateFishing(),
@@ -941,7 +941,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 model.loadProfile("Fixture")
                 wait("profile settled and revoked the pressed field before release") {
                     model.profileDraftGeneration != priorProfile && !model.busy && input.currentEditor() == nil
-                        && model.fishingChance == 30 && generateButton()?.enabled == true
+                        && model.rooms.fishingChance == 30 && generateButton()?.enabled == true
                 }
                 check(tail(profileOffset) == ["load_profile"], "the old draft crossed the profile change before release")
             }
@@ -955,7 +955,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 model.loadProfile("Fixture")
                 wait("profile settled and revoked original edit before re-focusing") {
                     model.profileDraftGeneration != beforeRefocusProfile && !model.busy && input.currentEditor() == nil
-                        && model.fishingChance == 30 && generateButton()?.enabled == true
+                        && model.rooms.fishingChance == 30 && generateButton()?.enabled == true
                 }
                 // Actual AppKit field-editor activation in the new profile, as on keyboard
                 // or accessibility focus navigation while the earlier mouse press is held.
@@ -985,7 +985,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             model.loadProfile("Fixture")
             wait("profile retires edit after mouse-down with no delivered mouse-up") {
                 model.profileDraftGeneration != missedUpProfile && !model.busy && input.currentEditor() == nil
-                   && model.fishingChance == 30 && generateButton()?.enabled == true
+                   && model.rooms.fishingChance == 30 && generateButton()?.enabled == true
             }
             clickGenerate()
             wait("a later independent pointer click is not mistaken for the missing release") {
@@ -1077,7 +1077,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 !model.busy && model.backendStatus.errorCode == "fixture_refused_probability"
                     && generateButton()?.enabled == true && input.currentEditor() == nil && input.stringValue == "46"
             }
-            check(probabilityWire(refusedOffset) == ["set_fishing_chance"] && model.fishingChance == 46,
+            check(probabilityWire(refusedOffset) == ["set_fishing_chance"] && model.rooms.fishingChance == 46,
                   "rejected probability still generated or replaced the acknowledged probability")
 
             try holdProbabilityReply()
@@ -1157,7 +1157,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix) {
                 HadesGameModule.presentationText(key: $0, arguments: $1, language: $2)
             }
-            model.numericControlsExpanded = true
+            model.values.numericControlsExpanded = true
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3200),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -1208,7 +1208,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                     return target != nil && pool != nil && target!.frame.midY > pool!.frame.midY
                 }
                 let selectedID = "ArtemisWeaponTrait"
-                model.selectedExactTrait = selectedID
+                model.boons.selectedExactTrait = selectedID
                 wait("original exact trait is available") { exactButton()?.enabled == true }
 
                 func search(_ text: String) {
@@ -1232,11 +1232,11 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 // Hide the same-source trait, then hide its entire source.
                 for filter in ["ArtemisSecondaryTrait", "AmmoBoltTrait"] {
                     search(filter)
-                    check(model.selectedExactTrait == selectedID, "filter replaced the explicit selection")
+                    check(model.boons.selectedExactTrait == selectedID, "filter replaced the explicit selection")
                     checkBlockedAcquisition("hidden selection")
                     search("")
                     wait("clearing the filter restores the exact action") { exactButton()?.enabled == true }
-                    check(model.selectedExactTrait == selectedID, "clearing the filter did not restore the original trait")
+                    check(model.boons.selectedExactTrait == selectedID, "clearing the filter did not restore the original trait")
                 }
 
                 let before = commands().count
@@ -1290,7 +1290,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                     (.zhCN, "石之心", "普通攻击伤害", "投弹伤害"),
                 ] {
                     localization.language = language
-                    model.selectedExactTrait = "BouldyBlessing_Attack"
+                    model.boons.selectedExactTrait = "BouldyBlessing_Attack"
                     wait("detached bilingual Bouldy variants in " + language.rawValue) {
                         guard let selection = popup("hades.selectTrait"),
                               (selection.accessibilityValue() as? String) == "\(primary) · \(attackTitle)"
@@ -1311,7 +1311,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                     check(NSApplication.shared.sendAction(cast.action!, to: cast.target, from: cast),
                           "selecting the Cast variant did not invoke the native menu action")
                     wait("selection preserves the Cast ID and the closed title/help") {
-                        model.selectedExactTrait == "BouldyBlessing_Ranged"
+                        model.boons.selectedExactTrait == "BouldyBlessing_Ranged"
                             && (popup("hades.selectTrait")?.accessibilityValue() as? String) == "\(primary) · \(castTitle)"
                             && popup("hades.selectTrait")?.accessibilityHelp() == cast.accessibilityHelp()
                     }
@@ -1354,15 +1354,15 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                       "an acquisition configuration field dispatched a command or added transient feedback")
             }
 
-            model.selectedExactTrait = "ArtemisWeaponTrait"
-            _ = model.activateAcquisition(.exact)
-            model.acquisitionLevel = "09"
-            checkAcquisitionCompletion("hades.level") { model.acquisitionLevel }
+            model.boons.selectedExactTrait = "ArtemisWeaponTrait"
+            _ = model.boons.activateAcquisition(.exact)
+            model.boons.acquisitionLevel = "09"
+            checkAcquisitionCompletion("hades.level") { model.boons.acquisitionLevel }
 
-            model.selectedChaosBlessing = "ChaosBlessingAlphaStrikeTrait"
-            _ = model.activateAcquisition(.chaos)
-            model.acquisitionEncounters = "09"
-            checkAcquisitionCompletion("hades.chaosEncounters") { model.acquisitionEncounters }
+            model.boons.selectedChaosBlessing = "ChaosBlessingAlphaStrikeTrait"
+            _ = model.boons.activateAcquisition(.chaos)
+            model.boons.acquisitionEncounters = "09"
+            checkAcquisitionCompletion("hades.chaosEncounters") { model.boons.acquisitionEncounters }
 
             try modifyState { $0["editTransitionFixture"] = true }
 
@@ -1373,20 +1373,20 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             ] {
                 let controlStart = commands().count
                 let moneyField = field("hades.money")
-                let newMoney = (model.money ?? 25) + 1
+                let newMoney = (model.values.money ?? 25) + 1
                 type(HadesTrainerModel.displayText(newMoney), into: moneyField)
                 finish(moneyField)
                 wait("valid Money completion before " + transition) {
-                    !model.busy && model.money == newMoney
+                    !model.busy && model.values.money == newMoney
                 }
                 action()
                 wait("control transition " + transition) {
-                    !model.busy && tail(controlStart).count >= 2 && model.number(.damageMultiplier) == expectedMultiplier
+                    !model.busy && tail(controlStart).count >= 2 && model.settings.number(.damageMultiplier) == expectedMultiplier
                 }
                 let write = commands()[controlStart]["params"] as? [String: Any]
                 check(tail(controlStart) == ["set_value", transition]
                       && (write?["target"] as? [String: Any])?["heroId"] as? String == model.target?.heroId
-                      && write?["value"] as? Double == newMoney && model.money == newMoney,
+                      && write?["value"] as? Double == newMoney && model.values.money == newMoney,
                       "normal numeric edit did not reach the original Hero before \(transition)")
 
                 let staleStart = commands().count
@@ -1396,8 +1396,8 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 wait("held Money transition " + transition) { !model.busy && tail(staleStart).contains(transition) }
                 finish(heldMoney)
                 wait("held Money completion settled") { !model.busy }
-                if tail(staleStart) != [transition] || model.money != newMoney {
-                    staleWrites.append("Money across \(transition): \(tail(staleStart)), money=\(String(describing: model.money))")
+                if tail(staleStart) != [transition] || model.values.money != newMoney {
+                    staleWrites.append("Money across \(transition): \(tail(staleStart)), money=\(String(describing: model.values.money))")
                 }
 
                 let heldMultiplier = field("hades.damageMultiplier")
@@ -1409,13 +1409,13 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 }
                 finish(heldMultiplier)
                 wait("held multiplier completion settled") { !model.busy }
-                if tail(multiplierStart) != [transition] || model.number(.damageMultiplier) != expectedMultiplier {
-                    staleWrites.append("multiplier across \(transition): \(tail(multiplierStart)), value=\(model.number(.damageMultiplier))")
+                if tail(multiplierStart) != [transition] || model.settings.number(.damageMultiplier) != expectedMultiplier {
+                    staleWrites.append("multiplier across \(transition): \(tail(multiplierStart)), value=\(model.settings.number(.damageMultiplier))")
                 }
 
                 for (setting, keyPath, profileValue) in [
-                    ("hades.fishing", \HadesTrainerModel.fishingChance, 30.0),
-                    ("hades.chaosGate", \HadesTrainerModel.chaosGateChance, 25.0),
+                    ("hades.fishing", \HadesTrainerModel.rooms.fishingChance, 30.0),
+                    ("hades.chaosGate", \HadesTrainerModel.rooms.chaosGateChance, 25.0),
                 ] {
                     let heldChance = field(setting + ".title", setting + ".probability")
                     let chanceStart = commands().count
@@ -1488,7 +1488,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             lockObservation["resourcesReady"] = false
             model.applyBackendPayload(lockObservation)
             pump(0.1)
-            check(model.resourceLocks["Gems"] == 12 && model.resources.isEmpty,
+            check(model.balances.resourceLocks["Gems"] == 12 && model.balances.resources.isEmpty,
                   "detached fixture lost durable intent or retained live resource counts")
             let detachedTitles = gemsMenuTitles()
             check(!detachedTitles.isEmpty, "detached resource catalog is unavailable")
@@ -1512,7 +1512,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             func holdDrag(to position: Double) -> () -> Void {
                 let binding = HadesCommonControlsSection(model: model).gameSpeedSliderValue
                 var drag = TrainerSliderDrag()
-                let current = mapping.position(for: model.number(.gameSpeed))
+                let current = mapping.position(for: model.settings.number(.gameSpeed))
                 let pointer = geometry.x(at: position)
                 let preview = drag.update(startX: geometry.x(at: current), pointerX: pointer,
                                           currentPosition: current, geometry: geometry)
@@ -1529,22 +1529,22 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             let controlStart = commands().count
             holdDrag(to: 1)()
             wait("ordinary drag sent one explicit speed change") {
-                !model.busy && tail(controlStart) == ["set_feature"] && model.number(.gameSpeed) == 5
+                !model.busy && tail(controlStart) == ["set_feature"] && model.settings.number(.gameSpeed) == 5
             }
             let profileStart = commands().count
             let releaseProfileDrag = holdDrag(to: 0)
             model.loadProfile("Fixture")
             wait("profile loaded while drag is held") {
-                !model.busy && tail(profileStart) == ["load_profile"] && model.number(.gameSpeed) == 2
+                !model.busy && tail(profileStart) == ["load_profile"] && model.settings.number(.gameSpeed) == 2
             }
             releaseProfileDrag()
             wait("profile-crossing release settled") { !model.busy }
-            if tail(profileStart) != ["load_profile"] || model.number(.gameSpeed) != 2 {
-                staleWrites.append("profile: \(tail(profileStart)), speed=\(model.number(.gameSpeed))")
+            if tail(profileStart) != ["load_profile"] || model.settings.number(.gameSpeed) != 2 {
+                staleWrites.append("profile: \(tail(profileStart)), speed=\(model.settings.number(.gameSpeed))")
             }
 
             model.setFeature(.gameSpeed, value: 1.5)
-            wait("explicit durable speed before target replacement") { !model.busy && model.number(.gameSpeed) == 1.5 }
+            wait("explicit durable speed before target replacement") { !model.busy && model.settings.number(.gameSpeed) == 1.5 }
             let releaseTargetDrag = holdDrag(to: 1)
             fixtureTarget = .init(isRunning: false, launchGeneration: 0)
             context!.targetMonitor.refresh()
@@ -1558,13 +1558,13 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             wait("target monitor switched to PID 43") { model.pid == 43 }
             model.connectFromHost(reason: .manual)
             wait("new target owns the explicit durable speed") {
-                !model.busy && model.connected && model.target?.heroId == "run:replacement" && model.number(.gameSpeed) == 1.5
+                !model.busy && model.connected && model.target?.heroId == "run:replacement" && model.settings.number(.gameSpeed) == 1.5
             }
             let replacementStart = commands().count
             releaseTargetDrag()
             wait("target-crossing release settled") { !model.busy }
-            if tail(replacementStart).contains("set_feature") || model.number(.gameSpeed) != 1.5 {
-                staleWrites.append("replacement target: \(tail(replacementStart)), speed=\(model.number(.gameSpeed))")
+            if tail(replacementStart).contains("set_feature") || model.settings.number(.gameSpeed) != 1.5 {
+                staleWrites.append("replacement target: \(tail(replacementStart)), speed=\(model.settings.number(.gameSpeed))")
             }
             check(staleWrites.isEmpty, "Old speed drag crossed transitions: " + staleWrites.joined(separator: "; "))
             // Begin the profile request after the monitor has found PID 44.
@@ -1607,10 +1607,10 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 "boonRarityTarget": "Epic",
             ]
             model.applyStaleBackendPayload(detachedReply)
-            check(!model.isEnabled(.invincibility) && model.number(.damageMultiplier) == 3
-                  && model.healthLocked && model.moneyLocked && model.rerollsLocked
-                  && model.boonRarityTarget == "Epic" && model.number(.gameSpeed) == 2.5
-                  && model.observedFeature(.gameSpeed)?.actualNumber == nil,
+            check(!model.settings.isEnabled(.invincibility) && model.settings.number(.damageMultiplier) == 3
+                  && model.values.healthLocked && model.values.moneyLocked && model.values.rerollsLocked
+                  && model.settings.boonRarityTarget == "Epic" && model.settings.number(.gameSpeed) == 2.5
+                  && model.settings.observedFeature(.gameSpeed)?.actualNumber == nil,
                   "late detached reply discarded acknowledged Hades preferences")
 
             var liveReply = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
@@ -1622,23 +1622,23 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             liveReply["boonRarityTarget"] = "Common"
             liveReply["invincible"] = true
             model.applyStaleBackendPayload(liveReply)
-            check(!model.isEnabled(.invincibility) && model.number(.damageMultiplier) == 3
-                  && model.healthLocked && model.moneyLocked && model.rerollsLocked && model.boonRarityTarget == "Epic",
+            check(!model.settings.isEnabled(.invincibility) && model.settings.number(.damageMultiplier) == 3
+                  && model.values.healthLocked && model.values.moneyLocked && model.values.rerollsLocked && model.settings.boonRarityTarget == "Epic",
                   "late live reply overwrote Hades preferences with resident state")
-            check(model.observedFeature(.gameSpeed) == .gameSpeed(
+            check(model.settings.observedFeature(.gameSpeed) == .gameSpeed(
                 desired: 3.5, actual: nil, active: nil, errorPresentation: nil, errorArguments: []
             ), "late live reply lost the desired speed or published the retired process's speed observation")
-            check(!model.connected && !model.heroReady && !model.invincible && !model.canMutate && model.target == nil
-                  && model.health == nil && model.resources.isEmpty && model.world == nil
-                  && HadesFeature.allCases.allSatisfy { !model.isActive($0) && !model.isDormant($0) },
+            check(!model.connected && !model.heroReady && !model.values.invincible && !model.canMutate && model.target == nil
+                  && model.values.health == nil && model.balances.resources.isEmpty && model.rooms.world == nil
+                  && HadesFeature.allCases.allSatisfy { !model.settings.isActive($0) && !model.settings.isDormant($0) },
                   "late live reply restored the retired hero or its observations")
 
             model.applyStaleBackendPayload([
                 "connected": false, "heroReady": false, "features": [speedKey: ["desired": 4.0]],
                 "healthLocked": false, "moneyLocked": true, "rerollsLocked": true, "boonRarityTarget": "Epic",
             ])
-            check(!model.isEnabled(.invincibility) && model.number(.damageMultiplier) == 3
-                  && !model.healthLocked && model.moneyLocked && model.rerollsLocked && model.number(.gameSpeed) == 4,
+            check(!model.settings.isEnabled(.invincibility) && model.settings.number(.damageMultiplier) == 3
+                  && !model.values.healthLocked && model.values.moneyLocked && model.values.rerollsLocked && model.settings.number(.gameSpeed) == 4,
                   "partial detached reply erased unreported preferences or dropped its explicit unlock")
 
             var replacementReply = liveReply
@@ -1655,20 +1655,20 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             model.rejectInvalidValue()
             let currentFeedback = model.feedback?.id
             model.applyStaleBackendPayload(liveReply)
-            check(model.connected && model.heroReady && model.health == 75 && model.target?.heroId == "run:hero:replacement"
-                  && HadesFeature.allCases.filter(model.isActive) == [.infiniteHealth]
-                  && HadesFeature.allCases.filter(model.isDormant) == [.infiniteAmmo],
+            check(model.connected && model.heroReady && model.values.health == 75 && model.target?.heroId == "run:hero:replacement"
+                  && HadesFeature.allCases.filter(model.settings.isActive) == [.infiniteHealth]
+                  && HadesFeature.allCases.filter(model.settings.isDormant) == [.infiniteAmmo],
                   "a mismatched PID discarded the verified replacement observation")
-            check(model.observedFeature(.gameSpeed) == .gameSpeed(
+            check(model.settings.observedFeature(.gameSpeed) == .gameSpeed(
                 desired: 3.5, actual: 1, active: false, errorPresentation: "host.timeWarp.error.setFailed",
                 errorArguments: ["current"]
             ), "a mismatched PID discarded current speed evidence or reported retired-process evidence")
             model.applyStaleBackendPayload(detachedReply)
             model.applyStaleBackendPayload(["connected": true, "pid": 42, "heroReady": "malformed"])
             check(model.canMutate && model.target?.heroId == "run:hero:replacement"
-                  && model.isEnabled(.invincibility) && model.number(.damageMultiplier) == 6
-                  && !model.healthLocked && !model.moneyLocked && !model.rerollsLocked
-                  && model.boonRarityTarget == "Rare" && model.number(.gameSpeed) == 2.5
+                  && model.settings.isEnabled(.invincibility) && model.settings.number(.damageMultiplier) == 6
+                  && !model.values.healthLocked && !model.values.moneyLocked && !model.values.rerollsLocked
+                  && model.settings.boonRarityTarget == "Rare" && model.settings.number(.gameSpeed) == 2.5
                   && model.observationIssue == nil && model.feedback?.id == currentFeedback,
                   "late detached preferences or malformed stale state replaced current runtime or feedback")
 
@@ -1698,31 +1698,31 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                     wait("read-only refresh after unknown outcome") { !model.busy && commands().count == beforeReads + 1 }
                     check(commands().last?["command"] as? String == "observe_status",
                           "refresh after an unknown outcome was refused or sent a live status")
-                    check(model.health == 50 && model.resources["Gems"] == 5
+                    check(model.values.health == 50 && model.balances.resources["Gems"] == 5
                           && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
                           "initial refresh did not show frozen telemetry")
-                    let newIntent = !model.isEnabled(.invincibility)
+                    let newIntent = !model.settings.isEnabled(.invincibility)
                     model.setFeature(.invincibility, value: newIntent)
                     wait("detached desired intent after the read") {
-                        !model.busy && commands().count == beforeReads + 2 && model.isEnabled(.invincibility) == newIntent
+                        !model.busy && commands().count == beforeReads + 2 && model.settings.isEnabled(.invincibility) == newIntent
                     }
                     check(commands().last?["command"] as? String == "set_feature"
                           && session.currentStatus.requiresTargetRestart,
                           "detached desired edit released unresolved runtime trust or requested another refresh")
-                    check(model.health == 50 && model.resources["Gems"] == 5
+                    check(model.values.health == 50 && model.balances.resources["Gems"] == 5
                           && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
                           "the durable edit reply erased the displayed last-known observations")
                     model.runDiagnostics()
                     wait("read-only diagnostics after unknown outcome") { !model.busy && commands().count == beforeReads + 3 }
                     check(commands().last?["command"] as? String == "observe_status"
                           && (commands().last?["params"] as? [String: Any])?["diagnostics"] as? Bool == true
-                          && !model.diagnostics.isEmpty,
+                          && !model.management.diagnostics.isEmpty,
                           "diagnostics after an unknown outcome was refused or sent a live request")
                     check(session.currentStatus.requiresTargetRestart, "a read-only observation released runtime trust")
                     check(!model.connected && !model.heroReady && !model.resourcesReady && model.target == nil
                           && !model.canMutate && !model.canMutateResources && model.hostActionsEnabled,
                           "read-only telemetry restored live capabilities or blocked safe management")
-                    check(model.health == 50 && model.resources["Gems"] == 5 && model.isEnabled(.invincibility) == newIntent
+                    check(model.values.health == 50 && model.balances.resources["Gems"] == 5 && model.settings.isEnabled(.invincibility) == newIntent
                           && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
                           "detached read did not preserve and identify frozen observations and desired settings")
                     let staleFrozen: [String: Any] = [
@@ -1731,13 +1731,13 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                         "diagnostics": ["checks": [[String: Any]]()],
                     ]
                     model.applyStaleBackendPayload(staleFrozen)
-                    check(model.health == 50 && !model.diagnostics.isEmpty,
+                    check(model.values.health == 50 && !model.management.diagnostics.isEmpty,
                           "an old process replaced the current frozen telemetry or diagnostics")
                     let afterOfflineEdit = commands().count
                     model.setValue("health", value: 100, target: HadesHeroTarget(heroId: "run:hero:2")); pump()
                     check(commands().count == afterOfflineEdit, "offline intent enabled a live mutation")
                     model.hostTargetLifetimeChanged(observation: .init(isRunning: false, launchGeneration: 0))
-                    check(model.health == nil && model.resources.isEmpty
+                    check(model.values.health == nil && model.balances.resources.isEmpty
                           && model.statusTitle.key != "hades.status.restartRequiredLastObserved",
                           "target exit retained last-known measurements")
                     session.targetLifetimeChanged()
@@ -1960,7 +1960,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             try modifyState { $0["pid"] = 43; $0["holdRuntimeReply"] = nil }
             try Data().write(to: release)
             wait("retired diagnostic report settled") { !model.busy }
-            check(model.diagnostics.isEmpty && exportedDiagnostics.isEmpty,
+            check(model.management.diagnostics.isEmpty && exportedDiagnostics.isEmpty,
                   "diagnostics from a retired PID reached the current sheet or export")
             try FileManager.default.removeItem(at: captured)
             try FileManager.default.removeItem(at: release)
@@ -1969,7 +1969,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             let freshReport = exportedDiagnostics[0]
             check((freshReport["state"] as? [String: Any])?["pid"] as? Int == 43
                   && (freshReport["logs"] as? [String: String])?["host.log"]?.contains("replacement diagnostic scope H1") == true
-                  && !model.diagnostics.isEmpty,
+                  && !model.management.diagnostics.isEmpty,
                   "the current diagnostic omitted its report or matching log scope")
             try stateBeforeExit.write(to: stateURL, options: .atomic)
             fixtureTarget = .init(isRunning: true, launchGeneration: 3, processIdentifier: 42)
@@ -1985,7 +1985,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 wait("no-hero resourcesReady check, connected=\(connected)") {
                     !model.busy && model.connected == connected && !model.heroReady
                 }
-                check(!model.canMutate && model.canMutateResources == connected && (model.resources["Gems"] != nil) == connected,
+                check(!model.canMutate && model.canMutateResources == connected && (model.balances.resources["Gems"] != nil) == connected,
                       "permanent resources did not follow the loaded save without a Hero (connected=\(connected))")
                 if connected {
                     let locks = commands().filter { $0["command"] as? String == "lock_resource" }.count
@@ -1994,16 +1994,16 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                         !model.busy && commands().filter { $0["command"] as? String == "lock_resource" }.count == locks + 1
                     }
                     let lock = commands().last { $0["command"] as? String == "lock_resource" }
-                    check((lock?["params"] as? [String: Any])?["target"] == nil && model.resourceLocks["Gems"] == 12,
+                    check((lock?["params"] as? [String: Any])?["target"] == nil && model.balances.resourceLocks["Gems"] == 12,
                           "a Hero-less resource lock carried a Hero identity or was not observed")
                     model.lockResource("Gems", locked: false)
-                    wait("Hero-less resource unlock reply") { !model.busy && model.resourceLocks["Gems"] == nil }
+                    wait("Hero-less resource unlock reply") { !model.busy && model.balances.resourceLocks["Gems"] == nil }
                     var noSave = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
                     noSave["resourcesReady"] = false
                     try JSONSerialization.data(withJSONObject: noSave).write(to: stateURL, options: .atomic)
                     model.refreshFromHost()
                     wait("no-save status reply: resources unowned") { !model.busy && !model.canMutateResources }
-                    check(model.connected && model.resources.isEmpty, "resources stayed observed/editable with no save loaded")
+                    check(model.connected && model.balances.resources.isEmpty, "resources stayed observed/editable with no save loaded")
                     noSave["resourcesReady"] = true
                     try JSONSerialization.data(withJSONObject: noSave).write(to: stateURL, options: .atomic)
                     model.refreshFromHost()
@@ -2032,13 +2032,13 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 $0["activeFeatures"] = ["invincibility": true]
             }
             model.refreshFromHost()
-            wait("restored hero status") { !model.busy && model.canMutate && model.isActive(.invincibility) }
+            wait("restored hero status") { !model.busy && model.canMutate && model.settings.isActive(.invincibility) }
 
             // Exercise the actual Hades page's native editors and SwiftUI bindings
             // without presenting a window or waiting for a real game.
             _ = NSApplication.shared.setActivationPolicy(.prohibited)
             enableNativeAccessibility()
-            model.numericControlsExpanded = true
+            model.values.numericControlsExpanded = true
             let draftWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
                                        styleMask: [.titled], backing: .buffered, defer: false)
             draftWindow.isReleasedWhenClosed = false
@@ -2080,7 +2080,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             for (logLine, scene) in [("World.cpp:1526 INFO| World::Begin() -> RoomOpening", "loading"),
                                      ("App.cpp:1488 DBG| App.Reset Start", "loading"),
                                      ("UnixFileSystem.cpp:94 ERR| Error opening file: .../Content/Game/MainMenuScreen.sjson", "main_menu")] {
-                check(model.canMutate && model.canMutateResources && model.world?.canFish == true
+                check(model.canMutate && model.canMutateResources && model.rooms.world?.canFish == true
                       && model.canAcceptRuntimeAction && model.target?.heroId == "run:hero:1",
                       "fixture did not start from a ready Hero, room and loaded save")
                 let heroTarget = model.target
@@ -2094,7 +2094,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 check(!model.canMutate && !model.canMutateResources && !model.canOpenSellTraitsAction
                       && !model.canSpawnReward && !model.canAcquireExactTrait,
                       "a native reset left the retired Hero, room or save actionable (\(scene))")
-                check(model.isEnabled(.invincibility) && !model.isActive(.invincibility),
+                check(model.settings.isEnabled(.invincibility) && !model.settings.isActive(.invincibility),
                       "a retired Hero's active effect survived or its desired setting was lost (\(scene))")
                 var rejections: [String] = []
                 let heroText = model.completeTextEdit(.value(.money), text: "999", changed: true, target: heroTarget,
@@ -2121,10 +2121,10 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                     check(toggle.isOn && toggle.isWarning && toggle.indicatorColor == TrainerTheme.standard.warning,
                           "a waiting preference did not show the warning tint")
                     check(model.connected && model.status == "waiting" && model.scene == scene
-                          && model.target == nil && model.world == nil && model.health == nil && model.resources.isEmpty
+                          && model.target == nil && model.rooms.world == nil && model.values.health == nil && model.balances.resources.isEmpty
                           && !model.canMutate && !model.canMutateResources && !model.canSpawnReward
                           && model.featurePresentation(.invincibility).phase == .waiting
-                          && model.observedFeature(.gameSpeed)?.actualNumber == speed,
+                          && model.settings.observedFeature(.gameSpeed)?.actualNumber == speed,
                           "\(step) resurrected a retired owner or lost preferences/Time Warp (\(scene))")
                 }
                 model.hostDidBecomeActive()
@@ -2146,13 +2146,13 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 try updateState(hero: "run:setting-reply", health: 37)
                 model.setFeature(.damageMultiplier, value: 3)
                 wait("durable setting accepted at \(scene)") {
-                    model.hostActionsEnabled && model.number(.damageMultiplier) == 3
+                    model.hostActionsEnabled && model.settings.number(.damageMultiplier) == 3
                 }
                 checkRetired("setting receipt", speed: 1.75)
                 try reportSpeed(1.5)
                 try updateState(hero: "run:hero:1", health: 50)
                 model.setFeature(.damageMultiplier, value: 2)
-                wait("restore multiplier preference") { model.hostActionsEnabled && model.number(.damageMultiplier) == 2 }
+                wait("restore multiplier preference") { model.hostActionsEnabled && model.settings.number(.damageMultiplier) == 2 }
                 if scene == "main_menu" {
                     try setConnection(false, heroReady: false)
                     model.disconnectFromHost()
@@ -2192,7 +2192,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             }
             try Data().write(to: release)
             wait("one fresh read after Connect") { FileManager.default.fileExists(atPath: postLoadCaptured.path) }
-            check(model.connected && !model.canMutate && !model.canMutateResources && model.health == nil,
+            check(model.connected && !model.canMutate && !model.canMutateResources && model.values.health == nil,
                   "Connect published the pre-load Hero before fresh status")
             try modifyState {
                 $0["holdRuntimeReply"] = nil
@@ -2200,7 +2200,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 $0["health"] = 50
             }
             try Data().write(to: releasePostLoad)
-            wait("fresh read restored current Hero") { model.hostActionsEnabled && model.canMutate && model.health == 83 }
+            wait("fresh read restored current Hero") { model.hostActionsEnabled && model.canMutate && model.values.health == 83 }
             check(tail(beforeLoad) == ["connect", "status"], "load replayed Connect or duplicated its status")
             try FileManager.default.removeItem(at: captured)
             try FileManager.default.removeItem(at: release)
@@ -2230,17 +2230,17 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 }
                 model.refreshFromHost()
                 wait("reused Hero at \(hub) without a world") {
-                    model.hostActionsEnabled && model.canMutate && model.scene == hub && model.world == nil
+                    model.hostActionsEnabled && model.canMutate && model.scene == hub && model.rooms.world == nil
                 }
             }
             try playableRun.write(to: stateURL, options: .atomic)
             model.refreshFromHost()
-            wait("run restored after hub visits") { model.hostActionsEnabled && model.world != nil }
+            wait("run restored after hub visits") { model.hostActionsEnabled && model.rooms.world != nil }
             let pauseGeneration = model.runtimeOwnerGeneration
             try appendRunLog("PauseScreen.sjson\nWorld::Stop()")
             model.hostDidBecomeActive()
             wait("paused status settled") { model.hostActionsEnabled }
-            check(model.canMutate && model.isActive(.invincibility) && model.runtimeOwnerGeneration == pauseGeneration,
+            check(model.canMutate && model.settings.isActive(.invincibility) && model.runtimeOwnerGeneration == pauseGeneration,
                   "pause withdrew a valid owner")
             // A missed completion should not stall a genuinely different room;
             // this run reuses the Hero identifier.
@@ -2253,7 +2253,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             }
             model.refreshFromHost()
             wait("changed room verified without postLoad") { model.hostActionsEnabled && model.canMutate }
-            check(model.world?.roomId == "run:room:2", "changed room was not observed")
+            check(model.rooms.world?.roomId == "run:room:2", "changed room was not observed")
             try modifyState {
                 var world = $0["world"] as! [String: Any]
                 world["roomId"] = "run:room:1"
@@ -2263,7 +2263,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 $0["features"] = features
             }
             model.refreshFromHost()
-            wait("fixture restored after missed completion") { model.hostActionsEnabled && model.world?.roomId == "run:room:1" }
+            wait("fixture restored after missed completion") { model.hostActionsEnabled && model.rooms.world?.roomId == "run:room:1" }
             // Capture a known healthy reply before the reset, then make it
             // arrive after the actual log watcher withdrew those owners.
             let statusCaptured = folder.appendingPathComponent("pre-reset-receipt-captured")
@@ -2358,7 +2358,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             try modifyState { $0["holdRuntimeReply"] = nil }
             try Data().write(to: releaseStatus)
             wait("read settled after holding the Gems draft") {
-                !model.busy && resourceField.isEnabled && model.resources["Gems"] == 13
+                !model.busy && resourceField.isEnabled && model.balances.resources["Gems"] == 13
             }
             let restoredResourceDraft = resourceField.currentEditor()?.string ?? resourceField.stringValue
             check(blockedDuringRefresh && restoredResourceDraft == "345",
@@ -2369,7 +2369,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             check(resourceField.currentEditor()?.string == "345", "Reopened Gems editor lost the paused text")
             check(draftWindow.makeFirstResponder(nil), "Could not complete the preserved Gems edit")
             wait("Preserved Gems draft committed once after the read") {
-                !model.busy && model.resources["Gems"] == 345
+                !model.busy && model.balances.resources["Gems"] == 345
             }
             check(commands().dropFirst(beforeResourceRefresh).compactMap { $0["command"] as? String }
                     == ["status", "set_resource"], "Preserved Gems edit changed dispatch order")
@@ -2398,7 +2398,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                     return !model.busy && resourceField.isEnabled
                 }
                 check(commands().dropFirst(before).compactMap { $0["command"] as? String } == [command]
-                      && model.resources["Gems"] == 345, "unrelated command submitted the draft")
+                      && model.balances.resources["Gems"] == 345, "unrelated command submitted the draft")
                 check(draftWindow.makeFirstResponder(resourceField) && resourceField.currentEditor()?.string == "456",
                       "lost the paused draft after \(command), rejected=\(reject)")
             }
@@ -2406,23 +2406,23 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             typeDraft("456", in: resourceField)
             let toggle = HadesShortcutAction.invincibility.rawValue
             try holdUnrelatedEdit("set_feature") { model.performShortcut(toggle) }
-            check(!model.isEnabled(.invincibility), "the first shortcut did not settle")
+            check(!model.settings.isEnabled(.invincibility), "the first shortcut did not settle")
             try holdUnrelatedEdit("set_feature", reject: true) { model.performShortcut(toggle) }
-            check(!model.isEnabled(.invincibility) && resetFeedback.last == .rejected,
+            check(!model.settings.isEnabled(.invincibility) && resetFeedback.last == .rejected,
                   "fixture did not reject the second shortcut")
             try holdUnrelatedEdit("set_feature") { model.performShortcut(toggle) }
-            check(model.isEnabled(.invincibility), "the control did not recover after rejection")
+            check(model.settings.isEnabled(.invincibility), "the control did not recover after rejection")
             try modifyState {
                 var balances = $0["resources"] as! [String: Any]
                 balances["LockKeys"] = 9
                 $0["resources"] = balances
             }
             try holdUnrelatedEdit("set_boon_rarity") { model.setBoonForceLegendary(true) }
-            check(model.resources["LockKeys"] == 9 && model.boonForceLegendary,
+            check(model.balances.resources["LockKeys"] == 9 && model.settings.boonForceLegendary,
                   "the rarity reply did not update the unrelated resource")
             let beforeCommit = commands().count
             check(draftWindow.makeFirstResponder(nil), "could not submit the restored amount")
-            wait("one resource edit after unrelated requests") { !model.busy && model.resources["Gems"] == 456 }
+            wait("one resource edit after unrelated requests") { !model.busy && model.balances.resources["Gems"] == 456 }
             check(commands().dropFirst(beforeCommit).compactMap { $0["command"] as? String } == ["set_resource"],
                   "resuming the draft did not commit exactly once")
 
@@ -2447,7 +2447,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             try Data().write(to: releaseStatus)
             wait("resource mutation returned a new observation") {
                 draftHost.layoutSubtreeIfNeeded()
-                return !model.busy && resourceField.isEnabled && model.resources["Gems"] == 14
+                return !model.busy && resourceField.isEnabled && model.balances.resources["Gems"] == 14
             }
             check(draftWindow.makeFirstResponder(resourceField) && draftWindow.makeFirstResponder(nil),
                   "Could not focus and leave the resource field after mutation")
@@ -2463,7 +2463,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             }
             model.refreshFromHost()
             wait("Restore observed Gems for owner-retirement control") {
-                !model.busy && model.resources["Gems"] == 12
+                !model.busy && model.balances.resources["Gems"] == 12
             }
             draftHost.layoutSubtreeIfNeeded()
             let beforeOwnerChanges = commands().count
@@ -2489,13 +2489,13 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             check(commands().dropFirst(beforeOwnerChanges).compactMap { $0["command"] as? String }
                     == ["load_profile", "status", "status"], "a retired draft was submitted")
 
-            let multiplier = HadesTrainerModel.displayText(model.number(.damageMultiplier))
+            let multiplier = HadesTrainerModel.displayText(model.settings.number(.damageMultiplier))
             let durableField = draftField("Damage Multiplier") {
                 $0.accessibilityLabel() == localization.string("hades.damageMultiplier") && $0.stringValue == multiplier
             }
             let beforeDraftResets = commands().count
             typeDraft("3.75", in: durableField)
-            model.numericControlsExpanded = false
+            model.values.numericControlsExpanded = false
             wait("disclosure suspended the dirty desired-feature draft without completing it") {
                 draftHost.layoutSubtreeIfNeeded()
                 return !durableField.isEnabled && durableField.currentEditor() == nil && durableField.stringValue == "3.75"
@@ -2507,13 +2507,13 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             }
             try appendRunLog("World.cpp:1440 DBG| end of postLoadTask")
             wait("same resource observation after the reset") {
-                !model.busy && model.canMutateResources && model.resources["Gems"] == 12
+                !model.busy && model.canMutateResources && model.balances.resources["Gems"] == 12
             }
             wait("native Gems editor showed the equal fresh observation, not its retired draft") {
                 draftHost.layoutSubtreeIfNeeded()
                 return resourceField.currentEditor() == nil && resourceField.stringValue == "12"
             }
-            model.numericControlsExpanded = true
+            model.values.numericControlsExpanded = true
             wait("disclosure reopened with the suspended desired-feature draft after reset") {
                 draftHost.layoutSubtreeIfNeeded()
                 return durableField.isEnabled && durableField.stringValue == "3.75"
@@ -2529,7 +2529,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             draftHost.layoutSubtreeIfNeeded()
             check(durableField.currentEditor() === durableEditor && durableEditor.string == "3.75",
                   "the native reset discarded or blurred the unrelated desired-feature draft")
-            model.numericControlsExpanded = false
+            model.values.numericControlsExpanded = false
             wait("disclosure suspended the desired draft again before fixture teardown") {
                 draftHost.layoutSubtreeIfNeeded()
                 return !durableField.isEnabled && durableField.currentEditor() == nil
@@ -2579,12 +2579,12 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             try Data().write(to: releaseStatus)
             wait("explicit disconnect reply completed") { !model.busy }
             check(!model.connected && model.status == "disconnected"
-                  && model.observedFeature(.gameSpeed) == .gameSpeed(
+                  && model.settings.observedFeature(.gameSpeed) == .gameSpeed(
                     desired: 1, actual: 1, active: false, errorPresentation: nil, errorArguments: []
                   ),
                   "the native reset discarded the player's verified Disconnect or its reset acknowledgment: " +
                   "connected=\(model.connected), status=\(model.status), " +
-                  "speed=\(String(describing: model.observedFeature(.gameSpeed)))")
+                  "speed=\(String(describing: model.settings.observedFeature(.gameSpeed)))")
             model.refreshFromHost()
             wait("same-process stale status after disconnect") { model.hostActionsEnabled }
             check(model.connected && !model.canMutate && !model.canMutateResources,
@@ -2674,30 +2674,30 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             // 2. Profiles, diagnostics, catalog search, and shortcut store.
             model.listProfiles()
             wait("list_profiles reply") { !model.busy && model.profileSection.entries.count == 1 }
-            check(model.connected && model.health == 50 && model.profileSection.entries[0].id == "fixture" && model.profileSection.entries[0].name == "Fixture",
+            check(model.connected && model.values.health == 50 && model.profileSection.entries[0].id == "fixture" && model.profileSection.entries[0].name == "Fixture",
                   "profile inventory erased runtime state or failed decode")
             model.runDiagnostics()
-            wait("diagnostics reply") { !model.busy && model.diagnostics.count == 1 }
-            check(model.diagnostics[0].ok && model.connected, "diagnostics payload replaced runtime authority")
+            wait("diagnostics reply") { !model.busy && model.management.diagnostics.count == 1 }
+            check(model.management.diagnostics[0].ok && model.connected, "diagnostics payload replaced runtime authority")
             model.saveProfile("Fixture")
             wait("save_profile reply") { !model.busy }
             model.loadProfile("Fixture")
             wait("load_profile reply") { !model.busy }
             check((commands().last { $0["command"] as? String == "load_profile" }?["params"] as? [String: Any])?["name"] as? String == "Fixture",
                   "feature profile lost its game-owned command/name")
-            check(model.observedFeature(.invincibility) == .boolean(true) && model.observedFeature(.damageMultiplier) == .number(2),
+            check(model.settings.observedFeature(.invincibility) == .boolean(true) && model.settings.observedFeature(.damageMultiplier) == .number(2),
                   "feature decoding failed")
-            let ammoDuo = model.catalog.first { $0.id == "AmmoBoltTrait" }!
+            let ammoDuo = model.boons.catalog.first { $0.id == "AmmoBoltTrait" }!
             check(ammoDuo.sourceGroup(language: "en") == "Duo" && ammoDuo.matches("Zeus 闪电"),
                   "Duo group heading or bilingual search failed")
             let nativeTrait = HadesCurrentTrait(instanceId: "special:1", name: "GodModeTrait", rarity: "Common", level: 1,
                 canEdit: false, canRemove: false, limitation: "specialOwner")
-            check(model.workbenchDisplay.traitName(nativeTrait.name, catalog: model.catalog, language: .en) == "Deus Ex Machina"
-                  && model.workbenchDisplay.traitName(nativeTrait.name, catalog: model.catalog, language: .zhCN) == "天外飞仙",
+            check(model.workbenchDisplay.traitName(nativeTrait.name, catalog: model.boons.catalog, language: .en) == "Deus Ex Machina"
+                  && model.workbenchDisplay.traitName(nativeTrait.name, catalog: model.boons.catalog, language: .zhCN) == "天外飞仙",
                   "special native effect lost official localized name")
             let unknownTrait = HadesCurrentTrait(instanceId: "special:2", name: "FixtureUnknownTrait", rarity: "Common", level: 1,
                 canEdit: false, canRemove: false, limitation: "unknownTrait")
-            check(model.workbenchDisplay.traitName(unknownTrait.name, catalog: model.catalog, language: .en) == "Unrecognized Effect",
+            check(model.workbenchDisplay.traitName(unknownTrait.name, catalog: model.boons.catalog, language: .en) == "Unrecognized Effect",
                   "unknown native ID leaked into effect label")
 
             defaults.set(1, forKey: "hades.shortcut.heal")
@@ -2751,8 +2751,8 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             wait("profile menu routed") { !menuModel.busy && menuModel.profileSection.isPresented && commands().last?["command"] as? String == "list_profiles" }
             menuModel.profileSection.isPresented = false
             menuCatalog.diagnostics?.perform()
-            wait("diagnostics menu routed") { !menuModel.busy && menuModel.diagnosticsPresented && commands().last?["command"] as? String == "diagnostics" }
-            menuModel.diagnosticsPresented = false
+            wait("diagnostics menu routed") { !menuModel.busy && menuModel.management.diagnosticsPresented && commands().last?["command"] as? String == "diagnostics" }
+            menuModel.management.diagnosticsPresented = false
             var editorOpens = 0
             let docCatalog = HadesManagementCatalog.make(model: model, localization: localization, openSaveEditor: { editorOpens += 1 })
                 .resolvingHostDefaults(localization: localization, diagnostics: model.diagnosticsService, saveManagement: menuCatalog.saveManagement)
@@ -2770,14 +2770,14 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             model.deleteProfile("Closing while saving")
             wait("gate fixture profile removed") { !model.busy && model.profileSection.entries.map(\.name) == ["Fixture"] }
             menuSession.stop()
-            model.profileSection.isPresented = false; model.diagnosticsPresented = false
-            menuModel.profileSection.isPresented = false; menuModel.diagnosticsPresented = false
+            model.profileSection.isPresented = false; model.management.diagnosticsPresented = false
+            menuModel.profileSection.isPresented = false; menuModel.management.diagnosticsPresented = false
             let afterShutdown = commands().count
             wait("captured Hades commands disabled after backend shutdown") {
                 menuCatalog.refresh?.isEnabled == false && menuCatalog.profiles?.isEnabled == false && menuCatalog.diagnostics?.isEnabled == false
             }
             menuCatalog.refresh?.perform(); menuCatalog.profiles?.perform(); menuCatalog.diagnostics?.perform(); pump()
-            check(commands().count == afterShutdown && !menuModel.profileSection.isPresented && !menuModel.diagnosticsPresented,
+            check(commands().count == afterShutdown && !menuModel.profileSection.isPresented && !menuModel.management.diagnosticsPresented,
                   "captured Hades commands crossed retired backend lifetime")
 
             // 4. Workbench sections, shortcut catalog order/search, rarity, speed, locks, spawn queue.
@@ -2828,64 +2828,64 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                   && HadesWorkbenchCatalog.matches("EXIT 出口", resources: dynamicResources, worldTerms: dynamicWorld) { _ in [] }.map(\.id) == ["world.a-door", "world.z-door"],
                   "dynamic resource/world search lost diacritics or order")
             model.workbenchSearch = "Speed"
-            model.numericControlsExpanded = false
+            model.values.numericControlsExpanded = false
             HadesGameModule.workbenchSections(model: model).first { $0.id == HadesWorkbenchSection.values.id }?.onSelect?()
-            check(model.numericControlsExpanded && model.workbenchSearch.isEmpty, "selecting Values did not expand metrics or clear search")
+            check(model.values.numericControlsExpanded && model.workbenchSearch.isEmpty, "selecting Values did not expand metrics or clear search")
             if let searchCatalog = HadesGameModule.workbenchSearch(model: model) {
                 model.workbenchSearch = "Life"
-                model.numericControlsExpanded = false
+                model.values.numericControlsExpanded = false
                 searchCatalog.search("Life", localization).first { $0.sectionID == HadesWorkbenchSection.values.id }?.onNavigate()
-                check(model.numericControlsExpanded && model.workbenchSearch.isEmpty, "navigating Values search did not expand metrics")
+                check(model.values.numericControlsExpanded && model.workbenchSearch.isEmpty, "navigating Values search did not expand metrics")
             }
 
             // Boon rarity, game speed, target loss/replacement, vital/money/reroll/resource locks.
             let beforeBoon = commands().filter { $0["command"] as? String == "set_boon_rarity" }.count
             model.performShortcut(HadesShortcutAction.boonRarityEnabled.rawValue)
-            wait("boonRarityEnabled shortcut") { !model.busy && model.isEnabled(.boonRarityEnabled) }
+            wait("boonRarityEnabled shortcut") { !model.busy && model.settings.isEnabled(.boonRarityEnabled) }
             model.setBoonRarityTarget("Epic")
-            wait("boonRarityTarget Epic") { !model.busy && model.boonRarityTarget == "Epic" }
+            wait("boonRarityTarget Epic") { !model.busy && model.settings.boonRarityTarget == "Epic" }
             model.setBoonRarity(target: "Epic", forceLegendary: true, forceDuo: true)
-            wait("forceLegendary/Duo observed") { !model.busy && model.boonForceLegendary && model.boonForceDuo }
+            wait("forceLegendary/Duo observed") { !model.busy && model.settings.boonForceLegendary && model.settings.boonForceDuo }
             try modifyState {
                 $0["slowBoonRarity"] = true
             }
             model.setBoonForceLegendary(false)
             model.setBoonForceDuo(false)
             wait("rapid consecutive boon rarity toggles settled") {
-                !model.busy && !model.boonForceLegendary && !model.boonForceDuo
+                !model.busy && !model.settings.boonForceLegendary && !model.settings.boonForceDuo
                     && commands().filter { $0["command"] as? String == "set_boon_rarity" }.count >= beforeBoon + 4
             }
             try modifyState {
                 $0["slowBoonRarity"] = false
             }
 
-            let speedBefore = model.number(.gameSpeed)
+            let speedBefore = model.settings.number(.gameSpeed)
             model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
-            wait("increaseGameSpeed shortcut") { !model.busy && abs(model.number(.gameSpeed) - min(10.0, speedBefore + 0.1)) < 0.0001 }
-            let retainedSpeed = model.number(.gameSpeed)
+            wait("increaseGameSpeed shortcut") { !model.busy && abs(model.settings.number(.gameSpeed) - min(10.0, speedBefore + 0.1)) < 0.0001 }
+            let retainedSpeed = model.settings.number(.gameSpeed)
             model.hostTargetLifetimeChanged(observation: .init(isRunning: false, launchGeneration: 1, processIdentifier: nil))
-            check(!model.connected && !model.heroReady && model.boonRarityTarget == "Epic"
-                  && abs(model.number(.gameSpeed) - retainedSpeed) < 0.0001
-                  && model.observedFeature(.gameSpeed)?.actualNumber == nil,
+            check(!model.connected && !model.heroReady && model.settings.boonRarityTarget == "Epic"
+                  && abs(model.settings.number(.gameSpeed) - retainedSpeed) < 0.0001
+                  && model.settings.observedFeature(.gameSpeed)?.actualNumber == nil,
                   "target loss erased desired state or kept speed observation")
             model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 2, processIdentifier: 42))
             model.refreshFromHost()
-            wait("status after target replacement") { model.connected && !model.busy && model.boonRarityTarget == "Epic" }
+            wait("status after target replacement") { model.connected && !model.busy && model.settings.boonRarityTarget == "Epic" }
 
             model.lockHealth(true)
-            wait("lockHealth") { !model.busy && model.healthLocked }
+            wait("lockHealth") { !model.busy && model.values.healthLocked }
             model.setValue("health", value: 42, target: model.target)
-            wait("health edit while locked") { !model.busy && model.health == 42 && model.healthLocked }
+            wait("health edit while locked") { !model.busy && model.values.health == 42 && model.values.healthLocked }
             model.lockHealth(false)
-            wait("unlockHealth") { !model.busy && !model.healthLocked }
+            wait("unlockHealth") { !model.busy && !model.values.healthLocked }
             model.lockMoney(true)
-            wait("lockMoney") { !model.busy && model.moneyLocked }
+            wait("lockMoney") { !model.busy && model.values.moneyLocked }
             model.lockMoney(false)
-            wait("unlockMoney") { !model.busy && !model.moneyLocked }
+            wait("unlockMoney") { !model.busy && !model.values.moneyLocked }
             model.lockRerolls(true)
-            wait("lockRerolls") { !model.busy && model.rerollsLocked }
+            wait("lockRerolls") { !model.busy && model.values.rerollsLocked }
             model.lockRerolls(false)
-            wait("unlockRerolls") { !model.busy && !model.rerollsLocked }
+            wait("unlockRerolls") { !model.busy && !model.values.rerollsLocked }
 
             // 5. Feature presentation phases & Hero-less resourceMultiplier vs moneyMultiplier owner split.
             func phase(_ feature: HadesFeature) -> TrainerFeaturePhase { model.featurePresentation(feature).phase }
@@ -2911,7 +2911,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             model.refreshFromHost()
             wait("waiting feature phase") { !model.busy && phase(.infiniteHealth) == .waiting }
             model.setFeature(.infiniteHealth, value: false)
-            wait("off feature phase") { !model.busy && !model.isEnabled(.infiniteHealth) }
+            wait("off feature phase") { !model.busy && !model.settings.isEnabled(.infiniteHealth) }
             do {
                 let liveSnapshot = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
                 defer { model.applyBackendPayload(liveSnapshot) }
@@ -2953,8 +2953,8 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             model.performShortcut(HadesShortcutAction.generateFishing.rawValue)
             wait("generateFishing shortcut") { !model.busy && commands().contains { $0["command"] as? String == "generate_fishing" } }
 
-            model.selectedExactTrait = "AmmoBoltTrait"
-            model.activateAcquisition(.exact)
+            model.boons.selectedExactTrait = "AmmoBoltTrait"
+            model.boons.activateAcquisition(.exact)
             var queueState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
             queueState["slowSpawn"] = true
             queueState["slowFeature"] = true
@@ -2973,7 +2973,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                     && commands().filter { $0["command"] as? String == "spawn_reward" }.count == beforeQSpawns + 1
                     && commands().filter { $0["command"] as? String == "add_trait" }.count == beforeQTraits + 1
             }
-            model.setFeature(.invincibility, value: !model.isEnabled(.invincibility))
+            model.setFeature(.invincibility, value: !model.settings.isEnabled(.invincibility))
             check(!model.canAcceptRuntimeAction && !model.canSpawnReward && !model.canAcquireExactTrait,
                   "non-repeatable request left repeatable queue open")
             wait("non-repeatable settled") { !model.busy && model.canSpawnReward }
@@ -2987,7 +2987,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             let beforeVal = commands().filter { $0["command"] as? String == "set_value" }.count
             _ = model.completeTextEdit(.value(.money), text: "77", changed: true, target: liveHero,
                                        runtimeOwnerGeneration: model.runtimeOwnerGeneration) { _ in }
-            wait("set money via completeTextEdit") { !model.busy && model.money == 77 && commands().filter { $0["command"] as? String == "set_value" }.count == beforeVal + 1 }
+            wait("set money via completeTextEdit") { !model.busy && model.values.money == 77 && commands().filter { $0["command"] as? String == "set_value" }.count == beforeVal + 1 }
             let beforeInvalidDash = commands().count
             check(model.completeTextEdit(.feature(.dashBonus), text: "1.5", changed: true, target: nil) { _ in } == "0"
                   && model.completeTextEdit(.feature(.damageMultiplier), text: "nan", changed: true, target: nil) { _ in } == "2"
@@ -2995,17 +2995,17 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                   && commands().count == beforeInvalidDash,
                   "invalid dash/multiplier/fishing chance crossed backend")
             _ = model.completeTextEdit(.fishingChance, text: "37.5", changed: true, target: nil) { _ in }
-            wait("fishingChance 37.5") { !model.busy && model.fishingChance == 37.5 }
+            wait("fishingChance 37.5") { !model.busy && model.rooms.fishingChance == 37.5 }
             model.setFishingChance(nil)
-            wait("fishingChance nil reset") { !model.busy && model.fishingChance == nil }
+            wait("fishingChance nil reset") { !model.busy && model.rooms.fishingChance == nil }
 
             let beforeHeroLossRes = commands().filter { $0["command"] as? String == "set_resource" }.count
-            try updateStateWithoutHero(health: model.health ?? 50)
+            try updateStateWithoutHero(health: model.values.health ?? 50)
             model.refreshFromHost()
             wait("no-hero resourcesReady observed") { !model.busy && !model.heroReady && model.canMutateResources }
             _ = model.completeTextEdit(.resource("Gems"), text: "42", changed: true, target: nil,
                                        runtimeOwnerGeneration: model.runtimeOwnerGeneration) { _ in }
-            wait("resource edit succeeds without Hero") { !model.busy && model.resources["Gems"] == 42 }
+            wait("resource edit succeeds without Hero") { !model.busy && model.balances.resources["Gems"] == 42 }
             check(commands().filter { $0["command"] as? String == "set_resource" }.count == beforeHeroLossRes + 1,
                   "resource edit dropped without Hero")
             let beforeStale = commands().filter { $0["command"] as? String == "set_value" }.count
@@ -3028,9 +3028,9 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             ]]
             try JSONSerialization.data(withJSONObject: traitState).write(to: stateURL, options: .atomic)
             model.refreshFromHost()
-            wait("temporary trait observed") { !model.busy && model.traits.first?.remainingUses == 3 && model.canOpenSellTraitsAction }
-            model.setTraitUses(model.traits[0], uses: 6, target: model.target)
-            wait("set_trait_uses observed") { !model.busy && model.traits.first?.remainingUses == 6 }
+            wait("temporary trait observed") { !model.busy && model.boons.traits.first?.remainingUses == 3 && model.canOpenSellTraitsAction }
+            model.setTraitUses(model.boons.traits[0], uses: 6, target: model.target)
+            wait("set_trait_uses observed") { !model.busy && model.boons.traits.first?.remainingUses == 6 }
             let beforePurge = commands().filter { $0["command"] as? String == "open_sell_traits" }.count
             model.performShortcut(HadesShortcutAction.openSellTraits.rawValue)
             wait("open_sell_traits shortcut") {
@@ -3044,10 +3044,10 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             houseState["world"] = NSNull()
             try JSONSerialization.data(withJSONObject: houseState).write(to: stateURL, options: .atomic)
             model.refreshFromHost()
-            wait("House scene observed without world") { !model.busy && model.scene == "house" && model.world == nil && model.canSpawnReward }
+            wait("House scene observed without world") { !model.busy && model.scene == "house" && model.rooms.world == nil && model.canSpawnReward }
             model.setValue("health", value: 42, target: model.target)
             wait("House Hero health edit warning") { !model.busy && model.feedback?.text.key == "hades.warning.runOwnedReset" }
-            check(model.spawnReward(model.rewards(in: .olympian).first!.id, in: .olympian), "House spawn did not dispatch")
+            check(model.spawnReward(model.rooms.rewards(in: .olympian).first!.id, in: .olympian), "House spawn did not dispatch")
             wait("House reward spawn warning") { !model.busy && model.feedback?.text.key == "hades.warning.spawnedRewardReset" }
             if let noticeID = model.feedback?.id { model.dismissFeedback(noticeID) }
             try modifyState {
@@ -3059,8 +3059,8 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 ]
             }
             model.refreshFromHost()
-            wait("persistent equipment in House") { !model.busy && model.traits.count == 2 }
-            for eq in model.traits {
+            wait("persistent equipment in House") { !model.busy && model.boons.traits.count == 2 }
+            for eq in model.boons.traits {
                 let beforeEq = commands().filter { $0["command"] as? String == "update_trait" }.count
                 model.updateTrait(eq, rarity: "Common", level: 1, target: model.target)
                 wait("equipment update without reset warning") {
@@ -3070,7 +3070,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             }
             try preHouseData.write(to: stateURL, options: .atomic)
             model.refreshFromHost()
-            wait("restored run state after House") { !model.busy && model.world != nil }
+            wait("restored run state after House") { !model.busy && model.rooms.world != nil }
 
             // No-hero one-shot shortcuts refuse without crossing backend.
             try setConnection(false, heroReady: false)

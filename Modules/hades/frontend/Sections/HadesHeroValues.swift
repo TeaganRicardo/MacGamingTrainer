@@ -1,0 +1,202 @@
+import Foundation
+import Observation
+import TrainerCore
+
+@MainActor
+@Observable
+final class HadesHeroValues {
+    var numericControlsExpanded = false
+
+    private(set) var invincible = false
+    /// Last observed Hero values; live readiness is tracked separately. Nil means no observation.
+    private(set) var health: Double?
+    private(set) var maxHealth: Double?
+    private(set) var money: Double?
+    private(set) var rerolls: Double?
+    private(set) var healthLocked = false
+    private(set) var moneyLocked = false
+    private(set) var rerollsLocked = false
+    private(set) var godGauge: Double?
+    private(set) var maxGodGauge: Double?
+
+    func observed(_ value: HadesHeroValue) -> Double? {
+        switch value {
+        case .health: health
+        case .maxHealth: maxHealth
+        case .money: money
+        case .rerolls: rerolls
+        case .godGauge: godGauge
+        }
+    }
+
+    struct Readings: Equatable {
+        var health, maxHealth, money, rerolls, godGauge, maxGodGauge: Double?
+    }
+
+    // A missing Hero has placeholder zeros. Only a ready observation can supply values.
+    nonisolated static func project(_ state: HadesObservation, ready: Bool,
+                                    lastHero: HadesLastRuntimeObservation?) -> Readings {
+        Readings(
+            health: ready ? state.health : lastHero?.health,
+            maxHealth: ready ? state.maxHealth : lastHero?.maxHealth,
+            money: ready ? state.money : lastHero?.money,
+            rerolls: ready ? state.rerolls : lastHero?.rerolls,
+            godGauge: ready ? state.godGauge : lastHero?.godGauge,
+            maxGodGauge: ready ? state.maxGodGauge : lastHero?.maxGodGauge
+        )
+    }
+
+    func apply(_ state: HadesObservation, ready: Bool, lastHero: HadesLastRuntimeObservation?) {
+        invincible = ready && state.invincible == true
+        update(Self.project(state, ready: ready, lastHero: lastHero))
+        healthLocked = state.healthLocked ?? false
+        moneyLocked = state.moneyLocked ?? false
+        rerollsLocked = state.rerollsLocked ?? false
+    }
+
+    func applyPreferences(_ state: HadesObservation) {
+        healthLocked = state.healthLocked ?? healthLocked
+        moneyLocked = state.moneyLocked ?? moneyLocked
+        rerollsLocked = state.rerollsLocked ?? rerollsLocked
+    }
+
+    func clearRuntime() {
+        // A change of target keeps the fixed locks from the preference document.
+        invincible = false
+        update(Readings())
+    }
+
+    private func update(_ readings: Readings) {
+        health = readings.health
+        maxHealth = readings.maxHealth
+        money = readings.money
+        rerolls = readings.rerolls
+        godGauge = readings.godGauge
+        maxGodGauge = readings.maxGodGauge
+    }
+}
+
+extension HadesTrainerModel {
+    static func displayText(_ value: Double) -> String {
+        value.rounded() == value ? String(format: "%.0f", value) : String(value)
+    }
+    /// Validation and game meaning stay with Hades; Core only owns completion.
+    /// Hero-owned value edits apply to the Hero captured when editing began;
+    /// permanent resource edits apply to the loaded save. Invalid or unavailable
+    /// edits emit one notice. A profile transition discards an earlier draft silently.
+    func completeTextEdit(_ edit: HadesTextEdit, text: String, changed: Bool, target captured: HadesHeroTarget?,
+                          runtimeOwnerGeneration capturedGeneration: UInt64? = nil,
+                          profileDraftGeneration capturedProfileGeneration: UInt64? = nil,
+                          followsPairedAction: Bool = false,
+                          onRejection: (String) -> Void) -> String {
+        let current: Double?
+        var range = 0.0...1_000_000_000.0
+        var integer = true
+        var optionalCurrent = false
+        let available: Bool
+        var heroOwned = true
+        let apply: (Double) -> Void
+        switch edit {
+        case let .value(value):
+            current = values.observed(value)
+            if value == .health || value == .maxHealth { range = 1...1_000_000_000 }
+            available = canMutate && capturedGeneration == runtimeOwnerGeneration
+            apply = { self.setValue(value.rawValue, value: $0, target: captured) }
+        case let .resource(id):
+            current = balances.resources[id]
+            available = resourceEditorUnavailableReason == nil && capturedGeneration == runtimeOwnerGeneration
+            heroOwned = false
+            apply = { self.setResource(id, value: $0) }
+        case let .feature(feature):
+            current = settings.number(feature)
+            if feature == .dashBonus {
+                range = 0...20
+            } else if feature == .dodgeBonus || feature == .criticalBonus {
+                range = 0...100
+            } else if feature == .moneyMultiplier || feature == .resourceMultiplier {
+                range = 1...100
+            } else {
+                range = 0.1...100
+            }
+            integer = feature == .dashBonus
+            available = canEditIntent
+            heroOwned = false
+            apply = { self.setFeature(feature, value: $0) }
+        case .fishingChance:
+            current = rooms.fishingChance
+            range = 0...100
+            integer = false
+            optionalCurrent = true
+            available = canEditIntent
+            heroOwned = false
+            apply = { self.setOccurrenceChance($0, for: .generateFishing, fromPairedAction: followsPairedAction) }
+        case .chaosGateChance:
+            current = rooms.chaosGateChance
+            range = 0...100
+            integer = false
+            optionalCurrent = true
+            available = canEditIntent
+            heroOwned = false
+            apply = { self.setOccurrenceChance($0, for: .generateChaosGate, fromPairedAction: followsPairedAction) }
+        }
+        let restored = current.map(Self.displayText) ?? ""
+        guard changed else { return restored }
+        if let capturedProfileGeneration, capturedProfileGeneration != profileDraftGeneration { return restored }
+        if heroOwned && captured != target {
+            onRejection("hades.error.staleHero")
+            presentFeedback(TrainerTextToken(key: "hades.error.staleHero"), tone: .warning)
+            return restored
+        }
+        guard available && (optionalCurrent || current != nil) && !busy else {
+            onRejection("hades.input.unavailable")
+            presentFeedback(TrainerTextToken(key: "hades.input.unavailable"), tone: .warning)
+            return restored
+        }
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Double(raw), value.isFinite, range.contains(value),
+              !integer || (Int(raw) != nil && value.rounded() == value) else {
+            onRejection("hades.input.invalid")
+            presentFeedback(TrainerTextToken(key: "hades.input.invalid"), tone: .warning)
+            return restored
+        }
+        if current != value { apply(value) }
+        return Self.displayText(value)
+    }
+    func setValue(_ field: String, value: Double, target: HadesHeroTarget?) {
+        let persistsThroughLock =
+            ((field == "health" || field == "maxHealth") && values.healthLocked)
+            || (field == "money" && values.moneyLocked)
+            || (field == "rerolls" && values.rerollsLocked)
+        let runOwned = ["health", "maxHealth", "godGauge", "money", "rerolls"].contains(field)
+        sendToHero(
+            .setValue(field: field, value: value),
+            target: target,
+            operation: "hades.values",
+            warnIfRunOwned: runOwned && !persistsThroughLock
+        )
+    }
+
+    func lockHealth(_ locked: Bool) {
+        sendToHero(
+            .lockVital(vital: "health", locked: locked),
+            target: target,
+            operation: "hades.values"
+        )
+    }
+    func lockMoney(_ locked: Bool) {
+        guard !(locked && settings.isEnabled(.infiniteMoney)) else { return }
+        sendToHero(
+            .lockResource(resource: "Money", locked: locked),
+            target: target,
+            operation: "hades.values"
+        )
+    }
+    func lockRerolls(_ locked: Bool) {
+        guard !(locked && settings.isEnabled(.infiniteRerolls)) else { return }
+        sendToHero(
+            .lockRerolls(locked: locked),
+            target: target,
+            operation: "hades.values"
+        )
+    }
+}

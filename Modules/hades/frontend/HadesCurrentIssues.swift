@@ -10,10 +10,10 @@ extension HadesTrainerModel {
             guard let text, !text.key.isEmpty, !issues.contains(where: { $0.text == text }) else { return }
             issues.append(TrainerCurrentIssue(id: id, text: text, title: title))
         }
-        append("catalog", catalogIssue)
+        append("catalog", boons.catalogIssue)
         append("observation", observationIssue)
         append("release-metadata", releaseMetadataAdvisory)
-        if let speed = observedFeature(.gameSpeed), let error = speed.errorPresentation {
+        if let speed = settings.observedFeature(.gameSpeed), let error = speed.errorPresentation {
             append("runtime.gameSpeed", TrainerTextToken(key: error, arguments: speed.errorArguments),
                    title: TrainerTextToken(key: HadesFeature.gameSpeed.key))
         }

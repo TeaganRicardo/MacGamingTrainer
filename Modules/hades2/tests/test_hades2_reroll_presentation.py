@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from fixtures.reroll_base import HARNESS
+
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
@@ -16,10 +18,7 @@ from lua_runtime_support import require_lua52
 
 ROOT = Path(__file__).resolve().parents[3]
 LUA = require_lua52("Hades reroll native presentation behavior")
-SOURCE = (ROOT / "Modules/hades2/tests/test_hades2_force_enable_rerolls.py").read_text()
-START = SOURCE.index("HARNESS = r'''") + len("HARNESS = r'''")
-END = SOURCE.index("dofile(assert(arg[1])); dofile(assert(arg[2]))", START)
-BASE = SOURCE[START:END]
+BASE = HARNESS[:HARNESS.index("dofile(assert(arg[1])); dofile(assert(arg[2]))")]
 
 PRESENTATION = r'''
 local nodes, nextId, refreshes = {}, 1000, 0

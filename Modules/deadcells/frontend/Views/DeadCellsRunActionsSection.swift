@@ -87,7 +87,7 @@ struct DeadCellsRunActionsSection: View {
             accessibilityIdentifier: "deadcells.teleportToExit.exit"
         ) { id in
             guard owner == actionOwner, model.liveExits.contains(where: { $0.id == id }) else { return }
-            model.selectedLiveExitID = id
+            model.runSelection.selectedLiveExitID = id
         }
         .trainerPicker(.rowAction, state: exits.isEmpty ? .unavailable : .interactive)
     }

@@ -56,6 +56,20 @@ let context = TrainerGameContext<DeadCellsGameModule>(
 let model = context.model
 wait("the backend did not start") { model.hostActionsEnabled }
 
+// A partial settings report must never commit a draft in another section.
+let settingsProbe = DeadCellsDesiredSettings()
+settingsProbe.apply(["gameSpeed": 1.75, "infiniteHealth": true])
+settingsProbe.apply(["infiniteHealth": false])
+precondition(!settingsProbe.infiniteHealth && settingsProbe.acknowledgedGameSpeed == 1.75)
+precondition(settingsProbe.acknowledgedSettings?["gameSpeed"] == nil)
+model.equipment.equipmentSearch = "Ice"
+model.runSelection.selectedMutationToAdd = "test"
+model.applyBackendPayload(["diagnostics": ["checks": [[String: Any]]()]])
+precondition(model.equipment.equipmentSearch == "Ice" && model.runSelection.selectedMutationToAdd == "test")
+model.runSelection.clear()
+precondition(model.equipment.equipmentSearch == "Ice" && model.runSelection.selectedMutationToAdd == nil)
+model.equipment.equipmentSearch = ""
+
 // Direct attachable mode: starting the trainer alone must not show it connected.
 if model.connectionMode != .attachable || model.connected {
     fail("Dead Cells should offer an attachable connection and start disconnected")
@@ -111,10 +125,10 @@ if results.contains(where: { $0.id.hasPrefix("deadcells.search.saveEditor.") }) 
     fail("Search exposed a Save Editor field that is not mounted in the workbench")
 }
 // Search reveals a value under Expand.
-if model.numericControlsExpanded { fail("Values must start collapsed") }
+if model.settings.numericControlsExpanded { fail("Values must start collapsed") }
 results.first(where: { $0.id == "deadcells.search.brutality" })?.onNavigate()
-if !model.numericControlsExpanded { fail("search did not expand Values for Brutality") }
-model.numericControlsExpanded = false
+if !model.settings.numericControlsExpanded { fail("search did not expand Values for Brutality") }
+model.settings.numericControlsExpanded = false
 // Resolve dynamic keys for every shipped destination in both languages.
 let workbench = DeadCellsWorkbench.self
 let withAction = workbench.mutations + workbench.progressionActions
@@ -149,11 +163,11 @@ let queuedHealth = TrainerFeaturePresentation(
     enabled: true, supported: true, connected: false, active: false, dormant: false,
     activationPending: true, canActivate: false, canEditDesired: true, unavailableReason: nil
 )
-guard !model.infiniteHealth, model.featurePresentation(DeadCellsCheats.infiniteHealth) == queuedHealth,
+guard !model.settings.infiniteHealth, model.featurePresentation(DeadCellsCheats.infiniteHealth) == queuedHealth,
       model.localMultiplier(.movementSpeed) == 1.5, model.cellsMultiplier == 4 else {
     fail("queued edits were lost or prematurely acknowledged")
 }
-wait("Infinite Health was not acknowledged") { model.infiniteHealth && !model.busy }
+wait("Infinite Health was not acknowledged") { model.settings.infiniteHealth && !model.busy }
 // Desired is not observed: the toggle shows the player's choice, never an active cheat.
 let health = model.featurePresentation(DeadCellsCheats.infiniteHealth)
 let desiredOnly = TrainerFeaturePresentation(
@@ -214,7 +228,7 @@ model.setCellsMultiplier(21)
 if model.cellsMultiplier != 20 { fail("Out-of-range enemy cell drops were sent") }
 
 if !model.setGameSpeed(2.5) { fail("Game Speed 2.5 was not sent") }
-wait("Game Speed was not acknowledged") { model.acknowledgedGameSpeed == 2.5 && !model.busy }
+wait("Game Speed was not acknowledged") { model.settings.acknowledgedGameSpeed == 2.5 && !model.busy }
 if model.setGameSpeed(10.5) { fail("Game Speed outside 0.25...3 was sent") }
 
 model.setDropChance("blueprintDropChance", 20)
@@ -270,22 +284,22 @@ if model.setShortcut(.decreaseGameSpeed, chord: changedSpeedDown) != .applied { 
 if model.shortcutText(.decreaseGameSpeed) == savedSpeedDown { fail("the shortcut did not change") }
 model.disableAll()
 wait("Disable All did not reset") {
-    !model.infiniteHealth && !model.liveTogglePresentation("freeMovement").enabled
+    !model.settings.infiniteHealth && !model.liveTogglePresentation("freeMovement").enabled
         && model.localMultiplier(.movementSpeed) == 1.0 && model.localMultiplier(.damageMultiplier) == 1.0
         && model.cellsMultiplier == 1
         && lootChances.keys.allSatisfy { model.dropChance($0) == -1 }
-        && model.acknowledgedGameSpeed == 1.0 && !model.busy
+        && model.settings.acknowledgedGameSpeed == 1.0 && !model.busy
 }
 model.saveProfile("Stock") { saved = $0 }
 wait("the second profile was not saved") { saved == true && Set(model.profileSection.entries.map(\.name)) == ["Speedrun", "Stock"] }
 model.loadProfile("Speedrun")
 wait("the profile did not restore the settings and shortcut") {
-    model.infiniteHealth && model.liveTogglePresentation("infiniteGold") == desiredOnly
+    model.settings.infiniteHealth && model.liveTogglePresentation("infiniteGold") == desiredOnly
         && model.liveTogglePresentation("freeMovement") == desiredOnly
         && model.localMultiplier(.movementSpeed) == 1.75 && model.localMultiplier(.damageMultiplier) == 2.25
         && model.cellsMultiplier == 20
         && lootChances.allSatisfy { model.dropChance($0.key) == $0.value }
-        && model.freezeTimerPresentation == desiredOnly && model.acknowledgedGameSpeed == 2.5 && !model.busy
+        && model.freezeTimerPresentation == desiredOnly && model.settings.acknowledgedGameSpeed == 2.5 && !model.busy
         && model.shortcutText(.decreaseGameSpeed) == savedSpeedDown
 }
 
@@ -309,7 +323,7 @@ wait("malformed profile was not refused") {
 }
 precondition(!model.connected && model.live == nil &&
              model.liveTogglePresentation("infiniteGold") == desiredOnly &&
-             model.localMultiplier(.movementSpeed) == 1.75 && model.acknowledgedGameSpeed == 2.5 &&
+             model.localMultiplier(.movementSpeed) == 1.75 && model.settings.acknowledgedGameSpeed == 2.5 &&
              model.shortcutText(.decreaseGameSpeed) == savedSpeedDown)
 let retained = try Data(contentsOf: stockFile)
 precondition(retained == corrupt, "a refusal rewrote the unreadable profile")
@@ -320,7 +334,7 @@ try stockBytes.write(to: stockFile)
 model.loadProfile("Stock")
 wait("the repaired profile did not replace the desired settings") {
     !model.busy && model.backendStatus.error.isEmpty && !model.connected
-        && !model.infiniteHealth && model.acknowledgedGameSpeed == 1.0 && model.cellsMultiplier == 1
+        && !model.settings.infiniteHealth && model.settings.acknowledgedGameSpeed == 1.0 && model.cellsMultiplier == 1
         && model.localMultiplier(.movementSpeed) == 1.0
         && model.shortcutText(.decreaseGameSpeed) == changedSpeedDown.displayText
         && !model.liveTogglePresentation("infiniteGold").enabled
@@ -342,8 +356,8 @@ precondition(model.profileSection.warning == nil)
 
 // Diagnostics pass the session and profile store and warn that the game is unreachable.
 model.runDiagnostics()
-wait("diagnostics did not report") { model.diagnostics.count == 3 }
-for check in model.diagnostics {
+wait("diagnostics did not report") { model.management.diagnostics.count == 3 }
+for check in model.management.diagnostics {
     let expected: TrainerDiagnosticStatus = check.id == "game_connection" ? .warning : .passed
     if check.status != expected { fail("\(check.id) is \(check.status)") }
 }

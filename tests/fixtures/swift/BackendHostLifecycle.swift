@@ -25,6 +25,7 @@ private func waitUntil(_ seconds: TimeInterval, _ predicate: @escaping () -> Boo
 private let requestTimeout: TimeInterval = 6.0
 private let waitBudget: TimeInterval = 4.0
 
+@MainActor
 private final class Probe {
     let client: BackendClient
     var replies: [String] = []
@@ -79,6 +80,25 @@ private func checkClientReliability(args: [String]) throws {
         if result != false { fail("timeout completion must be false") }
         if !p.failures.contains(where: { $0.code == "backend_timeout" }) { fail("timeout failure identity missing") }
         if p.client.isStarted { fail("timed-out backend still marked started") }
+    }
+
+    // Stop before the deadline task has a turn. The active write has an
+    // unknown outcome, the queued write was never sent, and neither callback
+    // can fire a second time when the former deadline passes.
+    do {
+        let p = try Probe(python: python, worker: worker, game: "timeout")
+        var events: [String] = []
+        for command in ["active", "queued"] {
+            p.client.send(command, operation: command, timeout: 0.10,
+                failed: { events.append($0.outcomeUnknown ? "unknown" : $0.code) },
+                completion: { events.append($0 ? "unexpected-success" : command) })
+        }
+        p.stopAndWait()
+        _ = waitUntil(0.15) { p.failures.count > 1 }
+        if events != ["unknown", "active", "backend_cancelled", "queued"]
+            || p.failures.map({ $0.code }) != ["backend_interrupted"] || p.terminations.count != 1 {
+            fail("stop lost request ownership or a deadline fired after cancellation")
+        }
     }
 
     // Malformed stdout must fail immediately instead of leaving current busy until timeout.
@@ -504,6 +524,17 @@ private func checkSessionRecovery(args: [String]) throws {
         }
         selected.stop()
         guard waitUntil(waitBudget, { !selected.isStarted }) else { fail("helper did not exit") }
+
+        // A manual recovery scheduled without a live worker can be cancelled
+        // before the actor first runs it. No old task may launch another process.
+        let stoppedGeneration = selected.lifecycleID
+        selected.restart()
+        if !selected.currentStatus.busy { fail("manual recovery was never scheduled") }
+        selected.stop()
+        _ = waitUntil(0.15) { selected.isStarted }
+        if selected.isStarted || selected.lifecycleID != stoppedGeneration {
+            fail("cancelled recovery resurrected a stopped process")
+        }
     }
 
     func waitForRecovery(after stateIndex: Int, notice: String) {
@@ -937,6 +968,17 @@ struct BackendHostLifecycle {
         precondition(command.count >= 2, "expected a Host lifecycle case")
         let args = [command[0]] + command.dropFirst(2)
         switch command[1] {
+        case "ownership":
+            let acquired = try TrainerTargetOwnership.acquire(
+                directory: URL(fileURLWithPath: args[1]), processName: "Fixture", bundleIdentifier: args[2])
+            switch acquired {
+            case .occupied(let pid):
+                print("occupied:\(pid ?? -1)")
+            case .acquired(let lease):
+                print("acquired")
+                fflush(stdout)
+                if args.count == 4 { withExtendedLifetime(lease) { _ = readLine() } }
+            }
         case "client":
             try checkClientReliability(args: args)
         case "reply":

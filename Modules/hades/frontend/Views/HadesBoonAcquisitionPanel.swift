@@ -3,7 +3,7 @@ import SwiftUI
 import TrainerCore
 
 struct HadesBoonAcquisitionPanel: View {
-    @Bindable var model: HadesTrainerModel
+    let model: HadesTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var source = ""
@@ -16,7 +16,7 @@ struct HadesBoonAcquisitionPanel: View {
 
     private var sourceGroups: [SourceGroup] {
         let kinds = ["boon", "hammer", "temporary", "special", "keepsake", "companion"]
-        return Dictionary(grouping: model.filteredExactAcquisitionTraits, by: \.presentationSourceID).map { id, entries in
+        return Dictionary(grouping: model.boons.filteredExactAcquisitionTraits, by: \.presentationSourceID).map { id, entries in
             SourceGroup(id: id, kind: entries[0].kind, entries: entries)
         }.sorted { lhs, rhs in
             let left = kinds.firstIndex(of: lhs.kind) ?? kinds.count
@@ -28,19 +28,19 @@ struct HadesBoonAcquisitionPanel: View {
 
     private var selectedGroup: SourceGroup? {
         let groups = sourceGroups
-        return groups.first { group in group.entries.contains { $0.id == model.selectedExactTrait } }
+        return groups.first { group in group.entries.contains { $0.id == model.boons.selectedExactTrait } }
             ?? groups.first { $0.id == source }
             ?? groups.first
     }
     private var selectedEntries: [HadesCatalogEntry] { selectedGroup?.entries ?? [] }
     private var selected: HadesCatalogEntry? {
-        selectedEntries.first { $0.id == model.selectedExactTrait }
+        selectedEntries.first { $0.id == model.boons.selectedExactTrait }
     }
     private var chaosBlessings: [HadesCatalogEntry] {
-        model.catalog.filter { $0.kind == "chaos" }
+        model.boons.catalog.filter { $0.kind == "chaos" }
     }
     private var chaosCurses: [HadesCatalogEntry] {
-        model.catalog.filter { $0.kind == "curse" }
+        model.boons.catalog.filter { $0.kind == "curse" }
     }
     private func text(_ key: String) -> String {
         localization.string(key)
@@ -55,22 +55,22 @@ struct HadesBoonAcquisitionPanel: View {
     private func selectExactSource(_ sourceID: String) {
         guard let group = sourceGroups.first(where: { $0.id == sourceID }) else { return }
         source = sourceID
-        if !group.entries.contains(where: { $0.id == model.selectedExactTrait }) {
-            model.selectedExactTrait = ""
+        if !group.entries.contains(where: { $0.id == model.boons.selectedExactTrait }) {
+            model.boons.selectedExactTrait = ""
         }
     }
     private func initializeSelection() {
         // Once initialized, filtering only projects a visible group. It must
         // never assign a substitute trait, even when the original source is hidden.
-        guard source.isEmpty, model.exactAcquisitionQuery.isEmpty, let group = selectedGroup else { return }
+        guard source.isEmpty, model.boons.exactAcquisitionQuery.isEmpty, let group = selectedGroup else { return }
         source = group.id
-        if model.selectedExactTrait.isEmpty { model.selectedExactTrait = group.entries.first?.id ?? "" }
+        if model.boons.selectedExactTrait.isEmpty { model.boons.selectedExactTrait = group.entries.first?.id ?? "" }
     }
 
     private var acquisitionRarityAdjustmentHelp: String {
-        guard model.acquisitionRarityAdjustment != .none else { return "" }
-        return model.acquisitionAllowsCallerRarity
-            ? text("hades.acquisition.rarityAdjusted") + " " + text("hades.rarity.\(model.acquisitionRarity)")
+        guard model.boons.acquisitionRarityAdjustment != .none else { return "" }
+        return model.boons.acquisitionAllowsCallerRarity
+            ? text("hades.acquisition.rarityAdjusted") + " " + text("hades.rarity.\(model.boons.acquisitionRarity)")
             : text("hades.acquisition.gameControlledHint")
     }
 
@@ -81,11 +81,11 @@ struct HadesBoonAcquisitionPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)
                 TrainerNumberField(
-                    text: $model.acquisitionLevel,
+                    text: Bindable(model.boons).acquisitionLevel,
                     accessibilityLabel: text("hades.level"),
                     accessibilityIdentifier: "hades.acquisition.level",
                     width: theme.inlineFieldWidth,
-                    enabled: model.acquisitionSupportsLevel,
+                    enabled: model.boons.acquisitionSupportsLevel,
                     onCommit: { completion in
                         guard completion.changed else { return completion.text }
                         guard let level = Int(completion.text), (1...100).contains(level) else {
@@ -94,8 +94,8 @@ struct HadesBoonAcquisitionPanel: View {
                         return String(level)
                     }
                 )
-                .id(model.acquisitionTarget.rawValue + "|" +
-                    (model.acquisitionTarget == .exact ? model.selectedExactTrait : model.selectedChaosBlessing))
+                .id(model.boons.acquisitionTarget.rawValue + "|" +
+                    (model.boons.acquisitionTarget == .exact ? model.boons.selectedExactTrait : model.boons.selectedChaosBlessing))
             }
 
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
@@ -103,18 +103,18 @@ struct HadesBoonAcquisitionPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)
                 Picker(text("hades.rarity"), selection: Binding(
-                    get: { model.acquisitionAllowsCallerRarity ? model.acquisitionRarity : "" },
-                    set: { model.selectAcquisitionRarity($0) }
+                    get: { model.boons.acquisitionAllowsCallerRarity ? model.boons.acquisitionRarity : "" },
+                    set: { model.boons.selectAcquisitionRarity($0) }
                 )) {
-                    if !model.acquisitionAllowsCallerRarity {
+                    if !model.boons.acquisitionAllowsCallerRarity {
                         Text(text("hades.acquisition.gameControlled")).tag("")
                     }
-                    ForEach(model.acquisitionRarityOptions, id: \.self) { rarity in
+                    ForEach(model.boons.acquisitionRarityOptions, id: \.self) { rarity in
                         Text(text("hades.rarity.\(rarity)")).tag(rarity)
                     }
                 }
                 .labelsHidden()
-                .trainerPicker(.compactValue, state: model.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
+                .trainerPicker(.compactValue, state: model.boons.acquisitionAllowsCallerRarity ? .interactive : .unavailable)
                 .help(acquisitionRarityAdjustmentHelp)
             }
         }
@@ -144,7 +144,7 @@ struct HadesBoonAcquisitionPanel: View {
         let language = localization.language.rawValue
         // Search can hide a sibling without changing what a named variant is.
         let variants = entries.contains { $0.bouldyVariantKey != nil }
-            ? model.catalog.filter { $0.bouldyVariantKey != nil } : []
+            ? model.boons.catalog.filter { $0.bouldyVariantKey != nil } : []
         let titleCounts = variants.reduce(into: [String: Int]()) {
             $0[$1.name(language: language), default: 0] += 1
         }
@@ -173,10 +173,10 @@ struct HadesBoonAcquisitionPanel: View {
             minimumActionWidth: theme.compactActionWidth
         ) {
             exactBoonCaption("hades.chaosBlessing")
-            rewardPicker("hades.chaosBlessing", selection: $model.selectedChaosBlessing, entries: chaosBlessings)
+            rewardPicker("hades.chaosBlessing", selection: Bindable(model.boons).selectedChaosBlessing, entries: chaosBlessings)
 
             exactBoonCaption("hades.chaosCurse")
-            rewardPicker("hades.chaosCurse", selection: $model.selectedChaosCurse, entries: chaosCurses)
+            rewardPicker("hades.chaosCurse", selection: Bindable(model.boons).selectedChaosCurse, entries: chaosCurses)
 
             TrainerSecondaryActionButton(
                 title: text("hades.acquire"),
@@ -189,13 +189,13 @@ struct HadesBoonAcquisitionPanel: View {
             .environment(\.trainerActionPause, model.settingPause)
             }
 
-            if model.acquisitionTarget == .chaos {
+            if model.boons.acquisitionTarget == .chaos {
                 HStack(spacing: TrainerTheme.inlinePairSpacing) {
                     Text(text("hades.chaosEncounters"))
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: true, vertical: false)
                     TrainerNumberField(
-                        text: $model.acquisitionEncounters,
+                        text: Bindable(model.boons).acquisitionEncounters,
                         accessibilityLabel: text("hades.chaosEncounters"),
                         accessibilityIdentifier: "hades.acquisition.encounters",
                         width: theme.inlineFieldWidth,
@@ -239,7 +239,7 @@ struct HadesBoonAcquisitionPanel: View {
 
             exactBoonCaption("hades.selectTrait")
             rewardPicker(
-                "hades.selectTrait", selection: $model.selectedExactTrait, entries: selectedEntries,
+                "hades.selectTrait", selection: Bindable(model.boons).selectedExactTrait, entries: selectedEntries,
                 placeholder: selectedEntries.isEmpty ? "hades.emptyCatalog" : "hades.selectTraitPlaceholder"
             )
 
@@ -260,7 +260,7 @@ struct HadesBoonAcquisitionPanel: View {
         TrainerAcquisitionPanel(
             title: text("hades.catalog"),
             icon: .focus,
-            search: $model.exactAcquisitionQuery,
+            search: Bindable(model.boons).exactAcquisitionQuery,
             searchPlaceholder: text("hades.search"),
             clearLabel: localization.localized("host.search.clear")
         ) {
@@ -271,15 +271,15 @@ struct HadesBoonAcquisitionPanel: View {
                 exactRow
             }
         }
-        .onChange(of: model.filteredExactAcquisitionTraits.map(\.id), initial: true) { _, _ in initializeSelection() }
-        .onChange(of: model.selectedExactTrait) { _, id in
-            if let entry = model.filteredExactAcquisitionTraits.first(where: { $0.id == id }) {
+        .onChange(of: model.boons.filteredExactAcquisitionTraits.map(\.id), initial: true) { _, _ in initializeSelection() }
+        .onChange(of: model.boons.selectedExactTrait) { _, id in
+            if let entry = model.boons.filteredExactAcquisitionTraits.first(where: { $0.id == id }) {
                 source = entry.presentationSourceID
             }
-            model.activateAcquisition(.exact)
+            model.boons.activateAcquisition(.exact)
         }
-        .onChange(of: model.selectedChaosBlessing) { _, _ in model.activateAcquisition(.chaos) }
-        .onChange(of: model.selectedChaosCurse) { _, _ in model.activateAcquisition(.chaos) }
-        .onChange(of: model.catalog) { _, _ in model.activateAcquisition(model.acquisitionTarget) }
+        .onChange(of: model.boons.selectedChaosBlessing) { _, _ in model.boons.activateAcquisition(.chaos) }
+        .onChange(of: model.boons.selectedChaosCurse) { _, _ in model.boons.activateAcquisition(.chaos) }
+        .onChange(of: model.boons.catalog) { _, _ in model.boons.activateAcquisition(model.boons.acquisitionTarget) }
     }
 }
