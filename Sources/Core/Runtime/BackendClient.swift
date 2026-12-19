@@ -42,6 +42,7 @@ package struct BackendReply {
 /// Game-agnostic request lifecycle around BackendProcess. It owns JSONL request
 /// IDs, one-at-a-time ordering, queue coalescing, timeouts and host/module
 /// protocol verification. A game model only interprets the opaque result/state.
+@MainActor
 final class BackendClient {
     private struct Request {
         let id: String
@@ -119,7 +120,7 @@ final class BackendClient {
     private var expectation: BackendProtocolExpectation?
     private var current: Request?
     private var queue: [Request] = []
-    private var currentTimeoutWorkItem: DispatchWorkItem?
+    private var timeoutTask: Task<Void, Never>?
     private var deliveringReply = false
     private var terminalFailureReported = false
     private var stderrTail = ""
@@ -474,11 +475,16 @@ final class BackendClient {
 
     private func scheduleTimeout(for request: Request) {
         cancelCurrentTimeout()
-        let item = DispatchWorkItem { [weak self] in
-            self?.requestTimedOut(id: request.id)
+        // The deadline starts at dispatch, even if the actor has not yet
+        // scheduled the timer. Do not retain the request payload or callbacks.
+        let deadline = ContinuousClock.now + .seconds(request.timeout)
+        let id = request.id
+        timeoutTask = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            self?.requestTimedOut(id: id)
         }
-        currentTimeoutWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + request.timeout, execute: item)
     }
 
     private func requestTimedOut(id: String) {
@@ -546,8 +552,8 @@ final class BackendClient {
     }
 
     private func cancelCurrentTimeout() {
-        currentTimeoutWorkItem?.cancel()
-        currentTimeoutWorkItem = nil
+        timeoutTask?.cancel()
+        timeoutTask = nil
     }
 
     private func takeQueuedRequests() -> [Request] {

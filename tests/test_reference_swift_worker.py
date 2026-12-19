@@ -66,6 +66,7 @@ func wait(_ condition: () -> Bool) {
     precondition(condition(), "missing Host callback")
 }
 
+@MainActor
 final class Context {
     let worker: BackendProcess
     let entry: URL

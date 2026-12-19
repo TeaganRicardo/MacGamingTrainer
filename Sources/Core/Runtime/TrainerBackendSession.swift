@@ -134,7 +134,7 @@ package final class TrainerBackendSession {
     private var configuration: Configuration?
     private var suppressTerminationError = false
     private var restartPending = false
-    private var recoveryWorkItem: DispatchWorkItem?
+    private var recoveryTask: Task<Void, Never>?
     private var automaticRecoveryAttempts = 0
     private let maximumAutomaticRecoveryAttempts = 2
     private var terminationRequested = false
@@ -686,7 +686,7 @@ package final class TrainerBackendSession {
                 if terminal {
                     configuration.logClientFailure("Backend communication ended", failure)
                     let recoveryOwned = self.client.isStarted
-                        || self.recoveryWorkItem != nil
+                        || self.recoveryTask != nil
                         || self.restartPending
                     self.updateStatus {
                         if recoveryOwned {
@@ -783,10 +783,12 @@ package final class TrainerBackendSession {
         if !manual { automaticRecoveryAttempts += 1 }
         let attempt = automaticRecoveryAttempts
         let delay: TimeInterval = manual ? 0.05 : (attempt <= 1 ? 0.25 : 0.8)
-        let item = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.recoveryWorkItem = nil
-            guard !self.terminationRequested else { return }
+        let deadline = ContinuousClock.now + .seconds(delay)
+        recoveryTask = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) }
+            catch { return }
+            guard !Task.isCancelled, let self, !self.terminationRequested else { return }
+            self.recoveryTask = nil
             do {
                 try self.startClient(clearStatus: false, recoveryNotice: manual ? "host.backend.notice.restarted" : "host.backend.notice.recovered")
             } catch {
@@ -804,13 +806,11 @@ package final class TrainerBackendSession {
                 }
             }
         }
-        recoveryWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     private func cancelRecovery() {
-        recoveryWorkItem?.cancel()
-        recoveryWorkItem = nil
+        recoveryTask?.cancel()
+        recoveryTask = nil
     }
 
     private func hostClientFailurePresentation(_ failure: BackendFailure) -> String {
@@ -877,7 +877,7 @@ extension TrainerBackendSession {
         guard !preparingWorker, let configuration else { throw Failure.busy }
         let generation = lifecycleID
         func admit() throws {
-            guard !terminationRequested, !restartPending, recoveryWorkItem == nil, generation == lifecycleID,
+            guard !terminationRequested, !restartPending, recoveryTask == nil, generation == lifecycleID,
                   hasTargetOwnership,
                   client.canHandOff, !status.busy, (client.isRunning || (rollback && startupFailed)) else {
                 throw Failure.busy
