@@ -142,6 +142,7 @@ class ResourceMutations(unittest.TestCase):
         assert {first["value"], second["value"]} == {1, 2}
         for row in (first, second):
             assert row["pathAmbiguous"] and not row["editable"] and row["reason"]
+            assert row["readOnlyReason"]
             refusal = self.stage(row["id"], "set", node("number", 7), ok=False)
             assert (refusal["code"], refusal["presentation"]) == ("invalid_request", "hades2.saveEditor.error.typedLuaMutation")
         sibling, = self.browse("OtherCount")
