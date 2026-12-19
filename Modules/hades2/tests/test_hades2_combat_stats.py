@@ -297,6 +297,16 @@ def test_combat_stats():
                 assert abs(state["stats"][stat]["value"] - expected) < 0.0001
                 assert state["stats"][stat]["locked"] is False
 
+            # This speed overrides the existing coefficient, unlike the relative hero speeds.
+            projectile = "enemyProjectileSpeed"
+            locked = adapter.execute("set_stat", {"stat": projectile, "locked": True})
+            assert locked["stats"][projectile] == {"value": 42, "target": 42, "locked": True}
+            transport.evaluate('assert(GetTotalHeroTraitValue("EnemyProjectileSpeedMultiplier", { IsMultiplier = true }) == 0.42)')
+            assert set_stat(projectile, 100)["target"] == 100
+            transport.evaluate('assert(GetTotalHeroTraitValue("EnemyProjectileSpeedMultiplier", { IsMultiplier = true }) == 1)')
+            assert set_stat(projectile) == {"value": 42, "locked": False}
+            transport.evaluate('assert(GetTotalHeroTraitValue("EnemyProjectileSpeedMultiplier", { IsMultiplier = true }) == 0.42)')
+
             targets = {"dashInterval": 0.74, "attackRange": 200, "specialRange": 150,
                        "manaCost": 50, "enemyProjectileSpeed": 30}
             for stat, target in targets.items():

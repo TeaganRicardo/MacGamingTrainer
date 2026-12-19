@@ -1,5 +1,18 @@
 import Foundation
 
+/// Only structured rows explicitly declared as relative scales use this display contract.
+func relativePercentSaveRow(_ row: SaveObject, basis: String, encoded: NSNumber) -> SaveObject {
+    var result = row
+    let locale = Locale(identifier: "en_US_POSIX")
+    // Use the shortest round-trip spelling of the stored factor, not a rounded UI value.
+    guard let legacy = Decimal(string: String(encoded.doubleValue), locale: locale), !legacy.isNaN else { return row }
+    var percent = legacy * 100
+    guard !percent.isNaN else { return row }
+    result["displayValue"] = NSDecimalString(&percent, locale) + "%"
+    result["relativePercentBasis"] = basis
+    return result
+}
+
 enum SaveEditorRefusal {
     case unknownDetail, unsupportedEdit, emptyDraft
 

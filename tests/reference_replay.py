@@ -79,6 +79,7 @@ def replay(session_for):
             connected=True,
             enabled=True,
             gold=gold,
+            sampleScale=1, sampleChance=25, sampleOutput=80,
             ready=not blocked,
             recovery=pending if blocked else None,
             lateRejected=late,

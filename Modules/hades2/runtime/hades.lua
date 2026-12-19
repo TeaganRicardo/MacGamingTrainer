@@ -1351,14 +1351,14 @@ if __MacGamingTrainerV1 == nil then
     if type(hero) ~= "table" or hero.ObjectId == nil or type(GetBaseDataValue) ~= "function" or type(GetUnitDataValue) ~= "function" then return nil end
     local okBase, base = pcall(GetBaseDataValue, { Type = "Unit", Name = "_PlayerUnit", Property = "Speed" })
     local okCurrent, current = pcall(GetUnitDataValue, { Id = hero.ObjectId, Property = "Speed" })
-    if okBase and okCurrent and finite(base) and base ~= 0 and finite(current) then return current / base * 100 end
+    if okBase and okCurrent and finite(base) and base > 0 and finite(current) then return current / base * 100 end
     return nil
   end
   local function currentWeaponVelocityPercent(hero, weaponName)
     if type(hero) ~= "table" or hero.ObjectId == nil or type(GetBaseDataValue) ~= "function" or type(GetWeaponDataValue) ~= "function" then return nil end
     local okBase, base = pcall(GetBaseDataValue, { Type = "Weapon", Name = weaponName, Property = "SelfVelocity" })
     local okCurrent, current = pcall(GetWeaponDataValue, { Id = hero.ObjectId, WeaponName = weaponName, Property = "SelfVelocity" })
-    if okBase and okCurrent and finite(base) and base ~= 0 and finite(current) then return current / base * 100 end
+    if okBase and okCurrent and finite(base) and base > 0 and finite(current) then return current / base * 100 end
     return nil
   end
   local function currentSprintSpeedPercent(hero) return currentWeaponVelocityPercent(hero, "WeaponSprint") end
@@ -1644,7 +1644,6 @@ if __MacGamingTrainerV1 == nil then
     end
     local function radiusValue(hero, support)
       if not support.castRadius or not radiusAvailable() then return nil end
-      if radiusActive() then return M.statRuntime.castRadius.target end
       local base, current = baseRadius(), readRadius(hero)
       if not finite(base) or base <= 0 or not finite(current) then return nil end
       return current / base * 100
@@ -4272,10 +4271,20 @@ if __MacGamingTrainerV1 == nil then
   end
   local function statState(stat, hero, support)
     local entry = statRegistry and statRegistry[stat] or nil
-    local value = nil
-    if entry and entry.value then
-      local ok, result = pcall(entry.value, hero, support)
-      if ok and finite(result) then value = result end
+    local value, observedPercent
+    local read = entry and (entry.measurePercent or entry.value)
+    if read then
+      local ok, result = pcall(read, hero, support)
+      if ok and finite(result) then
+        if entry.measurePercent then
+          -- A native bonus is already included in this measurement. Only
+          -- the Trainer layer belongs in the editor and in lock-only writes.
+          observedPercent = result
+          value = M.statTargets[stat] or 100
+        else
+          value = result
+        end
+      end
     end
     local target = M.statLocks[stat]
     local locked = target ~= nil
@@ -4283,7 +4292,7 @@ if __MacGamingTrainerV1 == nil then
       local ok, active = pcall(entry.active, hero, value)
       locked = ok and active == true
     end
-    return { value = value, target = locked and target or nil, locked = locked }
+    return { value = value, observedPercent = observedPercent, target = locked and target or nil, locked = locked }
   end
   local function statAvailableMap(support)
     local result = {}
@@ -13840,27 +13849,27 @@ if __MacGamingTrainerV1 == nil then
     moveSpeed = {
       available = M.runtimeOwners.heroAvailable, install = installMoveSpeedLock, release = releaseMoveSpeedLock, min = 10, max = 1000,
       support = function() return type(SetUnitProperty) == "function" end,
-      value = function(hero) return M.statTargets.moveSpeed or currentMoveSpeedPercent(hero) or 100 end,
+      measurePercent = currentMoveSpeedPercent,
     },
     sprintSpeed = {
       available = M.runtimeOwners.heroAvailable, install = installSprintSpeedLock, release = releaseSprintSpeedLock, min = 10, max = 1000,
       support = function() return type(SetWeaponProperty) == "function" end,
-      value = function(hero) return M.statTargets.sprintSpeed or currentSprintSpeedPercent(hero) or 100 end,
+      measurePercent = currentSprintSpeedPercent,
     },
     dashSpeed = {
       available = M.runtimeOwners.heroAvailable, install = installDashSpeedLock, release = releaseDashSpeedLock, min = 10, max = 1000,
       support = function() return type(SetWeaponProperty) == "function" and type(GetBaseDataValue) == "function" and type(GetWeaponDataValue) == "function" end,
-      value = function(hero) return M.statTargets.dashSpeed or currentDashSpeedPercent(hero) or 100 end,
+      measurePercent = currentDashSpeedPercent,
     },
     attackSpeed = {
       available = M.runtimeOwners.heroAvailable, install = installAttackSpeedLock, release = releaseAttackSpeedLock, min = 10, max = 1000,
       support = function() return type(ApplyUnitPropertyChanges) == "function" and type(WeaponData) == "table" and type(WeaponSets) == "table" and type(WeaponSets.HeroPrimarySecondaryWeapons) == "table" end,
-      value = function(hero) return M.statTargets.attackSpeed or currentAttackSpeedPercent(hero) or 100 end,
+      measurePercent = currentAttackSpeedPercent,
     },
     castRadius = {
       install = M.castStats.installRadius, release = M.castStats.releaseRadius, min = 10, max = 1000,
       available = M.castStats.radiusAvailable, support = M.castStats.radiusSupported,
-      value = M.castStats.radiusValue, active = M.castStats.radiusActive,
+      measurePercent = M.castStats.radiusValue, active = M.castStats.radiusActive,
     },
     castDuration = {
       install = M.castStats.installDuration, release = M.castStats.releaseDuration, min = 0.3, max = 30,
@@ -15722,6 +15731,7 @@ if __MacGamingTrainerV1 == nil then
         if not available[stat] then error("Stat owner is unavailable") end
         if locked and value == nil then
           value = statState(stat, M.runtimeOwners.hero(), support).value
+          if value == nil then error("Stat reading is unavailable") end
         end
         if not finite(value) then error("Stat value must be finite") end
         if entry.integer and value % 1 ~= 0 then error("Stat value must be an integer") end

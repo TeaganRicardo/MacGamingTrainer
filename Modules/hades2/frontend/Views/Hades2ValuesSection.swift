@@ -348,26 +348,48 @@ struct Hades2ValuesSection: View {
         return text("hades2.workbench.unavailable")
     }
 
+    @ViewBuilder
     private func editableStatMetric(stat: String, text: Binding<String>, focus: EditField,
         suffix: String, locked: Bool) -> some View {
         let definition = Hades2CheatCatalog.definition(id: stat)!
-        return TrainerStatMetricCard(
+        let reading = model.values.observedStatPercents[stat].map { Hades2DraftText.compactNumber($0) + "%" }
+        let card = TrainerStatMetricCard(
             title: definition.label.resolve(using: localization),
             icon: definition.icon,
             tint: statTint(stat),
             text: text,
             focus: $focusedField,
             focusValue: focus,
-            suffix: suffix,
+            suffix: reading.map { suffix + " → " + $0 } ?? suffix,
             locked: locked,
             supported: model.values.statSupport[stat] != false,
             available: model.values.statAvailable[stat] != false,
             editable: model.canEditStat(stat),
-            lockEnabled: locked || model.statValue(stat) != nil,
+            lockEnabled: model.canLockStat(stat),
             observed: model.statValue(stat) != nil,
             onLock: { model.lockStat(stat, locked: !locked) },
             onCommit: model.textCompletion(.stat(stat), localization: localization)
         )
         .environment(\.trainerUnavailableFieldHelp, statUnavailableHelp(stat))
+        if Hades2TrainerModel.relativeStats.contains(stat) {
+            let detail = localization.string("hades2.stat.measurement", arguments: [reading ?? "—"])
+            card
+                .help(detail)
+                .accessibilityHint(Text(detail))
+                .contextMenu {
+                    Text(detail)
+                    Divider()
+                    Button(localization.string("hades2.stat.resetMultiplier")) {
+                        model.setStat(stat, text: "100")
+                    }
+                    .disabled(!model.canEditStat(stat) || model.statValue(stat) == 100)
+                    Button(localization.string("hades2.stat.clearMultiplier")) {
+                        model.clearRelativeStat(stat)
+                    }
+                    .disabled(!model.canClearRelativeStat(stat))
+                }
+        } else {
+            card
+        }
     }
 }

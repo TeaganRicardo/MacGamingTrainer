@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Independent UI-percent expectations; no application, games or product packaging."""
+
+from pathlib import Path
+import subprocess
+import tempfile
+
+MGT_PLATFORM = "both"
+
+ROOT = Path(__file__).resolve().parents[1]
+CASES = r"""
+import Foundation
+let en = Locale(identifier: "en_US")
+let de = Locale(identifier: "de_DE")
+let factor = TrainerPercentField(.relativeScale, encodedAs: .factor, basis: "sample",
+                                 percent: 0...10000, reset: 100)
+let percent = TrainerPercentField(.relativeScale, encodedAs: .percentage, basis: "sample", percent: 0...1000)
+let probability = TrainerPercentField(.absoluteProbability, encodedAs: .percentage, basis: "roll", percent: 0...100)
+let wholeFactor = TrainerPercentField(.relativeScale, encodedAs: .factor, basis: "count", percent: 100...2000, step: 100)
+func reject(_ f: TrainerPercentField, _ s: String, _ expected: TrainerPercentField.InputError,
+            locale: Locale = Locale(identifier: "en_US")) {
+    do { _ = try f.parse(s, locale: locale); fatalError("accepted \(s)") }
+    catch { precondition(error as? TrainerPercentField.InputError == expected, "\(s): \(error)") }
+}
+func expect(_ f: TrainerPercentField, _ input: String, _ number: Double, _ text: String, locale: Locale = Locale(identifier: "en_US")) throws {
+    let result = try f.parse(input, locale: locale)
+    precondition(result == number && f.display(result) == text, "\(input) -> \(result) -> \(f.display(result))")
+}
+for (anchors, step) in [([0.1, 0.5, 1, 2, 5], 0.1), ([0.25, 0.5, 1, 2, 3], 0.05)] {
+    let mapping = TrainerSliderMapping.anchoredLogarithmic(values: anchors, step: step)
+    let tick = mapping.value(at: mapping.position(for: 0.3))
+    precondition(tick == 0.3 && TrainerPercentField.gameSpeed.display(tick) == "30%")
+    precondition(mapping.value(at: 0) == anchors.first && mapping.value(at: 1) == anchors.last)
+}
+try expect(factor, "150", 1.5, "150%")
+try expect(factor, " １５０％ ", 1.5, "150%")
+try expect(factor, "236%", 2.36, "236%")
+try expect(factor, "0.05%", 0.0005, "0.05%")
+try expect(factor, "125.55", 1.2555, "125.55%")
+try expect(factor, "125,55%", 1.2555, "125.55%", locale: de)
+try expect(factor, "  ", 1, "100%")
+try expect(factor, "10000%", 100, "10000%")
+try expect(percent, "80.1234%", 80.1234, "80.1234%")
+try expect(percent, "150", 150, "150%")
+try expect(probability, "0", 0, "0%")
+try expect(wholeFactor, "200%", 2, "200%")
+for (input, encoded, display) in [("25%", 0.25, "25%"), ("112.5%", 1.125, "112.5%"),
+                                  ("236%", 2.36, "236%"), ("0%", 0, "0%"), ("800%", 8, "800%")] {
+    try expect(.gameSpeed, input, encoded, display)
+}
+precondition(TrainerPercentField.gameSpeed.offset(1.125, by: 10) == 1.225)
+precondition(TrainerPercentField.gameSpeed.offset(1.2, by: -10) == 1.1)
+precondition(TrainerPercentField.gameSpeed.offset(8, by: 10) == 8.1)
+precondition(TrainerPercentField.gameSpeed.offset(0, by: -10) == 0)
+precondition(TrainerPercentField.wholeGameSpeed.offset(0.25, by: -10) == 0.25)
+try expect(.gameSpeed, "", 1, "100%")
+try expect(.wholeGameSpeed, "", 1, "100%")
+try expect(.wholeGameSpeed, "25%", 0.25, "25%")
+try expect(.wholeGameSpeed, "125%", 1.25, "125%")
+reject(.wholeGameSpeed,"112.5%",.invalidStep)
+reject(.wholeGameSpeed,"0%",.outsideRange)
+reject(factor,"1.000000000000000000001%",.invalid)
+precondition(TrainerPercentField.wholeGameSpeed.display(1.125)=="112.5%")
+precondition(TrainerPercentField.wholeGameSpeed.display(2.675)=="267.5%")
+
+reject(probability, "150", .outsideRange)
+reject(wholeFactor, "150%", .invalidStep)
+reject(wholeFactor, "99.9999999999999999%", .outsideRange)
+for text in ["", "%", "50%%", "infinity", "nan", "1e900", "1,234.5", "10,000", "1 000", "++4", "١٢٣", "40%5"] {
+    reject(percent, text, .invalid)
+}
+for text in ["2×", "2x", "2X"] { reject(factor, text, .legacyFactor(percent: "200")) }
+for input in ["100","150","200"] {
+    let first = try factor.parse(input) * 80, second = try percent.parse(input) * 80 / 100
+    precondition(first == second)
+}
+print("passed percentage encodings, boundaries, legacy units, locale, invalid input and round trips")
+"""
+
+
+def main():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        script = root / "main.swift"
+        script.write_text(CASES)
+        subprocess.run(
+            [
+                "swiftc",
+                "-package-name",
+                "Trainer",
+                str(ROOT / "Sources/Core/Input/TrainerPercentField.swift"),
+                str(ROOT / "Sources/Core/UI/Primitives/TrainerSliderMapping.swift"),
+                str(script),
+                "-o",
+                str(root / "test"),
+            ],
+            check=True,
+        )
+        subprocess.run([str(root / "test")], check=True)
+
+
+if __name__ == "__main__":
+    main()
