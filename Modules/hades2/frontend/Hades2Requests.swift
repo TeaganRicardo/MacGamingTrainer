@@ -18,9 +18,14 @@ extension Hades2TrainerModel {
         let setting = request.command == .setDesired || request.command == .setBoonRarityDesired
             || request.command == .setGatheringDesired || request.command == .setChaosGateDesired
         let foregroundObservation = interaction == .observation
-        if foregroundObservation { foregroundObservationPending = true }
-        else if setting { pendingSettings += 1 }
-        else { pendingOtherRequests += 1 }
+        if foregroundObservation {
+            foregroundObservationPending = true
+            foregroundSceneNeedsRefresh = true
+        } else if setting {
+            pendingSettings += 1
+        } else {
+            pendingOtherRequests += 1
+        }
         if interaction.blocksFollowingAction { pendingBlockingRequests += 1 }
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
         projectRequests()
@@ -41,6 +46,7 @@ extension Hades2TrainerModel {
             // here, so a later transport/recovery failure is a new event.
             reply: { [weak self] reply in
                 if let self {
+                    if observesMaterials { self.acceptForegroundSceneObservation(reply) }
                     if reply.success, let previousFailureReceiptID,
                        self.notices.transientFailureReceiptID == previousFailureReceiptID {
                         self.notices.errorToken = nil
@@ -56,14 +62,29 @@ extension Hades2TrainerModel {
                     if self.materials.activeStatusRequestID == identity { self.materials.activeStatusRequestID = nil }
                     if interaction.blocksFollowingAction { self.pendingBlockingRequests -= 1 }
                     if repeatableSpawn { self.pendingRepeatableSpawns -= 1 }
-                    if foregroundObservation { self.foregroundObservationPending = false }
-                    else if setting { self.pendingSettings -= 1 }
-                    else { self.pendingOtherRequests -= 1 }
+                    if foregroundObservation {
+                        self.foregroundObservationPending = false
+                    } else if setting {
+                        self.pendingSettings -= 1
+                    } else {
+                        self.pendingOtherRequests -= 1
+                    }
                     self.projectRequests()
                 }
                 completion?(success)
             }
         )
+    }
+
+    /// A transport receipt alone does not refresh an old selection. The
+    /// current target's room snapshot must already have reached its owner.
+    private func acceptForegroundSceneObservation(_ reply: BackendReply) {
+        guard foregroundSceneNeedsRefresh, reply.success, backendSession.acceptsCurrentReply(reply),
+              let result = reply.result else { return }
+        if result["connected"] as? Bool != false, result["hasCurrentRuntimeObservations"] as? Bool != false,
+           Hades2StatePatch.decodeWorldActions(result["worldActions"]) != nil {
+            foregroundSceneNeedsRefresh = false
+        }
     }
 
     /// The model never embeds localized copy. Notices and errors carry a token

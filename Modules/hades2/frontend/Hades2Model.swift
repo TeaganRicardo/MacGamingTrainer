@@ -34,6 +34,8 @@ final class Hades2TrainerModel: TrainerHostModel {
     private(set) var editGeneration: UInt64 = 0
     var activeRequestInteraction: (id: UUID, kind: TrainerRequestInteraction)?
     var foregroundObservationPending = false
+    var foregroundSceneNeedsRefresh = false
+    var waitingForForegroundScene: Bool { foregroundObservationPending || foregroundSceneNeedsRefresh }
     var pendingBlockingRequests = 0
     @ObservationIgnored var pendingSettings = 0
     @ObservationIgnored var pendingOtherRequests = 0
@@ -100,9 +102,9 @@ final class Hades2TrainerModel: TrainerHostModel {
     func permitsSceneAction(_ use: Availability) -> Bool {
         switch use {
         case .admission:
-            !requiresTargetRestart && canAcceptActionRequest(waitingForObservation: foregroundObservationPending)
+            !requiresTargetRestart && canAcceptActionRequest(waitingForObservation: waitingForForegroundScene)
         case .presentation:
-            !foregroundObservationPending && permitsAction(use)
+            !waitingForForegroundScene && permitsAction(use)
         }
     }
 
@@ -302,7 +304,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     func hostDidBecomeActive() {
         // The game can consume a one-shot without resetting its Lua runtime.
         guard connected,
-              status == "waiting" || rooms.worldOccurrence != nil,
+              status == "waiting" || rooms.worldOccurrence != nil || foregroundSceneNeedsRefresh,
               backendAvailable,
               !busy, pendingBlockingRequests == 0, !foregroundObservationPending,
               !exiting, !terminationRequestedFromHost else { return }
@@ -397,6 +399,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         values.retireSupport()
         traits.retire()
         rooms.retireTargets()
+        foregroundSceneNeedsRefresh = false
         invalidateTextEdits()
         pid = nil
         // Empty means "not detected yet"; the connection detail resolves that as
@@ -475,6 +478,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         if patch.connected == false || targetChanged {
             materials.retire()
             rooms.retireTargets()
+            foregroundSceneNeedsRefresh = false
             boonCatalog.retireLiveCatalog()
         } else if !connected {
             boonCatalog.clearGeneration()

@@ -49,6 +49,15 @@ for raw in sys.stdin:
         deadline = time.monotonic() + 5
         while not release.exists() and time.monotonic() < deadline:
             time.sleep(0.005)
+    if req['command'] == 'status' and pathlib.Path(__file__).with_suffix('.reject_foreground_probe').exists():
+        print(json.dumps({
+            'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+            'moduleProtocolVersion': __MGT_MODULE_PROTOCOL__, 'gameID': args.game, 'ok': False,
+            'targetScope': {'kind': 'process', 'pid': result['pid']},
+            'error': {'code': 'fixture_foreground_failed', 'presentation': 'fixture.foreground.failed',
+                      'presentationArguments': []},
+        }), flush=True)
+        continue
     for command, fixture in [('status', 'foreground_probe'), ('spawn_reward', 'foreground_follower')]:
         if req['command'] == command and pathlib.Path(__file__).with_suffix('.hold_' + fixture).exists():
             release = pathlib.Path(__file__).with_suffix('.release_' + fixture)
@@ -1067,7 +1076,7 @@ struct Main {
                 fail("missing original fixture observation")
             }
             var previous = roomReport(4141, scope: "foreground-old")
-            previous["capabilities"] = ["worldActions": true, "spawnReward": true]
+            previous["capabilities"] = ["worldActions": true, "spawnReward": true, "matureGarden": true]
             observedModel.applyBackendPayload(previous)
             observedModel.boonCatalog.boons = [makeBoon(id: reward, group: "pickup")]
             var current = previous
@@ -1092,6 +1101,8 @@ struct Main {
             waitFor("foreground fixture controls did not mount") {
                 enabled("Fixture reward") == true && enabled("Fixture occurrence") == true && mounts.count == 1
             }
+            check(observedModel.canMatureGarden && observedModel.canSelectWorldExitTarget,
+                  "foreground fixture did not arm both stale scope controls")
             let pauseIdentity = observedModel.settingPause
             let probeHold = worker.deletingPathExtension().appendingPathExtension("hold_foreground_probe")
             let probeRelease = worker.deletingPathExtension().appendingPathExtension("release_foreground_probe")
@@ -1112,8 +1123,8 @@ struct Main {
             check(mounts.count == 1 && observedModel.settingPause === pauseIdentity && !pauseIdentity.visiblyBlocked,
                   "foreground status remounted or dimmed the unrelated control")
             check(!observedModel.toggleNextOccurrence() && !observedModel.toggleSelectedWorldExit()
-                    && !observedModel.matureGarden(),
-                  "a scoped action accepted stale foreground state")
+                    && !observedModel.matureGarden() && !observedModel.canSelectWorldExitTarget,
+                  "a scoped action or selector accepted stale foreground state")
             observedModel.hostDidBecomeActive()
             var writeResult: Bool?
             check(observedModel.spawnBoon(reward, completion: { writeResult = $0 }),
@@ -1140,6 +1151,45 @@ struct Main {
             for url in [probeHold, probeRelease, writeHold, writeRelease] {
                 try FileManager.default.removeItem(at: url)
             }
+            let rejected = worker.deletingPathExtension().appendingPathExtension("reject_foreground_probe")
+            try Data().write(to: rejected)
+            observedModel.hostDidBecomeActive()
+            waitFor("failed foreground status did not settle") {
+                sent() == ["status", "spawn_reward", "status"] && !observedModel.busy
+                    && observedModel.backendStatus.errorCode == "fixture_foreground_failed"
+            }
+            check(observedModel.waitingForForegroundScene && observedModel.canSpawnBoon(reward)
+                    && !observedModel.toggleNextOccurrence() && !observedModel.canSelectWorldExitTarget,
+                  "a failed status exposed the old lease or blocked the unrelated action")
+            try FileManager.default.removeItem(at: rejected)
+
+            var sparse = current
+            sparse.removeValue(forKey: "worldActions")
+            try JSONSerialization.data(withJSONObject: sparse).write(to: observation)
+            observedModel.hostDidBecomeActive()
+            waitFor("foreground retry with sparse results did not settle") {
+                sent() == ["status", "spawn_reward", "status", "status"] && !observedModel.busy
+            }
+            check(observedModel.waitingForForegroundScene && observedModel.canSpawnBoon(reward)
+                    && observedModel.rooms.worldOccurrence?.leaseToken == "foreground-fresh-occurrence"
+                    && !observedModel.toggleNextOccurrence() && !observedModel.canSelectWorldExitTarget,
+                  "a sparse status treated the old lease as a fresh observation")
+
+            var recovered = current
+            guard var freshWorld = recovered["worldActions"] as? [String: Any] else {
+                fail("missing replacement world snapshot")
+            }
+            freshWorld.removeValue(forKey: "occurrence")
+            recovered["worldActions"] = freshWorld
+            try JSONSerialization.data(withJSONObject: recovered).write(to: observation)
+            observedModel.refreshFromHost()
+            waitFor("a fresh manual status did not reopen the world selectors") {
+                sent() == ["status", "spawn_reward", "status", "status", "status"] && !observedModel.busy
+                    && !observedModel.waitingForForegroundScene && observedModel.canSelectWorldExitTarget
+                    && observedModel.canSelectWorldOccurrenceTarget && observedModel.rooms.worldOccurrence == nil
+            }
+            check(mounts.count == 1 && observedModel.settingPause === pauseIdentity,
+                  "retry or recovery remounted the unrelated control")
             try originalObservation.write(to: observation)
             observedModel.applyBackendPayload(original)
             observedModel.rooms.retireTargets()

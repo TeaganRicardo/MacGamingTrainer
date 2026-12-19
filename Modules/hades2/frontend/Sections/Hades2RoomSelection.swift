@@ -124,13 +124,15 @@ extension Hades2TrainerModel {
         return exit.defaultChoice != nil
     }
     var canSelectWorldExit: Bool {
-        worldActionsSupported && !rooms.worldActionExits.isEmpty
+        worldActionsSupported && !waitingForForegroundScene && !rooms.worldActionExits.isEmpty
     }
     var canSelectWorldOccurrence: Bool {
-        worldActionsSupported && (!rooms.occurrenceTargets.isEmpty || rooms.activeWorldOccurrenceTarget != nil)
+        worldActionsSupported && !waitingForForegroundScene
+            && (!rooms.occurrenceTargets.isEmpty || rooms.activeWorldOccurrenceTarget != nil)
     }
     var canSelectWorldOccurrenceTarget: Bool {
-        worldActionsSupported && rooms.activeWorldOccurrenceTarget == nil && !rooms.occurrenceTargets.isEmpty
+        worldActionsSupported && !waitingForForegroundScene
+            && rooms.activeWorldOccurrenceTarget == nil && !rooms.occurrenceTargets.isEmpty
     }
     var selectedWorldExitActionUnavailable: TrainerTextToken? { selectedWorldExitActionUnavailable(for: .admission) }
     func selectedWorldExitActionUnavailable(for use: Availability) -> TrainerTextToken? {

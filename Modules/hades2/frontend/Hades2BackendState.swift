@@ -553,7 +553,7 @@ struct Hades2StatePatch {
         )
     }
 
-    private static func decodeWorldActions(_ raw: Any?) -> Hades2WorldActionsSnapshot? {
+    static func decodeWorldActions(_ raw: Any?) -> Hades2WorldActionsSnapshot? {
         guard let row = raw as? [String: Any],
               let rawExits = row["exits"] as? [[String: Any]] else { return nil }
         let exits = rawExits.compactMap { exit -> Hades2WorldExit? in
