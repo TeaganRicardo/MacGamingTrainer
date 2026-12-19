@@ -33,6 +33,6 @@ func saveReadonlyScope() throws {
     }
     try JSONSerialization.data(withJSONObject: [
         "baselineGeneration": generation, "workspaceId": workspaceID,
-        "sourceSHA256": opened["sourceSHA256"]!, "answers": answers,
+        "sourceSHA256": opened["sourceSHA256"]!, "domains": opened["domains"]!, "answers": answers,
     ]).write(to: base.appendingPathComponent("scope-replies.json"))
 }

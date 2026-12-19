@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from hades_save import Entries, RawNumber, build_save
+from hades_save import Entries, RawNumber, build_save, root_state
 
 DATA = Path(__file__).resolve().parents[2] / "data"
 
@@ -72,3 +72,12 @@ def relationship_index_save():
                 "AssistUnlocks": dict.fromkeys(ids["traits"], True),
                 "Gift": {key: {"Value": 1, "NewTraits": [assist]} for key in ids["characters"]}}
     return build_save(state={"GameState": complete})
+
+
+def duplicate_equipment_state():
+    native = root_state()
+    native["GameState"]["UnknownFutureField"] = Entries([
+        ("Duplicate", 1), ("Duplicate", 2), (True, "bool"), (1, "numeric"), ("Last", 3),
+    ])
+    native["GameState"]["WeaponUnlocks"] = {"SwordWeapon": Entries([(2, 1), (2, 2), (3, "malformed")])}
+    return native

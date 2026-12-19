@@ -10,7 +10,9 @@ import shutil
 import tempfile
 
 from hades_save import Entries, build_save, root_state
-from hades_save_page_samples import balances_save, narrative_save, relationship_index_save, relationships_save, runs_save
+from hades_save_page_samples import (
+    balances_save, duplicate_equipment_state, narrative_save, relationship_index_save, relationships_save, runs_save,
+)
 
 
 def purpose_state():
@@ -193,6 +195,46 @@ def purpose_pages(read):
     print("hades_save_readonly_ordinary_advanced_boundaries_ok")
 
 
+def default_owner_pages(exchange):
+    domains = ("all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history")
+    requests = dict([
+        *(query(domain, domain, language="zh-CN") for domain in (*domains, "advanced")),
+        query("global", "all", language="en", limit=200),
+        query("equipment-all", "equipment", language="en", limit=200),
+        query("equipment-first", "equipment", language="en", limit=1),
+        query("global-mirror", "all", language="en", query="影子袭击"),
+        query("progress-mirror", "progression", language="en", query="影子袭击"),
+    ])
+    opened = exchange(build_save(), requests)
+    assert opened["domains"] == [*domains, "advanced"]
+    pages = {label: answer["result"] for label, answer in opened["answers"].items()}
+    for domain in (*domains, "advanced"):
+        rows = pages[domain]["rows"]
+        assert rows, domain
+        assert all(row["editable"] and row["ownerId"] and row["groupId"] and "set" in row["operations"]
+                   for row in rows), domain
+
+    global_ids = {row["id"] for row in pages["global"]["rows"]}
+    assert {"resource:MetaPoints", "mirror:1", "aspectSelection:SwordWeapon"} <= global_ids
+    for label in ("global-mirror", "progress-mirror"):
+        assert any(row["id"] == "mirror:1" for row in pages[label]["rows"])
+
+    complete = pages["equipment-all"]["rows"]
+    sword = next(row for row in complete if row["id"] == "aspectSelection:SwordWeapon")
+    assert len(sword["choices"]) == 4
+    assert all(set(choice["descriptions"]) == {"en", "zh-CN"} and all(choice["descriptions"].values())
+               for choice in sword["choices"])
+    first = pages["equipment-first"]
+    owner = first["rows"][0]["ownerId"]
+    assert first["rows"] == [row for row in complete if row["ownerId"] == owner]
+    assert first["nextOffset"] == first["offset"] + first["limit"]
+    duplicates = exchange(build_save(state=duplicate_equipment_state()), dict([query("ranks", "equipment")]))
+    assert "aspectRank:SwordWeapon:2" not in {
+        row["id"] for row in duplicates["answers"]["ranks"]["result"]["rows"]
+    }
+    print("hades_save_readonly_default_owner_pages_ok")
+
+
 def verify_page_case(exchange, name, original, case):
     assert case["queries"].keys() == case["results"].keys()
     envelope = exchange(original, case["queries"])
@@ -281,5 +323,6 @@ def exercise(binary):
 
         for check in (narrative_pages, grouped_pages, purpose_pages):
             check(read)
+        default_owner_pages(exchange)
         captured_pages(exchange)
         equipment_pages(exchange)
