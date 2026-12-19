@@ -70,10 +70,21 @@ def _assemble_executable(destination: Path, slices: list[Path]) -> None:
 
 def build_swiftpm_products(selection: dict, contents: Path, root: Path) -> None:
     """Build one selected package graph per architecture and stage only its App and workers."""
+    from build_inputs import runtime_source_files
     from swift_module_layout import SWIFT_APP_MODULE
 
+    # An implicit SwiftPM directory scan also compiles untracked files. Supply the
+    # same indexed source lists as a direct build, relative to each package target.
+    targets = [path for module in selection["frontend"]["swift"]["modules"]
+               if module["role"] != "app" for path in module["sources"]]
+    targets.extend(f"{module['moduleDirectory']}/worker" for module in selection["modules"])
+    inputs = {
+        path: [file.relative_to(root / path).as_posix() for file in runtime_source_files(root, root / path)
+               if file.suffix == ".swift"]
+        for path in targets
+    }
     modules = ",".join(selection["moduleIDs"])
-    environment = dict(os.environ, MGT_SWIFTPM_MODULES=modules)
+    environment = dict(os.environ, MGT_SWIFTPM_MODULES=modules, MGT_SWIFTPM_SOURCES=json.dumps(inputs))
     directories = []
     for arch in selection["frontend"]["architectures"]:
         # The selected catalog changes the App even when its product name is unchanged.
