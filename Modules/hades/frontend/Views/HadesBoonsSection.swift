@@ -58,7 +58,7 @@ struct HadesBoonsSection: View {
             HStack(spacing: 8) {
                 TrainerCheckboxControl(
                     title: text("hades.rarity.forceLegendary"),
-                    isOn: model.effectiveBoonForceLegendary,
+                    isOn: model.settings.effectiveBoonForceLegendary,
                     enabled: forceReason == nil,
                     onChange: model.setBoonForceLegendary
                 )
@@ -67,7 +67,7 @@ struct HadesBoonsSection: View {
                 .accessibilityIdentifier("hades.feature.forceLegendary")
                 TrainerCheckboxControl(
                     title: text("hades.rarity.forceDuo"),
-                    isOn: model.effectiveBoonForceDuo,
+                    isOn: model.settings.effectiveBoonForceDuo,
                     enabled: forceReason == nil,
                     onChange: model.setBoonForceDuo
                 )
@@ -76,7 +76,7 @@ struct HadesBoonsSection: View {
                 .accessibilityIdentifier("hades.feature.forceDuo")
             }
             Picker(text("hades.minimumRarity"), selection: Binding(
-                get: { model.effectiveBoonRarityTarget },
+                get: { model.settings.effectiveBoonRarityTarget },
                 set: model.setBoonRarityTarget
             )) {
                 ForEach(["Common", "Rare", "Epic", "Heroic"], id: \.self) { rarity in
@@ -89,7 +89,7 @@ struct HadesBoonsSection: View {
             TrainerShortcutBadgeSlot(text: model.shortcutText(.boonRarityEnabled))
             TrainerToggleControl(
                 title: title,
-                isOn: model.isEnabled(.boonRarityEnabled),
+                isOn: model.settings.isEnabled(.boonRarityEnabled),
                 enabled: controlState.isInteractive,
                 helpText: controlState.helpText,
                 tint: controlState.indicatorColor,

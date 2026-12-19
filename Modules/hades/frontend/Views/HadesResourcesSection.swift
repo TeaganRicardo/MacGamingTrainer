@@ -46,10 +46,10 @@ struct HadesResourcesSection: View {
 
     private func repairSelectedResource() {
         if filteredResources.contains(where: { $0.id == selectedResource })
-            && (model.resources.isEmpty || model.resources[selectedResource] != nil) {
+            && (model.balances.resources.isEmpty || model.balances.resources[selectedResource] != nil) {
             return
         }
-        selectedResource = filteredResources.first(where: { model.resources[$0.id] != nil })?.id
+        selectedResource = filteredResources.first(where: { model.balances.resources[$0.id] != nil })?.id
             ?? filteredResources.first?.id
             ?? ""
     }
@@ -69,7 +69,7 @@ struct HadesResourcesSection: View {
                         ),
                         shortcutText: model.shortcutText(shortcut)
                     ) {
-                        model.setFeature(toggle, value: !model.isEnabled(toggle))
+                        model.setFeature(toggle, value: !model.settings.isEnabled(toggle))
                     }
                     .environment(\.trainerDraftGeneration, model.profileDraftGeneration)
                     .environment(\.trainerUnavailableFieldHelp,
@@ -79,7 +79,7 @@ struct HadesResourcesSection: View {
             .trainerShortcutBadgeLane(Self.economyMultipliers.map { model.shortcutText($0.2) })
             .trainerGroupedRows()
 
-            let observedLocks = model.resourcesReady ? model.resourceLocks : [:]
+            let observedLocks = model.resourcesReady ? model.balances.resourceLocks : [:]
             let selectedLocked = observedLocks[selectedResource] != nil
             TrainerResourceEditor(
                 title: text("hades.resources"),
@@ -96,7 +96,7 @@ struct HadesResourcesSection: View {
                 },
                 itemLabel: { $0.name(language: localization.language.rawValue) },
                 popupItemLabel: { resource in
-                    let countText = model.resources[resource.id].map { " · \(HadesTrainerModel.displayText($0))" } ?? ""
+                    let countText = model.balances.resources[resource.id].map { " · \(HadesTrainerModel.displayText($0))" } ?? ""
                     let lockText = observedLocks[resource.id] != nil ? " · " + text("hades.vital.lockedSuffix") : ""
                     return TrainerPopupLabel(primary: resource.name(language: localization.language.rawValue), mutedSuffixes: [countText, lockText])
                 },
@@ -113,7 +113,7 @@ struct HadesResourcesSection: View {
             .trainerPanel()
             .onAppear { repairSelectedResource() }
             .onChange(of: resourceSearch) { _, _ in repairSelectedResource() }
-            .onChange(of: model.resources.keys.sorted()) { _, _ in repairSelectedResource() }
+            .onChange(of: model.balances.resources.keys.sorted()) { _, _ in repairSelectedResource() }
 
             // Hades I's resource-gain action remains game-owned and visible.
             HadesGatheringPanel(model: model)
@@ -133,12 +133,12 @@ struct HadesResourcesSection: View {
 
     private var observedRuntimeDrafts: [EditField: String] {
         guard !selectedResource.isEmpty else { return [:] }
-        return [.resource(selectedResource): model.resources[selectedResource].map(HadesTrainerModel.displayText) ?? ""]
+        return [.resource(selectedResource): model.balances.resources[selectedResource].map(HadesTrainerModel.displayText) ?? ""]
     }
 
     private var observedFeatureDrafts: [EditField: String] {
         Dictionary(uniqueKeysWithValues: Self.economyMultipliers.map { _, feature, _ in
-            (.feature(feature), HadesTrainerModel.displayText(model.number(feature)))
+            (.feature(feature), HadesTrainerModel.displayText(model.settings.number(feature)))
         })
     }
 
