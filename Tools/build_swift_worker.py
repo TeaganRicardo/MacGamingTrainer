@@ -19,15 +19,21 @@ from manifest_contract import GameModuleManifest, product_version
 from swift_build_cache import compile_executable, toolchain_identity
 
 
+def shared_worker_sources() -> list[Path]:
+    """Runtime and backend inputs shared by direct and SwiftPM workers."""
+    runtime = ROOT / "Sources/Core/Runtime"
+    sources = [runtime / "TrainerJSON.swift", runtime / "BackendWire.swift", runtime / "TrainerTargetExecutable.swift"]
+    sources.extend(path for path in runtime_source_files(ROOT, ROOT / "Sources/Backend") if path.suffix == ".swift")
+    return sources
+
+
 def worker_inputs(game_id: str) -> tuple[list[Path], str]:
     manifest = load_manifest(game_id)
     adapter = ROOT / manifest.module_directory / "worker"
     if not adapter.is_dir():
         raise ValueError(f"{game_id} has no Swift worker")
-    runtime = ROOT / "Sources/Core/Runtime"
-    sources = [runtime / "TrainerJSON.swift", runtime / "BackendWire.swift", runtime / "TrainerTargetExecutable.swift"]
-    for directory in (ROOT / "Sources/Backend", adapter):
-        sources.extend(path for path in runtime_source_files(ROOT, directory) if path.suffix == ".swift")
+    sources = shared_worker_sources()
+    sources.extend(path for path in runtime_source_files(ROOT, adapter) if path.suffix == ".swift")
     return sources, worker_binding(manifest.runtime, manifest.command_contract.enum_name,
                                    render_commands(game_id, worker=True))
 

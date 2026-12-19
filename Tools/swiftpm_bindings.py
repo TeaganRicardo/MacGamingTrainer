@@ -3,8 +3,7 @@
 from pathlib import Path
 import sys
 
-from build_inputs import runtime_source_files
-from build_swift_worker import worker_binding
+from build_swift_worker import shared_worker_sources, worker_binding
 from command_metadata import parse_command_contract
 from generate_game_binding import binding_source, catalog_source
 from generate_module_commands import render_manifest_commands
@@ -37,11 +36,15 @@ typealias BackendStorageError = TrainerBackendCore.BackendStorageError
 typealias TrainerJSON = TrainerBackendCore.TrainerJSON
 typealias BackendDiagnostic = TrainerBackendCore.BackendDiagnostic
 """
-    backend = ROOT / "Sources/Backend"
-    shared = [runtime / "BackendWire.swift", runtime / "TrainerTargetExecutable.swift"]
-    shared.extend(source for source in runtime_source_files(ROOT, backend)
-                  if source.suffix == ".swift" and source != backend / "State/BackendFiles.swift")
-    return {"WorkerBinding.swift": binding.encode(), **{source.name: source.read_bytes() for source in shared}}
+    storage = {runtime / "TrainerJSON.swift", ROOT / "Sources/Backend/State/BackendFiles.swift"}
+    sources = {"WorkerBinding.swift": binding.encode()}
+    for source in shared_worker_sources():
+        if source in storage:
+            continue
+        if source.name in sources:
+            raise ValueError(f"Duplicate Swift worker filename: {source.name}")
+        sources[source.name] = source.read_bytes()
+    return sources
 
 
 def main() -> None:

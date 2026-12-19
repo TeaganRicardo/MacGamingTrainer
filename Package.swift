@@ -14,8 +14,15 @@ struct Game: Decodable {
         let sourceDirectory: String
         let minimumMacOS: String
     }
+    struct Resource: Decodable { let source: String }
     let id: String
     let frontend: Frontend
+    let appResources: [Resource]
+
+    var stagedResources: [String] {
+        let prefix = frontend.sourceDirectory + "/"
+        return appResources.map(\.source).filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+    }
 }
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 func read<T: Decodable>(_ path: String) throws -> T {
@@ -67,7 +74,7 @@ if buildApp {
     for game in games {
         let directory = "Modules/\(game.id)/\(game.frontend.sourceDirectory)"
         targets.append(.target(name: game.frontend.swiftModule, dependencies: ["TrainerCore"],
-                               path: directory, sources: inputs?[directory],
+                               path: directory, exclude: game.stagedResources, sources: inputs?[directory],
                                swiftSettings: hostFlags, plugins: bindings))
     }
     let frontends: [Target.Dependency] = games.map { .target(name: $0.frontend.swiftModule) }
