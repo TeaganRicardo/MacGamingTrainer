@@ -13,7 +13,7 @@ struct Hades2ChamberFacilityPanel: View {
     }
 
     private var emptyFacilityTitle: String {
-        if let reason = model.facilityReason {
+        if let reason = model.rooms.facilityReason {
             let localized = text(reason)
             if localized != reason { return localized }
         }
@@ -29,7 +29,7 @@ struct Hades2ChamberFacilityPanel: View {
     }
 
     var body: some View {
-        let help = text(model.selectedFacility?.reason ?? "hades2.facility.help")
+        let help = text(model.rooms.selectedFacility?.reason ?? "hades2.facility.help")
         TrainerLabeledControlRow(
             title: text("hades2.facility.title"),
             icon: ShortcutAction.generateChamberFacility.icon,
@@ -39,20 +39,20 @@ struct Hades2ChamberFacilityPanel: View {
             layout: .pickerAction
         ) {
             TrainerNestedPopupButton(
-                title: model.selectedFacility.map(facilityLabel) ?? TrainerPopupLabel(primary: emptyFacilityTitle),
-                entries: model.facilityOptions.map { facility in
+                title: model.rooms.selectedFacility.map(facilityLabel) ?? TrainerPopupLabel(primary: emptyFacilityTitle),
+                entries: model.rooms.facilityOptions.map { facility in
                     .item(id: facility.id, label: facilityLabel(facility),
-                          enabled: facility.scopeToken != nil, selected: facility.id == model.selectedFacilityID,
+                          enabled: facility.scopeToken != nil, selected: facility.id == model.rooms.selectedFacilityID,
                           toolTip: Hades2Presentation.description(facility.officialDescription, using: localization))
                 },
                 accessibilityLabel: text("hades2.facility.title"),
                 accessibilityIdentifier: "hades2.facility.selection"
-            ) { model.selectedFacilityID = $0 }
+            ) { model.rooms.selectedFacilityID = $0 }
             .trainerPicker(
                 .rowAction,
-                state: model.connected && !model.facilityOptions.isEmpty ? .interactive : .unavailable
+                state: model.connected && !model.rooms.facilityOptions.isEmpty ? .interactive : .unavailable
             )
-            .help(model.selectedFacility.flatMap {
+            .help(model.rooms.selectedFacility.flatMap {
                 Hades2Presentation.description($0.officialDescription, using: localization)
             } ?? help)
             TrainerShortcutBadgeSlot(text: model.shortcutText(.generateChamberFacility))

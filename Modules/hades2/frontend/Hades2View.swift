@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct Hades2TrainerView: View {
-    @Bindable var model: Hades2TrainerModel
+    let model: Hades2TrainerModel
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
@@ -15,7 +15,7 @@ struct Hades2TrainerView: View {
             Hades2RoomsSection(model: model)
             Hades2ManagementSection()
         }
-        .sheet(isPresented: $model.shortcutSettingsPresented) { Hades2ShortcutSettingsView(model: model) }
+        .sheet(isPresented: Bindable(model.management).shortcutSettingsPresented) { Hades2ShortcutSettingsView(model: model) }
         .sheet(isPresented: $profiles.isPresented) {
             Hades2ProfileManagerView(
                 section: profiles,
@@ -27,13 +27,13 @@ struct Hades2TrainerView: View {
                     dismiss: { profiles.isPresented = false })
             )
         }
-        .sheet(isPresented: $model.diagnosticsPresented) { Hades2DiagnosticsView(model: model, isPresented: $model.diagnosticsPresented) }
+        .sheet(isPresented: Bindable(model.management).diagnosticsPresented) { Hades2DiagnosticsView(model: model, isPresented: Bindable(model.management).diagnosticsPresented) }
         .background {
             TrainerGamePageVisibilityObserver { visible in
                 if !visible {
-                    if model.shortcutSettingsPresented { model.shortcutSettingsPresented = false }
+                    if model.management.shortcutSettingsPresented { model.management.shortcutSettingsPresented = false }
                     if profiles.isPresented { profiles.isPresented = false }
-                    if model.diagnosticsPresented { model.diagnosticsPresented = false }
+                    if model.management.diagnosticsPresented { model.management.diagnosticsPresented = false }
                 }
             }
         }

@@ -59,7 +59,7 @@ private struct Hades2GameSpeedPanel: View {
             placeholder: String(Hades2MultiplierKey.gameSpeed.defaultValue),
             accessibilityLabel: text("hades2.gameSpeed.a11y"),
             accessibilityHint: text("hades2.gameSpeed.hint"),
-            enabled: model.canEditDesired && model.featureSupport["gameSpeed"] == true,
+            enabled: model.canEditDesired && model.settings.featureSupport["gameSpeed"] == true,
             emphasized: model.canEditDesired,
             decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
             increaseShortcut: model.shortcutText(.increaseGameSpeed),
@@ -68,7 +68,7 @@ private struct Hades2GameSpeedPanel: View {
             onPreviewValue: { preview in
                 gameSpeedPreview = preview.map(speedNumber)
                 if preview == nil && !editing {
-                    gameSpeedInput = speedNumber(model.gameSpeed)
+                    gameSpeedInput = speedNumber(model.settings.gameSpeed)
                 }
             }
         )
@@ -76,13 +76,13 @@ private struct Hades2GameSpeedPanel: View {
         // releasing the old drag cannot apply it.
         .id(model.editGeneration)
         .environment(\.trainerDraftGeneration, model.editGeneration)
-        .onChange(of: model.gameSpeed, initial: true) { _, value in
+        .onChange(of: model.settings.gameSpeed, initial: true) { _, value in
             if gameSpeedPreview == nil && !editing { gameSpeedInput = speedNumber(value) }
         }
         .onChange(of: model.editGeneration) { _, _ in
             editing = false
             gameSpeedPreview = nil
-            gameSpeedInput = speedNumber(model.gameSpeed)
+            gameSpeedInput = speedNumber(model.settings.gameSpeed)
         }
     }
 
@@ -106,7 +106,7 @@ private struct Hades2GameSpeedPanel: View {
 
     private var gameSpeedSliderValue: Binding<Double> {
         Binding(
-            get: { Double(gameSpeedInput) ?? model.gameSpeed },
+            get: { Double(gameSpeedInput) ?? model.settings.gameSpeed },
             set: {
                 gameSpeedPreview = nil
                 guard model.canEditDesired else { return }

@@ -203,7 +203,7 @@ for selection in ("hades2", "all"):
 # The Materials picker passes the workbench locale to its read-only grouping projection.
 resource_view = (ROOT / "Modules/hades2/frontend/Views/Hades2ResourcesSection.swift").read_text(encoding="utf-8")
 picker_groups = resource_view[resource_view.index("private func resourceGroups(") : resource_view.index("private var gainMultipliers")]
-assert "model.materialDisplay.groups(options, language: localization.language," in picker_groups
+assert "model.materials.display.groups(options, language: localization.language," in picker_groups
 material_display = (ROOT / "Modules/hades2/frontend/Hades2MaterialDisplayCatalog.swift").read_text(encoding="utf-8")
 group_projection = material_display[material_display.index("func groups(") :]
 assert "options.sorted(by: { $0.sortOrder < $1.sortOrder })" in group_projection
@@ -216,7 +216,7 @@ def test_hades2_management_views_contract() -> None:
     assert "TrainerProfileManagerView(" in adapter_slice
     assert "Picker(" not in adapter_slice and "TrainerSheetScaffold(" not in adapter_slice
     workbench = (ROOT / "Modules/hades2/frontend/Hades2View.swift").read_text(encoding="utf-8")
-    sheet = workbench[workbench.index(".sheet(isPresented: $profiles") : workbench.index(".sheet(isPresented: $model.diagnostics")]
+    sheet = workbench[workbench.index(".sheet(isPresented: $profiles") : workbench.index(".sheet(isPresented: Bindable(model.management).diagnostics")]
     for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile", "model.manageNewerProfile"):
         assert command in sheet
     assert "enabled: { model.canUseLocalManagement }" in sheet
