@@ -23,15 +23,20 @@ extension CoreSaveService {
 
     // Python and Swift use the same marker. Resolving an entry is monotonic;
     // never infer that a later legitimate edit reopened a verified rollback.
-    func unresolved(for selection: Set<SaveKey>? = nil) throws -> [URL] {
+    func unresolved(for selection: Set<SaveKey>? = nil, admittingWrite: Bool = false) throws -> [URL] {
         var result = [URL]()
         for folder in try recoveryFolders() {
             let marker = folder.appendingPathComponent("unresolved-targets.json")
+            var activeWrite = false
             do {
+                let directory = try SaveDirectory(root: folder)
+                let canResolve = flock(directory.fd, LOCK_EX | LOCK_NB) == 0
+                if !canResolve, errno != EWOULDBLOCK && errno != EAGAIN { throw savePOSIXError() }
+                defer { if canResolve { _ = flock(directory.fd, LOCK_UN) } }
                 var metadata: SaveObject
                 var changed = false
                 if try saveStat(marker) != nil {
-                    metadata = try BackendFiles.json(SaveDirectory(root: folder).read(marker.lastPathComponent))
+                    metadata = try BackendFiles.json(directory.read(marker.lastPathComponent))
                 } else {
                     let files = try SaveSnapshot.members(in: folder.appendingPathComponent("files"))
                     let baseline = try files.mapValues { try $0.digest() }
@@ -62,22 +67,31 @@ extension CoreSaveService {
                         if selection == nil { pending = true }
                         continue
                     }
+                    let selected = selection?.contains(key) ?? true
+                    if !canResolve && admittingWrite && selected {
+                        activeWrite = true
+                        continue
+                    }
                     let expected = item["sha256"] as? String
                     let current = try saveStat(file.url) == nil ? nil : try file.digest()
                     if current == expected {
-                        entries[index]["resolved"] = true
-                        changed = true
-                    } else if selection?.contains(key) ?? true { pending = true }
+                        // A live writer still owns both sides of the exchange.
+                        if canResolve {
+                            entries[index]["resolved"] = true
+                            changed = true
+                        }
+                    } else if selected { pending = true }
                 }
-                if changed {
+                if canResolve && changed {
                     metadata["targets"] = entries
                     try writeSaveJSON(metadata, at: marker)
                 }
                 if pending { result.append(folder) }
             } catch {
                 // An unreadable or unscoped marker protects all targets.
-                result.append(folder)
+                if try saveStat(folder) != nil { result.append(folder) }
             }
+            if activeWrite { throw SaveFailure.busy("Another save transaction is active.") }
         }
         return result
     }

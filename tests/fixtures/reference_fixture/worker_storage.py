@@ -41,6 +41,39 @@ def transactions(base, run):
         assert (marker.parent / "files/main/Slot1.json").read_bytes() == original
         if action == "killed":
             run(home, "retention-after-interruption")
+    def slot_home(name):
+        home = base / name
+        (home / "fixture").mkdir(parents=True)
+        (home / "fixture/Slot1.json").write_bytes(original)
+        (home / "fixture/Slot2.json").write_bytes(b'{"formatVersion":1,"gold":2}')
+        return home
+
+    home = slot_home("competing-read")
+    run(home, "ownership-interrupt", 73)
+    run(home, "verify")
+    marker, = (home / "data").rglob("unresolved-targets.json")
+    assert json.loads(marker.read_bytes())["targets"][0]["resolved"] is False
+    assert (marker.parent / "files/main/Slot1.json").read_bytes() == original
+    assert (home / "fixture/Slot2.json").read_bytes() == b'{"formatVersion":1,"gold":27}'
+
+    home = slot_home("pre-install-loss")
+    run(home, "ownership-capture", 74)
+    assert (home / "fixture/Slot1.json").read_bytes() == original
+    assert (home / "fixture/Slot2.json").read_bytes() == b'{"formatVersion":1,"gold":2}'
+    # The new slot was never in the capture, let alone written by the interrupted owner.
+    (home / "fixture/Slot3.json").write_bytes(b'{"formatVersion":1,"gold":3}')
+    run(home, "ownership-after-capture")
+
+    # Keep the older markerless format conservative: real captured bytes differ from live.
+    home = slot_home("legacy-markerless")
+    legacy = home / "data/reference_fixture/saves/transactions/.rollback-legacy/files/main"
+    legacy.mkdir(parents=True)
+    (legacy / "Slot1.json").write_bytes(original)
+    (home / "fixture/Slot1.json").write_bytes(b'{"formatVersion":1,"gold":81}')
+    run(home, "verify")
+    assert (legacy / "Slot1.json").read_bytes() == original
+
+    run(slot_home("replace-staged"), "ownership-staged")
     retention(base, run)
 
 

@@ -25,6 +25,7 @@ import Foundation
     static func main() throws {
         let home = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let action = CommandLine.arguments[2]
+        if action.hasPrefix("ownership-") { return try exerciseSaveOwnership(home: home, action: action) }
         if action == "reference-history" {
             return try exerciseHistoricalReferenceSaves(
                 home: home, fixture: URL(fileURLWithPath: CommandLine.arguments[3]),

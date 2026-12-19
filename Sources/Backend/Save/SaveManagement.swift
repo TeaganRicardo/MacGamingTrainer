@@ -3,6 +3,15 @@ import Foundation
 extension CoreSaveService {
     private var staged: URL { saveRoot.appendingPathComponent("staged-restore.json") }
 
+    // Stage and claim share one short critical section. Snapshot verification
+    // and live-file I/O never run while holding this lock.
+    private func withStagedLock<T>(_ body: () throws -> T) throws -> T {
+        let directory = try SaveDirectory(root: saveRoot)
+        guard flock(directory.fd, LOCK_EX) == 0 else { throw savePOSIXError() }
+        defer { _ = flock(directory.fd, LOCK_UN) }
+        return try body()
+    }
+
     private func claims() throws -> [URL] {
         guard try ensureStorage() else { return [] }
         return try FileManager.default.contentsOfDirectory(at: saveRoot, includingPropertiesForKeys: nil)
@@ -65,12 +74,14 @@ extension CoreSaveService {
         guard spec.stagedRestore else {
             throw SaveFailure("staged_unavailable", "host.save.error.stagedUnavailable", "Staging is unavailable.")
         }
-        guard try claims().isEmpty else {
-            throw SaveFailure("staged_indeterminate", "host.save.error.stagedIndeterminate", "Previous restore interrupted.")
-        }
         _ = try snapshot(id)
         var intent: SaveObject = ["snapshotId": id, "preserveCurrent": preserve, "stagedAt": saveTime()]
-        try writeSaveJSON(intent, at: staged)
+        try withStagedLock {
+            guard try claims().isEmpty else {
+                throw SaveFailure("staged_indeterminate", "host.save.error.stagedIndeterminate", "Previous restore interrupted.")
+            }
+            try writeSaveJSON(intent, at: staged)
+        }
         intent["staged"] = true
         return intent
     }
@@ -79,7 +90,9 @@ extension CoreSaveService {
         let source = try snapshot(id)
         let hot = try running()
         if hot && spec.restorePolicy == "stoppedOnly" { return try stage(id, preserve: preserve) }
-        if unlink(staged.path) != 0, errno != ENOENT { throw savePOSIXError() }
+        try withStagedLock {
+            if unlink(staged.path) != 0, errno != ENOENT { throw savePOSIXError() }
+        }
         do { return try transact(snapshot: source, preserve: preserve, hot: hot) }
         catch let failure as SaveFailure where failure.code == "save_busy" && spec.stagedRestore {
             guard try hot || running() else { throw failure }
@@ -98,8 +111,18 @@ extension CoreSaveService {
         }
         let source = try snapshot(id)
         let claim = saveRoot.appendingPathComponent(".staged-restore-applying-" + saveNonce() + ".json")
-        try FileManager.default.moveItem(at: staged, to: claim)
-        BackendFiles.syncDirectory(saveRoot)
+        let refusal: SaveObject? = try withStagedLock {
+            guard try claims().isEmpty else { return ["applied": false, "indeterminate": true] }
+            guard try saveStat(staged) != nil else { return ["applied": false] }
+            let current = try BackendFiles.json(SaveDirectory(root: saveRoot).read(staged.lastPathComponent))
+            guard current["snapshotId"] as? String == id,
+                  saveBool(current["preserveCurrent"]) == saveBool(intent["preserveCurrent"]),
+                  current["stagedAt"] as? String == intent["stagedAt"] as? String else { return ["applied": false] }
+            try FileManager.default.moveItem(at: staged, to: claim)
+            BackendFiles.syncDirectory(saveRoot)
+            return nil
+        }
+        if let refusal { return refusal }
         let result: SaveObject
         do {
             result = try transact(snapshot: source, preserve: intent["preserveCurrent"] as! Bool, record: { previous in
@@ -175,12 +198,15 @@ extension CoreSaveService {
             answer["operation"] = try restore(id(), preserve: preserve)
         case "core.save.cancel_staged":
             try empty()
-            var markers = try claims()
-            if try saveStat(staged) != nil { markers.append(staged) }
-            for url in markers {
-                guard unlink(url.path) == 0 else { throw savePOSIXError() }
+            let cancelled = try ensureStorage() && withStagedLock {
+                var markers = try claims()
+                if try saveStat(staged) != nil { markers.append(staged) }
+                for url in markers {
+                    guard unlink(url.path) == 0 else { throw savePOSIXError() }
+                }
+                return !markers.isEmpty
             }
-            answer["operation"] = ["cancelled": !markers.isEmpty]
+            answer["operation"] = ["cancelled": cancelled]
         case "core.save.apply_staged":
             answer["operation"] = try applyStaged(expected: params.isEmpty ? nil : id())
         default: throw SaveFailure.request("Unknown save command.")

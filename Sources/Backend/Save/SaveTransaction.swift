@@ -155,7 +155,7 @@ extension CoreSaveService {
         let desired = snapshot?.hashes ?? edits.mapValues(saveHash)
         let files = try resolve(owned: owned)
         let keys = owned ?? Set(files.map(\.key)).union(desired.keys)
-        if let previous = try unresolved(for: keys).first {
+        if let previous = try unresolved(for: keys, admittingWrite: true).first {
             throw SaveFailure.rollback(previous, "A previous transaction needs recovery.")
         }
         if (hot || owned != nil), try provider.restoreBusy(files: files) {
@@ -183,10 +183,26 @@ extension CoreSaveService {
         try verifyTargets()
         _ = try ensureStorage(create: true)
         _ = try saveDirectory(transactions, create: true)
-        let root = URL(fileURLWithPath: transactions.savePhysicalPath)
-            .appendingPathComponent(".rollback-" + saveNonce(), isDirectory: true)
-        guard mkdir(root.path, 0o700) == 0 else { throw savePOSIXError() }
+        let parent = URL(fileURLWithPath: transactions.savePhysicalPath)
+        let nonce = saveNonce()
+        let preparing = parent.appendingPathComponent(".preparing-" + nonce, isDirectory: true)
+        let root = parent.appendingPathComponent(".rollback-" + nonce, isDirectory: true)
         let marker = root.appendingPathComponent("unresolved-targets.json")
+        guard mkdir(preparing.path, 0o700) == 0 else { throw savePOSIXError() }
+        // Publish a known-empty write set before capture. Old markerless
+        // recovery folders retain their conservative interpretation.
+        let owner = try SaveDirectory(root: preparing)
+        guard flock(owner.fd, LOCK_EX) == 0 else { throw savePOSIXError() }
+        defer { _ = flock(owner.fd, LOCK_UN) }
+        do {
+            try writeSaveJSON(recoveryMarker(paths: [:], baseline: [:]),
+                              at: preparing.appendingPathComponent(marker.lastPathComponent))
+            try saveMove(AT_FDCWD, preparing.path, root.path)
+        } catch {
+            do { try FileManager.default.removeItem(at: preparing) }
+            catch { NSLog("Save preparation cleanup failed: %@", SaveFailure.diagnostic(for: error)) }
+            throw error
+        }
         var changes = [SaveChange]()
         var checkpoint: SaveSnapshot?
         var paths = [SaveKey: String]()
