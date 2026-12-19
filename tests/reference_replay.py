@@ -1,6 +1,7 @@
 """Restart real workers around a missing receipt on a disposable synthetic target."""
 
 from contextlib import contextmanager
+import json
 from pathlib import Path
 import sys
 
@@ -87,11 +88,18 @@ def replay(session_for):
 
     history = ("write", "invalid", "lost")
     with start("a") as a, start("b") as b:
+        data = a.home / "Library/Application Support/MacGamingTrainer" / MODULE_ID
+        journal, target = data / "journal.json", data / "synthetic-target.json"
         step(a, 0, "open-a", "connect", state(0))
         step(a, 10, "write", "set_gold", state(12, "write"), value=12)
+        written = target.read_bytes()
         step(a, 20, "invalid", "set_gold", "invalid_value", envelope=REFUSAL, value=-1)
+        assert not journal.exists() and target.read_bytes() == written, "refusal changed durable state"
         step(a, 30, "after-failure", "status", state(12, "write", "invalid"))
         step(a, 40, "lost", "set_gold", "outcome_unknown", envelope=LOST, value=77, deliverAtMs=80)
+        pending, sent = journal.read_bytes(), target.read_bytes()
+        [request] = json.loads(pending)["requests"]
+        assert request["requestId"] == "lost" and request["outcome"] == "unknown" and request["receipt"] is None
         step(a, 50, "safe-read", "status", state(77, *history, blocked=True))
         step(a, 60, "blocked", "set_gold", "restart_required", envelope=REFUSAL, value=99)
         step(a, 70, "rebind", "connect", state(77, *history, blocked=True))
@@ -102,10 +110,16 @@ def replay(session_for):
         step(restarted, 110, "restart", "connect", state(77, *history, blocked=True))
         step(restarted, 120, "still-blocked", "set_gold", "restart_required", envelope=REFUSAL, value=55)
         step(restarted, 130, "status", "status", state(77, *history, blocked=True))
+        assert (journal.read_bytes(), target.read_bytes()) == (pending, sent), "late reply or restart changed saved evidence"
         step(restarted, 140, "new-target", "connect", state(0, *history, "restore", generation=2), replacement=True)
         step(
             restarted, 150, "new-write", "set_gold", state(42, *history, "restore", "new-write", generation=2), value=42
         )
+        final = target.read_bytes()
+        assert not journal.exists(), "new lifetime kept the previous unknown receipt"
+        assert json.loads(final) == dict(generation=2, enabled=True, gold=42, sends=["restore", *history, "restore", "new-write"])
+        repeated = restarted.send(dict(id="new-write", command="set_gold", params=dict(tickMs=150, value=42)))
+        assert repeated["result"] == trace.steps[-1]["observed"] and target.read_bytes() == final, "replayed duplicate write"
     return trace.report()
 
 
