@@ -49,6 +49,9 @@
     "referenceFixture.metric.gold": "金币",
     "referenceFixture.feature.goldPreset": "设置金币",
     "referenceFixture.feature.current": "当前值",
-    "referenceFixture.error.goldRange": "请输入 {0} 到 {1} 之间的整数。"
+    "referenceFixture.error.goldRange": "请输入 {0} 到 {1} 之间的整数。",
+    "referenceFixture.metric.sampleScale": "示例缩放",
+    "referenceFixture.metric.sampleChance": "示例概率",
+    "referenceFixture.error.percentInvalid": "请输入范围内的百分比。"
   }
 }
