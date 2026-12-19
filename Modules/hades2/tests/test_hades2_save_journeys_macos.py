@@ -14,9 +14,7 @@ from swift_test_compiler import compile_swift_test
 import hashlib
 import json
 import os
-import shutil
 import struct
-import subprocess
 import tempfile
 
 if sys.platform != "darwin":
@@ -24,14 +22,10 @@ if sys.platform != "darwin":
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-BACKEND_ROOT = Path(os.environ.get("MGT_SAVE_JOURNEY_BACKEND_ROOT", ROOT)).resolve()
-SWIFTC = shutil.which("swiftc")
-if not SWIFTC:
-    raise SystemExit("swiftc required")
-
-sys.path.insert(0, str(ROOT / "Backend"))
-from core.save_snapshots import SaveSnapshotStore
-from games.hades2.save_document import Hades2SaveDocument
+sys.path[:0] = [str(FIXTURES.parent), str(ROOT / "Tools")]
+from fixtures.hades2_journey_setup import stage
+from fixtures.hades2_journey_reader import read_save
+from hades2_save_fixture_build import compile_save_fixture
 
 
 def _launch_save_journey(
@@ -40,8 +34,6 @@ def _launch_save_journey(
     prefix: str,
     kind: str,
     journey: str,
-    backend_root: Path = ROOT,
-    extra_env: dict[str, str] | None = None,
     dump_commands_on_failure: bool = False,
 ):
     temp = tempfile.TemporaryDirectory(prefix=prefix)
@@ -53,14 +45,12 @@ def _launch_save_journey(
         os.environ,
         HOME=str(home),
         CFFIXED_USER_HOME=str(home),
-        PYTHONPATH=str(backend_root / "Backend"),
         MGT_SAVE_JOURNEY_FIXTURE=str(base),
         MGT_SAVE_JOURNEY_KIND=kind,
     )
-    if extra_env:
-        env.update(extra_env)
+    stage(base, kind, FIXTURES.parents[1])
     result = launch_fixture(
-        [str(binary), FixtureWorker(sys.executable), str(FIXTURES / "save_editor_player_journey.py")],
+        [str(binary), FixtureWorker(str(binary.with_name("hades2-save-worker"))), str(base / "module.json")],
         cwd=ROOT,
         env=env,
         text=True,
@@ -89,7 +79,7 @@ def _run_editor_journey(binary: Path) -> None:
     )
     try:
         def state(path: Path):
-            return Hades2SaveDocument.load(path).lua_state["GameState"]
+            return read_save(path).roots[0]["GameState"]
 
         # Independently decode the bytes installed by the production transaction,
         # and verify both recoverable pre-write snapshots through the Core store.
@@ -109,13 +99,21 @@ def _run_editor_journey(binary: Path) -> None:
         assert report["source"] == "main/Profile1.sav" and report["target"] == "main/Profile2.sav"
         assert report["runtimeReloaded"] is False and report["swiftUIPopupSelectionTested"] is True
         assert report["firstSnapshot"] != report["lastSnapshot"]
-        store = SaveSnapshotStore("hades2", base / "data")
+        snapshots = base / "data/saves/snapshots"
         for key, amount, marker in (
             ("firstSnapshot", 900, "initial-target"),
             ("lastSnapshot", 999, "external-newer-target"),
         ):
-            verified = store.load_verified_snapshot(report[key])
-            backup = verified["root"] / "files/main/Profile2.sav"
+            snapshot = snapshots / report[key]
+            metadata = json.loads((snapshot / "manifest.json").read_bytes())
+            assert (metadata["gameId"], metadata["snapshotId"]) == ("hades2", report[key])
+            files = snapshot / "files"
+            expected = {files / row["rootId"] / row["relativePath"]: row for row in metadata["files"]}
+            assert {p for p in files.rglob("*") if p.is_file()} == expected.keys()
+            for path, row in expected.items():
+                contents = path.read_bytes()
+                assert (len(contents), hashlib.sha256(contents).hexdigest()) == (row["size"], row["sha256"])
+            backup = files / "main/Profile2.sav"
             previous = state(backup)
             assert previous["Resources"]["MetaCurrency"] == amount
             assert previous["UnknownFutureField"]["Marker"] == marker
@@ -127,7 +125,7 @@ def _run_editor_journey(binary: Path) -> None:
         applies = [index for index, command in enumerate(commands) if command == "save_editor_apply"]
         assert len(applies) == 2, applies
         assert "save_editor_target" not in commands[applies[0] + 1 : applies[1]]
-        assert len(store.list_snapshots()) == 2  # Only the two committed writes back up the target.
+        assert {p.name for p in snapshots.iterdir() if p.is_dir()} == {report["firstSnapshot"], report["lastSnapshot"]}  # Only the two committed writes back up the target.
         assert commands.count("save_editor_open") == 2 and commands.count("save_editor_close") == 2
         print(result.stdout.strip())
         print("hades2_save_editor_player_journey_bytes_and_snapshots_ok")
@@ -144,7 +142,7 @@ def _run_advanced_journey(binary: Path) -> None:
     )
     try:
         def state(path: Path):
-            return Hades2SaveDocument.load(path).lua_state["GameState"]["AdvancedFixture"]
+            return read_save(path).roots[0]["GameState"]["AdvancedFixture"]
 
         assert (base / "saves/Profile1.sav").read_bytes() == (base / "source-original.sav").read_bytes()
         first = state(base / "after-advanced-first.sav")
@@ -213,66 +211,44 @@ def _run_advanced_journey(binary: Path) -> None:
         temp.cleanup()
 
 
-_RECORD_DECODE_VERIFY_SCRIPT = """
-import inspect
-import pathlib
-import sys
-
-backend_root = pathlib.Path(sys.argv[1]).resolve()
-save_path = pathlib.Path(sys.argv[2])
-sys.path.insert(0, str(backend_root / "Backend"))
-
-from games.hades2.save_document import Hades2SaveDocument
-
-codec_path = pathlib.Path(inspect.getfile(Hades2SaveDocument)).resolve()
-assert codec_path.is_relative_to(backend_root), (codec_path, backend_root)
-
-installed = Hades2SaveDocument.load(save_path).lua_state
-state = installed["GameState"]
-run = state["RunHistory"][1]
-assert run["RunResult"] == 3 and type(run["RunResult"]) in (int, float)
-assert run["EndingRoomName"] == "" and run["ActiveBounty"] == "  revised  "
-assert state["FishingFails"] == 7 and state["FishingSuccesses"] == 9
-assert state["QuestStatus"]["QuestHelpDora"] == "Complete"
-assert state["QuestsCompleted"]["QuestHelpDora"] is True
-assert state["QuestsViewed"]["QuestHelpDora"] is True
-assert state["TextLinesRecord"]["UnverifiedScene"] is True
-assert state["TextLinesChoiceRecord"]["UnverifiedScene"] == " Choice B "
-assert state["SpeechRecord"]["/VO/Unknown_0001"] == 12
-assert state["SpeechRecord"]["/VO/Legacy_0001"] is False
-assert state["Resources"]["GiftPoints"] == 5
-assert state["LifetimeResourcesGained"]["GiftPoints"] == 103
-assert installed["CurrentRun"]["ResourcesGained"]["GiftPoints"] == 7
-assert state["UnviewedLastResourceGained"] == "GiftPoints"
-assert state["QuestStatus"]["QuestUnlockMoros"] == "CashedOut"
-assert state["QuestsCompleted"]["QuestUnlockMoros"] is True
-assert state["GiftRecord"]["Hecate"]["GiftPoints"] == 10
-assert state["GiftResourceRecord"]["GiftPoints"] == 14
-assert state["GiftRecord"]["Hecate"][1] == "GiftPoints"
-assert state["GiftTextLinesOrderRecord"]["Hecate"][1] == "OriginalGiftLine"
-assert installed["CurrentRun"]["GiftRecord"]["Hecate"]["GiftPoints"] == 1
-assert installed["CurrentRun"]["GiftResourceRecord"]["GiftPoints"] == 1
-assert installed["CurrentRun"]["RunResult"] == 2 and installed["CurrentRun"]["GameplayTime"] == 999
-""".strip()
+def check_record_bytes(path):
+    installed = read_save(path).roots[0]
+    state = installed["GameState"]
+    run = state["RunHistory"][1]
+    assert run["RunResult"] == 3 and type(run["RunResult"]) in (int, float)
+    assert run["EndingRoomName"] == "" and run["ActiveBounty"] == "  revised  "
+    assert state["FishingFails"] == 7 and state["FishingSuccesses"] == 9
+    assert state["QuestStatus"]["QuestHelpDora"] == "Complete"
+    assert state["QuestsCompleted"]["QuestHelpDora"] is True
+    assert state["QuestsViewed"]["QuestHelpDora"] is True
+    assert state["TextLinesRecord"]["UnverifiedScene"] is True
+    assert state["TextLinesChoiceRecord"]["UnverifiedScene"] == " Choice B "
+    assert state["SpeechRecord"]["/VO/Unknown_0001"] == 12
+    assert state["SpeechRecord"]["/VO/Legacy_0001"] is False
+    assert state["Resources"]["GiftPoints"] == 5
+    assert state["LifetimeResourcesGained"]["GiftPoints"] == 103
+    assert installed["CurrentRun"]["ResourcesGained"]["GiftPoints"] == 7
+    assert state["UnviewedLastResourceGained"] == "GiftPoints"
+    assert state["QuestStatus"]["QuestUnlockMoros"] == "CashedOut"
+    assert state["QuestsCompleted"]["QuestUnlockMoros"] is True
+    assert state["GiftRecord"]["Hecate"]["GiftPoints"] == 10
+    assert state["GiftResourceRecord"]["GiftPoints"] == 14
+    assert state["GiftRecord"]["Hecate"][1] == "GiftPoints"
+    assert state["GiftTextLinesOrderRecord"]["Hecate"][1] == "OriginalGiftLine"
+    assert installed["CurrentRun"]["GiftRecord"]["Hecate"]["GiftPoints"] == 1
+    assert installed["CurrentRun"]["GiftResourceRecord"]["GiftPoints"] == 1
+    assert installed["CurrentRun"]["RunResult"] == 2 and installed["CurrentRun"]["GameplayTime"] == 999
 
 
 def _run_record_journey(binary: Path) -> None:
-    # A fixed archived backend can be used while UI and backend owners develop in
-    # parallel. The combined final-head gate uses its own repository by default.
     temp, base, result = _launch_save_journey(
         binary,
         prefix="mgt-record-save-journey-",
         kind="record",
         journey="native.hades2_save_record_frontend",
-        backend_root=BACKEND_ROOT,
-        extra_env={"MGT_SAVE_JOURNEY_RECORDS": "1"},
     )
     try:
-        subprocess.run(
-            [sys.executable, "-I", "-c", _RECORD_DECODE_VERIFY_SCRIPT, str(BACKEND_ROOT), str(base / "saves/Profile2.sav")],
-            cwd=str(BACKEND_ROOT),
-            check=True,
-        )
+        check_record_bytes(base / "saves/Profile2.sav")
         assert (base / "saves/Profile1.sav").read_bytes() == (base / "source-original.sav").read_bytes()
         requests = [json.loads(line) for line in (base / "commands.jsonl").read_text().splitlines()]
         commands = [request["command"] for request in requests]
@@ -298,20 +274,19 @@ def _run_container_journey(binary: Path) -> None:
         prefix="mgt-container-save-journey-",
         kind="container",
         journey="native.hades2_save_container_frontend",
-        extra_env={"MGT_SAVE_CONTAINER_FIXTURE": "1"},
         dump_commands_on_failure=True,
     )
     try:
         assert (base / "saves/Profile1.sav").read_bytes() == (base / "source-original.sav").read_bytes()
-        installed = Hades2SaveDocument.load(base / "saves/Profile2.sav")
-        assert installed.header.timestamp == 18446744073709551614
-        assert installed.header.completed_runs == 4294967295
-        assert installed.lua_values[1] == -5.25
-        assert installed.lua_values[2]["Child"] == "container table"
-        assert installed.lua_values[3] == -float("inf")
-        assert installed.lua_state["NewRoot"] == "created"
-        assert installed.lua_values[4][float("inf")]["Nested"] == "infinite edited"
-        assert installed.lua_values[4]["UniqueSibling"] == "sibling edited"
+        installed = read_save(base / "saves/Profile2.sav")
+        assert installed.timestamp == 18446744073709551614
+        assert installed.completed_runs == 4294967295
+        assert installed.roots[1] == -5.25
+        assert installed.roots[2]["Child"] == "container table"
+        assert installed.roots[3] == -float("inf")
+        assert installed.roots[0]["NewRoot"] == "created"
+        assert installed.roots[4][float("inf")]["Nested"] == "infinite edited"
+        assert installed.roots[4]["UniqueSibling"] == "sibling edited"
         requests = [json.loads(line) for line in (base / "commands.jsonl").read_text().splitlines()]
         assert any(
             request["command"] == "save_editor_query" and request["params"].get("path") == [{"saveContainer": "header"}]
@@ -331,6 +306,7 @@ def _run_container_journey(binary: Path) -> None:
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_dir:
     binary = Path(build_dir) / "hades2-save-journeys"
+    compile_save_fixture(binary.with_name("hades2-save-worker"), [FIXTURES / "Hades2JourneyWorker.swift"], jsonl=True)
     compile_swift_test(
         games=("hades2",),
         harness_sources=[
@@ -343,7 +319,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
             FIXTURES / "SaveJourneysMain.swift",
         ],
         output=binary,
-        swiftc=SWIFTC,
         cwd=ROOT,
     )
     failures: list[str] = []
