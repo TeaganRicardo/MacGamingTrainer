@@ -1,21 +1,3 @@
-
-import subprocess
-import tempfile
-from pathlib import Path
-
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
-from lua_runtime_support import require_lua52
-
-ROOT = Path(__file__).resolve().parents[3]
-LUA = require_lua52("Force Enable Rerolls Selene behavior")
-
-SOURCE = (ROOT / "Modules/hades2/tests/test_hades2_force_enable_rerolls.py").read_text()
-START = SOURCE.index("HARNESS = r'''") + len("HARNESS = r'''")
-END = SOURCE.index("\n'''\n\nwith tempfile", START)
-BASE_HARNESS = SOURCE[START:END]
-
 SELENE_CASES = r'''
 -- Selene screens are not UpgradeChoice owners, but Force Enable Rerolls must
 -- still expose a Hades-native contextual reroll that delegates spend/input/RNG
@@ -371,24 +353,3 @@ CreateTalentTree = savedCreateTalentTree
 
 M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = false, includeCatalogs = false })
 '''
-
-HARNESS = BASE_HARNESS.replace(
-    "print('hades2_force_enable_rerolls_ok')",
-    SELENE_CASES + "\nprint('hades2_force_enable_rerolls_ok')",
-)
-
-with tempfile.TemporaryDirectory(prefix="mgt-force-enable-rerolls-selene-") as temporary:
-    harness = Path(temporary) / "force-enable-rerolls-selene.lua"
-    harness.write_text(HARNESS)
-    result = subprocess.run(
-        [LUA, str(harness), str(ROOT / "Modules/hades2/runtime/hades.lua"),
-         str(RESIDENT_DISPATCH_CONTRACT)],
-        cwd=ROOT, text=True, capture_output=True, timeout=30,
-    )
-    if result.returncode:
-        print(result.stdout)
-        print(result.stderr)
-        raise SystemExit(result.returncode)
-    assert "hades2_force_enable_rerolls_ok" in result.stdout
-
-print("hades2_force_enable_rerolls_selene_runtime_ok")

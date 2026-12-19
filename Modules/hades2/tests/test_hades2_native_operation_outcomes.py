@@ -1,9 +1,13 @@
 """Native modal actions run on a game thread, and faults cross the shipped native callbacks and asynchronous action ledger."""
 
-import ast
 import subprocess
 import tempfile
 from pathlib import Path
+
+from fixtures.reroll_base import HARNESS
+from fixtures.reroll_nemesis import NEMESIS_CASES
+from fixtures.reroll_selene import SELENE_CASES
+from fixtures.reroll_store_panels import STORE_STUBS
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
@@ -14,21 +18,8 @@ ROOT = Path(__file__).resolve().parents[3]
 LUA = require_lua52("native operation outcome classification")
 
 
-def fixture_literal(name, variable):
-    tree = ast.parse((Path(__file__).with_name(name)).read_text())
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == variable for target in node.targets
-        ):
-            return ast.literal_eval(node.value)
-    raise AssertionError(variable)
-
-
-BASE = fixture_literal("test_hades2_force_enable_rerolls.py", "HARNESS")
-BASE = BASE[: BASE.index("assert(CurrentRun.NumRerolls == 10)")]
-SELENE = fixture_literal("test_hades2_force_enable_rerolls_selene.py", "SELENE_CASES")
-SELENE = SELENE[: SELENE.index("M.dispatch('set_feature'")]
-STORE = fixture_literal("test_hades2_force_enable_rerolls_store_panels.py", "STORE_STUBS")
+BASE = HARNESS[:HARNESS.index("assert(CurrentRun.NumRerolls == 10)")]
+SELENE = SELENE_CASES[:SELENE_CASES.index("M.dispatch('set_feature'")]
 
 ASSERT_UNKNOWN = r'''
 local observed = M.dispatch('status', { includeCatalogs = false })
@@ -113,7 +104,7 @@ for stage, fault in {
     "rebuild": "CreateSurfaceShopButtons = function() error('shop rebuild fault') end",
 }.items():
     cases["surface_" + stage] = (
-        BASE.replace("dofile(assert(arg[1]));", STORE + "\ndofile(assert(arg[1]));")
+        BASE.replace("dofile(assert(arg[1]));", STORE_STUBS + "\ndofile(assert(arg[1]));")
         + r'''
 M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true })
 local screen = { Name = 'SurfaceShop', Components = { ActionBar = { Id = 999 } }, KeepOpen = true }
@@ -307,8 +298,7 @@ assert(inputCalls == 3 and nativeCalls == 1)
 # The receipt observer and forced Nemesis reroll both consume native screen
 # input. A modal must not replace that already-owned handler or remove it on
 # terminal cleanup.
-NEMESIS = fixture_literal("test_hades2_force_enable_rerolls_nemesis.py", "NEMESIS_CASES")
-NEMESIS = NEMESIS[: NEMESIS.index("local enabled =")]
+NEMESIS = NEMESIS_CASES[:NEMESIS_CASES.index("local enabled =")]
 cases["modal_observation_preserves_nemesis_input"] = (
     BASE
     + ASYNC
