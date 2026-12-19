@@ -19,9 +19,10 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
 
+from fixtures.offline_contract import DEFAULTS as DESIRED_DEFAULTS  # noqa: E402
 from core.adapter import AdapterError, GameAdapterContext  # noqa: E402
 from core.protocol import JsonlRequestRouter  # noqa: E402
-from games.deadcells.adapter import DeadCellsAdapter, DESIRED_DEFAULTS  # noqa: E402
+from games.deadcells.adapter import DeadCellsAdapter  # noqa: E402
 from games.deadcells.runtime import session as live  # noqa: E402
 from games.deadcells.runtime.fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, REMOVE_AFFIX, APPLY_PREFERENCES, DISABLE_EFFECTS, EDITABLE, FIELDS,
