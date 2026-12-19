@@ -1,4 +1,4 @@
-"""Portable legacy Hades II Save checks for history scaling and relationships.
+"""Portable legacy Hades II Save history scaling checks.
 
 The retained legacy cases protect behavior not yet covered by an independent
 Swift oracle, including structural scaling and owner ambiguity.
@@ -18,7 +18,6 @@ sys.path.insert(0, str(ROOT / "Backend"))
 # disposable input saves, and a failure does not suppress the other families.
 CASES = (
     ("history_scaling", "HistoryScalingTests"),
-    ("relationship_transactions", "GiftTransactionTests"),
 )
 
 

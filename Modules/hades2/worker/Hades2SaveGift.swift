@@ -10,6 +10,12 @@ struct Hades2SaveGift {
     private let storedTotal: Int?
     private let initialTotal: Int
     var path: [String] { ["GameState", "GiftRecord", person, resource] }
+    private var totalPath: [String] { ["GameState", "GiftResourceRecord", resource] }
+
+    func checkOwners(_ raw: Hades2SaveAdvanced.RawPaths) throws {
+        try raw.check(path)
+        try raw.check(totalPath)
+    }
 
     static func count(_ value: Double) -> Int? {
         guard let amount = Int(exactly: value), (0...Hades2SaveCodec.maxInteger).contains(amount) else { return nil }
@@ -170,10 +176,9 @@ struct Hades2SaveGift {
     struct Total {
         let owner: Hades2SaveGift
         let after: Int
-        var path: [String] { ["GameState", "GiftResourceRecord", owner.resource] }
+        var path: [String] { owner.totalPath }
 
-        func check(_ raw: Hades2SaveAdvanced.RawPaths) throws {
-            try raw.check(path)
+        func checkContributors(_ raw: Hades2SaveAdvanced.RawPaths) throws {
             // A missing total is reconstructed from every person's count.
             guard owner.storedTotal == nil else { return }
             for keys in raw.paths where keys.starts(with: [.text("GameState"), .text("GiftRecord")]) {

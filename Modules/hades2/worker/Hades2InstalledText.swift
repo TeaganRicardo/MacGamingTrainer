@@ -11,33 +11,15 @@ final class Hades2InstalledText {
 
     init(game: URL) { self.game = game }
 
-    private struct Stamp: Equatable {
-        let device: dev_t
-        let inode: ino_t
-        let size: off_t
-        let modified: Int
-        let changed: Int
-
-        init?(_ path: String) {
-            var info = stat()
-            guard stat(path, &info) == 0 else { return nil }
-            device = info.st_dev
-            inode = info.st_ino
-            size = info.st_size
-            modified = info.st_mtimespec.tv_sec &* 1_000_000_000 &+ info.st_mtimespec.tv_nsec
-            changed = info.st_ctimespec.tv_sec &* 1_000_000_000 &+ info.st_ctimespec.tv_nsec
-        }
-    }
-
     private struct Entry {
         let index: Hades2TextIndex
         let hashes: [String: SHA256.Digest]
         let unreadable: [String]
-        var watches: [String: Stamp?]?
+        var watches: [String: Hades2InstalledSourceStamp?]?
 
         var current: Bool {
             guard let watches else { return false }
-            return watches.allSatisfy { Stamp($0.key) == $0.value }
+            return watches.allSatisfy { Hades2InstalledSourceStamp($0.key) == $0.value }
                 && unreadable.allSatisfy { FileManager.default.contents(atPath: $0) == nil }
         }
     }
@@ -93,7 +75,7 @@ final class Hades2InstalledText {
         }
 
         let watched = [base] + roots + roots.map { $0 + "/" + language } + gardens + descriptions
-        var watches = Dictionary(uniqueKeysWithValues: watched.map { ($0, Stamp($0)) })
+        var watches = Dictionary(uniqueKeysWithValues: watched.map { ($0, Hades2InstalledSourceStamp($0)) })
         if let garden { candidates.insert(garden) }
         var sources = [(String, Data)]()
         var unreadable = [String]()
@@ -105,7 +87,7 @@ final class Hades2InstalledText {
             let path = "/" + components.joined(separator: "/")
             guard let raw = files.contents(atPath: path) else {
                 unreadable.append(path)
-                watches.updateValue(Stamp(path), forKey: path)
+                watches.updateValue(Hades2InstalledSourceStamp(path), forKey: path)
                 continue
             }
             hashes[path] = SHA256.hash(data: raw)

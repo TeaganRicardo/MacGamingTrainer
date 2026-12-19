@@ -7,11 +7,15 @@ final class Hades2SaveCodec: SaveEditorCodec {
     var text: Hades2InstalledText? { installation.text }
 
     var sceneIndex = Hades2SaveScenes()
+    var investigationPages = Hades2InvestigationPageCache()
     private let reference: URL?
     var storyHash: String? { Hades2SaveSources.storyHash(reference) }
     var hasStoryDeclaration: Bool { storyHash != nil }
-    init(installation: Hades2Installation, manifest: SaveObject) {
+    let readInvestigationFile: (URL) -> Data?
+    init(installation: Hades2Installation, manifest: SaveObject,
+         readInvestigationFile: @escaping (URL) -> Data? = { FileManager.default.contents(atPath: $0.path) }) {
         self.installation = installation
+        self.readInvestigationFile = readInvestigationFile
         reference = Hades2SaveSources.reference(in: manifest)
     }
 
@@ -272,10 +276,11 @@ final class Hades2SaveCodec: SaveEditorCodec {
         try checkGiftOverlap(document.file)
         let sorted = document.gifts.sorted { $0.field.id.utf8.lexicographicallyPrecedes($1.field.id.utf8) }
         for change in sorted {
+            try change.field.checkOwners(raw)
             try file.setNumber(Double(change.amount), path: change.field.path)
         }
         for total in try Hades2SaveGift.totals(sorted) {
-            try total.check(raw)
+            try total.checkContributors(raw)
             try file.setNumber(Double(total.after), path: total.path, createParent: true)
         }
         let edited = Set(document.writes.map(\.id))
