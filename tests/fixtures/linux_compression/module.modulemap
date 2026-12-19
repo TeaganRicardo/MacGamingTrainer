@@ -1,0 +1,4 @@
+module Compression [system] {
+    header "LinuxRawLZ4.h"
+    export *
+}

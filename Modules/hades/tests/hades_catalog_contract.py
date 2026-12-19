@@ -1,6 +1,9 @@
 """Passive expectations for the existing Hades catalog queries, not a search implementation."""
 
 import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 # Ordered results frozen for the representative catalog and effect-name
@@ -95,3 +98,77 @@ class HadesCatalogContract:
 
         return {**self.common, "catalog": [display(row) for row in rows],
                 "resourceCatalog": [display(row) for row in self.resources]}
+
+
+def independent_reply(identity, request_id, result):
+    return {**identity, "id": request_id, "ok": True, "type": "result",
+            "targetScope": {"kind": "independent"}, "result": result}
+
+
+def catalog_cases(identity, catalog, hello, detached):
+    def request(rid, command="catalog", **params):
+        return {"id": rid, "command": command, "params": params}
+
+    cases = [(request("hi", "hello"), independent_reply(identity, "hi", hello))]
+    queries = [{}, {"language": "en"}]
+    queries.extend({"kind": kind} for kind in
+                   ("boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"))
+    queries.extend({"query": query, **({"language": "en"} if query == "宙斯 闪电攻击" else {})} for query in SEARCH_IDS)
+    for i, params in enumerate(queries):
+        rid = str(i)
+        cases.append((request(rid, **params), independent_reply(identity, rid, catalog.result(params))))
+    for i, key in enumerate(("kind", "language", "query"), start=len(queries)):
+        rid = str(i)
+        cases.append((request(rid, **{key: None}), {
+            **identity, "id": rid, "ok": False, "type": "result", "state": detached,
+            "targetScope": {"kind": "observation"},
+            "error": {"code": "invalid_value", "presentation": "hades.error.invalidValue"},
+        }))
+    cases.append(cases[1])  # The repeated large reply needs a fresh, consumable frame.
+    cases.append((request("0", language="en"), {
+        **identity, "id": "0", "ok": False, "type": "result",
+        "error": {"code": "duplicate_conflict", "presentation": "host.backend.error.invalidRequest",
+                  "diagnostic": "request id was reused with different content"},
+    }))
+    cases.append((request("profiles", "list_profiles"), independent_reply(identity, "profiles", {"profiles": []})))
+    return cases
+
+
+if __name__ == "__main__":
+    # The existing macOS fixture builds the real Host and worker, then launches
+    # this contract in an isolated interpreter without access to the old adapter.
+    import gzip
+
+    tests = Path(__file__).resolve().parent
+    root = tests.parents[2]
+    fixtures = tests / "fixtures"
+    sys.path[:0] = [str(root / "Tools"), str(fixtures)]
+    from hades_storage_contract import exchange
+    from manifest_contract import GameModuleManifest, HOST_PROTOCOL_VERSION, product_version
+
+    host, worker, module = map(Path, sys.argv[1:4])
+    label = sys.argv[4]
+    manifest = GameModuleManifest.load(tests.parent / "module.json")
+    identity = {"gameID": manifest.id, "protocolVersion": HOST_PROTOCOL_VERSION,
+                "moduleProtocolVersion": manifest.module_protocol_version}
+    hello = {"game": manifest.public_metadata(), "backendVersion": product_version(root / "Info.plist"),
+             "hostProtocolVersion": HOST_PROTOCOL_VERSION}
+
+    # Reuse the fixed legacy detached profile projection. Before a status poll
+    # the worker has not searched for an installation; the error reflects this.
+    with gzip.open(fixtures / "hades_profile_contract.json.gz", "rt", encoding="utf-8") as proof:
+        detached = dict(json.load(proof)["batches"][0]["replies"][0]["result"],
+                        status="disconnected", releaseMetadataWarnings=[])
+    cases = catalog_cases(identity, HadesCatalogContract(tests.parent / "data"), hello, detached)
+    if label == "moved-package":
+        cases = cases[:2]
+    requests, expected = zip(*cases, strict=True)
+    with TemporaryDirectory(prefix="hades-catalog-") as isolated:
+        home = Path(isolated)
+        actual = exchange(home, host, worker, module, *requests)
+        for item, observed, wanted in zip(requests, actual, expected, strict=True):
+            assert observed == wanted, (label, item, [key for key in sorted(observed.keys() | wanted.keys())
+                                                     if observed.get(key) != wanted.get(key)])
+        assert not any((home / "Library/Application Support/MacGamingTrainer/hades").rglob("*.json"))
+        print(f"Hades independent catalog: {label} {len(expected)} full Host replies match", flush=True)
+    assert not {"core", "games", "debugger"}.intersection(sys.modules)
