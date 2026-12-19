@@ -104,6 +104,26 @@ assert(status().observedPercent == nil and status().target == 150)
 assert(not pcall(edit, {locked=true}))
 readable = true
 check(status(), initial * 1.5, 150, true)
+if stat == "moveSpeed" and initial == 130 then
+  CurrentRun.CurrentRoom = {}
+  CurrentRun.Hero = copy(CurrentRun.Hero)
+  CurrentRun.Hero.ObjectId, speed = 2, 80
+  UpdateTimers(0)
+  check(status(), 120, 150, true)
+  UpdateTimers(0)
+  check(edit({locked=true}), 120, 150, true)
+  check(edit({locked=false}), 80, 100, false)
+
+  -- A failed native return after changing the speed must not trigger replay.
+  local apply = SetUnitProperty
+  SetUnitProperty = function(args) apply(args); error("lost native reply") end
+  local count = writes
+  assert(not pcall(edit, {locked=true, value=150}))
+  assert(M.dispatch("status", {includeCatalogs=false}).runtimeOutcomeUnknown)
+  UpdateTimers(0)
+  assert(not pcall(edit, {locked=true}) and writes == count + 1)
+  near(speed, 120)
+end
 """
 
 

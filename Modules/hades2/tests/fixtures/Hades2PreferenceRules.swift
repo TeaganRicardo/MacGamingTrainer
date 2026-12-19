@@ -156,14 +156,18 @@ import Foundation
         let profiles = ProfileStore(root: directory.appendingPathComponent("profiles"),
             versions: 3...7, payloadKey: "desired", slugLength: 24,
             payloadVersion: ("desiredSchemaVersion", versions.upperBound), normalize: Hades2Preferences.normalize)
+        payload["statLocks"] = ["moveSpeed": 130, "castRadius": 120]
         _ = try profiles.save("current", payload: payload)
         let written = try BackendFiles.json(Data(contentsOf: profiles.path("current")))
         precondition(written["schemaVersion"] as? Int == 7 && written["desiredSchemaVersion"] as? Int == versions.upperBound)
         let current = try profiles.load("current")
         precondition(clean(written["desired"] as! Fields) && clean(current["desired"] as! Fields))
 
+        let currentLocks = (current["desired"] as! Fields)["statLocks"]
+        precondition(Hades2DesiredReconciler.objectsEqual(currentLocks, ["moveSpeed": 130, "castRadius": 120]))
+
         let path = profiles.path("legacy")
-        payload["statLocks"] = ["moveSpeed": 130, "castRadius": 120]
+        // Desired schema 11 predates castRadius (introduced in schema 14).
         let legacy: Fields = ["schemaVersion": 6, "desiredSchemaVersion": 11, "name": "legacy",
                               "updatedAt": "2026-11-09T00:00:00Z", "desired": payload]
         let bytes = try JSONSerialization.data(withJSONObject: legacy) + Data("\r\n".utf8)
@@ -172,7 +176,7 @@ import Foundation
         let unchanged = try Data(contentsOf: path)
         precondition(clean(loaded["desired"] as! Fields) && unchanged == bytes)
         let oldLocks = (loaded["desired"] as! Fields)["statLocks"]
-        precondition(Hades2DesiredReconciler.objectsEqual(oldLocks, ["moveSpeed": 130, "castRadius": 120]))
+        precondition(Hades2DesiredReconciler.objectsEqual(oldLocks, ["moveSpeed": 130]))
         print("Hades II offline world fields: defaults, eight desired versions, current profile and unchanged legacy profile")
     }
 }
