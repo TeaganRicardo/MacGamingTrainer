@@ -47,6 +47,11 @@
  *      responseSequence < requestSequence on the next SDL_GL_SwapWindow and
  *      immediately fences the mailbox as MGT_MAILBOX_UNKNOWN; Boot.update will
  *      never replay requestSequence on subsequent frames.
+ *   7. If Boot.update ticks without reaching requestSequence, or does not tick
+ *      before the bridge deadline (loading screens present frames without it),
+ *      startedSequence < requestSequence proves that no command ran. C advances
+ *      startedSequence to requestSequence itself, so the request can never run
+ *      late, and refuses it as not started.
  */
 #ifndef MGT_DEADCELLS_DIRECT_OVERLAY_ABI_H
 #define MGT_DEADCELLS_DIRECT_OVERLAY_ABI_H

@@ -91,7 +91,10 @@ typedef struct {
 #define DC_MAX_APPENDED_GLOBALS 256u
 #define DC_MAX_PATCHED_FUNCTIONS 128
 #define DC_PATCH_PROLOGUE_BYTES 12u
-#define DC_BRIDGE_TIMEOUT_NS UINT64_C(4000000000)
+/* How long a posted request may wait for Boot.update, which does not run while
+ * the game loads. The worker gives up after 5 s and must then treat a claimed
+ * request as unknown, so answer well before that even if frames are slow. */
+#define DC_BRIDGE_TIMEOUT_NS UINT64_C(2000000000)
 
 /* Definite refusals prove the request changed zero game state. Only
  * DC_EXECUTION_ABORTED is paired with MGT_MAILBOX_UNKNOWN (Hard Rule 2). */
@@ -99,7 +102,8 @@ enum {
     DC_NOT_IN_RUN = -1100,
     DC_MALFORMED = -1102,
     DC_LAYOUT_MISMATCH = -1104,
-    DC_EXECUTION_ABORTED = -1105
+    DC_EXECUTION_ABORTED = -1105,
+    DC_NOT_STARTED = -1106
 };
 
 /* Main-thread rendezvous control sub-operations (MGT_RDV_CONTROL). */
@@ -219,6 +223,7 @@ typedef struct {
     int active;
     MailboxLease lease;
     uint64_t mailbox_sequence;
+    uint64_t posted_ns;
     uint64_t started_ns;
     int32_t transport_seq;
     int32_t frame_count_at_submit;
@@ -1282,7 +1287,8 @@ cleanup:
 /* -------------------- Thin SwapWindow <-> Boot.update bridge -------------------- */
 
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
-    return status == DC_NOT_IN_RUN || status == DC_MALFORMED || status == DC_LAYOUT_MISMATCH;
+    return status == DC_NOT_IN_RUN || status == DC_MALFORMED || status == DC_LAYOUT_MISMATCH
+        || status == DC_NOT_STARTED;
 }
 
 static void dcRefuse(MailboxLease *lease, const MGTMailboxRequest *request, int status, const char *message,
@@ -1422,20 +1428,22 @@ static void dcBridgePollInFlight(void) {
         return;
     }
 
-    /* Boot.update ran (frame_count advanced) without advancing started_seq, or
-     * exceeded the bridge deadline before Boot.update ticked. Prevent any late
-     * replay by advancing started_seq and fence MGT_MAILBOX_UNKNOWN. */
+    /* Boot.update ran (frame_count advanced) without reaching the request, or
+     * did not run before the bridge deadline, as on a loading screen. Either
+     * way startedSequence < expected proves that no command ran. Advancing it
+     * here, on the thread that runs Boot.update, withdraws the request for
+     * good, so this is a definite refusal and not an unknown outcome. */
     uint64_t now = mgt_mailbox_monotonic_ns();
-    int timed_out = now > in_flight.started_ns && (now - in_flight.started_ns) >= DC_BRIDGE_TIMEOUT_NS;
+    int timed_out = now > in_flight.posted_ns && (now - in_flight.posted_ns) >= DC_BRIDGE_TIMEOUT_NS;
     if (frame_count != in_flight.frame_count_at_submit || timed_out) {
         *bridge.req_bytes = NULL;
         *bridge.req_len = 0;
         *bridge.started_seq = expected;
         in_flight.active = 0;
-        dcFenceUnknown(&in_flight.lease, &req,
-                       timed_out ? "Dead Cells Boot.update did not execute before bridge deadline"
-                                 : "Dead Cells Boot.update ticked without consuming bridge request",
-                       in_flight.started_ns);
+        dcRefuse(&in_flight.lease, &req, DC_NOT_STARTED,
+                 timed_out ? "Dead Cells Boot.update did not run before the bridge deadline"
+                           : "Dead Cells Boot.update ticked without reading the bridge request",
+                 in_flight.started_ns);
     }
 }
 
@@ -1472,6 +1480,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         .active = 1,
         .lease = *lease,
         .mailbox_sequence = request->sequence,
+        .posted_ns = lease->slot->submitted_ns,
         .started_ns = started,
         .transport_seq = next_seq,
         .frame_count_at_submit = *bridge.frame_count,
