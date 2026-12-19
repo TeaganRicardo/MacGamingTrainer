@@ -235,6 +235,17 @@ def default_owner_pages(exchange):
     print("hades_save_readonly_default_owner_pages_ok")
 
 
+def _same_receipt_value(actual, expected):
+    # JSON has one number type, but Boolean is separate (unlike Python equality).
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return actual is expected
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(_same_receipt_value(actual[key], expected[key]) for key in actual)
+    if isinstance(actual, list) and isinstance(expected, list):
+        return len(actual) == len(expected) and all(_same_receipt_value(left, right) for left, right in zip(actual, expected))
+    return actual == expected
+
+
 def verify_page_case(exchange, name, original, case):
     assert case["queries"].keys() == case["results"].keys()
     envelope = exchange(original, case["queries"])
@@ -242,7 +253,7 @@ def verify_page_case(exchange, name, original, case):
     for label, answer in envelope["answers"].items():
         assert answer.keys() == {"result"}, (name, label, answer)
         actual = json.dumps(answer["result"]).replace(generation, "$generation").replace(workspace, "$workspace")
-        assert json.loads(actual) == case["results"][label], (name, label)
+        assert _same_receipt_value(json.loads(actual), case["results"][label]), (name, label)
     return envelope
 
 

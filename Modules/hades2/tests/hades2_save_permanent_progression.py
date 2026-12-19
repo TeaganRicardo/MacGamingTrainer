@@ -51,6 +51,13 @@ class PermanentProgression(SwiftSaveCase):
     def query(self, **params):
         return self.call("query", **({"limit": 200} | params))
 
+    def refuse_stage(self, entry, value, presentation="invalidMutation"):
+        with self.assertRaises(Refused) as refusal:
+            self.stage(entry, "set", value)
+        error = refusal.exception.error
+        assert (error["code"], error["presentation"]) == (
+            "invalid_request", "hades2.saveEditor.error." + presentation), error
+
     def test_permanent_fields_and_linked_owners(self):
         original = self.path.read_bytes()
         sibling = self.path.with_name("Profile2.sav")
@@ -122,11 +129,11 @@ class PermanentProgression(SwiftSaveCase):
         assert saved["FamiliarUpgrades"]["FutureFamiliarUpgrade"] is True
 
         self.reopen()
-        self.assertRaises(Refused, self.stage, "familiarUpgrade:FrogHealthBonus", "set", 4)
+        self.refuse_stage("familiarUpgrade:FrogHealthBonus", 4)
         self.stage("familiarSelected:FrogFamiliar", "set", True)
         assert "linked:familiar:FrogFamiliar" in {row["id"] for row in self.review()["changes"]}
         self.cancel()
-        self.assertRaises(Refused, self.stage, "toolSelection:ToolPickaxe", "set", False)
+        self.refuse_stage("toolSelection:ToolPickaxe", False)
         self.stage("card:ChanneledCast:Equipped", "set", False)
         assert self.review()["actionCount"] == 1
         self.cancel()
@@ -212,7 +219,7 @@ class PermanentProgression(SwiftSaveCase):
             if case == "duplicate":
                 assert row["editable"] is False
                 assert row["blockReasonCode"] == "ambiguousOwner"
-                self.assertRaises(Refused, self.stage, "card:ChanneledCast:Level", "set", 2)
+                self.refuse_stage("card:ChanneledCast:Level", 2)
             else:
                 assert row["editable"] is True
                 self.stage("card:ChanneledCast:Level", "set", 2)
@@ -256,7 +263,7 @@ class PermanentProgression(SwiftSaveCase):
                 assert row["mutationKinds"] == []
                 assert row["blockReasonCode"] == ("ambiguousOwner" if case == "duplicate"
                                                     else "familiarUpgradeOwnerUnsupported")
-                self.assertRaises(Refused, self.stage, "familiarUpgrade:FrogHealthBonus", "set", 3)
+                self.refuse_stage("familiarUpgrade:FrogHealthBonus", 3)
                 assert self.review()["actionCount"] == 0
 
         # A staged batch is a set of intents: rank acquisition and parent revocation
@@ -269,7 +276,7 @@ class PermanentProgression(SwiftSaveCase):
             root["GameState"]["FamiliarsUnlocked"]["FrogFamiliar"] = True
             self.install(root)
             self.stage(actions[0][0], "set", actions[0][1])
-            self.assertRaises(Refused, self.stage, actions[1][0], "set", actions[1][1])
+            self.refuse_stage(actions[1][0], actions[1][1], "equipmentChangesConflict")
             assert self.review()["actionCount"] == 1
 
         # Saved Familiar linkage can make a tool available without a purchased tool.
