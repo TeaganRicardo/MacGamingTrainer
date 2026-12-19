@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct HadesValuesSection: View {
-    @Bindable var model: HadesTrainerModel
+    let model: HadesTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     private enum EditField: Hashable {
@@ -24,7 +24,7 @@ struct HadesValuesSection: View {
             title: text(HadesWorkbenchSection.values.titleKey),
             icon: HadesWorkbenchSection.values.icon
         ) {
-            TrainerDisclosureButton(isExpanded: $model.numericControlsExpanded,
+            TrainerDisclosureButton(isExpanded: Bindable(model.values).numericControlsExpanded,
                 expandTitle: text("hades.section.expand"), collapseTitle: text("hades.section.collapse"))
                 .accessibilityIdentifier("hades.numericDisclosure")
         } content: {
@@ -38,23 +38,23 @@ struct HadesValuesSection: View {
                         onCurrentCommit: model.workbenchCompletion(.value(.health), localization: localization),
                         onMaximumCommit: model.workbenchCompletion(.value(.maxHealth), localization: localization),
                         maximumField: .value(.maxHealth),
-                        locked: observesHero && model.healthLocked, editable: model.canMutate,
-                        onLock: { model.lockHealth(!model.healthLocked) }
+                        locked: observesHero && model.values.healthLocked, editable: model.canMutate,
+                        onLock: { model.lockHealth(!model.values.healthLocked) }
                     )
                     TrainerAmountMetricCard(
                         title: text("hades.money"), icon: HadesCheatCatalog.definition(id: "money")!.icon, tint: .yellow,
                         text: draft(.value(.money)), focus: $focusedField, focusValue: .value(.money),
-                        locked: observesHero && model.moneyLocked, editable: model.canMutate,
-                        lockEnabled: !model.isEnabled(.infiniteMoney),
-                        onLock: { model.lockMoney(!model.moneyLocked) },
+                        locked: observesHero && model.values.moneyLocked, editable: model.canMutate,
+                        lockEnabled: !model.settings.isEnabled(.infiniteMoney),
+                        onLock: { model.lockMoney(!model.values.moneyLocked) },
                         onCommit: model.workbenchCompletion(.value(.money), localization: localization)
                     )
                     TrainerAmountMetricCard(
                         title: text("hades.rerolls"), icon: HadesCheatCatalog.definition(id: "rerolls")!.icon, tint: theme.accent,
                         text: draft(.value(.rerolls)), focus: $focusedField, focusValue: .value(.rerolls),
-                        locked: observesHero && model.rerollsLocked, editable: model.canMutate,
-                        lockEnabled: !model.isEnabled(.infiniteRerolls),
-                        onLock: { model.lockRerolls(!model.rerollsLocked) },
+                        locked: observesHero && model.values.rerollsLocked, editable: model.canMutate,
+                        lockEnabled: !model.settings.isEnabled(.infiniteRerolls),
+                        onLock: { model.lockRerolls(!model.values.rerollsLocked) },
                         onCommit: model.workbenchCompletion(.value(.rerolls), localization: localization)
                     )
                     // God Gauge has no fixed lock: Full God Gauge covers it.
@@ -66,7 +66,7 @@ struct HadesValuesSection: View {
                 }
                 .environment(\.trainerDraftGeneration, runtimeDraftGeneration)
                 .environment(\.trainerUnavailableFieldHelp, model.liveEditUnavailableReason.map { localization.string($0) })
-                TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
+                TrainerDisclosure(isExpanded: model.values.numericControlsExpanded) {
                     TrainerMetricGrid {
                         ForEach(Self.multipliers) { feature in
                             TrainerCheatMultiplierCard(
@@ -108,13 +108,13 @@ struct HadesValuesSection: View {
 
     private var observedRuntimeDrafts: [EditField: String] {
         Dictionary(uniqueKeysWithValues: Self.heroValues.map { value in
-            (.value(value), model.observed(value).map(HadesTrainerModel.displayText) ?? "")
+            (.value(value), model.values.observed(value).map(HadesTrainerModel.displayText) ?? "")
         })
     }
 
     private var observedFeatureDrafts: [EditField: String] {
         Dictionary(uniqueKeysWithValues: Self.multipliers.map { feature in
-            (.feature(feature), HadesTrainerModel.displayText(model.number(feature)))
+            (.feature(feature), HadesTrainerModel.displayText(model.settings.number(feature)))
         })
     }
 
