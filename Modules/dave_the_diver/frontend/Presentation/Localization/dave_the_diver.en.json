@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "entries": {
+    "daveTheDiver.status.offline": "Offline",
+    "daveTheDiver.section.saves": "Save Files",
+    "daveTheDiver.section.management": "Game Management",
+    "daveTheDiver.saves.local": "Local game files",
+    "daveTheDiver.saves.steam": "Steam cache",
+    "daveTheDiver.saves.count": "Files ({0}) · Account folders ({1})",
+    "daveTheDiver.saves.empty": "No matching files",
+    "daveTheDiver.saves.scope": "Quit the game before backing up or restoring. Restoring replaces saves for all accounts in both locations and removes slots created after the backup.",
+    "daveTheDiver.saves.pending": "File counts unavailable",
+    "daveTheDiver.diagnostics.export": "Export Diagnostics",
+    "daveTheDiver.search.placeholder": "Search saves and tools",
+    "daveTheDiver.search.empty": "No matching saves or tools",
+    "daveTheDiver.action.busy": "Wait for the current operation to finish."
+  }
+}

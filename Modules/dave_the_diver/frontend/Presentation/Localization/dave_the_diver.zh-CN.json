@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "entries": {
+    "daveTheDiver.status.offline": "离线模式",
+    "daveTheDiver.section.saves": "存档文件",
+    "daveTheDiver.section.management": "游戏管理",
+    "daveTheDiver.saves.local": "游戏本地存档",
+    "daveTheDiver.saves.steam": "Steam 本地缓存",
+    "daveTheDiver.saves.count": "{0} 个文件 · {1} 个账号目录",
+    "daveTheDiver.saves.empty": "未找到匹配的文件",
+    "daveTheDiver.saves.scope": "请先退出游戏再备份或恢复。恢复会将两处所有账号的存档整体替换为备份，备份后新增的存档也会被移除。",
+    "daveTheDiver.saves.pending": "暂时无法获取文件数量",
+    "daveTheDiver.diagnostics.export": "导出诊断报告",
+    "daveTheDiver.search.placeholder": "搜索存档和工具",
+    "daveTheDiver.search.empty": "没有匹配的存档或工具",
+    "daveTheDiver.action.busy": "请等待当前操作完成。"
+  }
+}

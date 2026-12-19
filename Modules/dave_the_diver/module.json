@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "dave_the_diver",
+  "displayName": "DAVE THE DIVER",
+  "protocolVersion": 1,
+  "commandContract": {
+    "metadata": "commands.json",
+    "enumName": "DaveTheDiverCommand",
+    "defaultTimeoutSeconds": 6.0
+  },
+  "frontend": {
+    "sourceDirectory": "frontend",
+    "swiftModule": "DaveTheDiver",
+    "moduleType": "DaveTheDiverGameModule",
+    "minimumMacOS": "26.0"
+  },
+  "steamAppId": "1868140",
+  "buildRequirements": {
+    "swiftWorker": true
+  },
+  "targetApplication": {
+    "processName": "DAVE THE DIVER",
+    "bundleIdentifier": "com.nexon.dave"
+  },
+  "saveManagement": {
+    "roots": [
+      {
+        "id": "local",
+        "path": "~/Library/Application Support/com.nexon.dave/SteamSData",
+        "include": ["[0-9]*/GameSave_*.sav"]
+      },
+      {
+        "id": "steam",
+        "path": "~/Library/Application Support/Steam/userdata",
+        "include": ["[0-9]*/1868140/remote/GameSave_*.sav"]
+      }
+    ],
+    "hotBackup": false,
+    "restorePolicy": "stoppedOnly",
+    "stagedRestore": false
+  },
+  "appResources": [
+    {
+      "source": "frontend/Presentation/Localization/dave_the_diver.en.json",
+      "destination": "dave_the_diver.en.json"
+    },
+    {
+      "source": "frontend/Presentation/Localization/dave_the_diver.zh-CN.json",
+      "destination": "dave_the_diver.zh-CN.json"
+    },
+    {
+      "source": "frontend/Presentation/SidebarIcon.icns",
+      "destination": "SidebarIcon.icns"
+    }
+  ],
+  "supportedBuild": {
+    "architecture": "arm64",
+    "buildVersion": "v1.0.6.776.mac",
+    "steamBuildID": "26581443",
+    "uuid": "05127BCF-AAB4-3E00-9883-BBCC4B924FCC",
+    "originalExecutableSHA256": "96c671b15dc8be32b57b07c6f1c46b30633a85ddc9ba7eb4259032bdcb60c22d",
+    "referenceDirectory": "evidence/v1.0.6.776.mac-26581443"
+  }
+}
