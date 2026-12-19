@@ -26,7 +26,7 @@ extension Hades2TrainerModel {
         let generation = editGeneration
         return { draft in
             self.completeTextEdit(edit, text: draft.text, changed: draft.changed, generation: generation)
-            { key in _ = draft.rejected(message: localization.string(key)) }
+            { token in _ = draft.rejected(message: localization.string(token)) }
         }
     }
 }

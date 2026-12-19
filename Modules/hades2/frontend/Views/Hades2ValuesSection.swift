@@ -12,8 +12,9 @@ struct Hades2ValuesSection: View {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var focusedField: EditField?
+    private static let damagePercent = Hades2WorkbenchPercent.factors[.damageMultiplier]!
     @State private var drafts = TrainerObservedDrafts<EditField>([
-        .damageMultiplier: Hades2DraftText.compactNumber(Hades2MultiplierKey.damageMultiplier.defaultValue),
+        .damageMultiplier: Self.damagePercent.editable(Hades2MultiplierKey.damageMultiplier.defaultValue),
     ])
 
     var body: some View {
@@ -36,12 +37,12 @@ struct Hades2ValuesSection: View {
             syncStatSnapshot(snapshot)
         }
         .onChange(of: model.settings.damageMultiplier, initial: true) { _, value in
-            drafts.observe(.damageMultiplier, value: Hades2DraftText.compactNumber(value), focused: focusedField)
+            drafts.observe(.damageMultiplier, value: Self.damagePercent.editable(value), focused: focusedField)
         }
         .onChange(of: model.editGeneration) { _, _ in
             focusedField = nil
             var restored = TrainerObservedDrafts<EditField>([
-                .damageMultiplier: Hades2DraftText.compactNumber(model.settings.damageMultiplier),
+                .damageMultiplier: Self.damagePercent.editable(model.settings.damageMultiplier),
             ])
             restored.observe(connectionDraftValues(connectionSnapshot), focused: nil)
             restored.observe(statDraftValues(statSnapshot), focused: nil)
@@ -87,6 +88,7 @@ struct Hades2ValuesSection: View {
             manaRegen: model.values.manaRegenValue,
             enemyDamage: model.values.enemyDamageValue,
             enemyHealth: model.values.enemyHealthValue,
+            targets: model.values.observedStatTargets,
             boonValues: model.values.boonStats.compactMapValues(\.value)
         )
     }
@@ -115,21 +117,27 @@ struct Hades2ValuesSection: View {
     }
 
     private func statDraftValues(_ snapshot: Hades2ViewStatSnapshot) -> [EditField: String] {
+        func draft(_ id: String, observation: Double?) -> String {
+            guard let value = Hades2WorkbenchPercent.editorValue(id, current: observation, target: snapshot.targets[id]) else {
+                return ""
+            }
+            return Hades2WorkbenchPercent.stats[id]?.editable(value) ?? Hades2DraftText.compactNumber(value)
+        }
         var observed: [EditField: String] = [
             .stat("grasp"): snapshot.grasp.map { Hades2DraftText.number($0) } ?? "",
-            .stat("dodge"): snapshot.dodge.map(Hades2DraftText.compactNumber) ?? "",
-            .stat("crit"): snapshot.crit.map(Hades2DraftText.compactNumber) ?? "",
-            .stat("chargeSpeed"): snapshot.chargeSpeed.map(Hades2DraftText.compactNumber) ?? "",
-            .stat("moveSpeed"): snapshot.moveSpeed.map(Hades2DraftText.compactNumber) ?? "",
-            .stat("sprintSpeed"): snapshot.sprintSpeed.map(Hades2DraftText.compactNumber) ?? "",
-            .stat("dashSpeed"): snapshot.dashSpeed.map(Hades2DraftText.compactNumber) ?? "",
-            .stat("attackSpeed"): snapshot.attackSpeed.map(Hades2DraftText.compactNumber) ?? "",
+            .stat("dodge"): draft("dodge", observation: snapshot.dodge),
+            .stat("crit"): draft("crit", observation: snapshot.crit),
+            .stat("chargeSpeed"): draft("chargeSpeed", observation: snapshot.chargeSpeed),
+            .stat("moveSpeed"): draft("moveSpeed", observation: snapshot.moveSpeed),
+            .stat("sprintSpeed"): draft("sprintSpeed", observation: snapshot.sprintSpeed),
+            .stat("dashSpeed"): draft("dashSpeed", observation: snapshot.dashSpeed),
+            .stat("attackSpeed"): draft("attackSpeed", observation: snapshot.attackSpeed),
             .stat("manaRegen"): snapshot.manaRegen.map(Hades2DraftText.compactNumber) ?? "",
-            .stat("enemyDamage"): snapshot.enemyDamage.map(Hades2DraftText.compactNumber) ?? "",
-            .stat("enemyHealth"): snapshot.enemyHealth.map(Hades2DraftText.compactNumber) ?? "",
+            .stat("enemyDamage"): draft("enemyDamage", observation: snapshot.enemyDamage),
+            .stat("enemyHealth"): draft("enemyHealth", observation: snapshot.enemyHealth),
         ]
         for stat in Hades2BoonStat.allCases {
-            observed[.stat(stat.rawValue)] = snapshot.boonValues[stat].map(Hades2DraftText.compactNumber) ?? ""
+            observed[.stat(stat.rawValue)] = draft(stat.rawValue, observation: snapshot.boonValues[stat])
         }
         return snapshot.connected ? observed : observed.mapValues { _ in "" }
     }
@@ -225,8 +233,7 @@ struct Hades2ValuesSection: View {
             }
         case let .stat(stat):
             editableStatMetric(
-                stat: stat, text: draft(.stat(stat)), focus: .stat(stat),
-                suffix: statSuffix(stat), locked: model.isStatLocked(stat)
+                stat: stat, text: draft(.stat(stat)), focus: .stat(stat), locked: model.isStatLocked(stat)
             )
         }
     }
@@ -254,11 +261,8 @@ struct Hades2ValuesSection: View {
         if Hades2BoonStat(rawValue: stat)?.usesSeconds == true {
             return text("hades2.unit.seconds")
         }
-        switch stat {
-        case "grasp": return ""
-        case "manaRegen": return "/s"
-        default: return "%"
-        }
+        if Hades2WorkbenchPercent.stats[stat] != nil { return "%" }
+        return stat == "manaRegen" ? "/s" : ""
     }
 
     private var damageMetric: some View {
@@ -266,7 +270,7 @@ struct Hades2ValuesSection: View {
             definition: Hades2CheatCatalog.definition(id: "damageMultiplier")!,
             tint: theme.metricTint(.impact),
             text: draft(.damageMultiplier), focus: $focusedField, focusValue: .damageMultiplier,
-            suffix: "×", editable: model.canEditDesired,
+            field: Self.damagePercent, editable: model.canEditDesired,
             onCommit: model.textCompletion(.multiplier("damageMultiplier"), localization: localization)
         )
         .environment(
@@ -349,18 +353,24 @@ struct Hades2ValuesSection: View {
     }
 
     @ViewBuilder
-    private func editableStatMetric(stat: String, text: Binding<String>, focus: EditField,
-        suffix: String, locked: Bool) -> some View {
+    private func editableStatMetric(stat: String, text: Binding<String>, focus: EditField, locked: Bool) -> some View {
         let definition = Hades2CheatCatalog.definition(id: stat)!
+        let title = definition.label.resolve(using: localization)
+        let field = Hades2WorkbenchPercent.stats[stat]
         let reading = model.values.observedStatPercents[stat].map { Hades2DraftText.compactNumber($0) + "%" }
+        let suffix = statSuffix(stat)
         let card = TrainerStatMetricCard(
-            title: definition.label.resolve(using: localization),
+            title: title,
             icon: definition.icon,
             tint: statTint(stat),
             text: text,
             focus: $focusedField,
             focusValue: focus,
             suffix: reading.map { suffix + " → " + $0 } ?? suffix,
+            accessibilityIdentifier: definition.id,
+            accessibilityLabel: field.map { _ in
+                localization.localized("host.percent.accessibility", arguments: [title])
+            },
             locked: locked,
             supported: model.values.statSupport[stat] != false,
             available: model.values.statAvailable[stat] != false,

@@ -6,14 +6,17 @@ struct Hades2ResourcesSection: View {
         case material, moneyMultiplier, resourceMultiplier
     }
 
+    private static let moneyPercent = Hades2WorkbenchPercent.factors[.moneyMultiplier]!
+    private static let resourcePercent = Hades2WorkbenchPercent.factors[.resourceMultiplier]!
+
     private struct GainMultipliers: Equatable {
         let money: Double
         let resource: Double
 
         var draftValues: [EditField: String] {
             [
-                .moneyMultiplier: Hades2DraftText.compactNumber(money),
-                .resourceMultiplier: Hades2DraftText.compactNumber(resource),
+                .moneyMultiplier: moneyPercent.editable(money),
+                .resourceMultiplier: resourcePercent.editable(resource),
             ]
         }
     }
@@ -29,8 +32,8 @@ struct Hades2ResourcesSection: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var focusedField: EditField?
     @State private var drafts = TrainerObservedDrafts<EditField>([
-        .moneyMultiplier: Hades2DraftText.compactNumber(Hades2MultiplierKey.moneyMultiplier.defaultValue),
-        .resourceMultiplier: Hades2DraftText.compactNumber(Hades2MultiplierKey.resourceMultiplier.defaultValue),
+        .moneyMultiplier: Self.moneyPercent.editable(Hades2MultiplierKey.moneyMultiplier.defaultValue),
+        .resourceMultiplier: Self.resourcePercent.editable(Hades2MultiplierKey.resourceMultiplier.defaultValue),
     ])
     @State private var selectedMaterial = ""
     @State private var search = ""
@@ -142,17 +145,19 @@ struct Hades2ResourcesSection: View {
                 // shared "gain" meaning is visible instead of split around the editor.
                 ForEach(Hades2CheatCatalog.multiplierToggleDefinitions) { definition in
                     let isMoney = definition.id == "moneyMultiplierEnabled"
-                    let feature = isMoney ? "moneyMultiplier" : "resourceMultiplier"
+                    let feature: Hades2MultiplierKey = isMoney ? .moneyMultiplier : .resourceMultiplier
                     let enabled = isMoney ? model.settings.moneyMultiplierEnabled : model.settings.resourceMultiplierEnabled
                     let field: EditField = isMoney ? .moneyMultiplier : .resourceMultiplier
                     if let toggle = Hades2FeatureKey(rawValue: definition.id) {
                         let shortcut = ShortcutAction(rawValue: definition.shortcutID ?? definition.id)
                         TrainerCheatMultiplierRow(
                             definition: definition,
+                            valueDefinition: Hades2CheatCatalog.definition(id: feature.rawValue)!,
+                            field: isMoney ? Self.moneyPercent : Self.resourcePercent, preset: feature.defaultValue,
                             state: model.featurePresentation(toggle, enabled: enabled)
                                 .trainerControlState(using: theme, localization: localization),
                             text: draft(field),
-                            onCommit: model.textCompletion(.multiplier(feature), localization: localization),
+                            onCommit: model.textCompletion(.multiplier(feature.rawValue), localization: localization),
                             onEditingChanged: tracking(field),
                             shortcutText: shortcut.map { model.shortcutText($0) }
                         ) {

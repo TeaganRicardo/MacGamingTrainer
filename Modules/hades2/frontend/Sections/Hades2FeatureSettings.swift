@@ -262,15 +262,9 @@ extension Hades2TrainerModel {
         case .resourceMultiplier: current = settings.resourceMultiplier
         case .gameSpeed: return
         }
-        if abs(current - value) < 0.0001 {
-            return
-        }
-        switch feature {
-        case .damageMultiplier: settings.damageMultiplier = value
-        case .moneyMultiplier: settings.moneyMultiplier = value
-        case .resourceMultiplier: settings.resourceMultiplier = value
-        case .gameSpeed: return
-        }
+        guard current != value else { return }
+        // The durable readback is applied by applyDesired. A refused or
+        // unconfirmed request must not replace that value in the workbench.
         sendEdit(request: .setDesired(feature: feature.rawValue, value: value), title: "hades2.op.updateMultiplier")
     }
 }

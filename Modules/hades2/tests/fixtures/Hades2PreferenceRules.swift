@@ -56,6 +56,79 @@ import Foundation
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try checkRetiredWorldFields(directory)
         try checkCompatibleReplay(directory)
+        try checkPercentageCompatibility(directory)
+    }
+
+    static func checkPercentageCompatibility(_ directory: URL) throws {
+        let range = Hades2Preferences.versions
+        let seed: Fields = [
+            "damageMultiplier": 3.75, "moneyMultiplier": 2, "resourceMultiplier": 100, "damageEnabled": true,
+            "statLocks": ["enemyDamage": 150.0, "attackSpeed": 200, "manaCost": 80.1234],
+        ]
+        for version in [0, 6, 12, 13, range.upperBound] {
+            let enabled = Hades2Preferences.normalize(seed, version)
+            let disabled = Hades2Preferences.normalize(seed.merging(["damageEnabled": false]) { _, new in new }, version)
+            precondition(enabled["damageMultiplier"] as? Double == 3.75)
+            precondition(disabled["damageMultiplier"] as? Double == (version < 13 ? 1.0 : 3.75))
+            precondition(enabled["moneyMultiplier"] as? Double == 2 && enabled["resourceMultiplier"] as? Double == 100)
+            let locks = enabled["statLocks"] as! Fields
+            precondition(locks["enemyDamage"] as? Double == 150.0 && locks["attackSpeed"] as? Double == 200)
+            precondition(locks["manaCost"] as? Double == (version < 14 ? nil : 80.1234))
+            precondition((enabled["boonRarity"] as? Fields)?["multiplier"] as? Double == 100)
+        }
+        let profiles = ProfileStore(root: directory.appendingPathComponent("percent-profiles"),
+            versions: 3...7, payloadKey: "desired", slugLength: 24,
+            payloadVersion: ("desiredSchemaVersion", range.upperBound), normalize: Hades2Preferences.normalize)
+        try FileManager.default.createDirectory(at: profiles.root, withIntermediateDirectories: true)
+        let legacyPath = profiles.path("old-factor")
+        let old: Fields = ["schemaVersion": 6, "desiredSchemaVersion": 12, "name": "old-factor",
+                           "updatedAt": "2026-12-01", "desired": seed]
+        let originalBytes = try JSONSerialization.data(withJSONObject: old, options: [.sortedKeys]) + Data("\r\n".utf8)
+        try originalBytes.write(to: legacyPath)
+        let legacy = try profiles.load("old-factor")["desired"] as! Fields
+        precondition(legacy["damageMultiplier"] as? Double == 3.75)
+        let unchanged = try Data(contentsOf: legacyPath)
+        precondition(unchanged == originalBytes)
+
+        _ = try profiles.save("current-factor", payload: seed)
+        let persisted = try BackendFiles.json(Data(contentsOf: profiles.path("current-factor")))
+        let current = try profiles.load("current-factor")["desired"] as! Fields
+        for desired in [current, persisted["desired"] as! Fields] {
+            precondition(desired["damageMultiplier"] as? Double == 3.75)
+            precondition((desired["statLocks"] as? Fields)?["manaCost"] as? Double == 80.1234)
+        }
+        precondition(persisted["schemaVersion"] as? Int == 7 && persisted["desiredSchemaVersion"] as? Int == range.upperBound)
+
+        for id in ["damageMultiplier", "moneyMultiplier", "resourceMultiplier"] {
+            for factor in [1.0, 1.5, 100.0] {
+                let desired = try Hades2Preferences.applying(.setDesired, ["feature": id, "value": factor], to: current)
+                precondition(desired[id] as? Double == factor)
+            }
+            for invalid in [0.99, 100.0001] {
+                do {
+                    _ = try Hades2Preferences.applying(.setDesired, ["feature": id, "value": invalid], to: current)
+                    fatalError("\(id) accepted \(invalid)")
+                } catch let error as WorkerFailure { precondition(error.presentation == "hades2.error.multiplierRange") }
+            }
+        }
+        let stats: [String: Double] = [
+            "chargeSpeed": 10, "moveSpeed": 10, "sprintSpeed": 10, "dashSpeed": 10, "attackSpeed": 10,
+            "castRadius": 10, "attackRange": 10, "specialRange": 10, "enemyHealth": 10, "enemyProjectileSpeed": 10,
+            "manaCost": 0, "enemyDamage": 0,
+        ]
+        for (id, min) in stats {
+            for percent in [min, 80.1234, 1000] {
+                let params = try Hades2CommandValidation.validateSetStat(["stat": id, "value": percent])
+                precondition(params["value"] as? Double == percent && params["locked"] == nil)
+            }
+            for invalid in [min - 0.01, 1000.0001] {
+                do {
+                    _ = try Hades2CommandValidation.validateSetStat(["stat": id, "value": invalid])
+                    fatalError("\(id) accepted \(invalid)")
+                } catch is WorkerFailure {}
+            }
+        }
+        print("Hades II offline percentage compatibility: profile bytes, desired versions, migration, and worker bounds")
     }
 
     static func checkCompatibleReplay(_ directory: URL) throws {
