@@ -64,9 +64,10 @@ extension Hades2TrainerModel {
             let title = TrainerTextToken(key: "hades2.stat.\(id)")
             if stat?.usesSeconds == true {
                 append("stat.\(id)", title: title, value: number(target), key: "hades2.lock.pendingSeconds")
+            } else if let percent = Hades2WorkbenchPercent.stats[id] {
+                append("stat.\(id)", title: title, value: percent.display(target))
             } else {
-                let suffix = id == "grasp" ? "" : (id == "manaRegen" ? "/s" : "%")
-                append("stat.\(id)", title: title, value: number(target) + suffix)
+                append("stat.\(id)", title: title, value: number(target) + (id == "manaRegen" ? "/s" : ""))
             }
         }
         let vitals: [String: (Bool, Double?, Double?)] = [

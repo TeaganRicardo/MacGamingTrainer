@@ -27,5 +27,6 @@ struct Hades2ViewStatSnapshot: Equatable {
     let manaRegen: Double?
     let enemyDamage: Double?
     let enemyHealth: Double?
+    let targets: [String: Double]
     let boonValues: [Hades2BoonStat: Double]
 }

@@ -166,25 +166,14 @@ extension Hades2TrainerModel {
     }
     static let relativeStats: Set<String> = ["moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "castRadius"]
     private static let statRules: [String: StatRule] = [
-        "grasp": .init(min: 0, max: 999, integer: true),
-        "dodge": .init(min: 0, max: 100, integer: false),
-        "crit": .init(min: 0, max: 100, integer: false),
-        "chargeSpeed": .init(min: 10, max: 1000, integer: false),
-        "moveSpeed": .init(min: 10, max: 1000, integer: false),
-        "sprintSpeed": .init(min: 10, max: 1000, integer: false),
-        "dashSpeed": .init(min: 10, max: 1000, integer: false),
-        "attackSpeed": .init(min: 10, max: 1000, integer: false),
-        "castRadius": .init(min: 10, max: 1000, integer: false),
-        "castDuration": .init(min: 0.3, max: 30, integer: false),
-        "attackRange": .init(min: 10, max: 1000, integer: false),
-        "specialRange": .init(min: 10, max: 1000, integer: false),
-        "dashInterval": .init(min: 0.05, max: 5, integer: false),
-        "manaCost": .init(min: 0, max: 1000, integer: false),
-        "enemyProjectileSpeed": .init(min: 10, max: 1000, integer: false),
-        "manaRegen": .init(min: 0, max: 1000, integer: false),
-        "enemyDamage": .init(min: 0, max: 1000, integer: false),
-        "enemyHealth": .init(min: 10, max: 1000, integer: false),
-    ]
+        "grasp": StatRule(min: 0, max: 999, integer: true),
+        "castDuration": StatRule(min: 0.3, max: 30, integer: false),
+        "dashInterval": StatRule(min: 0.05, max: 5, integer: false),
+        "manaRegen": StatRule(min: 0, max: 1000, integer: false),
+    ].merging(Hades2WorkbenchPercent.stats.mapValues { field in
+        StatRule(min: NSDecimalNumber(decimal: field.bounds.lowerBound).doubleValue,
+                 max: NSDecimalNumber(decimal: field.bounds.upperBound).doubleValue, integer: false)
+    }) { _, percent in percent }
     func canSetVital(_ vital: String) -> Bool {
         let key: String
         switch vital {
@@ -295,6 +284,7 @@ extension Hades2TrainerModel {
     func completeTextEdit(_ edit: Hades2RuntimeTextEdit, text: String, changed: Bool = true, generation: UInt64,
                           onRejection: (TrainerTextToken) -> Void = { _ in }) -> String {
         var current: Double?
+        var percentField: TrainerPercentField?
         var range = 0.0...999_999.0
         var integer = false
         var available = canSetResource
@@ -321,7 +311,9 @@ extension Hades2TrainerModel {
             let rule = Self.statRules[id]
             range = (rule?.min ?? 0)...(rule?.max ?? 0); integer = rule?.integer ?? false
             available = rule != nil && canEditStat(id)
-            current = statValue(id)
+            percentField = Hades2WorkbenchPercent.stats[id]
+            current = Hades2WorkbenchPercent.editorValue(id, current: statValue(id),
+                target: values.observedStatTargets[id])
             apply = { self.setStat(id, text: $0) }
         case .biomeTime:
             current = values.biomeTime; available = canEditBiomeTime
@@ -335,8 +327,8 @@ extension Hades2TrainerModel {
                 "resourceMultiplier": settings.resourceMultiplier]
             let feature = Hades2MultiplierKey(rawValue: id)
             current = values[id]
-            range = feature?.range ?? 0...0
-            available = canEditDesired && current != nil && feature?.runtimeOwner == .resident
+            percentField = feature.flatMap { Hades2WorkbenchPercent.factors[$0] }
+            available = canEditDesired && current != nil && percentField != nil
             apply = { self.setMultiplier(id, text: $0) }
         case .gameSpeed:
             current = settings.gameSpeed; range = Self.gameSpeedInputRange
@@ -373,8 +365,7 @@ extension Hades2TrainerModel {
         let restored: String
         switch edit {
         case .gameSpeed: restored = TrainerPercentField.gameSpeed.editable(settings.gameSpeed)
-        case .gathering, .chaosGate: restored = canonical(current)
-        default: restored = canonical(current)
+        default: restored = current.map { percentField?.editable($0) ?? canonical($0) } ?? ""
         }
         guard generation == editGeneration else { return restored }
         guard changed else { return restored }
@@ -390,6 +381,24 @@ extension Hades2TrainerModel {
                 return TrainerPercentField.gameSpeed.editable(factor)
             } catch let error as TrainerPercentField.InputError {
                 let token = TrainerPercentField.gameSpeed.rejection(error)
+                onRejection(token)
+                presentFeedback(token, tone: .warning)
+                return restored
+            } catch {
+                onRejection(presentation("hades2.input.invalid"))
+                presentFeedback(presentation("hades2.input.invalid"), tone: .warning)
+                return restored
+            }
+        }
+        if let percentField {
+            do {
+                let value = try percentField.parse(text)
+                if current != value { apply(String(value)) }
+                // Leave the last acknowledged value in the draft until the
+                // owning observation or desired-state reply supplies the edit.
+                return restored
+            } catch let error as TrainerPercentField.InputError {
+                let token = percentField.rejection(error)
                 onRejection(token)
                 presentFeedback(token, tone: .warning)
                 return restored

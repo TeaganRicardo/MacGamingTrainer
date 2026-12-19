@@ -647,11 +647,11 @@ struct Main {
             model.performShortcut(.increaseGameSpeed)
             model.performShortcut(.invincibility)
             let rejectedSpeedEdit = model.completeTextEdit(.gameSpeed, text: "200%", generation: model.editGeneration)
-            let rejectedMultiplierEdit = model.completeTextEdit(.multiplier("damageMultiplier"), text: "5", generation: model.editGeneration)
+            let rejectedMultiplierEdit = model.completeTextEdit(.multiplier("damageMultiplier"), text: "500%", generation: model.editGeneration)
             check(featureAccepted == false && !model.settings.invincibility, "the rejected toggle changed the visible value")
             check(model.settings.gameSpeed == originalSpeed && rejectedSpeedEdit == TrainerPercentField.gameSpeed.editable(originalSpeed),
                   "the rejected speed changed the visible value")
-            check(model.settings.damageMultiplier == originalMultiplier && rejectedMultiplierEdit == "1",
+            check(model.settings.damageMultiplier == originalMultiplier && rejectedMultiplierEdit == "100",
                   "the rejected multiplier changed the visible value")
             check(model.rooms.gatheringProbabilities[.flora] == originalGathering,
                   "the rejected gathering probability changed the visible value")
@@ -2459,10 +2459,10 @@ struct Main {
         // the Trainer's 100%, even though 130 is exactly the observed percentage.
         check(model.statValue("moveSpeed") == 100 && model.values.observedStatPercents["moveSpeed"] == 130,
               "native movement bonus was confused with a Trainer target")
-        complete(.stat("moveSpeed"), "130", command: "set_stat")
+        complete(.stat("moveSpeed"), "130%", command: "set_stat")
         check(model.statValue("moveSpeed") == 130 && model.values.observedStatPercents["moveSpeed"] == 169,
               "matching the observed speed dropped a real edit")
-        complete(.stat("moveSpeed"), "150", command: "set_stat")
+        complete(.stat("moveSpeed"), "１５０％", command: "set_stat")
         let beforeMoveLock = sent("set_stat").count
         model.lockStat("moveSpeed", locked: true)
         waitEdit("lock movement without copying game reading") {
@@ -2505,10 +2505,12 @@ struct Main {
 
         check(model.completeTextEdit(.stat("grasp"), text: "21.5", generation: model.editGeneration) == "21",
               "integer stat silently truncated")
-        for (feature, value) in [("damageMultiplier", "5.5"), ("moneyMultiplier", "6.5"), ("resourceMultiplier", "7.5")] {
-            complete(.multiplier(feature), value, command: "set_desired")
-            check((sent("set_desired").last?["params"] as? [String: Any])?["feature"] as? String == feature,
-                  "multiplier completion misrouted")
+        for (feature, percent, factor) in [("damageMultiplier", "200.0001%", 2.000001),
+                                           ("moneyMultiplier", "650%", 6.5), ("resourceMultiplier", "750%", 7.5)] {
+            complete(.multiplier(feature), percent, command: "set_desired")
+            let params = sent("set_desired").last?["params"] as? [String: Any]
+            check(params?["feature"] as? String == feature && params?["value"] as? Double == factor,
+                  "multiplier completion misrouted or rounded the value")
         }
         let speedCount = sent("set_desired").count
         check(model.completeTextEdit(.gameSpeed, text: "1004%", generation: model.editGeneration) == "100",
@@ -2566,7 +2568,7 @@ struct Main {
         pump(0.10)
         check(sent("set_resource").count == moneyBeforeDisconnect, "disconnected runtime edit submitted")
         let desiredBeforeDisconnect = sent("set_desired").count
-        _ = model.completeTextEdit(.multiplier("damageMultiplier"), text: "8", generation: model.editGeneration)
+        _ = model.completeTextEdit(.multiplier("damageMultiplier"), text: "800%", generation: model.editGeneration)
         waitEdit("detached desired accepted") { sent("set_desired").count == desiredBeforeDisconnect + 1 && !model.busy }
         check(!model.connected && model.settings.damageMultiplier == 8, "detached desired configuration rejected")
         session.stop(suppressTerminationError: true)

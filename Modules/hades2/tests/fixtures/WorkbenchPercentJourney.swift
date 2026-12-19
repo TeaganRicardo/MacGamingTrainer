@@ -1,0 +1,289 @@
+import AppKit
+import Foundation
+import SwiftUI
+@testable import Hades2
+@testable import TrainerCore
+
+@main struct WorkbenchPercentJourney {
+    @MainActor static func main() throws {
+        let python = URL(fileURLWithPath: CommandLine.arguments[1])
+        let worker = URL(fileURLWithPath: CommandLine.arguments[2])
+        let folder = worker.deletingLastPathComponent()
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        enableNativeAccessibility()
+        let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+            executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.1
+        )))
+        defer { session.stop(suppressTerminationError: true) }
+        let model = makeFixtureModel(Hades2GameModule.self, session: session,
+            logSink: TrainerLogSink(url: folder.appendingPathComponent("percent-trainer.log")),
+            backendScriptURL: worker) {
+            Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("fake-run-log"),
+                shortcutDefaults: InMemoryDefaults())
+        }
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
+            Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
+        }
+        model.values.numericControlsExpanded = true
+        let host = NSHostingView(rootView: VStack {
+            Hades2ValuesSection(model: model)
+            Hades2ResourcesSection(model: model)
+        }.frame(width: 760).environmentObject(localization).trainerTheme(.standard))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 900),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+
+        func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+            if !condition() { fatalError(message) }
+        }
+        func wait(_ message: String, _ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(5)
+            repeat {
+                host.layoutSubtreeIfNeeded()
+                if condition() { return }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            } while Date() < deadline
+            fatalError(message)
+        }
+        func fields(_ view: NSView) -> [NSTextField] {
+            ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
+        }
+        func field(_ id: String) -> NSTextField {
+            wait("missing native editor \(id)") { fields(host).contains { $0.accessibilityIdentifier() == id } }
+            return fields(host).first { $0.accessibilityIdentifier() == id }!
+        }
+        func type(_ draft: String, at id: String) -> NSTextView {
+            let control = field(id)
+            check(window.makeFirstResponder(control), "\(id) could not focus")
+            guard let editor = control.currentEditor() as? NSTextView else { fatalError("missing editor for \(id)") }
+            editor.insertText(draft, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+            return editor
+        }
+        func enter(_ draft: String, at id: String) {
+            type(draft, at: id).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        }
+        func commands(_ name: String) -> [[String: Any]] {
+            let file = folder.appendingPathComponent("percent-commands.jsonl")
+            guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+            return text.split(separator: "\n").compactMap {
+                (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+            }.filter { $0["command"] as? String == name }
+        }
+        func lastParams(_ command: String) -> [String: Any]? {
+            commands(command).last?["params"] as? [String: Any]
+        }
+        func lastValue(_ command: String, id: String, value: Double) -> Bool {
+            guard let params = lastParams(command) else { return false }
+            return params[command == "set_stat" ? "stat" : "feature"] as? String == id
+                && params["value"] as? Double == value
+        }
+
+        wait("legacy factor and precise mana cost did not mount") {
+            model.connected && !model.busy
+                && field("damageMultiplier").stringValue == "375" && field("manaCost").stringValue == "80.1234"
+        }
+        check(field("moneyMultiplier").placeholderString == "200"
+              && field("resourceMultiplier").placeholderString == "200", "gain presets are not percentage inputs")
+        check(field("moveSpeed").stringValue == "100", "native movement observation was presented as an editable target")
+        check(model.values.observedStatPercents["moveSpeed"] == 130, "native movement reading was lost")
+        for (lang, damageLabel, bonusLabel, moveLabel, correction) in [
+            (TrainerPresentationLanguage.en, "Damage Multiplier, percent", "Final Critical Chance, percent",
+             "Move Speed Multiplier, percent", "Enter 150% instead of a multiplication factor."),
+            (.zhCN, "伤害倍率，百分比", "最终暴击率，百分比",
+             "移动速度倍率，百分比", "请将倍率输入为 150%。"),
+        ] {
+            localization.language = lang
+            wait("percent accessibility copy did not update in \(lang.rawValue)") {
+                field("damageMultiplier").accessibilityLabel() == damageLabel
+                    && field("crit").accessibilityLabel() == bonusLabel
+                    && field("moveSpeed").accessibilityLabel() == moveLabel
+            }
+            let before = commands("set_desired").count
+            enter("1.5×", at: "damageMultiplier")
+            wait("native validator did not expose its correction in \(lang.rawValue)") {
+                field("damageMultiplier").accessibilityHelp() == correction
+            }
+            check(field("damageMultiplier").stringValue == "375" && commands("set_desired").count == before,
+                  "legacy notation changed the committed factor")
+        }
+        for (id, value) in [("dodge", "12.5"), ("crit", "20"), ("manaRegen", "9"),
+                            ("castDuration", "2.25"), ("dashInterval", "0.25"), ("grasp", "50")] {
+            check(field(id).stringValue == value, "\(id) was changed to a factor")
+        }
+
+        let gate = folder.appendingPathComponent("hold-factor")
+        try Data().write(to: gate)
+        enter("150%", at: "damageMultiplier")
+        wait("150% did not dispatch a factor of 1.5") { model.busy && lastValue("set_desired", id: "damageMultiplier", value: 1.5) }
+        check(model.settings.damageMultiplier == 3.75 && field("damageMultiplier").stringValue == "375",
+              "unacknowledged target replaced the last acknowledged value")
+        try FileManager.default.removeItem(at: gate)
+        wait("acknowledged 150% did not render") {
+            !model.busy && model.settings.damageMultiplier == 1.5 && field("damageMultiplier").stringValue == "150"
+        }
+        let refusal = folder.appendingPathComponent("refuse-factor")
+        try Data().write(to: refusal)
+        enter("225", at: "damageMultiplier")
+        wait("refused desired edit changed the percent readback") {
+            !model.busy && lastValue("set_desired", id: "damageMultiplier", value: 2.25)
+                && field("damageMultiplier").stringValue == "150" && model.settings.damageMultiplier == 1.5
+        }
+        try FileManager.default.removeItem(at: refusal)
+
+        enter("150", at: "enemyDamage")
+        wait("enemy damage did not keep its percentage payload") {
+            !model.busy && lastValue("set_stat", id: "enemyDamage", value: 150)
+                && field("enemyDamage").stringValue == "150"
+        }
+        enter("200%", at: "attackSpeed")
+        wait("attack speed used a factor rather than percent") {
+            !model.busy && lastValue("set_stat", id: "attackSpeed", value: 200)
+                && field("attackSpeed").stringValue == "200"
+        }
+        let native: [(String, Double)] = [
+            ("moveSpeed", 130), ("sprintSpeed", 120), ("dashSpeed", 135),
+            ("attackSpeed", 125), ("castRadius", 150),
+        ]
+        for (id, reading) in native {
+            enter("１５０％", at: id)
+            wait("\(id) confused its editable multiplier with its game reading") {
+                !model.busy && lastValue("set_stat", id: id, value: 150)
+                    && field(id).stringValue == "150" && model.values.observedStatPercents[id] == 1.5 * reading
+            }
+            let beforeLock = commands("set_stat").count
+            model.lockStat(id, locked: true)
+            wait("\(id) did not lock the editable target") {
+                !model.busy && commands("set_stat").count == beforeLock + 1
+                    && model.isStatLocked(id) && model.values.observedStatTargets[id] == 150
+            }
+            check(lastParams("set_stat")?["value"] == nil, "locking \(id) sent the game reading")
+            model.lockStat(id, locked: false)
+            wait("\(id) unlock did not preserve the custom layer") {
+                !model.busy && commands("set_stat").count == beforeLock + 2
+                    && !model.isStatLocked(id) && field(id).stringValue == "150"
+            }
+            check(lastParams("set_stat")?["preserveValue"] as? Bool == true, "unlock cleared \(id)")
+            model.clearRelativeStat(id)
+            wait("\(id) clear did not restore the native reading") {
+                !model.busy && commands("set_stat").count == beforeLock + 3
+                    && field(id).stringValue == "100" && model.values.observedStatPercents[id] == reading
+            }
+        }
+
+        let beforeCancelled = commands("set_stat").count
+        type("80.12", at: "manaCost").doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait("cancel did not restore precise mana cost") { field("manaCost").stringValue == "80.1234" }
+        check(commands("set_stat").count == beforeCancelled, "cancel wrote a rounded sample")
+        model.lockStat("manaCost", locked: true)
+        wait("locking an existing mana target rounded it") {
+            !model.busy && commands("set_stat").count == beforeCancelled + 1
+                && model.values.observedStatTargets["manaCost"] == 80.1234
+        }
+        let lock = commands("set_stat").last?["params"] as? [String: Any]
+        check(lock?["locked"] as? Bool == true && lock?["value"] == nil, "lock sent formatted draft as state")
+
+        _ = type("80.12", at: "manaCost")
+        model.loadProfile("wide")
+        wait("profile transition did not retire prior draft or render the high factor") {
+            !model.busy && field("manaCost").currentEditor() == nil && field("manaCost").stringValue == "80.1234"
+                && field("damageMultiplier").stringValue == "9999.99"
+        }
+        let wide = field("damageMultiplier")
+        check((wide.stringValue as NSString).size(withAttributes: [.font: wide.font!]).width <= wide.bounds.width,
+              "high and fractional percentage was clipped by the AppKit field")
+        check(commands("set_stat").count == beforeCancelled + 1, "profile adoption wrote the old draft")
+
+        model.loadProfile("old-factor")
+        wait("legacy factor after adoption was rescaled") { !model.busy && field("damageMultiplier").stringValue == "375" }
+        model.saveProfile("round-trip")
+        let saved = folder.appendingPathComponent("saved-profile.json")
+        wait("saving without editing did not finish") { !model.busy && FileManager.default.fileExists(atPath: saved.path) }
+        let written = try JSONSerialization.jsonObject(with: Data(contentsOf: saved)) as! [String: Any]
+        check((written["desired"] as? [String: Double])?["damageMultiplier"] == 3.75
+              && (written["statLocks"] as? [String: Double])?["manaCost"] == 80.1234,
+              "round-trip converted the saved wire values")
+
+        model.disconnectFromHost()
+        wait("disconnect did not remove the stat observation") {
+            !model.connected && !model.busy && field("manaCost").stringValue.isEmpty
+        }
+        check(model.hostCurrentIssues.contains { $0.id == "pendingLock.stat.manaCost" && $0.text.arguments == ["80.1234%"] },
+              "pending diagnostic dropped percent precision or claimed confirmation")
+        model.connectFromHost(reason: .manual)
+        wait("synthetic reconnect lost the percent observation") {
+            model.connected && !model.busy && field("manaCost").stringValue == "80.1234"
+        }
+        let beforePassive = commands("set_stat").count
+        check(window.makeFirstResponder(field("manaCost")) && window.makeFirstResponder(nil),
+              "read-only revisit did not finish")
+        check(commands("set_stat").count == beforePassive, "reconnect or unchanged editor rewrote the precision")
+        // Independent endpoint expectations check that every mounted editor
+        // sends its own unit and rejects values below and above its range.
+        let gainIDs = ["damageMultiplier", "moneyMultiplier", "resourceMultiplier"]
+        let statBounds: [(String, Int)] = [
+            ("chargeSpeed", 10), ("moveSpeed", 10), ("sprintSpeed", 10), ("dashSpeed", 10),
+            ("attackSpeed", 10), ("castRadius", 10), ("attackRange", 10), ("specialRange", 10),
+            ("enemyHealth", 10), ("enemyProjectileSpeed", 10), ("manaCost", 0), ("enemyDamage", 0),
+        ]
+        func checkEndpoint(_ id: String, _ command: String, _ value: Int, encoded: Double) {
+            let before = commands(command).count
+            enter("\(value)%", at: id)
+            wait("\(id) rejected valid \(value)% or emitted the wrong unit") {
+                !model.busy && commands(command).count == before + 1
+                    && lastValue(command, id: id, value: encoded) && field(id).stringValue == String(value)
+            }
+        }
+        func checkRejectedBounds(_ id: String, _ command: String, lower: Int, upper: Int) {
+            let original = field(id).stringValue
+            let before = commands(command).count
+            for bad in [lower - 1, upper + 1] {
+                enter("\(bad)%", at: id)
+                check(commands(command).count == before && field(id).stringValue == original,
+                      "\(id) accepted \(bad)%")
+            }
+        }
+        for id in gainIDs {
+            checkEndpoint(id, "set_desired", 100, encoded: 1)
+            checkEndpoint(id, "set_desired", 10000, encoded: 100)
+            checkRejectedBounds(id, "set_desired", lower: 100, upper: 10000)
+        }
+        check(model.values.observedStatPercents["enemyProjectileSpeed"] == nil, "coefficient was presented as a relative reading")
+        for (id, minimum) in statBounds {
+            checkEndpoint(id, "set_stat", minimum, encoded: Double(minimum))
+            checkEndpoint(id, "set_stat", 1000, encoded: 1000)
+            checkRejectedBounds(id, "set_stat", lower: minimum, upper: 1000)
+        }
+        enter("550%", at: "moneyMultiplier")
+        wait("money gain percent was applied to another field") {
+            !model.busy && lastValue("set_desired", id: "moneyMultiplier", value: 5.5)
+                && field("moneyMultiplier").stringValue == "550" && field("resourceMultiplier").stringValue == "10000"
+        }
+        for (title, id) in [("金币获取倍率", "moneyMultiplierEnabled"), ("材料获取倍率", "resourceMultiplierEnabled")] {
+            var toggle: NativeAccessibilityControl?
+            wait("missing gain switch \(id)") {
+                toggle = nativeAccessibilityControls(host).first {
+                    $0.label == title && ["AXCheckBox", "AXSwitch"].contains($0.role ?? "") && $0.enabled
+                }
+                return toggle != nil
+            }
+            check(toggle?.press() == true, "gain switch \(id) did not accept a native press")
+            wait("gain switch \(id) changed another field") {
+                !model.busy && lastParams("set_desired")?["feature"] as? String == id
+                    && lastParams("set_desired")?["value"] as? Bool == true
+                    && model.settings.moneyMultiplier == 5.5 && model.settings.resourceMultiplier == 100
+            }
+        }
+        check(model.settings.moneyMultiplierEnabled && model.settings.resourceMultiplierEnabled,
+              "the paired gain switches did not stay independent")
+        model.disableAll()
+        wait("reset did not return neutral damage and disabled 200% gain presets") {
+            !model.busy && field("damageMultiplier").stringValue == "100"
+                && field("moneyMultiplier").stringValue == "200" && field("resourceMultiplier").stringValue == "200"
+                && !model.settings.moneyMultiplierEnabled && !model.settings.resourceMultiplierEnabled
+        }
+        print("hades2_native_workbench_percent_ok")
+    }
+}
