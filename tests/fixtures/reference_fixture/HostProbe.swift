@@ -17,6 +17,9 @@
             }
         }
 
+        if command == "set_sample_scale" || command == "set_sample_chance" {
+            try append(command, to: path("percent-writes"))
+        }
         if command == "status" || command == "set_gold" {
             let gate = path(command == "status" ? "hold-gold-refresh" : "hold-gold-write")
             if command == "set_gold" {

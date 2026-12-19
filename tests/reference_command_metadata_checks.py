@@ -34,5 +34,7 @@ def check_reference_editor_budgets(project: Path) -> None:
     }
     assert controls == {
         "set_enabled": [("sampleFeature", "toggle", "value", False, None, "toggleFeature")],
+        "set_sample_scale": [("sampleScale", "value", "value", 1.0, [0.0, 100.0], None)],
+        "set_sample_chance": [("sampleChance", "value", "value", 25.0, [0.0, 100.0], None)],
         "set_gold": [("gold", "value", "value", 0, [0, 9999], None)],
     }

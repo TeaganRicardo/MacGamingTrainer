@@ -188,6 +188,22 @@ func readCommands(at url: URL) -> [[String: Any]] {
         wait("inventory domain loaded") {
             !model.queryLoading && model.selectedDomainID == "inventory" && model.rows.contains { $0.id == "inventory.gold" }
         }
+        let speed = model.rows.first { $0.id == "inventory.speed" }!
+        check(speed.editorText(speed.value) == "125%", "reference speed must retain its encoded 1.25 value")
+        let stageCount = { readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_stage" }.count }
+        let beforePercent = stageCount()
+        _ = model.commitText(speed, text: "1.5×", workspace: model.workspaceID)
+        check(model.hasFailedDraft(speed) && stageCount() == beforePercent
+              && model.failures[speed.id] == TrainerTextToken(key: "host.percent.legacyFactor", arguments: ["150"]),
+              "factor notation must suggest 150% without sending a stage request")
+        check(model.commitText(speed, text: "１５０％", workspace: model.workspaceID) == "150%",
+              "structured percent did not canonicalize")
+        wait("percent staged once") {
+            !model.busy && stageCount() == beforePercent + 1 &&
+                model.review.actions.contains { $0.id == speed.id && $0.before == "125%" && $0.after == "150%" }
+        }
+        model.unstage(speed.id, baseline: speed.baselineGeneration)
+        wait("percent unstaged") { !model.busy && model.review.count == 1 }
         let goldRow = model.rows.first { $0.id == "inventory.gold" }!
         let rejectedOut = model.commitText(goldRow, text: "1500", workspace: model.workspaceID)
         check(rejectedOut == "1500" && model.hasFailedDraft(goldRow) && model.failures["inventory.gold"] != nil,

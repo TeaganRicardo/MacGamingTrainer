@@ -49,6 +49,9 @@
     "referenceFixture.metric.gold": "Gold",
     "referenceFixture.feature.goldPreset": "Set Gold",
     "referenceFixture.feature.current": "Current",
-    "referenceFixture.error.goldRange": "Enter a whole number from {0} to {1}."
+    "referenceFixture.error.goldRange": "Enter a whole number from {0} to {1}.",
+    "referenceFixture.metric.sampleScale": "Sample scaling",
+    "referenceFixture.metric.sampleChance": "Sample probability",
+    "referenceFixture.error.percentInvalid": "Enter a percentage in the allowed range."
   }
 }

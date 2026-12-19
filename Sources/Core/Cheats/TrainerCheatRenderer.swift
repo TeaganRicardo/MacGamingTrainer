@@ -41,6 +41,8 @@ package struct TrainerCheatToggleRow: View {
 package struct TrainerCheatMultiplierRow: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let definition: TrainerCheatDefinition
+    let valueDefinition: TrainerCheatDefinition?
+    let percentPreset: String?
     let state: TrainerFeatureControlState
     @Binding var text: String
     let onCommit: (TrainerTextField.Completion) -> String
@@ -58,6 +60,33 @@ package struct TrainerCheatMultiplierRow: View {
         action: @escaping () -> Void
     ) {
         self.definition = definition
+        self.valueDefinition = nil
+        self.percentPreset = nil
+        self.state = state
+        self._text = text
+        self.onCommit = onCommit
+        self.onEditingChanged = onEditingChanged
+        self.shortcutText = shortcutText
+        self.action = action
+    }
+
+    package init(
+        definition: TrainerCheatDefinition,
+        valueDefinition: TrainerCheatDefinition,
+        field: TrainerPercentField,
+        preset: Double,
+        state: TrainerFeatureControlState,
+        text: Binding<String>,
+        onCommit: @escaping (TrainerTextField.Completion) -> String,
+        onEditingChanged: @escaping (Bool) -> Void = { _ in },
+        shortcutText: String? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.definition = definition
+        precondition(definition.kind == .toggle && valueDefinition.kind == .value)
+        precondition(field.binding?.toggleID == definition.id && field.binding?.valueID == valueDefinition.id)
+        self.valueDefinition = valueDefinition
+        self.percentPreset = field.editable(preset)
         self.state = state
         self._text = text
         self.onCommit = onCommit
@@ -72,6 +101,11 @@ package struct TrainerCheatMultiplierRow: View {
             icon: definition.icon,
             state: state,
             text: $text,
+            valueID: valueDefinition?.id,
+            valueLabel: valueDefinition.map {
+                localization.localized("host.percent.accessibility", arguments: [$0.label.resolve(using: localization)])
+            },
+            percentPreset: percentPreset,
             onCommit: onCommit,
             onEditingChanged: onEditingChanged,
             shortcutText: shortcutText,
@@ -87,10 +121,40 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
     @Binding var text: String
     let focus: Binding<FocusValue?>
     let focusValue: FocusValue
-    let suffix: String
+    private let unit: NumericUnit
+
+    private enum NumericUnit {
+        case declared(TrainerPercentField.Meaning)
+        case legacy(String)
+    }
+
+    @MainActor private var suffix: String {
+        switch unit {
+        case .declared(.addedPoints): localization.string("host.percent.points")
+        case .declared: "%"
+        case let .legacy(suffix): suffix
+        }
+    }
+
     let editable: Bool
     let onCommit: (TrainerTextField.Completion) -> String
 
+    package init(
+        definition: TrainerCheatDefinition,
+        tint: Color? = nil,
+        text: Binding<String>,
+        focus: Binding<FocusValue?>,
+        focusValue: FocusValue,
+        field: TrainerPercentField,
+        editable: Bool,
+        onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
+    ) {
+        precondition(field.binding == nil || field.binding?.valueID == definition.id)
+        self.init(definition: definition, tint: tint, text: text, focus: focus, focusValue: focusValue,
+                  unit: .declared(field.meaning), editable: editable, onCommit: onCommit)
+    }
+
+    // Existing workbench shapes use this only until their percentage migration lands.
     package init(
         definition: TrainerCheatDefinition,
         tint: Color? = nil,
@@ -101,25 +165,38 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
         editable: Bool,
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
     ) {
+        self.init(definition: definition, tint: tint, text: text, focus: focus, focusValue: focusValue,
+                  unit: .legacy(suffix), editable: editable, onCommit: onCommit)
+    }
+
+    private init(
+        definition: TrainerCheatDefinition, tint: Color?, text: Binding<String>,
+        focus: Binding<FocusValue?>, focusValue: FocusValue, unit: NumericUnit,
+        editable: Bool, onCommit: @escaping (TrainerTextField.Completion) -> String
+    ) {
         self.definition = definition
         self.tint = tint
         self._text = text
         self.focus = focus
         self.focusValue = focusValue
-        self.suffix = suffix
+        self.unit = unit
         self.editable = editable
         self.onCommit = onCommit
     }
 
     package var body: some View {
+        let title = definition.label.resolve(using: localization)
         TrainerMultiplierMetricCard(
-            title: definition.label.resolve(using: localization),
+            title: title,
             icon: definition.icon,
             tint: tint,
             text: $text,
             focus: focus,
             focusValue: focusValue,
             suffix: suffix,
+            accessibilityIdentifier: definition.id,
+            accessibilityLabel: suffix == "%"
+                ? localization.localized("host.percent.accessibility", arguments: [title]) : nil,
             editable: editable,
             onCommit: onCommit
         )

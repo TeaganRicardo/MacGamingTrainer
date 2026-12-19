@@ -74,7 +74,11 @@ package struct TrainerSliderMapping {
 
     func value(at position: Double) -> Double {
         let raw = rawValue(at: min(max(position, 0), 1))
-        let quantized = (raw / step).rounded() * step
+        let ticks = (raw / step).rounded()
+        // Subdivisions such as 1/10 and 1/20 must produce the same Double as
+        // typed "30%" rather than expose 0.30000000000000004 during a drag.
+        let divisions = 1 / step
+        let quantized = divisions.rounded() == divisions ? ticks / divisions : ticks * step
         return min(max(quantized, range.lowerBound), range.upperBound)
     }
 

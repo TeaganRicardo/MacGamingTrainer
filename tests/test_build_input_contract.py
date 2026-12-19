@@ -315,7 +315,7 @@ def test_command_codegen_without_legacy_backend() -> None:
         bare = Path(tmp)
         tools = bare / "Tools"
         tools.mkdir()
-        for name in ("generate_module_commands.py", "module_inventory.py", "command_metadata.py"):
+        for name in ("generate_module_commands.py", "module_inventory.py", "command_metadata.py", "numeric_control.py"):
             shutil.copyfile(ROOT / "Tools" / name, tools / name)
         modules = bare / "Modules"
         sources = [*sorted((ROOT / "Modules").glob("*/module.json")),

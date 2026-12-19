@@ -13,6 +13,7 @@ from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from module_contract_helpers import LANGUAGES, load_strings_table
 from portable_worker_fixture import launch_worker_fixture, worker_exchange
+from reference_percent_profile import check_reference_percent_profile
 from reference_module_project import MODULE_ID, create_swift_project, tool
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 
@@ -340,6 +341,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     home.mkdir()
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
     manifest = module / "module.json"
+    check_reference_percent_profile(worker, manifest, root / "percentage-profile")
     exercise_host(root, worker, manifest, env)
 
     # Exact JSON numbers and replay identity survive the same dispatch as
@@ -397,7 +399,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     before = worker_exchange(worker, manifest, home, requests, expected=-signal.SIGKILL)
     assert [row["id"] for row in before] == [row["id"] for row in requests[:-1]]
     assert before[0]["gameID"] == MODULE_ID and before[0]["result"]["game"]["id"] == MODULE_ID
-    assert before[1]["result"] == {"connected": False, "enabled": False}
+    assert before[1]["result"] == {"connected": False, "enabled": False, "sampleScale": 1, "sampleChance": 25, "sampleOutput": 80}
     assert before[2]["result"]["enabled"] is True and before[3]["ok"] and before[4]["ok"]
     assert before[5]["error"]["code"] == "duplicate_conflict"
     assert before[6]["error"]["code"] == "invalid_request"

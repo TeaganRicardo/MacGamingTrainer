@@ -90,7 +90,14 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                 ),
             ]
             let preset = goldResult("goldPreset", "referenceFixture.feature.goldPreset", common)
-            let results = valueResults + cheatResults + [preset] + managementResults
+            let percentages = ReferencePercent.allCases.map { field in
+                let reason = model.percentUnavailableReason(field)
+                return TrainerWorkbenchSearchCatalog.Result(id: "referenceFixture.search." + field.definition.id,
+                    title: field.definition.label.resolve(using: localization), detail: localization.string(values.titleKey),
+                    icon: field.definition.icon, sectionID: values.id, isAvailable: reason == nil,
+                    unavailableReason: reason.map { localization.string($0) }, onNavigate: {})
+            }
+            let results = valueResults + percentages + cheatResults + [preset] + managementResults
             guard !normalized.isEmpty else { return results }
             return TrainerWorkbenchSearch.matches(normalized, entries: results) {
                 [$0.title, $0.detail]

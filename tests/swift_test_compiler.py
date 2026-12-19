@@ -149,6 +149,7 @@ def portable_runtime_core_module(root: Path = ROOT) -> SwiftModule:
     return SwiftModule(
         SWIFT_CORE_MODULE,
         (
+            root / "Sources/Core/Input/TrainerPercentField.swift",
             root / "Sources/Core/Save/TrainerSaveRequest.swift",
             root / "Sources/Core/Runtime/TrainerJSON.swift",
             root / "Sources/Core/Runtime/BackendWire.swift",

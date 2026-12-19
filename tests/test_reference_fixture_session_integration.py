@@ -447,12 +447,14 @@ let localizationContractPassed = MainActor.assumeIsolated {
     guard items.map(\.id) == [
         "referenceFixture.search.gold",
         "referenceFixture.search.profiles",
+        "referenceFixture.search.sampleScale",
+        "referenceFixture.search.sampleChance",
         "referenceFixture.search.sampleFeature",
         "referenceFixture.search.goldPreset",
         "referenceFixture.search.saveEditor",
         "referenceFixture.search.diagnostics",
     ],
-          items.map(\.sectionID) == sections.flatMap({ [$0.id, $0.id] }),
+          items.map(\.sectionID) == Array(repeating: sections[0].id, count: 4) + sections.dropFirst().flatMap({ [$0.id, $0.id] }),
           searchCatalog.search("feature reference", localization).map(\.id) == ["referenceFixture.search.sampleFeature"],
           items.allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }) else {
         return false
@@ -533,6 +535,27 @@ do {
               let reserved = FixtureBadgeProbe.widths[""] else { return false }
         return badge > 0 && abs(badge - reserved) < 0.5
     }) else { fail("shortcut and unbound picker lanes differ: \(FixtureBadgeProbe.widths)") }
+    // Exercise the same visible controls in both languages, not just their transport values.
+    for (language, scale, chance) in [(TrainerPresentationLanguage.zhCN, "示例缩放", "示例概率"), (.en, "Sample scaling", "Sample probability")] {
+        localization.language = language
+        let scaleLabel = localization.string("host.percent.accessibility", arguments: [scale])
+        let chanceLabel = localization.string("host.percent.accessibility", arguments: [chance])
+        guard waitUntil(3, { field(scaleLabel) != nil && field(chanceLabel) != nil }) else { fail("percent fields missing") }
+        func editPercent(_ label: String, _ draft: String) {
+            guard let input = field(label) else { fail("missing percent control: " + label) }
+            input.selectText(nil)
+            guard let editor = input.currentEditor() as? NSTextView else { fail("no active percent editor") }
+            editor.insertText(draft, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+            guard window.makeFirstResponder(nil) else { fail("percent editor did not resign") }
+        }
+        editPercent(scaleLabel, "１５０％")
+        guard waitUntil(3, { !model.busy && model.percentObservations[.scale] == 1.5 && field(scaleLabel)?.stringValue == "150" })
+            else { fail("percent edit did not round trip") }
+        editPercent(chanceLabel, "150%")
+        guard !model.busy && model.percentObservations[.chance] == 25 else { fail("invalid absolute probability changed state") }
+        editPercent(scaleLabel, language == .en ? "100%" : " ")
+        guard waitUntil(3, { !model.busy && model.percentObservations[.scale] == 1 }) else { fail("neutral reset not confirmed") }
+    }
     func typeGold(_ text: String) {
         guard let input = field("Gold") else { fail("missing Gold") }
         input.selectText(nil)
@@ -559,6 +582,50 @@ do {
     let goldFolder = URL(fileURLWithPath: temporaryHome)
     let readGate = goldFolder.appendingPathComponent("hold-gold-refresh")
     let writeGate = goldFolder.appendingPathComponent("hold-gold-write")
+    func percentWrites() -> [String] {
+        let log = try? String(contentsOf: goldFolder.appendingPathComponent("percent-writes"), encoding: .utf8)
+        return (log ?? "").split(separator: "\n").map(String.init)
+    }
+    let scaleWrites = Array(repeating: "set_sample_scale", count: 4)
+    guard percentWrites() == scaleWrites else { fail("invalid or duplicate percent write") }
+    let scaleLabel = localization.string("host.percent.accessibility", arguments: ["Sample scaling"])
+    guard let scaleInput = field(scaleLabel) else { fail("missing scale field") }
+    for composition in [false, true] {
+        scaleInput.selectText(nil)
+        guard let cancelled = scaleInput.currentEditor() as? NSTextView else { fail("missing percent editor") }
+        let range = NSRange(location: 0, length: (cancelled.string as NSString).length)
+        if composition {
+            cancelled.setMarkedText("75", selectedRange: NSRange(location: 2, length: 0), replacementRange: range)
+            guard cancelled.hasMarkedText() else { fail("missing percent composition") }
+        } else {
+            cancelled.insertText("75", replacementRange: range)
+        }
+        // An IME owns Escape until composition ends. The first Escape
+        // must not dispatch an edit or require the field to lose focus.
+        cancelled.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        if composition, scaleInput.currentEditor() != nil {
+            guard !model.busy, percentWrites() == scaleWrites else { fail("dispatch during composition") }
+            cancelled.unmarkText()
+            cancelled.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        }
+        guard waitUntil(2, { scaleInput.currentEditor() == nil }) else { fail("percent editor retained focus after cancel") }
+        guard percentWrites() == scaleWrites, model.percentObservations[.scale] == 1 else {
+            fail("cancelled percent draft was applied")
+        }
+    }
+    scaleInput.selectText(nil)
+    guard let editor = scaleInput.currentEditor() as? NSTextView else { fail("no scale editor") }
+    editor.insertText("125%", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+    try Data().write(to: readGate)
+    model.refreshFromHost()
+    guard waitUntil(3, { model.busy && FileManager.default.fileExists(atPath: goldFolder.appendingPathComponent("gold-refresh-started").path) }),
+          scaleInput.currentEditor()?.string == "125%", window.makeFirstResponder(nil),
+          percentWrites() == scaleWrites, model.percentObservations[.scale] == 1 else { fail("refresh replaced the percent draft") }
+    try FileManager.default.removeItem(at: readGate)
+    guard waitUntil(3, { !model.busy && model.percentObservations[.scale] == 1.25 }),
+          percentWrites() == scaleWrites + ["set_sample_scale"] else { fail("lost or duplicated percent commit") }
+    model.editPercent(.scale, encoded: 1, generation: model.editGeneration)
+    guard waitUntil(3, { !model.busy && model.percentObservations[.scale] == 1 }) else { fail("scale reset failed") }
     func goldWrites() -> [Int] {
         let url = goldFolder.appendingPathComponent("gold-writes")
         let log = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
@@ -691,10 +758,14 @@ model.resetShortcuts()
 if model.shortcutText(.toggleFeature) != defaultChord {
     fail("reference fixture shortcut reset failed")
 }
+let oldEditGeneration = model.editGeneration
 model.loadProfile("fixture-preset")
 guard waitUntil(2.0, { !model.busy && model.shortcutText(.toggleFeature) == "⌃⌥5" }) else {
     fail("reference fixture profile load did not restore shortcuts")
 }
+
+model.editPercent(.scale, encoded: 2, generation: oldEditGeneration)
+guard !model.busy, model.percentObservations[.scale] == 1 else { fail("stale percent edit after profile load") }
 
 // Hold a real load reply across target replacement. The profile inventory and
 // shortcuts remain independent; its deliberately old connection state must be rejected.
@@ -762,7 +833,7 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
         let toggle = model.featurePresentation(ReferenceFixtureCheats.sampleFeature)
             .trainerControlState(using: .standard, localization: searchLocalization)
         guard toggle.isInteractive, toggle.helpText != reason,
-              items.count == 6, controls.count == 3,
+              items.count == 8, controls.count == 5,
               items.filter({ availableIDs.contains($0.id) }).allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }),
               controls.allSatisfy({ !$0.isAvailable && $0.unavailableReason == reason }) else {
             fail("busy search availability or reason differs from the controls (\(stage))")
@@ -835,6 +906,8 @@ let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
           diagItem.title == diagnostics.title else {
         return false
     }
+    let offlinePercents = results.filter { ["referenceFixture.search.sampleScale", "referenceFixture.search.sampleChance"].contains($0.id) }
+    guard offlinePercents.count == 2, offlinePercents.allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }) else { return false }
     let edits = results.filter { ["referenceFixture.search.gold", "referenceFixture.search.goldPreset"].contains($0.id) }
     guard edits.count == 2, let reason = model.goldUnavailableReason,
           edits.allSatisfy({ !$0.isAvailable && $0.unavailableReason == searchLocalization.string(reason) })
@@ -892,6 +965,10 @@ func requireGoldRefused() {
     model.send(.setGold(740), operation: "referenceFixture.metric.gold", completion: { writeAccepted = $0 })
     guard writeAccepted == false, !model.busy else { fail("the session admitted a second Gold write") }
 }
+guard model.percentUnavailableReason(.scale)?.key == "host.backend.admission.targetRestartRequired" else {
+    fail("unknown mutation did not block percentage edits")
+}
+model.editPercent(.scale, encoded: 2, generation: model.editGeneration)
 model.setGold(739, generation: model.editGeneration)
 requireGoldRefused()
 model.runDiagnostics()
@@ -991,6 +1068,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
     contract = catalog_rows_contract([
         ["sampleFeature", "toggle", "set_enabled", "value", "toggleFeature"],
         ["gold", "value", "set_gold", "value", ""],
+        ["sampleScale", "value", "set_sample_scale", "value", ""],
+        ["sampleChance", "value", "set_sample_chance", "value", ""],
     ], "ReferenceFixture", "referenceFixture", ["disableAll"])
     main_swift.write_text(harness + contract + main_actor_entrypoint(journey), encoding="utf-8")
     binary = project / "reference_fixture_session_test"

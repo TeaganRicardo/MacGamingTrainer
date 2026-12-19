@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from itertools import zip_longest
 import json
 import re
 from pathlib import Path
@@ -16,7 +17,10 @@ if str(TOOLS_DIR) not in sys.path:
 from command_metadata import (  # noqa: E402
     CommandContractSpec, CommandMetadataError, load_command_rows, parse_command_contract, read_json, swift_case, swift_string,
 )
-from module_inventory import ModuleInventoryError, discover_module_ids, find_module_manifest  # noqa: E402
+from module_inventory import (  # noqa: E402
+    ModuleInventoryError, discover_module_ids, discover_module_manifests, find_module_manifest,
+)
+from numeric_control import check_paired_controls, render_numeric_control  # noqa: E402
 
 
 def _module(game_id: str):
@@ -43,9 +47,10 @@ def _flag_property(signature: str, matching: list[str], total: int, value: bool)
     ]
 
 
-def render_controls(enum_name: str, rows: list[dict]) -> list[str]:
+def render_controls(enum_name: str, rows: list[dict], *, worker: bool = False) -> list[str]:
     """Emit compile-time constants and typed request payloads, not an adapter or second catalog."""
     controls = []
+    definitions: dict[str, dict] = {}
     identifiers: set[str] = set()
     shortcuts: set[str] = set()
     required = {"id", "kind", "default", "valueParam", "fixedParams", "bounds", "labelKey", "shortcutId"}
@@ -54,15 +59,19 @@ def render_controls(enum_name: str, rows: list[dict]) -> list[str]:
         if not isinstance(declared, list):
             raise CommandMetadataError(f"{row['name']}: controls must be a list.")
         for item in declared:
-            if not isinstance(item, dict) or item.keys() != required:
+            if not isinstance(item, dict) or not required <= item.keys():
                 raise CommandMetadataError(f"{row['name']}: invalid generated control fields.")
             identity, kind, default = item["id"], item["kind"], item["default"]
+            optional = {"numeric"} if kind == "value" else {"valueId"} if kind == "toggle" else set()
+            if extras := item.keys() - required - optional:
+                raise CommandMetadataError(f"{identity}: unexpected generated control fields {sorted(extras)}.")
             if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", identity):
                 raise CommandMetadataError(f"Invalid generated control ID: {identity!r}")
             name = identity[:1].upper() + identity[1:]
             if name in identifiers:
                 raise CommandMetadataError(f"Duplicate generated control ID: {identity}")
             identifiers.add(name)
+            definitions[identity] = item
             param, fixed = item["valueParam"], item["fixedParams"]
             if (not isinstance(param, str) or not param or not isinstance(fixed, dict) or param in fixed
                     or not all(isinstance(value, str) for value in fixed.values())
@@ -76,8 +85,17 @@ def render_controls(enum_name: str, rows: list[dict]) -> list[str]:
                   and all(type(n) is int and -(2**63) <= n < 2**63 for n in bounds)
                   and bounds[0] <= default <= bounds[1]):
                 swift_type = "Int"
+            elif (kind == "value" and type(default) is float and -sys.float_info.max <= default <= sys.float_info.max
+                  and isinstance(bounds, (tuple, list)) and len(bounds) == 2
+                  and all(type(n) in (float, int) and -sys.float_info.max <= n <= sys.float_info.max for n in bounds)
+                  and bounds[0] <= default <= bounds[1]):
+                swift_type = "Double"
+                bounds = [float(n) for n in bounds]
             else:
-                raise CommandMetadataError(f"Invalid standard kind, range or default for {identity}")
+                raise CommandMetadataError(
+                    f"{identity}: encoded kind, type, range or default; expected a Bool toggle or a "
+                    f"number inside bounds of the same encoding, got {kind!r}, {default!r}, {bounds!r}."
+                )
             fields = [f"{swift_string(key)}: {swift_string(value)}" for key, value in sorted(fixed.items())]
             fields.append("valueParam: value")
             controls.extend([
@@ -92,6 +110,7 @@ def render_controls(enum_name: str, rows: list[dict]) -> list[str]:
                 controls.append(f"        static let labelKey = {swift_string(label_key)}")
             if bounds is not None:
                 controls.append(f"        static let bounds = {bounds[0]} ... {bounds[1]}")
+                controls += render_numeric_control(item, swift_type, worker=worker)
             if (shortcut := item["shortcutId"]) is not None:
                 if shortcut in shortcuts:
                     raise CommandMetadataError(f"Duplicate generated shortcut ID: {shortcut}")
@@ -103,6 +122,7 @@ def render_controls(enum_name: str, rows: list[dict]) -> list[str]:
                 "        }",
                 "    }",
             ])
+    check_paired_controls(definitions)
     return controls
 
 
@@ -205,7 +225,7 @@ def render_contract(spec: CommandContractSpec, rows: list[dict], *, worker: bool
             "    func requiresTrustedTarget(connected: Bool) -> Bool {",
             "        baseRequiresTrustedTarget && !offlineIntent(connected: connected)",
             "    }",
-            *render_controls(spec.enum_name, rows),
+            *render_controls(spec.enum_name, rows, worker=worker),
             "}",
             "",
         ]
@@ -217,6 +237,10 @@ def default_output_path(game_id: str) -> Path:
     path, manifest, spec = _module(game_id)
     if spec is None:
         raise CommandMetadataError(f"Game module {game_id!r} does not declare commandContract.")
+    return generated_output_path(path, manifest, spec)
+
+
+def generated_output_path(path: Path, manifest: dict, spec: CommandContractSpec) -> Path:
     source = manifest["frontend"].get("sourceDirectory")
     if not isinstance(source, str) or Path(source).is_absolute():
         raise CommandMetadataError(f"{path}: frontend.sourceDirectory must be a relative path.")
@@ -224,6 +248,44 @@ def default_output_path(game_id: str) -> Path:
     if path.parent not in frontend.parents or not frontend.is_dir():
         raise CommandMetadataError(f"{path}: frontend.sourceDirectory must exist inside the module.")
     return frontend / "Generated" / f"{spec.enum_name}.generated.swift"
+
+
+def check_scoped_bindings(root: Path, scope: str) -> list[str]:
+    """Run in every selected portable scope; Reference belongs to Core, not app.json."""
+    targets = []
+    if scope in ("core", "all"):
+        targets.append(("reference_fixture", root / "ContractFixtures/reference_module/module.json"))
+    if scope != "core":
+        available = discover_module_manifests(root)
+        if scope not in ("all", *available):
+            raise CommandMetadataError(f"Unknown command check scope: {scope!r}.")
+        targets.extend(available.items() if scope == "all" else [(scope, available[scope])])
+    for identity, path in targets:
+        try:
+            manifest = read_json(path)
+            if not isinstance(manifest, dict) or manifest.get("id") != identity:
+                raise CommandMetadataError(f"{path}: expected manifest ID {identity!r}.")
+            spec = parse_command_contract(manifest)
+            if spec is None:
+                raise CommandMetadataError("commandContract is required for structured control declarations.")
+            expected = render_manifest_commands(path, manifest, spec)
+            target = generated_output_path(path, manifest, spec)
+            actual = target.read_text(encoding="utf-8") if target.is_file() else None
+            if expected != actual:
+                actual_lines = actual.splitlines(keepends=True) if actual is not None else []
+                number, want, found = next(
+                    (line, want, found)
+                    for line, (want, found) in enumerate(
+                        zip_longest(expected.splitlines(keepends=True), actual_lines), start=1
+                    ) if want != found
+                )
+                raise CommandMetadataError(
+                    f"{target.relative_to(root)}:{number}: generated binding mismatch; "
+                    f"expected {want!r}, got {found!r}."
+                )
+        except (OSError, CommandMetadataError) as error:
+            raise CommandMetadataError(f"{identity}: {error}") from error
+    return [identity for identity, _ in targets]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -234,9 +296,16 @@ def main(argv: list[str] | None = None) -> int:
         "--all", action="store_true", help="Write checked-in command bindings for all declaring modules."
     )
     parser.add_argument("--check", action="store_true", help="Verify checked-in files match rendered output.")
+    parser.add_argument("--scope", help="when checking, select core (Reference), all, or one discovered module.")
     args = parser.parse_args(argv)
 
     try:
+        if args.scope is not None:
+            if not args.check or args.all or args.game_id or args.output:
+                parser.error("--scope requires --check without other arguments.")
+            selected = check_scoped_bindings(ROOT, args.scope)
+            print(f"Checked command and numeric declarations: {', '.join(selected)}")
+            return 0
         if args.all or args.check:
             if args.game_id or args.output:
                 parser.error("--all/--check cannot be combined with positional arguments.")

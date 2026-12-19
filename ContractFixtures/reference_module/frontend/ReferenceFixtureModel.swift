@@ -10,8 +10,41 @@ final class ReferenceFixtureModel: TrainerHostModel {
     private(set) var connected = false
     /// What the backend last reported.
     private(set) var enabled = false
+    private(set) var percentObservations: [ReferencePercent: Double] = [:]
     private(set) var gold: Int?
-    private var goldRefresh: TrainerRefreshEdit<Int>?
+
+    func percentUnavailableReason(_ field: ReferencePercent) -> TrainerTextToken? {
+        guard percentObservations[field] != nil else {
+            return TrainerTextToken(key: "referenceFixture.error.notConnected")
+        }
+        return unavailableReason(field.command)
+    }
+
+    private enum MetricEdit {
+        case gold(Int)
+        case percent(ReferencePercent, Double)
+    }
+
+    func canKeepPercentDraft(_ field: ReferencePercent) -> Bool {
+        metricRefresh != nil && percentObservations[field] != nil
+            && backendStatus.admissionIssue(for: field.command, connected: connected) == nil
+    }
+
+    func editPercent(_ field: ReferencePercent, encoded: Double, generation: UInt64) {
+        guard generation == editGeneration, let previous = percentObservations[field], previous != encoded else { return }
+        if let metricRefresh, canKeepPercentDraft(field) {
+            metricRefresh.hold(.percent(field, encoded), generation: generation)
+        } else if percentUnavailableReason(field) == nil {
+            setPercent(field, encoded)
+        }
+    }
+
+    private func setPercent(_ field: ReferencePercent, _ encoded: Double) {
+        guard percentObservations[field] != encoded else { return }
+        send(.percent(field, encoded), operation: field.definition.label.rawKey, announceSuccess: false)
+    }
+
+    private var metricRefresh: TrainerRefreshEdit<MetricEdit>?
     private(set) var editGeneration: UInt64 = 0
     /// Queued toggles; each request settles only its own entry.
     private var pendingFeature: TrainerDesiredIntents<Bool>?
@@ -127,19 +160,26 @@ final class ReferenceFixtureModel: TrainerHostModel {
     func backendDidStart() { refreshFromHost() }
 
     func refreshFromHost() {
-        let refresh = TrainerRefreshEdit<Int>()
+        let refresh = TrainerRefreshEdit<MetricEdit>()
         send(.status, operation: "host.refreshStatus", announceSuccess: false, started: { [weak self] in
-            self?.goldRefresh = refresh
+            self?.metricRefresh = refresh
         }, reply: { [weak self] reply in
-            guard let self, self.goldRefresh === refresh else { return }
+            guard let self, self.metricRefresh === refresh else { return }
             refresh.finish(reply, generation: self.editGeneration, services: self.services) { value, result in
-                guard result["connected"] as? Bool == true, result["gold"] as? Int != nil,
-                      self.goldUnavailableReason == nil else { return false }
-                self.setGold(value, generation: self.editGeneration)
+                switch value {
+                case let .gold(amount):
+                    guard result["connected"] as? Bool == true, result["gold"] as? Int != nil,
+                          self.goldUnavailableReason == nil else { return false }
+                    self.setGold(amount, generation: self.editGeneration)
+                case let .percent(field, amount):
+                    guard result[field.definition.id] as? Double != nil,
+                          self.percentUnavailableReason(field) == nil else { return false }
+                    self.setPercent(field, amount)
+                }
                 return true
             }
         }, completion: { [weak self] _ in
-            if self?.goldRefresh === refresh { self?.goldRefresh = nil }
+            if self?.metricRefresh === refresh { self?.metricRefresh = nil }
         })
     }
 
@@ -149,14 +189,14 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     var canKeepGoldDraft: Bool {
-        connected && gold != nil && goldRefresh != nil
+        connected && gold != nil && metricRefresh != nil
             && backendStatus.admissionIssue(for: ReferenceFixtureCommand.Gold.command, connected: true) == nil
     }
 
     func commitGoldEdit(_ value: Int, generation: UInt64) {
         guard generation == editGeneration, value != gold else { return }
-        if let goldRefresh, canKeepGoldDraft {
-            goldRefresh.hold(value, generation: generation)
+        if let metricRefresh, canKeepGoldDraft {
+            metricRefresh.hold(.gold(value), generation: generation)
         } else {
             setGold(value, generation: generation)
         }
@@ -220,6 +260,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     func loadProfile(_ name: String) {
         guard unavailableReason(.loadProfile) == nil else { return }
         profileShortcutWarning = nil
+        editGeneration &+= 1
         send(.loadProfile(name: name), operation: "referenceFixture.profile.load")
     }
 
@@ -373,10 +414,14 @@ final class ReferenceFixtureModel: TrainerHostModel {
         }
         if let connected = payload["connected"] as? Bool {
             if connected != self.connected {
+                percentObservations.removeAll()
                 editGeneration &+= 1
                 gold = nil
             }
             self.connected = connected
+        }
+        for field in ReferencePercent.allCases {
+            if let value = payload[field.definition.id] as? Double { percentObservations[field] = value }
         }
         if connected, let gold = payload["gold"] as? Int { self.gold = gold }
         if let enabled = payload["enabled"] as? Bool {
@@ -385,12 +430,14 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        percentObservations.removeAll()
         editGeneration &+= 1
         gold = nil
         diagnostics = []
     }
 
     func backendDidStop() {
+        percentObservations.removeAll()
         editGeneration &+= 1
         gold = nil
         diagnostics = []

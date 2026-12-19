@@ -16,5 +16,12 @@ enum ReferenceFixtureCheats {
         action: .init(command: Gold.command.rawValue, valueParam: Gold.valueParam)
     )
 
-    static let catalog = TrainerCheatCatalog(definitions: [sampleFeature, gold])
+    static let sampleScale = TrainerCheatDefinition(id: ReferenceFixtureCommand.SampleScale.id, kind: .value,
+        label: .key(ReferenceFixtureCommand.SampleScale.labelKey), icon: .controls,
+        action: .init(command: ReferenceFixtureCommand.SampleScale.command.rawValue, valueParam: ReferenceFixtureCommand.SampleScale.valueParam))
+    static let sampleChance = TrainerCheatDefinition(id: ReferenceFixtureCommand.SampleChance.id, kind: .value,
+        label: .key(ReferenceFixtureCommand.SampleChance.labelKey), icon: .controls,
+        action: .init(command: ReferenceFixtureCommand.SampleChance.command.rawValue, valueParam: ReferenceFixtureCommand.SampleChance.valueParam))
+
+    static let catalog = TrainerCheatCatalog(definitions: [sampleFeature, gold, sampleScale, sampleChance])
 }

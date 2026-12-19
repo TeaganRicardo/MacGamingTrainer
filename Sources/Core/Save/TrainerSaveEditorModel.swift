@@ -203,6 +203,24 @@ package struct TrainerSaveEditorRow: Decodable, Identifiable, Equatable {
     package let displayValue: String
     package let editable: Bool
     package let operations: [String]
+    package let relativePercentBasis: String?
+    package var percentField: TrainerPercentField? {
+        guard let basis = relativePercentBasis, valueType == "number",
+              let min = constraints?.min, let max = constraints?.max,
+              let low = Decimal(string: String(min), locale: Locale(identifier: "en_US_POSIX")),
+              let high = Decimal(string: String(max), locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+        return .init(.relativeScale, encodedAs: .factor, basis: basis, percent: (low * 100)...(high * 100))
+    }
+    package func editorText(_ value: TrainerSaveEditorJSONValue?) -> String? {
+        if let percentField {
+            switch value {
+            case let .int(number): return percentField.display(Double(number))
+            case let .double(number): return percentField.display(number)
+            default: break
+            }
+        }
+        return value?.scalarText
+    }
     package let choices: [TrainerSaveEditorChoice]
     package let constraints: TrainerSaveEditorConstraints?
     package let warning: String?
@@ -774,7 +792,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
 
     private enum ScalarParseOutcome {
         case valid(value: Any, canonicalText: String)
-        case rejected(key: String)
+        case rejected(TrainerTextToken)
     }
 
     private func parseScalarInput(
@@ -784,43 +802,56 @@ package final class TrainerSaveEditorModel: ObservableObject {
     ) -> ScalarParseOutcome {
         guard ownsMutation(captured, row.baselineGeneration) else {
             stale(row.id)
-            return .rejected(key: "host.saveEditor.staleBaseline")
+            return .rejected(TrainerTextToken(key: "host.saveEditor.staleBaseline"))
         }
         switch row.valueType {
         case "integer":
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let integer = Int(trimmed) else {
                 invalid(row)
-                return .rejected(key: "host.saveEditor.invalidValue")
+                return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
             }
             if let min = row.constraints?.min, Double(integer) < min {
                 invalid(row)
-                return .rejected(key: "host.saveEditor.invalidValue")
+                return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
             }
             if let max = row.constraints?.max, Double(integer) > max {
                 invalid(row)
-                return .rejected(key: "host.saveEditor.invalidValue")
+                return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
             }
             return .valid(value: integer, canonicalText: String(integer))
         case "number":
+            if let field = row.percentField {
+                do {
+                    let number = try field.parse(text)
+                    return .valid(value: number, canonicalText: field.display(number))
+                } catch let error as TrainerPercentField.InputError {
+                    let token = field.rejection(error)
+                    invalid(row, token: token)
+                    return .rejected(token)
+                } catch {
+                    invalid(row)
+                    return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
+                }
+            }
             guard let number = TrainerJSONNumericInput.number(text), number.isFinite else {
                 invalid(row)
-                return .rejected(key: "host.saveEditor.invalidValue")
+                return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
             }
             if let min = row.constraints?.min, number < min {
                 invalid(row)
-                return .rejected(key: "host.saveEditor.invalidValue")
+                return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
             }
             if let max = row.constraints?.max, number > max {
                 invalid(row)
-                return .rejected(key: "host.saveEditor.invalidValue")
+                return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
             }
             return .valid(value: number, canonicalText: TrainerJSONNumericInput.numberText(number))
         case "string":
             return .valid(value: text, canonicalText: text)
         default:
             invalid(row)
-            return .rejected(key: "host.saveEditor.invalidValue")
+            return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
         }
     }
 
@@ -838,14 +869,14 @@ package final class TrainerSaveEditorModel: ObservableObject {
         _ row: TrainerSaveEditorRow,
         completion: TrainerTextField.Completion,
         workspace captured: String?,
-        localize: (String) -> String
+        localize: (TrainerTextToken) -> String
     ) -> String {
         switch parseScalarInput(row, text: completion.text, workspace: captured) {
         case .valid(let value, let canonicalText):
             stage(row.id, operation: "set", value: value, workspace: captured, baseline: row.baselineGeneration)
             return canonicalText
-        case .rejected(let key):
-            return completion.rejected(message: localize(key), restoring: completion.text)
+        case .rejected(let token):
+            return completion.rejected(message: localize(token), restoring: completion.text)
         }
     }
 
@@ -1070,9 +1101,9 @@ package final class TrainerSaveEditorModel: ObservableObject {
         failures["apply"] = TrainerTextToken(key: "host.save.error.applyUnconfirmed")
     }
 
-    private func invalid(_ row: TrainerSaveEditorRow) {
+    private func invalid(_ row: TrainerSaveEditorRow, token: TrainerTextToken = .init(key: "host.saveEditor.invalidValue")) {
         failedDrafts.insert(draftKey(row.id, row.baselineGeneration))
-        failures[row.id] = TrainerTextToken(key: "host.saveEditor.invalidValue")
+        failures[row.id] = token
     }
 
     private func applyReview(_ result: [String: Any], scope: String) -> Bool {
