@@ -16,7 +16,8 @@ final class ReferenceTests: XCTestCase {
         }
     }
 
-    func testReferenceWorkerThroughHost() throws {
+    @MainActor
+    func testReferenceWorkerThroughHost() async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let manifest = root.appendingPathComponent("ContractFixtures/reference_module/module.json")
@@ -51,9 +52,9 @@ final class ReferenceTests: XCTestCase {
         for (id, command, params) in requests {
             host.send(["id": id, "command": command, "params": params]) { XCTAssertNil($0) }
         }
-        wait(for: [replies], timeout: 10)
+        await fulfillment(of: [replies], timeout: 10)
         host.stop()
-        wait(for: [ended], timeout: 5)
+        await fulfillment(of: [ended], timeout: 5)
         XCTAssertEqual(messages.compactMap { $0["id"] as? String }, requests.map { $0.0 })
         guard messages.count == requests.count else { return }
         XCTAssertEqual(messages[0]["gameID"] as? String, "reference_fixture")
