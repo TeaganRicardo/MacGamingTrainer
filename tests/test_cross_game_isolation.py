@@ -222,4 +222,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-single-module-isolation-") as tempo
     assert any("accesses foreign data directory 'beta'" in err for err in prod_errors), prod_errors
     assert any("does not match module 'alpha'" in err for err in prod_errors), prod_errors
 
+    # The Reference template is a module too: its frontend is declared, and its
+    # host-side tools live next to that manifest rather than under Modules/.
+    template = fixture / "ContractFixtures/reference_module"
+    (template / "ui").mkdir(parents=True)
+    (template / "tools").mkdir()
+    (template / "module.json").write_text(json.dumps({
+        "id": "reference_fixture", "frontend": {"sourceDirectory": "ui", "moduleType": "ReferenceModule"},
+    }))
+    (template / "ui/Storage.swift").write_text('let value = TrainerShortcutStorage<Int>(moduleID: "beta")')
+    (template / "tools/catalog.py").write_text("from games import beta\n")
+    reference_errors = check_single_module_production_isolation(fixture, "reference_fixture")
+    assert any("ui/Storage.swift:" in err and "does not match module 'reference_fixture'" in err
+               for err in reference_errors), reference_errors
+    assert any("tools/catalog.py:" in err and "imports foreign game package 'games.beta'" in err
+               for err in reference_errors), reference_errors
+
 print("cross_game_isolation_ok")

@@ -2,8 +2,9 @@
 
 from games.hades import save_values
 from games.hades.save_document import HadesSaveDocument, encode_lua, HadesSaveValueError
-from games.hades.save_workspace import HadesSaveWorkspace, resource_catalog
-from hades_save import Entries, RawNumber, build_save
+from games.hades.save_workspace import HadesSaveWorkspace
+from hades_save import build_save
+from hades_save_page_samples import balances_save
 from hades_save_comparison import compare_stored_rows, environment
 
 
@@ -11,12 +12,7 @@ def check_balances(home, saves, service, request, run):
     source = {"rootId": "main", "relativePath": "Profile1.sav"}
     target = {"rootId": "main", "relativePath": "Profile2.sav"}
     oracle, py_service = environment(home / "balances", running=True)
-    ids = [item["id"] for item in resource_catalog("en")]
-    balances = Entries([("MetaPoints", 10), ("GiftPoints", 2), ("GiftPoints", 3), ("LockKeys", True),
-                        ("LockKeys", 8), (b"\x80", 14), ("Unknown", 1), ("SuperGems", -2), ("SuperLockKeys", 0)])
-    game = {"Resources": balances, "LifetimeResourcesGained": dict.fromkeys(ids, 7),
-            "LifetimeResourcesSpent": dict.fromkeys(ids, 3)}
-    raw = build_save(state={"GameState": game}, extra=(b"\xff", RawNumber("010000000000f87f")))
+    raw = balances_save()
     previous = build_save(543)
     for folder in (saves, oracle):
         (folder / "Profile1.sav").write_bytes(raw)
@@ -24,9 +20,6 @@ def check_balances(home, saves, service, request, run):
 
     def edit(label, op, **params):
         return request(label, "save_editor_" + op, workspaceId="$open", baselineGeneration="$open", **params)
-
-    def query(label, **params):
-        return edit(label, "query", domain="resources", **params)
 
     def stage(label, path, value):
         wire = value if isinstance(value, dict) else save_values.typed(value)
@@ -36,11 +29,6 @@ def check_balances(home, saves, service, request, run):
     physical, logical = inventory + "/1", "resource:MetaPoints"
     encoded_zero = {"luaType": "number", "encoding": "ieee754", "value": "0000000000000000"}
     batch = [
-        query("page"), query("zh", language="zh-CN"), edit("implicit", "query"), query("child", parentId=inventory),
-        query("gained", parentId=gains, language="zh-CN"), query("zh-search", query="黑暗"),
-        query("en-search", language="zh-CN", query="Nectar"), query("owner", query="累计消耗"),
-        query("offset", offset=5, limit=1), query("last", offset=21, limit=3), query("empty", offset=99),
-        edit("detail", "detail", entryId=physical), edit("lifetime", "detail", entryId=gains + "/3", language="zh-CN"),
         stage("semantic", logical, 25), stage("shared", physical, 25), stage("undoOne", logical, 10),
         stage("sameAgain", logical, 25), edit("withdraw", "unstage", entryId=physical),
         stage("baseline", physical, 10), edit("cancel", "cancel"),

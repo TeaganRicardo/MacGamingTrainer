@@ -156,16 +156,7 @@ def check_mirror(home, saves, service, request, run):
     prefix = "p:$open:0/1/"
     a, b, c, d = [prefix + "1/" + str(i) for i in (1, 3, 5, 7)]
 
-    def query(key, **opts):
-        return edit(key, "query", domain="progression", **opts)
-
     edits = [
-        query("first", limit=200), query("last", offset=150, language="zh-CN"),
-        query("nested", parentId=prefix + "7"), query("row", query="圣镜天赋行 #12"),
-        query("pair", query=first["zh-CN"] + " " + second["en"]),
-        query("mutator", query="挑战条件"), query("assist", query="Companion unlocks", language="zh-CN"),
-        edit("assistDetail", "detail", entryId=prefix + "11/1"),
-        *(edit("talent" + str(i), "detail", entryId=prefix + "1/" + str(2*i + 1)) for i in range(len(talents))),
         stage("half", ids[0], True), stage("same", b, True), stage("undoRaw", b, False),
         stage("removePair", ids[0], False), stage("physical", b, True), stage("both", ids[0], True),
         edit("dropPair", "unstage", entryId=ids[0]), edit("clear", "cancel"),

@@ -1,5 +1,7 @@
 """Shipped Hades I Save Editor page membership and bilingual results on synthetic saves."""
 
+from base64 import b64decode
+import gzip
 from hashlib import sha256
 import json
 import os
@@ -8,6 +10,9 @@ import shutil
 import tempfile
 
 from hades_save import Entries, build_save, root_state
+from hades_save_page_samples import (
+    balances_save, duplicate_equipment_state, narrative_save, relationship_index_save, relationships_save, runs_save,
+)
 
 
 def purpose_state():
@@ -190,6 +195,107 @@ def purpose_pages(read):
     print("hades_save_readonly_ordinary_advanced_boundaries_ok")
 
 
+def default_owner_pages(exchange):
+    domains = ("all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history")
+    requests = dict([
+        *(query(domain, domain, language="zh-CN") for domain in (*domains, "advanced")),
+        query("global", "all", language="en", limit=200),
+        query("equipment-all", "equipment", language="en", limit=200),
+        query("equipment-first", "equipment", language="en", limit=1),
+        query("global-mirror", "all", language="en", query="影子袭击"),
+        query("progress-mirror", "progression", language="en", query="影子袭击"),
+    ])
+    opened = exchange(build_save(), requests)
+    assert opened["domains"] == [*domains, "advanced"]
+    pages = {label: answer["result"] for label, answer in opened["answers"].items()}
+    for domain in (*domains, "advanced"):
+        rows = pages[domain]["rows"]
+        assert rows, domain
+        assert all(row["editable"] and row["ownerId"] and row["groupId"] and "set" in row["operations"]
+                   for row in rows), domain
+
+    global_ids = {row["id"] for row in pages["global"]["rows"]}
+    assert {"resource:MetaPoints", "mirror:1", "aspectSelection:SwordWeapon"} <= global_ids
+    for label in ("global-mirror", "progress-mirror"):
+        assert any(row["id"] == "mirror:1" for row in pages[label]["rows"])
+
+    complete = pages["equipment-all"]["rows"]
+    sword = next(row for row in complete if row["id"] == "aspectSelection:SwordWeapon")
+    assert len(sword["choices"]) == 4
+    assert all(set(choice["descriptions"]) == {"en", "zh-CN"} and all(choice["descriptions"].values())
+               for choice in sword["choices"])
+    first = pages["equipment-first"]
+    owner = first["rows"][0]["ownerId"]
+    assert first["rows"] == [row for row in complete if row["ownerId"] == owner]
+    assert first["nextOffset"] == first["offset"] + first["limit"]
+    duplicates = exchange(build_save(state=duplicate_equipment_state()), dict([query("ranks", "equipment")]))
+    assert "aspectRank:SwordWeapon:2" not in {
+        row["id"] for row in duplicates["answers"]["ranks"]["result"]["rows"]
+    }
+    print("hades_save_readonly_default_owner_pages_ok")
+
+
+def _same_receipt_value(actual, expected):
+    # JSON has one number type, but Boolean is separate (unlike Python equality).
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return actual is expected
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(_same_receipt_value(actual[key], expected[key]) for key in actual)
+    if isinstance(actual, list) and isinstance(expected, list):
+        return len(actual) == len(expected) and all(_same_receipt_value(left, right) for left, right in zip(actual, expected))
+    return actual == expected
+
+
+def verify_page_case(exchange, name, original, case):
+    assert case["queries"].keys() == case["results"].keys()
+    envelope = exchange(original, case["queries"])
+    generation, workspace = envelope["baselineGeneration"], envelope["workspaceId"]
+    for label, answer in envelope["answers"].items():
+        assert answer.keys() == {"result"}, (name, label, answer)
+        actual = json.dumps(answer["result"]).replace(generation, "$generation").replace(workspace, "$workspace")
+        assert _same_receipt_value(json.loads(actual), case["results"][label]), (name, label)
+    return envelope
+
+
+def captured_pages(exchange):
+    # Exact original query vectors and all their receipt fields, matched on
+    # both the old workspace and current Swift at e0827e1f. Only session IDs vary.
+    samples = {
+        "balances": balances_save,
+        "runs": runs_save,
+        "narrative": narrative_save,
+        "relationships": relationships_save,
+        "relationship-index": relationship_index_save,
+    }
+    with gzip.open(Path(__file__).with_name("hades_save_readonly_pages.json.gz"), "rt", encoding="utf-8") as stream:
+        captured = json.load(stream)
+    assert captured.keys() == samples.keys()
+    for name, build in samples.items():
+        case = captured[name]
+        envelope = verify_page_case(exchange, name, build(), case)
+        if name == "runs":
+            for page in ("stats", "history"):
+                ids = [row["id"] for row in envelope["answers"][page]["result"]["rows"]]
+                assert ids.count(f"p:{envelope['baselineGeneration']}:0/3/1") == 1
+        if name == "relationship-index":
+            total = envelope["answers"]["catalog0"]["result"]["total"]
+            print(f"Hades Swift Save: {total} complete relationship rows per locale")
+    print("hades_save_readonly_balance_history_narrative_and_relationship_receipts_ok")
+
+
+def equipment_pages(exchange):
+    # Inputs are the disposable aspect and expert-Mirror documents produced by
+    # the previous fixture writer, never personal saves. The paired Mirror
+    # readbacks after Apply remain with the edit/restore test.
+    with gzip.open(Path(__file__).with_name("hades_save_readonly_equipment.json.gz"), "rt", encoding="utf-8") as stream:
+        cases = json.load(stream)
+    for name, case in cases.items():
+        envelope = verify_page_case(exchange, name, b64decode(case["syntheticSave"]), case)
+        if name == "aspect-empty-equipment":
+            assert envelope["answers"]["all"]["result"]["total"] == 30
+    print("hades_save_readonly_aspect_and_mirror_receipts_ok")
+
+
 def exercise(binary):
     from macos_fixture_policy import launch_fixture
 
@@ -205,18 +311,21 @@ def exercise(binary):
         for name in ("catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json"):
             shutil.copyfile(module / "data" / name, base / "data" / name)
 
-        def read(native, *requests, refusals=()):
+        def exchange(original, requests):
             source = saves / "Profile1.sav"
-            original = build_save(state=native)
             source.write_bytes(original)
-            (base / "scope-queries.json").write_text(json.dumps(dict(requests)))
+            (base / "scope-queries.json").write_text(json.dumps(requests))
             launch_fixture([binary, base, "readonly-scope"], journey="hades.save_readonly_scope", provisional=True,
                            env=dict(os.environ, HOME=str(base)), check=True)
             envelope = json.loads((base / "scope-replies.json").read_bytes())
             assert envelope["sourceSHA256"] == sha256(original).hexdigest()
             assert list(saves.iterdir()) == [source] and source.read_bytes() == original
+            assert envelope["answers"].keys() == requests.keys()
+            return envelope
+
+        def read(native, *requests, refusals=()):
+            envelope = exchange(build_save(state=native), dict(requests))
             replies = envelope["answers"]
-            assert replies.keys() == dict(requests).keys()
             for label, reply in replies.items():
                 assert reply.keys() == ({"error"} if label in refusals else {"result"}), (label, reply)
             return envelope["baselineGeneration"], {
@@ -225,3 +334,6 @@ def exercise(binary):
 
         for check in (narrative_pages, grouped_pages, purpose_pages):
             check(read)
+        default_owner_pages(exchange)
+        captured_pages(exchange)
+        equipment_pages(exchange)
