@@ -33,6 +33,7 @@ HOSTED_SECONDS = {
     'Modules/deadcells/tests/test_deadcells_worker_offline_contract.py': 16,
     'Modules/hades/tests/test_hades_worker_save_replay.py': 16,
     'Modules/deadcells/tests/test_deadcells_direct_session.py': 14,
+    'tests/test_multi_game_context_state.py': 10,
     'Modules/deadcells/tests/test_deadcells_worker_offline.py': 10,
     'tests/test_core_generic_save_editor_macos.py': 8,
     'Modules/hades/tests/test_hades_rosetta_mailbox_macos.py': 6,
