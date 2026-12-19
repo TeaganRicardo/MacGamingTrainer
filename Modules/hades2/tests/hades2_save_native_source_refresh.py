@@ -46,7 +46,7 @@ def exercise(worker):
         other = base / "saves/Profile2.sav"
         other_original = save_bytes([{"GameState": {"TextLinesRecord": {scene: False}}, "CurrentRun": {}}])
         other.write_bytes(other_original)
-        trace = base / "investigation-reads.txt"
+        trace = base / "installed-source-reads.txt"
         trace.touch()
         def reads():
             return [Path(line).resolve() for line in trace.read_text().splitlines()]

@@ -40,6 +40,7 @@ from hades2_save_native_source_refresh import exercise as check_source_refresh
 from hades2_save_arcana_equipment import exercise as check_arcana_equipment
 from hades2_save_narrative_edits import exercise as check_narrative_edits
 from hades2_save_permanent_progression import exercise as check_permanent_progression
+from hades2_save_quest_rewards import exercise as check_quest_rewards
 from hades2_save_quest_workflow import exercise as check_quest_workflow
 from hades2_save_resource_mutations import exercise as check_resource_mutations
 
@@ -323,7 +324,7 @@ def _run_container_journey(binary: Path) -> None:
 with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_dir:
     binary = Path(build_dir) / "hades2-save-journeys"
     worker = binary.with_name("hades2-save-worker")
-    compile_save_fixture(worker, [FIXTURES / "Hades2JourneyWorker.swift"], jsonl=True)
+    compile_save_fixture(worker, [FIXTURES / "Hades2JourneyWorker.swift", FIXTURES / "Hades2QuestRewardProbe.swift"], jsonl=True)
     compile_swift_test(
         games=("hades2",),
         harness_sources=[
@@ -354,6 +355,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("narrative_edits", check_narrative_edits, worker),
         ("native_source_refresh", check_source_refresh, worker),
         ("permanent_progression", check_permanent_progression, worker),
+        ("quest_rewards", check_quest_rewards, worker),
         ("quest_workflow", check_quest_workflow, worker),
         ("resource_mutations", check_resource_mutations, worker),
         ("editor", _run_editor_journey, binary),

@@ -1,4 +1,5 @@
 """Explicit quest rewards, recorded effects and source authority on physical Swift Save transactions."""
+from collections import Counter
 import json
 import unittest
 from hashlib import sha256
@@ -12,7 +13,7 @@ from macos_fixture_policy import launch_fixture
 
 class RewardCases(SwiftSaveCase):
     def setUp(self):
-        self.start()
+        self.start(trace_sources=True)
         self.saves = self.path.parent
         self.base = self.saves.parent
         self.scripts = self.base / "native-game/Contents/Resources/Content/Scripts"
@@ -55,8 +56,12 @@ class RewardCases(SwiftSaveCase):
             "questRewardOwners": digests("ResourceLogic.lua", "QuestLogLogic.lua", "ResourceData.lua"),
         }}))
 
-    def backup(self, receipt, path):
-        return self.base / "data/saves/snapshots" / receipt["previousSnapshotId"] / "files/main" / path.name
+    def assert_snapshot(self, receipt, path, original):
+        root = self.base / "data/saves/snapshots" / receipt["previousSnapshotId"]
+        self.assertEqual((root / "files/main" / path.name).read_bytes(), original)
+        manifest = json.loads((root / "manifest.json").read_bytes())
+        member, = [row for row in manifest["files"] if row["rootId"] == "main" and row["relativePath"] == path.name]
+        self.assertEqual((member["size"], member["sha256"]), (len(original), sha256(original).hexdigest()))
 
     def query(self, **params):
         return self.call("query", **params)
@@ -92,7 +97,7 @@ class RewardCases(SwiftSaveCase):
         self.assertEqual(saved["GameState"]["QuestStatus"]["QuestHelpDora"], "CashedOut")
         self.assertIs(saved["GameState"]["QuestsCompleted"]["QuestHelpDora"], True)
         self.assertEqual(saved["CurrentRun"]["KeepRun"], "unchanged")
-        self.assertEqual(self.backup(result, self.path).read_bytes(), original)
+        self.assert_snapshot(result, self.path, original)
         self.reload()
         self.assertEqual(self.stage("questClaim:QuestHelpDora", "set", True)["actionCount"], 0)
 
@@ -151,8 +156,10 @@ class RewardCases(SwiftSaveCase):
             ("quest:QuestHelpDora", "setEnum", "Complete"),
             ("questObservation:QuestsCompleted:QuestHelpDora", "set", False),
         ):
-            with self.assertRaises(ValueError, msg=identifier):
+            with self.assertRaises(Refused, msg=identifier) as conflict:
                 self.stage(identifier, operation, value)
+            self.assertEqual((conflict.exception.error["code"], conflict.exception.error["presentation"]),
+                             ("invalid_request", "hades2.saveEditor.error.typedLuaConflict"))
         original = self.path.read_bytes()
         basket = self.review()
         def entry(path):
@@ -163,27 +170,48 @@ class RewardCases(SwiftSaveCase):
                  (["GameState", "LifetimeResourcesGained", "GiftPoints"], 100),
                  (["CurrentRun", "ResourcesGained", "GiftPoints"], 4))
         for path, unchanged in paths:
-            with self.assertRaises(Refused) as conflict:
-                self.stage(entry(path), "set", unchanged)
-            self.assertEqual(conflict.exception.error["presentation"], "hades2.saveEditor.error.typedLuaConflict")
-            self.assertEqual(self.review(), basket)
-            self.assertEqual(self.path.read_bytes(), original)
+            with self.subTest(path=path):
+                with self.assertRaises(Refused) as conflict:
+                    self.stage(entry(path), "set", unchanged)
+                self.assertEqual((conflict.exception.error["code"], conflict.exception.error["presentation"]),
+                                 ("invalid_request", "hades2.saveEditor.error.typedLuaConflict"))
+                self.assertEqual(self.review(), basket)
+                self.assertEqual(self.path.read_bytes(), original)
         separate = entry(["GameState", "GiftResourceRecord", "GiftPoints"])
         self.assertEqual(self.stage(separate, "set", 11), basket)
         self.assertEqual(self.stage(separate, "set", 12)["actionCount"], 2)
         self.cancel()
         completed = entry(paths[0][0])
         before_grant = self.stage(completed, "set", False)
-        with self.assertRaises(Refused):
+        with self.assertRaises(Refused) as conflict:
             self.stage("questClaim:QuestHelpDora", "set", True)
+        self.assertEqual((conflict.exception.error["code"], conflict.exception.error["presentation"]),
+                         ("invalid_request", "hades2.saveEditor.error.typedLuaConflict"))
         self.assertEqual(self.review(), before_grant)
         self.assertEqual(self.path.read_bytes(), original)
 
     def test_changed_reward_evidence_and_positive_legacy_callback_are_explicit(self):
-        self.stage("questClaim:QuestHelpDora", "set", True)
+        original = self.path.read_bytes()
+        staged = self.stage("questClaim:QuestHelpDora", "set", True)
+        # A cached read-only page or prior Stage cannot attest the current mutation sources.
+        page = self.query(domain="investigate", search="Nemesis")
+        self.assertEqual(page["sourceStatus"], "available")
+        for filename in ("QuestLogLogic.lua", "ResourceLogic.lua", "ResourceData.lua"):
+            with self.subTest(filename=filename):
+                path = self.scripts / filename
+                authority = path.read_bytes()
+                path.write_bytes(authority + b"\n-- source bytes changed after Stage\n")
+                with self.assertRaisesRegex(Refused, "do not match") as changed:
+                    self.apply()
+                self.assertEqual((changed.exception.error["code"], changed.exception.error["presentation"]),
+                                 ("invalid_request", "hades2.saveEditor.error.typedLuaMutation"))
+                self.assertEqual(self.path.read_bytes(), original)
+                path.write_bytes(authority)
+                self.assertEqual(self.review(), staged)
         (self.scripts / "QuestData.lua").write_text(self.quest_source.replace("Amount = 3", "Amount = 9"))
-        with self.assertRaisesRegex(ValueError, "source has changed"):
+        with self.assertRaisesRegex(Refused, "source has changed"):
             self.apply()
+        self.assertEqual(self.path.read_bytes(), original)
         self.assertEqual(read_save(self.path).roots[0]["GameState"]["Resources"]["GiftPoints"], 20)
         self.assertEqual(self.unstage("questClaim:QuestHelpDora")["actionCount"], 0)
         self.current["Hero"] = {"Traits": {1: {"GiftPointHealthMultiplier": 5}}}
@@ -413,7 +441,7 @@ class RewardCases(SwiftSaveCase):
         self.assertIs(state["TextLinesRecord"]["A"], False)
         self.assertEqual(saved["CurrentRun"]["ResourcesGained"]["GiftPoints"], 7)
         self.assertEqual(saved["CurrentRun"]["GiftRecord"]["Hecate"]["GiftPoints"], 1)
-        self.assertEqual(self.backup(result, target).read_bytes(), previous_target)
+        self.assert_snapshot(result, target, previous_target)
         self.assertEqual(self.review()["actionCount"], 0)
 
     def test_unrelated_container_edits_coexist_with_each_transaction_in_either_order(self):
@@ -443,22 +471,27 @@ class RewardCases(SwiftSaveCase):
                         self.assertEqual(saved.roots[0]["GameState"]["GiftResourceRecord"]["GiftPoints"], 14)
 
 
-    def test_all_rewards_share_the_current_source_and_a_later_edit_invalidates_the_claim(self):
+    def test_one_browse_uses_one_source_capture_for_all_reward_rows(self):
         ids = json.loads((Path(__file__).resolve().parents[1] / "data/save_native_ids.json").read_bytes())["questIDs"]
         path = self.scripts / "QuestData.lua"
         path.write_text("QuestData = {\n" + "\n".join(
             name + ' = { RewardResourceName = "GiftPoints", RewardResourceAmount = 3 },' for name in sorted(ids)) + "\n}")
+        trace = self.base / "installed-source-reads.txt"
+        before = trace.read_text().splitlines()
         rows = self.query(domain="quests", search="Quest", limit=200)["items"]
-        claims = {r["rawId"] for r in rows if r["id"].startswith("questClaim:")}
-        self.assertEqual(claims, set(ids))
-        launch_fixture([self.worker, self.base / "module.json", "reward-evidence"],
-                       journey="hades2.quest_reward_evidence", provisional=True, check=True)
+        claims = [r["rawId"] for r in rows if r["id"].startswith("questClaim:")]
+        self.assertEqual(Counter(claims), Counter(ids))
+        reads = Counter(Path(name) for name in trace.read_text().splitlines()[len(before):])
+        expected = ("StoryResetData.lua", "QuestData.lua", "ResourceData.lua", "ResourceLogic.lua", "QuestLogLogic.lua")
+        self.assertEqual(reads, Counter(self.scripts / name for name in expected))
         self.stage("questClaim:QuestHelpDora", "set", True)
         path.write_text(path.read_text().replace("Amount = 3", "Amount = 9"))
         with self.assertRaisesRegex(ValueError, "source has changed"):
             self.apply()
 
-    def test_bilingual_reward_uses_the_requested_quest_and_resource_name(self):
+    def test_browse_localizes_only_the_displayed_language(self):
+        launch_fixture([self.worker, self.base / "module.json", "quest-reward-labels"],
+                       journey="hades2.quest_reward_labels", provisional=True, check=True)
         text_root = self.scripts.parent / "Game/Text"
         expected = [("zh-CN", "多拉的请求", "花蜜", "发放奖励并标记已领取"),
                     ("en", "Dora's request", "Nectar", "Grant reward and mark claimed")]
