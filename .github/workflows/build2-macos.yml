@@ -109,8 +109,7 @@ jobs:
 
       # Each entry is keyed by its exact inputs and toolchain, so any earlier cache
       # is safe to start from. Only main saves one; pull requests restore it.
-      - &restore_app_swift
-        name: Restore compiled App Swift code
+      - name: Restore compiled App Swift code
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/app-swift-cache
@@ -149,7 +148,8 @@ jobs:
             echo "compiled=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Drop compiled App Swift code that this build did not use
+      - &drop_unused_app_swift
+        name: Drop compiled App Swift code that this build did not use
         if: github.ref == 'refs/heads/main' && steps.build-apps.outputs.compiled == 'true'
         run: find "$RUNNER_TEMP/app-swift-cache" -mindepth 1 -maxdepth 1 ! -newer "$RUNNER_TEMP/app-build-started" -exec rm -rf {} +
 
@@ -184,18 +184,42 @@ jobs:
       - *python
       - *restore_lua
       - *install_lua
-      - *restore_app_swift
+      # A scoped push can change a worker without rebuilding the unified App.
+      # Keep the three diagnostic caches independent, seeded from a full build.
+      - name: Restore compiled diagnostic Swift code
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/app-swift-cache
+          key: &diagnostic_swift_key mgt-diagnostic-swift-v1-${{ runner.arch }}-${{ matrix.game }}-${{ github.sha }}
+          restore-keys: |
+            mgt-diagnostic-swift-v1-${{ runner.arch }}-${{ matrix.game }}-
+            mgt-app-swift-v1-${{ runner.arch }}-
 
       - name: Build and verify diagnostic App
+        id: build-apps
+        shell: bash
         run: |
           # shellcheck disable=SC2034 # read by the trap
           started=$SECONDS
           export MGT_BUILD_SWIFT_CACHE_DIR="$RUNNER_TEMP/app-swift-cache"
           trap 'echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
-          ./build.sh "$MGT_DIAGNOSTIC_GAME"
+          touch "$RUNNER_TEMP/app-build-started"
+          ./build.sh "$MGT_DIAGNOSTIC_GAME" | tee "$RUNNER_TEMP/app-build.log"
+          if grep -q '^MGT_SWIFT_BUILD_CACHE miss ' "$RUNNER_TEMP/app-build.log"; then
+            echo "compiled=true" >> "$GITHUB_OUTPUT"
+          fi
           diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$MGT_DIAGNOSTIC_GAME.zip"
           python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
           shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
+
+      - *drop_unused_app_swift
+
+      - name: Save compiled diagnostic Swift code
+        if: github.ref == 'refs/heads/main' && steps.build-apps.outputs.compiled == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/app-swift-cache
+          key: *diagnostic_swift_key
 
   tests:
     name: tests (${{ matrix.job.name }})
@@ -352,7 +376,13 @@ jobs:
         run: |
           echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS"
           [ "$SCOPE" = success ] || exit 1
-          [ "$RUN" = true ] || { echo "No macOS work planned."; exit 0; }
+          if [ "$RUN" != true ]; then
+            [ "$RUN" = false ] && [ "$APP_PLANNED" = false ] || exit 1
+            [ "$MACOS_JOBS_PLANNED" = '[]' ] && [ "$DIAGNOSTICS_PLANNED" = '[]' ] || exit 1
+          fi
+          [ "$APP_PLANNED" = true ] || [ "$APP_PLANNED" = false ] || exit 1
+          jq -e 'type == "array"' <<< "$MACOS_JOBS_PLANNED" >/dev/null
+          jq -e 'type == "array"' <<< "$DIAGNOSTICS_PLANNED" >/dev/null
           if [ "$MACOS_JOBS_PLANNED" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
           if [ "$APP_PLANNED" = true ]; then
             [ "$APP" = success ] && [ "$DIAGNOSTICS" = skipped ]

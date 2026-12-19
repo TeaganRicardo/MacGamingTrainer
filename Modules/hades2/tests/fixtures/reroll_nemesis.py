@@ -1,21 +1,3 @@
-
-import subprocess
-import tempfile
-from pathlib import Path
-
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
-from lua_runtime_support import require_lua52
-
-ROOT = Path(__file__).resolve().parents[3]
-LUA = require_lua52("Force Enable Rerolls Nemesis trade behavior")
-
-SOURCE = (ROOT / "Modules/hades2/tests/test_hades2_force_enable_rerolls.py").read_text()
-START = SOURCE.index("HARNESS = r'''") + len("HARNESS = r'''")
-END = SOURCE.index("\n'''\n\nwith tempfile", START)
-BASE_HARNESS = SOURCE[START:END]
-
 NEMESIS_CASES = r'''
 -- Nemesis trade choices are transaction owners rather than UpgradeChoice loot.
 -- A forced reroll must keep the native TradeScreen and eventual TradeDoExchange
@@ -747,27 +729,3 @@ end
 -- unknown; no further feature mutation is performed in this harness.
 
 '''
-
-for terminal_scenario in ("postSpendStale", "closeFailure", "initialFailure", "redrawFailure"):
-    scenario_cases = f"MGT_NEMESIS_TERMINAL_SCENARIO = '{terminal_scenario}'\n" + NEMESIS_CASES
-    harness_text = BASE_HARNESS.replace(
-        "print('hades2_force_enable_rerolls_ok')",
-        scenario_cases + "\nprint('hades2_force_enable_rerolls_ok')",
-    )
-    with tempfile.TemporaryDirectory(prefix=f"mgt-force-enable-rerolls-nemesis-{terminal_scenario}-") as temporary:
-        harness = Path(temporary) / "force-enable-rerolls-nemesis.lua"
-        harness.write_text(harness_text)
-        result = subprocess.run(
-            [LUA, str(harness), str(ROOT / "Modules/hades2/runtime/hades.lua"), str(RESIDENT_DISPATCH_CONTRACT)],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        if result.returncode:
-            print(result.stdout)
-            print(result.stderr)
-            raise SystemExit(result.returncode)
-        assert "hades2_force_enable_rerolls_ok" in result.stdout
-
-print("hades2_force_enable_rerolls_nemesis_runtime_ok")
