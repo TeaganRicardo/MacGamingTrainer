@@ -35,6 +35,7 @@ from hades2_save_field_meanings import exercise as check_field_meanings
 from hades2_save_history import exercise as check_history
 from hades2_save_narrative_edits import exercise as check_narrative_edits
 from hades2_save_quest_workflow import exercise as check_quest_workflow
+from hades2_save_resource_mutations import exercise as check_resource_mutations
 
 
 def _launch_save_journey(
@@ -342,6 +343,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("history", check_history, worker),
         ("narrative_edits", check_narrative_edits, worker),
         ("quest_workflow", check_quest_workflow, worker),
+        ("resource_mutations", check_resource_mutations, worker),
         ("editor", _run_editor_journey, binary),
         ("advanced", _run_advanced_journey, binary),
         ("record", _run_record_journey, binary),
