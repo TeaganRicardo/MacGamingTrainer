@@ -12,8 +12,8 @@ BACKEND = ROOT / "Sources/Backend"
 RUNTIME = ROOT / "Sources/Core/Runtime"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from offline_contract import pak  # noqa: E402
-from workshop_cases import check_workshop_goldens  # noqa: E402
-from swift_test_compiler import compile_swift_test  # noqa: E402
+from workshop_cases import check_workshop_goldens, check_workshop_percent  # noqa: E402
+from swift_test_compiler import SwiftModule, compile_swift_test  # noqa: E402
 
 HARNESS = r"""
 #if canImport(Darwin)
@@ -27,7 +27,7 @@ import Foundation
 // publication and cleanup all run through the unmodified Swift implementation.
 func mkdtemp(_ template: UnsafeMutablePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
     precondition(CommandLine.arguments.last != "--nonfinite", "Nonfinite input reached the staging boundary")
-    if CommandLine.arguments.last == "--catalog" || CommandLine.arguments.last == "--export" {
+    if ["--catalog", "--export", "--percent"].contains(CommandLine.arguments.last!) {
         #if canImport(Darwin)
         return Darwin.mkdtemp(template)
         #else
@@ -43,6 +43,53 @@ func mkdtemp(_ template: UnsafeMutablePointer<CChar>) -> UnsafeMutablePointer<CC
 
 let args = CommandLine.arguments
 let workshop = try DeadCellsWorkshop(rulesURL: URL(fileURLWithPath: args[1]))
+if args.last == "--percent" {
+    let params = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[2]))) as! [String: Any]
+    let result = try workshop.catalog(params)
+    let json = try JSONSerialization.data(withJSONObject: result.payload)
+    let catalog = try JSONDecoder().decode(DeadCellsWorkshopCatalog.self, from: json)
+    let draft = DeadCellsWorkshopDraft(toggles: params["toggles"] as? [String: Bool] ?? [:],
+                                      numbers: params["draft"] as! [String: String])
+    let report: [String: Any]
+    if let changes = draft.changes(for: catalog) {
+        let payload = changes.mapValues(\.payload)
+        if let action = params["action"] as? String, action == "preview" || action == "export" {
+            guard !payload.isEmpty else {
+                FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: ["changes": payload]))
+                exit(0)
+            }
+            // Exercise the actual product encoder and Worker token decoder:
+            // JSONSerialization alone does not preserve real vs integer kinds.
+            let request: [String: Any] = action == "preview"
+                ? ["source": catalog.sourcePath, "preview": payload]
+                : ["source": catalog.sourcePath, "changes": payload, "destination": params["destination"] as! String]
+            let command = action == "preview" ? "workshop_catalog" : "export_workshop"
+            let envelope = BackendRequest(id: "workshop-percent", command: command,
+                                          params: try request.mapValues(BackendValue.init))
+            let object = try TrainerJSON.request(with: envelope.encoded()) as! [String: Any]
+            let wire = object["params"] as! [String: Any]
+            do {
+                let applied = try action == "preview" ? workshop.catalog(wire) : workshop.export(wire)
+                report = applied.payload
+            } catch let failure as WorkerFailure {
+                report = ["failure": failure.fields]
+            }
+        } else if params["render"] as? Bool == true {
+            let entries = catalog.rules.compactMap { rule -> (String, [String])? in
+                guard case .percent(let percent) = rule.control,
+                      case .number(let factor)? = changes[rule.id] else { return nil }
+                return (rule.id, [percent.input.editable(factor), percent.input.display(factor)])
+            }
+            report = ["changes": payload, "formatted": Dictionary(uniqueKeysWithValues: entries)]
+        } else {
+            report = ["changes": payload]
+        }
+    } else {
+        report = ["invalidDraft": true]
+    }
+    FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: report))
+    exit(0)
+}
 // Only serialize the direct Workshop return value/error; the scheduled offline
 // contract separately checks real request IDs and exactly-once dispatch.
 if let operation = args.last, operation == "--catalog" || operation == "--export" {
@@ -98,7 +145,9 @@ def main():
         if sys.platform == "linux":
             sources.append(BACKEND / "State/LinuxSHA256.swift")
             flags = ["-I", ROOT / "Native/LinuxWorker"]
-        compile_swift_test(modules=[], flags=flags, harness_sources=[harness, *sources], output=binary)
+        core = SwiftModule("TrainerCore", (ROOT / "Sources/Core/Input/TrainerPercentField.swift",))
+        catalog = MODULE / "frontend/DeadCellsWorkshopCatalog.swift"
+        compile_swift_test(modules=[core], flags=flags, harness_sources=[harness, catalog, *sources], output=binary)
 
         document = b'{"sheets":[{"name":"hero","lines":[{"props":{"heroLife":%d}}]}]}'
         source = root / "source.pak"
@@ -169,6 +218,7 @@ def main():
             return json.loads(completed.stdout)
 
         check_workshop_goldens(root, rules, invoke)
+        check_workshop_percent(root, invoke)
 
 
 if __name__ == "__main__":

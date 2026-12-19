@@ -196,8 +196,8 @@ extension Hades2TrainerModel {
             completion?(false)
             return
         }
-        let value = (rawValue * 10).rounded() / 10
-        guard Self.gameSpeedInputRange.contains(value), abs(settings.gameSpeed - value) >= 0.0001 else {
+        let value = rawValue
+        guard Self.gameSpeedInputRange.contains(value), settings.gameSpeed != value else {
             completion?(false)
             return
         }

@@ -5,6 +5,7 @@ import TrainerCore
 struct ReferenceFixtureValuesSection: View {
     private enum MetricField: Hashable {
         case gold, profileCount
+        case percent(ReferencePercent)
     }
 
     @EnvironmentObject private var localization: TrainerLocalizationStore
@@ -18,7 +19,9 @@ struct ReferenceFixtureValuesSection: View {
         let generation = model.editGeneration
         let reason = model.goldUnavailableReason
         let observed = model.gold.map(String.init) ?? ""
-        let values: [MetricField: String] = [.gold: observed, .profileCount: String(model.profiles.count)]
+        let values = Dictionary(uniqueKeysWithValues: ReferencePercent.allCases.map { field in
+            (MetricField.percent(field), model.percentObservations[field].map(field.field.editable) ?? "")
+        }).merging([.gold: observed, .profileCount: String(model.profiles.count)]) { first, _ in first }
         TrainerSection(title: localization.string(section.titleKey), icon: section.item.icon) {
             TrainerMetricGrid {
                 TrainerCounterMetricCard(
@@ -43,6 +46,27 @@ struct ReferenceFixtureValuesSection: View {
                     observed: model.gold != nil
                 )
                 .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
+                ForEach(ReferencePercent.allCases, id: \.self) { field in
+                    let key = MetricField.percent(field)
+                    let current = values[key] ?? ""
+                    TrainerCheatMultiplierCard(definition: field.definition, text: $metricDrafts.binding(key, default: current),
+                        focus: $focusedMetric, focusValue: key, field: field.field,
+                        editable: model.percentUnavailableReason(field) == nil,
+                        onCommit: { input in
+                            let restored = model.percentObservations[field].map(field.field.editable) ?? ""
+                            guard input.changed, generation == model.editGeneration else { return restored }
+                            do {
+                                let encoded = try field.field.parse(input.text)
+                                model.editPercent(field, encoded: encoded, generation: generation)
+                                return restored
+                            } catch TrainerPercentField.InputError.legacyFactor(let percent) {
+                                return input.rejected(message: localization.string("referenceFixture.percent.legacyFactor",
+                                    arguments: [percent]), restoring: restored)
+                            } catch {
+                                return input.rejected(message: localization.string("referenceFixture.percent.invalid"), restoring: restored)
+                            }
+                        })
+                }
                 TrainerCounterMetricCard(
                     title: localization.string("referenceFixture.metric.profiles"),
                     icon: TrainerSemanticIcon.Tool.profiles, tint: theme.accent,

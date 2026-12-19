@@ -447,12 +447,14 @@ let localizationContractPassed = MainActor.assumeIsolated {
     guard items.map(\.id) == [
         "referenceFixture.search.gold",
         "referenceFixture.search.profiles",
+        "referenceFixture.search.sampleScale",
+        "referenceFixture.search.sampleChance",
         "referenceFixture.search.sampleFeature",
         "referenceFixture.search.goldPreset",
         "referenceFixture.search.saveEditor",
         "referenceFixture.search.diagnostics",
     ],
-          items.map(\.sectionID) == sections.flatMap({ [$0.id, $0.id] }),
+          items.map(\.sectionID) == Array(repeating: sections[0].id, count: 4) + sections.dropFirst().flatMap({ [$0.id, $0.id] }),
           searchCatalog.search("feature reference", localization).map(\.id) == ["referenceFixture.search.sampleFeature"],
           items.allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }) else {
         return false
@@ -533,6 +535,27 @@ do {
               let reserved = FixtureBadgeProbe.widths[""] else { return false }
         return badge > 0 && abs(badge - reserved) < 0.5
     }) else { fail("shortcut and unbound picker lanes differ: \(FixtureBadgeProbe.widths)") }
+    // Exercise the same visible controls in both languages, not just their transport values.
+    for (language, scale, chance) in [(TrainerPresentationLanguage.zhCN, "示例缩放", "示例概率"), (.en, "Sample scaling", "Sample probability")] {
+        localization.language = language
+        let scaleLabel = localization.string("host.percent.accessibility", arguments: [scale])
+        let chanceLabel = localization.string("host.percent.accessibility", arguments: [chance])
+        guard waitUntil(3, { field(scaleLabel) != nil && field(chanceLabel) != nil }) else { fail("percent fields missing") }
+        func editPercent(_ label: String, _ draft: String) {
+            guard let input = field(label) else { fail("missing percent control: " + label) }
+            input.selectText(nil)
+            guard let editor = input.currentEditor() as? NSTextView else { fail("no active percent editor") }
+            editor.insertText(draft, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+            guard window.makeFirstResponder(nil) else { fail("percent editor did not resign") }
+        }
+        editPercent(scaleLabel, "１５０％")
+        guard waitUntil(3, { !model.busy && model.percentObservations[.scale] == 1.5 && field(scaleLabel)?.stringValue == "150" })
+            else { fail("percent edit did not round trip") }
+        editPercent(chanceLabel, "150%")
+        guard !model.busy && model.percentObservations[.chance] == 25 else { fail("invalid absolute probability changed state") }
+        editPercent(scaleLabel, "100%")
+        guard waitUntil(3, { !model.busy && model.percentObservations[.scale] == 1 }) else { fail("neutral reset not confirmed") }
+    }
     func typeGold(_ text: String) {
         guard let input = field("Gold") else { fail("missing Gold") }
         input.selectText(nil)
@@ -762,7 +785,7 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
         let toggle = model.featurePresentation(ReferenceFixtureCheats.sampleFeature)
             .trainerControlState(using: .standard, localization: searchLocalization)
         guard toggle.isInteractive, toggle.helpText != reason,
-              items.count == 6, controls.count == 3,
+              items.count == 8, controls.count == 5,
               items.filter({ availableIDs.contains($0.id) }).allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }),
               controls.allSatisfy({ !$0.isAvailable && $0.unavailableReason == reason }) else {
             fail("busy search availability or reason differs from the controls (\(stage))")
@@ -835,6 +858,8 @@ let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
           diagItem.title == diagnostics.title else {
         return false
     }
+    let offlinePercents = results.filter { ["referenceFixture.search.sampleScale", "referenceFixture.search.sampleChance"].contains($0.id) }
+    guard offlinePercents.count == 2, offlinePercents.allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }) else { return false }
     let edits = results.filter { ["referenceFixture.search.gold", "referenceFixture.search.goldPreset"].contains($0.id) }
     guard edits.count == 2, let reason = model.goldUnavailableReason,
           edits.allSatisfy({ !$0.isAvailable && $0.unavailableReason == searchLocalization.string(reason) })
@@ -991,6 +1016,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
     contract = catalog_rows_contract([
         ["sampleFeature", "toggle", "set_enabled", "value", "toggleFeature"],
         ["gold", "value", "set_gold", "value", ""],
+        ["sampleScale", "value", "set_sample_scale", "value", ""],
+        ["sampleChance", "value", "set_sample_chance", "value", ""],
     ], "ReferenceFixture", "referenceFixture", ["disableAll"])
     main_swift.write_text(harness + contract + main_actor_entrypoint(journey), encoding="utf-8")
     binary = project / "reference_fixture_session_test"

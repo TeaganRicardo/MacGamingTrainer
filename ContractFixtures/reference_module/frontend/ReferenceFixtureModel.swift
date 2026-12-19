@@ -10,7 +10,21 @@ final class ReferenceFixtureModel: TrainerHostModel {
     private(set) var connected = false
     /// What the backend last reported.
     private(set) var enabled = false
+    private(set) var percentObservations: [ReferencePercent: Double] = [:]
     private(set) var gold: Int?
+
+    func percentUnavailableReason(_ field: ReferencePercent) -> TrainerTextToken? {
+        guard percentObservations[field] != nil else {
+            return TrainerTextToken(key: "referenceFixture.error.notConnected")
+        }
+        return unavailableReason(field.command)
+    }
+
+    func editPercent(_ field: ReferencePercent, encoded: Double, generation: UInt64) {
+        guard generation == editGeneration, let previous = percentObservations[field],
+              previous != encoded, percentUnavailableReason(field) == nil else { return }
+        send(.percent(field, encoded), operation: field.definition.label.rawKey, announceSuccess: false)
+    }
     private var goldRefresh: TrainerRefreshEdit<Int>?
     private(set) var editGeneration: UInt64 = 0
     /// Queued toggles; each request settles only its own entry.
@@ -220,6 +234,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     func loadProfile(_ name: String) {
         guard unavailableReason(.loadProfile) == nil else { return }
         profileShortcutWarning = nil
+        editGeneration &+= 1
         send(.loadProfile(name: name), operation: "referenceFixture.profile.load")
     }
 
@@ -373,10 +388,14 @@ final class ReferenceFixtureModel: TrainerHostModel {
         }
         if let connected = payload["connected"] as? Bool {
             if connected != self.connected {
+                percentObservations.removeAll()
                 editGeneration &+= 1
                 gold = nil
             }
             self.connected = connected
+        }
+        for field in ReferencePercent.allCases {
+            if let value = payload[field.definition.id] as? Double { percentObservations[field] = value }
         }
         if connected, let gold = payload["gold"] as? Int { self.gold = gold }
         if let enabled = payload["enabled"] as? Bool {
@@ -385,12 +404,14 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
+        percentObservations.removeAll()
         editGeneration &+= 1
         gold = nil
         diagnostics = []
     }
 
     func backendDidStop() {
+        percentObservations.removeAll()
         editGeneration &+= 1
         gold = nil
         diagnostics = []

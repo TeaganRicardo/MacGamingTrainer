@@ -110,6 +110,50 @@ private func checkProvider() throws {
         let right = try JSONSerialization.data(withJSONObject: rhs, options: [.sortedKeys])
         precondition(left == right)
     }
+    // Independently stage, write, read back and restore each of the six declared Assist edits.
+    do {
+        let path = fixture.appendingPathComponent("dc_options.json")
+        let original = try Data(contentsOf: path)
+        defer { try! original.write(to: path) }
+        let keys = ["trapDamage", "enemyHealth", "enemyDamage"]
+        let base = #"{"savedAssistMode":{"trapDamage":0.2,"enemyHealth":0.2,"enemyDamage":0.2,"curseHitOnePercent":true},"assistMode":{"trapDamage":1,"enemyHealth":1,"enemyDamage":1},"unknown":35}"#
+        for (domain, rawDomain, initial) in [("assist","savedAssistMode","20%"), ("assistCurrent","assistMode","100%")] {
+            for field in keys {
+                try Data(base.utf8).write(to: path)
+                var doc = try run("open", [:], ["source": options])
+                let key = "\(domain).\(field)"
+                func query(_ language: String) throws -> SaveObject {
+                    let page = try run("query", doc, ["domain":domain,"language":language])
+                    return (page["rows"] as! [SaveObject]).first { $0["id"] as? String == key }!
+                }
+                for language in ["en","zh-CN"] {
+                    let row = try query(language)
+                    precondition(row["relativePercentBasis"] as? String == field && row["displayValue"] as? String == initial)
+                }
+                for outOfRange in [0.19, 1.01] {
+                    try expect("invalid_request") { try stage(doc, key, outOfRange) }
+                }
+                let review = try stage(doc, key, 0.75)
+                let action = (review["actions"] as! [SaveObject])[0]
+                precondition(action["before"] as? String == initial && action["after"] as? String == "75%")
+                let stagedBytes = try Data(contentsOf: path)
+                precondition(stagedBytes == Data(base.utf8))
+                let receipt = try run("apply", doc)
+                precondition(receipt["verified"] as? Bool == true && receipt["changeCount"] as? Int == 1)
+                var expected = try BackendFiles.json(Data(base.utf8))
+                var section = expected[rawDomain] as! SaveObject
+                section[field] = 0.75
+                expected[rawDomain] = section
+                try requireSameJSON(BackendFiles.json(Data(contentsOf:path)), expected)
+                let saved = try store.read(SaveKey(rootID:"local", relativePath:"dc_options.json"),
+                                           snapshotID: (receipt["previousSnapshotId"] as! String))
+                precondition(saved == Data(base.utf8))
+                doc = try run("open", [:], ["source": options])
+                let after = try query("en")
+                precondition(after["value"] as? Double == 0.75 && after["displayValue"] as? String == "75%")
+            }
+        }
+    }
     // A Steam destination can disappear after staging. Its return must not
     // silently authorize a write, even when the path and bytes match again.
     do {

@@ -2,6 +2,7 @@ import SwiftUI
 
 package struct TrainerTimeWarpRow: View {
     @Environment(\.trainerTheme) private var theme
+    @EnvironmentObject private var localization: TrainerLocalizationStore
 
     let title: String
     let icon: TrainerSemanticIcon
@@ -37,7 +38,7 @@ package struct TrainerTimeWarpRow: View {
         input: Binding<String>,
         sliderValue: Binding<Double>,
         mapping: TrainerSliderMapping = TrainerTimeWarpRow.defaultMapping,
-        placeholder: String = "1.0",
+        placeholder: String = "100",
         accessibilityLabel: String,
         accessibilityHint: String,
         enabled: Bool,
@@ -78,13 +79,13 @@ package struct TrainerTimeWarpRow: View {
                 TrainerNumberField(
                     text: $input,
                     placeholder: placeholder,
-                    accessibilityLabel: accessibilityLabel,
-                    width: theme.inlineFieldWidth,
+                    accessibilityLabel: localization.string("host.percent.accessibility", arguments: [accessibilityLabel]),
+                    width: max(74, theme.inlineFieldWidth),
                     enabled: enabled,
                     onEditingChanged: onEditingChanged,
                     onCommit: onCommit
                 )
-                Text("×").foregroundStyle(.secondary)
+                Text("%").foregroundStyle(.secondary)
             }
             TrainerShortcutBadgeSlot(text: decreaseShortcut)
             TrainerGamePageVisibilityGate { pageVisible in
@@ -93,6 +94,7 @@ package struct TrainerTimeWarpRow: View {
                     mapping: mapping,
                     accessibilityLabel: accessibilityLabel,
                     accessibilityHint: accessibilityHint,
+                    accessibilityValueText: TrainerPercentField.gameSpeed.display,
                     enabled: enabled && pageVisible,
                     onPreviewValue: onPreviewValue
                 )

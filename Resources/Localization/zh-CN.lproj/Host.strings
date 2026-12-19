@@ -17,6 +17,11 @@
 "host.selection.notSelected" = "未选择";
 "host.more" = "更多";
 "host.value" = "数值";
+"host.percent.legacyFactor" = "请将倍率输入为 {0}%。";
+"host.percent.invalid" = "请输入有效的百分比，例如 150%。";
+"host.percent.range" = "请输入 {0}% 至 {1}% 之间的百分比。";
+"host.percent.accessibility" = "{0}，百分比";
+"host.percent.points" = "个百分点";
 "host.amount" = "数量";
 "host.input.currentValue" = "当前{0}";
 "host.input.maximumValue" = "{0}上限";
@@ -186,7 +191,7 @@
 "host.timeWarp.error.memoryAllocationFailed" = "无法为 Time Warp image allowlist 分配目标内存。";
 "host.timeWarp.error.memoryWriteFailed" = "无法写入 Time Warp image allowlist。";
 
-"host.timeWarp.hint" = "将游戏时间调整为暂停（0×）至 10×；1× 为正常速度。";
+"host.timeWarp.hint" = "输入范围为 0–1000%（0% 为暂停）；拖动范围为 10–500%。100% 为正常速度。";
 
 "host.save.edit" = "编辑存档";
 

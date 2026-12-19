@@ -69,15 +69,10 @@ struct HadesValuesSection: View {
                 TrainerDisclosure(isExpanded: model.values.numericControlsExpanded) {
                     TrainerMetricGrid {
                         ForEach(Self.multipliers) { feature in
-                            TrainerCheatMultiplierCard(
-                                definition: feature.cheatDefinition,
-                                text: draft(.feature(feature)), focus: $focusedField, focusValue: .feature(feature),
-                                suffix: valueSuffix(for: feature), editable: model.canEditIntent,
-                                onCommit: model.workbenchCompletion(.feature(feature), localization: localization)
-                            )
-                            .help(feature.cheatDefinition.help?.resolve(using: localization) ?? "")
-                            .environment(\.trainerUnavailableFieldHelp,
-                                model.intentUnavailableReason.map { localization.string($0) })
+                            featureCard(feature)
+                                .help(feature.cheatDefinition.help?.resolve(using: localization) ?? "")
+                                .environment(\.trainerUnavailableFieldHelp,
+                                    model.intentUnavailableReason.map { localization.string($0) })
                         }
                     }
                     .environment(\.trainerDraftGeneration, model.profileDraftGeneration)
@@ -98,11 +93,23 @@ struct HadesValuesSection: View {
         )
     }
 
-    private func valueSuffix(for feature: HadesFeature) -> String {
-        switch feature {
-        case .dashBonus: ""
-        case .dodgeBonus, .criticalBonus: "%"
-        default: "×"
+    @ViewBuilder
+    private func featureCard(_ feature: HadesFeature) -> some View {
+        let definition = feature.cheatDefinition
+        let edit = EditField.feature(feature)
+        if feature == .dashBonus {
+            TrainerCounterMetricCard(
+                title: definition.label.resolve(using: localization), icon: definition.icon, tint: theme.accent,
+                text: draft(edit), focus: $focusedField, focusValue: edit, detail: nil,
+                onCommit: model.workbenchCompletion(.feature(feature), localization: localization), editable: model.canEditIntent
+            )
+        } else {
+            TrainerCheatMultiplierCard(
+                definition: definition,
+                text: draft(edit), focus: $focusedField, focusValue: edit,
+                field: HadesWorkbenchPercent.fields[feature.rawValue]!, editable: model.canEditIntent,
+                onCommit: model.workbenchCompletion(.feature(feature), localization: localization)
+            )
         }
     }
 
@@ -114,7 +121,10 @@ struct HadesValuesSection: View {
 
     private var observedFeatureDrafts: [EditField: String] {
         Dictionary(uniqueKeysWithValues: Self.multipliers.map { feature in
-            (.feature(feature), HadesTrainerModel.displayText(model.settings.number(feature)))
+            let value = model.settings.number(feature)
+            return (.feature(feature), feature == .dashBonus
+                ? HadesTrainerModel.displayText(value)
+                : HadesWorkbenchPercent.fields[feature.rawValue]!.editable(value))
         })
     }
 

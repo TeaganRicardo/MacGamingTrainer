@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 from pathlib import Path
 import struct
 import zlib
@@ -190,3 +191,137 @@ def check_workshop_goldens(root, rules_path, invoke):
     assert observed == {kind: set(cases) for kind, cases in goldens.items()}
     assert sum(map(len, observed.values())) == 49 and count_hashes == 18
     print("Dead Cells Workshop: 49 passive catalog/export goldens, 18 complete archive hashes")
+
+
+# Independently expected displayed bounds; confidence cannot come from simply
+# applying the same conversion to rules.json in the test and in the editor.
+PERCENT_BOUNDS = {
+    "health": (25, 2000), "weaponDamage": (10, 2000), "criticalDamage": (10, 800),
+    "weaponAnimation": (25, 400), "attackRecovery": (10, 400), "skillCooldown": (5, 400),
+    "enemyLife": (5, 1000), "enemyAttack": (5, 400), "enemyAttackCooldown": (25, 500),
+    "enemySpeed": (10, 300), "rally": (0, 800), "hitProtection": (100, 2000), "flaskHealing": (10, 300),
+    "runSpeed": (50, 250), "rollCooldown": (10, 300), "jumpStrength": (50, 200), "gravity": (50, 150),
+    "gold": (100, 1000), "cells": (100, 1000), "shopPrices": (0, 500), "blueprintPrices": (1, 500),
+    "blueprintDrops": (0, 10000), "ammo": (100, 1000), "ammoRecovery": (10, 400),
+    "mobDensity": (25, 200), "eliteRoomChance": (0, 500), "timedDoors": (100, 2000), "trapFrequency": (15, 300),
+}
+
+
+def check_workshop_percent(root, invoke):
+    def asset(name, rows):
+        path = root / (name + ".pak")
+        path.write_bytes(pak(json.dumps({"sheets": rows}, separators=(",", ":")).encode(), 0))
+        return path
+
+    def edit(source, draft, *, toggles=None, **params):
+        return invoke("percent", {"source": str(source), "draft": draft, "toggles": toggles or {}, **params})
+
+    full = root / "percent-full.pak"
+    full.write_bytes(stamped_pak(database()))
+    rows = {rule["id"]: rule for rule in invoke("catalog", {"source": str(full)})["payload"]["rules"]}
+    assert {name for name, row in rows.items() if row["kind"] == "number"} == set(PERCENT_BOUNDS)
+    assert {name for name, row in rows.items() if row.get("percentPresentation") == "chance"} == {
+        "rally", "flaskHealing", "blueprintDrops", "eliteRoomChance",
+    }
+    assert {name for name, row in rows.items() if row.get("percentPresentation") == "discount"} == {
+        "shopPrices", "blueprintPrices",
+    }
+    assert {name for name, row in rows.items() if row.get("percentPresentation") == "scale"} == (
+        set(PERCENT_BOUNDS) - {"rally", "flaskHealing", "blueprintDrops", "eliteRoomChance", "shopPrices", "blueprintPrices"}
+    )
+    assert all("percentPresentation" not in row for row in rows.values() if row["kind"] != "number")
+
+    for bound in range(2):
+        inputs = {name: f"{pair[bound]}%" for name, pair in PERCENT_BOUNDS.items()}
+        observed = edit(full, inputs)["changes"]
+        expected = {name: pair[bound] / 100 for name, pair in PERCENT_BOUNDS.items() if pair[bound] != 100}
+        assert observed == expected, (bound, observed, expected)
+    for name, (lower, upper) in PERCENT_BOUNDS.items():
+        for invalid in (lower - 0.01, upper + 0.01):
+            assert edit(full, {name: str(invalid)}) == {"invalidDraft": True}, (name, invalid)
+
+    all_neutral = dict.fromkeys(PERCENT_BOUNDS, "100.00%")
+    assert edit(full, {}, action="preview") == edit(full, all_neutral, action="preview") == {"changes": {}}
+    assert edit(full, all_neutral, action="export", destination=str(root)) == {"changes": {}}
+    assert edit(full, {"health": ""}) == {"changes": {}}
+    for invalid in ("1.25×", "e150", "150%%", "%"):
+        assert edit(full, {"health": invalid}) == {"invalidDraft": True}, invalid
+
+    round_trip = edit(full, dict.fromkeys(PERCENT_BOUNDS, "１２５.２５％"), render=True)
+    assert round_trip == {"changes": dict.fromkeys(PERCENT_BOUNDS, 1.2525),
+                          "formatted": dict.fromkeys(PERCENT_BOUNDS, ["125.25", "125.25%"])}
+    assert edit(full, {key: labels[0] for key, labels in round_trip["formatted"].items()}) == {
+        "changes": round_trip["changes"],
+    }
+    assert edit(full, {"normalScrolls": "2", "health": "125%"}, toggles={"openFountains": True}) == {
+        "changes": {"normalScrolls": 2, "health": 1.25, "openFountains": True},
+    }
+    assert edit(full, {"normalScrolls": "2%"}) == {"invalidDraft": True}
+
+    before = 9223372036854775809
+    source = asset("percent-operands", [
+        {"name": "hero", "lines": [{"props": {"heroLife": before, "gravityFactor": 1.2}}]},
+        {"name": "blueprintDrop", "lines": [{"chance": 0.2}, {"chance": 0}, {"chance": -0.1}]},
+        {"name": "item", "lines": [{"moneyCost": n, "cellCost": n} for n in (100, 5, 15, 1, 0)]},
+    ])
+    original = source.read_bytes()
+    destination = root / "percent-exports"
+    destination.mkdir()
+
+    def preview_and_export(draft, expected_counts):
+        folders_before = set(destination.iterdir())
+        preview = edit(source, draft, action="preview")
+        assert preview["changed"] == expected_counts and preview["sourcePath"] == str(source), preview
+        assert set(destination.iterdir()) == folders_before and source.read_bytes() == original
+        exported = edit(source, draft, action="export", destination=str(destination))
+        assert exported["changed"] == expected_counts and exported["sourcePath"] == str(source), exported
+        folder = Path(exported["folder"])
+        assert folder.parent == destination and set(destination.iterdir()) == folders_before | {folder}
+        archive = (folder / "res.pak").read_bytes()
+        _, _, offset, length = struct.unpack_from("<3sBII", archive)
+        data = archive[offset:offset + length]
+        assert archive == pak(data, 0) and source.read_bytes() == original
+        return preview["examples"], {sheet["name"]: sheet["lines"] for sheet in json.loads(data)["sheets"]}
+
+    assert {row["id"] for row in invoke("catalog", {"source": str(source)})["payload"]["rules"]} == {
+        "health", "gravity", "shopPrices", "blueprintPrices", "blueprintDrops",
+    }
+    assert edit(source, {"enemyLife": "200%", "health": "150%"}, toggles={"openFountains": True}) == {
+        "changes": {"health": 1.5},
+    }
+    examples, exported = preview_and_export(
+        {"health": "200%", "gravity": "125%", "blueprintDrops": "150%", "shopPrices": "80%"},
+        {"health": 1, "gravity": 1, "blueprintDrops": 1, "shopPrices": 3},
+    )
+    assert examples["health"] == {"before": str(before), "after": "18446744073709551618"}
+    assert examples["shopPrices"] == {"before": "100", "after": "80"}
+    assert examples["gravity"] == {"before": "1.2", "after": "1.5"}
+    assert float(examples["blueprintDrops"]["before"]) == 0.2
+    assert math.isclose(float(examples["blueprintDrops"]["after"]), 0.3, rel_tol=1e-15)
+    assert exported["hero"][0]["props"] == {"heroLife": 18446744073709551618, "gravityFactor": 1.5}
+    assert [row["moneyCost"] for row in exported["item"]] == [80, 4, 12, 1, 0]
+    chance = [row["chance"] for row in exported["blueprintDrop"]]
+    assert chance[0] == float(examples["blueprintDrops"]["after"]) and chance[1:] == [0, -0.1]
+
+    examples, exported = preview_and_export({"blueprintDrops": "600%", "blueprintPrices": "50%"},
+                                           {"blueprintDrops": 1, "blueprintPrices": 3})
+    assert float(examples["blueprintDrops"]["after"]) == 1
+    assert examples["blueprintPrices"] == {"before": "100", "after": "50"}
+    assert [row["chance"] for row in exported["blueprintDrop"]] == [1, 0, -0.1]
+    assert [row["cellCost"] for row in exported["item"]] == [50, 2, 8, 1, 0]
+
+    examples, exported = preview_and_export({"shopPrices": "0%", "blueprintPrices": "1%", "blueprintDrops": "0%"},
+                                           {"shopPrices": 4, "blueprintPrices": 3, "blueprintDrops": 1})
+    assert examples["shopPrices"] == {"before": "100", "after": "0"}
+    assert [row["moneyCost"] for row in exported["item"]] == [0, 0, 0, 0, 0]
+    assert [row["cellCost"] for row in exported["item"]] == [1, 1, 1, 1, 0]
+    assert [row["chance"] for row in exported["blueprintDrop"]] == [0, 0, -0.1]
+    assert edit(source, {"blueprintPrices": "0%"}, action="export", destination=str(destination)) == {
+        "invalidDraft": True,
+    }
+
+    zero = asset("percent-zero", [{"name": "blueprintDrop", "lines": [{"chance": 0}]}])
+    assert invoke("catalog", {"source": str(zero)})["payload"]["rules"] == []
+    assert edit(zero, {"blueprintDrops": "150%"}, action="preview") == {"changes": {}}
+    assert len(list(destination.iterdir())) == 3
+    print("Dead Cells Workshop: 28 percentage bounds/defaults/round-trips; three preview-to-archive comparisons")

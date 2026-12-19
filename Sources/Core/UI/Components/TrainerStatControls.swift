@@ -188,6 +188,8 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     let focus: Binding<Field?>
     let focusValue: Field
     let suffix: String
+    let accessibilityIdentifier: String?
+    let accessibilityLabel: String?
     let locked: Bool
     let supported: Bool
     let available: Bool
@@ -197,7 +199,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     let onLock: () -> Void
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    package init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, locked: Bool, supported: Bool, available: Bool, editable: Bool, lockEnabled: Bool = true, observed: Bool? = nil, onLock: @escaping () -> Void, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    package init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, accessibilityIdentifier: String? = nil, accessibilityLabel: String? = nil, locked: Bool, supported: Bool, available: Bool, editable: Bool, lockEnabled: Bool = true, observed: Bool? = nil, onLock: @escaping () -> Void, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -205,6 +207,8 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
         self.focus = focus
         self.focusValue = focusValue
         self.suffix = suffix
+        self.accessibilityIdentifier = accessibilityIdentifier
+        self.accessibilityLabel = accessibilityLabel
         self.locked = locked
         self.supported = supported
         self.available = available
@@ -227,6 +231,8 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
                 focus: focus,
                 focusValue: focusValue,
                 suffix: suffix,
+                accessibilityIdentifier: accessibilityIdentifier,
+                accessibilityLabel: accessibilityLabel,
                 enabled: isEditable,
                 onCommit: onCommit
             )
@@ -248,10 +254,12 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     let focus: Binding<Field?>
     let focusValue: Field
     let suffix: String
+    let accessibilityIdentifier: String?
+    let accessibilityLabel: String?
     let editable: Bool
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, editable: Bool, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, accessibilityIdentifier: String, accessibilityLabel: String?, editable: Bool, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -259,6 +267,8 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
         self.focus = focus
         self.focusValue = focusValue
         self.suffix = suffix
+        self.accessibilityIdentifier = accessibilityIdentifier
+        self.accessibilityLabel = accessibilityLabel
         self.editable = editable
         self.onCommit = onCommit
     }
@@ -275,6 +285,8 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
                 focus: focus,
                 focusValue: focusValue,
                 suffix: suffix,
+                accessibilityIdentifier: accessibilityIdentifier,
+                accessibilityLabel: accessibilityLabel,
                 enabled: editable,
                 onCommit: onCommit
             )
@@ -290,6 +302,8 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
     let focus: Binding<Field?>
     let focusValue: Field
     let suffix: String
+    let accessibilityIdentifier: String?
+    let accessibilityLabel: String?
     let enabled: Bool
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
@@ -298,17 +312,18 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
             TrainerTextField(
                 title: "—",
                 text: $text,
-                accessibilityLabel: title,
+                accessibilityLabel: accessibilityLabel ?? title,
+                accessibilityIdentifier: accessibilityIdentifier,
                 onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue),
                 onCommit: onCommit,
                 style: .plain,
                 alignment: .center,
                 font: TrainerTextField.metricFont(size: 20)
             )
-            .frame(width: theme.compactFieldWidth)
+            .frame(width: suffix == "%" ? theme.occurrenceFieldWidth : theme.compactFieldWidth)
             .disabled(!enabled)
             if !suffix.isEmpty {
-                Text(suffix).font(.caption).foregroundStyle(.secondary)
+                Text(suffix).font(.caption).foregroundStyle(.secondary).accessibilityHidden(suffix == "%")
             }
         }
     }

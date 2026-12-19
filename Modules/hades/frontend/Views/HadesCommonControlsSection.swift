@@ -5,7 +5,7 @@ struct HadesCommonControlsSection: View {
     let model: HadesTrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @State private var gameSpeedInput = "1.0"
+    @State private var gameSpeedInput = "100"
     @State private var gameSpeedPreview: Double?
     @State private var gameSpeedEditing = false
 
@@ -46,7 +46,7 @@ struct HadesCommonControlsSection: View {
         TrainerTimeWarpRow.defaultMapping
     }
 
-    private func speedNumber(_ value: Double) -> String { String(format: "%.1f", value) }
+    private func speedNumber(_ value: Double) -> String { TrainerPercentField.gameSpeed.editable(value) }
 
     private var gameSpeedInputBinding: Binding<String> {
         let generation = model.gameSpeedDraftGeneration
@@ -64,7 +64,7 @@ struct HadesCommonControlsSection: View {
         let generation = model.gameSpeedDraftGeneration
         return Binding(
             get: {
-                guard let value = Double(gameSpeedInput), value.isFinite else {
+                guard let value = try? TrainerPercentField.gameSpeed.parse(gameSpeedInput) else {
                     return model.settings.number(.gameSpeed)
                 }
                 return value
@@ -72,7 +72,7 @@ struct HadesCommonControlsSection: View {
             set: { value in
                 // A gesture that ends before the old row is dismantled still
                 // belongs to the profile and process it started with.
-                guard generation == model.gameSpeedDraftGeneration else { return }
+                guard generation == model.gameSpeedDraftGeneration, model.canEditIntent else { return }
                 gameSpeedPreview = nil
                 gameSpeedInput = speedNumber(value)
                 model.setFeature(.gameSpeed, value: (value * 10).rounded() / 10)
@@ -93,7 +93,7 @@ struct HadesCommonControlsSection: View {
             input: gameSpeedInputBinding,
             sliderValue: gameSpeedSliderValue,
             mapping: gameSpeedMapping,
-            placeholder: "1.0",
+            placeholder: "100",
             accessibilityLabel: title,
             accessibilityHint: help,
             enabled: model.canEditIntent,
@@ -110,13 +110,17 @@ struct HadesCommonControlsSection: View {
                 guard generation == model.gameSpeedDraftGeneration else {
                     return speedNumber(model.settings.number(.gameSpeed))
                 }
-                guard let value = Double(completed.text), value.isFinite, (0...10).contains(value) else {
+                let value: Double
+                do { value = try TrainerPercentField.gameSpeed.parse(completed.text) }
+                catch TrainerPercentField.InputError.legacyFactor(let percent) {
+                    return completed.rejected(message: localization.string("host.percent.legacyFactor", arguments: [percent]))
+                } catch {
                     model.rejectInvalidValue()
                     return completed.rejected(message: text("hades.error.invalidValue"))
                 }
-                let normalized = speedNumber((value * 10).rounded() / 10)
+                let normalized = speedNumber(value)
                 gameSpeedInput = normalized
-                model.setFeature(.gameSpeed, value: (value * 10).rounded() / 10)
+                if value != model.settings.number(.gameSpeed) { model.setFeature(.gameSpeed, value: value) }
                 return normalized
             },
             onPreviewValue: { preview in

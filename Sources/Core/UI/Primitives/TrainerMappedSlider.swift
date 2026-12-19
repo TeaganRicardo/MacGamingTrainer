@@ -5,6 +5,7 @@ package struct TrainerMappedSlider: View {
     let mapping: TrainerSliderMapping
     let accessibilityLabel: String
     let accessibilityHint: String
+    let accessibilityValueText: (Double) -> String
     var enabled = true
     /// Nil ends the preview, including an unchanged edit or cancellation.
     var onPreviewValue: ((Double?) -> Void)? = nil
@@ -20,11 +21,12 @@ package struct TrainerMappedSlider: View {
 
     private let thumbDiameter: CGFloat = 20
 
-    package init(value: Binding<Double>, mapping: TrainerSliderMapping, accessibilityLabel: String, accessibilityHint: String, enabled: Bool = true, onPreviewValue: ((Double?) -> Void)? = nil) {
+    package init(value: Binding<Double>, mapping: TrainerSliderMapping, accessibilityLabel: String, accessibilityHint: String, accessibilityValueText: @escaping (Double) -> String, enabled: Bool = true, onPreviewValue: ((Double?) -> Void)? = nil) {
         self._value = value
         self.mapping = mapping
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityHint = accessibilityHint
+        self.accessibilityValueText = accessibilityValueText
         self.enabled = enabled
         self.onPreviewValue = onPreviewValue
     }
@@ -150,10 +152,11 @@ package struct TrainerMappedSlider: View {
             .disabled(!interactive)
             .accessibilityLabel(Text(accessibilityLabel))
             .accessibilityHint(Text(accessibilityHint))
+            .accessibilityValue(Text(accessibilityValueText(lastPreviewValue ?? value)))
         }
         .accessibilityLabel(Text(accessibilityLabel))
         .accessibilityHint(Text(accessibilityHint))
-        .accessibilityValue(Text(String(format: "%.1f", value)))
+        .accessibilityValue(Text(accessibilityValueText(lastPreviewValue ?? value)))
     }
 
     private func preview(_ position: Double) {

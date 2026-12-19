@@ -1400,9 +1400,17 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                     staleWrites.append("Money across \(transition): \(tail(staleStart)), money=\(String(describing: model.values.money))")
                 }
 
-                let heldMultiplier = field("hades.damageMultiplier")
+                let damageLabel = localization.localized("host.percent.accessibility",
+                    arguments: [localization.string("hades.damageMultiplier")])
+                wait("mounted percent damage editor") {
+                    fields(host).contains { $0.accessibilityIdentifier() == "damageMultiplier"
+                        && $0.accessibilityLabel() == damageLabel && $0.isEnabled }
+                }
+                let heldMultiplier = fields(host).first {
+                    $0.accessibilityIdentifier() == "damageMultiplier" && $0.accessibilityLabel() == damageLabel
+                }!
                 let multiplierStart = commands().count
-                type("7", into: heldMultiplier)
+                type("700%", into: heldMultiplier)
                 action()
                 wait("held multiplier transition " + transition) {
                     !model.busy && tail(multiplierStart).contains(transition)
@@ -2489,16 +2497,16 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             check(commands().dropFirst(beforeOwnerChanges).compactMap { $0["command"] as? String }
                     == ["load_profile", "status", "status"], "a retired draft was submitted")
 
-            let multiplier = HadesTrainerModel.displayText(model.settings.number(.damageMultiplier))
+            let multiplier = model.settings.number(.damageMultiplier) * 100
             let durableField = draftField("Damage Multiplier") {
-                $0.accessibilityLabel() == localization.string("hades.damageMultiplier") && $0.stringValue == multiplier
+                $0.accessibilityIdentifier() == "damageMultiplier" && Double($0.stringValue) == multiplier
             }
             let beforeDraftResets = commands().count
-            typeDraft("3.75", in: durableField)
+            typeDraft("375%", in: durableField)
             model.values.numericControlsExpanded = false
             wait("disclosure suspended the dirty desired-feature draft without completing it") {
                 draftHost.layoutSubtreeIfNeeded()
-                return !durableField.isEnabled && durableField.currentEditor() == nil && durableField.stringValue == "3.75"
+                return !durableField.isEnabled && durableField.currentEditor() == nil && durableField.stringValue == "375%"
             }
             typeDraft("654", in: resourceField)
             try appendRunLog("App.cpp:1488 DBG| App.Reset Start")
@@ -2516,7 +2524,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             model.values.numericControlsExpanded = true
             wait("disclosure reopened with the suspended desired-feature draft after reset") {
                 draftHost.layoutSubtreeIfNeeded()
-                return durableField.isEnabled && durableField.stringValue == "3.75"
+                return durableField.isEnabled && durableField.stringValue == "375%"
             }
             durableField.selectText(nil)
             let durableEditor = durableField.currentEditor() as! NSTextView
@@ -2527,7 +2535,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             try appendRunLog("World.cpp:1440 DBG| end of postLoadTask")
             wait("same observation after the room transition") { !model.busy && model.canMutate }
             draftHost.layoutSubtreeIfNeeded()
-            check(durableField.currentEditor() === durableEditor && durableEditor.string == "3.75",
+            check(durableField.currentEditor() === durableEditor && durableEditor.string == "375%",
                   "the native reset discarded or blurred the unrelated desired-feature draft")
             model.values.numericControlsExpanded = false
             wait("disclosure suspended the desired draft again before fixture teardown") {
@@ -2990,10 +2998,30 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             wait("set money via completeTextEdit") { !model.busy && model.values.money == 77 && commands().filter { $0["command"] as? String == "set_value" }.count == beforeVal + 1 }
             let beforeInvalidDash = commands().count
             check(model.completeTextEdit(.feature(.dashBonus), text: "1.5", changed: true, target: nil) { _ in } == "0"
-                  && model.completeTextEdit(.feature(.damageMultiplier), text: "nan", changed: true, target: nil) { _ in } == "2"
+                  && model.completeTextEdit(.feature(.damageMultiplier), text: "nan", changed: true, target: nil) { _ in } == "200"
                   && model.completeTextEdit(.fishingChance, text: "101", changed: true, target: nil) { _ in } == ""
                   && commands().count == beforeInvalidDash,
                   "invalid dash/multiplier/fishing chance crossed backend")
+            var multiplierRejection: TrainerTextToken?
+            check(model.completeTextEdit(.feature(.damageMultiplier), text: "2×", changed: true, target: nil) {
+                multiplierRejection = $0
+            } == "200" && multiplierRejection?.key == "host.percent.legacyFactor"
+                  && multiplierRejection?.arguments == ["200"] && commands().count == beforeInvalidDash,
+                  "legacy factor must suggest a percent without writing")
+            check(model.completeTextEdit(.feature(.damageMultiplier), text: "200%", changed: true, target: nil) { _ in } == "200"
+                  && commands().count == beforeInvalidDash, "equivalent percentage submitted another write")
+            for (input, encoded) in [("150%", 1.5), ("200", 2.0)] {
+                let before = commands().count
+                _ = model.completeTextEdit(.feature(.damageMultiplier), text: input, changed: true, target: nil) { _ in }
+                wait("completed percent updates the legacy factor") {
+                    !model.busy && model.settings.number(.damageMultiplier) == encoded
+                        && commands().count == before + 1
+                }
+                let params = commands().last?["params"] as? [String: Any]
+                check(commands().last?["command"] as? String == "set_feature"
+                    && params?["feature"] as? String == "damageMultiplier" && params?["value"] as? Double == encoded,
+                    "Hades I percent changed the request shape or factor encoding")
+            }
             _ = model.completeTextEdit(.fishingChance, text: "37.5", changed: true, target: nil) { _ in }
             wait("fishingChance 37.5") { !model.busy && model.rooms.fishingChance == 37.5 }
             model.setFishingChance(nil)

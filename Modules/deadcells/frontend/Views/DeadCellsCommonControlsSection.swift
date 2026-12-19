@@ -22,7 +22,7 @@ private struct DeadCellsGameSpeedRow: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     @State private var editing = false
-    @State private var input = DeadCellsGameSpeed.text(DeadCellsGameSpeed.defaultValue)
+    @State private var input = TrainerPercentField.wholeGameSpeed.editable(DeadCellsGameSpeed.defaultValue)
     @State private var preview: String?
 
     var body: some View {
@@ -42,7 +42,7 @@ private struct DeadCellsGameSpeedRow: View {
                 magnetDistance: 0.10,
                 settleDistance: 0.04
             ),
-            placeholder: DeadCellsGameSpeed.text(DeadCellsGameSpeed.defaultValue),
+            placeholder: TrainerPercentField.wholeGameSpeed.editable(DeadCellsGameSpeed.defaultValue),
             accessibilityLabel: localization.string("deadcells.feature.gameSpeed"),
             accessibilityHint: localization.string("deadcells.feature.gameSpeed.help"),
             enabled: enabled || (editing && model.canKeepLiveDraft),
@@ -84,7 +84,7 @@ private struct DeadCellsGameSpeedRow: View {
 
     private func sliderValue(generation: UInt64) -> Binding<Double> {
         Binding(
-            get: { Double(input) ?? model.gameSpeed },
+            get: { (try? TrainerPercentField.wholeGameSpeed.parse(input)) ?? model.gameSpeed },
             set: { value in
                 preview = nil
                 guard generation == model.editGeneration, model.desiredUnavailableReason == nil else { return }

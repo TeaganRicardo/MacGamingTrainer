@@ -162,9 +162,13 @@ struct DeadCellsEditor: SaveEditorCodec {
         if type == "boolean" { display = String(value.boolValue) }
         else if BackendFiles.isFloat(value) { display = String(value.doubleValue) }
         else { display = value.stringValue }
-        return ["id": id, "domain": domain, "name": name.text(language), "englishName": name.en,
+        let raw: SaveObject = ["id": id, "domain": domain, "name": name.text(language), "englishName": name.en,
                 "group": group, "groupId": groupID, "owner": native ?? group, "ownerId": ownerID,
                 "valueType": type, "value": value, "displayValue": display, "editable": true, "operations": ["set"],
                 "choices": [SaveObject](), "constraints": limits as Any? ?? NSNull(), "warning": NSNull(), "hasChildren": false]
+        if ["assist", "assistCurrent"].contains(domain), ["trapDamage", "enemyHealth", "enemyDamage"].contains(field) {
+            return relativePercentSaveRow(raw, basis: field, encoded: value)
+        }
+        return raw
     }
 }

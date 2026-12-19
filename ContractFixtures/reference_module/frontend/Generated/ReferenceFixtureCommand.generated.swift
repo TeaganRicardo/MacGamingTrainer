@@ -8,6 +8,8 @@ enum ReferenceFixtureCommand: String, TrainerCommandContract {
     case disconnect = "disconnect"
     case setEnabled = "set_enabled"
     case setGold = "set_gold"
+    case setSampleScale = "set_sample_scale"
+    case setSampleChance = "set_sample_chance"
     case disableAll = "disable_all"
     case listProfiles = "list_profiles"
     case saveProfile = "save_profile"
@@ -46,7 +48,7 @@ enum ReferenceFixtureCommand: String, TrainerCommandContract {
 
     var supportsOfflineIntent: Bool {
         switch self {
-        case .setEnabled, .disableAll, .loadProfile: return true
+        case .setEnabled, .setSampleScale, .setSampleChance, .disableAll, .loadProfile: return true
         default: return false
         }
     }
@@ -93,6 +95,36 @@ enum ReferenceFixtureCommand: String, TrainerCommandContract {
         static let labelKey = "referenceFixture.metric.gold"
         static let bounds = 0 ... 9999
         static func params(_ value: Int) -> [String: Any] {
+            [valueParam: value]
+        }
+    }
+
+    enum SampleScale {
+        static let id = "sampleScale"
+        static let command = ReferenceFixtureCommand.setSampleScale
+        static let valueParam = "value"
+        static let defaultValue = 1.0
+        static let labelKey = "referenceFixture.metric.sampleScale"
+        static let bounds = 0.0 ... 100.0
+        static let percentField = TrainerPercentField(
+            .relativeScale, encodedAs: .factor, basis: "sampleBase",
+            percent: 0 ... 10000, reset: 100)
+        static func params(_ value: Double) -> [String: Any] {
+            [valueParam: value]
+        }
+    }
+
+    enum SampleChance {
+        static let id = "sampleChance"
+        static let command = ReferenceFixtureCommand.setSampleChance
+        static let valueParam = "value"
+        static let defaultValue = 25.0
+        static let labelKey = "referenceFixture.metric.sampleChance"
+        static let bounds = 0.0 ... 100.0
+        static let percentField = TrainerPercentField(
+            .absoluteProbability, encodedAs: .percentage, basis: "oneRoll",
+            percent: 0 ... 100)
+        static func params(_ value: Double) -> [String: Any] {
             [valueParam: value]
         }
     }

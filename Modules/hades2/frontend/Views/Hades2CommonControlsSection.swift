@@ -44,7 +44,7 @@ private struct Hades2GameSpeedPanel: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     @State private var editing = false
-    @State private var gameSpeedInput = String(Hades2MultiplierKey.gameSpeed.defaultValue)
+    @State private var gameSpeedInput = TrainerPercentField.gameSpeed.editable(Hades2MultiplierKey.gameSpeed.defaultValue)
     @State private var gameSpeedPreview: String?
 
     var body: some View {
@@ -56,7 +56,7 @@ private struct Hades2GameSpeedPanel: View {
             input: gameSpeedInputBinding,
             sliderValue: gameSpeedSliderValue,
             mapping: gameSpeedMapping,
-            placeholder: String(Hades2MultiplierKey.gameSpeed.defaultValue),
+            placeholder: TrainerPercentField.gameSpeed.editable(Hades2MultiplierKey.gameSpeed.defaultValue),
             accessibilityLabel: text("hades2.gameSpeed.a11y"),
             accessibilityHint: text("hades2.gameSpeed.hint"),
             enabled: model.canEditDesired && model.settings.featureSupport["gameSpeed"] == true,
@@ -105,18 +105,20 @@ private struct Hades2GameSpeedPanel: View {
     }
 
     private var gameSpeedSliderValue: Binding<Double> {
-        Binding(
-            get: { Double(gameSpeedInput) ?? model.settings.gameSpeed },
+        let generation = model.editGeneration
+        return Binding(
+            get: { (try? TrainerPercentField.gameSpeed.parse(gameSpeedInput)) ?? model.settings.gameSpeed },
             set: {
                 gameSpeedPreview = nil
-                guard model.canEditDesired else { return }
+                guard generation == model.editGeneration, model.canEditDesired,
+                      model.settings.featureSupport["gameSpeed"] == true else { return }
                 gameSpeedInput = speedNumber($0)
-                model.setGameSpeed(gameSpeedInput)
+                model.setGameSpeedValue($0)
             }
         )
     }
 
     private func speedNumber(_ value: Double) -> String {
-        String(format: "%.1f", value)
+        TrainerPercentField.gameSpeed.editable(value)
     }
 }

@@ -18,7 +18,7 @@ def check(root, worker, manifest):
     assert [reply["id"] for reply in replies] == ["wide", "wide", "next"]
     assert all(reply["ok"] and reply["gameID"] == module["id"] for reply in replies)
     assert replies[0]["result"] == {"echo": text} and replies[0] == replies[1]
-    assert replies[2]["result"] == {"connected": False, "enabled": False}
+    assert replies[2]["result"] == {"connected": False, "enabled": False, "sampleScale": 1, "sampleChance": 25, "sampleOutput": 80}
 
 
 if __name__ == "__main__":

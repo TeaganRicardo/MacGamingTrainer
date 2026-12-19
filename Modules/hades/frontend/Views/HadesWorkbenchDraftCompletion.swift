@@ -12,8 +12,8 @@ extension HadesTrainerModel {
         return { draft in
             self.completeTextEdit(edit, text: draft.text, changed: draft.changed, target: target,
                                    runtimeOwnerGeneration: generation,
-                                   profileDraftGeneration: profileGeneration) { key in
-                _ = draft.rejected(message: localization.string(key))
+                                   profileDraftGeneration: profileGeneration) { token in
+                _ = draft.rejected(message: localization.string(token))
             }
         }
     }

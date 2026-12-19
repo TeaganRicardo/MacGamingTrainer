@@ -7,6 +7,8 @@ final class ReferenceWorker: WorkerAdapter {
     private var gold = SelectedWorkerCommand.Gold.defaultValue
     private var enabled = SelectedWorkerCommand.SampleFeature.defaultValue
 
+    private var sampleScale = SelectedWorkerCommand.SampleScale.defaultValue
+    private var sampleChance = SelectedWorkerCommand.SampleChance.defaultValue
     private let saves: WorkerSave<ReferenceSaveCodec>
     private let profiles: ReferenceProfiles
 
@@ -24,6 +26,9 @@ final class ReferenceWorker: WorkerAdapter {
         var state = extra
         state["connected"] = connected
         state["enabled"] = enabled
+        state["sampleScale"] = sampleScale
+        state["sampleChance"] = sampleChance
+        state["sampleOutput"] = 80 * sampleScale
         if connected { state["gold"] = gold }
         return WorkerReply(state, target: ["kind": "observation"])
     }
@@ -62,12 +67,19 @@ final class ReferenceWorker: WorkerAdapter {
                                     arguments: [String(bounds.lowerBound), String(bounds.upperBound)])
             }
             gold = Int(amount)
+        case .setSampleScale, .setSampleChance:
+            let isScale = command == SelectedWorkerCommand.SampleScale.command.rawValue
+            let bounds = isScale ? SelectedWorkerCommand.SampleScale.bounds : SelectedWorkerCommand.SampleChance.bounds
+            guard let value = ReferenceProfiles.number(params["value"]), bounds.contains(value) else {
+                throw WorkerFailure("invalid_value", "referenceFixture.percent.invalid")
+            }
+            if isScale { sampleScale = value } else { sampleChance = value }
         case SelectedWorkerCommand.SampleFeature.command:
             enabled = Self.truthy(params[SelectedWorkerCommand.SampleFeature.valueParam]
                                   ?? SelectedWorkerCommand.SampleFeature.defaultValue)
         case .disableAll: enabled = false
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
-            let result = try profiles.dispatch(command, params: params, enabled: &enabled)
+            let result = try profiles.dispatch(command, params: params, enabled: &enabled, scale: &sampleScale, chance: &sampleChance)
             return command == "load_profile" ? observation(result) : WorkerReply(result)
         case .diagnostics:
             func check(_ id: String, _ key: String, _ detail: String) -> [String: Any] {

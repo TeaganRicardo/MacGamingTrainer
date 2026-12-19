@@ -637,10 +637,10 @@ struct Main {
             model.performShortcut(.disableAll)
             model.performShortcut(.increaseGameSpeed)
             model.performShortcut(.invincibility)
-            let rejectedSpeedEdit = model.completeTextEdit(.gameSpeed, text: "2.0", generation: model.editGeneration)
+            let rejectedSpeedEdit = model.completeTextEdit(.gameSpeed, text: "200%", generation: model.editGeneration)
             let rejectedMultiplierEdit = model.completeTextEdit(.multiplier("damageMultiplier"), text: "5", generation: model.editGeneration)
             check(featureAccepted == false && !model.settings.invincibility, "the rejected toggle changed the visible value")
-            check(model.settings.gameSpeed == originalSpeed && rejectedSpeedEdit == String(format: "%.1f", originalSpeed),
+            check(model.settings.gameSpeed == originalSpeed && rejectedSpeedEdit == TrainerPercentField.gameSpeed.editable(originalSpeed),
                   "the rejected speed changed the visible value")
             check(model.settings.damageMultiplier == originalMultiplier && rejectedMultiplierEdit == "1",
                   "the rejected multiplier changed the visible value")
@@ -1401,8 +1401,8 @@ struct Main {
                 && observedModel.values.money == 225 && !observedModel.busy
         }
         let beforeCommit = commands(at: commandLog).count
-        let commit = observedModel.completeTextEdit(.gameSpeed, text: "1.7", generation: observedModel.editGeneration)
-        check(commit == "1.7", "explicit numeric commit was not normalized")
+        let commit = observedModel.completeTextEdit(.gameSpeed, text: "170%", generation: observedModel.editGeneration)
+        check(commit == "170", "explicit numeric commit was not normalized")
         waitFor("explicit commit did not finish") { commands(at: commandLog).count == beforeCommit + 1 && !observedModel.busy }
         check(observedModel.settings.gameSpeed == 1.7, "committed observation was not projected")
         let featureBefore = commands(at: commandLog).count
@@ -1445,7 +1445,7 @@ struct Main {
         waitFor("external observation did not refresh") { observedModel.settings.gameSpeed == 2.3 && !observedModel.busy }
         let beforeInvalid = commands(at: commandLog).count
         let rejected = observedModel.completeTextEdit(.gameSpeed, text: "invalid", generation: observedModel.editGeneration)
-        check(rejected == "2.3" && observedModel.feedbackNotice != nil,
+        check(rejected == "230" && observedModel.feedbackNotice != nil,
               "invalid explicit edit did not restore observed value and feedback")
         check(commands(at: commandLog).count == beforeInvalid, "invalid edit crossed the transport boundary")
         var receiptKeys: [String] = []
@@ -2474,12 +2474,12 @@ struct Main {
                   "multiplier completion misrouted")
         }
         let speedCount = sent("set_desired").count
-        check(model.completeTextEdit(.gameSpeed, text: "10.04", generation: model.editGeneration) == "1.0",
+        check(model.completeTextEdit(.gameSpeed, text: "1004%", generation: model.editGeneration) == "100",
               "out-of-range speed rounded into range")
         pump(0.15)
         check(sent("set_desired").count == speedCount, "invalid speed submitted")
-        complete(.gameSpeed, "2.36", command: "set_desired")
-        check(model.settings.gameSpeed == 2.4, "speed precision did not normalize once")
+        complete(.gameSpeed, "236%", command: "set_desired")
+        check(model.settings.gameSpeed == 2.36, "typed percent lost precision")
 
         // The same click can finish editing the probability and activate Generate.
         let beforeGathering = commands(at: commandLog).count

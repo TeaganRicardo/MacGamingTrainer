@@ -55,6 +55,7 @@ enum ReferenceFixtureRequest {
     case disconnect
     case setEnabled(Bool)
     case setGold(Int)
+    case percent(ReferencePercent, Double)
     case disableAll
     case listProfiles
     case saveProfile(name: String, shortcuts: [String: Any])
@@ -70,6 +71,7 @@ enum ReferenceFixtureRequest {
         case .disconnect: .disconnect
         case .setEnabled: ReferenceFixtureCommand.SampleFeature.command
         case .setGold: ReferenceFixtureCommand.Gold.command
+        case let .percent(field, _): field.command
         case .disableAll: .disableAll
         case .listProfiles: .listProfiles
         case .saveProfile: .saveProfile
@@ -82,6 +84,8 @@ enum ReferenceFixtureRequest {
 
     var params: [String: Any] {
         switch self {
+        case let .percent(field, value):
+            return field == .scale ? ReferenceFixtureCommand.SampleScale.params(value) : ReferenceFixtureCommand.SampleChance.params(value)
         case .setGold(let value):
             return ReferenceFixtureCommand.Gold.params(value)
         case .setEnabled(let value):
@@ -93,5 +97,22 @@ enum ReferenceFixtureRequest {
         case .status, .connect, .disconnect, .disableAll, .listProfiles, .diagnostics, .fail:
             return [:]
         }
+    }
+}
+
+enum ReferencePercent: CaseIterable {
+    case scale, chance
+
+    var field: TrainerPercentField {
+        switch self {
+        case .scale: ReferenceFixtureCommand.SampleScale.percentField
+        case .chance: ReferenceFixtureCommand.SampleChance.percentField
+        }
+    }
+    var definition: TrainerCheatDefinition {
+        self == .scale ? ReferenceFixtureCheats.sampleScale : ReferenceFixtureCheats.sampleChance
+    }
+    var command: ReferenceFixtureCommand {
+        self == .scale ? ReferenceFixtureCommand.SampleScale.command : ReferenceFixtureCommand.SampleChance.command
     }
 }

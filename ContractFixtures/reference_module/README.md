@@ -74,3 +74,26 @@ python3 "$work/Tools/build_swift_worker.py" reference_fixture --development --ou
 ```
 
 Copy the generated Host file back with the template change. The worker compiles its own binding and never runs Python to get it. Custom pickers, special validation and one-shot commands stay outside this projection. Run `python3 tests/test_reference_fixture_session_integration.py` on macOS for pending and observed controls.
+
+
+### Editable numeric values
+
+`commands.json` declares Gold (`Int` count), Sample Scale (`Double` factor)
+and Sample Chance (`Double` absolute percent). Gold has no percent conversion.
+The generated Host `percentField` formats and parses the two ratio editors.
+Typing 150% in Sample Scale produces 1.5 at the typed boundary and reads back
+150%; Sample Chance accepts 0% as an explicit chance and rejects 150%. The
+offline Save speed example uses structured row metadata, so an untouched raw
+value remains a factor even when the editable row displays a percent.
+
+For a new standard field, start from the matching `numeric` control declaration,
+choose the real basis and encoded unit, and leave the existing encoding unchanged.
+A new module runs the same scope check even before it is listed in `app.json`:
+
+- `python3 Tools/generate_module_commands.py --check --scope core` for the template.
+- `python3 Tools/generate_module_commands.py --check --scope <id>` for the new
+  standalone module, after regenerating its Host binding.
+- Add a portable expected-value fixture and a macOS model/UI journey to the
+  selected scope. For custom editors, show both presentation and exact
+  command/storage values, including rejected inputs and no-op reads. See
+  [module standard §§5 and 11](../../docs/development/game-module-standard.md).
