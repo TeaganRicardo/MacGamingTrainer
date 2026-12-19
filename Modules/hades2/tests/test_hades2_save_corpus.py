@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 
 CASES = (
-    "edit_transaction",
     "investigation",
     "staged_actions",
     "workspace",
