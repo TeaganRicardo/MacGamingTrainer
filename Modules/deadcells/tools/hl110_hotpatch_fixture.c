@@ -14,7 +14,9 @@
  *     module's trampolines, so hl_jit_code must be forced through its
  *     initialization branch (jit.c:4161);
  *   - a class with runtime object but unpopulated methods table exists, so an
- *     unguarded hl_flush_proto would touch uninitialized bindings (obj.c:390).
+ *     unguarded hl_flush_proto would touch uninitialized bindings (obj.c:390);
+ *   - classes with no instance yet at install, as on the title screen, so their
+ *     method tables are created afterwards by stock or by overlay code.
  *
  * Usage:
  *   hl110_hotpatch_fixture <stock_hlboot.dat> <slim_overlay.hl> [patchedCount] [rootCount]
@@ -62,6 +64,7 @@ extern hl_runtime_obj *hl_get_obj_rt(hl_type *ot);
 extern hl_runtime_obj *hl_get_obj_proto(hl_type *ot);
 extern void hl_init_enum(hl_type *et, hl_module_context *m);
 extern void hl_init_virtual(hl_type *vt, hl_module_context *ctx);
+extern hl_object *hl_alloc_obj(hl_type *t);
 extern void *hl_get_thread(void);
 extern void hl_throw(void *exception);
 
@@ -244,6 +247,25 @@ static int proto_named(const hl_type_obj *o, const char *ascii) {
     }
     return 0;
 }
+
+#if defined(MGT_HOTPATCH_SYNTHETIC)
+static hl_type *stock_class(const char *ascii) {
+    for (int i = 0; i < real_c1->ntypes; ++i) {
+        hl_type *t = real_c1->types + i;
+        if (t->kind == HL_HOBJ && t->obj != NULL && dcNameEquals(t->obj->name, ascii)) return t;
+    }
+    return NULL;
+}
+
+/* A stock object whose method table dispatches to the class's first method. */
+static int stock_object_dispatches(const char *class_name) {
+    hl_type *t = stock_class(class_name);
+    if (t == NULL) return 0;
+    hl_object *object = hl_alloc_obj(t);
+    return object != NULL && object->t->vobj_proto != NULL
+        && object->t->vobj_proto[0] == real_m1->functions_ptrs[t->obj->proto[0].findex];
+}
+#endif
 
 static int wrapped_jit_function(jit_ctx *ctx, hl_module *m, hl_function *f) {
     for (int i = 0; i < compare_type_count; ++i) {
@@ -705,9 +727,16 @@ int main(int argc, char **argv) {
                patched_entries, overlay.count);
         return 1;
     }
-    int executed_boot = 0;
+    int executed_boot = 0, shared_class_tables = 0;
 #if defined(MGT_HOTPATCH_SYNTHETIC)
     {
+        /* Stock code creates the first StockFirst, overlay code the first
+         * OverlayFirst. Each side must then be able to call methods on the
+         * class the other side created first. */
+        if (!stock_object_dispatches("StockFirst")) {
+            printf("{\"ok\":false,\"stage\":\"stockFirstClass\"}\n");
+            return 1;
+        }
         typedef int (*SyntheticBootFn)(void *, void *);
         SyntheticBootFn boot = (SyntheticBootFn)real_m1->functions_ptrs[DC_EXPECTED_BOOT_UPDATE_FINDEX];
         static int dummy_a, dummy_b;
@@ -716,6 +745,11 @@ int main(int argc, char **argv) {
             return 1;
         }
         executed_boot = 1;
+        if (!stock_object_dispatches("OverlayFirst")) {
+            printf("{\"ok\":false,\"stage\":\"overlayFirstClass\"}\n");
+            return 1;
+        }
+        shared_class_tables = 1;
     }
 #endif
     int reverted = dcRevertOverlay(&runtime);
@@ -777,10 +811,12 @@ int main(int argc, char **argv) {
     }
     printf("{\"ok\":true,\"patchedCount\":%d,\"roots\":%d,\"jitFunctions\":%d,\"jitCode\":%d,"
            "\"flushProtos\":%d,\"compareTypes\":%d,\"realTrampolines\":%s,"
-           "\"sawNullC2hl\":%s,\"unprotoType\":%d,\"badOverlayRefused\":%s,\"executedBoot\":%s}\n",
+           "\"sawNullC2hl\":%s,\"unprotoType\":%d,\"badOverlayRefused\":%s,\"executedBoot\":%s,"
+           "\"sharedClassTables\":%s}\n",
            overlay.count, telemetry_add_root, telemetry_jit_function, telemetry_jit_code,
            telemetry_flush_proto, compare_type_count, real_trampoline_symbols ? "true" : "false",
            telemetry_saw_null_c2hl ? "true" : "false", unproto_type_index,
-           bad_overlay_refused ? "true" : "false", executed_boot ? "true" : "false");
+           bad_overlay_refused ? "true" : "false", executed_boot ? "true" : "false",
+           shared_class_tables ? "true" : "false");
     return 0;
 }

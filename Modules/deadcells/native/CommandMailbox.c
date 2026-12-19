@@ -939,6 +939,29 @@ static int dcFindCompareFindex(const hl_type *t) {
     return found;
 }
 
+static void dcUseStockType(const hl_code *c1, const hl_code *c2, hl_type **type) {
+    *type = c1->types + (*type - c2->types);
+}
+
+/* Point every type reference in the overlay bytecode at the running module's
+ * hl_type, so both sides share one hl_type per class. Copying the structs is
+ * not enough: vobj_proto and mark_bits live in hl_type itself, and
+ * hl_alloc_obj fills vobj_proto only for the hl_type that first instantiates
+ * the class (the runtime object it checks is shared). With two copies, the
+ * other side's objects keep a NULL method table and crash on their first
+ * method call.
+ * dcVerifyOverlayParity has already matched both type tables index by index. */
+static void dcUseStockTypes(const hl_code *c1, hl_code *c2) {
+    for (int i = 0; i < c2->nglobals; ++i) dcUseStockType(c1, c2, &c2->globals[i]);
+    for (int i = 0; i < c2->nnatives; ++i) dcUseStockType(c1, c2, &c2->natives[i].t);
+    for (int i = 0; i < c2->nfunctions; ++i) {
+        hl_function *f = c2->functions + i;
+        dcUseStockType(c1, c2, &f->type);
+        for (int r = 0; r < f->nregs; ++r) dcUseStockType(c1, c2, &f->regs[r]);
+    }
+    c2->types = c1->types;
+}
+
 typedef struct {
     hl_runtime_obj *rt;
     void *saved_compare_fun;
@@ -1080,9 +1103,7 @@ static int dcCompileAndCommitOverlay(const DCRuntime *rt, const uint8_t *overlay
     m2->globals_indexes = gidx;
     gidx = NULL;
 
-    /* Alias every stock type so runtime types, vtables, class globals, and
-     * Std.is identity match the running module. */
-    for (int i = 0; i < c1->ntypes; ++i) c2->types[i] = c1->types[i];
+    dcUseStockTypes(c1, c2);
 
     int total_slots = c2->nfunctions + c2->nnatives;
     m2->functions_hashes = calloc((size_t)c2->nfunctions, sizeof(int));
