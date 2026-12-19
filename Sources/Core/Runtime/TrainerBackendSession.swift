@@ -105,11 +105,16 @@ package final class TrainerBackendSession {
         let unscopedBackendLog: ((String) -> Void)?
 
         // Swift workers need no stderr output for the Host to settle a request.
-        // Only log the Host-generated correlation ID and the wire outcome.
-        func logOutcome(id: String, failure: BackendFailure?, scoped: Bool) {
+        // Log the Host-generated correlation ID, the command, the wire outcome
+        // and a failure's code. Commands and codes are fixed identifiers, but
+        // a reply's code is decoded unchecked, so both pass `logIdentifier`.
+        // The diagnostic, presentation arguments, recovery path and payloads
+        // stay out: they can quote paths, save values or system-language text.
+        func logOutcome(id: String, command: String, failure: BackendFailure?, scoped: Bool) {
             guard descriptor.swiftWorker else { return }
             let outcome = failure.map { $0.outcomeUnknown ? "unknown" : "error" } ?? "success"
-            let record = ["request_id": id, "outcome": outcome]
+            var record = ["request_id": id, "command": Self.logIdentifier(command), "outcome": outcome]
+            if let failure { record["code"] = Self.logIdentifier(failure.code) }
             guard let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]),
                   let text = String(data: data, encoding: .utf8) else { return }
             let write = scoped ? backendLog : (unscopedBackendLog ?? backendLog)
@@ -121,6 +126,17 @@ package final class TrainerBackendSession {
         func logClientFailure(_ label: String, _ failure: BackendFailure) {
             let message = "\(label) [\(failure.code)]"
             backendLog(descriptor.swiftWorker ? message : "\(message): \(failure.diagnostic ?? failure.presentation)")
+        }
+
+        /// A command or failure code as written in the code base: 1 to 64
+        /// lowercase ASCII letters, digits, `_` or `.`, starting with a letter.
+        /// Anything else is replaced, never quoted.
+        static func logIdentifier(_ value: String) -> String {
+            let scalars = value.unicodeScalars
+            guard (1...64).contains(scalars.count), let first = scalars.first, ("a"..."z").contains(first),
+                  scalars.allSatisfy({ ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "_" || $0 == "." })
+            else { return "unrecognized" }
+            return value
         }
     }
 
@@ -427,7 +443,7 @@ package final class TrainerBackendSession {
             reply: reply,
             failed: { [weak self] failure in
                 if let self, let dispatchedID {
-                    self.configuration?.logOutcome(id: dispatchedID, failure: failure,
+                    self.configuration?.logOutcome(id: dispatchedID, command: command, failure: failure,
                         scoped: admittedTargetObservationID == self.targetObservationID)
                 }
                 failed?(failure)
@@ -643,7 +659,8 @@ package final class TrainerBackendSession {
                     } ?? true)
                 }
                 let accepted = reply.targetAccepted
-                configuration.logOutcome(id: reply.requestID, failure: reply.failure, scoped: epochMatches && accepted)
+                configuration.logOutcome(id: reply.requestID, command: reply.command, failure: reply.failure,
+                    scoped: epochMatches && accepted)
                 let isProcess = reply.targetScope.isProcess
                 let requestID = reply.requestID
                 let command = reply.command
