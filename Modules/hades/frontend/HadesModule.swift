@@ -54,7 +54,7 @@ struct HadesGameModule: TrainerGameModule {
                         unavailableReason: unavailableReason.map { localization.string($0) },
                         onNavigate: {
                             if entry.requiresExpandedMetrics || entry.section == .values {
-                                model.numericControlsExpanded = true
+                                model.values.numericControlsExpanded = true
                             }
                             model.workbenchSearch = ""
                         }

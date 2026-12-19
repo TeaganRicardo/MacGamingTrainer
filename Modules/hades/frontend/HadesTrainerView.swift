@@ -2,10 +2,11 @@ import SwiftUI
 import TrainerCore
 
 struct HadesTrainerView: View {
-    @Bindable var model: HadesTrainerModel
+    let model: HadesTrainerModel
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
+        @Bindable var management = model.management
         @Bindable var profiles = model.profileSection
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
             HadesValuesSection(model: model)
@@ -15,7 +16,7 @@ struct HadesTrainerView: View {
             HadesRoomsPanel(model: model).trainerSectionTarget(HadesWorkbenchSection.rooms.id)
             HadesManagementSection()
         }
-        .sheet(isPresented: $model.shortcutSettingsPresented) { HadesShortcutSettingsView(model: model) }
+        .sheet(isPresented: $management.shortcutSettingsPresented) { HadesShortcutSettingsView(model: model) }
         .sheet(isPresented: $profiles.isPresented) {
             HadesProfileManagerView(
                 section: profiles,
@@ -27,13 +28,13 @@ struct HadesTrainerView: View {
                     dismiss: { profiles.isPresented = false })
             )
         }
-        .sheet(isPresented: $model.diagnosticsPresented) { HadesDiagnosticsView(model: model) }
+        .sheet(isPresented: $management.diagnosticsPresented) { HadesDiagnosticsView(model: model) }
         .background {
             TrainerGamePageVisibilityObserver { visible in
                 if !visible {
-                    if model.shortcutSettingsPresented { model.shortcutSettingsPresented = false }
+                    if model.management.shortcutSettingsPresented { model.management.shortcutSettingsPresented = false }
                     if profiles.isPresented { profiles.isPresented = false }
-                    if model.diagnosticsPresented { model.diagnosticsPresented = false }
+                    if model.management.diagnosticsPresented { model.management.diagnosticsPresented = false }
                 }
             }
         }

@@ -116,7 +116,7 @@ adapter_slice = mg_source[mg_source.index("struct HadesProfileManagerView") : mg
 assert "TrainerProfileManagerView(" in adapter_slice
 assert "Picker(" not in adapter_slice and "TrainerSheetScaffold(" not in adapter_slice
 workbench = (ROOT / "Modules/hades/frontend/HadesTrainerView.swift").read_text(encoding="utf-8")
-profile_sheet = workbench[workbench.index(".sheet(isPresented: $profiles") : workbench.index(".sheet(isPresented: $model.diagnostics")]
+profile_sheet = workbench[workbench.index(".sheet(isPresented: $profiles") : workbench.index(".sheet(isPresented: $management.diagnostics")]
 for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile", "model.manageNewerProfile"):
     assert command in profile_sheet
 assert "enabled: { model.canUseBackend && model.canAcceptRuntimeAction }" in profile_sheet

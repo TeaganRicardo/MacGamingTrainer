@@ -144,6 +144,20 @@ private struct KeyboardActionProbe: View {
             HadesTrainerModel(services: $0, defaults: InMemoryDefaults(),
                 runLogDirectoryURL: worker.deletingLastPathComponent())
         }
+        // A retired room may not supply a Hero or last-seen values. A subsequent
+        // loaded-save observation can independently restore permanent resources.
+        do {
+            let data = Data(#"{"connected":true,"heroReady":false,"resourcesReady":true,"health":0,"lastRuntimeObservation":{"heroReady":true,"health":47}}"#.utf8)
+            let dto = try! JSONDecoder().decode(HadesObservation.self, from: data)
+            let loading = HadesSceneProjection(dto, waitingScene: "loading", loaded: true, ownerRead: true,
+                hadReadyResources: false, recovering: false, requiresTargetRestart: false)
+            let settled = HadesSceneProjection(dto, waitingScene: nil, loaded: true, ownerRead: true,
+                hadReadyResources: false, recovering: false, requiresTargetRestart: false)
+            check(loading.resourcesReady && !loading.heroReady && loading.lastHero == nil,
+                  "a loading room exposed a retired Hero or suppressed the loaded save")
+            check(HadesHeroValues.project(dto, ready: false, lastHero: settled.lastHero).health == 47,
+                  "zero placeholder replaced last observed health")
+        }
         let coldSearch = HadesGameModule.workbenchSearch(model: coldModel)!
         check(coldModel.workbenchDisplay.resources.count == 7 && !coldModel.backendAvailable,
               "packaged permanent resource count with no worker: \(coldModel.workbenchDisplay.resources.count)")
@@ -190,7 +204,7 @@ private struct KeyboardActionProbe: View {
             }
             model.applyBackendPayload(observation)
             check(model.connected && model.heroReady && model.resourcesReady && model.scene == scene
-                      && (model.world != nil) == (scene == "run"),
+                      && (model.rooms.world != nil) == (scene == "run"),
                   "fixture did not reach a positive observation in \(scene)")
         }
         let traitMutations = [
@@ -387,7 +401,7 @@ private struct KeyboardActionProbe: View {
                 hostPublishes = 0
                 startRefresh("first detached Refresh")
                 finishRefresh()
-                check(observed.number(.damageMultiplier) == 1.5, "Refresh did not decode the detached snapshot")
+                check(observed.settings.number(.damageMultiplier) == 1.5, "Refresh did not decode the detached snapshot")
                 print("hades_observation first_detached_refresh counts=\(HadesSectionProbe.counts.values.sorted()) host_publishes=\(hostPublishes)")
                 // Observe the same unchanged Refresh and use its real dimming
                 // as the pixel contrast; do not repeat the request just for paint.
@@ -506,11 +520,11 @@ private struct KeyboardActionProbe: View {
             checkFeatureChange("common_active_delta", section: "HadesCommonInvincibilityRow") {
                 healthPayload(81, features: features, active: ["invincibility": true])
             }
-            check(observed.isActive(.invincibility), "the isolated feature lost active observation")
+            check(observed.settings.isActive(.invincibility), "the isolated feature lost active observation")
             checkFeatureChange("common_dormant_delta", section: "HadesCommonInvincibilityRow") {
                 healthPayload(81, features: features, dormant: ["invincibility": true])
             }
-            check(!observed.isActive(.invincibility) && observed.isDormant(.invincibility),
+            check(!observed.settings.isActive(.invincibility) && observed.settings.isDormant(.invincibility),
                   "the isolated feature retained active or lost dormant observation")
 
             let hold = observationLog.deletingPathExtension().appendingPathExtension("hold_set_feature")
@@ -611,8 +625,8 @@ private struct KeyboardActionProbe: View {
                     if rarity {
                         observed.setBoonRarity(target: "Heroic", forceLegendary: edit != "duo",
                                                forceDuo: edit == "duo") { success = $0 }
-                        check(observed.effectiveBoonForceLegendary == (edit != "duo")
-                              && observed.effectiveBoonForceDuo == (edit == "duo"), "lost pending \(edit) feedback")
+                        check(observed.settings.effectiveBoonForceLegendary == (edit != "duo")
+                              && observed.settings.effectiveBoonForceDuo == (edit == "duo"), "lost pending \(edit) feedback")
                     } else {
                         observed.setFeature(edit == "speed" ? .gameSpeed : .damageMultiplier, value: 1.5) { success = $0 }
                     }
@@ -647,10 +661,10 @@ private struct KeyboardActionProbe: View {
                     check(!observed.settingPause.active && observed.canOpenSellTraitsAction
                           && HadesSidebarProbe.sectionPasses == sectionPasses, "bad recovery or sidebar redraw for \(edit)")
                     if rarity {
-                        check(observed.effectiveBoonForceLegendary == (edit == "legendary")
-                              && observed.effectiveBoonForceDuo == (edit != "legendary"), "bad rarity ACK/rollback: \(edit)")
+                        check(observed.settings.effectiveBoonForceLegendary == (edit == "legendary")
+                              && observed.settings.effectiveBoonForceDuo == (edit != "legendary"), "bad rarity ACK/rollback: \(edit)")
                     } else {
-                        check(observed.number(edit == "speed" ? .gameSpeed : .damageMultiplier) == 1.5,
+                        check(observed.settings.number(edit == "speed" ? .gameSpeed : .damageMultiplier) == 1.5,
                               "missing numeric ACK: \(edit)")
                     }
                 }
@@ -703,7 +717,7 @@ private struct KeyboardActionProbe: View {
             }
             checkHeld("invincibility", since: started)
             settle()
-            check(observed.connected && observed.isEnabled(.invincibility) && !observed.isActive(.invincibility)
+            check(observed.connected && observed.settings.isEnabled(.invincibility) && !observed.settings.isActive(.invincibility)
                   && !observed.canAcceptRuntimeAction && !observed.openSellTraits()
                   && observed.resourceEditorUnavailableReason != nil && observed.preservesResourceDraft,
                   "pending toggle admitted a competing action, lost intent or discarded the paused draft")
@@ -739,7 +753,7 @@ private struct KeyboardActionProbe: View {
             settle()
             try! FileManager.default.removeItem(at: snapshot)
             print("connected_toggle held=\(heldViews) all=\(HadesSectionProbe.counts) sell=\(HadesSectionProbe.sellStates) switch=\(HadesSectionProbe.switchStates)")
-            check(observed.isActive(.invincibility) && observed.canOpenSellTraitsAction
+            check(observed.settings.isActive(.invincibility) && observed.canOpenSellTraitsAction
                   && !HadesSectionProbe.switchStates.isEmpty && HadesSectionProbe.switchStates.allSatisfy { $0 }
                   && HadesSectionProbe.counts["HadesTrainerView"] == nil,
                   "connected switch regressed or page re-evaluated during a confirmed toggle")
@@ -771,18 +785,18 @@ private struct KeyboardActionProbe: View {
             var outcome: Bool?
             observed.setFeature(.invincibility, value: true) { outcome = $0 }
             condition("the worker holds the optimistic toggle") {
-                observed.busy && observed.isEnabled(.invincibility)
+                observed.busy && observed.settings.isEnabled(.invincibility)
                     && !FileManager.default.fileExists(atPath: hold.path)
                     && HadesSectionProbe.counts["HadesCommonInvincibilityRow", default: 0] > 0
             }
             settle()
             let pending = HadesSectionProbe.counts
-            check(Set(pending.keys) == ["HadesCommonInvincibilityRow"] && !observed.isActive(.invincibility),
+            check(Set(pending.keys) == ["HadesCommonInvincibilityRow"] && !observed.settings.isActive(.invincibility),
                   "a pending toggle redrew other sections or appeared active: \(pending)")
             HadesSectionProbe.counts = [:]
             try! Data().write(to: release)
             condition("the refused toggle rolled back") {
-                outcome == false && !observed.busy && !observed.isEnabled(.invincibility)
+                outcome == false && !observed.busy && !observed.settings.isEnabled(.invincibility)
                     && HadesSectionProbe.counts["HadesCommonInvincibilityRow", default: 0] > 0
             }
             settle()
@@ -801,18 +815,18 @@ private struct KeyboardActionProbe: View {
             var earlier: Bool?
             var refused: Bool?
             observed.setBoonRarity(target: "Epic", forceLegendary: true, forceDuo: true) { earlier = $0 }
-            check(earlier == nil && observed.effectiveBoonRarityTarget == "Epic",
+            check(earlier == nil && observed.settings.effectiveBoonRarityTarget == "Epic",
                   "the earlier rarity edit was not queued")
             observed.setBoonRarity(target: "Rare", forceLegendary: false, forceDuo: false) { refused = $0 }
             check(refused == false && earlier == nil && observationSession.currentStatus.errorCode == "backend_queue_full",
                   "the full queue did not refuse only the newest rarity edit")
-            check(observed.effectiveBoonRarityTarget == "Epic" && observed.effectiveBoonForceLegendary
-                    && observed.effectiveBoonForceDuo && observed.boonRarityTarget == "Heroic",
+            check(observed.settings.effectiveBoonRarityTarget == "Epic" && observed.settings.effectiveBoonForceLegendary
+                    && observed.settings.effectiveBoonForceDuo && observed.settings.boonRarityTarget == "Heroic",
                   "refusing the newest rarity edit hid the earlier queued edit")
             finishRefresh()
             condition("the earlier rarity edit settled") { earlier == true && !observed.busy }
-            check(observed.boonRarityTarget == "Epic" && observed.boonForceLegendary && observed.boonForceDuo
-                    && observed.effectiveBoonRarityTarget == "Epic",
+            check(observed.settings.boonRarityTarget == "Epic" && observed.settings.boonForceLegendary && observed.settings.boonForceDuo
+                    && observed.settings.effectiveBoonRarityTarget == "Epic",
                   "the earlier rarity edit lost its acknowledgement or reset an omitted field")
             let common = "trainer.section." + HadesWorkbenchSection.common.id
             func commonButton() -> NativeAccessibilityControl? {
@@ -827,7 +841,7 @@ private struct KeyboardActionProbe: View {
         func checkNativeReasons(occupied: Bool) {
             _ = NSApplication.shared.setActivationPolicy(.prohibited)
             localization.language = .en
-            model.numericControlsExpanded = true
+            model.values.numericControlsExpanded = true
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -924,7 +938,7 @@ private struct KeyboardActionProbe: View {
                 check(search.search(opposite, localization).contains { $0.id == "resource.Gems" },
                       "opposite-language resource search stopped finding the resource")
                 let oppositeTrait = language == .en ? "测试祝福" : "Fixture Trait"
-                check(model.catalog.first?.matches(oppositeTrait) == true,
+                check(model.boons.catalog.first?.matches(oppositeTrait) == true,
                       "opposite-language boon search stopped matching")
             }
             localization.language = .en
@@ -1223,7 +1237,7 @@ private struct KeyboardActionProbe: View {
                                            ["id": "FixtureReward", "kind": "reward"]]]],
                 ] as [String: Any],
             ])
-            model.selectedWorldExitTarget = "combat>FixtureReward"
+            model.rooms.selectedWorldExitTarget = "combat>FixtureReward"
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 2400),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -1328,7 +1342,7 @@ def instrument_observation(root):
             assert observed.count(feature_state) == 1
             observed = observed.replace(
                 feature_state,
-                '        if feature == .invincibility { HadesSectionProbe.record("HadesCommonInvincibilityRow"); HadesSectionProbe.switchStates.append(model.isEnabled(feature) && model.canEditIntent) }\n'
+                '        if feature == .invincibility { HadesSectionProbe.record("HadesCommonInvincibilityRow"); HadesSectionProbe.switchStates.append(model.settings.isEnabled(feature) && model.canEditIntent) }\n'
                 '        return model.featurePresentation(feature).trainerControlState(using: theme, localization: localization)',
             )
         patched[path].write_text(observed, encoding="utf-8")

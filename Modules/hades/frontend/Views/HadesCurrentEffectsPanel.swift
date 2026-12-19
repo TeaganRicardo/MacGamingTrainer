@@ -15,11 +15,11 @@ struct HadesCurrentEffectsPanel: View {
     }
 
     private func catalogEntry(_ trait: HadesCurrentTrait) -> HadesCatalogEntry? {
-        model.catalog.first { $0.id == trait.name }
+        model.boons.catalog.first { $0.id == trait.name }
     }
 
     private var matches: [HadesCurrentTrait] {
-        model.workbenchDisplay.matchingTraits(model.traits, catalog: model.catalog,
+        model.workbenchDisplay.matchingTraits(model.boons.traits, catalog: model.boons.catalog,
                                              query: search, language: localization.language)
     }
 
@@ -31,7 +31,7 @@ struct HadesCurrentEffectsPanel: View {
             let groupID = catalogEntry(trait)?.presentationSourceID ?? "trait:\(trait.name)"
             if buckets[groupID] == nil {
                 order.append(groupID)
-                titles[groupID] = model.workbenchDisplay.traitSourceLabel(trait.name, catalog: model.catalog,
+                titles[groupID] = model.workbenchDisplay.traitSourceLabel(trait.name, catalog: model.boons.catalog,
                                                                           language: localization.language)
                 buckets[groupID] = []
             }
@@ -47,7 +47,7 @@ struct HadesCurrentEffectsPanel: View {
     }
 
     private func pickerLabel(_ trait: HadesCurrentTrait) -> TrainerPopupLabel {
-        TrainerPopupLabel(primary: model.workbenchDisplay.traitName(trait.name, catalog: model.catalog, language: localization.language), mutedSuffixes: [
+        TrainerPopupLabel(primary: model.workbenchDisplay.traitName(trait.name, catalog: model.boons.catalog, language: localization.language), mutedSuffixes: [
             " · " + text("hades.level") + " " + String(trait.level),
             " · " + text("hades.rarity.\(trait.rarity)"),
         ])
@@ -207,7 +207,7 @@ private struct HadesCurrentTraitRow: View {
     @State private var level: String
     @State private var owner: HadesHeroTarget?
 
-    private var entry: HadesCatalogEntry? { model.catalog.first { $0.id == trait.name } }
+    private var entry: HadesCatalogEntry? { model.boons.catalog.first { $0.id == trait.name } }
     private var rarities: [String] { entry?.rarities ?? [trait.rarity] }
     private func text(_ key: String) -> String { localization.string(key) }
 
@@ -229,7 +229,7 @@ private struct HadesCurrentTraitRow: View {
     init(model: HadesTrainerModel, trait: HadesCurrentTrait) {
         self.model = model
         self.trait = trait
-        let catalogEntry = model.catalog.first { $0.id == trait.name }
+        let catalogEntry = model.boons.catalog.first { $0.id == trait.name }
         let options = catalogEntry?.rarities ?? [trait.rarity]
         _rarity = State(initialValue: Self.suggestedRarity(for: trait, rarities: options))
         _level = State(initialValue: Self.suggestedLevel(for: trait, supportsLevel: catalogEntry?.supportsLevel != false))
@@ -258,7 +258,7 @@ private struct HadesCurrentTraitRow: View {
             return text("hades.cancelTemporaryEffect")
         }
         if trait.level > 1 {
-            let name = model.workbenchDisplay.traitName(trait.name, catalog: model.catalog, language: localization.language)
+            let name = model.workbenchDisplay.traitName(trait.name, catalog: model.boons.catalog, language: localization.language)
             return localization.string("hades.removeAllMatching", arguments: [name])
         }
         return text("hades.remove")
