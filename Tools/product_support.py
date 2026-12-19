@@ -207,14 +207,7 @@ def load_selection(selection='all', *, swift_worker=None):
         if swift_worker not in result.ids:
             raise ManifestError(f'Swift worker is not in the selected App: {swift_worker}')
         raise ManifestError(f'{swift_worker}: no packaged Swift worker declared.')
-    # Keep data and the resident contract, not a second executable adapter.
-    modules = tuple(
-        replace(module,
-                backend_files=tuple(path for path in module.backend_files
-                                    if path.endswith('.json') or path in module.requirements.lua_scripts))
-        if module.id in swift_ids else module for module in result.modules
-    )
-    return replace(result, modules=modules, swift_ids=swift_ids)
+    return replace(result, swift_ids=swift_ids)
 
 
 def _load_selection(selection):

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
-from manifest_contract import HOST_PROTOCOL_VERSION, AppResource, GameModuleManifest, ManifestError, module_build_data_directory
+from manifest_contract import HOST_PROTOCOL_VERSION, AppResource, GameModuleManifest, ManifestError
 from module_inventory import (
     ModuleInventoryError, find_module_manifest,
 )
@@ -78,9 +78,7 @@ class BuildManifest:
     native_libraries: tuple
     raw: dict
     module_directory: str
-    backend_source_directory: str
     manifest_relative_path: str
-    backend_files: tuple[str, ...]
     command_contract: Optional[CommandContractSpec] = None
 
     @property
@@ -93,10 +91,8 @@ class BuildManifest:
 
 def _validate_module_output_paths(manifest: BuildManifest) -> None:
     """Ensure every file in the unified module layout has exactly one owner."""
-    backend = Path(manifest.backend_source_directory).relative_to(manifest.module_directory)
     destinations = [
         ('module.json', 'module manifest'),
-        *(((backend / relative).as_posix(), 'backend file') for relative in manifest.backend_files),
         *((f'native/{library.filename}', 'native library') for library in manifest.native_libraries),
         *((resource.destination, 'app resource') for resource in manifest.app_resources),
     ]
@@ -150,25 +146,6 @@ def _safe_relative_path(value, field):
     if not path.parts or path.is_absolute() or '..' in path.parts or '\\' in value:
         raise ManifestError(f'{field} must stay inside the project root.')
     return value
-
-
-def _backend_files(backend_dir: Path, entitlements: Optional[Path], *, swift_worker: bool) -> tuple[str, ...]:
-    """List the files allowed in the runtime backend, excluding build inputs."""
-    try:
-        entries = runtime_source_files(ROOT, backend_dir, include_python=not swift_worker)
-    except ValueError as error:
-        raise ManifestError(str(error)) from error
-    files = []
-    for entry in entries:
-        relative = entry.relative_to(backend_dir)
-        if entry == entitlements:
-            continue
-        if relative == Path('module.json'):
-            raise ManifestError('Place module.json beside the backend directory.')
-        files.append(relative.as_posix())
-    if not swift_worker and '__init__.py' not in files:
-        raise ManifestError(f'Backend package initializer must be a tracked build input: {backend_dir / "__init__.py"}')
-    return tuple(files)
 
 
 def _default_app_name(display_name, game_id):
@@ -226,20 +203,20 @@ def product_app_spec(raw, executable):
 def load_manifest(game_id: str) -> BuildManifest:
     path = manifest_path(game_id)
     resolved_root = ROOT.resolve()
-    runtime = GameModuleManifest.load(path)
+    raw = json.loads(path.read_text(encoding='utf-8'))
+    req = raw.get('buildRequirements', {})
+    if not isinstance(req, dict) or req.get('swiftWorker') is not True:
+        raise ManifestError('buildRequirements.swiftWorker must be true.')
+    runtime = GameModuleManifest.from_declaration(path, raw, layout='source')
     if path.parent.name != runtime.id:
         raise ManifestError(f'Game module {runtime.id!r} must live at Modules/{runtime.id}/module.json.')
-    runtime.validate_adapter_package()
-    raw = json.loads(path.read_text(encoding='utf-8'))
     module_dir = path.parent.resolve()
     module_directory = module_dir.relative_to(resolved_root).as_posix()
     manifest_relative_path = path.resolve().relative_to(resolved_root).as_posix()
     try:
-        backend_dir = module_build_data_directory(path, raw)
         validate_supported_build(path)
     except (ModuleInventoryError, ValueError, OSError) as error:
         raise ManifestError(str(error)) from error
-    backend_source_directory = backend_dir.relative_to(resolved_root).as_posix()
 
     with (ROOT / 'Info.plist').open('rb') as stream:
         root_plist = plistlib.load(stream)
@@ -290,17 +267,12 @@ def load_manifest(game_id: str) -> BuildManifest:
 
     app_spec = app_spec_from_manifest(raw, runtime.id, runtime.display_name, executable)
 
-    req = raw.get('buildRequirements', {})
-    if not isinstance(req, dict):
-        raise ManifestError('buildRequirements must be an object.')
-    swift_worker = req.get('swiftWorker', False)
     if 'lldbPython' in req:
         raise ManifestError('buildRequirements.lldbPython is no longer supported.')
     debugger_entitlement = req.get('debuggerEntitlement', False)
     process_time_warp = req.get('processTimeWarp', False)
     if (
-        type(swift_worker) is not bool
-        or type(debugger_entitlement) is not bool
+        type(debugger_entitlement) is not bool
         or type(process_time_warp) is not bool
     ):
         raise ManifestError('build requirement flags must be boolean.')
@@ -328,7 +300,6 @@ def load_manifest(game_id: str) -> BuildManifest:
         raise ManifestError('buildRequirements.luaScripts must be a list of unique relative Lua script paths.')
     lua_scripts = []
     seen_lua_scripts = set()
-    backend_relative = backend_dir.relative_to(module_dir)
     lua_resource_sources = {resource.destination: resource.source for resource in runtime.app_resources}
     for raw_lua in raw_lua_scripts:
         lua_rel = Path(_safe_relative_path(raw_lua, 'buildRequirements.luaScripts')).as_posix()
@@ -337,27 +308,20 @@ def load_manifest(game_id: str) -> BuildManifest:
         if lua_rel in seen_lua_scripts:
             raise ManifestError('buildRequirements.luaScripts must not contain duplicates.')
         seen_lua_scripts.add(lua_rel)
-        destination = (backend_relative / lua_rel).as_posix()
-        source = lua_resource_sources.get(destination)
-        lua_candidate = (module_dir / source) if source is not None else (backend_dir / lua_rel)
-        cursor = module_dir
-        for part in lua_candidate.relative_to(module_dir).parts:
-            cursor = cursor / part
-            if cursor.is_symlink():
-                raise ManifestError(f'buildRequirements.luaScripts file must not use symlinks: {lua_rel!r}.')
-        lua_path = lua_candidate.resolve()
-        if not lua_path.is_file() or module_dir not in lua_path.parents:
-            raise ManifestError(f'buildRequirements.luaScripts file must exist inside the game module: {lua_rel!r}.')
-        if source is not None and (
-            lua_path.suffix != '.lua' or lua_path not in runtime_source_files(ROOT, lua_path.parent, include_python=False)
-        ):
+        source = lua_resource_sources.get(lua_rel)
+        if source is None:
+            raise ManifestError(f'buildRequirements.luaScripts must name an appResources destination: {lua_rel!r}.')
+        lua_path = module_dir / source
+        if (lua_path.resolve() != lua_path or not lua_path.is_file() or lua_path.suffix != '.lua'
+                or '__pycache__' in Path(source).parts
+                or lua_path not in runtime_source_files(ROOT, lua_path.parent, include_python=False)):
             raise ManifestError(f'buildRequirements.luaScripts resource must be a tracked Lua build input: {source!r}.')
         lua_scripts.append(lua_rel)
     resolved_app_resources = []
     for index, resource in enumerate(runtime.app_resources):
         source_path = (module_dir / resource.source).resolve()
         if not source_path.is_file() or module_dir not in source_path.parents:
-            raise ManifestError(f'appResources[{index}].source must exist inside the game module.')
+            raise ManifestError(f'appResources[{index}].source must be a regular file inside the game module: {resource.source!r}.')
         resolved_app_resources.append(AppResource(source_path.relative_to(resolved_root).as_posix(), resource.destination))
 
     entitlement_path = None
@@ -372,7 +336,7 @@ def load_manifest(game_id: str) -> BuildManifest:
         tuple(test_prerequisites),
         process_time_warp=process_time_warp,
         lua_scripts=tuple(lua_scripts),
-        swift_worker=swift_worker,
+        swift_worker=True,
     )
 
     native_libraries = []
@@ -405,11 +369,6 @@ def load_manifest(game_id: str) -> BuildManifest:
     except CommandMetadataError as error:
         raise ManifestError(str(error)) from error
 
-    backend_files = _backend_files(backend_dir, entitlement_path, swift_worker=swift_worker) if "backend" in raw else ()
-    for lua_rel in lua_scripts:
-        if lua_rel not in backend_files and (backend_relative / lua_rel).as_posix() not in lua_resource_sources:
-            raise ManifestError(f'buildRequirements.luaScripts file must be in the backend packaging inventory: {lua_rel!r}.')
-
     manifest = BuildManifest(
         runtime,
         frontend_spec,
@@ -420,9 +379,7 @@ def load_manifest(game_id: str) -> BuildManifest:
         raw,
         command_contract=command_contract,
         module_directory=module_directory,
-        backend_source_directory=backend_source_directory,
         manifest_relative_path=manifest_relative_path,
-        backend_files=backend_files,
     )
     _validate_module_output_paths(manifest)
     return manifest
@@ -440,11 +397,6 @@ def normalized_manifest(manifest: BuildManifest) -> dict:
         }} if manifest.command_contract is not None else {}),
         'moduleDirectory': manifest.module_directory,
         'manifestPath': manifest.manifest_relative_path,
-        'backend': {
-            'adapter': manifest.runtime.adapter,
-            'sourceDirectory': manifest.backend_source_directory,
-            'files': list(manifest.backend_files),
-        },
         'frontend': {
             'sourceDirectory': manifest.frontend.source_directory,
             'swiftModule': manifest.frontend.swift_module,

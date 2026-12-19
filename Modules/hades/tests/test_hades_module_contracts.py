@@ -25,7 +25,7 @@ from package_app import stage_runtime  # noqa: E402
 from product_support import load_selection  # noqa: E402
 
 # 1. Single-folder module layout and declared resources.
-check_module_layout("hades", expected_swift_module="Hades", expected_lua=("runtime.lua",))
+check_module_layout("hades", expected_swift_module="Hades", expected_lua=("backend/runtime.lua",))
 
 # 2. Supported-build governance (contentBuildInfo, catalog.json, generated UUID header).
 hades_supported = check_supported_build_contract("hades", c_sources=("CommandMailbox.c",))

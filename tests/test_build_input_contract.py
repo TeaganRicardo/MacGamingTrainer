@@ -52,13 +52,12 @@ def index_project(checkout):
     subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
 
 
-def declare_backend_data(module):
-    """Declare an inert data-only layout, not a Python fixture."""
-    declaration = module / "module.json"
-    raw = json.loads(declaration.read_text())
-    raw["backend"] = {"sourceDirectory": "backend", "adapter": f"games.{MODULE_ID}.adapter:UnusedAdapter"}
-    declaration.write_text(json.dumps(raw))
-    (module / "backend").mkdir()
+def declare_data(module, *names):
+    path = module / "module.json"
+    raw = json.loads(path.read_bytes())
+    raw["appResources"].extend({"source": name, "destination": name} for name in names)
+    path.write_text(json.dumps(raw))
+    return raw
 
 
 def test_indexed_file_replaced_by_directory():
@@ -66,36 +65,30 @@ def test_indexed_file_replaced_by_directory():
         base = Path(temporary).resolve()
         checkout = base / "checkout"
         module = create_swift_project(checkout)
-        declare_backend_data(module)
-        paths = (
-            module / "backend/nested/fixture.json",
-            checkout / "Resources/Extra/nested/fixture.json",
-        )
+        name = "data/nested/fixture.json"
+        declare_data(module, name)
+        paths = (module / name, checkout / "Resources/Extra/nested/fixture.json")
         for path in paths:
             path.parent.mkdir(parents=True)
             path.write_text('{"fixture": true}\n', encoding="utf-8")
 
-        # Real directories in a standalone source export are traversal nodes.
         resources = base / "Export.app/Contents/Resources"
         stage_project(checkout, resources)
-        assert (resources / "Modules" / MODULE_ID / "backend/nested/fixture.json").is_file()
+        assert (resources / "Modules" / MODULE_ID / name).is_file()
         assert not (resources / "Backend").exists()
 
         index_project(checkout)
         paths[0].unlink()
         paths[0].mkdir()
         invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
-        assert invalid.returncode == 2 and "regular file" in invalid.stderr, invalid.stderr
-        assert "nested/fixture.json" in invalid.stderr, invalid.stderr
+        assert invalid.returncode == 2 and "regular file" in invalid.stderr and name in invalid.stderr, invalid.stderr
 
         paths[0].rmdir()
         paths[0].write_text('{"fixture": true}\n', encoding="utf-8")
         paths[1].unlink()
         paths[1].mkdir()
-        invalid = tool(
-            checkout, "package_app.py", "stage-source-tree", checkout,
-            checkout / "Resources/Extra", base / "export", check=False,
-        )
+        invalid = tool(checkout, "package_app.py", "stage-source-tree", checkout,
+                       checkout / "Resources/Extra", base / "export", check=False)
         assert invalid.returncode == 1 and "regular file" in invalid.stderr, invalid.stderr
         assert "nested/fixture.json" in invalid.stderr, invalid.stderr
 
@@ -105,35 +98,37 @@ def test_declared_lua_is_in_packaging_inventory():
         base = Path(temporary).resolve()
         checkout = base / "checkout"
         module = create_swift_project(checkout)
-        declare_backend_data(module)
-        manifest_path = module / "module.json"
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = module / "module.json"
+        script = module / "scripts/fixture.lua"
+        raw = declare_data(module, "scripts/fixture.lua")
         raw["buildRequirements"]["luaScripts"] = ["scripts/fixture.lua"]
-        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+        manifest.write_text(json.dumps(raw))
         index_project(checkout)
-        script = module / "backend/scripts/fixture.lua"
         script.parent.mkdir()
-        script.write_text("-- synthetic fixture\n", encoding="utf-8")
-
+        script.write_text("-- inert fixture\n", encoding="utf-8")
         invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
-        assert invalid.returncode == 2 and "buildRequirements.luaScripts" in invalid.stderr, invalid.stderr
-        assert "packaging inventory" in invalid.stderr and "scripts/fixture.lua" in invalid.stderr, invalid.stderr
-
+        assert invalid.returncode == 2 and "tracked Lua build input" in invalid.stderr, invalid.stderr
+        assert "scripts/fixture.lua" in invalid.stderr
         subprocess.run(["git", "-C", str(checkout), "add", str(script)], check=True)
         tool(checkout, "validate_game_module.py", MODULE_ID)
         resources = base / "Indexed.app/Contents/Resources"
         stage_project(checkout, resources)
-        assert (resources / "Modules" / MODULE_ID / "backend/scripts/fixture.lua").read_bytes() == script.read_bytes()
+        assert (resources / "Modules" / MODULE_ID / "scripts/fixture.lua").read_bytes() == script.read_bytes()
 
-        # Even indexed files excluded by runtime policy cannot be declared.
-        excluded = module / "backend/__pycache__/fixture.lua"
+        raw["buildRequirements"]["luaScripts"] = ["other.lua"]
+        manifest.write_text(json.dumps(raw))
+        invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
+        assert invalid.returncode == 2 and "appResources destination" in invalid.stderr, invalid.stderr
+
+        excluded = module / "__pycache__/fixture.lua"
         excluded.parent.mkdir()
         excluded.write_text("-- excluded fixture\n", encoding="utf-8")
         subprocess.run(["git", "-C", str(checkout), "add", "-f", str(excluded)], check=True)
-        raw["buildRequirements"]["luaScripts"] = ["__pycache__/fixture.lua"]
-        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+        raw["appResources"][-1]["source"] = "__pycache__/fixture.lua"
+        raw["buildRequirements"]["luaScripts"] = ["scripts/fixture.lua"]
+        manifest.write_text(json.dumps(raw))
         invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
-        assert invalid.returncode == 2 and "packaging inventory" in invalid.stderr, invalid.stderr
+        assert invalid.returncode == 2 and "tracked Lua build input" in invalid.stderr, invalid.stderr
 
 
 def test_swift_build_data_does_not_require_a_python_package():
@@ -141,54 +136,42 @@ def test_swift_build_data_does_not_require_a_python_package():
         base = Path(temporary).resolve()
         checkout = base / "checkout"
         module = create_swift_project(checkout)
-        declare_backend_data(module)
-        backend = module / "backend"
-        payload = backend / "fixture.json"
+        payload = module / "data/fixture.json"
+        payload.parent.mkdir()
         payload.write_bytes(b'{"fixture": true}\n')
-        lua = backend / "resident.lua"
+        lua = module / "runtime/resident.lua"
+        lua.parent.mkdir()
         lua.write_bytes(b"-- inert fixture\n")
-        manifest_path = module / "module.json"
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-        raw["buildRequirements"]["luaScripts"] = [lua.name]
-        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
-
+        raw = declare_data(module, "data/fixture.json", "runtime/resident.lua")
+        raw["buildRequirements"]["luaScripts"] = ["runtime/resident.lua"]
+        manifest = module / "module.json"
+        manifest.write_text(json.dumps(raw))
         index_project(checkout)
-        raw["buildRequirements"]["lldbPython"] = True
-        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
-        retired = tool(checkout, "product_support.py", MODULE_ID, check=False)
-        assert retired.returncode == 2 and "lldbPython is no longer supported" in retired.stderr, retired.stderr
-        del raw["buildRequirements"]["lldbPython"]
-        raw["buildRequirements"]["swiftWorker"] = False
-        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
-        legacy = tool(checkout, "product_support.py", MODULE_ID, check=False)
-        assert legacy.returncode == 2 and "must be a Python package" in legacy.stderr, legacy.stderr
 
-        raw["buildRequirements"]["swiftWorker"] = True
-        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
-        tool(checkout, "validate_game_module.py", MODULE_ID)
+        for key, value, reason in (("lldbPython", True, "lldbPython is no longer supported"),
+                                   ("swiftWorker", False, "swiftWorker must be true")):
+            changed = {**raw, "buildRequirements": {**raw["buildRequirements"], key: value}}
+            manifest.write_text(json.dumps(changed))
+            rejected = tool(checkout, "product_support.py", MODULE_ID, check=False)
+            assert rejected.returncode == 2 and reason in rejected.stderr, rejected.stderr
+        for change, reason in (({"backend": {"sourceDirectory": "backend", "adapter": "games.fake:Adapter"}}, "backend is retired"),
+                               ({"saveManagement": {**raw["saveManagement"], "provider": None}}, "saveManagement.provider")):
+            manifest.write_text(json.dumps({**raw, **change}))
+            rejected = tool(checkout, "product_support.py", MODULE_ID, check=False)
+            assert rejected.returncode == 2 and reason in rejected.stderr, rejected.stderr
+
+        manifest.write_text(json.dumps(raw))
         plan = json.loads(tool(checkout, "product_support.py", MODULE_ID).stdout)
         assert plan["pythonModuleIDs"] == [] and plan["swiftWorkerIDs"] == [MODULE_ID]
-        assert plan["modules"][0]["backend"]["files"] == [payload.name, lua.name]
+        assert "backend" not in plan["modules"][0]
         resources = base / "Swift.app/Contents/Resources"
         assert not stage_project(checkout, resources).exists()
-        shipped = resources / "Modules" / MODULE_ID / "backend"
-        assert (shipped / payload.name).read_bytes() == payload.read_bytes()
-        assert (shipped / lua.name).read_bytes() == lua.read_bytes()
-
-        # The legacy loader helper still requires a real package.
-        importer = subprocess.run([
-            sys.executable, "-I", "-B", "-c",
-            "import json, sys; from pathlib import Path; sys.path.insert(0, 'Tools'); "
-            "from manifest_contract import module_backend_directory; "
-            "p = Path(sys.argv[1]); module_backend_directory(p, json.loads(p.read_bytes()))",
-            str(manifest_path),
-        ], cwd=checkout, text=True, capture_output=True)
-        assert importer.returncode != 0 and "must be a Python package" in importer.stderr, importer.stderr
-
+        shipped = resources / "Modules" / MODULE_ID
+        for path in (payload, lua):
+            assert (shipped / path.relative_to(module)).read_bytes() == path.read_bytes()
         payload.unlink()
         invalid = tool(checkout, "product_support.py", MODULE_ID, check=False)
-        assert invalid.returncode == 2 and "regular file" in invalid.stderr, invalid.stderr
-        assert payload.name in invalid.stderr
+        assert invalid.returncode == 2 and "regular file" in invalid.stderr and payload.name in invalid.stderr, invalid.stderr
 
 
 def test_command_codegen_without_legacy_backend() -> None:

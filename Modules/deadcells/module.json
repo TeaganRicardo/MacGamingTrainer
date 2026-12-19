@@ -3,10 +3,6 @@
   "id": "deadcells",
   "displayName": "Dead Cells",
   "protocolVersion": 3,
-  "backend": {
-    "sourceDirectory": "backend",
-    "adapter": "games.deadcells.adapter:DeadCellsAdapter"
-  },
   "commandContract": {
     "metadata": "commands.json",
     "enumName": "DeadCellsCommand",

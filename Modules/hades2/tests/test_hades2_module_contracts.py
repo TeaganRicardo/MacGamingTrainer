@@ -32,14 +32,13 @@ from module_contract_helpers import (  # noqa: E402
     check_supported_build_contract,
     verify_command_swift_flags,
 )
-import module_support  # noqa: E402
 from legacy_module_contract_helpers import check_command_budget_audit, check_legacy_adapter_resolution  # noqa: E402
 from package_app import stage_runtime  # noqa: E402
 from product_support import load_selection  # noqa: E402
 from supported_build import resolved_resource_source, supported_reference_directory  # noqa: E402
 
 # 1. Single-folder module layout, adapter resolution, and declared resources.
-check_module_layout("hades2", expected_swift_module="Hades2", expected_lua=("runtime/hades.lua",))
+check_module_layout("hades2", expected_swift_module="Hades2", expected_lua=("backend/runtime/hades.lua",))
 check_legacy_adapter_resolution("hades2")
 
 # 2. Supported-build governance (bundleVersion, terminology, preparation, C sources).
@@ -102,8 +101,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-runtime-errors-") as tempora
         [sys.executable, "-I", "-B", "-S", str(module / "tools/generate_hades2_runtime_errors.py"), "--check"],
         cwd=module, check=True,
     )
-
-assert module_support.load_manifest("hades2").requirements.lua_scripts == ("runtime/hades.lua",)
 
 # 4. Command contract codegen parity, retired wire checks, Swift flag check, and watchdog budgets.
 assert not (ROOT / "Modules/hades2/tools/generate_hades2_command_binding.py").exists()

@@ -15,11 +15,8 @@ LUA = require_lua52("Hades desired-state replay")
 
 def resident_asset():
     manifest = json.loads((MODULE / "module.json").read_bytes())
-    for asset in manifest["appResources"]:
-        if asset["destination"] == "backend/runtime.lua":
-            return MODULE / asset["source"]
-    # Before runtime assets moved, the same source was declared in the Lua build list.
-    return MODULE / manifest["backend"]["sourceDirectory"] / manifest["buildRequirements"]["luaScripts"][0]
+    return MODULE / next(asset["source"] for asset in manifest["appResources"]
+                         if asset["destination"] == "backend/runtime.lua")
 
 
 def resident_revision_source():
