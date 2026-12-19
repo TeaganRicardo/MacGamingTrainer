@@ -15,4 +15,50 @@ final class ReferenceTests: XCTestCase {
             XCTAssertNil(BackendFiles.integer(document["flag"]))
         }
     }
+
+    func testReferenceWorkerThroughHost() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let manifest = root.appendingPathComponent("ContractFixtures/reference_module/module.json")
+        #if os(macOS)
+        let binaries = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        #else
+        let binaries = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        #endif
+        let worker = binaries.appendingPathComponent("reference_fixture-worker")
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let host = BackendProcess(executableURL: URL(fileURLWithPath: "/usr/bin/env"),
+                                  argumentsPrefix: ["HOME=\(home.path)", "CFFIXED_USER_HOME=\(home.path)", worker.path])
+        let replies = expectation(description: "Ordered Reference replies")
+        let ended = expectation(description: "Worker exited")
+        let requests: [(String, String, [String: Any])] = [
+            ("hello", "hello", [:]),
+            ("1", "connect", [:]),
+            ("2", "set_gold", ["value": 123]),
+            ("3", "set_gold", ["value": 456]),
+            ("2", "set_gold", ["value": 123]),
+            ("2", "set_gold", ["value": 321]),
+            ("4", "status", ["note": String(repeating: "合法\n", count: 27_000)]),
+        ]
+        replies.expectedFulfillmentCount = requests.count
+        var messages: [[String: Any]] = []
+        try host.start(scriptURL: manifest, gameID: "reference_fixture",
+                       onMessage: { messages.append($0); replies.fulfill() },
+                       onProtocolError: { XCTFail($0) }, onStderr: { XCTFail($0) },
+                       onTermination: { XCTAssertEqual($0, 0); ended.fulfill() })
+        for (id, command, params) in requests {
+            host.send(["id": id, "command": command, "params": params]) { XCTAssertNil($0) }
+        }
+        wait(for: [replies], timeout: 10)
+        host.stop()
+        wait(for: [ended], timeout: 5)
+        XCTAssertEqual(messages.compactMap { $0["id"] as? String }, requests.map { $0.0 })
+        guard messages.count == requests.count else { return }
+        XCTAssertEqual(messages[0]["gameID"] as? String, "reference_fixture")
+        XCTAssertEqual(messages[2] as NSDictionary, messages[4] as NSDictionary)
+        XCTAssertEqual((messages[5]["error"] as? [String: Any])?["code"] as? String, "duplicate_conflict")
+        XCTAssertEqual((messages[6]["result"] as? [String: Any])?["gold"] as? Int, 456)
+    }
 }

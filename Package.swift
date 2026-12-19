@@ -31,7 +31,13 @@ let games: [Game] = try ids.map { id in
     precondition(game.id == id)
     return game
 }
-let minimum = games.map(\.frontend.minimumMacOS).reduce(config.minimumMacOS) {
+// The packaging wrapper supplies indexed source paths. Xcode and standalone
+// development builds use SwiftPM's normal source discovery.
+let inputs = try ProcessInfo.processInfo.environment["MGT_SWIFTPM_SOURCES"].map {
+    try JSONDecoder().decode([String: [String]].self, from: Data($0.utf8))
+}
+let deployment = games.count == 1 ? games[0].frontend.minimumMacOS : config.minimumMacOS
+let minimum = games.map(\.frontend.minimumMacOS).reduce(deployment) {
     $0.compare($1, options: .numeric) == .orderedAscending ? $1 : $0
 }
 let bindings: [Target.PluginUsage] = [.plugin(name: "GenerateBindings")]
@@ -57,10 +63,11 @@ let buildApp = false
 #endif
 let hostFlags: [SwiftSetting] = [.unsafeFlags(["-strict-concurrency=targeted", "-warnings-as-errors"])]
 if buildApp {
-    targets.append(.target(name: "TrainerCore", path: "Sources/Core", swiftSettings: hostFlags))
+    targets.append(.target(name: "TrainerCore", path: "Sources/Core", sources: inputs?["Sources/Core"], swiftSettings: hostFlags))
     for game in games {
+        let directory = "Modules/\(game.id)/\(game.frontend.sourceDirectory)"
         targets.append(.target(name: game.frontend.swiftModule, dependencies: ["TrainerCore"],
-                               path: "Modules/\(game.id)/\(game.frontend.sourceDirectory)",
+                               path: directory, sources: inputs?[directory],
                                swiftSettings: hostFlags, plugins: bindings))
     }
     let frontends: [Target.Dependency] = games.map { .target(name: $0.frontend.swiftModule) }
@@ -85,11 +92,12 @@ targets.append(.target(name: "TrainerBackendCore", path: state, exclude: stateFi
                        sources: ["BackendFiles.swift"], plugins: bindings))
 // Each worker has exactly one concrete adapter and one WorkerConfiguration.
 // Shared adapter-dependent sources are supplied by the build tool.
+@MainActor
 func worker(_ game: Game, path: String) -> (Product, Target) {
     let name = game.frontend.swiftModule + "Worker"
     return (.executable(name: game.id + "-worker", targets: [name]),
             .executableTarget(name: name, dependencies: ["TrainerBackendCore", .target(name: native)],
-                              path: path + "/worker", plugins: bindings))
+                              path: path + "/worker", sources: inputs?[path + "/worker"], plugins: bindings))
 }
 for game in games {
     let (product, target) = worker(game, path: "Modules/" + game.id)
