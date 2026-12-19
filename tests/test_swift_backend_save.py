@@ -76,6 +76,7 @@ def main():
             ROOT / "Sources/Backend/State/BackendFiles.swift",
             ROOT / "Sources/Backend/State/VersionedDocumentStore.swift",
             ROOT / "Sources/Backend/State/LinuxSHA256.swift",
+            ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
             *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
             ROOT / "ContractFixtures/reference_module/worker/Save/ReferenceSaveCodec.swift",
             ROOT / "tests/fixtures/reference_fixture/AdditionalSaveRetention.swift",

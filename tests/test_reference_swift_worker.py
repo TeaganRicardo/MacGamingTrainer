@@ -105,6 +105,13 @@ func exercise(_ executable: String, _ entry: String) throws {
     try a.start()
     try b.start()
     let payload = String(repeating: "合法\n", count: 27000)
+    let exact = "-18446744073709551617"
+    let rawDecimal = NSDecimalNumber(string: exact, locale: Locale(identifier: "en_US_POSIX"))
+    let framed = try BackendRequest(id: "decimal", command: "save_editor_stage",
+                                    params: ["value": BackendValue(rawDecimal)]).encoded()
+    precondition(String(decoding: framed, as: UTF8.self).contains(#""value":"# + exact),
+                 "Foundation decimal must reach the Save codec without losing integer digits")
+
     a.send("1", "hello")
     a.send("2", "status")
     a.send("3", "set_gold", ["value": 5])
@@ -156,6 +163,16 @@ func exercise(_ executable: String, _ entry: String) throws {
     precondition(a.messages.count == 19)
     b.send("22", "connect")
     wait { b.messages.count == 2 }
+    // Raw Swift doubles must remain doubles, even when JSONEncoder would
+    // spell the value as 1. Also exercise the same rule in private files.
+    b.send("23", "set_gold", ["value": 1.0])
+    b.send("23", "set_gold", ["value": 1])
+    b.send("24", "set_gold", ["value": 2.0, "extra": [payload, "2.0"]])
+    b.send("25", "status")
+    wait { b.messages.count == 6 }
+    let codes = b.messages[2...4].map { ($0["error"] as? [String: Any])?["code"] as? String }
+    precondition(codes == ["invalid_value", "duplicate_conflict", "invalid_value"])
+    precondition((b.messages[5]["result"] as? [String: Any])?["gold"] as? Int == 0)
     b.stop()
 
     // Now enter through the production session. An uncertain mutation retires
@@ -178,6 +195,21 @@ func exercise(_ executable: String, _ entry: String) throws {
     wait { outcomes.count == 4 }
     precondition(outcomes == [true, false, false, true] && observed == 77)
     precondition(session.currentStatus.requiresTargetRestart)
+
+    // Offline Save requests use the same client queue but must not inherit
+    // the unrelated game's trust requirement. Exercise the typed Host encoder
+    // through the real Reference worker, including the largest allowed limit.
+    var limits: [Int] = []
+    for request in [TrainerSaveRequest.retention(maxCount: 9, maxBytes: 9_007_199_254_740_991), .list] {
+        let wire = request.wire
+        session.send(wire.command.rawValue, typedParameters: BackendTypedParameters(wire.params),
+                     operation: wire.command.rawValue, requiresTrustedTarget: false, reply: { reply in
+            let retention = reply.result?["retention"] as? [String: Any]
+            limits.append(retention?["maxBytes"] as? Int ?? -1)
+        })
+    }
+    wait { limits.count == 2 }
+    precondition(limits == [9_007_199_254_740_991, 9_007_199_254_740_991])
     session.stop()
     wait { !session.isStarted }
 }
@@ -309,6 +341,22 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
     manifest = module / "module.json"
     exercise_host(root, worker, manifest, env)
+
+    # Exact JSON numbers and replay identity survive the same dispatch as
+    # ordinary Reference commands. Dictionary insertion order is irrelevant.
+    wide = [-(2**63), 2**63 - 1, 2**64 - 1, True, False, None, {"n": "0"}]
+    echoed, duplicate, conflict, missing, explicit, rejected = worker_exchange(worker, manifest, home, [
+        {"id": "wide", "command": "status", "params": {"probe": "echo", "text": wide}},
+        {"id": "wide", "command": "status", "params": {"text": wide, "probe": "echo"}},
+        {"id": "wide", "command": "status", "params": {"probe": "echo", "text": [*wide, 0]}},
+        {"id": "omitted", "command": "status"},
+        {"id": "omitted", "command": "status", "params": {}},
+        {"id": "null", "command": "status", "params": None},
+    ])
+    assert echoed == duplicate and echoed["result"]["echo"] == wide
+    assert [type(value) for value in echoed["result"]["echo"]] == [int, int, int, bool, bool, type(None), dict]
+    assert conflict["error"]["code"] == explicit["error"]["code"] == "duplicate_conflict"
+    assert missing["ok"] and rejected["error"]["code"] == "invalid_request"
 
     # The adapter applies the command but returns a result the router cannot encode.
     # Reusing the request ID must settle from the receipt, not reset a later edit.

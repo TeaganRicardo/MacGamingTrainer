@@ -14,8 +14,14 @@ private struct BackupPolicy {
     }
 
     init(_ fields: SaveObject) throws {
-        guard let count = BackendFiles.integer(fields["maxCount"]), (1...10000).contains(count),
-              let bytes = BackendFiles.integer(fields["maxBytes"]), (1...9_007_199_254_740_991).contains(bytes) else {
+        guard let count = BackendFiles.integer(fields["maxCount"]), let bytes = BackendFiles.integer(fields["maxBytes"]) else {
+            throw SaveFailure.request("Invalid automatic backup limits.")
+        }
+        try self.init(maxCount: count, maxBytes: bytes)
+    }
+
+    init(maxCount count: Int, maxBytes bytes: Int) throws {
+        guard (1...10000).contains(count), (1...9_007_199_254_740_991).contains(bytes) else {
             throw SaveFailure.request("Invalid automatic backup limits.")
         }
         valid = true
@@ -47,7 +53,14 @@ extension CoreSaveService {
     }
 
     func configureRetention(_ params: SaveObject) throws -> SaveObject {
-        let policy = try BackupPolicy(params)
+        try persistRetention(BackupPolicy(params))
+    }
+
+    func configureRetention(maxCount: Int, maxBytes: Int) throws -> SaveObject {
+        try persistRetention(BackupPolicy(maxCount: maxCount, maxBytes: maxBytes))
+    }
+
+    private func persistRetention(_ policy: BackupPolicy) throws -> SaveObject {
         _ = try ensureStorage(create: true)
         var document = policy.fields
         document["schemaVersion"] = 1

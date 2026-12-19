@@ -46,12 +46,14 @@ def check(root, worker, manifest):
                     b'{"id":"zero","command":"set_gold","params":{"value":0}}\n'
                     b'{"id":"14","command":"set_gold","params":{"value":0}}\n'
                     b'{"id":"end","command":"status"}\n'
+                    b'{"id":"exp","command":"set_gold","params":{"value":1e0}}\n'
+                    b'{"id":"exp","command":"set_gold","params":{"value":1}}\n'
                     + frame("ec", echo) + frame("ec", echo, "ed"))
     with raw.open("rb") as stdin:
         result = subprocess.run([worker, manifest, "--game", module["id"]], env=env, cwd=root,
                                 stdin=stdin, capture_output=True, check=True, timeout=12)
     lines = result.stdout.splitlines(keepends=True)
-    assert len(lines) == 21 and all(len(line) <= 4096 for line in lines)
+    assert len(lines) == 23 and all(len(line) <= 4096 for line in lines)
     rows = [json.loads(line) for line in lines[:-2]]
     frames = [json.loads(line) for line in lines[-2:]]
     assert frames[0]["file"] != frames[1]["file"]
@@ -74,7 +76,8 @@ def check(root, worker, manifest):
     assert all(row["error"]["code"] == "invalid_request" for row in rows[7:11])
     assert [row["id"] for row in rows[7:11]] == [None, None, None, "10"]
     assert rows[11]["result"] == {"connected": True, "enabled": False, "gold": 0}
-    assert [row["result"]["gold"] for row in rows[12:]] == [0, 17, 0, 42, 0, 0, 42]
+    assert [row["result"]["gold"] for row in rows[12:19]] == [0, 17, 0, 42, 0, 0, 42]
+    assert [row["error"]["code"] for row in rows[19:]] == ["invalid_value", "duplicate_conflict"]
     assert rows[12] == rows[16] and rows[14] == rows[17]
     assert not list(session.glob("payload-*.json"))
 

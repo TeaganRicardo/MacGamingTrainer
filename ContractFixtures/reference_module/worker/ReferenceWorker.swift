@@ -1,4 +1,3 @@
-import CoreFoundation
 import Foundation
 
 typealias SelectedWorkerAdapter = ReferenceWorker
@@ -29,6 +28,21 @@ final class ReferenceWorker: WorkerAdapter {
         return WorkerReply(state, target: ["kind": "observation"])
     }
 
+    private struct Observation: Codable {
+        let connected: Bool
+        let enabled: Bool
+        let gold: Int?
+    }
+
+    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+        let reply = try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+        guard request.command == SelectedWorkerCommand.Gold.command.rawValue,
+              let connected = reply.payload["connected"] as? Bool, let enabled = reply.payload["enabled"] as? Bool,
+              let gold = reply.payload["gold"] as? Int else { return reply }
+        return TypedWorkerReply(body: Observation(connected: connected, enabled: enabled, gold: gold),
+                                target: .observation)
+    }
+
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
             return WorkerReply(try saves.dispatch(command, params: params))
@@ -42,12 +56,12 @@ final class ReferenceWorker: WorkerAdapter {
                 throw WorkerFailure("not_connected", "referenceFixture.error.notConnected")
             }
             let bounds = SelectedWorkerCommand.Gold.bounds
-            guard let value = params[SelectedWorkerCommand.Gold.valueParam] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
-                  !["f", "d"].contains(String(cString: value.objCType)), let amount = value as? Int, bounds.contains(amount) else {
+            guard let value = params[SelectedWorkerCommand.Gold.valueParam],
+                  case .integer(let amount) = try BackendValue(value), bounds.contains(Int(amount)) else {
                 throw WorkerFailure("invalid_value", "referenceFixture.error.goldRange",
                                     arguments: [String(bounds.lowerBound), String(bounds.upperBound)])
             }
-            gold = amount
+            gold = Int(amount)
         case SelectedWorkerCommand.SampleFeature.command:
             enabled = Self.truthy(params[SelectedWorkerCommand.SampleFeature.valueParam]
                                   ?? SelectedWorkerCommand.SampleFeature.defaultValue)

@@ -5,33 +5,31 @@ import Foundation
 final class WorkerRouter {
     private let adapter: any WorkerAdapter
     private let identity = WorkerConfiguration.identity
-    private let hello: WorkerReply
+    private let hello: TypedWorkerReply<BackendHello>
     private var receipts: [Data: (fingerprint: Data, reply: Data)] = [:]
     private var order: [Data] = []
 
     init(adapter: any WorkerAdapter) throws {
         self.adapter = adapter
-        hello = WorkerReply([
-            "backendVersion": WorkerConfiguration.backendVersion,
-            "hostProtocolVersion": identity.hostProtocolVersion,
-            "game": try JSONSerialization.jsonObject(with: Data(WorkerConfiguration.gameJSON.utf8)),
-        ])
+        let game = try JSONDecoder().decode(BackendFields.self, from: Data(WorkerConfiguration.gameJSON.utf8))
+        hello = TypedWorkerReply(body: BackendHello(backendVersion: WorkerConfiguration.backendVersion,
+            hostProtocolVersion: identity.hostProtocolVersion, game: game), target: .independent)
     }
 
     func errorReply(_ id: String?, _ failure: WorkerFailure, state: WorkerReply? = nil,
                     terminal: Bool = false) throws -> Data {
-        var message = identity.envelope(id, ok: false)
-        var detail = failure.fields
+        var detail = failure
         if terminal {
-            detail["outcomeUnknown"] = true
-            detail["terminal"] = true
+            detail.outcomeUnknown = true
+            detail.terminal = true
         }
-        message["error"] = detail
+        var evidence: BackendFields?
         if let state, JSONSerialization.isValidJSONObject(state.payload) {
-            message["state"] = state.payload
-            message["targetScope"] = state.target
+            evidence = try state.payload.mapValues(BackendValue.init)
         }
-        return try JSONSerialization.data(withJSONObject: message)
+        let target = evidence == nil ? nil : state.map { BackendTargetScope(evidence: $0.target) }
+        return try JSONEncoder().encode(BackendResult<BackendFields>(
+            id: id, identity: identity, targetScope: target, state: evidence, outcome: .failure(detail)))
     }
 
     static func validID(_ value: Any?) -> String? {
@@ -39,21 +37,24 @@ final class WorkerRouter {
         return id
     }
 
-    /// JSONSerialization writes 1.0 as 1. Keep the numeric kind as well:
-    /// set_gold accepts the integer but rejects the float.
-    private func fingerprint(_ request: [String: Any]) throws -> Data {
-        var data = try JSONSerialization.data(withJSONObject: request, options: .sortedKeys)
+    /// JSON encoders may write 1.0 as 1. Record numeric kinds in the same
+    /// canonical object order so those two mutations cannot share a receipt.
+    private func fingerprint(_ request: BackendFields) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        var data = try encoder.encode(request)
         data.append(0)
-        func numbers(_ item: Any) {
-            if let value = item as? NSNumber {
-                data.append(UInt8(bitPattern: value.objCType.pointee))
-            } else if let object = item as? [String: Any] {
-                for key in object.keys.sorted() { numbers(object[key]!) }
-            } else if let list = item as? [Any] {
-                list.forEach(numbers)
+        func numbers(_ item: BackendValue) {
+            switch item {
+            case .real: data.append(1)
+            case .integer, .unsigned: data.append(2)
+            case .object(let fields):
+                for key in fields.keys.sorted() { numbers(fields[key]!) }
+            case .array(let items): items.forEach(numbers)
+            default: break
             }
         }
-        numbers(request)
+        numbers(.object(request))
         return data
     }
 
@@ -63,7 +64,8 @@ final class WorkerRouter {
         }
         let key = Data(id.utf8)
         let wideIntegers = try payload.flatMap { try WideSaveIntegers(request, payload: $0) }
-        var stamp = try fingerprint(request)
+        let fields = try request.mapValues(BackendValue.init)
+        var stamp = try fingerprint(fields)
         if let wideIntegers {
             stamp.append(0)
             stamp.append(contentsOf: wideIntegers.witness.utf8)
@@ -80,20 +82,24 @@ final class WorkerRouter {
             return try errorReply(id, .invalid("command must be a non-empty string of at most 128 characters"),
                                   state: adapter.stateForError())
         }
-        guard var params = (request["params"] ?? [String: Any]()) as? [String: Any] else {
+        guard case .object(let params) = fields["params"] ?? .object([:]) else {
             return try errorReply(id, .invalid("params must be a JSON object"), state: adapter.stateForError())
         }
-        wideIntegers?.restoreIfInexact(in: &params)
         let reply: Data
         var dispatched = false
         do {
-            let result = command == "hello" ? hello : try adapter.dispatch(command, params: params, requestID: id)
+            let result: any WorkerResponse
+            if command == "hello" { result = hello }
+            else if let wideIntegers, !wideIntegers.exact {
+                // Out-of-range Save edits still need the owning codec's error.
+                var invalid = params.mapValues(\.foundation)
+                wideIntegers.restoreIfInexact(in: &invalid)
+                result = try adapter.dispatch(command, params: invalid, requestID: id)
+            } else {
+                result = try adapter.response(BackendRequest(id: id, command: command, params: params))
+            }
             dispatched = true
-            var message = identity.envelope(id, ok: true)
-            message["result"] = result.payload
-            message["targetScope"] = result.target
-            guard JSONSerialization.isValidJSONObject(message) else { throw CocoaError(.propertyListWriteInvalid) }
-            reply = try JSONSerialization.data(withJSONObject: message)
+            reply = try result.encode(id: id, identity: identity)
         } catch let failure as WorkerFailure {
             reply = try errorReply(id, failure, state: adapter.stateForError())
         } catch where dispatched {

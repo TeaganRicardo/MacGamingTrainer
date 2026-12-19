@@ -49,6 +49,7 @@ final class BackendClient {
         let admittedAt: TimeInterval
         let command: String
         let params: [String: Any]
+        let typedParameters: BackendTypedParameters?
         let operation: String
         let operationArguments: [String]
         let coalesceKey: String?
@@ -82,30 +83,12 @@ final class BackendClient {
             } else {
                 guard message["result"] == nil,
                       let detail = message["error"] as? [String: Any],
-                      let code = detail["code"] as? String,
-                      let presentation = detail["presentation"] as? String else { return nil }
-                let diagnostic = detail["diagnostic"] as? String
-                let recoveryPath = detail["recoveryPath"] as? String
-                let arguments = detail["arguments"] as? [String]
-                let outcomeUnknown = Self.jsonBoolean(detail["outcomeUnknown"])
-                let terminal = Self.jsonBoolean(detail["terminal"])
-                guard detail["diagnostic"] == nil || diagnostic != nil,
-                      detail["recoveryPath"] == nil || recoveryPath != nil,
-                      detail["arguments"] == nil || arguments != nil,
-                      detail["outcomeUnknown"] == nil || outcomeUnknown != nil,
-                      detail["terminal"] == nil || terminal != nil,
-                      code != "outcome_unknown" || outcomeUnknown != false else { return nil }
-
+                      let values = try? detail.mapValues(BackendValue.init),
+                      let error = try? JSONDecoder().decode(BackendFailure.self, from: JSONEncoder().encode(values))
+                else { return nil }
                 result = nil
-                failure = BackendFailure(
-                    code: code,
-                    presentation: presentation,
-                    diagnostic: diagnostic,
-                    recoveryPath: recoveryPath,
-                    presentationArguments: arguments ?? [],
-                    outcomeUnknown: outcomeUnknown ?? (code == "outcome_unknown")
-                )
-                self.terminal = terminal ?? false
+                failure = error
+                terminal = error.terminal
             }
         }
 
@@ -200,6 +183,7 @@ final class BackendClient {
     func send(
         _ command: String,
         params: [String: Any] = [:],
+        typedParameters: BackendTypedParameters? = nil,
         operation: String,
         operationArguments: [String] = [],
         coalesceKey: String? = nil,
@@ -225,11 +209,13 @@ final class BackendClient {
             completion?(false)
             return
         }
+        let id = UUID().uuidString
         let request = Request(
-            id: UUID().uuidString,
+            id: id,
             admittedAt: admissionStarted,
             command: command,
             params: params,
+            typedParameters: typedParameters,
             operation: operation,
             operationArguments: operationArguments,
             coalesceKey: coalesceKey,
@@ -321,7 +307,8 @@ final class BackendClient {
         let sendStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
         scheduleTimeout(for: request)
         onLog?("request \(request.command) · \(request.id) · timeout=\(String(format: "%.1f", request.timeout))s")
-        process.send(["id": request.id, "command": request.command, "params": request.params]) { [weak self] failure in
+        process.send(id: request.id, command: request.command, params: request.params,
+                     typedParameters: request.typedParameters) { [weak self] failure in
             guard let self, self.current?.id == request.id, !self.terminalFailureReported else { return }
             BackendOperationProfile.emit("host.request_encode_write", id: request.id, command: request.command,
                 seconds: BackendOperationProfile.now() - sendStarted, log: self.onLog)

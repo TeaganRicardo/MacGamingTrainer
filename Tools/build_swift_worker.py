@@ -23,6 +23,7 @@ def shared_worker_sources() -> list[Path]:
     """Runtime and backend inputs shared by direct and SwiftPM workers."""
     runtime = ROOT / "Sources/Core/Runtime"
     sources = [runtime / "TrainerJSON.swift", runtime / "BackendWire.swift", runtime / "TrainerTargetExecutable.swift"]
+    sources.append(ROOT / "Sources/Core/Save/TrainerSaveRequest.swift")
     sources.extend(path for path in runtime_source_files(ROOT, ROOT / "Sources/Backend") if path.suffix == ".swift")
     return sources
 
