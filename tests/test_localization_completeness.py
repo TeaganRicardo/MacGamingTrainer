@@ -77,8 +77,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-localization-scan-") as temporary:
         fixture.write_text("# fixture\n", encoding="utf-8")
     assert set(module_source_paths(project)) == {direct, module_code}
 
-# An absent backend maps to the module root for packaging, but must not make
-# test strings and undeclared data part of the localization contract.
+# Module localization covers frontend and worker Swift plus declared Lua,
+# not test sources or undeclared runtime files.
 with tempfile.TemporaryDirectory(prefix="mgt-localization-roots-") as temporary:
     project = Path(temporary)
     module = create_swift_project(project)
@@ -120,10 +120,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-localization-roots-") as temporary:
         require_missing(module / "frontend/Probe.swift", "referenceFixture.frontendMissing", 'let label = "{key}"')
         require_missing(module / "worker/Probe.swift", "referenceFixture.workerMissing", 'let label = "{key}"')
         require_missing(declared, "referenceFixture.luaMissing", 'return "{key}"')
-        (module / "legacy").mkdir()
-        raw["backend"] = {"sourceDirectory": "legacy", "adapter": f"games.{MODULE_ID}.adapter:Fixture"}
-        manifest.write_text(json.dumps(raw), encoding="utf-8")
-        require_missing(module / "legacy/adapter.py", "referenceFixture.legacyMissing", 'KEY = "{key}"')
         scan()
 
 
