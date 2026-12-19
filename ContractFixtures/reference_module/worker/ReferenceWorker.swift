@@ -36,7 +36,9 @@ final class ReferenceWorker: WorkerAdapter {
 
     func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
         let reply = try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
-        guard request.command == SelectedWorkerCommand.Gold.command.rawValue else { return reply }
+        guard request.command == SelectedWorkerCommand.Gold.command.rawValue,
+              let connected = reply.payload["connected"] as? Bool, let enabled = reply.payload["enabled"] as? Bool,
+              let gold = reply.payload["gold"] as? Int else { return reply }
         return TypedWorkerReply(body: Observation(connected: connected, enabled: enabled, gold: gold),
                                 target: .observation)
     }

@@ -438,7 +438,7 @@ extension Hades2SaveCodec {
         guard let expected = storyHash else {
             throw WorkerFailure("invalid_request", "hades2.saveEditor.error.evidenceUnavailable")
         }
-        return investigationPages.evidence(installation, expected: expected, read: readInvestigationFile)
+        return investigationPages.evidence(installation, expected: expected, read: readInstalledSource)
             .page(file: file, language: language, search: search, filter: filter,
                   offset: offset, limit: limit, includeUnobserved: includeUnobserved)
     }
@@ -451,13 +451,13 @@ extension Hades2SaveCodec {
         let scene = String(id.dropFirst("investigate:".count))
         if !scene.hasPrefix("quest:") {
             return try InvestigationEvidence(InvestigationInputs(installation), expected: expected,
-                                             scope: .scenes(scene), read: readInvestigationFile)
+                                             scope: .scenes(scene), read: readInstalledSource)
                 .sceneDetail(scene, file: file, language: language)
         }
         let name = String(scene.dropFirst("quest:".count))
         guard Self.questIDs.contains(where: { $0.utf8.elementsEqual(name.utf8) }) else { throw Hades2SaveAdvanced.invalid }
         let title = text?.locationName(name, language) ?? (language == "zh-CN" ? "任务 · " : "Quest · ") + name
-        return try InvestigationEvidence(InvestigationInputs(installation), expected: expected, read: readInvestigationFile)
+        return try InvestigationEvidence(InvestigationInputs(installation), expected: expected, read: readInstalledSource)
             .questDetail(name, file: file, title: title, language: language)
     }
 }

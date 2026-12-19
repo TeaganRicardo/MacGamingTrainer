@@ -43,6 +43,10 @@ SWIFT_PROBES = r"""
         case "exit": exit(7)
         case "hold": sleep(30)
         case "echo": return WorkerReply(["echo": params["text"]!])
+        case "unencodable":
+            _ = try dispatch(command, params: ["value": params["value"]!], requestID: requestID)
+            currentError = WorkerReply(["gold": Double.nan])
+            return WorkerReply(["gold": Double.nan])
         case "unknown":
             _ = try dispatch(command, params: ["value": params["value"]!], requestID: requestID)
             currentError = WorkerReply(["gold": gold], target: ["kind": "process", "pid": 42])
@@ -320,6 +324,27 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     assert [type(value) for value in echoed["result"]["echo"]] == [int, int, int, bool, bool, type(None), dict]
     assert conflict["error"]["code"] == explicit["error"]["code"] == "duplicate_conflict"
     assert missing["ok"] and rejected["error"]["code"] == "invalid_request"
+
+    # The adapter applies the command but returns a result the router cannot encode.
+    # Reusing the request ID must settle from the receipt, not reset a later edit.
+    unencodable = {"id": "unencodable", "command": "set_gold", "params": {"value": 72, "probe": "unencodable"}}
+    connected, failure, first, changed, replay, last = worker_exchange(
+        worker, manifest, root / "reply-encoding", [
+            {"id": "connect", "command": "connect"},
+            unencodable,
+            {"id": "first", "command": "status"},
+            {"id": "change", "command": "set_gold", "params": {"value": 91}},
+            unencodable,
+            {"id": "last", "command": "status"},
+        ],
+    )
+    assert connected["ok"] and first["result"]["gold"] == 72
+    assert failure["id"] == "unencodable" and failure["ok"] is False and "state" not in failure
+    assert failure["error"]["code"] == "outcome_unknown"
+    assert failure["error"]["outcomeUnknown"] is True and failure["error"]["terminal"] is True
+    assert changed["result"]["gold"] == 91 and last["result"]["gold"] == 91
+    assert replay == failure
+    print("reference_swift_worker_reply_encoding_ok")
 
     # Kill the worker after reserving a mutation, then restart with the same
     # home and synthetic lifetime. Unknown is a durable receipt, not a replay.

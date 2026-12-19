@@ -1,0 +1,408 @@
+import Foundation
+import Observation
+import TrainerCore
+
+/// The snapshot contains only the values reported by the worker. Pending
+/// requests are a separate layer, so omitted keys cannot acknowledge an edit.
+@MainActor
+private struct DeadCellsSettingsSnapshot {
+    let dropChances: [String: Int]
+    let multipliers: [DeadCellsLocalMultiplier: Double]
+    let cells: Int?
+    let toggles: [String: Bool]
+    let health: Bool?
+    let speed: Double?
+
+    init(_ desired: [String: Any]) {
+        dropChances = Dictionary(uniqueKeysWithValues: DeadCellsCheats.runSettings.compactMap { field in
+            (desired[field.id] as? Int).map { (field.id, $0) }
+        })
+        multipliers = Dictionary(uniqueKeysWithValues: DeadCellsLocalMultiplier.allCases.compactMap { field in
+            (desired[field.rawValue] as? NSNumber).map { (field, $0.doubleValue) }
+        })
+        cells = desired["cellsMultiplier"] as? Int
+        toggles = desired.compactMapValues { $0 as? Bool }
+        health = desired[DeadCellsCheats.infiniteHealth.id] as? Bool
+        speed = (desired[DeadCellsCheats.gameSpeed.id] as? NSNumber)?.doubleValue
+    }
+}
+
+@MainActor
+@Observable
+final class DeadCellsDesiredSettings {
+    var numericControlsExpanded = false
+    var liveRefresh: TrainerRefreshEdit<DeadCellsModel.ValueEdit>?
+
+    /// The worker reports a complete durable snapshot. Never rebuild it from
+    /// visible controls: they may contain queued edits or one-shot values.
+    @ObservationIgnored private(set) var acknowledgedSettings: [String: Any]?
+    /// What the backend last reported.
+    private(set) var infiniteHealth = false
+    private(set) var acknowledgedGameSpeed = DeadCellsGameSpeed.defaultValue
+    fileprivate var desiredDropChances: [String: Int] = [:]
+    fileprivate var desiredMultipliers: [DeadCellsLocalMultiplier: Double] = [:]
+    fileprivate var desiredCellsMultiplier = 1
+    /// Queued desired edits; each request settles only its own entry.
+    fileprivate var pendingInfiniteHealth: TrainerDesiredIntents<Bool>?
+    fileprivate var desiredToggles: [String: Bool] = [:]
+    fileprivate var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
+    fileprivate var pendingGameSpeed: TrainerDesiredIntents<Double>?
+    fileprivate var pendingMultipliers: [DeadCellsLocalMultiplier: TrainerDesiredIntents<Double>] = [:]
+    fileprivate var pendingCellsMultiplier: TrainerDesiredIntents<Int>?
+    fileprivate var pendingDropChances: [String: TrainerDesiredIntents<Int>] = [:]
+
+    func apply(_ desired: [String: Any]) {
+        let snapshot = DeadCellsSettingsSnapshot(desired)
+        acknowledgedSettings = desired
+        for (field, value) in snapshot.dropChances where value != desiredDropChances[field] {
+            desiredDropChances[field] = value
+        }
+        for (field, value) in snapshot.multipliers where value != desiredMultipliers[field] {
+            desiredMultipliers[field] = value
+        }
+        if let value = snapshot.cells, value != desiredCellsMultiplier { desiredCellsMultiplier = value }
+        if desiredToggles != snapshot.toggles { desiredToggles = snapshot.toggles }
+        if let value = snapshot.health, value != infiniteHealth { infiniteHealth = value }
+        if let value = snapshot.speed, value != acknowledgedGameSpeed { acknowledgedGameSpeed = value }
+    }
+
+    func retireRun() { pendingMultipliers.removeAll() }
+
+    func retireWorker() {
+        // Only accepted settings outlive the worker. Its queue and live
+        // observation belong to the retired session.
+        pendingInfiniteHealth = nil
+        pendingGameSpeed = nil
+        pendingMultipliers = [:]
+        pendingCellsMultiplier = nil
+        pendingDropChances = [:]
+        pendingToggles = [:]
+    }
+}
+
+extension DeadCellsModel {
+    // Only the focused editor remains interactive during Refresh. Keep its
+    // commit local until the reply confirms which run still owns it.
+    enum ValueEdit {
+        case value(String, Double)
+        case ammo(Int, slot: String, token: Int)
+        case multiplier(DeadCellsLocalMultiplier, Double)
+        case cellsMultiplier(Int)
+    }
+
+    func commitValueEdit(_ edit: ValueEdit) {
+        if let liveRefresh = settings.liveRefresh, canKeepLiveDraft {
+            if case let .value(field, value) = edit, value == liveValue(field) { return }
+            liveRefresh.hold(edit, generation: editGeneration)
+            return
+        }
+        switch edit {
+        case let .value(field, value): setLiveValue(field, value: value)
+        case let .ammo(value, slot, token): setLiveAmmo(value, slot: slot, token: token)
+        case let .multiplier(field, value): setLocalMultiplier(field, value)
+        case let .cellsMultiplier(value): setCellsMultiplier(value)
+        }
+    }
+
+    var canKeepLiveDraft: Bool {
+        settings.liveRefresh != nil && liveReady && admission.issue(for: DeadCellsCommand.liveSet, connected: true) == nil
+    }
+
+    /// A desired edit queues behind requests in flight, so only Core's answer
+    /// holds it back.
+    var desiredUnavailableReason: TrainerTextToken? {
+        if liveReady { return unavailableReason(.liveSet) }
+        return admission.issue(for: DeadCellsCommand.setDesired, connected: false)
+    }
+
+    var liveValueUnavailableReason: TrainerTextToken {
+        liveReady ? .init(key: "deadcells.status.notAvailableInRun") : connectionDetailText
+    }
+
+    /// Live controls reflect native readback. Before a run, the same rows
+    /// edit the player's stored desired settings without marking them active.
+    var infiniteHealthEnabled: Bool {
+        liveReady ? live?.flag("lifeLock") == true : settings.pendingInfiniteHealth?.visible ?? settings.infiniteHealth
+    }
+    var gameSpeedRange: ClosedRange<Double> { DeadCellsGameSpeed.range }
+    var gameSpeed: Double {
+        liveReady ? liveValue("gameSpeed") ?? DeadCellsGameSpeed.defaultValue
+            : settings.pendingGameSpeed?.visible ?? settings.acknowledgedGameSpeed
+    }
+
+    func gameSpeedText(_ value: Double) -> String {
+        let tenths = value * 10
+        if abs(tenths.rounded() - tenths) > 0.0001 {
+            return String(format: "%.2f", value)
+        }
+        return DeadCellsGameSpeed.text(value)
+    }
+
+    private func normalizedMultiplier(_ value: Double) -> Double {
+        (value * 100).rounded() / 100
+    }
+
+    func liveValue(_ field: String) -> Double? {
+        liveReady ? live?.value(field) : nil
+    }
+
+    func liveValueUnavailableReason(_ field: String) -> TrainerTextToken? {
+        guard liveValue(field) != nil else { return liveValueUnavailableReason }
+        return unavailableReason(.liveSet)
+    }
+
+    func setLiveValue(_ field: String, value: Double) {
+        guard value.isFinite, let current = liveValue(field), current != value else { return }
+        if let integer = Int(exactly: value) {
+            setLive(field, value: integer, operation: "host.refreshStatus")
+        } else {
+            setLive(field, value: value, operation: "host.refreshStatus")
+        }
+    }
+
+    func setLiveAmmo(_ value: Int, slot: String, token: Int) {
+        guard liveReady, unavailableReason(.liveSet) == nil, let runID = live?.runId,
+              let ammo = live?.ammunition?[slot], ammo.token == token,
+              (0...ammo.capacity).contains(value), ammo.current != value else { return }
+        send(.liveAmmo(runID: runID, slot: slot, token: token, value: value), operation: DeadCellsWorkbench.ammo.titleKey)
+    }
+
+    func setLive(
+        _ field: String, value: Any, operation: String, announceSuccess: Bool = true,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        guard liveReady, unavailableReason(.liveSet) == nil else { completion?(false); return }
+        send(.liveSet(field: field, value: value), operation: operation, announceSuccess: announceSuccess,
+             completion: completion)
+    }
+
+    private func nativeToggleField(_ id: String) -> String {
+        switch id {
+        case "invincibility": "invincible"
+        case "infiniteFlasks": "unlimitedFlasks"
+        case "freezeTimer": "stopGameTime"
+        default: id
+        }
+    }
+
+    func liveToggleUnavailableReason(_ id: String) -> TrainerTextToken? {
+        if !liveReady { return desiredUnavailableReason }
+        return live?.flag(nativeToggleField(id)) != nil ? unavailableReason(.liveSet) : liveValueUnavailableReason
+    }
+
+    private func desiredToggle(_ field: String) -> Bool {
+        settings.pendingToggles[field]?.visible ?? settings.desiredToggles[field] ?? false
+    }
+
+    func liveTogglePresentation(_ id: String) -> TrainerFeaturePresentation {
+        let field = nativeToggleField(id)
+        let issue = liveToggleUnavailableReason(id)
+        let observed = liveReady && live?.flag(field) == true
+        let equipped = id != "rapidFire" && id != "infiniteAmmo" || liveEquipment.contains { item in
+            guard item.slot == "weapon1" || item.slot == "weapon2" else { return false }
+            if id == "rapidFire" { return item.ranged }
+            return ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow", "FrostBow", "HeavyBow", "MarkBow", "DualBow", "MagicBow", "Blowgun", "SonicCrossbow", "ThrowingKnife", "BulletBlade", "FrostCrossBow"].contains(item.itemId)
+        }
+        return .init(
+            acknowledged: liveReady ? observed : settings.desiredToggles[field] ?? false,
+            pending: liveReady ? nil : settings.pendingToggles[field],
+            connected: liveReady,
+            observedActive: observed && equipped,
+            dormant: observed && !equipped,
+            canActivate: liveReady && issue == nil,
+            unavailableReason: issue
+        )
+    }
+
+    func toggleLiveFeature(_ id: String) {
+        let field = nativeToggleField(id)
+        guard liveToggleUnavailableReason(id) == nil,
+              let function = DeadCellsCheats.catalog.definition(id: id), function.kind == .toggle else { return }
+        if liveReady, let state = live?.flag(field) {
+            setLive(field, value: !state, operation: function.label.rawKey)
+            return
+        }
+        let value = !desiredToggle(field)
+        let requestID = TrainerDesiredIntents.enqueue(
+            value, in: &settings.pendingToggles[field], acknowledged: settings.desiredToggles[field] ?? false
+        )
+        send(.setDesiredToggle(field: field, value: value), operation: function.label.rawKey, completion: { [weak self] _ in
+            if let self { TrainerDesiredIntents.settle(requestID, in: &self.settings.pendingToggles[field]) }
+        })
+    }
+
+    var freezeTimerUnavailableReason: TrainerTextToken? { liveToggleUnavailableReason("freezeTimer") }
+    var freezeTimerPresentation: TrainerFeaturePresentation { liveTogglePresentation("freezeTimer") }
+    func toggleFreezeTimer() { toggleLiveFeature("freezeTimer") }
+
+    // MARK: Desired settings
+
+    func setInfiniteHealth(_ value: Bool) {
+        if liveReady {
+            setLive("lifeLock", value: value, operation: value ? "host.feature.enable" : "host.feature.disable")
+            return
+        }
+        // Queue first: a request refused before it is sent settles here too.
+        let requestID = TrainerDesiredIntents.enqueue(value, in: &settings.pendingInfiniteHealth, acknowledged: settings.infiniteHealth)
+        send(
+            .setInfiniteHealth(value),
+            operation: value ? "host.feature.enable" : "host.feature.disable",
+            completion: { [weak self] _ in
+                // The reply has been applied; only this request's entry retires.
+                if let self { TrainerDesiredIntents.settle(requestID, in: &self.settings.pendingInfiniteHealth) }
+            }
+        )
+    }
+
+    @discardableResult
+    func setGameSpeed(_ rawValue: Double, completion: ((Bool) -> Void)? = nil) -> Bool {
+        guard desiredUnavailableReason == nil, gameSpeedRange.contains(rawValue) else { return false }
+        let value = normalizedMultiplier(rawValue)
+        guard abs(gameSpeed - value) >= 0.0001 else { return false }
+        if liveReady {
+            setLive("gameSpeed", value: value, operation: "deadcells.status.updatingGameSpeed",
+                    announceSuccess: false, completion: completion)
+            return true
+        }
+        let requestID = TrainerDesiredIntents.enqueue(value, in: &settings.pendingGameSpeed, acknowledged: settings.acknowledgedGameSpeed)
+        send(
+            .setGameSpeed(value),
+            operation: "deadcells.status.updatingGameSpeed",
+            announceSuccess: false,
+            completion: { [weak self] success in
+                if let self { TrainerDesiredIntents.settle(requestID, in: &self.settings.pendingGameSpeed) }
+                completion?(success)
+            }
+        )
+        return true
+    }
+
+    func localMultiplier(_ field: DeadCellsLocalMultiplier) -> Double {
+        // An edit is visible until its receipt; the observed row stays authoritative.
+        if case let .multiplier(key, value) = settings.liveRefresh?.heldValue(generation: editGeneration), key == field {
+            return normalizedMultiplier(value)
+        }
+        return settings.pendingMultipliers[field]?.visible ?? (liveReady ? liveValue(field.rawValue) : settings.desiredMultipliers[field]) ?? 1.0
+    }
+
+    func localMultiplierUnavailableReason(_ field: DeadCellsLocalMultiplier) -> TrainerTextToken? {
+        liveReady ? liveValueUnavailableReason(field.rawValue) : desiredUnavailableReason
+    }
+
+    func setLocalMultiplier(_ field: DeadCellsLocalMultiplier, _ rawValue: Double) {
+        guard DeadCellsLocalMultiplier.range.contains(rawValue) else { return }
+        let value = normalizedMultiplier(rawValue)
+        let current = localMultiplier(field)
+        guard value != current else { return }
+        guard localMultiplierUnavailableReason(field) == nil else { return }
+        let request: DeadCellsRequest = liveReady
+            ? .liveSet(field: field.rawValue, value: value) : .setLocalMultiplier(field, value)
+        let requestID = TrainerDesiredIntents.enqueue(value, in: &settings.pendingMultipliers[field], acknowledged: current)
+        send(request, operation: "deadcells.feature.\(field.rawValue)", announceSuccess: false, completion: { [weak self] _ in
+            if let self { TrainerDesiredIntents.settle(requestID, in: &self.settings.pendingMultipliers[field]) }
+        })
+    }
+
+    var cellsMultiplier: Int {
+        liveReady ? (liveValue("cellsMultiplier").flatMap(Int.init(exactly:)) ?? 1)
+            : settings.pendingCellsMultiplier?.visible ?? settings.desiredCellsMultiplier
+    }
+
+    var cellsMultiplierRange: ClosedRange<Int> { 1 ... 20 }
+
+    var cellsMultiplierUnavailableReason: TrainerTextToken? {
+        liveReady ? liveValueUnavailableReason("cellsMultiplier") : desiredUnavailableReason
+    }
+
+    func setCellsMultiplier(_ value: Int) {
+        guard cellsMultiplierRange.contains(value), value != cellsMultiplier, cellsMultiplierUnavailableReason == nil else {
+            return
+        }
+        let operation = "deadcells.field.cellsMultiplier"
+        if liveReady {
+            setLive("cellsMultiplier", value: value, operation: operation, announceSuccess: false)
+            return
+        }
+        let requestID = TrainerDesiredIntents.enqueue(
+            value, in: &settings.pendingCellsMultiplier, acknowledged: settings.desiredCellsMultiplier
+        )
+        send(.setCellsMultiplier(value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+            if let self { TrainerDesiredIntents.settle(requestID, in: &self.settings.pendingCellsMultiplier) }
+        })
+    }
+
+    func dropChance(_ field: String) -> Int {
+        liveReady ? (liveValue(field).flatMap(Int.init(exactly:)) ?? -1)
+            : settings.pendingDropChances[field]?.visible ?? settings.desiredDropChances[field] ?? -1
+    }
+
+    func dropChanceUnavailableReason(_ field: String) -> TrainerTextToken? {
+        liveReady ? liveValueUnavailableReason(field) : desiredUnavailableReason
+    }
+
+    func setDropChance(_ field: String, _ value: Int) {
+        guard (-1...100).contains(value), value != dropChance(field), dropChanceUnavailableReason(field) == nil else { return }
+        let operation = "deadcells.field.\(field)"
+        if liveReady {
+            setLive(field, value: value, operation: operation, announceSuccess: false)
+            return
+        }
+        let requestID = TrainerDesiredIntents.enqueue(
+            value, in: &settings.pendingDropChances[field], acknowledged: settings.desiredDropChances[field] ?? -1
+        )
+        send(.setDropChance(field: field, value: value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+            if let self { TrainerDesiredIntents.settle(requestID, in: &self.settings.pendingDropChances[field]) }
+        })
+    }
+
+    /// Validates a finished Game Speed field edit once; no keystroke commits.
+    func gameSpeedCompletion(
+        _ completion: TrainerTextField.Completion,
+        localization: TrainerLocalizationStore
+    ) -> String {
+        guard completion.changed else { return completion.text }
+        let current = gameSpeedText(gameSpeed)
+        if let reason = desiredUnavailableReason {
+            return completion.rejected(message: localization.string(reason), restoring: current)
+        }
+        let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Double(raw), gameSpeedRange.contains(value) else {
+            let message = liveReady ? "deadcells.error.liveGameSpeedRange" : "deadcells.error.gameSpeedRange"
+            return completion.rejected(message: localization.string(message), restoring: current)
+        }
+        setGameSpeed(value)
+        return gameSpeedText(gameSpeed)
+    }
+
+    func featurePresentation(_ cheat: TrainerCheatDefinition) -> TrainerFeaturePresentation {
+        if cheat.kind == .toggle && cheat.id != DeadCellsCheats.infiniteHealth.id {
+            return liveTogglePresentation(cheat.id)
+        }
+        let supported = cheat.id == DeadCellsCheats.infiniteHealth.id
+        let observed = liveReady && live?.flag("lifeLock") == true
+        return TrainerFeaturePresentation(
+            acknowledged: liveReady ? observed : settings.infiniteHealth,
+            pending: liveReady ? nil : settings.pendingInfiniteHealth,
+            supported: supported,
+            connected: connected,
+            observedActive: observed,
+            canActivate: connected,
+            unavailableReason: desiredUnavailableReason
+        )
+    }
+
+    func toggle(_ cheat: TrainerCheatDefinition) {
+        guard cheat.kind == .toggle else { return }
+        if cheat.id == DeadCellsCheats.infiniteHealth.id {
+            setInfiniteHealth(!infiniteHealthEnabled)
+        } else {
+            toggleLiveFeature(cheat.id)
+        }
+    }
+
+    func disableAll() {
+        let request: DeadCellsRequest = liveReady ? .liveResetAll : .disableAll
+        guard unavailableReason(request.command) == nil else { return }
+        send(request, operation: "host.disableAll")
+    }
+}

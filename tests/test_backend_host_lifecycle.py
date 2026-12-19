@@ -2,6 +2,7 @@
 
 import json
 import os
+import select
 from pathlib import Path
 import shutil
 import signal
@@ -266,6 +267,20 @@ class BackendHostLifecycle(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn(expected, proc.stdout)
+
+    def test_target_ownership_across_hosts(self):
+        with tempfile.TemporaryDirectory(prefix="mgt-host-lease-") as directory:
+            args = [self.binary, "ownership", directory, "fixture.one"]
+            with subprocess.Popen([*args, "hold"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as owner:
+                try:
+                    self.assertTrue(select.select([owner.stdout], [], [], 10)[0], "owner did not acquire its lease")
+                    self.assertEqual(owner.stdout.readline().strip(), "acquired")
+                    self.run_case(args[1:], f"occupied:{owner.pid}")
+                    self.run_case(["ownership", directory, "fixture.two"], "acquired")
+                finally:
+                    owner.communicate(input="release\n", timeout=10)
+                self.assertEqual(owner.returncode, 0)
+            self.run_case(args[1:], "acquired")
 
     def test_client_reliability(self):
         with tempfile.TemporaryDirectory(prefix="mgt-async-client-") as root:
