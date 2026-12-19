@@ -28,6 +28,12 @@ from fixtures.hades2_journey_reader import read_save
 from hades2_save_fixture_build import compile_save_fixture
 from hades2_save_adoption import exercise as check_offline_adoption
 from hades2_dialogue_reset_journey import exercise as check_dialogue_reset
+from hades2_save_command_contract import exercise as check_command_contract
+from hades2_save_entity_workspace import exercise as check_entity_workspace
+from hades2_save_field_meanings import exercise as check_field_meanings
+from hades2_save_history import exercise as check_history
+from hades2_save_narrative_edits import exercise as check_narrative_edits
+from hades2_save_quest_workflow import exercise as check_quest_workflow
 
 
 def _launch_save_journey(
@@ -308,7 +314,8 @@ def _run_container_journey(binary: Path) -> None:
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_dir:
     binary = Path(build_dir) / "hades2-save-journeys"
-    compile_save_fixture(binary.with_name("hades2-save-worker"), [FIXTURES / "Hades2JourneyWorker.swift"], jsonl=True)
+    worker = binary.with_name("hades2-save-worker")
+    compile_save_fixture(worker, [FIXTURES / "Hades2JourneyWorker.swift"], jsonl=True)
     compile_swift_test(
         games=("hades2",),
         harness_sources=[
@@ -324,16 +331,22 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         cwd=ROOT,
     )
     failures: list[str] = []
-    for name, fn in (
-        ("adoption", lambda ui: check_offline_adoption(ui.with_name("hades2-save-worker"))),
-        ("dialogue_reset", lambda ui: check_dialogue_reset(ui.with_name("hades2-save-worker"))),
-        ("editor", _run_editor_journey),
-        ("advanced", _run_advanced_journey),
-        ("record", _run_record_journey),
-        ("container", _run_container_journey),
+    for name, fn, executable in (
+        ("adoption", check_offline_adoption, worker),
+        ("dialogue_reset", check_dialogue_reset, worker),
+        ("command_contract", check_command_contract, worker),
+        ("entity_workspace", check_entity_workspace, worker),
+        ("field_meanings", check_field_meanings, worker),
+        ("history", check_history, worker),
+        ("narrative_edits", check_narrative_edits, worker),
+        ("quest_workflow", check_quest_workflow, worker),
+        ("editor", _run_editor_journey, binary),
+        ("advanced", _run_advanced_journey, binary),
+        ("record", _run_record_journey, binary),
+        ("container", _run_container_journey, binary),
     ):
         try:
-            fn(binary)
+            fn(executable)
         except (Exception, SystemExit) as exc:
             print(f"FAILED hades2 save journey {name}: {exc}", file=sys.stderr, flush=True)
             failures.append(f"{name}: {exc}")

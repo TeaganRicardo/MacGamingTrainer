@@ -17,34 +17,37 @@ mailbox is synthetic; these checks are not a real-game qualification.
 | Swift-only Reference, Headless Host tooling and strict delivered ZIP verification | [#1855](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1855) (`2406bc82`); [Linux](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50325796821) and [macOS, including Core/Reference and the signed archive](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50325796804). |
 | Independent Hades I/II Save and connected-state fixtures; Dead Cells offline and Swift host-flow fixtures | [#1856](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1856) (`48daaed6`) and [#1857](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1857) (`145d25fc`); [Hades macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50326359598) and [Dead Cells macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50337647707). |
 
-**Current layout.** The three shipping manifests and Reference use a declarative
-command contract and Swift worker. None declares a Python adapter or backend
-source directory. The product stages only declared resources, not a Python
-layout marker. A packaging regression stages all seven nonempty selections of
-the three shipping games with the old trees absent and compares files to their
-declared source bytes. These are staging checks, not new signed-archive runs.
-`Sources/Backend/` is the active Swift implementation. Packaged destinations
-such as Hades’ `backend/runtime.lua` are resources, not checkout directories.
+**Shipped layout.** [#1869](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1869)
+landed at `60d03a3e`. The three shipping manifests and Reference declare Swift
+workers and resources, not a Python adapter, provider, or source directory.
+The [passive validator](../../../tests/test_passive_module_validation.py)
+stages all seven nonempty game selections without the old directories. Those
+checks compare file paths and bytes, not signatures. The
+[hosted unified App job](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50426089296/job/155587985601)
+separately verified the signed artifact. `Sources/Backend/` is active Swift;
+`backend/runtime.lua` in a package is a resource destination, not a source
+directory.
 
-**Remaining comparison code.** An AST comparison against the merged #1859 baseline
-(`864b42c3`) scanned tracked
-`Tools/`, `tests/`, and each module’s `tools/` and `tests/`. Files directly
-importing `core`, `games`, or `debugger` (including submodules) fell from 100
-to 90, and import sites from 398 to 354. The remaining files are
-6 shared tests/helpers, 24 Hades, 52 Hades II and 5 Dead Cells tests/helpers,
-plus 3 Dead Cells developer tools. This counts files, not scheduled tests, and
-does not include dynamic imports or path-only dependencies. Do not remove the
-old source trees or suppress the remaining checks on the strength of a
-Python-free App alone. The Reference template has no legacy source tree.
+**Remaining comparison code.** An AST scan of tracked `Tools/`, `tests/`, and
+module `tools/` and `tests/` counts direct imports of `core`, `games` and
+`debugger`, including submodules. Main before #1869 (`1bdc306a`) had 100 files
+and 398 sites; the merged layout (`60d03a3e`) has 90 and 355. This fixture
+batch brings the count to 80 and 324: 4 shared tests/helpers, 24 Hades,
+44 Hades II and 5 Dead Cells tests/helpers, plus 3 active Dead Cells tools.
+The count is not a number of scheduled tests and excludes indirect and
+path-only dependencies. In particular, the opt-in version rollback still
+uses its separate historical checkout; the current sample writer does not.
+Remaining Python tests and developer tools are distinct from the shipped
+Swift runtime.
 
-For Hades II, the offline profile fixture checks 215 frozen historical reply
-envelopes and the matching persisted documents. The native schema fixture
-checks retired one-shot fields across eight versions and verifies a legacy
-profile is read without rewriting its bytes. The original connected teardown
+In #1869, the Hades II offline profile fixture checks 215 frozen historical
+reply envelopes and the matching persisted documents without running the retired
+peer. The native schema fixture checks retired one-shot fields across eight
+versions and reads an old profile without rewriting its bytes. The original connected teardown
 and routing checks remain separate. The native Save UI journeys now use the
 Swift Save-only worker with a separately authored SGB1 input and reader.
 
-[#1727](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1727) tracks
+[#1727](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1727) closed
 the shipping layout. [#1728](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1728)
 tracks remaining callers and physical source deletion.
 [#1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) is
@@ -135,12 +138,12 @@ Shared Hades consumers for #1528 (names under `tests/` and
   checks correlated chamber refusals and unresolved journals on the active
   Swift receipt path; the retired LLDB expression-text parser is no longer
   exercised.
-- `lua_recovery_contract_helper` → `test_hades_runtime_recovery_contract`;
-  `mailbox_rendezvous_control_fixture` → `test_hades_rendezvous_control_failures`.
-  Retain durable unknown after restart, explicit clears and no resend.
-- `persistence_test_helpers` → `test_hades_persistence_and_profiles`;
-  `save_transaction_fixture` → `test_hades_save_workspace` / `check_recovery`.
-  Exercise older/newer schemas, interruption, recovery copies and exact disk state.
+- Hades I interrupted Apply and transaction cases still use
+  `save_transaction_fixture`. `test_hades_worker_save_replay.py` now also
+  checks independent bilingual read-only scopes; the write, recovery, and
+  race cases remain separate.
+- The old Python mailbox and persistence helpers had no callers after #1802.
+  Their removal does not replace or reschedule any current recovery test.
 - Hades module contracts test the active Swift command flags and timeouts,
   every offline Save Editor route, supported-image metadata, and the staged
   Swift-only App. The retired adapter import and sidecar budget formulas are
@@ -172,12 +175,12 @@ Core and game comparisons remain until their own coverage is migrated.
 | --- | --- |
 | Startup, malformed replies, late and mismatched IDs, missing or incomplete receipts | Run `test_backend_host_lifecycle.py` (client reliability, reply callbacks and session recovery) with just Swift Host sources, descriptor stub, receipt vectors, Reference command binding, compiler helper and `Tools/swift_module_layout.py`. Named cases share one build from `portable_runtime_core_module`, not the product layout subprocess, and launch separate processes with independent temporary roots. A worker exit after a disposable local write leaves an unknown result and does not replay the write or interrupt a held sibling read. |
 | Large data, malformed JSONL, numeric types, duplicate request correlation | `test_reference_swift_worker.py` now hands the original raw controls to `worker_framing.py`. Two equal requests must yield separate file frames with identical reply bytes. This retains the transport assertions of `test_backend_file_framing.py` and the large-message case in `test_backend_host_lifecycle.py` independently of Python's file session. |
-| Explicit null vs omission, unresolved receipt after replacement, one restore per new owner, no duplicate effect | Linux Core runs `test_reference_recovery_replay.py`, which reuses the 16-step `reference_replay.py` scenario with a real Swift Reference worker and a synthetic target. It checks the lost receipt, unchanged journal and target bytes after a late reply and worker restart, independent peer state, one restore on target replacement and no second write on duplicate delivery. |
-| Versioned preferences, interrupted Save, refusal to overwrite unresolved data | `test_swift_backend_state.py` and `test_swift_backend_save.py` → `worker_storage.py` seed independent v1/v3 documents and assert upgrade, preservation, recovery marker, original backup and untouched sibling bytes after both abrupt loss and rollback failure. |
-| Automatic backup retention | The same portable Save probe checks future-policy refusal and unchanged policy bytes, the verified floor with a staged restore pin, and a failed edit that must not evict older backups. The next verified edit prunes only the eligible older copy. The Python retention and fault-injection cases remain. |
+| Explicit null vs omission, unresolved receipt after replacement, one restore per new owner, no duplicate effect | [`test_reference_swift_worker.py`](../../../tests/test_reference_swift_worker.py) covers null vs omission. Linux Core runs [`test_reference_recovery_replay.py`](../../../tests/test_reference_recovery_replay.py), which reuses the [16-step Reference replay](../../development/headless-backend.md#synthetic-transition-replay) with a real Swift Reference worker and a synthetic target. It checks the lost receipt, unchanged journal and target bytes after a late reply and worker restart, independent peer state, one restore on target replacement and no second write on duplicate delivery. The retired restart test is no longer scheduled. |
+| Versioned preferences, interrupted Save, refusal to overwrite unresolved data | [The portable Save test](../../../tests/test_swift_backend_save.py) runs `worker_storage.py` against a Swift probe. It seeds independent v1/v3 documents and checks both previous/future versions, recovery markers, originals and untouched siblings. It also consumes [the frozen Reference Save inputs](../../../tests/fixtures/reference_fixture/historical_reference_save/README.md); no old worker is launched. |
+| Automatic backup retention | The same portable Save probe checks future-policy refusal and unchanged policy bytes, the verified floor with a staged restore pin, and a failed edit that must not evict older backups. The next verified edit prunes only the eligible older copy. The row describes the active Swift probe, not the former Python fault-injection harness. |
 | Generic Save Editor refusal, recovery and stale replies | `test_core_save_editor_offline_macos.py` drives the SwiftUI editor with a stdlib-only peer. A changed target retains the draft; unresolved recovery blocks Apply but not editing or retargeting. Check the localized notices, discarded query, request sequence and verified readback. Keep `test_core_generic_save_editor_macos.py` for the real codec, disk and broader UI comparisons. |
 
-The framing and storage drivers above live in `tests/fixtures/reference_fixture/`
+The active framing and storage drivers live in `tests/fixtures/reference_fixture/`
 and run with `-I -S`. The shared `worker_exchange` also runs from a copied
 helper set with no Backend available under `-I -S`: the prebuilt Reference
 worker round-trips a wide Unicode file payload twice, then returns a small
@@ -192,17 +195,16 @@ source-layout and static checks for their distinct tooling contracts.
 The embedded Core Save manager and generic editor workers remain useful UI
 comparisons; the native transaction tests do not replace their visual coverage.
 
-Remaining comparison-helper consumers (including non-entry helpers):
-`lua_recovery_contract_helper` and `mailbox_rendezvous_control_fixture` serve
-both Hades games; `persistence_test_helpers` also serves atomic persistence.
-`save_transaction_fixture` serves both games' editor recovery, Hades I's
-interrupted Apply, and Core generic editing, retention, restore, service and
-structured edits. `legacy_module_contract_helpers` is called by the three
-module contract tests. The Reference command budget audit uses independent expected metadata.
-The remaining static consumers can use `module_contract_helpers` without
-loading those comparisons. `test_passive_module_contract_helpers.py`
-runs localization-key and Swift storage checks under `-I -S` with no
-`Backend/`, including a negative control for unscoped preferences.
+The active legacy helper consumers include Hades I’s interrupted Apply and
+transaction cases and Hades II’s edit transaction, which use
+`save_transaction_fixture`. Hades II’s runtime recovery contract still uses
+`lua_recovery_contract_helper`. The current module contract tests use
+`module_contract_helpers` directly; their generated command checks use
+`commands.json`. The old standalone helper test is retired.
+[Cross-game isolation](../../../tests/test_cross_game_isolation.py) retains the
+unscoped Swift storage negative control. The separate passive validator below
+checks declared assets without the legacy tree; it is not the old
+requested-root helper comparison.
 
 ### Passive module validation (#1728)
 

@@ -144,6 +144,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     result = validate(checkout, module_id)
     assert result.returncode == 2 and "protocolVersion must be a positive integer." in result.stderr, result
 
+    for non_object in ("[]", "null"):
+        path.write_text(non_object)
+        for rejected in (validate(checkout, module_id),
+                         tool(checkout, "generate_game_binding.py", module_id, "--module-sources",
+                              checkout / "generated", check=False)):
+            assert rejected.returncode == 2 and rejected.stderr.strip() == "Game module manifest must be a JSON object.", rejected
+
 # Staging must reject an obsolete selection without reading Python runtime sources
 # or writing a partial App tree. Real Swift staging runs in the packaging contract.
 with tempfile.TemporaryDirectory(prefix="mgt-passive-legacy-stage-") as temporary:

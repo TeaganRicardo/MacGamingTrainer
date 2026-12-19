@@ -46,6 +46,15 @@ The hello exchange is nested in startup. The ready-worker case has about 998.5 m
 
 ## Portable denominator
 
+For the current inventory use [`Tools/test_platform.py`](../../Tools/test_platform.py),
+not the historical totals below: `python3 Tools/test_platform.py linux --scope core`
+and `python3 Tools/test_platform.py macos --scope core` list the Reference/Core
+entries. The [CI planner](../../Tools/ci_scope.py) assigns scopes and uses the
+hosted estimates to balance macOS lanes, not to select or skip individual tests.
+The [Dead Cells Save provider](../../Modules/deadcells/tests/test_deadcells_worker_save_provider.py)
+is now portable; the product archive and AppKit checks remain on macOS. The
+measurements below were not rerun, and the hosted weights were not refreshed.
+
 The [Linux contracts push on the benchmark base](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/49080967138) executed and passed **327/327** declared portable entrypoints (Core 84, Dead Cells 26, Hades 56, Hades II 161). Six are shared with macOS, not counted twice. This is runnable behavior, not line coverage. There were 56 additional macOS-only entrypoints (23 / 6 / 12 / 15 respectively), including AppKit/Host lifecycle, Darwin metadata and process probes, LLDB, signing/packaging and native module tests. Some shared entrypoints also have platform-specific branches. To list the exclusions exactly at the measured revision:
 
 ```sh

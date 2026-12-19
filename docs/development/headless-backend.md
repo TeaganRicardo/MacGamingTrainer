@@ -23,6 +23,7 @@ The smoke scenario connects to a synthetic target, sets Gold, and reads it back.
 The Save scenario opens a generated document, queries its workspace and
 generation, closes it and checks the original bytes. A development build at the
 same path works with the same runner. The CLI accepts only Swift workers for direct requests.
+[The Reference template test](../../tests/test_reference_template.py) separately verifies staging and command generation without the old backend layout.
 Installed offline replay cases select their own worker: use `--scenario NAME` alone.
 
 ## A module example (macOS)
@@ -92,7 +93,9 @@ expected and observed values. Expected refusals count as a match, not a CLI erro
   and send history across worker restarts. The lost one-shot changes gold once.
   A read, a late receipt from an old binding and a new worker cannot clear the
   unknown outcome. The second context remains independent. A replacement with
-  the same PID restores only the durable setting, never the one-shot.
+  the same PID restores only the durable setting, never the one-shot. The CLI
+  is available now; the separate Linux Core test and stronger persisted-byte
+  checks depend on the F3 follow-up in [#1861](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1861).
 - The Hades II replay still uses the retained Python router and adapter
   against the shipped resident in a local Lua pipe. It is a test-only
   [migration holdout](../reference/core/backend-test-inventory.md#phase-53-closeout-1729),

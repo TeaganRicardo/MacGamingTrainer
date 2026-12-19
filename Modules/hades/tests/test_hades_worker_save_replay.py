@@ -19,6 +19,8 @@ from swift_test_compiler import compile_swift_test
 
 
 def main():
+    from hades_save_readonly_scope import exercise as readonly_scope
+
     backend, runtime, worker = ROOT / "Sources/Backend", ROOT / "Sources/Core/Runtime", ROOT / "Modules/hades/worker"
     fixtures = Path(__file__).with_name("fixtures")
     with tempfile.TemporaryDirectory(prefix="mgt-hades-save-replay-") as temporary:
@@ -38,11 +40,12 @@ def main():
             fixtures / "SaveDeepProbe.swift",
             fixtures / "SaveProgressProbe.swift",
             fixtures / "SaveRewardProbe.swift",
+            fixtures / "SaveReadonlyScopeProbe.swift",
             fixtures / "SaveWorkspaceProbe.swift",
             harness,
         ])
         failures = []
-        for case in (progress, reward, codec, deep, workspace):
+        for case in (progress, reward, codec, deep, workspace, readonly_scope):
             try:
                 case(binary)
             except Exception:
