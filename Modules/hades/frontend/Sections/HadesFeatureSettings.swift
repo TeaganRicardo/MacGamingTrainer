@@ -108,7 +108,7 @@ final class HadesFeatureSettings {
     }
 }
 
-extension HadesTrainerModel {
+extension HadesModel {
     var forcedRarityUnavailableReason: TrainerTextToken? {
         intentUnavailableReason ?? (settings.isEnabled(.boonRarityEnabled) ? nil : Self.workbenchUnavailable)
     }

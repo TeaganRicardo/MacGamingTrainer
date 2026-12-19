@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct HadesValuesSection: View {
-    let model: HadesTrainerModel
+    let model: HadesModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     private enum EditField: Hashable {
@@ -108,13 +108,13 @@ struct HadesValuesSection: View {
 
     private var observedRuntimeDrafts: [EditField: String] {
         Dictionary(uniqueKeysWithValues: Self.heroValues.map { value in
-            (.value(value), model.values.observed(value).map(HadesTrainerModel.displayText) ?? "")
+            (.value(value), model.values.observed(value).map(HadesModel.displayText) ?? "")
         })
     }
 
     private var observedFeatureDrafts: [EditField: String] {
         Dictionary(uniqueKeysWithValues: Self.multipliers.map { feature in
-            (.feature(feature), HadesTrainerModel.displayText(model.settings.number(feature)))
+            (.feature(feature), HadesModel.displayText(model.settings.number(feature)))
         })
     }
 
