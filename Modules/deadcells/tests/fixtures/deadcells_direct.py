@@ -388,18 +388,24 @@ def journey(session, worker, report):
         check_worker_live(written["result"]["live"], session.peer.pid, money=50, run=13, cells=5, curse=0,
                           heroInfection=0.0, healings=3, gameSpeed=1.5, **values)
         assert line() == "delivered 17"
-        # Outside a run: waiting, and nothing may be written to the last run.
-        session.touch("menu")
-        waiting = session.request(first, "live_state")
-        assert waiting["ok"] and not waiting["result"]["connected"], waiting
-        assert waiting["result"]["live"] == {"phase": "waiting", "pid": session.peer.pid, "rows": []}, waiting
-        assert line() == "declined -1100"
+        # A write that a loading screen held up is refused, and the lease stays usable.
+        session.touch("stalled")
         session.failure(first, "live_set", "runtime_not_ready", field="money", value=60)
-        session.failure(first, "live_set", "runtime_not_ready", field="stopGameTime", value=False)
-        session.remove("menu")
-        session.read(first, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
-                     **values)
-        assert line() == "delivered 18"
+        assert line() == "declined -1106" and not session.marker.exists()
+        session.remove("stalled")
+        # Outside a run or while it loads: waiting, and nothing may be written to the last run.
+        for delivered, (marker, declined) in enumerate((("menu", -1100), ("stalled", -1106)), 18):
+            session.touch(marker)
+            waiting = session.request(first, "live_state")
+            assert waiting["ok"] and not waiting["result"]["connected"], waiting
+            assert waiting["result"]["live"] == {"phase": "waiting", "pid": session.peer.pid, "rows": []}, waiting
+            assert line() == f"declined {declined}" and not session.marker.exists()
+            session.failure(first, "live_set", "runtime_not_ready", field="money", value=60)
+            session.failure(first, "live_set", "runtime_not_ready", field="stopGameTime", value=False)
+            session.remove(marker)
+            session.read(first, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
+                         **values)
+            assert line() == f"delivered {delivered}"
         # A layout the consumer does not recognize refuses, and keeps the lease.
         session.touch("layout")
         session.failure(first, "live_state", "incompatible")
@@ -407,7 +413,7 @@ def journey(session, worker, report):
         session.remove("layout")
         session.read(first, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
                      **values)
-        assert line() == "delivered 19"
+        assert line() == "delivered 20"
         # A second bootstrap would fail: the next worker must not attach again.
         session.touch("refuse")
     with session.start(worker) as warm:
@@ -415,12 +421,12 @@ def journey(session, worker, report):
         session.read(warm, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
                      **values)
         report["warm_ms"] = round((time.monotonic() - stamp) * 1000, 3)
-        assert line() == "delivered 20"
+        assert line() == "delivered 21"
         session.assert_running()
         session.touch("garble")
         lost = session.failure(warm, "live_state", "outcome_unknown")
         assert lost["error"]["presentation"] == "deadcells.live.unknownOutcome", lost
-        assert line() == "delivered 21"
+        assert line() == "delivered 22"
         pending = session.pending("status")
         session.remove("garble")
         # Never replayed, and nothing else is sent to this process.
@@ -432,7 +438,7 @@ def journey(session, worker, report):
         session.failure(later, "live_set", "runtime_not_ready", field="money", value=1)
         assert session.marker.read_bytes() == pending
     session.touch("done")
-    assert line() == "done 21 50" and session.peer.wait(5) == 0
+    assert line() == "done 22 50" and session.peer.wait(5) == 0
     session.remove("refuse", "newrun", "done")
 
 

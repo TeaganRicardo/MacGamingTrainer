@@ -36,7 +36,7 @@ READ = ("money", "cells", "debt", "life", "maxLife", "curseCounter", "gameTimeS"
 WRITTEN = ("money", "gameTimeS", "stopGameTime", "invincible", "infiniteGold")
 TRAIL = {name: index for index, name in enumerate(("item", "level", "outcome", "detail", "biome", "scene"))}
 TRAIL["revealed"] = 8
-NOT_IN_RUN, MALFORMED, LAYOUT_MISMATCH, EXECUTION_ABORTED = range(4)
+NOT_IN_RUN, MALFORMED, LAYOUT_MISMATCH, EXECUTION_ABORTED, NOT_STARTED = range(5)
 
 PROBE = r"""
 import Foundation
@@ -186,7 +186,7 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
                                          ctypes.c_size_t]
         for name in ("fixtureSetup", "fixtureInRun", "fixtureSetRun", "fixtureNewProfile", "fixtureFrame",
                      "fixtureSetGameTime", "fixtureSetStopGameTime", "fixtureSetMapRevealed", "fixtureAbortNext",
-                     "fixtureSetLevelId"):
+                     "fixtureSetLevelId", "fixtureSkipConsumeNext"):
             getattr(api, name).restype = None
         api.fixtureSetLevelId.argtypes = [ctypes.c_char_p]
         api.fixtureSetGameTime.argtypes = [ctypes.c_double]
@@ -269,7 +269,8 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
         self.assertEqual(constants["gameTimeRange"], [game_time.minimum, game_time.maximum])
         self.assertEqual(constants["decimalScale"], DECIMAL_SCALE)
         self.assertEqual(len(self.packet(1)), REQUEST_HEADER.size)
-        for name, which in (("notInRun", NOT_IN_RUN), ("malformed", MALFORMED), ("layoutMismatch", LAYOUT_MISMATCH)):
+        for name, which in (("notInRun", NOT_IN_RUN), ("malformed", MALFORMED), ("layoutMismatch", LAYOUT_MISMATCH),
+                            ("notStarted", NOT_STARTED)):
             with self.subTest(refusal=name):
                 self.assertIsNotNone(self.ask("refusal", self.api.fixtureRefusal(which))["code"])
         # Execution abort after startedSequence commit is UNKNOWN, never a refusal.
@@ -365,6 +366,12 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
                          {"code": "runtime_not_ready", "presentation": "deadcells.live.waitingForRun"})
 
         self.api.fixtureInRun(1)
+        self.api.fixtureSkipConsumeNext(1)
+        outcome, status, _ = self.exchange()
+        self.assertEqual(outcome, ERROR)
+        self.assertEqual(self.ask("refusal", status),
+                         {"code": "runtime_not_ready", "presentation": "deadcells.live.waitingForRun"})
+
         self.api.fixtureAbortNext(1)
         outcome, status, _ = self.exchange(MONEY, 173, run=12)
         self.assertEqual(outcome, UNKNOWN)

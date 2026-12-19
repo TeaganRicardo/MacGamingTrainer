@@ -19,7 +19,7 @@ typedef struct {
 #include "MailboxConsumer.h"
 
 enum { NOT_IN_RUN = -1100, UNSUPPORTED = -1101, MALFORMED = -1102, INVALID_VALUE = -1103,
-       LAYOUT_MISMATCH = -1104, WRITE_UNCONFIRMED = -1105 };
+       LAYOUT_MISMATCH = -1104, WRITE_UNCONFIRMED = -1105, NOT_STARTED = -1106 };
 static int32_t money = 606, cells = 1, curse = 3, stopped, invincible, infinite_gold, generation;
 static int32_t healings = 2, cells_multiplier = 1, ammo_current = 7;
 static int32_t game_speed = 100, movement_speed = 100, damage_multiplier = 100;
@@ -31,7 +31,7 @@ static int installed;
 static int present(const char *name) { return access(name, F_OK) == 0; }
 static int mgtMailboxIsReady(void) { return installed; }
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
-    return status <= NOT_IN_RUN && status >= LAYOUT_MISMATCH;
+    return (status <= NOT_IN_RUN && status >= LAYOUT_MISMATCH) || status == NOT_STARTED;
 }
 
 static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
@@ -94,6 +94,7 @@ static int refused(MailboxLease *lease, const MGTMailboxRequest *request, const 
     else if ((op == 111 || op == 112) && length != 20) status = MALFORMED;
     else if (op == 142 && length != 24) status = MALFORMED;
     else if (present("menu")) status = NOT_IN_RUN;
+    else if (present("stalled")) status = NOT_STARTED;
     else if (present("layout")) status = LAYOUT_MISMATCH;
     if (status) refuse(lease, request, status, started);
     return status;

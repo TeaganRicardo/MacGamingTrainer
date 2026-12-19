@@ -40,7 +40,7 @@ INDEX = {field.name: index for index, field in enumerate(FIELDS)}
 TRAILING = ("item", "level", "outcome", "detail", "biome", "scene", "remaining", "total", "revealed", "dlc",
             "mutations", *EQUIPMENT_SLOTS, "shop", "collector", "wardrobe")
 TRAIL = {name: index for index, name in enumerate(TRAILING)}
-NOT_IN_RUN, MALFORMED, LAYOUT_MISMATCH, EXECUTION_ABORTED = range(4)
+NOT_IN_RUN, MALFORMED, LAYOUT_MISMATCH, EXECUTION_ABORTED, NOT_STARTED = range(5)
 
 
 class DeadCellsDirectConsumerTests(unittest.TestCase):
@@ -74,7 +74,7 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
                      "fixtureInRun", "fixtureSetMoney", "fixtureSetRun", "fixtureNewProfile", "fixtureSetLevelId",
                      "fixtureFrame", "fixtureSwapOnly", "fixtureTickBootUpdate", "fixtureSetGameTime",
                      "fixtureSetStopGameTime", "fixtureSetMapRevealed", "fixtureAbortNext", "fixtureBadReceiptNext",
-                     "fixtureSkipConsumeNext"):
+                     "fixtureSkipConsumeNext", "fixtureAgeRequest"):
             getattr(api, name).restype = None
         api.fixtureSetGameTime.argtypes = [ctypes.c_double]
         api.fixtureGameTime.restype = ctypes.c_double
@@ -107,12 +107,13 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertEqual(self.bootstrap(), INSTALL_SUCCESS, self.diagnostic.value)
         self.assertEqual(self.connect(), INSTALL_SUCCESS, self.diagnostic.value)
 
-    def submit(self, operation=0, value=0, run=12, *, payload=b"", sequence=None, header=None):
+    def submit(self, operation=0, value=0, run=12, *, payload=b"", sequence=None, header=None, frame=True):
         self.sequence += 1
         number = self.sequence if sequence is None else sequence
         packet = header if header is not None else REQUEST_HEADER.pack(number, operation, value, run, 0) + payload
         self.assertEqual(self.api.MGTMailboxSubmit(*self.lease, self.sequence, packet, len(packet)), OK)
-        self.api.fixtureFrame(1, 0)
+        if frame:
+            self.api.fixtureFrame(1, 0)
         return self.sequence
 
     def read(self, sequence, *, acknowledge=True):
@@ -341,21 +342,42 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertEqual(self.api.MGTMailboxClose(*self.lease), OK)
         self.assertEqual(self.connect(2), INSTALL_RESTART_REQUIRED)
 
-    def test_hard_rule_2_fences_unknown_on_invalid_receipt_or_unconsumed_tick(self):
-        for fault in ("bad_receipt", "skip_consume"):
-            with self.subTest(fault=fault):
-                self.setUp()
-                self.ready()
-                if fault == "bad_receipt":
-                    self.api.fixtureBadReceiptNext(1)
-                else:
-                    self.api.fixtureSkipConsumeNext(1)
-                sequence = self.submit(MONEY, 777)
-                outcome, status, text = self.read(sequence)
-                self.assertEqual((outcome, status), (UNKNOWN, self.api.fixtureRefusal(EXECUTION_ABORTED)), text)
-                self.assertTrue(self.api.fixtureTainted())
-                self.api.fixtureTickBootUpdate()
-                self.assertEqual(self.api.fixtureMoney(), 606 if fault == "skip_consume" else 777)
+    def test_hard_rule_2_fences_unknown_on_invalid_receipt(self):
+        self.ready()
+        self.api.fixtureBadReceiptNext(1)
+        sequence = self.submit(MONEY, 777)
+        outcome, status, text = self.read(sequence)
+        self.assertEqual((outcome, status), (UNKNOWN, self.api.fixtureRefusal(EXECUTION_ABORTED)), text)
+        self.assertTrue(self.api.fixtureTainted())
+        self.api.fixtureTickBootUpdate()
+        self.assertEqual(self.api.fixtureMoney(), 777)
+
+    def test_request_that_boot_update_never_started_is_refused_and_never_runs_late(self):
+        self.ready()
+        # A loading screen presents frames without running Boot.update.
+        sequence = self.submit(MONEY, 777, frame=False)
+        self.api.fixtureSwapOnly(1, 0)
+        self.api.fixtureAgeRequest(1500)
+        self.api.fixtureSwapOnly(1, 0)
+        self.assertTrue(self.api.fixtureInFlight(), "a short pause already refused the request")
+        self.api.fixtureAgeRequest(500)
+        self.api.fixtureSwapOnly(1, 0)
+        outcome, status, text = self.read(sequence)
+        self.assertEqual((outcome, status), (ERROR, self.api.fixtureRefusal(NOT_STARTED)), text)
+        # Boot.update ticks but never reaches the request.
+        self.api.fixtureSkipConsumeNext(1)
+        self.refused(NOT_STARTED, MONEY, 778)
+        # Neither request runs once Boot.update ticks again, and the lease stays usable.
+        self.assertFalse(self.api.fixtureTainted())
+        self.api.fixtureTickBootUpdate()
+        self.assertEqual((self.api.fixtureMoney(), self.api.fixtureBootExecutions()), (606, 0))
+        self.assertEqual(self.field(self.observe(), "money"), "606")
+
+        # An unread refusal does not stop the next worker from connecting.
+        self.api.fixtureSkipConsumeNext(1)
+        self.submit()
+        self.assertEqual(self.api.MGTMailboxClose(*self.lease), OK)
+        self.assertEqual(self.connect(2), INSTALL_SUCCESS, self.diagnostic.value)
 
     def test_warm_reconnect_reuses_hook_reapplies_after_revert_and_keeps_monotonic_bridge_seq(self):
         self.assertEqual(self.connect(), INSTALL_FAILURE)

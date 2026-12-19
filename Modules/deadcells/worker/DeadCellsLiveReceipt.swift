@@ -118,10 +118,12 @@ struct DeadCellsLiveWrite: Equatable {
 /// differs from a write (-1105) is an unknown outcome, never a refusal.
 enum DeadCellsLiveRefusal: Int32 {
     case notInRun = -1100, unsupported = -1101, malformed = -1102, invalidValue = -1103, layoutMismatch = -1104
+    /// The game was drawing frames but not running its update, as while it loads.
+    case notStarted = -1106
 
     var failure: WorkerFailure {
         switch self {
-        case .notInRun: return WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
+        case .notInRun, .notStarted: return WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
         case .unsupported, .malformed: return WorkerFailure("operation_failed", "deadcells.live.actionUnavailable")
         case .invalidValue: return WorkerFailure("invalid_value", "deadcells.error.invalidValue")
         case .layoutMismatch: return WorkerFailure("incompatible", "deadcells.live.unsupportedBuild")

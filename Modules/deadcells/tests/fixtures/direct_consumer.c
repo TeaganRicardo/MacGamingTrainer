@@ -945,6 +945,12 @@ EXPORTED void fixtureSwapOnly(int main_thread, int through_got) {
     fixture_main_thread = 1;
 }
 
+EXPORTED int fixtureInFlight(void) { return in_flight.active; }
+/* Pretend the in-flight request was posted this much earlier. */
+EXPORTED void fixtureAgeRequest(int milliseconds) {
+    in_flight.posted_ns -= (uint64_t)milliseconds * UINT64_C(1000000);
+}
+
 /* One full game frame: SwapWindow (submits request) -> Boot.update (executes) ->
  * next SwapWindow (completes receipt). Keeps single-call ergonomics for tests. */
 EXPORTED void fixtureFrame(int main_thread, int through_got) {
@@ -999,6 +1005,7 @@ EXPORTED int fixtureReconnect(MGTMailboxSlot *slot, uint64_t hi, uint64_t lo, ch
 }
 
 EXPORTED int fixtureRefusal(int which) {
-    const int statuses[] = { DC_NOT_IN_RUN, DC_MALFORMED, DC_LAYOUT_MISMATCH, DC_EXECUTION_ABORTED };
+    const int statuses[] = { DC_NOT_IN_RUN, DC_MALFORMED, DC_LAYOUT_MISMATCH, DC_EXECUTION_ABORTED,
+                             DC_NOT_STARTED };
     return statuses[which];
 }
