@@ -79,6 +79,9 @@ def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: s
         else:
             if optimize:
                 flags.extend(["-O", "-whole-module-optimization"])
+            else:
+                # Compile the test worker in one frontend pass without enabling -O.
+                flags.extend(["-whole-module-optimization", "-num-threads", "4"])
             # Only hosted test lanes opt into this cache. Packaged workers use
             # their explicit build cache; releases and normal local builds stay cold.
             test_cache = os.environ.get("MGT_SWIFT_TEST_WORKER_CACHE_DIR")

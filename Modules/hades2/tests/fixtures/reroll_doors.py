@@ -1,21 +1,3 @@
-
-import subprocess
-import tempfile
-from pathlib import Path
-
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
-from lua_runtime_support import require_lua52
-
-ROOT = Path(__file__).resolve().parents[3]
-LUA = require_lua52("Force Enable Rerolls reward-door behavior")
-
-SOURCE = (ROOT / "Modules/hades2/tests/test_hades2_force_enable_rerolls.py").read_text()
-START = SOURCE.index("HARNESS = r'''") + len("HARNESS = r'''")
-END = SOURCE.index("\n'''\n\nwith tempfile", START)
-BASE_HARNESS = SOURCE[START:END]
-
 DOOR_STUBS = r'''
 -- Current 1.143476 reward-door reroll seams. Packaged trials can omit the
 -- DoorRerollMetaUpgrade-derived AllowDoorReroll trait value entirely.
@@ -98,11 +80,6 @@ AttemptReroll = function(run, target)
   CallFunctionName(target.RerollFunctionName, run, target)
 end
 '''
-
-BASE_HARNESS = BASE_HARNESS.replace(
-    "dofile(assert(arg[1])); dofile(assert(arg[2]))",
-    DOOR_STUBS + "\ndofile(assert(arg[1])); dofile(assert(arg[2]))",
-)
 
 DOOR_CASES = r'''
 -- Start from ordinary native 1.143476 / Steam 25481925 rules with no
@@ -341,26 +318,3 @@ for _, initiallyAllowed in ipairs({ false, true }) do
     'shutdown restored stale native eligibility after a capability change')
 end
 '''
-
-HARNESS = BASE_HARNESS.replace(
-    "print('hades2_force_enable_rerolls_ok')",
-    DOOR_CASES + "\nprint('hades2_force_enable_rerolls_ok')",
-)
-
-with tempfile.TemporaryDirectory(prefix="mgt-force-enable-rerolls-doors-") as temporary:
-    harness = Path(temporary) / "force-enable-rerolls-doors.lua"
-    harness.write_text(HARNESS)
-    result = subprocess.run(
-        [LUA, str(harness), str(ROOT / "Modules/hades2/runtime/hades.lua"), str(RESIDENT_DISPATCH_CONTRACT)],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    if result.returncode:
-        print(result.stdout)
-        print(result.stderr)
-        raise SystemExit(result.returncode)
-    assert "hades2_force_enable_rerolls_ok" in result.stdout
-
-print("hades2_force_enable_rerolls_doors_runtime_ok")
