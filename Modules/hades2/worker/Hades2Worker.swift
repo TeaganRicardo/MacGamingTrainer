@@ -955,85 +955,8 @@ final class Hades2Worker: WorkerAdapter {
         var validatedParams: Object?
         do {
             // An invalid request does not probe or retire the current observation.
-            let validated: Object
-            let requiresRequestID: Bool
-            switch action {
-            case .setResource:
-                validated = try Hades2CommandValidation.validateSetResource(params)
-                requiresRequestID = true
-            case .lockResource:
-                validated = try Hades2CommandValidation.validateLockResource(params)
-                requiresRequestID = true
-            case .setRerolls:
-                validated = try Hades2CommandValidation.validateSetRerolls(params)
-                requiresRequestID = true
-            case .lockRerolls:
-                validated = try Hades2CommandValidation.validateLockRerolls(params)
-                requiresRequestID = true
-            case .setVital:
-                validated = try Hades2CommandValidation.validateSetVital(params)
-                requiresRequestID = false
-            case .lockVital:
-                validated = try Hades2CommandValidation.validateLockVital(params)
-                requiresRequestID = false
-            case .setCounter:
-                validated = try Hades2CommandValidation.validateSetCounter(params)
-                requiresRequestID = false
-            case .lockBiomeTime:
-                validated = try Hades2CommandValidation.validateLockBiomeTime(params)
-                requiresRequestID = false
-            case .setStat:
-                validated = try Hades2CommandValidation.validateSetStat(params)
-                requiresRequestID = false
-            case .setElement:
-                validated = try Hades2CommandValidation.validateSetElement(params)
-                requiresRequestID = false
-            case .lockElement:
-                validated = try Hades2CommandValidation.validateLockElement(params)
-                requiresRequestID = false
-            case .spawnReward:
-                validated = try Hades2CommandValidation.validateSpawnReward(params)
-                requiresRequestID = true
-            case .acquireChaosPair:
-                validated = try Hades2CommandValidation.validateChaosPair(params)
-                requiresRequestID = true
-            case .openSellTraits:
-                validated = params
-                requiresRequestID = true
-            case .setTraitLevel, .setTraitRarity, .setTraitRemainingUses,
-                 .expireTrait, .removeTrait, .advanceTraitLifecycle:
-                validated = try Hades2CommandValidation.validateTraitMutation(command: action.rawValue, params)
-                requiresRequestID = true
-            case .openSpecialChoice:
-                validated = try Hades2CommandValidation.validateSpecialChoice(params)
-                requiresRequestID = true
-            case .generateGathering:
-                validated = try Hades2CommandValidation.validateGenerateGathering(params)
-                requiresRequestID = true
-            case .generateChaosGate:
-                validated = try Hades2CommandValidation.validateGenerateChaosGate(params)
-                requiresRequestID = true
-            case .generateChamberFacility:
-                validated = try Hades2CommandValidation.validateGenerateChamberFacility(params)
-                requiresRequestID = true
-            case .matureGarden:
-                validated = try Hades2CommandValidation.validateMatureGarden(params)
-                requiresRequestID = true
-            case .applyWorldOccurrence:
-                validated = try Hades2CommandValidation.validateWorldOccurrenceApply(params)
-                requiresRequestID = true
-            case .cancelWorldOccurrence:
-                validated = try Hades2CommandValidation.validateWorldOccurrenceCancel(params)
-                requiresRequestID = true
-            case .applyWorldExit:
-                validated = try Hades2CommandValidation.validateWorldExitApply(params)
-                requiresRequestID = true
-            case .cancelWorldExit:
-                validated = try Hades2CommandValidation.validateWorldExitCancel(params)
-                requiresRequestID = true
-            default:
-                preconditionFailure("Unexpected value command: \(action.rawValue)")
-            }
+            let mutation = try Hades2CommandValidation.valueMutation(action, params: params, requestID: requestID)
+            let validated = mutation.params
             validatedParams = validated
             guard let reader else {
                 throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "The game is not connected.")
@@ -1049,12 +972,10 @@ final class Hades2Worker: WorkerAdapter {
                 if !reader.allowsTimeWarp {
                     _ = try reader.status()
                 }
-                var wireParams = validated
-                if requiresRequestID { wireParams["requestId"] = requestID }
                 rawReply = try reader.mutate(
                     command: action.rawValue,
-                    params: wireParams,
-                    requestID: requiresRequestID ? requestID : nil,
+                    params: mutation.wireParams,
+                    requestID: mutation.requestID,
                     strictReceipt: action == .setResource,
                     allowedOutcomes: action == .setResource ? ["completed", "failed"] : ["completed", "opened", "accepted", "failed", "outcome_unknown"]
                 )

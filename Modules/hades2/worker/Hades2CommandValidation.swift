@@ -390,4 +390,77 @@ enum Hades2CommandValidation {
         }
         return ["doorToken": doorToken, "leaseToken": leaseToken]
     }
+
+    struct ValueMutation {
+        let params: Object
+        let requestID: String?
+
+        init(_ params: Object, _ requestID: String?) {
+            self.params = params
+            self.requestID = requestID
+        }
+
+        // Keep the one-shot receipt ID out of preference capture.
+        var wireParams: Object {
+            var wire = params
+            if let requestID { wire["requestId"] = requestID }
+            return wire
+        }
+    }
+
+    static func valueMutation(_ action: SelectedWorkerCommand, params: Object, requestID: String) throws -> ValueMutation {
+        switch action {
+        case .setResource:
+            return ValueMutation(try validateSetResource(params), requestID)
+        case .lockResource:
+            return ValueMutation(try validateLockResource(params), requestID)
+        case .setRerolls:
+            return ValueMutation(try validateSetRerolls(params), requestID)
+        case .lockRerolls:
+            return ValueMutation(try validateLockRerolls(params), requestID)
+        case .setVital:
+            return ValueMutation(try validateSetVital(params), nil)
+        case .lockVital:
+            return ValueMutation(try validateLockVital(params), nil)
+        case .setCounter:
+            return ValueMutation(try validateSetCounter(params), nil)
+        case .lockBiomeTime:
+            return ValueMutation(try validateLockBiomeTime(params), nil)
+        case .setStat:
+            return ValueMutation(try validateSetStat(params), nil)
+        case .setElement:
+            return ValueMutation(try validateSetElement(params), nil)
+        case .lockElement:
+            return ValueMutation(try validateLockElement(params), nil)
+        case .spawnReward:
+            return ValueMutation(try validateSpawnReward(params), requestID)
+        case .acquireChaosPair:
+            return ValueMutation(try validateChaosPair(params), requestID)
+        case .openSellTraits:
+            return ValueMutation(params, requestID)
+        case .setTraitLevel, .setTraitRarity, .setTraitRemainingUses,
+             .expireTrait, .removeTrait, .advanceTraitLifecycle:
+            return ValueMutation(try validateTraitMutation(command: action.rawValue, params), requestID)
+        case .openSpecialChoice:
+            return ValueMutation(try validateSpecialChoice(params), requestID)
+        case .generateGathering:
+            return ValueMutation(try validateGenerateGathering(params), requestID)
+        case .generateChaosGate:
+            return ValueMutation(try validateGenerateChaosGate(params), requestID)
+        case .generateChamberFacility:
+            return ValueMutation(try validateGenerateChamberFacility(params), requestID)
+        case .matureGarden:
+            return ValueMutation(try validateMatureGarden(params), requestID)
+        case .applyWorldOccurrence:
+            return ValueMutation(try validateWorldOccurrenceApply(params), requestID)
+        case .cancelWorldOccurrence:
+            return ValueMutation(try validateWorldOccurrenceCancel(params), requestID)
+        case .applyWorldExit:
+            return ValueMutation(try validateWorldExitApply(params), requestID)
+        case .cancelWorldExit:
+            return ValueMutation(try validateWorldExitCancel(params), requestID)
+        default:
+            preconditionFailure("Unexpected value command: \(action.rawValue)")
+        }
+    }
 }
