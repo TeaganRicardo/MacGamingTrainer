@@ -181,7 +181,10 @@ func navigationPump(_ seconds: TimeInterval) {
         // With no game running, launch starts one worker, for the selected game.
         precondition(firstSession.isStarted && !secondSession.isStarted,
                      "launch started no worker for the selected game, or one for another game")
-        _ = NSApplication.shared
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        precondition(app.activationPolicy() == .prohibited && !app.isActive,
+                     "the two-context fixture must not take foreground focus")
         let pagesWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 860),
                                    styleMask: [.titled], backing: .buffered, defer: false)
         pagesWindow.isReleasedWhenClosed = false
