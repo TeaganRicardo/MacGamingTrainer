@@ -937,6 +937,17 @@ struct BackendHostLifecycle {
         precondition(command.count >= 2, "expected a Host lifecycle case")
         let args = [command[0]] + command.dropFirst(2)
         switch command[1] {
+        case "ownership":
+            let acquired = try TrainerTargetOwnership.acquire(
+                directory: URL(fileURLWithPath: args[1]), processName: "Fixture", bundleIdentifier: args[2])
+            switch acquired {
+            case .occupied(let pid):
+                print("occupied:\(pid ?? -1)")
+            case .acquired(let lease):
+                print("acquired")
+                fflush(stdout)
+                if args.count == 4 { withExtendedLifetime(lease) { _ = readLine() } }
+            }
         case "client":
             try checkClientReliability(args: args)
         case "reply":
