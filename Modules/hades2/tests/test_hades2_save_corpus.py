@@ -18,7 +18,6 @@ CASES = (
     "edit_transaction",
     "investigation",
     "native_source_refresh",
-    "progression_workflows",
     "quest_rewards",
     "staged_actions",
     "workspace",

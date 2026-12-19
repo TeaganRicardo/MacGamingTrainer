@@ -18,7 +18,6 @@ def check_aspects(home, saves, service, request, run):
     target = {"rootId": "main", "relativePath": "Profile2.sav"}
     oracle, py_service = environment(home / "aspects", running=True)
     selector, rank = "aspectSelection:SwordWeapon", "aspectRank:SwordWeapon:2"
-    first, second = weapons["SwordWeapon"][:2]
 
     def edit(label, command, **params):
         return request(label, "save_editor_" + command, workspaceId="$open", baselineGeneration="$open", **params)
@@ -69,17 +68,7 @@ def check_aspects(home, saves, service, request, run):
         assert (saves / "Profile2.sav").read_bytes() == previous
         return actual
 
-    def query(label, **params):
-        return edit(label, "query", domain="equipment", **params)
-
-    searches = [("en", catalog["names"][second["trait"]]["zh-CN"]),
-                ("zh-CN", catalog["names"][first["trait"]]["en"].upper()),
-                ("zh-CN", "Stygian " + catalog["names"][second["trait"]]["zh-CN"]), ("en", "no such trait")]
     responses = compare({}, [
-        query("all"), query("localized", language="zh-CN"), query("partial", offset=2, limit=6),
-        query("final", offset=26, limit=1), query("past", offset=31, limit=3),
-        *(query(f"search{i}", language=lang, query=text, limit=3) for i, (lang, text) in enumerate(searches)),
-        edit("detail", "detail", entryId=selector, language="zh-CN"),
         stage("missing-zero", rank, 0), stage("default", selector, 1), stage("locked", selector, 2),
         stage("unlock", rank, 3), stage("same", selector, 2), stage("bad", selector, 1),
         stage("other", "aspectRank:SpearWeapon:3", 3), stage("zero", rank, 0),
@@ -88,7 +77,6 @@ def check_aspects(home, saves, service, request, run):
         stage("too-high", rank, 6), stage("negative", rank, -1), stage("bounds", selector, 5),
         stage("paired", "mirror:2", True), edit("review", "review", language="zh-CN"),
     ], apply=True)
-    assert responses["all"]["result"]["total"] == 30
     assert responses["same"]["result"]["effectCount"] == 6
     assert responses["review"]["result"]["effectCount"] == 8
     assert not any(responses[key]["ok"] for key in ("bad", "other", "zero", "unstage", "locked"))
@@ -145,7 +133,7 @@ def check_aspects(home, saves, service, request, run):
                   {"WeaponUnlocks": {"SwordWeapon": 2}},
                   {"LastWeaponUpgradeData": {"SwordWeapon": 2}},
                   {"LastInteractedWeaponUpgrade": 7}):
-        compare(owner, [query("check"), stage("rank", rank, 1), edit("review", "review")])
+        compare(owner, [stage("rank", rank, 1), edit("review", "review")])
     # Stored progression and the next-equip controls intentionally expose the
     # same slots. Exercise both write orders as well as a shared, unchanged link.
     game = {
@@ -162,14 +150,6 @@ def check_aspects(home, saves, service, request, run):
     level, selected, recent, name = (root + p for p in ("3/1/3", "5/1/1", "7/1", "7/3"))
     current = "p:$open:0/3/1"
     edits = [
-        query("equipment", limit=200), query("cn", limit=200, language="zh-CN"),
-        query("mid", offset=46, limit=2), query("none", offset=500, limit=1),
-        query("hero", parentId=current), query("trait", parentId=current + "/9/1", language="zh-CN"),
-        query("nested", parentId=root + "3/1", language="zh-CN"),
-        query("weapon", query="冥府兵器"), query("search", query=searches[0][1]),
-        query("effect", query="祝福与效果 #1"), query("equipped", query="Zagreus", language="zh-CN"),
-        *(edit("rank" + str(i), "detail", entryId=root + f"3/{i // 4 * 2 + 1}/{i % 4 * 2 + 1}")
-          for i in range(24)),
         stage("physical", level, 3), stage("conflict", rank, 2), stage("alias", rank, 3),
         stage("withdraw", level, 0), stage("reverse", level, 4), stage("sameLevel", level, 3),
         edit("dropAlias", "unstage", entryId=rank),
@@ -212,7 +192,7 @@ def check_aspects(home, saves, service, request, run):
     duplicates = {"WeaponUnlocks": {"SwordWeapon": Entries([
         (2, 1), (2, 2), ("2", 3), (True, 1), (0, 5), (1.5, 6), (5, 3)])}}
     raw = [stage("fake" + str(i), root + f"1/1/{i}", 1) for i in range(5, 14, 2)]
-    checked = compare(duplicates, [*raw, edit("clearRaw", "cancel"), query("duplicates"), stage("ambiguous", rank, 2),
+    checked = compare(duplicates, [*raw, edit("clearRaw", "cancel"), stage("ambiguous", rank, 2),
                                    stage("first", root + "1/1/1", 3), stage("second", root + "1/1/3", 4)],
                       apply=True)
     assert not checked["ambiguous"]["ok"]

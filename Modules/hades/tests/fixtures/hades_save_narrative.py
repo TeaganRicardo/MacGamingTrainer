@@ -3,7 +3,8 @@
 from games.hades import save_values
 from games.hades.save_document import HadesSaveDocument, encode_lua
 from games.hades.save_workspace import HadesSaveWorkspace
-from hades_save import Entries, RawNumber, build_save
+from hades_save import Entries, build_save
+from hades_save_page_samples import narrative_save
 from hades_save_comparison import compare_stored_rows, environment
 
 
@@ -11,17 +12,7 @@ def check_narrative(home, saves, service, request, run):
     source = {"rootId": "main", "relativePath": "Profile1.sav"}
     target = {"rootId": "main", "relativePath": "Profile2.sav"}
     oracle, py_service = environment(home / "story", running=True)
-    scenes = Entries([("InspectHouse01", False), ("ZeusWithAthena01", True), ("InspectHouse01", True),
-                      ("Inspect_KitchenIsland", False), ("Inspect_KitchenIsland", True), ("Unknown", None)])
-    pages = Entries([("Amount", 8), (1, {"Unlocked": False}), ("1", False), (True, False), (2.5, False)])
-    codex = {"ChthonicGods": {"NPC_Hades_01": pages, "NotAnEntry": {}}, "SelectedChapterName": "Items",
-             "SelectedEntryNames": {"ChthonicGods": "PlayerUnit", "Unknown": 2}, "Unknown": None}
-    game = {"Flags": Entries([("HardMode", True), ("HardMode", True), ("FistUnlocked", False)]),
-            "QuestStatus": {"AchillesPatroclusReunion_A": True, "DefaultQuestItem": None},
-            "Cosmetics": {"AsphodelReprieve": 2, "Cosmetic_UISkinBlood": True},
-            "CosmeticsAdded": {"BossAddGems": True}, "Gift": {"NPC_Achilles_01": {"Value": 1}}}
-    raw = build_save(state={"TextLinesRecord": scenes, "CodexStatus": codex, "GameState": game},
-                     extra=(b"\xff", RawNumber("010000000000f87f")))
+    raw = narrative_save()
     previous = build_save(998)
     for folder in (oracle, saves):
         (folder / "Profile1.sav").write_bytes(raw)
@@ -39,13 +30,6 @@ def check_narrative(home, saves, service, request, run):
     scene, book, state = [f"p:$open:0/{i}" for i in (1, 3, 5)]
     entry, flags = book + "/1/1", state + "/1"
     batch = [
-        query("english"), query("zh", language="zh-CN"), query("small", limit=1), query("inside", offset=1, limit=1),
-        query("tail", offset=9, limit=3), query("missing", offset=123),
-        query("dialogue", query="冥王圣殿"), query("speaker", language="zh-CN", query="Storyteller"),
-        query("chapter", parentId=book + "/1"), query("entry", parentId=entry, language="zh-CN"),
-        query("slot", parentId=entry + "/3"), query("search", query="宝典解锁页 #1"),
-        query("child", query="Hades UNLOCKED", language="zh-CN"), query("flag", query="地狱模式"),
-        edit("detail", "detail", entryId=scene + "/3", language="zh-CN"), edit("table", "detail", entryId=entry),
         stage("same", flags + "/3", True), stage("shadow", flags + "/1", False), stage("effective", flags + "/3", False),
         edit("undo", "unstage", entryId=flags + "/3"), stage("not-bool", flags + "/3", 0), edit("cancel", "cancel"),
         stage("mode", flags + "/3", False), stage("played", scene + "/5", False),

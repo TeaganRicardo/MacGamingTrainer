@@ -265,14 +265,11 @@ fields. The separate legacy pass decodes the same generated corpus and
 checks both Swift outputs; Python-authored edit comparisons still run.
 This does not remove the Python adapter import from the outer test.
 
-**Dead Cells (#1530, deferred).** `test_deadcells_{air_jump,legendary,traversal}`
-borrow a builder from `test_deadcells_head_selector`, which no longer imports
-runtime fields. Keep independent test data builders. The extra embedded match is
-`test_deadcells_live_lifecycle_macos`; keep #1518's late refresh and run
-ownership assertions, not obsolete transport details. Compare connected cases
-against post-#1359 behavior. #1522 covers corrupt members, not disappearing
-sources, hot retarget or interrupted transactions. Carry those, account choice,
-Workshop output ownership and exact large integers into #1517's evidence.
+**Dead Cells (#1530).** Offline Save, settings, profiles, catalog and
+Workshop coverage no longer imports the retired Python adapter. See the
+[remaining Dead Cells imports](#remaining-dead-cells-legacy-imports-1530)
+for the connected lifecycle, native contract tests and active tooling still
+using those sources.
 
 ### Dead Cells independent offline contract (#1530)
 
@@ -411,24 +408,25 @@ full 82-token receipt fixture on macOS.
 
 ### Remaining Dead Cells legacy imports (#1530)
 
-`test_deadcells_head_selector` and `test_deadcells_equipment_quality` now
-state the wire inputs their patchers take (wardrobe operations 141 and 145, a
-20-byte request header and the slot order). They and the three tests that
-borrow the head-selector builder load no backend module.
+At [#1872](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1872)
+head `e0827e1f`, five Dead Cells test files import the legacy backend
+directly and one macOS entrypoint imports it inside a generated child.
+These are four scheduled entries and two support files:
 
-The detached contract no longer needs the Python adapter. The ranged-weapon
-and blueprint discovery cases run against the Swift catalog, and the standalone
-Swift Workshop fixture covers collision and NaN refusals. The old implementation
-could not produce the post-decode profile-listing error, so it has no parity vector.
+| Coverage | Files with legacy imports |
+| --- | --- |
+| Connected Host lifecycle and transitions | `test_deadcells_live_lifecycle_macos.py` (embedded), `deadcells_live_fixture.py` and `deadcells_transitions_fixture.py` (helpers) |
+| Native command, receipt and overlay contracts | `test_deadcells_direct_consumer.py`, `test_deadcells_direct_receipt.py`, `test_deadcells_direct_overlay.py` |
 
-Module command checks use `commands.json` and verify the generated Swift
-bindings, admission flags and timeouts. The detached model-flow journey compares
-the compiled Swift catalog with 38 independently stored UI rows. It verifies
-all 25 defaults and the three aliased keys in profiles written by the shipping worker.
+Three active developer tools also import legacy runtime fields:
+`build_live_boot.py`, `collector_progress.py`, and
+`discover_blueprint.py`. They are not offline fixtures.
 
-Remaining backend imports include the connected lifecycle fixture and its
-transition model, command-mailbox and Direct receipt/overlay cases, and host
-tools that still consume the runtime field definitions.
+Offline Save, settings, profiles, catalog, and Workshop are independent of
+those imports. [#1871](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1871)
+also moved both lifecycle recovery snapshots' expected defaults to the
+independent fixture and verified them with the detached Swift worker. That
+does not replace the connected lifecycle assertions or native contract tests.
 
 ## Reproduce the file list
 

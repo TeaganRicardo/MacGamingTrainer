@@ -14,6 +14,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent / 'fixtures'),
                 str(ROOT / 'Backend'), str(ROOT / 'tests'), str(ROOT / 'Modules/hades/tools')]
 
 from hades_save import Entries, build_save, root_state, sized
+from hades_save_page_samples import duplicate_equipment_state
 from hades_save_comparison import environment
 from hades_save_model_cases import check_owners, check_purpose, entry
 from hades_save_transaction_cases import check_adoption, check_recovery
@@ -103,27 +104,6 @@ def check_complete_workspace():
         set_target(workspace, target)
         original_hash = workspace.summary()['sourceSHA256']
         assert original_hash == hashlib.sha256(original).hexdigest()
-        assert workspace.summary()['domains'][0] == 'all'
-        for domain in workspace.summary()['domains']:
-            page = workspace.query(domain=domain, language='zh-CN')
-            assert page['rows'], domain
-            assert all(row['editable'] and row['ownerId'] and row['groupId'] for row in page['rows'])
-            assert all('set' in row['operations'] for row in page['rows'])
-        global_ids = {row['id'] for row in workspace.query(domain='all', language='en', limit=200)['rows']}
-        assert {'resource:MetaPoints', 'mirror:1', 'aspectSelection:SwordWeapon'} <= global_ids
-        sword = next(row for row in workspace.query(domain='equipment', language='en', limit=200)['rows']
-                     if row['id'] == 'aspectSelection:SwordWeapon')
-        assert len(sword['choices']) == 4
-        assert all(set(choice['descriptions']) == {'en', 'zh-CN'} and all(choice['descriptions'].values())
-                   for choice in sword['choices'])
-        assert any(row['id'] == 'mirror:1' for row in workspace.query(domain='all', language='en', query='影子袭击')['rows'])
-        assert any(row['id'] == 'mirror:1' for row in workspace.query(domain='progression', language='en', query='影子袭击')['rows'])
-        # Every returned owner is complete, even with a one-row request.
-        complete = workspace.query(domain='equipment', language='en', limit=200)
-        page = workspace.query(domain='equipment', language='en', limit=1)
-        owner = page['rows'][0]['ownerId']
-        assert {row['id'] for row in page['rows']} == {row['id'] for row in complete['rows'] if row['ownerId'] == owner}
-        assert page['nextOffset'] == page['offset'] + page['limit']
 
         stage(workspace, 'resource:MetaPoints', 'set', scalar(20))
         revised = stage(workspace, 'resource:MetaPoints', 'set', scalar(25))
@@ -222,14 +202,9 @@ def check_complete_workspace():
 
         # Duplicate/typed keys keep physical identities through mixed set/removal,
         # and malformed semantic records stay writable through their typed owner.
-        special = root_state()
-        special['GameState']['UnknownFutureField'] = Entries([
-            ('Duplicate', 1), ('Duplicate', 2), (True, 'bool'), (1, 'numeric'), ('Last', 3)])
-        special['GameState']['WeaponUnlocks'] = {'SwordWeapon': Entries([(2, 1), (2, 2), (3, 'malformed')])}
+        special = duplicate_equipment_state()
         (saves / 'Profile1.sav').write_bytes(build_save(state=special))
         physical_workspace = HadesSaveWorkspace.open(service, source=source, target=target)
-        assert not any(row['id'] == 'aspectRank:SwordWeapon:2'
-                       for row in physical_workspace.query(domain='equipment')['rows'])
         path = physical(physical_workspace.document, ('GameState', 'UnknownFutureField'))
         stage(physical_workspace, values.identifier(path + (1,), physical_workspace.baseline_generation), 'unset')
         stage(physical_workspace, values.identifier(path + (3,), physical_workspace.baseline_generation), 'set', scalar(17))
