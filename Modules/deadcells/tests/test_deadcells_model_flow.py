@@ -152,6 +152,44 @@ for cheat in DeadCellsCheats.catalog.definitions where cheat.kind != .oneShot {
         fail("\(cheat.id) is not available in search")
     }
 }
+// This window contains Values only: a same-named switch in Common Controls cannot
+// accidentally make the assertions pass. No game or live observation is required.
+enableNativeAccessibility()
+let metricWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1050, height: 1200),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+metricWindow.isReleasedWhenClosed = false
+let metricHost = NSHostingView(rootView: DeadCellsValuesSection(model: model)
+    .environmentObject(localization).trainerTheme(.standard))
+metricWindow.contentView = metricHost
+func metricToggle(_ feature: TrainerCheatDefinition) -> NativeAccessibilityControl? {
+    metricHost.layoutSubtreeIfNeeded()
+    return namedNativeControl(metricHost, role: "AXCheckBox", name: feature.label.resolve(using: localization))
+}
+func metricOn(_ feature: TrainerCheatDefinition) -> Bool? {
+    guard let toggle = metricToggle(feature) else { return nil }
+    return (toggle.object.perform(NSSelectorFromString("accessibilityValue"))?.takeUnretainedValue() as? NSNumber)?.boolValue
+}
+model.settings.numericControlsExpanded = true
+for lang in [TrainerPresentationLanguage.en, .zhCN] {
+    localization.language = lang
+    for feature in [DeadCellsCheats.infiniteHealth, DeadCellsCheats.infiniteCells, DeadCellsCheats.infiniteGold,
+                    DeadCellsCheats.infiniteFlasks, DeadCellsCheats.noMalaise, DeadCellsCheats.freezeTimer] {
+        wait("Values shows the shared effect, not an inert fixed lock: " + feature.id) {
+            metricToggle(feature)?.enabled == true && metricOn(feature) == false
+        }
+    }
+}
+localization.language = .en
+model.settings.numericControlsExpanded = false
+let keepFull = DeadCellsCheats.infiniteHealth
+wait("Health shortcut is mounted in English") { metricToggle(keepFull)?.enabled == true }
+guard metricToggle(keepFull)?.press() == true else { fail("cannot pre-arm Keep Health Full from Values") }
+guard model.featurePresentation(keepFull).trainerControlState(using: .standard, localization: localization).isOn else {
+    fail("Values did not change the shared pending choice")
+}
+wait("acknowledged pre-arm is checked in Values") { !model.busy && model.settings.infiniteHealth && metricOn(keepFull) == true }
+model.toggle(keepFull)
+wait("turning the same feature off clears Values") { !model.busy && !model.settings.infiniteHealth && metricOn(keepFull) == false }
 // Queue offline edits in a single turn, before any worker reply can be applied.
 model.setInfiniteHealth(true)
 model.setInfiniteHealth(false)
@@ -169,6 +207,7 @@ guard !model.settings.infiniteHealth, model.featurePresentation(DeadCellsCheats.
 }
 wait("Infinite Health was not acknowledged") { model.settings.infiniteHealth && !model.busy }
 // Desired is not observed: the toggle shows the player's choice, never an active cheat.
+wait("the acknowledged queued choice is visible in Values") { metricOn(keepFull) == true }
 let health = model.featurePresentation(DeadCellsCheats.infiniteHealth)
 let desiredOnly = TrainerFeaturePresentation(
     enabled: true, supported: true, connected: false, active: false, dormant: false,
@@ -290,6 +329,7 @@ wait("Disable All did not reset") {
         && lootChances.keys.allSatisfy { model.dropChance($0) == -1 }
         && model.settings.acknowledgedGameSpeed == 1.0 && !model.busy
 }
+wait("Disable All clears the Values shortcut") { metricOn(keepFull) == false }
 model.saveProfile("Stock") { saved = $0 }
 wait("the second profile was not saved") { saved == true && Set(model.profileSection.entries.map(\.name)) == ["Speedrun", "Stock"] }
 model.loadProfile("Speedrun")
@@ -302,6 +342,9 @@ wait("the profile did not restore the settings and shortcut") {
         && model.freezeTimerPresentation == desiredOnly && model.settings.acknowledgedGameSpeed == 2.5 && !model.busy
         && model.shortcutText(.decreaseGameSpeed) == savedSpeedDown
 }
+
+wait("restoring the saved profile restores the Values shortcut") { metricOn(keepFull) == true }
+metricWindow.close()
 
 // Corrupt only the generated second profile. A refusal must leave the loaded
 // settings and shortcut intact, and the same profile must work after repair.

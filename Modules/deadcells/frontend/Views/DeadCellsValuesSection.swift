@@ -67,15 +67,13 @@ struct DeadCellsValuesSection: View {
     private var primaryValues: some View {
         let workbench = DeadCellsWorkbench.self
         healthCard
-        amountCard(workbench.cells, field: .cells, tint: theme.accent)
-        amountCard(workbench.gold, field: .money, tint: theme.metricTint(.currency))
-        amountCard(workbench.flasks, field: .healings, tint: theme.metricTint(.recovery))
+        counterCard(workbench.cells, field: .cells, tint: theme.accent, feature: DeadCellsCheats.infiniteCells)
+        counterCard(workbench.gold, field: .money, tint: theme.metricTint(.currency), feature: DeadCellsCheats.infiniteGold)
+        counterCard(workbench.flasks, field: .healings, tint: theme.metricTint(.recovery), feature: DeadCellsCheats.infiniteFlasks)
     }
 
     private var healthCard: some View {
         let function = DeadCellsWorkbench.health
-        let generation = model.editGeneration
-        let keepFull = DeadCellsCheats.infiniteHealth
         return TrainerVitalMetricCard(
             title: text(function.titleKey),
             icon: function.icon,
@@ -86,17 +84,11 @@ struct DeadCellsValuesSection: View {
             currentField: .live(.life),
             onCurrentCommit: completion(.life),
             maximumField: .live(.maxLife),
-            locked: model.liveReady && model.infiniteHealthEnabled,
+            control: featureControl(DeadCellsCheats.infiniteHealth),
             editable: canEdit(.life) || keepingDraft(.live(.life)),
             maximumEditable: false,
-            lockEditable: canEdit(.life) && model.live?.flag("lifeLock") != nil,
-            toggleTitle: keepFull.label.resolve(using: localization),
             currentObserved: isObserved(.life),
-            maximumObserved: isObserved(.maxLife),
-            onLock: {
-                guard generation == model.editGeneration, canEdit(.life) else { return }
-                model.toggle(keepFull)
-            }
+            maximumObserved: isObserved(.maxLife)
         )
         .environment(\.trainerUnavailableFieldHelp, help(.life))
     }
@@ -108,11 +100,11 @@ struct DeadCellsValuesSection: View {
         statCard(workbench.tactics, field: .tacticTier, tint: theme.metricTint(.precision))
         statCard(workbench.survival, field: .survivalTier, tint: theme.metricTint(.resistance))
         counterCard(workbench.curse, field: .curseCounter, tint: theme.metricTint(.charge))
-        counterCard(workbench.malaise, field: .heroInfection, tint: theme.metricTint(.duration))
+        counterCard(workbench.malaise, field: .heroInfection, tint: theme.metricTint(.duration), feature: DeadCellsCheats.noMalaise)
         ammoCard("weapon1", titleKey: "deadcells.metric.ammo.primary")
         ammoCard("weapon2", titleKey: "deadcells.metric.ammo.secondary")
         counterCard(workbench.scrollFragments, field: .scrollFragments, tint: theme.metricTint(.economy))
-        counterCard(workbench.levelTime, field: .gameTimeS, tint: theme.metricTint(.tempo))
+        counterCard(workbench.levelTime, field: .gameTimeS, tint: theme.metricTint(.tempo), feature: DeadCellsCheats.freezeTimer)
         counterCard(workbench.areaKills, field: .areaKills, tint: theme.metricTint(.impact))
         counterCard(workbench.activeBossCells, field: .activeBossCells, tint: theme.metricTint(.stability))
         counterCard(workbench.extraJumps, field: .extraJumps, tint: theme.metricTint(.mobility))
@@ -121,22 +113,14 @@ struct DeadCellsValuesSection: View {
         liveMultiplierCard(DeadCellsCheats.movementSpeed, field: .movementSpeed, tint: theme.metricTint(.mobility))
     }
 
-    private func amountCard(_ function: DeadCellsDestination, field: LiveField, tint: Color) -> some View {
-        TrainerAmountMetricCard(
-            title: text(function.titleKey),
-            icon: function.icon,
-            tint: tint,
-            text: draft(field),
-            focus: $focusedField,
-            focusValue: .live(field),
-            locked: false,
-            editable: canEdit(field) || keepingDraft(.live(field)),
-            lockEnabled: false,
-            observed: isObserved(field),
-            onLock: {},
-            onCommit: completion(field)
-        )
-        .environment(\.trainerUnavailableFieldHelp, help(field))
+    private func featureControl(_ feature: TrainerCheatDefinition) -> TrainerMetricControl {
+        let generation = model.editGeneration
+        let state = model.featurePresentation(feature).trainerControlState(using: theme, localization: localization)
+        return .feature(title: feature.label.resolve(using: localization), state: state,
+                        help: feature.help?.resolve(using: localization) ?? "") {
+            guard generation == model.editGeneration else { return }
+            model.toggle(feature)
+        }
     }
 
     private func statCard(_ function: DeadCellsDestination, field: LiveField, tint: Color) -> some View {
@@ -148,19 +132,17 @@ struct DeadCellsValuesSection: View {
             focus: $focusedField,
             focusValue: .live(field),
             suffix: "",
-            locked: false,
             supported: true,
             available: isObserved(field),
             editable: canEdit(field) || keepingDraft(.live(field)),
-            lockEnabled: false,
             observed: isObserved(field),
-            onLock: {},
             onCommit: completion(field)
         )
         .environment(\.trainerUnavailableFieldHelp, help(field))
     }
 
-    private func counterCard(_ function: DeadCellsDestination, field: LiveField, tint: Color) -> some View {
+    private func counterCard(_ function: DeadCellsDestination, field: LiveField, tint: Color,
+                             feature: TrainerCheatDefinition? = nil) -> some View {
         TrainerCounterMetricCard(
             title: text(function.titleKey),
             icon: function.icon,
@@ -169,6 +151,7 @@ struct DeadCellsValuesSection: View {
             focus: $focusedField,
             focusValue: .live(field),
             detail: nil,
+            control: feature.map(featureControl) ?? .none,
             onCommit: completion(field),
             editable: canEdit(field) || keepingDraft(.live(field)),
             observed: isObserved(field)
@@ -186,8 +169,8 @@ struct DeadCellsValuesSection: View {
             text: $drafts.binding(key, default: ammo.map { String($0.current) } ?? ""),
             focus: $focusedField, focusValue: key,
             suffix: ammo.map { "/ \($0.capacity)" } ?? "",
-            locked: false, supported: true, available: ammo != nil,
-            editable: reason == nil || keepingDraft(key), lockEnabled: false, observed: ammo != nil, onLock: {},
+            supported: true, available: ammo != nil,
+            editable: reason == nil || keepingDraft(key), observed: ammo != nil,
             onCommit: { input in
                 guard input.changed else { return input.text }
                 let current = model.live?.ammunition?[slot].map { String($0.current) } ?? ""

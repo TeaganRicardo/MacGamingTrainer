@@ -38,14 +38,16 @@ struct HadesValuesSection: View {
                         onCurrentCommit: model.workbenchCompletion(.value(.health), localization: localization),
                         onMaximumCommit: model.workbenchCompletion(.value(.maxHealth), localization: localization),
                         maximumField: .value(.maxHealth),
-                        locked: observesHero && model.values.healthLocked, editable: model.canMutate,
-                        onLock: { model.lockHealth(!model.values.healthLocked) }
+                        control: .lock(locked: observesHero && model.values.healthLocked, enabled: model.canMutate) {
+                            model.lockHealth(!model.values.healthLocked)
+                        },
+                        editable: model.canMutate
                     )
                     TrainerAmountMetricCard(
                         title: text("hades.money"), icon: HadesCheatCatalog.definition(id: "money")!.icon, tint: .yellow,
                         text: draft(.value(.money)), focus: $focusedField, focusValue: .value(.money),
                         locked: observesHero && model.values.moneyLocked, editable: model.canMutate,
-                        lockEnabled: !model.settings.isEnabled(.infiniteMoney),
+                        lockEnabled: !model.settings.isEnabled(.infiniteMoney) || model.values.moneyLocked,
                         onLock: { model.lockMoney(!model.values.moneyLocked) },
                         onCommit: model.workbenchCompletion(.value(.money), localization: localization)
                     )
@@ -53,7 +55,7 @@ struct HadesValuesSection: View {
                         title: text("hades.rerolls"), icon: HadesCheatCatalog.definition(id: "rerolls")!.icon, tint: theme.accent,
                         text: draft(.value(.rerolls)), focus: $focusedField, focusValue: .value(.rerolls),
                         locked: observesHero && model.values.rerollsLocked, editable: model.canMutate,
-                        lockEnabled: !model.settings.isEnabled(.infiniteRerolls),
+                        lockEnabled: !model.settings.isEnabled(.infiniteRerolls) || model.values.rerollsLocked,
                         onLock: { model.lockRerolls(!model.values.rerollsLocked) },
                         onCommit: model.workbenchCompletion(.value(.rerolls), localization: localization)
                     )

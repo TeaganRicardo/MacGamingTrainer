@@ -280,13 +280,13 @@ struct Hades2ValuesSection: View {
             onCurrentCommit: model.textCompletion(.vital(vital, field: "current"), localization: localization),
             onMaximumCommit: model.textCompletion(.vital(vital, field: "max"), localization: localization),
             maximumField: maxField,
-            locked: locked,
+            control: .lock(locked: locked, enabled: model.canSetVital(vital)) {
+                model.lockVital(vital, locked: !locked)
+            },
             editable: model.canEditVital(vital, field: "current"),
             maximumFieldEnabled: model.canEditVital(vital, field: "max"),
-            lockEditable: model.canSetVital(vital),
             currentObserved: model.vitalValue(vital, field: "current") != nil,
-            maximumObserved: model.vitalValue(vital, field: "max") != nil,
-            onLock: { model.lockVital(vital, locked: !locked) }
+            maximumObserved: model.vitalValue(vital, field: "max") != nil
         )
     }
 
