@@ -1,79 +1,66 @@
-"""Retain fake-dispatch checks for one-shot Hades II world actions."""
+"""Verify one-shot world actions through the shipping Swift mutation builder and Lua replay policy."""
 
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
+from generate_module_commands import render_commands
+from swift_test_compiler import compile_swift_test
 
-from games.hades2.command_contract import Hades2CommandContract, command_metadata
+
+HARNESS = r"""
+import Foundation
+
+@main struct WorldActions {
+    static func main() throws {
+        let door = "exit:1:2:3:4:5"
+        let actions: [(String, String, [String: String])] = [
+            ("apply_world_exit", "world-exit-apply", ["doorToken": door, "room": "combat", "reward": "WeaponUpgrade"]),
+            ("cancel_world_exit", "world-exit-cancel", ["doorToken": door, "leaseToken": "lease-1"]),
+            ("apply_world_occurrence", "world-occurrence-request", ["target": "npc:Nemesis"]),
+            ("cancel_world_occurrence", "world-occurrence-cancel", ["leaseToken": "world-occurrence-request"]),
+        ]
+        for (name, id, params) in actions {
+            let action = SelectedWorkerCommand(rawValue: name)!
+            precondition(!action.supportsOfflineIntent && action.requiresTrustedTarget(connected: false))
+            var input = params
+            input["requestId"] = "stale"
+            let mutation = try Hades2CommandValidation.valueMutation(action, params: input, requestID: id)
+            precondition(mutation.params as? [String: String] == params)
+            precondition(mutation.requestID == id)
+            input["requestId"] = id
+            precondition(mutation.wireParams as? [String: String] == input)
+        }
+        for retired in [
+            "set_next_room_reward_desired", "set_next_room_reward_once",
+            "set_next_occurrence_desired", "set_next_occurrence_once",
+        ] {
+            precondition(SelectedWorkerCommand(rawValue: retired) == nil)
+        }
+    }
+}
+"""
 
 
 def check_live_world_routing():
-    class RuntimeProbe:
-        def alive(self):
-            return True
-
-    class AdapterProbe:
-        def __init__(self):
-            self.runtime = RuntimeProbe()
-            self.calls = []
-
-        def execute(self, command, params):
-            self.calls.append((command, dict(params)))
-            return {"worldActions": {"exits": []}}
-
-    probe = AdapterProbe()
-    contract = Hades2CommandContract(probe)
-
-    contract.dispatch(
-        "apply_world_exit",
-        {"doorToken": "exit:1:2:3:4:5", "room": "combat", "reward": "WeaponUpgrade"},
-        "world-exit-apply",
-    )
-    contract.dispatch(
-        "cancel_world_exit",
-        {"doorToken": "exit:1:2:3:4:5", "leaseToken": "lease-1"},
-        "world-exit-cancel",
-    )
-    contract.dispatch(
-        "apply_world_occurrence",
-        {"target": "npc:Nemesis"},
-        "world-occurrence-request",
-    )
-    contract.dispatch(
-        "cancel_world_occurrence",
-        {"leaseToken": "world-occurrence-request"},
-        "world-occurrence-cancel",
-    )
-    assert probe.calls == [
-        ("apply_world_exit", {
-            "doorToken": "exit:1:2:3:4:5", "room": "combat",
-            "reward": "WeaponUpgrade", "requestId": "world-exit-apply",
-        }),
-        ("cancel_world_exit", {
-            "doorToken": "exit:1:2:3:4:5", "leaseToken": "lease-1",
-            "requestId": "world-exit-cancel",
-        }),
-        ("apply_world_occurrence", {
-            "target": "npc:Nemesis", "requestId": "world-occurrence-request",
-        }),
-        ("cancel_world_occurrence", {
-            "leaseToken": "world-occurrence-request",
-            "requestId": "world-occurrence-cancel",
-        }),
-    ]
-
-    for retired in (
-        "set_next_room_reward_desired", "set_next_room_reward_once",
-        "set_next_occurrence_desired", "set_next_occurrence_once",
-    ):
-        try:
-            contract.dispatch(retired, {}, "retired-request")
-        except Exception:
-            pass
-        else:
-            raise AssertionError(retired + " remained a public Host command")
+    with tempfile.TemporaryDirectory(prefix="h2-world-routing-") as directory:
+        work = Path(directory)
+        binding = work / "SelectedCommand.swift"
+        binding.write_text(render_commands("hades2", worker=True) + "\ntypealias SelectedWorkerCommand = Hades2Command\n")
+        main = work / "main.swift"
+        main.write_text(HARNESS)
+        binary = work / "world"
+        core = ROOT / "Sources/Core/Runtime"
+        backend = ROOT / "Sources/Backend"
+        compile_swift_test(modules=[], output=binary, harness_sources=[
+            core / "BackendWire.swift", core / "TrainerJSON.swift", backend / "WorkerAdapter.swift",
+            backend / "State/BackendFiles.swift", ROOT / "Modules/hades2/worker/Hades2CommandValidation.swift",
+            binding, main,
+        ])
+        subprocess.run([str(binary)], check=True)
 
     runtime = (ROOT / "Modules/hades2/runtime/hades.lua").read_text(encoding="utf-8")
     replay = runtime[runtime.index("runtimeConfig.preferenceReplayCommands = {"):runtime.index(
@@ -86,11 +73,6 @@ def check_live_world_routing():
     assert "nextRoomRewardToken" not in runtime
     assert 'command == "apply_world_exit"' in runtime
     assert 'command == "cancel_world_exit"' in runtime
-
-    commands = {row["name"] for row in command_metadata()}
-    assert "set_next_room_reward_desired" not in commands
-    assert "set_next_room_reward_once" not in commands
-    assert {"apply_world_exit", "cancel_world_exit"} <= commands
 
 
 if __name__ == "__main__":
