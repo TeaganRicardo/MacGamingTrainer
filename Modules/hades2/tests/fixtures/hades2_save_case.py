@@ -18,11 +18,13 @@ class Refused(ValueError):
 
 
 class SwiftSaveCase(unittest.TestCase):
-    def start(self, kind="container"):
+    def start(self, kind="container", *, trace_sources=False):
         temporary = TemporaryDirectory(prefix="mgt-native-save-case-")
         self.addCleanup(temporary.cleanup)
         base = Path(temporary.name).resolve()
         stage(base, kind, Path(__file__).resolve().parents[2])
+        if trace_sources:
+            (base / "installed-source-reads.txt").touch()
         self.path = base / "saves/Profile1.sav"
         manifest = base / "module.json"
         session = WorkerSession([self.worker, manifest, "--game", "hades2"], home=base / "home", manifest=manifest)

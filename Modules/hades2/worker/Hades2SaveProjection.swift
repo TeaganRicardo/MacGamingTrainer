@@ -61,8 +61,9 @@ extension Hades2SaveCodec {
             quests = try Hades2SaveQuest.rows(document.gameState(), .init(text, language),
                 story: story, includeAbsent: story && !needle.isEmpty, source: captured)
             if declared {
-                quests += try Hades2SaveReward.rows(file: document, source: source,
-                    labels: text?.index(language: language).displayNames ?? [:], zh: zh, search: !needle.isEmpty)
+                quests += try Hades2SaveReward.rows(file: document, source: source, language: language, search: !needle.isEmpty) {
+                    text?.index(language: $0).displayNames ?? [:]
+                }
             }
         } else if domain == "discover" {
             quests = try Hades2SaveQuest.rows(document.gameState(), .init(text, language),

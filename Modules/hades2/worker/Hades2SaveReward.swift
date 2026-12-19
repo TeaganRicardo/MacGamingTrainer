@@ -16,6 +16,11 @@ struct Hades2SaveReward {
     var status: [String] { ["GameState", "QuestStatus", name] }
     var completed: [String] { ["GameState", "QuestsCompleted", name] }
     static let last = ["GameState", "UnviewedLastResourceGained"]
+
+    func check(_ raw: Hades2SaveAdvanced.RawPaths) throws {
+        for path in [status, completed] + counters + policy.callbackPaths { try raw.check(path) }
+        if !policy.ignoreLast { try raw.check(Self.last) }
+    }
     struct Stage {
         let grant: Bool
         let evidence: Hades2SaveSources.Reward
@@ -76,7 +81,9 @@ struct Hades2SaveReward {
                 default: throw Hades2SaveSources.invalid("Unsupported reward callback multiplier.")
                 }
             }
-            guard total <= 0 else { throw Hades2SaveSources.invalid("Positive legacy health callback.") }
+            guard total <= 0 else {
+                throw Hades2SaveSources.invalid("A positive GiftPointHealthMultiplier requires processed native health-trait setup; edit the resource and quest status directly instead.")
+            }
         }
     }
 
@@ -140,7 +147,8 @@ struct Hades2SaveReward {
     }
 
     static func rows(file: Hades2SaveDocument, source: Result<Hades2SaveSources, Error>,
-                     labels: [String: String], zh: Bool, search: Bool) throws -> [SaveObject] {
+                     language: String, search: Bool, names: (String) -> [String: String]) throws -> [SaveObject] {
+        let zh = language == "zh-CN", labels = names(language)
         let statuses = try? file.gameState().child("QuestStatus")
         var names = statuses.map(Hades2SaveQuest.observed) ?? []
         if search, case let .success(snapshot) = source { names.formUnion(snapshot.knownQuests) }

@@ -21,7 +21,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         let game = base.appendingPathComponent("native-game")
         let installation = Hades2Installation.selected(bundle: game, text: Hades2InstalledText(game: game))
         let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
-        let readTrace = FileHandle(forWritingAtPath: base.appendingPathComponent("investigation-reads.txt").path)
+        let readTrace = FileHandle(forWritingAtPath: base.appendingPathComponent("installed-source-reads.txt").path)
         codec = Hades2SaveCodec(installation: installation, manifest: manifest) { file in
             if let readTrace { try! readTrace.write(contentsOf: Data((file.path + "\n").utf8)) }
             return FileManager.default.contents(atPath: file.path)
