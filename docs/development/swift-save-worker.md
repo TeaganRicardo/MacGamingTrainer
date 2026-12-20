@@ -12,11 +12,11 @@ Create **one** `WorkerSave(dataDirectory:codec:provider:)` per worker. Pass the 
 
 ## Restarting a worker and checking recovery
 
-Use disposable trees. Run `python3 tests/test_swift_backend_save.py` for multi-file hot writes, staged claims, rollback and process loss. `python3 tests/test_reference_swift_worker.py` also exercises reopening and restoring a checkpoint across separate Swift worker lifetimes.
+Use disposable trees. Run `MGT_SWIFTPM_MODULES=reference_fixture swift test --filter SaveProbeTests` for multi-file hot writes, staged claims, rollback and process loss. `python3 tests/test_reference_swift_worker.py` also exercises reopening and restoring a checkpoint across separate Swift worker lifetimes.
 
 After an interrupted operation, inspect `recoveryPaths` and the physical target markers in `transactions/.rollback-*/unresolved-targets.json`. The worker leaves unresolved copies in place. Neither worker startup nor restart authorizes replay. A staged claim with an unknown outcome needs explicit reconciliation.
 
-For a large-file sample, compile the transaction journey used by `tests/test_swift_backend_save.py` with `-O -whole-module-optimization`, place a synthetic 64 MiB file at `<temp>/fixture/Slot1.json` and run `/usr/bin/time -l SaveProbe <temp> measure`. On the development Mac, one hot backup plus verified inventory took 220 ms in Swift (12.5 MB max RSS, 5.2 MB peak footprint) and 217 ms in Python 3.15 (35.4 MB max RSS, 22.7 MB peak footprint) on separate trees. This measures the file engine, not game decoding or Host startup.
+For a large-file sample, build the probe with `MGT_SWIFTPM_MODULES=reference_fixture swift build -c release --product SaveProbe`, place a synthetic 64 MiB file at `<temp>/fixture/Slot1.json`, and run `/usr/bin/time -l .build/release/SaveProbe <temp> measure`. On the development Mac, one hot backup plus verified inventory took 220 ms in Swift (12.5 MB max RSS, 5.2 MB peak footprint) and 217 ms in Python 3.15 (35.4 MB max RSS, 22.7 MB peak footprint) on separate trees. This measures the file engine, not game decoding or Host startup.
 
 ## Migration conformance evidence
 
@@ -34,10 +34,10 @@ to a game. A codec passing a case is not a product switch.
   errors and repeated results. IDs and generations are local: compare their identity
   within a journey, not their spelling across roots. Diagnostics may describe the
   parser differently; error code and presentation must agree.
-- **State and recovery.** [The portable Save test](../../tests/test_swift_backend_save.py)
-  checks previous and future preference formats and uses [two frozen Reference checkpoints](../../tests/fixtures/reference_fixture/historical_reference_save/README.md)
-  captured with the old Python implementation. The current test opens, restores and
-  edits them with Swift; it does not rerun Python. Use [the Reference recovery scenario](headless-backend.md#synthetic-transition-replay)
+- **State and recovery.** [The portable Save probe](../../tests/SwiftPM/SaveProbeTests.swift)
+  checks previous and future preference formats. [The native archive tests](../../tests/SwiftPM/ReferenceSaveArchiveTests.swift)
+  open, restore and edit [two frozen Reference checkpoints](../../tests/fixtures/reference_fixture/historical_reference_save/README.md)
+  captured with the old Python implementation, without running the legacy worker. Use [the Reference recovery scenario](headless-backend.md#synthetic-transition-replay)
   for synthetic lost-receipt behavior across worker restarts.
 - **Hades (#1370).** [The Swift Save replay](../../Modules/hades/tests/test_hades_worker_save_replay.py)
   compares decoded Lua streams to the independent [fixture writer](../../Modules/hades/tests/fixtures/hades_save.py).
