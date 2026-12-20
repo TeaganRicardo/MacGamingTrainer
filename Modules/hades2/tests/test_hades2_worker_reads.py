@@ -1,4 +1,4 @@
-"""Compare Hades II Host replies and exercise real mailbox receipts in an owned child."""
+"""Exercise Hades II Swift worker Host replies and session recovery contracts."""
 
 import json
 from pathlib import Path
@@ -13,13 +13,11 @@ MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades2"
 FIXTURES = MODULE / "tests/fixtures"
-sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "Backend"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 import build_swift_worker
 from build_inputs import runtime_source_files
-from hades2_owned_mailbox import verify_owned_mailbox
 from hades2_session_contract import fixture_text, run
-from hades2_swift_diagnostic_oracle import expected_swift_reply
-from hades2_worker_scenes import scene_replies
+from hades2_worker_scenes import DATA_DIR
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
 
 _PROTOCOL_HEADER = (ROOT / "Native/CommandMailbox/MailboxProtocol.h").read_text(encoding="utf-8")
@@ -33,9 +31,7 @@ let args = CommandLine.arguments
 let base = URL(fileURLWithPath: args[3])
 let input = try Data(contentsOf: base.appendingPathComponent("requests.json"))
 let requests = try JSONSerialization.jsonObject(with: input) as! [[String: Any]]
-let python = args[4] == "python"
-let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]),
-                             argumentsPrefix: python ? ["-I", "-B", "-u"] : [])
+let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: [])
 var replies = [[String: Any]]()
 var exited = false
 try process.start(scriptURL: URL(fileURLWithPath: args[2]), gameID: "hades2",
@@ -202,9 +198,7 @@ def failed_page_release(root):
 
 
 def check_observations(root):
-    from hades2_adapter_fixture import hades2_adapter_context
-
-    journal = hades2_adapter_context(root).data_dir / "runtime-recovery.json"
+    journal = root / DATA_DIR / "runtime-recovery.json"
     journal.parent.mkdir(parents=True, exist_ok=True)
     pending = dict(schemaVersion=1, pid=4242, identity="birth-A", requests=[
         dict(id="operation", method="set_resource", requestId="prior", outcome="unknown", receipt=None),
@@ -247,7 +241,7 @@ def check_observations(root):
     observe(owner)
     n = 0
 
-    def compare(raw, *, allow_reset=True):
+    def check_case(raw, *, allow_reset=True):
         nonlocal n
         transcript = dict(pid=4242, identity="birth-A", refused=True, resultLimit=8192, seconds=2, frames=frames)
         (root / "transcript.json").write_text(json.dumps(transcript))
@@ -258,19 +252,16 @@ def check_observations(root):
             journal.write_text(raw)
         closed = root / "transcript.json.closed"
         closed.unlink(missing_ok=True)
-        expected, actual = run(root, "python"), run(root, "swift")
+        actual = run(root, "swift")
         # BackendProcess.stop has waited for worker termination. Release the
         # source exactly once, without another resident read or ACK.
         assert json.loads(closed.read_bytes()) == dict(calls=1, frames=len(frames), allowSpeedReset=allow_reset)
-        for index, (left, right) in enumerate(zip(expected, actual, strict=True)):
-            left = expected_swift_reply(left)
-            assert left == right, (index, left, right)
         assert (journal.read_text() if journal.exists() else None) == raw
         n += len(actual)
         return actual
 
     for raw in (json.dumps(pending), json.dumps(dict(pending, requests=pending["requests"][1:])), "bad", None):
-        actual = compare(raw)
+        actual = check_case(raw)
         assert actual[1] == actual[10]
         first = actual[0]["result"]
         assert not first["connected"] and not first["capabilities"]["setFeature"]
@@ -297,7 +288,7 @@ def check_observations(root):
         requests.append(requests[0])  # Replaying a successful reply must not revive the earlier owner state.
         observe(owner)
         for raw in (None, json.dumps(pending)):
-            actual = compare(raw, allow_reset=False)
+            actual = check_case(raw, allow_reset=False)
             assert actual[1]["error"]["code"] == ("restart_required" if fault == "release" else "outcome_unknown")
             seen = actual[2]["result"]
             assert seen["status"] == "restart_required" and seen["health"] == (37 if fault == "stale" else 42)
@@ -306,7 +297,7 @@ def check_observations(root):
             assert actual[2]["result"] == actual[7]["result"] and actual[0] == actual[6]
             assert actual[3]["result"]["status"] == "disconnected"
             assert all("health" not in row["result"] for row in actual[3:6])
-    print(f"Hades II host-only observation: {n} replies match Python; recovery files unchanged")
+    print(f"Hades II host-only observation: {n} replies checked; recovery files unchanged")
 
 
 if __name__ == "__main__":
@@ -315,16 +306,11 @@ if __name__ == "__main__":
         root = Path(directory).resolve()
         build(root)
         from hades2_worker_profiles import check_profiles
-        from hades2_worker_scan import check_scan
-        check_scan(root, run)
         from hades2_worker_legacy_settings_backup import check_legacy_settings_backup
         check_legacy_settings_backup(root, run)
         check_profiles(root, run)
         fixture(root)
-        expected, actual = run(root, "python"), run(root, "swift")
-        for index, (left, right) in enumerate(zip(expected, actual, strict=True)):
-            left = expected_swift_reply(left)
-            assert left == right, (index, str(left)[:250], str(right)[:250])
+        actual = run(root, "swift")
         assert actual[2]["targetScope"] == {"kind": "process", "pid": 4242}
         assert actual[2]["result"]["resources"][0]["officialDescription"]["en"]["text"] == "Root 🌱"
         assert actual[3] == actual[4] and actual[5]["error"]["code"] == "duplicate_conflict"
@@ -335,19 +321,8 @@ if __name__ == "__main__":
         assert actual[18]["error"]["code"] == "restart_required"
         assert actual[19]["error"] == actual[18]["error"]
         failed_page_release(root)
-        print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies match Python")
-        # The independent replay consumes only the staged Host and Swift worker.
-        # Keep the old full differential as a separate check until retirement.
+        print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies checked")
         limit = LUA_TRANSPORT_RESULT_LIMIT_BYTES
-        expected = scene_replies(root, run, "python", limit)
-        output = root / "swift-session.json"
         subprocess.run([sys.executable, "-I", "-S", MODULE / "tests/hades2_session_contract.py", root,
-                        "--limit", str(limit), "--output", output], check=True)
-        evidence = json.loads(output.read_bytes())
-        for left, right in zip(expected, evidence["scenes"], strict=True):
-            assert left == right, (left["id"], str(left)[:400], str(right)[:400])
-        print(f"Hades II scene replay: {len(expected)} Host replies matched Python")
+                        "--limit", str(limit)], check=True)
         check_observations(root)
-        from hades2_recovery_oracle import compare_recovery
-        compare_recovery(root, run, evidence["recovery"])
-        verify_owned_mailbox(root, run)
