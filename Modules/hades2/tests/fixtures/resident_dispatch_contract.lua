@@ -1,7 +1,7 @@
 -- Shared resident-harness guard.
 --
--- The production backend never returns a raw dispatch table: every LLDB call is
--- wrapped as M.json(M.dispatch(...)) in Modules/hades2/backend/adapter.py, so the
+-- The production backend never returns a raw dispatch table: every resident call is
+-- wrapped as M.json(M.dispatch(...)) (originally in the retired Python adapter), so the
 -- resident JSON encoder is part of the contract the host actually consumes. A
 -- harness that inspects only the returned table leaves that encoder uncovered,
 -- which is how an untagged array reached the game twice (#290, #292): the
