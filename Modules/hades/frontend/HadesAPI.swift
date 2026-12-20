@@ -1,8 +1,8 @@
 import Foundation
 
 /// Typed Hades I Host-command caller adapter. Wire command identity, Host
-/// timeout metadata, and trust/offline flags are generated from the backend
-/// command contract (`Modules/hades/backend/command_contract.py`).
+/// timeout metadata, and trust/offline flags are generated from
+/// `Modules/hades/commands.json`.
 enum HadesRequest {
     case status
     case observeStatus(diagnostics: Bool = false)
