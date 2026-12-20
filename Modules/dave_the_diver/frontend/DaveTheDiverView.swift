@@ -12,7 +12,10 @@ struct DaveTheDiverView: View {
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
             DaveTheDiverValuesSection(model: model)
             DaveTheDiverCommonSection(model: model)
-            DaveTheDiverRestaurantSection(model: model)
+            DaveTheDiverToggleSection(model: model, section: DaveTheDiverGameModule.fishing,
+                                     toggles: DaveTheDiverCheats.fishingToggles)
+            DaveTheDiverToggleSection(model: model, section: DaveTheDiverGameModule.restaurant,
+                                     toggles: DaveTheDiverCheats.restaurantToggles)
             DaveTheDiverManagement()
         }
         .sheet(isPresented: Bindable(model).showShortcuts) {
