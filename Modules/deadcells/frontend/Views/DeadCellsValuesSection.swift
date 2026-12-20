@@ -132,7 +132,7 @@ struct DeadCellsValuesSection: View {
             text: draft(field),
             focus: $focusedField,
             focusValue: .live(field),
-            suffix: "",
+            unit: .count,
             supported: true,
             available: isObserved(field),
             editable: canEdit(field) || keepingDraft(.live(field)),
@@ -169,7 +169,7 @@ struct DeadCellsValuesSection: View {
             title: text(titleKey), icon: DeadCellsWorkbench.ammo.icon, tint: theme.metricTint(.reach),
             text: $drafts.binding(key, default: ammo.map { String($0.current) } ?? ""),
             focus: $focusedField, focusValue: key,
-            suffix: ammo.map { "/ \($0.capacity)" } ?? "",
+            unit: ammo.map { .capacity($0.capacity) } ?? .count,
             supported: true, available: ammo != nil,
             editable: reason == nil || keepingDraft(key), observed: ammo != nil,
             onCommit: { input in
