@@ -1,0 +1,68 @@
+module	surface	id	meaning	unit	basis	minPercent	maxPercent	stepPercent
+hades	workbench	attackHitboxMultiplier	relativeScale	factor	attackHitbox	10	10000	-
+hades	workbench	attackSpeedMultiplier	relativeScale	factor	inverseAttackPeriod	10	10000	-
+hades	workbench	castDurationMultiplier	relativeScale	factor	castEffectDuration	10	10000	-
+hades	workbench	damageMultiplier	relativeScale	factor	outgoingDamage	10	10000	-
+hades	workbench	dashIntervalMultiplier	relativeScale	factor	dashRecoveryInterval	10	10000	-
+hades	workbench	enemyHealthMultiplier	relativeScale	factor	enemyHealth	10	10000	-
+hades	workbench	enemyProjectileSpeedMultiplier	relativeScale	factor	enemyProjectileSpeed	10	10000	-
+hades	workbench	gameSpeed	relativeScale	factor	normal game time	0	1000	-
+hades	workbench	incomingDamageMultiplier	relativeScale	factor	incomingDamage	10	10000	-
+hades	workbench	moneyMultiplier	relativeScale	factor	eligibleObolGain	100	10000	-
+hades	workbench	moveSpeedMultiplier	relativeScale	factor	moveSpeed	10	10000	-
+hades	workbench	resourceMultiplier	relativeScale	factor	eligiblePermanentResourceGain	100	10000	-
+hades	workbench	specialHitboxMultiplier	relativeScale	factor	specialHitbox	10	10000	-
+hades2	workbench	attackRange	relativeScale	percentage	attackRange	10	1000	-
+hades2	workbench	attackSpeed	relativeScale	percentage	inverseNativeAttackPeriod	10	1000	-
+hades2	workbench	castRadius	relativeScale	percentage	nativeCastRadius	10	1000	-
+hades2	workbench	chargeSpeed	relativeScale	percentage	chargeSpeed	10	1000	-
+hades2	workbench	damageMultiplier	relativeScale	factor	eligibleOutgoingDamage	100	10000	-
+hades2	workbench	dashSpeed	relativeScale	percentage	nativeDashSpeed	10	1000	-
+hades2	workbench	enemyDamage	relativeScale	percentage	eligibleEnemyDamage	0	1000	-
+hades2	workbench	enemyHealth	relativeScale	percentage	eligibleEnemyHealth	10	1000	-
+hades2	workbench	enemyProjectileSpeed	coefficientOverride	percentage	enemyProjectileSpeedCoefficient	10	1000	-
+hades2	workbench	gameSpeed	relativeScale	factor	normal game time	0	1000	-
+hades2	workbench	manaCost	relativeScale	percentage	eligibleOmegaMagickCost	0	1000	-
+hades2	workbench	moneyMultiplier	relativeScale	factor	eligibleGoldGain	100	10000	-
+hades2	workbench	moveSpeed	relativeScale	percentage	nativeMoveSpeed	10	1000	-
+hades2	workbench	resourceMultiplier	relativeScale	factor	eligibleMaterialGain	100	10000	-
+hades2	workbench	specialRange	relativeScale	percentage	specialRange	10	1000	-
+hades2	workbench	sprintSpeed	relativeScale	percentage	nativeSprintSpeed	10	1000	-
+deadcells	workbench	cellsMultiplier	relativeScale	factor	new enemy cell drops	100	2000	100
+deadcells	workbench	damageMultiplier	cappedScale	factor	eligible outgoing damage	25	300	1
+deadcells	workbench	gameSpeed	relativeScale	factor	normal game time	25	300	1
+deadcells	workbench	movementSpeed	relativeScale	factor	normal movement speed	25	300	1
+deadcells	workshop	ammo	scale	factor	deadcells.workshop.ammo	100	1000	-
+deadcells	workshop	ammoRecovery	scale	factor	deadcells.workshop.ammoRecovery	10	400	-
+deadcells	workshop	attackRecovery	scale	factor	deadcells.workshop.attackRecovery	10	400	-
+deadcells	workshop	blueprintDrops	chance	factor	deadcells.workshop.blueprintDrops	0	10000	-
+deadcells	workshop	blueprintPrices	discount	factor	deadcells.workshop.blueprintPrices	1	500	-
+deadcells	workshop	cells	scale	factor	deadcells.workshop.cells	100	1000	-
+deadcells	workshop	criticalDamage	scale	factor	deadcells.workshop.criticalDamage	10	800	-
+deadcells	workshop	eliteRoomChance	chance	factor	deadcells.workshop.eliteRoomChance	0	500	-
+deadcells	workshop	enemyAttack	scale	factor	deadcells.workshop.enemyAttack	5	400	-
+deadcells	workshop	enemyAttackCooldown	scale	factor	deadcells.workshop.enemyAttackCooldown	25	500	-
+deadcells	workshop	enemyLife	scale	factor	deadcells.workshop.enemyLife	5	1000	-
+deadcells	workshop	enemySpeed	scale	factor	deadcells.workshop.enemySpeed	10	300	-
+deadcells	workshop	flaskHealing	chance	factor	deadcells.workshop.flaskHealing	10	300	-
+deadcells	workshop	gold	scale	factor	deadcells.workshop.gold	100	1000	-
+deadcells	workshop	gravity	scale	factor	deadcells.workshop.gravity	50	150	-
+deadcells	workshop	health	scale	factor	deadcells.workshop.health	25	2000	-
+deadcells	workshop	hitProtection	scale	factor	deadcells.workshop.hitProtection	100	2000	-
+deadcells	workshop	jumpStrength	scale	factor	deadcells.workshop.jumpStrength	50	200	-
+deadcells	workshop	mobDensity	scale	factor	deadcells.workshop.mobDensity	25	200	-
+deadcells	workshop	rally	chance	factor	deadcells.workshop.rally	0	800	-
+deadcells	workshop	rollCooldown	scale	factor	deadcells.workshop.rollCooldown	10	300	-
+deadcells	workshop	runSpeed	scale	factor	deadcells.workshop.runSpeed	50	250	-
+deadcells	workshop	shopPrices	discount	factor	deadcells.workshop.shopPrices	0	500	-
+deadcells	workshop	skillCooldown	scale	factor	deadcells.workshop.skillCooldown	5	400	-
+deadcells	workshop	timedDoors	scale	factor	deadcells.workshop.timedDoors	100	2000	-
+deadcells	workshop	trapFrequency	scale	factor	deadcells.workshop.trapFrequency	15	300	-
+deadcells	workshop	weaponAnimation	scale	factor	deadcells.workshop.weaponAnimation	25	400	-
+deadcells	workshop	weaponDamage	scale	factor	deadcells.workshop.weaponDamage	10	2000	-
+deadcells	assist	enemyDamage	relativeScale	factor	enemyDamage	20	100	-
+deadcells	assist	enemyHealth	relativeScale	factor	enemyHealth	20	100	-
+deadcells	assist	trapDamage	relativeScale	factor	trapDamage	20	100	-
+deadcells	assistCurrent	enemyDamage	relativeScale	factor	enemyDamage	20	100	-
+deadcells	assistCurrent	enemyHealth	relativeScale	factor	enemyHealth	20	100	-
+deadcells	assistCurrent	trapDamage	relativeScale	factor	trapDamage	20	100	-

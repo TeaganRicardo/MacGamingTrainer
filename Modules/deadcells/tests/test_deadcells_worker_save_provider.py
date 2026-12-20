@@ -1,5 +1,6 @@
 """Replay independent Dead Cells codec and provider cases with one offline Swift build."""
 
+import json
 from pathlib import Path
 import shutil
 import sys
@@ -11,6 +12,39 @@ MODULE = ROOT / "Modules/deadcells"
 sys.path.insert(0, str(ROOT / "tests"))
 from macos_fixture_policy import launch_fixture  # noqa: E402
 from swift_test_compiler import compile_swift_test  # noqa: E402
+
+
+def check_save_numeric_inventory(metadata):
+    expected = {
+        ("assist", "trapDamage"): ("number", 0.2, 1),
+        ("assist", "enemyHealth"): ("number", 0.2, 1),
+        ("assist", "enemyDamage"): ("number", 0.2, 1),
+        ("assist", "gameContinue"): ("integer", 0, 6),
+        ("custom", "numMaxPotions"): ("integer", 0, 20),
+        ("custom", "cursedChestNumCurse"): ("integer", 0, 99),
+        ("custom", "numBossCells"): ("integer", 0, 5),
+        ("custom", "startingMoney"): ("integer", 0, 9999999),
+        ("custom", "mutationLimit"): ("integer", 0, 20),
+        ("custom", "fixedSeed"): ("integer", -1, 2147483647),
+    }
+    actual, seen = {}, set()
+    for section, rows in metadata.items():
+        for row in rows:
+            name, kind = row["name"], row["kind"]
+            key = section, name
+            label = f"deadcells Save {section}.{name}"
+            assert key not in seen, f"{label}: duplicate field"
+            seen.add(key)
+            assert kind in ("number", "integer", "boolean"), f"{label}: unknown numeric classification {kind!r}"
+            if kind != "boolean":
+                actual[key] = kind, row["minimum"], row["maximum"]
+    for section, name in sorted(expected.keys() | actual.keys()):
+        key = section, name
+        want, found = expected.get(key), actual.get(key)
+        assert want == found, f"deadcells Save {section}.{name}: type/range coverage; expected {want!r}, got {found!r}"
+    assert ("custom", "curseHitOnePercent") in seen and ("custom", "curseHitOnePercent") not in actual, (
+        "deadcells Save custom.curseHitOnePercent: expected an ordinary Boolean with no numeric unit"
+    )
 
 
 class DeadCellsOfflineSaveTests(unittest.TestCase):
@@ -46,6 +80,14 @@ class DeadCellsOfflineSaveTests(unittest.TestCase):
                        journey="deadcells_swift_slot", provisional=True, check=True)
 
     def test_provider(self):
+        fields = MODULE / "data/editor/settings_fields.json"
+        metadata = json.loads(fields.read_text(encoding="utf-8"))
+        check_save_numeric_inventory(metadata)
+        with self.assertRaisesRegex(AssertionError, r"deadcells Save assist.extraScale: type/range coverage"):
+            check_save_numeric_inventory({
+                **metadata,
+                "assist": [*metadata["assist"], {"name": "extraScale", "kind": "number", "minimum": 0.2, "maximum": 1}],
+            })
         with tempfile.TemporaryDirectory(prefix="mgt-deadcells-member-") as temporary:
             isolated = Path(temporary)
             for resource in ("module.json", "data/editor/labels.json", "data/editor/settings_fields.json",

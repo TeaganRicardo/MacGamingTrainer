@@ -13,6 +13,38 @@ Audit baseline: `8f1f5591`. This stack is based on main `04abd386`, which includ
 
 The Core/Reference work already on main provides two synthetic, nonproduction numeric controls beside integer Gold: sample scale (factor, 150% → 1.5; base 80 → 120) and sample chance (percent, 150 rejected). The synthetic Save fixture declares an existing speed scalar as a factor. No production save, profile or command schema was migrated to a new unit.
 
+## Audited paths at `e660665e`
+
+The [67-row acceptance matrix](../../tests/fixtures/percent_migration_paths.tsv) lists module, surface, field ID, meaning, encoded unit, basis, and displayed bounds and step. The path key is the first three columns; the two Assist domains share three definitions, not three edits. There are 33 workbench paths, 28 Workshop paths and six Assist paths. Twelve workbench fields already store percentages; all other 55 paths store factors (52 distinct definitions). A coefficient override is not the same as a relative scale; a 100% override is not a request to restore the native coefficient.
+
+Comparing the three production frontend cheat catalogs, Hades II feature bindings, Workshop rules and Assist field schema at `8f1f5591` and `e660665e` yields byte-identical Git blobs. No field was added to these six audited sources. This does **not** rule out an unrelated hand-written editor elsewhere. The matrix deliberately excludes Hades' added points, Hades II's two absolute probabilities, the eight non-percent Workshop operations, Assist booleans, and general-purpose/raw JSON.
+
+The three existing workbench fixture entrypoints now compare the declarations by ID, not just their counts. They check the basis and meaning even for controls with identical units/ranges, min/max and 100%, a legal non-neutral value, both out-of-range values, encoding, step and readback. The Dead Cells entrypoint also checks the two underlying offline catalogs against the 34 Workshop/Assist rows. Those catalog checks do not themselves execute an export, write a save, count requests or prove UI wiring; use the separate Workshop and Save journeys below for those behaviors.
+
+## Numeric gate scope (#1897)
+
+The scoped check is the existing `Tools/generate_module_commands.py --check --scope …`
+step in `backend-contracts`. The portable fixtures extend existing scheduled tests,
+not the workflow. The synthetic scope regression exercises the actual CLI and
+Git-index test discovery:
+
+| PR diff | Portable numeric scope | Scheduled macOS test scope | Isolation witness |
+| --- | --- | --- | --- |
+| One product module | that module | that module | A new editable count without metadata fails that module; Reference still passes |
+| First standalone module, absent from `app.json` | new module | new module | Missing declaration and mismatched manifest ID fail; the same field with its count declaration and generated binding passes |
+| Core-only | Core and the Reference fixture | Core | Stale Reference Host range fails Core without changing the product module check |
+
+The compiled workbench fixtures compare the Host value catalogs (Dead Cells 8,
+Hades I 21, Hades II 29) to the typed ratios and independent non-ratio classifications.
+They also exercise the existing Worker preference boundaries without starting a
+worker process. Examples: restore Dead Cells drop chances from explicit zero
+to native `-1`; restore Hades fishing chance from zero to `null`; encode
+Hades II's 150% enemy health as `150` but its damage multiplier as `1.5`.
+The swapped encodings do not survive as those values. No new waiver is needed
+for any of these inventories. These checks do not infer semantics from arbitrary
+Swift, do not substitute for a new custom editor's own inventory, and do not
+prove native rendering or live effective behavior.
+
 ## Reproduce the offline checks
 
 Run from the repository root with Swift 6.2 available and `PYTHONPATH=.:tests`:

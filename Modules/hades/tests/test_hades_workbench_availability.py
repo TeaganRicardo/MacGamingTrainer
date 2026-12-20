@@ -6,6 +6,7 @@ prints timings; it does not gate AppKit behavior or test a latency threshold.
 """
 
 MGT_PLATFORM = "macos"
+MGT_NATIVE_NUMERIC_COVERAGE = ("hades.workbench_availability", "hades_native_numeric_coverage_ok")
 
 import json
 import os
@@ -628,7 +629,12 @@ private struct KeyboardActionProbe: View {
                         check(observed.settings.effectiveBoonForceLegendary == (edit != "duo")
                               && observed.settings.effectiveBoonForceDuo == (edit == "duo"), "lost pending \(edit) feedback")
                     } else {
-                        observed.setFeature(edit == "speed" ? .gameSpeed : .damageMultiplier, value: 1.5) { success = $0 }
+                        let feature: HadesFeature = edit == "speed" ? .gameSpeed : .damageMultiplier
+                        let field = feature == .gameSpeed ? TrainerPercentField.gameSpeed
+                            : HadesWorkbenchPercent.fields[feature.rawValue]!
+                        let factor = try! field.parse("150%")
+                        check(factor == 1.5, "parsed the edited percent into the wrong Hades unit")
+                        observed.setFeature(feature, value: factor) { success = $0 }
                     }
                     condition(edit + " held by worker") {
                         observed.busy && !FileManager.default.fileExists(atPath: holdEdit.path)
@@ -664,10 +670,22 @@ private struct KeyboardActionProbe: View {
                         check(observed.settings.effectiveBoonForceLegendary == (edit == "legendary")
                               && observed.settings.effectiveBoonForceDuo == (edit != "legendary"), "bad rarity ACK/rollback: \(edit)")
                     } else {
-                        check(observed.settings.number(edit == "speed" ? .gameSpeed : .damageMultiplier) == 1.5,
-                              "missing numeric ACK: \(edit)")
+                        let feature: HadesFeature = edit == "speed" ? .gameSpeed : .damageMultiplier
+                        let field = feature == .gameSpeed ? TrainerPercentField.gameSpeed
+                            : HadesWorkbenchPercent.fields[feature.rawValue]!
+                        let writes = try! String(contentsOf: observationLog, encoding: .utf8)
+                            .split(separator: "\n").compactMap {
+                                (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+                            }
+                        let params = writes.last { $0["command"] as? String == "set_feature" }?["params"]
+                            as? [String: Any]
+                        check(params?["feature"] as? String == feature.rawValue && params?["value"] as? Double == 1.5,
+                              "150% did not reach the worker as factor 1.5: \(edit)")
+                        let readback = observed.settings.number(feature)
+                        check(readback == 1.5 && field.display(readback) == "150%", "missing numeric ACK: \(edit)")
                     }
                 }
+                if caseName.hasSuffix("-values") { print("hades_native_numeric_coverage_ok") }
                 return
             }
 
@@ -1574,6 +1592,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         result = launch_fixture(
             [str(binary), str(worker), FixtureWorker(sys.executable), case],
             journey="hades.workbench_availability", budgets=JOURNEY_BUDGETS,
+            native_completion=MGT_NATIVE_NUMERIC_COVERAGE[1],
             phase_file=folder / "native-phase.txt",
             diagnostics=(folder / "worker.commands.jsonl", folder / "worker.log",
                          folder / "observation.commands.jsonl", folder / "observation.log"),

@@ -189,7 +189,8 @@ struct DeadCellsWorkshopExportView: View {
     private func integerField(_ rule: DeadCellsWorkshopRule, title: String, defaultText: String,
                               min: Int, max: Int) -> some View {
         let binding = numberBinding(rule, defaultText: defaultText)
-        return TrainerNumberField(text: binding, accessibilityLabel: title,
+        return TrainerNumberField(numeric: .count(basis: rule.id), text: binding,
+                                  accessibilityLabel: title,
                                   accessibilityIdentifier: "deadcells.workshop.\(rule.id)",
                                   width: theme.inlineFieldWidth, enabled: !isBusy, onCommit: { completion in
             guard completion.changed else { return completion.text }
@@ -216,7 +217,8 @@ struct DeadCellsWorkshopExportView: View {
                    value != rule.defaultValue {
                     Text(text("deadcells.workshop.edited")).font(.caption).foregroundStyle(.secondary)
                 }
-                TrainerNumberField(text: binding, accessibilityLabel: label,
+                TrainerNumberField(numeric: .percent(input), text: binding,
+                                   accessibilityLabel: label,
                                    accessibilityIdentifier: "deadcells.workshop.\(rule.id)",
                                    width: theme.occurrenceFieldWidth, enabled: !isBusy, onCommit: { completion in
                     guard completion.changed else { return completion.text }

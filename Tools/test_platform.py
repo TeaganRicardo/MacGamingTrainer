@@ -119,6 +119,45 @@ def select_tests(platform, root=ROOT, scope='all'):
     return selected
 
 
+def native_numeric_coverage(root=ROOT, scope='all'):
+    """Find the declared journey and completion marker on selected macOS tests."""
+    if scope == 'all':
+        from module_inventory import discover_module_ids
+        scopes = ["core", *sorted(discover_module_ids(root))]
+    else:
+        scopes = [scope]
+    contracts = []
+    for owner in scopes:
+        start = len(contracts)
+        for relative in select_tests('macos', root, scope=owner):
+            path = Path(root) / relative
+            declared = [
+                node.value
+                for node in ast.parse(path.read_text(encoding='utf-8'), filename=relative).body
+                if isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == "MGT_NATIVE_NUMERIC_COVERAGE"
+                        for target in node.targets)
+            ]
+            if not declared:
+                continue
+            try:
+                contract = ast.literal_eval(declared[0]) if len(declared) == 1 else None
+            except (ValueError, SyntaxError):
+                contract = None
+            if not (
+                isinstance(contract, tuple) and len(contract) == 2
+                and all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", value) for value in contract)
+            ):
+                raise ValueError(f"{relative}: expected MGT_NATIVE_NUMERIC_COVERAGE = (journey, completion_marker)")
+            contracts.append((relative, *contract))
+        if len(contracts) == start:
+            raise ValueError(
+                f"{owner}: no tracked macOS test declares required numeric coverage; "
+                "register a native fixture journey and completion marker with MGT_NATIVE_NUMERIC_COVERAGE"
+            )
+    return contracts
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('platform', choices=('linux', 'macos'))
@@ -130,12 +169,20 @@ def main():
                         help='select part K of N parts with similar hosted run time')
     parser.add_argument('--only', type=Path, metavar='FILE',
                         help='keep only the discovered tests listed in FILE, before sharding')
+    parser.add_argument('--native-numeric-coverage', action='store_true',
+                        help='require native coverage in every selected scope and list its test contracts')
     args = parser.parse_args()
+    if args.native_numeric_coverage and (args.platform != 'macos' or args.exclude or args.shard or args.only):
+        parser.error('--native-numeric-coverage requires an unfiltered macOS scope')
     scope = args.scope or os.environ.get('MGT_CI_SCOPE') or 'all'
     if scope not in ('all', 'core') and not (ROOT / 'Modules' / scope / 'module.json').is_file():
         print(f'Unknown test scope: {scope!r}', file=sys.stderr)
         return 2
     try:
+        if args.native_numeric_coverage:
+            for contract in native_numeric_coverage(scope=scope):
+                print('	'.join(contract))
+            return 0
         selected = select_tests(args.platform, scope=scope)
         if args.only is not None:
             listed = set(args.only.read_text(encoding='utf-8').splitlines())

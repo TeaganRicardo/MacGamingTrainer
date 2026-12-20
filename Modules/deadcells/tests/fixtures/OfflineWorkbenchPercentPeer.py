@@ -1,0 +1,41 @@
+"""Detached synthetic settings peer for the mounted Dead Cells percent fields."""
+
+import json
+import os
+from pathlib import Path
+import sys
+
+initial = {"movementSpeed": 1.125, "damageMultiplier": 2.675, "cellsMultiplier": 1}
+profile = {"movementSpeed": 1.12, "damageMultiplier": 2.67, "cellsMultiplier": 1}
+desired = dict(initial)
+requests = Path(__file__).with_name("numeric-requests.jsonl")
+assert sys.argv[1:] == ['--game', 'deadcells']
+host_protocol = int(os.environ['MGT_FIXTURE_HOST_PROTOCOL'])
+module_protocol = int(os.environ['MGT_FIXTURE_MODULE_PROTOCOL'])
+for line in sys.stdin:
+    request = json.loads(line)
+    command, params = request["command"], request["params"]
+    with requests.open("a", encoding="utf-8") as ledger:
+        ledger.write(json.dumps(request) + "\n")
+    if command == "status":
+        result = {"connected": False, "desired": desired}
+    elif command == "set_desired":
+        feature, value = params["feature"], params["value"]
+        assert set(params) == {"feature", "value"} and feature in desired, params
+        assert type(value) is (int if feature == "cellsMultiplier" else float), params
+        desired[feature] = value
+        result = {"desired": desired}
+    elif command == "load_profile":
+        assert params == {"name": "Normalized legacy"}, params
+        desired = dict(profile)
+        result = {"desired": desired}
+    elif command == "item_description_catalog":
+        assert not params, params
+        result = {"itemDescriptions": {}}
+    else:
+        raise AssertionError(f"unexpected command in detached numeric fixture: {request}")
+    print(json.dumps({
+        "id": request["id"], "type": "result", "gameID": "deadcells",
+        "protocolVersion": host_protocol, "moduleProtocolVersion": module_protocol,
+        "ok": True, "result": result, "targetScope": {"kind": "independent"},
+    }), flush=True)

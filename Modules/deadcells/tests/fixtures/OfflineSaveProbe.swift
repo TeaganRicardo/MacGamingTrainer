@@ -116,7 +116,7 @@ private func checkProvider() throws {
         let original = try Data(contentsOf: path)
         defer { try! original.write(to: path) }
         let keys = ["trapDamage", "enemyHealth", "enemyDamage"]
-        let base = Data(#"{"savedAssistMode":{"trapDamage":0.35,"enemyHealth":0.35,"enemyDamage":0.35,"curseHitOnePercent":true},"assistMode":{"trapDamage":0.85,"enemyHealth":0.85,"enemyDamage":0.85},"unknown":35}"#.utf8)
+        let base = Data(#"{"savedAssistMode":{"trapDamage":0.35,"enemyHealth":0.35,"enemyDamage":0.35,"curseHitOnePercent":true,"revealMap":true},"assistMode":{"trapDamage":0.85,"enemyHealth":0.85,"enemyDamage":0.85},"unknown":35}"#.utf8)
         for (domain, rawDomain, initial) in [("assist", "savedAssistMode", "35%"), ("assistCurrent", "assistMode", "85%")] {
             for field in keys {
                 let key = "\(domain).\(field)"
@@ -152,7 +152,17 @@ private func checkProvider() throws {
                     let stagedBytes = try Data(contentsOf: path)
                     precondition(stagedBytes == base)
 
-                    let receipt = try run("apply", doc)
+                    let language = factor == 0.75 ? "zh-CN" : "en"
+                    let fieldNames = language == "en"
+                        ? ["trapDamage": "Trap damage", "enemyHealth": "Enemies’ health", "enemyDamage": "Enemies’ damage"]
+                        : ["trapDamage": "陷阱伤害", "enemyHealth": "敌人生命", "enemyDamage": "敌人伤害"]
+                    let groupName = domain == "assist"
+                        ? (language == "en" ? "Saved Assist Mode" : "已保存的辅助模式")
+                        : (language == "en" ? "Current Assist Mode" : "当前辅助模式")
+                    let receipt = try run("apply", doc, ["language": language])
+                    precondition(receipt["displayChanges"] as? [[String:String]] == [
+                        ["id": key, "name": groupName + " · " + fieldNames[field]!, "displayValue": displayed],
+                    ], "Missing verified Assist percentage receipt.")
                     precondition(receipt["applied"] as? Bool == true && receipt["verified"] as? Bool == true
                         && receipt["changeCount"] as? Int == 1 && receipt["fileCount"] as? Int == 1)
                     var expected = try BackendFiles.json(base)
@@ -171,6 +181,18 @@ private func checkProvider() throws {
                 }
             }
         }
+
+        try base.write(to: path)
+        let mixed = try run("open", [:], ["source": options])
+        _ = try stage(mixed, "assistCurrent.enemyHealth", 0.75)
+        _ = try stage(mixed, "assist.enemyHealth", 0.2)
+        _ = try stage(mixed, "assist.revealMap", false)
+        let mixedReceipt = try run("apply", mixed)
+        precondition(mixedReceipt["changeCount"] as? Int == 3)
+        precondition(mixedReceipt["displayChanges"] as? [[String:String]] == [
+            ["id": "assistCurrent.enemyHealth", "name": "Current Assist Mode · Enemies’ health", "displayValue": "75%"],
+            ["id": "assist.enemyHealth", "name": "Saved Assist Mode · Enemies’ health", "displayValue": "20%"],
+        ])
 
         let precise = Data(#"{"savedAssistMode":{"trapDamage":0.234567890123456700000001,"enemyHealth":0.35,"revealMap":true,"curseHitOnePercent":true,"opaque":33},"assistMode":{"trapDamage":0.85}}"#.utf8)
         try precise.write(to: path)
@@ -228,6 +250,10 @@ private func checkProvider() throws {
         let flag = rows.first { $0["id"] as? String == "custom.curseHitOnePercent" }!
         precondition(flag["valueType"] as? String == "boolean" && flag["value"] as? Bool == true
             && flag["displayValue"] as? String == "true" && flag["relativePercentBasis"] == nil)
+        let count = rows.first { $0["id"] as? String == "custom.startingMoney" }!
+        precondition(count["valueType"] as? String == "integer" && count["value"] as? Int == 1
+            && count["displayValue"] as? String == "1" && count["relativePercentBasis"] == nil)
+        try expect("invalid_request") { try stage(doc, "custom.startingMoney", 1.5) }
         try expect("invalid_request") { try stage(doc, "custom.curseHitOnePercent", 0.75) }
         try expect("invalid_request") { try stage(doc, "custom.trapDamage", 0.75) }
         let review = try stage(doc, "custom.curseHitOnePercent", false)
@@ -328,6 +354,7 @@ private func checkProvider() throws {
         let selected = try command("target", ["target": target.identity])
         try requireSameJSON(selected["review"]!, staged)
         let receipt = try command("apply")
+        precondition(receipt["displayChanges"] == nil)
         precondition(receipt["verified"] as? Bool == true && receipt["target"] as? [String:String] == target.identity)
         precondition(receipt["hot"] as? Bool == true && receipt["runtimeReloaded"] as? Bool == false)
         precondition(receipt["applied"] as? Bool == true && receipt["fileCount"] as? Int == 1

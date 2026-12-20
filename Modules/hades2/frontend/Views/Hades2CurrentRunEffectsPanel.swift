@@ -286,6 +286,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     TrainerNumberField(
+                        numeric: .count(basis: "remaining trait uses"),
                         text: draft(.traitRemainingUses),
                         placeholder: "—",
                         accessibilityLabel: text("hades2.traits.remainingUses"),
@@ -365,6 +366,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                     .frame(width: 42, alignment: .trailing)
 
                 TrainerNumberField(
+                    numeric: .count(basis: "trait target level"),
                     text: trait.map(traitLevelInput) ?? .constant(""),
                     placeholder: "—",
                     accessibilityLabel: text("hades2.traits.targetLevel"),

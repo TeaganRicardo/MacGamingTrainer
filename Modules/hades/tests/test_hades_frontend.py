@@ -1364,6 +1364,45 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             model.boons.acquisitionEncounters = "09"
             checkAcquisitionCompletion("hades.chaosEncounters") { model.boons.acquisitionEncounters }
 
+            enableNativeAccessibility()
+            for (value, toggle, input, factor) in [
+                (HadesFeature.moneyMultiplier, HadesFeature.moneyMultiplierEnabled, "250", 2.5),
+                (.resourceMultiplier, .resourceMultiplierEnabled, "375", 3.75),
+            ] {
+                let title = value.cheatDefinition.label.resolve(using: localization)
+                let inputLabel = localization.localized("host.percent.accessibility", arguments: [title])
+                wait("200% gain starts off: " + value.rawValue) {
+                    host.layoutSubtreeIfNeeded()
+                    return !model.settings.isEnabled(toggle) && fields(host).contains {
+                        $0.accessibilityIdentifier() == value.rawValue && $0.accessibilityLabel() == inputLabel
+                            && $0.isEnabled && $0.placeholderString == "200" && $0.stringValue == "200"
+                    }
+                }
+                let numberField = fields(host).first { $0.accessibilityIdentifier() == value.rawValue }!
+                let editOffset = commands().count
+                type(input, into: numberField)
+                finish(numberField)
+                wait("edited the paired gain while off") { !model.busy && model.settings.number(value) == factor }
+                let editParams = commands().last?["params"] as? [String: Any]
+                check(tail(editOffset) == ["set_feature"] && editParams?["feature"] as? String == value.rawValue
+                    && editParams?["value"] as? Double == factor && !model.settings.isEnabled(toggle),
+                    "editing the gain touched the toggle or crossed the paired field")
+                for enabled in [true, false, true, false] {
+                    let offset = commands().count
+                    guard let control = nativeAccessibilityControls(host).first(where: {
+                        $0.role == "AXCheckBox" && $0.label == title && $0.enabled
+                    }) else { fatalError("paired gain switch not found: " + title) }
+                    check(control.press(), "paired gain switch did not accept an AX press")
+                    wait("paired gain switch settled") { !model.busy && model.settings.isEnabled(toggle) == enabled }
+                    let params = commands().last?["params"] as? [String: Any]
+                    check(tail(offset) == ["set_feature"] && params?["feature"] as? String == toggle.rawValue
+                        && params?["value"] as? Bool == enabled
+                        && model.settings.number(value) == factor && numberField.stringValue == input,
+                        "switching the paired gain touched its edited factor or another feature")
+                }
+            }
+            print("hades_gain_pair_preserves_preset_ok")
+
             try modifyState { $0["editTransitionFixture"] = true }
 
             var staleWrites: [String] = []
@@ -2708,6 +2747,44 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                   "feature profile lost its game-owned command/name")
             check(model.settings.observedFeature(.invincibility) == .boolean(true) && model.settings.observedFeature(.damageMultiplier) == .number(2),
                   "feature decoding failed")
+            try modifyState { state in
+                var features = state["features"] as! [String: Any]
+                features["incomingDamageMultiplier"] = 0.5
+                features["moneyMultiplier"] = 2
+                features["resourceMultiplier"] = 100
+                state["features"] = features
+            }
+            let passiveOffset = commands().count
+            model.refreshFromHost()
+            wait("read old factors without rewriting them") {
+                !model.busy && model.settings.observedFeature(.resourceMultiplier) == .number(100)
+            }
+            func checkOldFactors() {
+                for (feature, factor, text) in [
+                    (HadesFeature.incomingDamageMultiplier, 0.5, "50"),
+                    (.moneyMultiplier, 2, "200"), (.resourceMultiplier, 100, "10000"),
+                ] {
+                    check(model.settings.observedFeature(feature) == .number(factor)
+                        && model.completeTextEdit(.feature(feature), text: text, changed: false, target: nil) {
+                            _ in fatalError("unchanged factor editing rejected")
+                        } == text, "reading the legacy factor rescaled it or changed its percent")
+                }
+            }
+            checkOldFactors()
+            model.saveProfile("Fixture")
+            wait("save an unchanged factor profile") { !model.busy }
+            checkOldFactors()
+            try setConnection(false, heroReady: false)
+            model.disconnectFromHost()
+            wait("detach without writing feature settings") { !model.connected && model.hostActionsEnabled }
+            try setConnection(true, heroReady: true)
+            model.connectFromHost(reason: .manual)
+            wait("reconnect and read original factors") { model.connected && model.hostActionsEnabled }
+            checkOldFactors()
+            check(tail(passiveOffset) == ["status", "save_profile", "disconnect", "connect"],
+                  "reading, saving or reconnecting sent an extra write: " + tail(passiveOffset).joined(separator: ","))
+            print("hades_passive_legacy_factors_ok")
+
             let ammoDuo = model.boons.catalog.first { $0.id == "AmmoBoltTrait" }!
             check(ammoDuo.sourceGroup(language: "en") == "Duo" && ammoDuo.matches("Zeus 闪电"),
                   "Duo group heading or bilingual search failed")

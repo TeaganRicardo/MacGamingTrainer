@@ -208,6 +208,39 @@ PERCENT_BOUNDS = {
 }
 
 
+CHANCE_RULES = {"rally", "flaskHealing", "blueprintDrops", "eliteRoomChance"}
+DISCOUNT_RULES = {"shopPrices", "blueprintPrices"}
+
+
+def check_workshop_inventory(declarations):
+    # The fixture expectations, not the current PAK or the production metadata,
+    # define coverage. An unexercised rule must not disappear from this check
+    # merely because none of the fixture PAKs contains its operand.
+    expected = {
+        name: ("chance" if name in CHANCE_RULES else "discount" if name in DISCOUNT_RULES else "scale",
+               Decimal(low) / 100, Decimal(high) / 100)
+        for name, (low, high) in PERCENT_BOUNDS.items()
+    }
+    expected.update({
+        "startingLootLevel": ("add", 0, 12),
+        "normalScrolls": ("add", 0, 5),
+        "dualScrolls": ("add", 0, 5),
+        "runeGates": ("runeGates", 0, 1),
+        "bossGates": ("bossGates", 0, 1),
+        "openFountains": ("clear", 0, 1),
+        "openDifficultyExits": ("clear", 0, 1),
+        "removeCarriedMalaise": ("clear", 0, 1),
+    })
+    actual = {}
+    for row in declarations:
+        name = row["name"]
+        assert name not in actual, f"deadcells Workshop {name}: duplicate rule"
+        actual[name] = row["operation"], row["minimum"], row["maximum"]
+    for name in sorted(expected.keys() | actual.keys()):
+        want, found = expected.get(name), actual.get(name)
+        assert want == found, f"deadcells Workshop {name}: operation/range coverage; expected {want!r}, got {found!r}"
+
+
 def check_workshop_percent(root, invoke):
     def asset(name, rows):
         path = root / (name + ".pak")
@@ -221,14 +254,10 @@ def check_workshop_percent(root, invoke):
     full.write_bytes(stamped_pak(database()))
     rows = {rule["id"]: rule for rule in invoke("catalog", {"source": str(full)})["payload"]["rules"]}
     assert {name for name, row in rows.items() if row["kind"] == "number"} == set(PERCENT_BOUNDS)
-    assert {name for name, row in rows.items() if row.get("percentPresentation") == "chance"} == {
-        "rally", "flaskHealing", "blueprintDrops", "eliteRoomChance",
-    }
-    assert {name for name, row in rows.items() if row.get("percentPresentation") == "discount"} == {
-        "shopPrices", "blueprintPrices",
-    }
+    assert {name for name, row in rows.items() if row.get("percentPresentation") == "chance"} == CHANCE_RULES
+    assert {name for name, row in rows.items() if row.get("percentPresentation") == "discount"} == DISCOUNT_RULES
     assert {name for name, row in rows.items() if row.get("percentPresentation") == "scale"} == (
-        set(PERCENT_BOUNDS) - {"rally", "flaskHealing", "blueprintDrops", "eliteRoomChance", "shopPrices", "blueprintPrices"}
+        set(PERCENT_BOUNDS) - CHANCE_RULES - DISCOUNT_RULES
     )
     assert all("percentPresentation" not in row for row in rows.values() if row["kind"] != "number")
 

@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 MGT_PLATFORM = "macos"
+MGT_NATIVE_NUMERIC_COVERAGE = ("hades2.workbench_percent", "hades2_native_workbench_percent_ok")
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).with_name("fixtures")
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
@@ -21,7 +22,7 @@ parser.add_argument("--game", required=True)
 arguments, _ = parser.parse_known_args()
 folder = pathlib.Path(__file__).parent
 command_log = folder / "percent-commands.jsonl"
-factors = {"damageMultiplier": 3.75, "moneyMultiplier": 2.0, "resourceMultiplier": 2.0}
+factors = {"gameSpeed": 1.0, "damageMultiplier": 3.75, "moneyMultiplier": 2.0, "resourceMultiplier": 2.0}
 toggles = {"moneyMultiplierEnabled": False, "resourceMultiplierEnabled": False}
 original_stats = {
     "enemyDamage": {"value": 100},
@@ -86,9 +87,14 @@ for raw in sys.stdin:
     elif cmd == "connect":
         connected = True
     elif cmd == "load_profile":
-        factors["damageMultiplier"] = 99.9999 if params["name"] == "wide" else 3.75
-        stats["manaCost"] = original_stats["manaCost"].copy()
-        locks["manaCost"] = 80.1234
+        if params["name"] in {"speed-wide", "speed-profile"}:
+            factors["gameSpeed"] = 8.0 if params["name"] == "speed-wide" else 2.0
+        else:
+            wide = params["name"] == "wide"
+            factors["damageMultiplier"] = 99.9999 if wide else 3.75
+            mana_cost = 91.2345 if wide else 80.1234
+            stats["manaCost"] = {"value": mana_cost, "target": mana_cost, "locked": True}
+            locks["manaCost"] = mana_cost
     elif cmd in {"reset_desired", "disable_all"}:
         factors.update(damageMultiplier=1.0, moneyMultiplier=2.0, resourceMultiplier=2.0)
         toggles.update(moneyMultiplierEnabled=False, resourceMultiplierEnabled=False)
@@ -145,6 +151,7 @@ def main():
         result = launch_fixture(
             [str(binary), FixtureWorker(sys.executable), str(worker)], cwd=ROOT, env=env,
             journey="hades2.workbench_percent", budgets={}, provisional=True, text=True, capture_output=True,
+            native_completion=MGT_NATIVE_NUMERIC_COVERAGE[1],
         )
         if result.returncode != 0:
             raise SystemExit(result.stdout + "\n" + result.stderr)

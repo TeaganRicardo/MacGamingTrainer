@@ -260,9 +260,14 @@ package struct TrainerSaveEditorReview: Decodable, Equatable {
 }
 
 package struct TrainerSaveEditorReceipt: Decodable, Equatable {
+    package struct DisplayChange: Decodable, Identifiable, Equatable {
+        package let id, name, displayValue: String
+    }
+
     package let baselineGeneration: String
     package let applied: Bool
     package let verified: Bool
+    package let displayChanges: [DisplayChange]?
     package let installedSHA256: String
     package let hot: Bool?
     package let runtimeReloaded: Bool?
@@ -1022,6 +1027,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
         pendingPage = nil
         perform(
             "apply",
+            params: ["language": language.rawValue],
             scope: "apply",
             sendBaseline: true,
             explicitBaseline: baseline,

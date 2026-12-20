@@ -328,6 +328,7 @@ struct Hades2BoonAcquisitionPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)
                 TrainerNumberField(
+                    numeric: .count(basis: "new boon level"),
                     text: Binding(
                         get: { model.acquisitionSupportsLevel ? model.boonCatalog.acquisitionLevel : "" },
                         set: { model.boonCatalog.acquisitionLevel = $0 }
