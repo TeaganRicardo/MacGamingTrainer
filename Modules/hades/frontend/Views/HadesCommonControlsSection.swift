@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct HadesCommonControlsSection: View {
-    let model: HadesTrainerModel
+    let model: HadesModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var gameSpeedInput = "100"

@@ -4,7 +4,7 @@ import TrainerCore
 @MainActor
 enum HadesManagementCatalog {
     static func make(
-        model: HadesTrainerModel, localization: TrainerLocalizationStore,
+        model: HadesModel, localization: TrainerLocalizationStore,
         openSaveEditor: (() -> Void)? = nil
     ) -> TrainerManagementCatalog {
         @MainActor func text(_ key: String) -> String {

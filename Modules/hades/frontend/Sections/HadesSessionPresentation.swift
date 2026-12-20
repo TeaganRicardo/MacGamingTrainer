@@ -1,7 +1,7 @@
 import Foundation
 import TrainerCore
 
-extension HadesTrainerModel {
+extension HadesModel {
     // Busy describes a request; backend access describes which controls the
     // user may actually use. Offline controls observe only the latter.
     struct BackendAccess: Equatable {

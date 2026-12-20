@@ -38,7 +38,7 @@ struct HadesProfileManagerView: View {
 }
 
 struct HadesDiagnosticsView: View {
-    let model: HadesTrainerModel
+    let model: HadesModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     private func text(_ key: String) -> String {
@@ -75,14 +75,14 @@ private func displayCheck(_ check: TrainerDiagnosticCheck) -> TrainerDiagnosticC
 }
 
 @MainActor
-private func hadesManagementError(_ model: HadesTrainerModel, localization: TrainerLocalizationStore) -> String {
+private func hadesManagementError(_ model: HadesModel, localization: TrainerLocalizationStore) -> String {
     let token = model.observationIssue
         ?? TrainerTextToken(key: model.backendStatus.error, arguments: model.backendStatus.errorArguments)
     return token.key.isEmpty ? "" : localization.string(token)
 }
 
 struct HadesShortcutSettingsView: View {
-    let model: HadesTrainerModel
+    let model: HadesModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {

@@ -6,9 +6,9 @@ struct HadesGameModule: TrainerGameModule {
     static let presentationKeyPrefix = "hades."
     static let quitResetSettingsPaths = ["\(descriptor.id)/preferences.json"]
 
-    static func makeModel(services: TrainerModuleServices) -> HadesTrainerModel { HadesTrainerModel(services: services) }
-    static func makeContent(model: HadesTrainerModel) -> HadesTrainerView { HadesTrainerView(model: model) }
-    static func workbenchSections(model: HadesTrainerModel) -> [TrainerWorkbenchSectionItem] {
+    static func makeModel(services: TrainerModuleServices) -> HadesModel { HadesModel(services: services) }
+    static func makeContent(model: HadesModel) -> HadesView { HadesView(model: model) }
+    static func workbenchSections(model: HadesModel) -> [TrainerWorkbenchSectionItem] {
         HadesWorkbenchSection.visible.map { section in
             TrainerWorkbenchSectionItem(
                 id: section.id,
@@ -20,7 +20,7 @@ struct HadesGameModule: TrainerGameModule {
             }
         }
     }
-    static func workbenchSearch(model: HadesTrainerModel) -> TrainerWorkbenchSearchCatalog? {
+    static func workbenchSearch(model: HadesModel) -> TrainerWorkbenchSearchCatalog? {
         TrainerWorkbenchSearchCatalog(
             query: Binding(
                 get: { model.workbenchSearch },
@@ -64,7 +64,7 @@ struct HadesGameModule: TrainerGameModule {
         )
     }
     static func makeManagementCatalog(
-        model: HadesTrainerModel,
+        model: HadesModel,
         localization: TrainerLocalizationStore,
         toolWindows: TrainerToolWindowActions
     ) -> TrainerManagementCatalog? {
@@ -78,11 +78,11 @@ struct HadesGameModule: TrainerGameModule {
             }
         )
     }
-    static var managedBackupEditor: (@MainActor (HadesTrainerModel, TrainerSaveSnapshot) -> TrainerToolWindowContent)? {
+    static var managedBackupEditor: (@MainActor (HadesModel, TrainerSaveSnapshot) -> TrainerToolWindowContent)? {
         { model, snapshot in makeSaveEditorWindow(model: model, snapshotID: snapshot.id) }
     }
     @MainActor
-    static func makeSaveEditorWindow(model: HadesTrainerModel, snapshotID: String? = nil) -> TrainerToolWindowContent {
+    static func makeSaveEditorWindow(model: HadesModel, snapshotID: String? = nil) -> TrainerToolWindowContent {
         HadesSaveEditorView.windowContent(model.makeSaveEditorModel(snapshotID: snapshotID))
     }
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String {

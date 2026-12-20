@@ -99,7 +99,7 @@ if __name__ == "__main__":
             harness_sources=[
                 ROOT / "Sources/Backend/Save/SaveFiles.swift",
                 MODULE / "worker/HadesSaveDocument.swift",
-                MODULE / "frontend/HadesPresentation.swift",
+                MODULE / "frontend/Presentation/HadesPresentation.swift",
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                 harness,
             ],

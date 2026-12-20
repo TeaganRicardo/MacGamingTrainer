@@ -2,7 +2,7 @@ import Foundation
 
 import TrainerCore
 
-extension HadesTrainerModel {
+extension HadesModel {
     private static let fishingUnavailableCodes: Set<String> = [
         "scene", "native", "existing", "placement", "rod", "spacing", "progression",
     ]

@@ -1,7 +1,7 @@
 import Foundation
 import TrainerCore
 
-extension HadesTrainerModel {
+extension HadesModel {
     /// A new request is not by itself a new observation. If the completion
     /// marker was missed, a different owner on a playable read also suffices.
     struct RetiredScene {

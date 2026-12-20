@@ -3,7 +3,7 @@ import SwiftUI
 import TrainerCore
 
 struct HadesBoonAcquisitionPanel: View {
-    let model: HadesTrainerModel
+    let model: HadesModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var source = ""
