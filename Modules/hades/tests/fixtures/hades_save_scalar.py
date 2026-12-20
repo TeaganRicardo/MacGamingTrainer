@@ -121,4 +121,21 @@ def check_scalar(saves, snapshots, request, run):
     assert restored["result"]["verified"]
     assert restored["result"]["installedSHA256"] == sha256(destination.read_bytes()).hexdigest()
     check_edited_save(destination, prior)
+    # A neighboring integer and a real with the identical rounded bits must
+    # not replay a legacy integer stage. The test never applies these drafts.
+    def raw_number(value):
+        return {"luaType": "number", "value": value}
+
+    exact = stage("wide-replay", raw_number(-(2**64)))
+    _, bad, staged, replayed, collided, real_collision = run(
+        request("open", "save_editor_open", source=target, target=target),
+        stage("wide-inexact", raw_number(-(2**64 + 1))), exact, exact,
+        stage("wide-replay", raw_number(-(2**64 + 1))),
+        stage("wide-replay", raw_number(float(-(2**64)))),
+    )
+    assert bad["error"]["presentation"] == "hades.saveEditor.error.invalidTypedValue"
+    assert staged["ok"] and staged == replayed and staged["result"]["actions"][0]["typedValue"]["value"] == -(2**64)
+    assert collided["error"]["code"] == real_collision["error"]["code"] == "duplicate_conflict"
+    check_edited_save(destination, prior)
+    assert all(path.read_bytes() == data for path, data in untouched.items() if path != destination)
     print("Hades Swift Save: exact physical Hero edits, retry and reopen/revert verified")
