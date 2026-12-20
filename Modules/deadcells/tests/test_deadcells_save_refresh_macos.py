@@ -28,6 +28,29 @@ field = "progression.deathCells"
 generation = "fixture-baseline"
 opened = set()
 writes = 0
+assist_writes = 0
+assist_fields = {
+    "trapDamage": ("Trap damage", "陷阱伤害"),
+    "enemyHealth": ("Enemies’ health", "敌人生命"),
+    "enemyDamage": ("Enemies’ damage", "敌人伤害"),
+}
+assist_domains = {
+    "assist": ("Saved Assist Mode", "已保存的辅助模式", 0.35, "35%"),
+    "assistCurrent": ("Current Assist Mode", "当前辅助模式", 0.85, "85%"),
+}
+
+
+def assist_rows(domain, language):
+    locale = int(language == "zh-CN")
+    group = assist_domains[domain]
+    return [
+        {"id": f"{domain}.{field}", "baselineGeneration": generation, "domain": domain,
+         "group": group[locale], "groupId": domain, "owner": group[locale], "ownerId": domain,
+         "name": names[locale], "englishName": names[0], "valueType": "number",
+         "value": group[2], "displayValue": group[3], "editable": True, "operations": ["set"],
+         "choices": [], "constraints": {"min": 0.2, "max": 1.0}, "relativePercentBasis": field}
+        for field, names in assist_fields.items()
+    ]
 
 
 def hold(name):
@@ -53,6 +76,10 @@ for line in sys.stdin:
     request = json.loads(line)
     command, params = request["command"], request["params"]
     module_window = (home / "module-options").exists()
+    assist_window = (home / "assist-percent").exists()
+    language = params.get("language", "en")
+    localized_assist = [{"id": key, "title": group[int(language == "zh-CN")]}
+                        for key, group in assist_domains.items()]
     if command == "save_editor_inventory":
         sources = [slot1, slot2, options] if module_window else [slot1, slot2]
         result = {"sources": sources, "targets": sources, "defaultSource": options if module_window else slot1}
@@ -69,8 +96,14 @@ for line in sys.stdin:
         result = {
             "workspaceId": workspace, "baselineGeneration": generation, "sourceSHA256": "fixture-hash",
             "source": {**source, "kind": "currentFile"}, "target": params.get("target", source),
-            "domains": [initial_domain], "review": review(),
+            "domains": localized_assist if assist_window else [initial_domain], "review": review(),
         }
+    elif command == "save_editor_query" and assist_window:
+        selected = params["domain"]
+        assert opened == {"options"} and selected in assist_domains, params
+        rows = assist_rows(selected, language)
+        result = {"baselineGeneration": generation, "domain": selected, "domains": localized_assist,
+                  "rows": rows, "total": len(rows), "offset": 0, "limit": len(rows), "nextOffset": len(rows)}
     elif command == "save_editor_query" and module_window:
         assert opened == {"options"} and params["workspaceId"] == "options" and params["domain"] == "options", params
         title = "Show the mod selection menu"
@@ -99,6 +132,18 @@ for line in sys.stdin:
         }
         result = {"baselineGeneration": generation, "domain": "progression", "domains": [domain],
                   "rows": [row], "total": 1, "offset": 0, "limit": 1, "nextOffset": 1}
+    elif command == "save_editor_stage" and assist_window:
+        selected, field_id = params["entryId"].split(".")
+        assert params == {"workspaceId": "options", "baselineGeneration": generation,
+                          "entryId": f"{selected}.{field_id}", "operation": "set",
+                          "value": 0.75, "language": language}, params
+        row = next(row for row in assist_rows(selected, language) if row["id"] == params["entryId"])
+        result = review({"id": row["id"], "name": row["name"], "before": row["displayValue"],
+                         "after": "75%", "operation": "set", "valueType": "number", "value": 0.75, "effects": []})
+        assist_writes += 1
+        (home / "assist-writes").write_text(str(assist_writes))
+    elif command == "save_editor_unstage" and assist_window:
+        result = review()
     elif command == "save_editor_stage":
         assert writes == 0, request
         assert params == {"workspaceId": "first", "baselineGeneration": generation, "entryId": field,
@@ -255,6 +300,80 @@ wait("the native settings document was closed without another write") {
 }
 print("Dead Cells management callback: module Save Editor rendered the default dc_options.json option")
 verifyLoadedWorkshop(gameModel, localization: localization, home: home)
+
+// The real Dead Cells provider separately verifies all six persisted round trips.
+// Mount the same shared editor with representative provider rows and check AX,
+// localized validation, exactly one staged factor and undo without writing a save.
+try mark("assist-percent")
+func assistWrites() -> Int {
+    (try? String(contentsOf: marker("assist-writes"), encoding: .utf8)).flatMap(Int.init) ?? 0
+}
+for language in [TrainerPresentationLanguage.en, .zhCN] {
+    localization.language = language
+    let assist = TrainerSaveEditorModel(session: session)
+    let window = windows.open(id: "deadcells-assist-percent", title: "Assist", localization: localization, theme: .standard) {
+        TrainerToolWindowContent(canClose: { !assist.busy }, onClose: assist.close) {
+            TrainerSaveEditorView(model: assist)
+        }
+    }
+    guard let root = window.contentView else { preconditionFailure("missing native Assist content") }
+    wait("Assist editor opened") { assist.workspaceID == "options" && !assist.busy && !assist.queryLoading }
+    for (domain, initial) in [("assist", "35%"), ("assistCurrent", "85%")] {
+        assist.selectDomain(domain)
+        wait("Assist domain changed") { !assist.busy && !assist.queryLoading && assist.rows.count == 3
+            && assist.rows.allSatisfy { $0.domain == domain } }
+        for (key, english, chinese) in [("trapDamage", "Trap damage", "陷阱伤害"),
+                                        ("enemyHealth", "Enemies’ health", "敌人生命"),
+                                        ("enemyDamage", "Enemies’ damage", "敌人伤害")] {
+            let title = language == .en ? english : chinese
+            let id = domain + "." + key
+            let row = assist.rows.first { $0.id == id }!
+            func nativeField(_ node: NSView) -> NSTextField? {
+                if let field = node as? NSTextField, field.accessibilityLabel() == title { return field }
+                return node.subviews.lazy.compactMap(nativeField).first
+            }
+            func enter(_ text: String) {
+                guard let field = nativeField(root), window.makeFirstResponder(field),
+                      let editor = field.currentEditor() as? NSTextView else { preconditionFailure("missing Assist text editor") }
+                editor.selectAll(nil)
+                editor.insertText(text, replacementRange: editor.selectedRange())
+                precondition(window.makeFirstResponder(nil), "native Assist field did not commit")
+            }
+            wait("AX exposes localized Assist name and percentage value: \(id)") {
+                root.layoutSubtreeIfNeeded()
+                return nativeField(root)?.accessibilityLabel() == title
+                    && nativeField(root)?.accessibilityValue() as? String == initial
+            }
+            let before = assistWrites()
+            enter("1.5×")
+            let legacyError = localization.string("host.percent.legacyFactor", arguments: ["150"])
+            wait("localized legacy-factor diagnostic exposed through AX") {
+                assist.hasFailedDraft(row) && nativeField(root)?.accessibilityHelp() == legacyError
+            }
+            precondition(assistWrites() == before)
+            enter("101%")
+            let rangeError = localization.string("host.percent.range", arguments: ["20", "100"])
+            wait("localized range diagnostic exposed through AX without staging") {
+                assist.hasFailedDraft(row) && nativeField(root)?.accessibilityHelp() == rangeError
+            }
+            precondition(assistWrites() == before)
+            enter("75%")
+            wait("a valid Assist edit staged exactly once") {
+                !assist.busy && !assist.queryLoading && assistWrites() == before + 1
+                    && assist.review.count == 1 && assist.review.actions.first?.id == id && assist.review.actions.first?.after == "75%"
+                    && nativeField(root)?.accessibilityValue() as? String == "75%"
+            }
+            assist.unstage(id, baseline: row.baselineGeneration)
+            wait("undo restored original Assist value") {
+                !assist.busy && !assist.queryLoading && assist.review.count == 0 && nativeField(root)?.accessibilityValue() as? String == initial
+            }
+        }
+    }
+    windows.closeAll()
+    wait("closed native Assist workspace") { !session.currentStatus.busy && assist.workspaceID == nil }
+    print("Loaded Assist UI: \(language.rawValue), six native fields, AX, validation, staging and undo")
+}
+precondition(assistWrites() == 12)
 """
 
 
@@ -277,9 +396,14 @@ def main():
             output=home / "probe",
             cwd=home,
         )
-        launch_fixture([probe, FixtureWorker(sys.executable), worker, home, protocol],
-                       journey="deadcells_save_refresh", provisional=True, cwd=home, check=True,
-                       env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(home)})
+        launch_fixture(
+            [probe, FixtureWorker(sys.executable), worker, home, protocol],
+            journey="deadcells_save_refresh",
+            provisional=True,
+            cwd=home,
+            check=True,
+            env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(home)},
+        )
 
 
 if __name__ == "__main__":
