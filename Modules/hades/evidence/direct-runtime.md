@@ -53,6 +53,8 @@ Not covered here: whether the game uses signal timers, Game Mode, a Mac without 
 | Between-session rollback to v0.5.1 | [Packaged workers on disposable data](management-parity.md#offline-rollback-to-v051-1499) reproduced a preset schema mismatch with an App-only swap. The recorded round trip with a verified preference/preset pair for each version preserved Save data and the unresolved receipt ([#1668](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1668)). [#1685](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1685) added preservation of the original pair before the first incompatible write. | No automatic profile merge; changing versions does not settle an unresolved action. This is not live recovery. |
 | Timing | The [paired offline startup check](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1499#issuecomment-7727803315) measured Worker launch to verified hello, not game Connect or pause. | Matched product measurements on representative workloads; no speedup threshold. |
 
+The signed December candidate and the [published v0.5.1 ZIP](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.5.1) used for rollback are distinct artifacts. The unified owner run below adds actual Connect and command timings on the candidate, not a matched baseline, rendered diagnostic-versus-unified comparison, or a test with another connected module.
+
 ## Evidence still missing
 
 [The #1524 closure](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1524#issuecomment-7729581836)
