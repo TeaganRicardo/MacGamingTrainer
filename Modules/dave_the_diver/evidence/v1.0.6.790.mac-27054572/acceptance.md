@@ -197,9 +197,11 @@ timing of Unity updates or the visible game effects.
 The [workbench fixture](../../tests/test_dave_the_diver_workbench.py) uses
 the production SwiftUI sections, a command recorder and synthetic readings.
 At the 760-point minimum with both languages, it checks all 29 numeric
-inputs, row alignment, the eight named feature checkboxes, search navigation
-and the diagnostics results. These checkboxes share the action and phase
-with their feature rows. Only an exact target uses a padlock.
+inputs, row alignment, the 27 numeric-card locks, search navigation and
+the diagnostics results. Each numeric card has one purple open or closed
+padlock, never a checkbox. Eight locks share the selection and action of
+their feature rows; the other 19 lock exact numeric targets. A closed
+feature lock means selected, not necessarily effective in this scene.
 
 [Percentage fields](../../frontend/Services/DaveWorkbenchPercent.swift)
 keep their existing command units. Speed, damage, swimming, breathing and

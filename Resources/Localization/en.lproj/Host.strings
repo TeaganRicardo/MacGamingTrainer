@@ -30,6 +30,8 @@
 "host.unlock" = "Unlock";
 "host.lockValue" = "Lock {0}";
 "host.unlockValue" = "Unlock {0}";
+"host.metricLock.selected" = "Selected";
+"host.metricLock.notSelected" = "Not selected";
 "host.resource.searchPlaceholder" = "Search name or resource ID";
 "host.search.clear" = "Clear search";
 "host.search.revealInWorkbench" = "Show in workbench: {0}";
