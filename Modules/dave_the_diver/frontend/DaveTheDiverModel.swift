@@ -339,7 +339,10 @@ final class DaveTheDiverModel: TrainerHostModel {
         return liveItems.filter { item in
             if !selectedItemGroup.isEmpty && item.group != selectedItemGroup { return false }
             if query.isEmpty { return true }
-            return item.textID.lowercased().contains(query) || String(item.itemID).contains(query)
+            return item.nameEN.lowercased().contains(query)
+                || item.nameZH.lowercased().contains(query)
+                || item.textID.lowercased().contains(query)
+                || String(item.itemID).contains(query)
         }
     }
 
@@ -382,7 +385,8 @@ final class DaveTheDiverModel: TrainerHostModel {
                     let old = liveItems[index]
                     liveItems[index] = DaveLiveItem(dictionary: [
                         "item_id": old.itemID, "kind": old.kind, "group": old.group,
-                        "text_id": old.textID, "count": updated, "max_count": old.maxCount,
+                        "text_id": old.textID, "name_en": old.nameEN, "name_zh": old.nameZH,
+                        "count": updated, "max_count": old.maxCount,
                         "is_use": old.isUse
                     ]) ?? old
                 }

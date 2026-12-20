@@ -34,6 +34,8 @@ struct DaveLiveItem: Identifiable, Equatable {
     let kind: String
     let group: String
     let textID: String
+    let nameEN: String
+    let nameZH: String
     let count: Int
     let maxCount: Int
     let isUse: Bool
@@ -53,9 +55,19 @@ struct DaveLiveItem: Identifiable, Equatable {
         self.kind = kind
         self.group = group
         self.textID = textID
+        self.nameEN = dictionary["name_en"] as? String ?? ""
+        self.nameZH = dictionary["name_zh"] as? String ?? ""
         self.count = count
         self.maxCount = maxCount
         self.isUse = dictionary["is_use"] as? Bool ?? true
+    }
+
+    func displayName(for language: TrainerPresentationLanguage) -> String {
+        let preferred = language == .en ? nameEN : nameZH
+        if !preferred.isEmpty { return preferred }
+        let fallback = language == .en ? nameZH : nameEN
+        if !fallback.isEmpty { return fallback }
+        return textID.isEmpty ? "#\(itemID)" : textID
     }
 
     var groupTitleKey: String {
@@ -186,8 +198,7 @@ struct DaveTheDiverItemsSection: View {
     }
 
     private func popupLabel(_ item: DaveLiveItem) -> TrainerPopupLabel {
-        let primary = item.textID.isEmpty ? "#\(item.itemID)" : item.textID
-        return TrainerPopupLabel(primary: primary, mutedSuffixes: [" · \(item.count)"])
+        TrainerPopupLabel(primary: item.displayName(for: localization.language), mutedSuffixes: [" · \(item.count)"])
     }
 
     private func itemDescription(_ item: DaveLiveItem) -> String? {

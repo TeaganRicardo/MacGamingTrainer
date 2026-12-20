@@ -22,13 +22,13 @@ static int mockList(const char *group, const char *search, DaveItemEntry *out, i
     (void)max_entries;
     int n = 0;
     DaveItemEntry rows[] = {
-        {1027001, DAVE_ITEM_KIND_INGREDIENT, "farm_crops", "Carrot_Name", g_carrot_count, 9999, true},
-        {1017301, DAVE_ITEM_KIND_ITEM, "mima_dumplings", "Mima_Wakame_Mandoo_Name", 2, 9999, true},
-        {41010504, DAVE_ITEM_KIND_ITEM, "herbs_and_consumables_dlc", "AntidoteHerb", 5, 9999, true},
+        {1027001, DAVE_ITEM_KIND_INGREDIENT, "farm_crops", "Carrot_Name", "Carrot", "胡萝卜", g_carrot_count, 9999, true},
+        {1017301, DAVE_ITEM_KIND_ITEM, "mima_dumplings", "Mima_Wakame_Mandoo_Name", "Wakame Dumpling", "裙带菜饺子", 2, 9999, true},
+        {41010504, DAVE_ITEM_KIND_ITEM, "herbs_and_consumables_dlc", "AntidoteHerb", "Antidote Herb", "解毒草", 5, 9999, true},
     };
     for (int i = 0; i < 3; ++i) {
         if (group && strcmp(rows[i].group, group) != 0) continue;
-        if (search && !strstr(rows[i].text_id, search)) continue;
+        if (search && !strstr(rows[i].text_id, search) && !strstr(rows[i].name_en, search) && !strstr(rows[i].name_zh, search)) continue;
         out[n++] = rows[i];
     }
     return n;
@@ -83,8 +83,14 @@ int main(void) {
     daveItemRuntime.setItemCount = mockSet;
 
     assert(daveItemCommand((const uint8_t *)list_req, strlen(list_req), reply, sizeof(reply), &len) == 0);
-    assert(strstr(reply, "Carrot_Name") && strstr(reply, "Mima_Wakame_Mandoo_Name") && strstr(reply, "AntidoteHerb"));
+    assert(strstr(reply, "Carrot_Name") && strstr(reply, "\"name_en\":\"Carrot\"") && strstr(reply, "\"name_zh\":\"胡萝卜\""));
+    assert(strstr(reply, "Mima_Wakame_Mandoo_Name") && strstr(reply, "AntidoteHerb"));
     assert(strstr(reply, "\"truncated\":true") == NULL);
+
+    // Bilingual search works for both English and Chinese names.
+    const char *zh_req = "{\"cmd\":\"list_items\",\"search\":\"胡萝卜\"}";
+    assert(daveItemCommand((const uint8_t *)zh_req, strlen(zh_req), reply, sizeof(reply), &len) == 0);
+    assert(strstr(reply, "Carrot_Name") && !strstr(reply, "AntidoteHerb"));
 
     const char *grp_req = "{\"cmd\":\"list_items\",\"group\":\"herbs_and_consumables_dlc\"}";
     assert(daveItemCommand((const uint8_t *)grp_req, strlen(grp_req), reply, sizeof(reply), &len) == 0);
@@ -138,7 +144,7 @@ int main(void) {
     assert(daveItemCommand((const uint8_t *)huge, strlen(huge), reply, sizeof(reply), &len) == -1);
 
     // 10. Truncation boundary: small buffer rolls back trailing comma and emits valid JSON with truncated:true.
-    char small[180];
+    char small[260];
     size_t small_len = 0;
     assert(daveItemCommand((const uint8_t *)list_req, strlen(list_req), small, sizeof(small), &small_len) == 0);
     assert(small_len == strlen(small));

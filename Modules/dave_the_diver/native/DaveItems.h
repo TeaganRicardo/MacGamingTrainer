@@ -29,6 +29,8 @@ typedef struct {
     DaveItemKind kind;
     const char *group;
     const char *text_id;
+    const char *name_en;
+    const char *name_zh;
     int32_t count;
     int32_t max_count;
     bool is_use;
@@ -283,6 +285,14 @@ static int daveItemCommand(const uint8_t *source, size_t length, char *reply, si
             if (n < 0 || pos + (size_t)n >= bodyCap) { pos = saved; truncated = true; break; }
             pos += (size_t)n;
             if (!daveJsonAppendEscaped(reply, bodyCap, &pos, e->text_id)) { pos = saved; truncated = true; break; }
+            n = snprintf(reply + pos, bodyCap - pos, "\",\"name_en\":\"");
+            if (n < 0 || pos + (size_t)n >= bodyCap) { pos = saved; truncated = true; break; }
+            pos += (size_t)n;
+            if (!daveJsonAppendEscaped(reply, bodyCap, &pos, e->name_en)) { pos = saved; truncated = true; break; }
+            n = snprintf(reply + pos, bodyCap - pos, "\",\"name_zh\":\"");
+            if (n < 0 || pos + (size_t)n >= bodyCap) { pos = saved; truncated = true; break; }
+            pos += (size_t)n;
+            if (!daveJsonAppendEscaped(reply, bodyCap, &pos, e->name_zh)) { pos = saved; truncated = true; break; }
             n = snprintf(reply + pos, bodyCap - pos,
                          "\",\"count\":%d,\"max_count\":%d,\"is_use\":%s}",
                          (int)e->count, (int)e->max_count, e->is_use ? "true" : "false");
