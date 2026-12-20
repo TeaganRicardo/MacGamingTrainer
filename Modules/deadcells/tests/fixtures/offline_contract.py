@@ -557,10 +557,19 @@ DEFAULTS = {**dict.fromkeys(FLAGS, False), "gameSpeed": 1.0, "movementSpeed": 1.
 def check_recovered_settings(exchange):
     # Both lifecycle fixtures seed this complete preference map before connecting.
     for health_enabled in (False, True):
-        snapshot = {**DEFAULTS, "movementSpeed": 1.75, "infiniteHealth": health_enabled}
+        snapshot = {**DEFAULTS, "movementSpeed": 1.25, "damageMultiplier": 1.25,
+                    "cellsMultiplier": 2, "infiniteHealth": health_enabled}
         recovered, current = exchange(request("recover", "restore_desired", **snapshot), request("current", "status"))
         assert result(recovered) == result(current) == {"connected": False, "desired": snapshot}
         assert recovered["targetScope"] == current["targetScope"] == {"kind": "observation"}
+        for reply in (recovered, current):
+            check_workbench_feature_types(result(reply)["desired"])
+
+
+def check_workbench_feature_types(features):
+    assert type(features["movementSpeed"]) is float, features
+    assert type(features["damageMultiplier"]) is float, features
+    assert type(features["cellsMultiplier"]) is int, features
 
 
 def check_detached_settings(exchange, home):
@@ -609,11 +618,14 @@ def check_detached_settings(exchange, home):
     # A profile stores the desired settings; Disable All resets them.
     *_, saved, cleared, loaded, missing = exchange(
         setting("p-health", "infiniteHealth", True), setting("p-speed", "gameSpeed", 3.0),
-        setting("p-gold", "infiniteGold", True), request("save", "save_profile", name="Speedrun"),
+        setting("p-gold", "infiniteGold", True), setting("p-move", "movementSpeed", 1.25),
+        setting("p-damage", "damageMultiplier", 1.25), setting("p-cell-factor", "cellsMultiplier", 2),
+        request("save", "save_profile", name="Speedrun"),
         request("clear", "disable_all"), request("load", "load_profile", name="Speedrun"),
         request("missing", "load_profile", name="Nope"),
     )
-    profile = {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0, "infiniteGold": True}
+    profile = {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0, "infiniteGold": True,
+               "movementSpeed": 1.25, "damageMultiplier": 1.25, "cellsMultiplier": 2}
     assert [row["name"] for row in result(saved)["profiles"]] == ["Speedrun"], saved
     # A committed edit contains no connection or live observation.
     for receipt in (health, speed, cleared, loaded):
@@ -627,6 +639,10 @@ def check_detached_settings(exchange, home):
     profiles = home / "Library/Application Support/MacGamingTrainer/deadcells/profiles"
     stored, = profiles.glob("*.json")
     original = stored.read_bytes()
+    saved_features = json.loads(original)["features"]
+    assert saved_features == profile, saved_features
+    check_workbench_feature_types(saved_features)
+    check_workbench_feature_types(result(loaded)["desired"])
     stored.write_bytes(b"{")
     current, corrupt, kept = exchange(setting("current", "rapidFire", True),
                                       request("corrupt", "load_profile", name="Speedrun"), request("kept", "status"))
@@ -663,7 +679,8 @@ def check_profile_files(exchange, home):
                "features": features, "updatedAt": updated, **extra}
         profile_path(name).write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
 
-    seed("Legacy", 1, {"infiniteHealth": True, "gameSpeed": 7.0}, shortcuts=shortcuts)
+    seed("Legacy", 1, {"infiniteHealth": True, "gameSpeed": 7.0, "movementSpeed": 1.125,
+                       "damageMultiplier": 2.675, "cellsMultiplier": 2}, shortcuts=shortcuts)
     seed("Slow", 1, {"infiniteHealth": False, "gameSpeed": 0})
     seed("Invalid", 1, {"infiniteHealth": 1, "gameSpeed": 1})
     for name, version in future.items():
@@ -685,10 +702,12 @@ def check_profile_files(exchange, home):
         request("read-invalid", "load_profile", name="Invalid"),
         request("still-slow", "status"),
     )
-    fast = {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0}
+    fast = {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0, "movementSpeed": 1.12,
+            "damageMultiplier": 2.67, "cellsMultiplier": 2}
     slow = {**DEFAULTS, "gameSpeed": 0.25}
     assert result(listed)["profiles"] == ordered, listed
     assert result(older) == {"desired": fast, "profiles": ordered, "shortcuts": shortcuts}, older
+    check_workbench_feature_types(result(older)["desired"])
     assert result(slower) == {"desired": slow, "profiles": ordered, "shortcuts": {}}, slower
     refusal(invalid, "profile_read_failed", "deadcells.error.profileReadFailed")
     assert result(unchanged)["desired"] == slow, unchanged

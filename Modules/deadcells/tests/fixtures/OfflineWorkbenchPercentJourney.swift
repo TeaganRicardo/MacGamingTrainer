@@ -89,6 +89,7 @@ import SwiftUI
         type("180%", at: damage).doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         wait("cancel did not restore the raw legacy display") { field(damage).stringValue == "267.5" }
         enter("125.5%", at: movement)
+        enter("125.5%", at: damage)
         enter("150%", at: cells)
         enter("100%", at: cells)
         refresh()

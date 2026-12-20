@@ -745,6 +745,102 @@ def packet(reply, operation, value=0, run=12, target=0, payload=""):
     return call
 
 
+
+def check_workbench_percent_writes(binary, work):
+    """Check actual controller output against an independent synthetic peer."""
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    vectors = (
+        ("movementSpeed", 153, ((0.25, 25), (3, 300), (1.25, 125)), (0.24, 3.01)),
+        ("damageMultiplier", 154, ((0.25, 25), (3, 300), (1.25, 125)), (0.24, 3.01)),
+        ("cellsMultiplier", 155, ((20, 20), (1, 1), (2, 2)), (0, 1.5, 21)),
+    )
+    chances = {"blueprintDropChance": 0, "equipmentDropChance": -1,
+               "extraFoodDropChance": 0, "extraGemDropChance": 100}
+
+    def expect_values(actual, expected):
+        for key, wanted in expected.items():
+            assert type(actual[key]) is type(wanted) and actual[key] == wanted, (key, actual[key], wanted)
+
+    def expect_preference_state(expected, *, pending):
+        reply = harness.ok("live_state")
+        assert [call["call"] for call in reply["calls"]] == ["observe"], reply
+        live = reply["result"]["live"]
+        assert (live.get("preferencesPending") is True) == pending, live
+        expect_values(values(live), expected)
+
+    def stage(expected):
+        for field, value in expected.items():
+            reply = harness.ok("set_desired", feature=field, value=value)
+            assert reply["calls"] == [] and "live" not in reply["result"], reply
+            expect_values(reply["result"]["desired"], {field: value})
+
+    try:
+        # Detached and waiting both refuse a write without going to the peer.
+        for field, _, choices, _ in vectors:
+            refusal = harness.fail("live_set", "runtime_not_ready", field=field, value=choices[-1][0])
+            assert refusal["calls"] == [], refusal
+        overlay.waiting_for_profile = True
+        waiting = harness.ok("live_state")
+        assert waiting["result"]["live"]["phase"] == "waiting", waiting
+        refused = harness.fail("live_apply_preferences", "runtime_not_ready", pid=1234, runId=12)
+        assert refused["calls"] == [], refused
+        overlay.waiting_for_profile = False
+        harness.ok("live_state")
+
+        for field, operation, choices, invalid in vectors:
+            for value in invalid:
+                refused = harness.fail("live_set", "invalid_value", field=field, value=value)
+                assert refused["calls"] == [], refused
+            for value, encoded in choices:
+                reply = harness.ok("live_set", field=field, value=value)
+                call = packet(reply, operation, encoded)
+                assert call["method"] == "live_set" and type(call["value"]) is int, call
+                expect_values(values(reply["result"]["live"]), {field: value})
+                expect_values(reply["result"]["desired"], {field: value})
+
+        # Start from a distinctly different readback, not a batch that merely
+        # echoes scalar writes. A passive read can't change the observed state.
+        native = {"movementSpeed": 1, "damageMultiplier": 1, "cellsMultiplier": 1,
+                  **dict.fromkeys(chances, -1)}
+        first = {"movementSpeed": 1.25, "damageMultiplier": 1.25, "cellsMultiplier": 2, **chances}
+        harness.ok("live_disable", resetDesired=True)
+        expect_preference_state(native, pending=False)
+        stage(first)
+        expect_preference_state(native, pending=True)
+        for owner in ({"pid": 999, "runId": 12}, {"pid": 1234, "runId": 13}):
+            refused = harness.fail("live_apply_preferences", "stale_run", **owner)
+            assert refused["calls"] == [], refused
+        applied = harness.ok("live_apply_preferences", pid=1234, runId=12)
+        # The count contributes one (unlike the single edit's two); zero
+        # chances and native chances must not share the same encoding.
+        call = packet(applied, 142, (1 << 24) | (1 << 17),
+                      target=100 | (125 << 9) | (125 << 18),
+                      payload=struct.pack("<i", (1 << 7) | (101 << 14)).hex())
+        assert call["method"] == "live_apply_preferences" and type(call["value"]) is int, call
+        expect_values(values(applied["result"]["live"]), first)
+        expect_preference_state(first, pending=False)
+
+        # Distinct movement/damage values catch an accidental lane swap.
+        # If only damage fails to read back, a partial batch must not succeed.
+        stage({"movementSpeed": 1.75, "damageMultiplier": 2.25, "cellsMultiplier": 3})
+        expect_preference_state(first, pending=True)
+        overlay.post[142] = lambda state: state.fields.update(damageMultiplier=1.25)
+        unknown = harness.fail("live_apply_preferences", "outcome_unknown", pid=1234, runId=12)
+        packet(unknown, 142, (2 << 24) | (1 << 17), target=100 | (175 << 9) | (225 << 18),
+               payload=struct.pack("<i", (1 << 7) | (101 << 14)).hex())
+        assert unknown["error"]["presentation"] == "deadcells.live.unknownOutcome", unknown
+        for command, params in (
+            ("live_state", {}),
+            ("live_apply_preferences", {"pid": 1234, "runId": 12}),
+            ("live_set", {"field": "damageMultiplier", "value": 1.5}),
+        ):
+            fenced = harness.fail(command, "restart_required", **params)
+            assert fenced["calls"] == [], fenced
+    finally:
+        harness.close()
+    print("deadcells_workbench_percent_command_paths_ok")
+
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     work = Path(path)
     main = work / "main.swift"
@@ -761,6 +857,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     compile_swift_test(modules=[], flags=(), harness_sources=[main, *sources], output=binary)
 
     check_read_only_observations(binary, work)
+    check_workbench_percent_writes(binary, work)
 
     # --- Status, launch and the full payload ---------------------------------
     harness = Harness(binary, work)
