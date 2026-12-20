@@ -1,4 +1,4 @@
-"""Official label cleanup, inheritance, and SJSON escapes through the Swift text index."""
+"""Official label cleanup, SJSON escapes, and error presentation through Swift."""
 
 import json
 import subprocess
@@ -18,9 +18,15 @@ struct SourceCase: Decodable {
     let ids: [String]
 }
 
+struct FailureCase: Decodable {
+    let presentation: String
+    let diagnostic: String?
+}
+
 struct Corpus: Decodable {
     let labels: [String]
     let sources: [SourceCase]
+    let pendingRefusals: [FailureCase]
 }
 
 let corpus = try JSONDecoder().decode(Corpus.self, from: FileHandle.standardInput.readDataToEndOfFile())
@@ -29,8 +35,14 @@ let names = corpus.sources.map { fixture in
                                 sources: [(fixture.filename, Data(fixture.source.utf8))])
     return index.displayNames.filter { fixture.ids.contains($0.key) }
 }
+let refusals: [[String: Any]] = corpus.pendingRefusals.map { row in
+    let raw = WorkerFailure("lua_error", row.presentation, diagnostic: row.diagnostic)
+    let presented = Hades2RuntimeErrorPresentation.present(command: "status", failure: raw)
+    return ["presentation": presented.presentation, "arguments": presented.presentationArguments,
+            "code": presented.code, "diagnostic": presented.diagnostic as Any]
+}
 let output = try JSONSerialization.data(withJSONObject: [
-    "labels": corpus.labels.map(Hades2TextRendering.clean), "sources": names
+    "labels": corpus.labels.map(Hades2TextRendering.clean), "sources": names, "refusals": refusals
 ])
 FileHandle.standardOutput.write(output)
 '''
@@ -86,8 +98,12 @@ Grandchild = { Id = "ArcanaTrayTrait" InheritFrom = "ArcanaMountedTrait" }
 def main():
     worker = ROOT / "Modules/hades2/worker"
     rows = list(fixtures())
+    pending = "Resident update is waiting for an accepted action to finish"
+    prefixed = '[string "worker.lua"]:27: ' + pending
+    runtime = ROOT / "Sources/Core/Runtime"
     corpus = {
         "labels": list(CLEANED),
+        "pendingRefusals": [{"presentation": pending}, {"presentation": "Raw failure", "diagnostic": prefixed}],
         "sources": [
             dict(language=language, filename=filename, source=source, ids=list(expected))
             for language, filename, source, expected in rows
@@ -98,14 +114,21 @@ def main():
         harness.write_text(HARNESS)
         binary = Path(temporary) / "text-labels"
         compile_swift_test(modules=[], flags=(), output=binary, harness_sources=[
-            worker / "Hades2TextIndex.swift", worker / "Hades2TextRendering.swift", harness,
+            worker / "Hades2TextIndex.swift", worker / "Hades2TextRendering.swift",
+            worker / "Hades2RuntimeErrorPresentation.generated.swift",
+            runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
+            ROOT / "Sources/Backend/WorkerAdapter.swift", harness,
         ])
         actual = json.loads(subprocess.check_output([binary], input=json.dumps(corpus, ensure_ascii=False).encode()))
     assert actual["labels"] == list(CLEANED.values()), actual["labels"]
     assert len(actual["sources"]) == len(rows)
-    for (language, filename, _, expected), received in zip(rows, actual["sources"], strict=True):
+    for (language, filename, _, expected), received in zip(rows, actual["sources"]):
         assert received == expected, (language, filename, received, expected)
-    print("Hades II Worker: seven label cleanups and three bilingual SJSON source cases passed")
+    assert actual["refusals"] == [
+        {"presentation": "hades2.error.residentActionPending", "arguments": [], "code": "lua_error", "diagnostic": raw}
+        for raw in (pending, prefixed)
+    ], actual["refusals"]
+    print("Hades II Worker: seven label cleanups, three bilingual SJSON cases, and two error presentations passed")
 
 
 if __name__ == "__main__":
