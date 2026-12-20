@@ -26,9 +26,13 @@ import SwiftUI
             DeadCellsGameModule.presentationText(key: $0, arguments: $1, language: $2)
         }
         model.settings.numericControlsExpanded = true
-        let host = NSHostingView(rootView: DeadCellsValuesSection(model: model).frame(width: 760)
-            .environmentObject(localization).trainerTheme(.standard))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 960),
+        let theme = TrainerTheme.standard
+        let width = theme.contentMinWidth - 2 * theme.pagePadding
+        let host = NSHostingView(rootView: VStack {
+            DeadCellsCommonControlsSection(model: model)
+            DeadCellsValuesSection(model: model)
+        }.frame(width: width).environmentObject(localization).trainerTheme(theme))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1280),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -121,6 +125,75 @@ import SwiftUI
             refresh()
             precondition(writes().count == offset + 1, "no-op edit wrote again")
         }
+        func speedField() -> NSTextField? {
+            let label = localization.string("host.percent.accessibility", arguments: [localization.string("deadcells.feature.gameSpeed")])
+            return nativeFields(host).first { $0.accessibilityLabel() == label }
+        }
+        func speedSlider() -> NativeAccessibilityControl? {
+            namedNativeControl(host, role: "AXSlider", name: localization.string("deadcells.feature.gameSpeed"))
+        }
+        func speedDescription() -> String? {
+            speedSlider()?.object.perform(NSSelectorFromString("accessibilityValueDescription"))?.takeUnretainedValue() as? String
+        }
+        func speedWrites() -> [Double] {
+            writes().compactMap {
+                guard let params = $0["params"] as? [String: Any], params["feature"] as? String == "gameSpeed" else { return nil }
+                return params["value"] as? Double
+            }
+        }
+        func typeSpeed(_ draft: String) -> NSTextView {
+            let control = speedField()!
+            precondition(window.makeFirstResponder(control))
+            let editor = control.currentEditor() as! NSTextView
+            editor.insertText(draft, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+            return editor
+        }
+        func commitSpeed(_ draft: String) {
+            typeSpeed(draft).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        }
+        for (language, label) in [(TrainerPresentationLanguage.en, "Game Speed, percent"), (.zhCN, "游戏速度，百分比")] {
+            localization.language = language
+            wait("speed label and old 200% profile in \(language.rawValue)") {
+                model.gameSpeed == 2 && speedField()?.accessibilityLabel() == label
+                    && speedField()?.stringValue == "200" && speedDescription() == "200%"
+            }
+        }
+        precondition(speedWrites().isEmpty)
+        commitSpeed("25%")
+        wait("25% value, saved factor and AX announcement") {
+            !model.busy && model.settings.acknowledgedGameSpeed == 0.25 && speedWrites() == [0.25]
+                && speedField()?.stringValue == "25" && speedDescription() == "25%"
+        }
+        for rejected in ["0%", "24%", "25.5%", "301%"] { commitSpeed(rejected) }
+        typeSpeed("175%").doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        refresh()
+        precondition(speedField()?.stringValue == "25" && speedDescription() == "25%" && speedWrites() == [0.25])
+        let slider = speedSlider()!.object
+        let increment = NSSelectorFromString("accessibilityPerformIncrement")
+        typealias Increment = @convention(c) (AnyObject, Selector) -> Bool
+        _ = unsafeBitCast(slider.method(for: increment), to: Increment.self)(slider, increment)
+        wait("one slider step must add five points") {
+            !model.busy && speedDescription() == "30%" && speedWrites() == [0.25, 0.30]
+        }
+        for (index, value) in [0.40, 0.50].enumerated() {
+            model.performShortcut(DeadCellsShortcutAction.increaseGameSpeed.rawValue)
+            wait("speed shortcut step \(index) did not add ten points") {
+                !model.busy && model.settings.acknowledgedGameSpeed == value && speedDescription() == "\(Int(value * 100))%"
+            }
+        }
+        commitSpeed("")
+        wait("clear did not restore normal speed once") {
+            !model.busy && speedDescription() == "100%" && speedWrites() == [0.25, 0.30, 0.40, 0.50, 1.0]
+        }
+        let retiredEditor = typeSpeed("235%")
+        model.loadProfile("Normalized legacy")
+        wait("profile replacement did not retire the old speed draft") {
+            !model.busy && speedDescription() == "200%" && speedField()?.currentEditor() == nil
+        }
+        retiredEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        refresh()
+        precondition(speedWrites() == [0.25, 0.30, 0.40, 0.50, 1.0])
+        print("deadcells_native_game_speed_percent_ok")
         precondition(requests("restore_desired").isEmpty, "offline reads silently restored state")
         print("deadcells_native_offline_numeric_no_write_ok")
     }
