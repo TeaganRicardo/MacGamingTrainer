@@ -141,3 +141,12 @@ struct DaveTheDiverValuesSection: View {
         .help(key.definition.help?.resolve(using: localization) ?? "")
     }
 }
+
+private extension DaveValue {
+    // These snapshots report coefficients, not final damage, velocity or prices.
+    // damageMultiplier reports the trainer's own recorded damage.rate (or 1), not an in-game attack buff coefficient.
+    var readback: TrainerValueReadback {
+        if self == .damageMultiplier { return .setting }
+        return isCoefficient ? .coefficient : .sample
+    }
+}

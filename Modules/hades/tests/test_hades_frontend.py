@@ -2827,7 +2827,10 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             }
             wait("native Money editor showed the equal fresh observation, not its retired draft") {
                 draftHost.layoutSubtreeIfNeeded()
-                return moneyField.currentEditor() == nil && moneyField.stringValue == "25"
+                guard let field = textFields(in: draftHost).first(where: {
+                    $0.accessibilityLabel() == localization.string("hades.money")
+                }) else { return false }
+                return field.currentEditor() == nil && field.stringValue == "25"
             }
             var staleRejections: [TrainerTextToken] = []
             let moneyAfter = model.completeTextEdit(.value(.money), text: "999", changed: true, target: retiredTarget,
