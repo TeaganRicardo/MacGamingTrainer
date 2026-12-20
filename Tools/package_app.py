@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import plistlib
@@ -115,7 +116,9 @@ def build_swift_workers(selection: dict, contents: Path, compiler: str, *, typec
 
     cache = os.environ.get(CACHE_DIR_ENV)
     frontend = selection["frontend"]
-    for game_id in selection["swiftWorkerIDs"]:
+    worker_ids = selection["swiftWorkerIDs"]
+
+    def build_one(game_id: str) -> None:
         worker = contents / "Helpers" / f"{game_id}-worker"
         with tempfile.TemporaryDirectory(prefix=f"mgt-{game_id}-") as staging:
             slices = []
@@ -127,6 +130,16 @@ def build_swift_workers(selection: dict, contents: Path, compiler: str, *, typec
                 slices.append(binary)
             if not typecheck:
                 _assemble_executable(worker, slices)
+
+    # Only the hosted unified App job opts in. Each worker has its own
+    # temporary slices/output; signing and verification still follow this join.
+    if not typecheck and len(worker_ids) > 1 and os.environ.get("MGT_PARALLEL_SWIFT_WORKERS") == "1":
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            for _ in executor.map(build_one, worker_ids):
+                pass
+    else:
+        for game_id in worker_ids:
+            build_one(game_id)
 
 
 def sign_swift_workers(selection: dict, contents: Path, root: Path) -> None:
