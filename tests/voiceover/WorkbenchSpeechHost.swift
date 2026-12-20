@@ -105,7 +105,11 @@ struct WorkbenchSpeechHost {
                 if let field, field.isEnabled, field.stringValue == arguments[5] {
                     _ = field.scrollToVisible(field.bounds)
                     host.layoutSubtreeIfNeeded()
-                    if window.makeFirstResponder(field), field.currentEditor() != nil {
+                    if window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView {
+                        // A fresh AppKit editor selects its entire value. VoiceOver
+                        // then announces the selection, not the control description.
+                        // Collapse the selection without changing the field value.
+                        editor.setSelectedRange(NSRange(location: 0, length: 0))
                         let focusName = field.accessibilityLabel() ?? label
                         let coordinate = field.convert(field.bounds, to: nil)
                         try? "\(focusName) | \(coordinate)".write(to: focusFile, atomically: true, encoding: .utf8)

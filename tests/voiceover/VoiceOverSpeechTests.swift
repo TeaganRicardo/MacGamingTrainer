@@ -62,6 +62,10 @@ final class VoiceOverSpeechTests: XCTestCase {
                         return
                     }
                     app.typeKey(XCUIKeyboardKey.F4, modifierFlags: [.control, .option, .shift, .function])
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+                    // VO–Fn–F3 describes the item at the cursor, including its
+                    // current value. The preceding F4 chord only moves the cursor.
+                    app.typeKey(XCUIKeyboardKey.F3, modifierFlags: [.control, .option, .function])
                     let utterance: String
                     do {
                         utterance = try focusedSpeech(speech, advanceFrom: isEdit ? nil : label) { text in
