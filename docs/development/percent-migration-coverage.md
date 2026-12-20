@@ -6,10 +6,10 @@ The audit at `8f1f5591` counted **64 definitions / 67 paths** across three games
 | --- | ---: | --- | --- |
 | Hades combat / gains (#1898) | 12 / 12 | factor; 100% = 1 | Per-ID Swift cases cover bounds, non-integers, gain/interval semantics, legacy storage, and explicit 100% restoration without changing blank input or the gain preset. Two pre-existing added-point controls remain points, outside this count. |
 | Game speed (#1901) | 3 / 3 | factor | Shared Swift input and production slider mapping/drag state. Hades text 0–1000%, drag 10–500%; Dead Cells text 25–300%, whole points. Tested detents, cancellation, one release, and off-grid decimal shortcuts. Sliders read the model, never an unfinished text draft. |
-| Dead Cells workbench (#1900) | 3 / 3 | movement and damage: fractional factor; cells: integer factor | Production UI declarations exercised at bounds, reset, 125%, invalid step, legacy 1.125/2.675. Cell drops reject 150%, accept 200% as integer 2. Live single/batch effect and receipt are **not** verified here. |
+| Dead Cells workbench (#1900) | 3 / 3 | movement and damage: fractional factor; cells: integer factor | Production UI declarations exercised at bounds, reset, 125%, invalid step, legacy 1.125/2.675. Cell drops reject 150%, accept 200% as integer 2, and use offset 1 in a preference batch. #1960 verified the actual Swift controller against a synthetic peer, including exact integer units, distinct lanes, no write on stale ownership, and a fenced unknown reply. This verifies the command boundary, not which new drops change in a running game. |
 | Dead Cells Workshop (#1902) | 28 / 28 | legacy factor; CastleDB operation unchanged | 22 scale, four chance, two discount rules; golden exports and all 28 actual previews versus archive fields; excludes eight other rules. |
 | Dead Cells Assist (#1903) | 3 / 6 | original decimal factor | `enemyHealth`, `enemyDamage`, `trapDamage` in `assist` / `assistCurrent`: independent raw baselines, 20%/75%/100% Apply and reopen, source isolation, no-op precision, stale drafts and byte-exact rollback. Boolean and raw inspection remain distinct. |
-| Hades II damage/gains/stats (#1899) | 15 / 15 (+2 absolute probabilities) | three factors (100%–10000%), 14 stat percentages | `Hades2WorkbenchPercent` covers 3 factor multipliers and 14 stat percentages (11 relative scales, `enemyProjectileSpeed` coefficient override, and `dodge`/`crit` 0–100% absolute probabilities); `setMultiplier` waits for `applyDesired` confirmation and `completeTextEdit` restores unconfirmed drafts. |
+| Hades II damage/gains/stats (#1899) | 15 / 15 (+2 absolute probabilities) | three factors (100%–10000%), 14 stat percentages | `Hades2WorkbenchPercent` covers 3 factor multipliers and 14 stat percentages (11 relative scales, `enemyProjectileSpeed` coefficient override, and `dodge`/`crit` 0–100% absolute probabilities); `setMultiplier` waits for `applyDesired` confirmation and `completeTextEdit` restores unconfirmed drafts. #1962 drove the production Lua arithmetic with in-memory inputs: the old pair yielded 8000/80; the corrected pairs yield 80/80, 120/120 and 160/160, excluding self/unattributed incoming damage. |
 | Dave workbench (after the baseline) | 8 / 8 | seven factors; battery stores percentage | Independent field inventory and shared matrix; also tests Float readback, speed reset, armed minima for battery (0.01%) and stamina (1%). The other 22 editable values are counts or quantities, not percentages. |
 
 The Core/Reference work already on main provides two synthetic, nonproduction numeric controls beside integer Gold: sample scale (factor, 150% → 1.5; base 80 → 120) and sample chance (percent, 150 rejected). The synthetic Save fixture declares an existing speed scalar as a factor. No production save, profile or command schema was migrated to a new unit.
@@ -62,7 +62,16 @@ prove native rendering or live effective behavior.
 
 Dave’s 30 authored workbench values include eight matrix entries: game speed, damage, swim speed, breath interval, catch and cargo price, stamina, and battery. Linux and macOS exercise the same Swift production declarations against the matrix. The portable fixture also removes the battery row and swaps its unit to factor in separate disposable copies: both must fail for the named field. A new `DaveValue` must appear in the matrix or the explicit non-percent inventory. Armed minima are state-dependent variants, not extra fields or paths.
 
-The Dave manifest registers this fixture for a module-only change. An unbundled module must register a portable fixture or explicitly declare it has no numeric controls. A generated value or reference to a standard numeric component rejects an empty declaration. This does not prove the absence of bespoke unrelated controls.
+The Dave manifest registers this fixture for a module-only change. An unbundled module must register a portable fixture or explicitly declare it has no numeric controls. A generated value or reference to a standard numeric component rejects an empty declaration. #1965 also enforces the shared numeric editor inventory for authored uses of known shared types. Adding a reference in a new or existing file fails even if the module already has a portable fixture. The inventory is checked independently from the field-level matrix; it does not claim to detect arbitrary Swift text editors.
+
+### Hosted CI evidence
+
+| Scope | PR | Hosted results |
+| --- | --- | --- |
+| Hades only | #1958 | [Linux contracts](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50647897543) and [native macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50647897516) passed. |
+| Hades II only | #1962 | [Linux contracts](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50648476793) passed, including the damage/gain arithmetic; the PR changes a portable Lua fixture, so no native view test was selected. |
+| Shared matrix / full game coverage | #1957 | [Linux Core and all four games](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50652307363) and [both macOS test groups](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50652307384) passed on the main-based head. |
+| Permanent numeric gate | #1965 | [Linux](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50652764349) and [macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50652764278) passed; the unbundled-module and deliberately missing declaration cases run inside the gate's synthetic test checkout. |
 
 ## Reproduce the offline checks
 
@@ -78,10 +87,16 @@ python3 tests/test_reference_recovery_replay.py
 python3 tests/test_core_module_packaging_contract.py
 python3 tests/test_reference_save_percent.py
 python3 Modules/hades/tests/test_hades_workbench_percent.py
+python3 Modules/hades/tests/test_hades_combat_parity.py
+python3 Modules/hades/tests/test_hades_projectile_tuning.py
 python3 Modules/deadcells/tests/test_deadcells_workbench_percent.py
+python3 Modules/deadcells/tests/test_deadcells_live_commands.py
 python3 Modules/deadcells/tests/test_deadcells_workshop_collision.py
 python3 Modules/deadcells/tests/test_deadcells_worker_save_provider.py
 python3 Modules/hades2/tests/test_hades2_workbench_percent.py
+python3 Modules/hades2/tests/test_hades2_scene_owner_availability.py
+python3 Modules/hades2/tests/test_hades2_relative_locks.py
+python3 Modules/hades2/tests/test_hades2_combat_stats.py
 python3 Modules/dave_the_diver/tests/test_dave_the_diver_workbench.py --portable
 ```
 
@@ -100,4 +115,4 @@ python3 Modules/deadcells/tests/test_deadcells_save_refresh_macos.py
 python3 Modules/dave_the_diver/tests/test_dave_the_diver_workbench.py
 ```
 
-The Hades narrow workbench and Dave’s English/Chinese grid and edit receipts passed. The Hades II fixture subtracts page padding from the 760 pt minimum pane: at 704 pt, all four columns fit in Chinese and English. Focused `9999.99%` and `10000%` drafts remained fully visible without moving their neighbors or the following row. Cancel restored the prior value without a write; profile reload preserved exact precision. The Dead Cells mounted Save/Workshop fixture checked staged input, source switching, localized accessibility, export, and error paths. The Reference fixture checked native numeric controls, composition, correction, and the worker command ledger. These checks inspect AppKit/accessibility state; they did not verify spoken VoiceOver output or real-game effects. Hosted CI status is tracked on each PR. Counts and fixture passes alone do not close #1904 or #1905.
+The Hades narrow workbench and Dave’s English/Chinese grid and edit receipts passed. The Hades II fixture subtracts page padding from the 760 pt minimum pane: at 704 pt, all four columns fit in Chinese and English. Focused `9999.99%` and `10000%` drafts remained fully visible without moving their neighbors or the following row. Cancel restored the prior value without a write; profile reload preserved exact precision. The Dead Cells mounted Save/Workshop fixture checked staged input, source switching, localized accessibility, export, and error paths. The Reference fixture checked native numeric controls, composition, correction, and the worker command ledger. These checks inspect AppKit and accessibility state, not spoken VoiceOver output. #1900 still lacks evidence that 200% changes only eligible newly created drops in a running game. Both are outstanding acceptance evidence for #1904 and #1905.
