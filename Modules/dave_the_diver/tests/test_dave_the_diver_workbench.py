@@ -19,18 +19,42 @@ from macos_fixture_policy import FixtureWorker, launch_fixture
 from manifest_contract import HOST_PROTOCOL_VERSION
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
 
+MATRIX = ROOT / "tests/fixtures/percent_migration_paths.tsv"
+EXPECTATIONS = ROOT / "tests/fixtures/PercentPathExpectations.swift"
+
+
 def portable_numeric():
     with tempfile.TemporaryDirectory(prefix="mgt-dave-numeric-") as temp:
         directory = Path(temp)
         main = directory / "main.swift"
-        main.write_text('@main struct Check { static func main() throws { try DaveNumericFixture.verify() } }')
+        main.write_text("""
+            @main struct Check {
+                static func main() throws {
+                    try DaveNumericFixture.verify(matrixPath: CommandLine.arguments[1])
+                    do {
+                        try DaveNumericFixture.verify(matrixPath: CommandLine.arguments[2])
+                        fatalError("missing battery row went unnoticed")
+                    } catch PercentMatrixMismatch.inventory("dave_the_diver", let ids) where ids == ["battery"] {}
+                    do {
+                        try DaveNumericFixture.verify(matrixPath: CommandLine.arguments[3])
+                        fatalError("wrong battery unit went unnoticed")
+                    } catch PercentMatrixMismatch.encoding("dave_the_diver.battery") {}
+                }
+            }
+        """)
         binary = compile_swift_test(
             modules=[SwiftModule(SWIFT_CORE_MODULE, (ROOT / "Sources/Core/Input/TrainerPercentField.swift",))],
-            harness_sources=[main, MODULE / "frontend/Services/DaveWorkbenchPercent.swift",
+            harness_sources=[main, EXPECTATIONS, MODULE / "frontend/Services/DaveWorkbenchPercent.swift",
                              MODULE / "tests/fixtures/DaveNumericFixture.swift"],
             output=directory / "DaveNumeric",
         )
-        subprocess.run([binary], check=True)
+        matrix = MATRIX.read_text().splitlines(keepends=True)
+        battery = next(row for row in matrix if row.startswith("dave_the_diver\tworkbench\tbattery\t"))
+        missing = directory / "missing.tsv"
+        missing.write_text("".join(row for row in matrix if row != battery))
+        wrong = directory / "wrong.tsv"
+        wrong.write_text("".join(row.replace("\tpercentage\t", "\tfactor\t") if row == battery else row for row in matrix))
+        subprocess.run([binary, MATRIX, missing, wrong], check=True)
         print("dave_portable_numeric_ok: 30 classified values, 8 percent definitions")
 
 
@@ -101,13 +125,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
     compile_swift_test(
         games=(MODULE.name,), output=binary,
         harness_sources=[
-            ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+            EXPECTATIONS, ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             MODULE / "tests/fixtures/DaveWorkbench.swift", MODULE / "tests/fixtures/DaveNumericFixture.swift",
         ],
     )
     result = launch_fixture(
-        [binary, home, FixtureWorker(sys.executable)], journey=MGT_NATIVE_NUMERIC_COVERAGE[0],
+        [binary, home, FixtureWorker(sys.executable), MATRIX], journey=MGT_NATIVE_NUMERIC_COVERAGE[0],
         env=dict(os.environ, HOME=scratch, CFFIXED_USER_HOME=scratch),
         budgets={"dave_the_diver.workbench": 15.0}, text=True, capture_output=True,
         native_completion=MGT_NATIVE_NUMERIC_COVERAGE[1],
