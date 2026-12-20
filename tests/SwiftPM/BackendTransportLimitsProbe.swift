@@ -1,4 +1,5 @@
 import Foundation
+@testable import TrainerCore
 #if canImport(Darwin)
 import Darwin
 #else
