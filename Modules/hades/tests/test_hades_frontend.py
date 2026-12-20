@@ -1470,6 +1470,19 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 gemsMenuTitles().contains { $0.contains(lockSuffix) }
             }
             wait("observed run locks in Values") { shownRunLocks().count == unlockLabels.count }
+            // A partial refresh can report an old fixed target beside Infinite. Clearing
+            // that target is a valid action; it must not re-enable taking a new lock.
+            var conflictingCurrency = lockObservation
+            conflictingCurrency["features"] = ["infiniteMoney": true, "infiniteRerolls": true]
+            model.applyBackendPayload(conflictingCurrency)
+            for key in ["hades.money", "hades.rerolls"] {
+                let name = localization.localized("host.unlockValue", arguments: [localization.string(key)])
+                wait("an observed conflicting target can be cleared: " + name) {
+                    host.layoutSubtreeIfNeeded()
+                    return namedNativeControl(host, role: "AXButton", name: name)?.enabled == true
+                }
+                check(field(key).isEditable, "a conflicting lock blocked numeric input: " + key)
+            }
             for enabled in [true, false] {
                 var currencyObservation = lockObservation
                 currencyObservation["features"] = ["infiniteMoney": enabled, "infiniteRerolls": enabled]
