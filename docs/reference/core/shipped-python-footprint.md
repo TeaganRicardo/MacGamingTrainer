@@ -4,7 +4,7 @@
 In that historical build, the [adapter at that revision](https://github.com/TeaganRicardo/MacGamingTrainer/blob/5b4491cd8e9a5f6ed10fe99165bfd2185bcc0141/Modules/deadcells/backend/adapter.py)
 handled Save Editor queries, Workshop catalog reads and exports; its [Save provider](https://github.com/TeaganRicardo/MacGamingTrainer/blob/5b4491cd8e9a5f6ed10fe99165bfd2185bcc0141/Modules/deadcells/backend/save_provider.py)
 selected backup members. The selection table and archive measurements below apply
-to those revisions, not current product dependencies.
+to those revisions, not current product dependencies. The legacy Python backend itself was subsequently retired in #1728 / #1944.
 
 ## Which builds need it?
 

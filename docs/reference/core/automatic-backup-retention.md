@@ -1,10 +1,13 @@
 # Automatic pre-edit backup retention
 
-Core Save owns this policy (`Backend/core/save_retention.py`), its snapshot
-metadata (`save_snapshots.py`), and its confirmed transaction checkpoint
-(`save_service.py`). The default count and byte budgets are declared once in
-`save_retention.py`; Save Management reads and edits those values through the
-Core Save API. A module does not infer backup ownership from game meaning.
+> **Note:** The legacy Python Core Save modules (`Backend/core/save_retention.py`,
+> `save_snapshots.py`, `save_service.py`) were retired in #1728 / #1944. Active
+> Save transactions live under `Sources/Backend/Save/`.
+
+Core Save owns this policy, its snapshot metadata, and its confirmed transaction
+checkpoint. The default count and byte budgets are declared once in Core Save;
+Save Management reads and edits those values through the Core Save API. A module
+does not infer backup ownership from game meaning.
 
 ## Origin, explicit protection and recovery
 
