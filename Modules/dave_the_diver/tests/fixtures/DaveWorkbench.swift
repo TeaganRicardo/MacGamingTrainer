@@ -95,8 +95,14 @@ struct DaveWorkbenchFixture {
         let restored = model.finishEdit(.swimSpeed, generation: initial, input: stale, localization: strings)
         precondition(restored == "112.5" && stale.validationMessage == nil)
         let command = DaveTheDiverShortcutStore.orderedActions
-        let visible = (DaveTheDiverCheats.commonToggles + DaveTheDiverCheats.restaurantToggles).map(\.id)
-        precondition(command.prefix(visible.count).map(\.rawValue) == visible)
+        let quick = ["oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps",
+                     "weightless", "perfectCatch", "infiniteBattery", "autoHarpoon", "infiniteItems"]
+        let fishing = ["stealth", "freezeFish"]
+        let restaurant = DaveTheDiverCheats.restaurantToggles.map(\.id)
+        let visible = quick + fishing + restaurant
+        precondition(DaveTheDiverCheats.commonToggles.map(\.id) == quick)
+        precondition(DaveTheDiverCheats.fishingToggles.map(\.id) == fishing)
+        precondition(Set(command.prefix(visible.count).map(\.rawValue)) == Set(visible))
         let search = DaveTheDiverGameModule.workbenchSearch(model: model)!
         for language in TrainerPresentationLanguage.allCases {
             strings.language = language
@@ -108,7 +114,13 @@ struct DaveWorkbenchFixture {
             precondition(!model.showDiagnostics && !model.numericControlsExpanded)
             let fields = search.search("", strings)
             let speedIndex = fields.firstIndex { $0.id == "daveTheDiver.search.gameSpeed" }!
-            precondition(fields[speedIndex - 1].id == "daveTheDiver.search.infiniteItems")
+            let prefix = "daveTheDiver.search."
+            precondition(fields.filter { $0.sectionID == DaveTheDiverGameModule.common.id }.map(\.id)
+                == (quick + ["gameSpeed"]).map { prefix + $0 })
+            precondition(fields.filter { $0.sectionID == DaveTheDiverGameModule.fishing.id }.map(\.id)
+                == fishing.map { prefix + $0 })
+            precondition(fields[speedIndex + 1].id == prefix + fishing[0])
+            verifySections(model, strings, quick: quick, fishing: fishing)
             layout(model, strings)
         }
         func commit(_ key: DaveValue, _ text: String, invalid: Bool = false, changed: Bool = true) {
@@ -338,6 +350,28 @@ struct DaveWorkbenchFixture {
         wait("Offline selection acknowledged") { model.switches["oxygen"]?.desired == true }
         wait("Selected oxygen lock") { featureLock("oxygen")?.valueText == strings.string("host.metricLock.selected") }
         precondition(model.featurePresentation(feature).tint(using: .standard) == TrainerTheme.standard.warning)
+    }
+
+    static func verifySections(_ model: DaveTheDiverModel, _ strings: TrainerLocalizationStore,
+                               quick: [String], fishing: [String]) {
+        func labels<V: View>(_ view: V, expected: [String]) {
+            let section = NSHostingView(rootView: view.frame(width: 704)
+                .trainerTheme(.standard).environmentObject(strings))
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: section.fittingSize),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = section
+            defer { window.contentView = nil; window.close() }
+            let titles = Set(expected.map { strings.string("daveTheDiver.feature." + $0) })
+            wait("Missing or misplaced Dave switches: \(expected)") {
+                section.layoutSubtreeIfNeeded()
+                let switches = nativeAccessibilityControls(section).filter { ["AXCheckBox", "AXSwitch"].contains($0.role ?? "") }
+                return switches.count == titles.count && Set(switches.compactMap(\.label)) == titles
+            }
+        }
+        labels(DaveTheDiverCommonSection(model: model), expected: quick)
+        labels(DaveTheDiverToggleSection(model: model, section: DaveTheDiverGameModule.fishing,
+                                        toggles: DaveTheDiverCheats.fishingToggles), expected: fishing)
     }
 
     static func layout(_ model: DaveTheDiverModel, _ strings: TrainerLocalizationStore) {
