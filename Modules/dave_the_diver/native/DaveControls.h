@@ -11,7 +11,8 @@ enum {
     INVALID_PACKET = -1000, READBACK_FAILED = -1001,
     PROTECTION = DAVE_OXYGEN | DAVE_DAMAGE,
     PERIODIC = DAVE_PATIENCE | DAVE_HARPOON | DAVE_FREEZE,
-    EFFECTS = DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_WASABI | PERIODIC,
+    EFFECTS = DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_WASABI | DAVE_NO_CONSUME | DAVE_PERFECT_SERVICE | PERIODIC,
+    MULTIPLIERS = DAVE_MONEY_MULT | DAVE_ITEM_MULT,
     TOGGLES = PROTECTION | EFFECTS | DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS | DAVE_STAMINA | DAVE_BATTERY | DAVE_ITEMS
 };
 static DaveRuntime runtime;
@@ -68,6 +69,9 @@ static DaveFlags available(DaveFrame f) {
         mask &= ~DAVE_WASABI;
     if (metrics(f) & (1u << SPEED)) mask |= DAVE_SPEED;
     if (f.buffs && (metrics(f) & (1u << POWER))) mask |= DAVE_POWER;
+    if (f.region != RESTAURANT) mask &= ~DAVE_PERFECT_SERVICE;
+    if (metrics(f) & (1u << MONEY_MULT)) mask |= DAVE_MONEY_MULT;
+    if (metrics(f) & (1u << ITEM_MULT)) mask |= DAVE_ITEM_MULT;
     for (size_t i = 0; i < SUPPLY_COUNT; i++) {
         DaveMetric key = supplies[i].field;
         DaveFlags bit = supplies[i].bit;
@@ -111,6 +115,8 @@ static bool releaseCurrent(void) {
         if (active & DAVE_DAMAGE) ok &= runtime.protect(actor, DAVE_DAMAGE, false);
         if (frame.actor == actor && frame.region == region && frame.profile == ownerProfile) {
             if ((active & DAVE_POWER) && frame.buffs == buffs) ok &= runtime.edit(frame, POWER, 1);
+            if (active & DAVE_MONEY_MULT) ok &= runtime.edit(frame, MONEY_MULT, 1);
+            if (active & DAVE_ITEM_MULT) ok &= runtime.edit(frame, ITEM_MULT, 1);
             if (active & DAVE_ITEMS) ok &= releaseExtraUse(frame);
         }
     }
@@ -205,6 +211,7 @@ static bool canEdit(DaveFrame f, DaveMetric key, float value) {
             return whole && value <= 99 && value >= ((active & (key == DRONES ? DAVE_DRONES : DAVE_TRAPS)) ? 1 : 0);
         case SWIM: case SPEED: return value >= 0.1f && value <= 5;
         case POWER: return value >= 0.1f && value <= 100;
+        case MONEY_MULT: case ITEM_MULT: return value >= 1 && value <= 100;
         case ITEMS: return whole && value >= ((active & DAVE_ITEMS) ? 2 : 1) && value <= 99;
         case DEPTH: return value >= 0 && value <= 1000;
         case HIT_GRACE: return value >= 0 && value <= 60;
@@ -232,6 +239,15 @@ static bool edit(DaveFrame f, DaveMetric key, float value) {
         else active |= DAVE_POWER;
         return true;
     }
+    if (key == MONEY_MULT || key == ITEM_MULT) {
+        DaveFlags bit = key == MONEY_MULT ? DAVE_MONEY_MULT : DAVE_ITEM_MULT;
+        if (f.value[key] == value) return true;
+        if (!runtime.edit(f, key, value)) return false;
+        own(f);
+        if (value == 1) active &= ~bit;
+        else active |= bit;
+        return true;
+    }
     if (key == SPEED) {
         if (f.value[key] == value) return true;
         if (!runtime.scale(value)) return false;
@@ -252,7 +268,8 @@ static bool edit(DaveFrame f, DaveMetric key, float value) {
 // Supply and vital cards share their gameplay toggle. Other numeric locks
 // are explicit, local to the observed scene and never part of preferences.
 static bool canLock(DaveMetric key) {
-    if (key == WASABI || key == SPEED || key == AIR || key == CAPACITY || key == MAGAZINE) return false;
+    if (key == WASABI || key == SPEED || key == AIR || key == CAPACITY || key == MAGAZINE ||
+        key == MONEY_MULT || key == ITEM_MULT) return false;
     for (size_t i = 0; i < SUPPLY_COUNT; ++i)
         if (key == supplies[i].field) return false;
     return true;

@@ -785,14 +785,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     catalog = catalog_rows_contract(
         [[key, "toggle", "set_feature", "", key] for key in (
             "oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps", "weightless", "stealth",
-            "perfectCatch", "infiniteBattery", "autoHarpoon", "freezeFish", "infiniteItems",
-            "infiniteWasabi", "infiniteStamina", "patientCustomers",
+            "perfectCatch", "infiniteBattery", "autoHarpoon", "freezeFish", "infiniteItems", "noMaterialConsume",
+            "infiniteWasabi", "infiniteStamina", "patientCustomers", "perfectServiceResult",
         )]
         + [[key, "value", "set_game_speed" if key == "gameSpeed" else "set_value", "value", ""] for key in (
             "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "swimSpeed", "drones", "traps",
             "depthBonus", "hitGrace", "breathTime", "gameSpeed", "carryCapacity", "gold", "bei", "chefFlame",
             "followers", "wasabi", "stamina", "lootPrice", "cargoPrice", "research", "trust", "serving", "likes",
-            "charm", "tips", "otherSales", "battery", "damageMultiplier", "itemCount",
+            "charm", "tips", "otherSales", "battery", "damageMultiplier", "itemCount", "moneyMultiplier", "itemMultiplier",
         )],
         "DaveTheDiver", "daveTheDiver", ["decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
     )

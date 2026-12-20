@@ -5,8 +5,8 @@
 static DaveFrame frame = {
     .region = DIVING, .actor = 1, .weapon = 1, .accessory = 101, .profile = 7, .base_rounds = 6,
     .buffs = 22, .supported = DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_HARPOON | DAVE_FREEZE,
-    .metrics = ((1u << METRIC_COUNT) - 1) & ~((1u << STAMINA) | (1u << WASABI) | (1u << SERVING) | (1u << LIKES) |
-        (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES) | (1u << ITEMS)),
+    .metrics = (((uint32_t)((UINT64_C(1) << METRIC_COUNT) - 1))) & ~((1u << STAMINA) | (1u << WASABI) | (1u << SERVING) | (1u << LIKES) |
+        (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES) | (1u << ITEMS) | (1u << MONEY_MULT) | (1u << ITEM_MULT)),
     .value = {[AIR] = 40, [CAPACITY] = 90, [SPEED] = 1, [ROUNDS] = 4, [MAGAZINE] = 6,
               [SWIM] = 1, [HIT_GRACE] = 2, [BREATH_TIME] = 1, [LOAD_LIMIT] = 185, [LOOT_PRICE] = 1,
               [CARGO_PRICE] = 1, [GOLD] = 100, [BEI] = 7, [BATTERY] = 75, [POWER] = 1}

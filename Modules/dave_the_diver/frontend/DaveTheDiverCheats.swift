@@ -7,7 +7,8 @@ extension DaveValue {
         case .rounds, .magazine: .charges
         case .swimSpeed: .waves
         case .damageMultiplier: .hit
-        case .itemCount: .box
+        case .itemCount, .itemMultiplier: .box
+        case .moneyMultiplier: .coin
         case .drones: .wingedShoe
         case .traps: .box
         case .depthBonus: .level
@@ -49,10 +50,12 @@ enum DaveTheDiverCheats {
         feature(.infiniteBattery, .bolt)
     ]
     static let restaurantToggles = [
-        feature(.infiniteWasabi, .sprout), feature(.infiniteStamina, .bolt), feature(.patientCustomers, .timerOff)
+        feature(.infiniteWasabi, .sprout), feature(.infiniteStamina, .bolt), feature(.patientCustomers, .timerOff),
+        feature(.perfectServiceResult, .starBase)
     ]
     private static let extraDiveToggles = [
-        feature(.autoHarpoon, .focus), feature(.freezeFish, .pause), feature(.infiniteItems, .box)
+        feature(.autoHarpoon, .focus), feature(.freezeFish, .pause), feature(.infiniteItems, .box),
+        feature(.noMaterialConsume, .shield)
     ]
     private static let diveToggles = initialToggles + extraDiveToggles
     // These switches alter fish behaviour, rather than maintaining ordinary dive supplies.

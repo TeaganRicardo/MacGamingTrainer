@@ -67,7 +67,7 @@ precondition(after == before)
 let read = DaveLive.Packet()
 let mask = DaveLive.features["perfectCatch"]! | DaveLive.features["freezeFish"]!
 var observation: [UInt32] = read.echo + [1, mask, mask, 0, 4099, 0, 1, 1, 0, 0, 0, 0, mask, 2, 6]
-observation += Array(repeating: 0, count: 30)
+observation += Array(repeating: 0, count: 32)
 observation[19] = Float(54).bitPattern
 observation[20] = Float(120).bitPattern
 observation[31] = Float(4305).bitPattern

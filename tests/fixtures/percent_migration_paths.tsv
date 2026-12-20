@@ -71,6 +71,8 @@ dave_the_diver	workbench	breathTime	relativeScale	factor	breathInterval	10	1000	
 dave_the_diver	workbench	cargoPrice	coefficientOverride	factor	cargoPrice	10	1000	-
 dave_the_diver	workbench	damageMultiplier	relativeScale	factor	damageWithBonuses	10	10000	-
 dave_the_diver	workbench	gameSpeed	relativeScale	factor	normalGameTime	10	500	-
+dave_the_diver	workbench	itemMultiplier	relativeScale	factor	itemGain	100	10000	-
 dave_the_diver	workbench	lootPrice	coefficientOverride	factor	catchPrice	10	1000	-
+dave_the_diver	workbench	moneyMultiplier	relativeScale	factor	moneyGain	100	10000	-
 dave_the_diver	workbench	stamina	cappedScale	factor	maximumStamina	0	100	-
 dave_the_diver	workbench	swimSpeed	relativeScale	factor	swimSpeed	10	500	-

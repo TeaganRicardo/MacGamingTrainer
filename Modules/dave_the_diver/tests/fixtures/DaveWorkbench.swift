@@ -31,7 +31,7 @@ struct DaveWorkbenchFixture {
         offlinePreset(model, strings)
         let numeric: [String: NSNumber] = [
             "oxygenLevel": 43, "oxygenCapacity": 120, "rounds": 2, "magazine": 6, "gold": 9876543,
-            "stamina": 0.625, "battery": 62.5, "swimSpeed": 1.125, "damageMultiplier": 1.5,
+            "stamina": 0.625, "battery": 62.5, "swimSpeed": 1.125, "damageMultiplier": 1.5, "moneyMultiplier": 1, "itemMultiplier": 1,
             "hitGrace": 1.5, "cargoPrice": 0.75, "lootPrice": 1.25, "breathTime": 2,
         ]
         let initial = model.editGeneration
@@ -52,7 +52,7 @@ struct DaveWorkbenchFixture {
         precondition(restored == "112.5" && stale.validationMessage == nil)
         let command = DaveTheDiverShortcutStore.orderedActions
         let quick = ["oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps",
-                     "weightless", "perfectCatch", "infiniteBattery", "autoHarpoon", "infiniteItems"]
+                     "weightless", "perfectCatch", "infiniteBattery", "autoHarpoon", "infiniteItems", "noMaterialConsume"]
         let fishing = ["stealth", "freezeFish"]
         let restaurant = DaveTheDiverCheats.restaurantToggles.map(\.id)
         let visible = quick + fishing + restaurant
@@ -282,7 +282,7 @@ struct DaveWorkbenchFixture {
                         "infiniteWasabi", "infiniteStamina", "infiniteItems"]
         let amounts: [DaveValue] = [.carryCapacity, .gold, .bei, .chefFlame, .followers, .research, .trust,
                                    .likes, .tips, .otherSales, .serving, .charm, .damageMultiplier, .swimSpeed,
-                                   .depthBonus, .hitGrace, .breathTime, .lootPrice, .cargoPrice]
+                                   .depthBonus, .hitGrace, .breathTime, .lootPrice, .cargoPrice, .moneyMultiplier, .itemMultiplier]
         for lang in TrainerPresentationLanguage.allCases {
             strings.language = lang
             wait("Missing numeric locks in \(lang)") {
@@ -385,15 +385,16 @@ struct DaveWorkbenchFixture {
         verifyPaint(in: expanded, name: strings.string("host.unlockValue", arguments: [DaveValue.gold.definition.label.resolve(using: strings)]), expected: .purple)
         let fields = inputs(expanded)
         let centers = fields.map { $0.convert($0.bounds, to: expanded).midY }.sorted()
-        precondition(centers.count == 29)
-        var index = 0
-        for count in [6, 4, 4, 4, 4, 4, 3] {
-            precondition(centers[index + count - 1] - centers[index] <= 1,
-                         "Misaligned inputs in \(strings.language) at field \(index)")
-            index += count
+        precondition(centers.count == 31)
+        var rows: [Int] = []
+        for y in centers {
+            if let last = rows.indices.last, y - centers[rows.reduce(0, +) - 1] <= 1 { rows[last] += 1 }
+            else { rows.append(1) }
         }
+        precondition(rows == [6, 4, 4, 4, 4, 4, 4, 1],
+                     "Misaligned inputs in \(strings.language): rows=\(rows) centers=\(centers)")
         let identifiers = Set(fields.map { $0.accessibilityIdentifier() }.filter { !$0.isEmpty })
-        let percentKeys = ["battery", "stamina", "damageMultiplier", "swimSpeed", "breathTime", "lootPrice", "cargoPrice"]
+        let percentKeys = ["battery", "stamina", "damageMultiplier", "moneyMultiplier", "itemMultiplier", "swimSpeed", "breathTime", "lootPrice", "cargoPrice"]
         precondition(identifiers == Set(percentKeys.map { "daveTheDiver.metric." + $0 }))
         print("Dave grid", strings.language.rawValue, collapsed, size)
         model.numericControlsExpanded = false

@@ -3,8 +3,8 @@ import TrainerCore
 
 enum DaveShortcut: String {
     case oxygen, damage, ammo, infiniteDrones, infiniteTraps, weightless, stealth, perfectCatch, infiniteBattery
-    case infiniteWasabi, infiniteStamina, patientCustomers
-    case autoHarpoon, freezeFish, infiniteItems
+    case infiniteWasabi, infiniteStamina, patientCustomers, perfectServiceResult
+    case autoHarpoon, freezeFish, infiniteItems, noMaterialConsume
     case decreaseGameSpeed, increaseGameSpeed, disableAll
 }
 

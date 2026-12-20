@@ -156,6 +156,7 @@ static bool editActivity(Scene *s, DaveFrame f, DaveMetric key, float value) {
         case SERVING: return setValue(a->set[key], s->owner[key], &value);
         case ITEMS: return changeUses(s, (int32_t)value);
         case POWER: return changePower(s, f, value);
+        case MONEY_MULT: case ITEM_MULT: return editEconomy(key, value);
         case BATTERY: {
             float seconds = (value / 100) * s->batteryDuration;
             if (!s->owner[key] || !a->remaining || !engine.field_set_value || s->batteryDuration <= 0 ||
@@ -241,6 +242,7 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
         if (changed & mask & DAVE_CATCH) (void)setRule(DAVE_CATCH, false);
         return false;
     }
+    if (!applyEconomy(s, f, mask)) return false;
     effects.mask = mask;
     return true;
 }

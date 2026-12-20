@@ -7,24 +7,29 @@ extension DaveLive {
         "oxygen": 1, "ammo": 2, "gameSpeed": 4, "infiniteDrones": 8, "damage": 32, "infiniteTraps": 64,
         "weightless": 128, "stealth": 256, "perfectCatch": 512, "infiniteWasabi": 1024,
         "infiniteStamina": 2048, "patientCustomers": 4096, "infiniteBattery": 8192,
-        "damageMultiplier": 1 << 14, "autoHarpoon": 1 << 15, "freezeFish": 1 << 16, "infiniteItems": 1 << 17
+        "damageMultiplier": 1 << 14, "autoHarpoon": 1 << 15, "freezeFish": 1 << 16, "infiniteItems": 1 << 17,
+        "moneyMultiplier": 1 << 18, "itemMultiplier": 1 << 19,
+        "noMaterialConsume": 1 << 20, "perfectServiceResult": 1 << 21
     ]
-    static let toggles = Set(features.keys).subtracting(["gameSpeed", "damageMultiplier"])
+    static let toggles = Set(features.keys).subtracting(["gameSpeed", "damageMultiplier", "moneyMultiplier", "itemMultiplier"])
     private static let switches = toggles.reduce(UInt32.zero) { $0 | features[$1]! }
     private static let reset: UInt32 = 16
     private static let plan: UInt32 = 0x2000_0000
     private static let lock: UInt32 = 0x4000_0000
     private static let edit: UInt32 = 0x8000_0000
     private static let featureMask = features.values.reduce(0, |)
-    private static let restaurantMask = ["infiniteWasabi", "infiniteStamina", "patientCustomers"]
+    private static let restaurantMask = ["infiniteWasabi", "infiniteStamina", "patientCustomers", "perfectServiceResult"]
         .reduce(UInt32.zero) { $0 | features[$1]! }
-    private static let diveMask = featureMask & ~(restaurantMask | features["gameSpeed"]!)
+    private static let sharedMask = ["gameSpeed", "moneyMultiplier", "itemMultiplier", "noMaterialConsume"]
+        .reduce(UInt32.zero) { $0 | features[$1]! }
+    private static let diveMask = featureMask & ~(restaurantMask | sharedMask)
     // Matches DaveMetric in DaveRuntime.h. A missing field is unavailable.
     private static let fields = ["oxygenLevel", "oxygenCapacity", "rounds", "magazine", "drones", "traps",
                                  "swimSpeed", "depthBonus", "hitGrace", "breathTime", "gameSpeed",
                                  "carryCapacity", "gold", "bei", "chefFlame", "followers", "wasabi", "stamina",
                                  "lootPrice", "cargoPrice", "research", "trust", "serving", "likes",
-                                 "charm", "tips", "otherSales", "battery", "damageMultiplier", "itemCount"]
+                                 "charm", "tips", "otherSales", "battery", "damageMultiplier", "itemCount",
+                                 "moneyMultiplier", "itemMultiplier"]
     private static let integerFields: Set<String> = [
         "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "drones", "traps",
         "gold", "bei", "chefFlame", "followers", "wasabi", "research", "trust", "likes", "charm", "tips", "otherSales",

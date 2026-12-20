@@ -22,7 +22,7 @@ extension DaveTheDiverModel {
         case .magazine: min(999, max(baseRounds, values[.rounds] ?? 0))...999
         case .traps: (active.contains("infiniteTraps") ? 1 : 0)...99
         case .drones: (active.contains("infiniteDrones") ? 1 : 0)...99
-        case .swimSpeed, .gameSpeed, .damageMultiplier, .breathTime, .lootPrice, .cargoPrice, .battery, .stamina:
+        case .swimSpeed, .gameSpeed, .damageMultiplier, .moneyMultiplier, .itemMultiplier, .breathTime, .lootPrice, .cargoPrice, .battery, .stamina:
             DaveWorkbenchPercent.encodedBounds(key, active: active)
         case .itemCount: (active.contains("infiniteItems") ? 2 : 1)...99
         case .depthBonus: 0...1000

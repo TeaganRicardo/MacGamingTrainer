@@ -220,6 +220,7 @@ static DaveFrame sample(Scene *scene) {
         frame.region = room;
         if (room == RESTAURANT) readRestaurant(scene, &frame);
         readBalances(scene, &frame);
+        readEconomy(scene, &frame);
         if (!frame.actor && frame.profile) frame.actor = frame.profile;
     } else if (room != NONE) {
         frame = sampleDive(scene);
@@ -228,6 +229,7 @@ static DaveFrame sample(Scene *scene) {
             frame.harpoonFight = inHarpoonFight(scene->player);
         if (ready(frame)) {
             readBalances(scene, &frame);
+            readEconomy(scene, &frame);
             if (!scene->locks || (scene->locks & (DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH))) readCargo(scene, &frame);
             if (!scene->locks || (scene->locks & (DAVE_BATTERY | DAVE_ITEMS))) readAccessory(scene, &frame);
             readCombat(scene, &frame);

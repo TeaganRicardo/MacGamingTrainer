@@ -6,6 +6,7 @@ enum DaveValue: String, CaseIterable {
     case traps, depthBonus, hitGrace, breathTime, gameSpeed
     case carryCapacity, gold, bei, chefFlame, followers, wasabi, stamina, lootPrice, cargoPrice
     case research, trust, serving, likes, charm, tips, otherSales, battery, damageMultiplier, itemCount
+    case moneyMultiplier, itemMultiplier
 
     var usesIntegers: Bool {
         switch self {
@@ -28,6 +29,10 @@ enum DaveWorkbenchPercent {
         case .gameSpeed: gameSpeed
         case .damageMultiplier:
             .init(.relativeScale, encodedAs: .factor, basis: "damageWithBonuses", percent: 10...10000)
+        case .moneyMultiplier:
+            .init(.relativeScale, encodedAs: .factor, basis: "moneyGain", percent: 100...10000)
+        case .itemMultiplier:
+            .init(.relativeScale, encodedAs: .factor, basis: "itemGain", percent: 100...10000)
         case .swimSpeed:
             .init(.relativeScale, encodedAs: .factor, basis: "swimSpeed", percent: 10...500)
         case .breathTime:
