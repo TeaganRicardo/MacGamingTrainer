@@ -13,15 +13,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 from manifest_contract import HOST_PROTOCOL_VERSION
 from swift_test_compiler import compile_swift_test
 
-HOSTS = {
-    "hades": ("hades", "test_hades_frontend.py"),
-    "hades2": ("hades2", "test_hades2_workbench_percent_ui.py"),
-    "hades2-positive": ("hades2", "test_hades2_workbench_percent_ui.py"),
-    "hades2-wide": ("hades2", "test_hades2_workbench_percent_ui.py"),
-    "hades2-limit": ("hades2", "test_hades2_workbench_percent_ui.py"),
-    "deadcells": ("deadcells", "fixtures/OfflineWorkbenchPercentPeer.py"),
-    "dave": ("dave_the_diver", "test_dave_the_diver_workbench.py"),
-}
+HOSTS = json.loads(Path(__file__).with_name("fixture_scenarios.json").read_text())
 
 
 def embedded_worker(path):
@@ -39,36 +31,21 @@ def substitute_once(text, old, new):
 
 def stage_peers(directory):
     directory.mkdir()
-    for scenario, (game, fixture) in HOSTS.items():
-        module = ROOT / "Modules" / game
-        path = module / "tests" / fixture
+    for scenario in HOSTS:
+        module = ROOT / "Modules" / scenario["module"]
+        path = module / "tests" / scenario["worker"]
         protocol = json.loads((module / "module.json").read_text())["protocolVersion"]
-        folder = directory / scenario
+        folder = directory / scenario["id"]
         folder.mkdir()
-        if game == "deadcells":
-            text = path.read_text()
-            text = substitute_once(text, 'initial = {"gameSpeed": 1.0', 'initial = {"gameSpeed": 0.25')
-            text = text.replace("int(os.environ['MGT_FIXTURE_HOST_PROTOCOL'])", str(HOST_PROTOCOL_VERSION))
-            text = text.replace("int(os.environ['MGT_FIXTURE_MODULE_PROTOCOL'])", str(protocol))
-        else:
-            text = embedded_worker(path)
-            if game == "hades":
-                text = text.replace("HOST_PROTOCOL_VERSION", str(HOST_PROTOCOL_VERSION)).replace("MODULE_VERSION", str(protocol))
-                state = {
-                    "connected": True, "scene": "run", "pid": 42, "target": {"heroId": "run:fixture"},
-                    "heroReady": True, "resourcesReady": True, "status": "ready",
-                    "features": {"gameSpeed": {"desired": 8.0, "actual": 8.0, "active": True}},
-                }
-                (folder / "state.json").write_text(json.dumps(state))
-                (folder / "catalog.json").write_text('{"catalog":[],"resourceCatalog":[]}')
-            elif game == "hades2":
-                value = {"hades2": "3.75", "hades2-positive": "3.75",
-                         "hades2-wide": "99.9999", "hades2-limit": "100.0"}[scenario]
-                speed = "1.125" if scenario == "hades2-positive" else "0.0"
-                text = substitute_once(text, '"gameSpeed": 1.0, "damageMultiplier": 3.75',
-                                       f'"gameSpeed": {speed}, "damageMultiplier": {value}')
-            text = (text.replace("__HOST__", str(HOST_PROTOCOL_VERSION))
-                        .replace("__MODULE_PROTOCOL__", str(protocol)).replace("__MODULE__", str(protocol)))
+        text = embedded_worker(path) if scenario.get("embedded", True) else path.read_text()
+        for original, replacement in scenario.get("seeds", []):
+            text = substitute_once(text, original, replacement)
+        host_token, module_token = scenario["protocolTokens"]
+        if host_token not in text or module_token not in text:
+            raise ValueError(f"{path}: reusable worker protocol placeholders disappeared")
+        text = text.replace(host_token, str(HOST_PROTOCOL_VERSION)).replace(module_token, str(protocol))
+        for name, value in scenario.get("files", {}).items():
+            (folder / name).write_text(json.dumps(value), encoding="utf-8")
         (folder / "worker.py").write_text(text, encoding="utf-8")
 
 
@@ -79,7 +56,7 @@ def prepare(work):
     resources.mkdir(parents=True)
     executable = app / "MacOS" / "WorkbenchSpeech"
     executable.parent.mkdir()
-    games = sorted({game for game, _ in HOSTS.values()})
+    games = sorted({scenario["module"] for scenario in HOSTS})
     for locale in ("en", "zh-CN"):
         loc = f"{locale}.lproj"
         (resources / loc).mkdir()

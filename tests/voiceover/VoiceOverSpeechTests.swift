@@ -43,14 +43,28 @@ final class VoiceOverSpeechTests: XCTestCase {
                     XCTAssertTrue(app.windows["Workbench Speech"].waitForExistence(timeout: 10))
                     app.activate()
                     let isEdit = scenario == "hades2-wide" || scenario == "hades2-limit"
-                    let roles = isEdit ? ["text field", "edit text", "文本栏", "文本框", "编辑文本"]
-                                       : ["slider", "滑块", "滑桿"]
-                    // Match the focused control before looking at the value.
-                    // Choosing a focus by searching for a wanted numeral
-                    // could accidentally select a hint containing that numeral.
-                    let utterance = try seek(speech) { text in
-                        text.localizedCaseInsensitiveContains(label)
-                            && roles.contains { text.localizedCaseInsensitiveContains($0) }
+                    let roles = isEdit ? ["text field", "edit tex", "文本栏", "文本框", "编辑文本"]
+                                       : ["slide", "滑块", "滑桿"]
+                    let elements = isEdit ? app.textFields : app.sliders
+                    let control = elements.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+                    XCTAssertTrue(control.waitForExistence(timeout: 10), "No native control: \(label)")
+                    guard control.exists else { return }
+                    // Apple's cursor-to-pointer command focuses the native
+                    // accessibility element without clicking or setting a
+                    // slider value. The AX query locates it; only real
+                    // VoiceOver output is accepted as the evidence.
+                    control.hover()
+                    app.typeKey(.f5, modifierFlags: [.control, .option, .shift, .function])
+                    let utterance: String
+                    do {
+                        utterance = try focusedSpeech(speech) { text in
+                            let primary = Self.withoutHint(text)
+                            return primary.localizedCaseInsensitiveContains(label)
+                                && roles.contains { primary.localizedCaseInsensitiveContains($0) }
+                        }
+                    } catch {
+                        XCTFail("No spoken value for \(scenario)/\(locale): \(error)")
+                        return
                     }
                     let primary = Self.withoutHint(utterance)
                     XCTAssertTrue(primary.contains("%") || primary.localizedCaseInsensitiveContains("percent")
@@ -96,6 +110,20 @@ final class VoiceOverSpeechTests: XCTestCase {
     }
 
     @MainActor
+    private func focusedSpeech(_ speech: XCUIVoiceOverService, matches: (String) -> Bool) throws -> String {
+        var heard = [String]()
+        let deadline = Date().addingTimeInterval(9)
+        repeat {
+            if let output = try? speech.currentSpeech() {
+                if matches(output.utterance) { return output.utterance }
+                if heard.last != output.utterance { heard.append(output.utterance) }
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+        throw SpeechFailure.unexpectedFocus(heard)
+    }
+
+    @MainActor
     private func seek(_ speech: XCUIVoiceOverService, matches: (String) -> Bool) throws -> String {
         var heard = [String]()
         func observe(_ output: XCUIVoiceOverService.Output) -> String? {
@@ -116,4 +144,7 @@ final class VoiceOverSpeechTests: XCTestCase {
     }
 }
 
-private enum SpeechFailure: Error { case missingUtterance }
+private enum SpeechFailure: Error {
+    case missingUtterance
+    case unexpectedFocus([String])
+}
