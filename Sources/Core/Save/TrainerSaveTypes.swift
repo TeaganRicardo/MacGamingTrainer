@@ -1,13 +1,88 @@
 import Foundation
 
+/// Project only the fields needed for presentation. Future fields remain in
+/// the validated receipt; a bad optional row value doesn't invalidate others.
+private enum SaveObservationRow {
+    case wire(BackendFields)
+    case legacy([String: Any])
+
+    private func scalar<T>(_ key: String, _ decode: (BackendValue) -> T?) -> T? {
+        switch self {
+        case .wire(let fields): return fields[key].flatMap(decode)
+        case .legacy(let fields): return fields[key] as? T
+        }
+    }
+
+    func string(_ key: String) -> String? {
+        scalar(key) { if case .string(let value) = $0 { return value }; return nil }
+    }
+
+    func strings(_ key: String) -> [String]? {
+        scalar(key) {
+            guard case .array(let array) = $0 else { return nil }
+            let strings = array.compactMap { field -> String? in
+                if case .string(let value) = field { return value }
+                return nil
+            }
+            return strings.count == array.count ? strings : nil
+        }
+    }
+
+    func integer(_ key: String) -> Int? {
+        scalar(key) { value in
+            switch value {
+            case .integer(let n): return Int(exactly: n)
+            case .unsigned(let n): return Int(exactly: n)
+            // Keep the old presentation-only cast for legacy numeric kinds.
+            case .real, .decimal, .bool: return Self.legacyNumber(value).flatMap { $0 as? Int }
+            default: return nil
+            }
+        }
+    }
+
+    func bool(_ key: String) -> Bool? {
+        scalar(key) { value in
+            switch value {
+            case .bool(let flag): return flag
+            case .integer, .unsigned, .real, .decimal: return Self.legacyNumber(value).flatMap { $0 as? Bool }
+            default: return nil
+            }
+        }
+    }
+
+    // Some historical display rows used a numeric flag or an integral float.
+    // Mirror the old scalar cast without rebuilding a Foundation dictionary.
+    private static func legacyNumber(_ value: BackendValue) -> NSNumber? {
+        switch value {
+        case .bool(let n): return NSNumber(value: n)
+        case .integer(let n): return NSNumber(value: n)
+        case .unsigned(let n): return NSNumber(value: n)
+        case .real(let n): return NSNumber(value: n)
+        case .decimal(let n): return NSDecimalNumber(decimal: n)
+        default: return nil
+        }
+    }
+
+    func objectRows(_ key: String) -> [String: Self] {
+        switch self {
+        case .wire(let fields):
+            guard case .object(let rows) = fields[key] else { return [:] }
+            return rows.compactMapValues { if case .object(let row) = $0 { return .wire(row) }; return nil }
+        case .legacy(let fields):
+            guard let rows = fields[key] as? [String: Any] else { return [:] }
+            return rows.compactMapValues { ($0 as? [String: Any]).map(Self.legacy) }
+        }
+    }
+}
+
 struct TrainerSaveSnapshotPresentation: Equatable {
     let name: String
     let details: [String]
 
-    init?(row: [String: Any]) {
-        guard let name = row["name"] as? String, !name.isEmpty else { return nil }
+    fileprivate init?(_ row: SaveObservationRow) {
+        guard let name = row.string("name"), !name.isEmpty else { return nil }
         self.name = name
-        self.details = row["details"] as? [String] ?? []
+        self.details = row.strings("details") ?? []
     }
 }
 
@@ -28,29 +103,29 @@ package struct TrainerSaveSnapshot: Identifiable, Equatable {
     let valid: Bool
     let error: String
 
-    init?(row: [String: Any]) {
-        guard let id = row["id"] as? String,
-              let name = row["name"] as? String else { return nil }
+    init?(row: [String: Any]) { self.init(.legacy(row)) }
+
+    init?(wire: BackendFields) { self.init(.wire(wire)) }
+
+    private init?(_ row: SaveObservationRow) {
+        guard let id = row.string("id"),
+              let name = row.string("name") else { return nil }
         self.id = id
         self.name = name
-        self.createdAt = row["createdAt"] as? String ?? ""
-        self.fileCount = row["fileCount"] as? Int ?? 0
-        self.origin = row["origin"] as? String ?? "unclassified"
-        self.protected = row["protected"] as? Bool ?? true
-        self.retentionEligible = row["retentionEligible"] as? Bool ?? false
-        self.storageBytes = row["storageBytes"] as? Int
-        self.nameDetails = row["nameDetails"] as? [String] ?? []
-        self.automaticName = row["automaticName"] as? Bool ?? false
-        let localizedRows = row["localizedPresentation"] as? [String: Any] ?? [:]
-        self.localizedPresentation = localizedRows.reduce(into: [:]) { result, entry in
-            guard let value = entry.value as? [String: Any],
-                  let presentation = TrainerSaveSnapshotPresentation(row: value) else { return }
-            result[entry.key] = presentation
-        }
-        self.hot = row["hot"] as? Bool ?? false
-        self.path = row["path"] as? String ?? ""
-        self.valid = row["valid"] as? Bool ?? false
-        self.error = row["error"] as? String ?? ""
+        self.createdAt = row.string("createdAt") ?? ""
+        self.fileCount = row.integer("fileCount") ?? 0
+        self.origin = row.string("origin") ?? "unclassified"
+        self.protected = row.bool("protected") ?? true
+        self.retentionEligible = row.bool("retentionEligible") ?? false
+        self.storageBytes = row.integer("storageBytes")
+        self.nameDetails = row.strings("nameDetails") ?? []
+        self.automaticName = row.bool("automaticName") ?? false
+        self.localizedPresentation = row.objectRows("localizedPresentation")
+            .compactMapValues(TrainerSaveSnapshotPresentation.init)
+        self.hot = row.bool("hot") ?? false
+        self.path = row.string("path") ?? ""
+        self.valid = row.bool("valid") ?? false
+        self.error = row.string("error") ?? ""
     }
 
     func displayName(for languageCode: String) -> String {
@@ -73,13 +148,17 @@ struct TrainerPendingRestore: Equatable {
     let indeterminate: Bool
     let canRetryWhileRunning: Bool
 
-    init?(row: [String: Any]) {
-        let indeterminate = row["indeterminate"] as? Bool ?? false
+    init?(row: [String: Any]) { self.init(.legacy(row)) }
+
+    init?(wire: BackendFields) { self.init(.wire(wire)) }
+
+    private init?(_ row: SaveObservationRow) {
+        let indeterminate = row.bool("indeterminate") ?? false
         self.indeterminate = indeterminate
-        self.canRetryWhileRunning = !indeterminate && (row["canRetryWhileRunning"] as? Bool == true)
-        self.snapshotID = row["snapshotId"] as? String
-        self.preserveCurrent = row["preserveCurrent"] as? Bool
-        self.stagedAt = row["stagedAt"] as? String ?? ""
+        self.canRetryWhileRunning = !indeterminate && (row.bool("canRetryWhileRunning") == true)
+        self.snapshotID = row.string("snapshotId")
+        self.preserveCurrent = row.bool("preserveCurrent")
+        self.stagedAt = row.string("stagedAt") ?? ""
         guard indeterminate || (snapshotID != nil && preserveCurrent != nil) else { return nil }
     }
 }
@@ -91,14 +170,18 @@ struct TrainerSaveRetention: Equatable {
     let warning: String
     let policyValid: Bool
 
-    init?(row: [String: Any]) {
-        guard let count = row["maxCount"] as? Int, let bytes = row["maxBytes"] as? Int,
+    init?(row: [String: Any]) { self.init(.legacy(row)) }
+
+    init?(wire: BackendFields) { self.init(.wire(wire)) }
+
+    private init?(_ row: SaveObservationRow) {
+        guard let count = row.integer("maxCount"), let bytes = row.integer("maxBytes"),
               count > 0, bytes > 0 else { return nil }
         maxCount = count
         maxBytes = bytes
-        overBudget = row["overBudget"] as? Bool ?? false
-        warning = row["warning"] as? String ?? ""
-        policyValid = row["policyValid"] as? Bool ?? false
+        overBudget = row.bool("overBudget") ?? false
+        warning = row.string("warning") ?? ""
+        policyValid = row.bool("policyValid") ?? false
     }
 }
 
@@ -113,15 +196,19 @@ struct TrainerSaveStorageUsage: Equatable {
     let recoveryBytes: Int
     let unknownSizes: Int
 
-    init(row: [String: Any]) {
-        snapshotCount = row["snapshotCount"] as? Int ?? 0
-        snapshotBytes = row["snapshotBytes"] as? Int ?? 0
-        automaticCount = row["automaticCount"] as? Int ?? 0
-        automaticBytes = row["automaticBytes"] as? Int ?? 0
-        protectedCount = row["protectedCount"] as? Int ?? 0
-        protectedBytes = row["protectedBytes"] as? Int ?? 0
-        recoveryCount = row["recoveryCount"] as? Int ?? 0
-        recoveryBytes = row["recoveryBytes"] as? Int ?? 0
-        unknownSizes = (row["unknownSnapshotSizes"] as? Int ?? 0) + (row["unknownRecoverySizes"] as? Int ?? 0)
+    init(row: [String: Any]) { self.init(.legacy(row)) }
+
+    init(wire: BackendFields) { self.init(.wire(wire)) }
+
+    private init(_ row: SaveObservationRow) {
+        snapshotCount = row.integer("snapshotCount") ?? 0
+        snapshotBytes = row.integer("snapshotBytes") ?? 0
+        automaticCount = row.integer("automaticCount") ?? 0
+        automaticBytes = row.integer("automaticBytes") ?? 0
+        protectedCount = row.integer("protectedCount") ?? 0
+        protectedBytes = row.integer("protectedBytes") ?? 0
+        recoveryCount = row.integer("recoveryCount") ?? 0
+        recoveryBytes = row.integer("recoveryBytes") ?? 0
+        unknownSizes = (row.integer("unknownSnapshotSizes") ?? 0) + (row.integer("unknownRecoverySizes") ?? 0)
     }
 }

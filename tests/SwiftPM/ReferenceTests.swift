@@ -57,6 +57,58 @@ final class ReferenceTests: XCTestCase {
         XCTAssertNil(opaque.saveIntegerWitness)
     }
 
+    func testTypedSaveObservationMatchesLegacyPresentation() throws {
+        let payload = Data(#"""
+        {"result":{
+          "snapshots":[
+            {"id":"wide","name":"English","automaticName":true,"protected":0,"fileCount":1.0,
+             "storageBytes":9007199254740993,"nameDetails":["Original"],"valid":true,
+             "localizedPresentation":{"fr":{"name":"Français","details":["Détail"],"opaque":[18446744073709551615,null]},
+                "es":null,"de":{"name":"Deutsch","details":["valid",false]},"it":{"details":["missing name"]}}},
+            {"id":"legacy","name":"Missing values","fileCount":"3","storageBytes":null,"hot":false},
+            {"id":"unsigned","name":"Oversized","storageBytes":18446744073709551615,"nameDetails":[null]},
+            {"id":"invalid","name":false}],
+          "retention":{"maxCount":1,"maxBytes":9007199254740993,"warning":"policy_invalid","policyValid":false},
+          "storageUsage":{"snapshotCount":3,"snapshotBytes":9007199254740993,"automaticBytes":18446744073709551615,
+             "unknownSnapshotSizes":1,"unknownRecoverySizes":2},
+          "pendingRestore":{"snapshotId":"wide","preserveCurrent":false,"canRetryWhileRunning":true,"stagedAt":"now"},
+          "operation":{"future":[18446744073709551615,null]}}}
+        """#.utf8)
+        let reply = try JSONDecoder().decode(BackendSaveReply.Read.self, from: payload).result
+        let rows = try XCTUnwrap(reply.snapshots)
+        let typedRows = rows.compactMap { TrainerSaveSnapshot(wire: $0) }
+        XCTAssertEqual(typedRows, rows.compactMap { TrainerSaveSnapshot(row: $0.mapValues(\.foundation)) })
+        XCTAssertEqual(typedRows.map(\.id), ["wide", "legacy", "unsigned"])
+        XCTAssertEqual(typedRows[0].storageBytes, 9_007_199_254_740_993)
+        XCTAssertEqual(typedRows[0].displayName(for: "fr"), "Français")
+        XCTAssertEqual(typedRows[0].displayDetails(for: "de"), [])
+        XCTAssertEqual(typedRows[0].displayName(for: "it"), "English")
+        XCTAssertEqual(typedRows[1].fileCount, 0)
+        XCTAssertNil(typedRows[2].storageBytes)
+
+        let retention = try XCTUnwrap(reply.retention)
+        XCTAssertEqual(TrainerSaveRetention(wire: retention), TrainerSaveRetention(row: retention.mapValues(\.foundation)))
+        XCTAssertEqual(TrainerSaveRetention(wire: retention)?.maxBytes, 9_007_199_254_740_993)
+        XCTAssertNil(TrainerSaveRetention(wire: ["maxCount": .integer(0), "maxBytes": .integer(4096)]))
+
+        let usage = try XCTUnwrap(reply.storageUsage)
+        XCTAssertEqual(TrainerSaveStorageUsage(wire: usage), TrainerSaveStorageUsage(row: usage.mapValues(\.foundation)))
+        XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).unknownSizes, 3)
+
+        guard case .object(let pending) = reply.pendingRestore else { return XCTFail("Missing staged observation") }
+        XCTAssertEqual(TrainerPendingRestore(wire: pending), TrainerPendingRestore(row: pending.mapValues(\.foundation)))
+        XCTAssertEqual(TrainerPendingRestore(wire: pending)?.preserveCurrent, false)
+        let uncertain: BackendFields = ["indeterminate": .bool(true), "canRetryWhileRunning": .bool(true)]
+        XCTAssertEqual(TrainerPendingRestore(wire: uncertain)?.canRetryWhileRunning, false)
+        XCTAssertNil(TrainerPendingRestore(wire: [:]))
+
+        let absent = try JSONDecoder().decode(BackendSaveReply.Read.self, from: Data(#"{"result":{}}"#.utf8)).result
+        let cleared = try JSONDecoder().decode(BackendSaveReply.Read.self, from: Data(#"{"result":{"pendingRestore":null}}"#.utf8)).result
+        XCTAssertNil(absent.pendingRestore)
+        XCTAssertEqual(cleared.pendingRestore, .null)
+        XCTAssertEqual(reply.operation?["future"], .array([.unsigned(UInt64.max), .null]))
+    }
+
     private typealias Request = (id: String, command: String, params: [String: Any]?)
 
     private let invalidSaveRequests: [(String, [String: Any])] = [

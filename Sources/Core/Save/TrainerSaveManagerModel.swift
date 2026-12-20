@@ -166,8 +166,8 @@ final class TrainerSaveManagerModel: ObservableObject {
         ) { [weak self] reply in
             guard let self else { return }
             if reply.failure?.code == "rollback_failed", let pending = self.pendingRestore, let id = pending.snapshotID {
-                self.pendingRestore = TrainerPendingRestore(row: [
-                    "snapshotId": id, "stagedAt": pending.stagedAt, "indeterminate": true,
+                self.pendingRestore = TrainerPendingRestore(wire: [
+                    "snapshotId": .string(id), "stagedAt": .string(pending.stagedAt), "indeterminate": .bool(true),
                 ])
                 return
             }
@@ -294,23 +294,23 @@ final class TrainerSaveManagerModel: ObservableObject {
             observationWarning = "host.save.warning.refreshFailed"
         }
         if let rows = result.snapshots {
-            snapshots = rows.compactMap { TrainerSaveSnapshot(row: $0.mapValues(\.foundation)) }
+            snapshots = rows.compactMap { TrainerSaveSnapshot(wire: $0) }
             if result.stateRefreshFailed != true {
                 observationWarning = result.namingWarning == "provider_invalid"
                     ? "host.save.warning.providerName" : ""
             }
         }
         if let row = result.retention {
-            retention = TrainerSaveRetention(row: row.mapValues(\.foundation))
+            retention = TrainerSaveRetention(wire: row)
         }
         if let row = result.storageUsage {
-            storageUsage = TrainerSaveStorageUsage(row: row.mapValues(\.foundation))
+            storageUsage = TrainerSaveStorageUsage(wire: row)
         }
         if let paths = result.recoveryPaths {
             recoveryPaths = paths.compactMap { TrainerSavePathValidator.validatedLocalURL(for: $0)?.path }
         }
         if let pending = result.pendingRestore {
-            if case .object(let fields) = pending { pendingRestore = TrainerPendingRestore(row: fields.mapValues(\.foundation)) }
+            if case .object(let fields) = pending { pendingRestore = TrainerPendingRestore(wire: fields) }
             else { pendingRestore = nil }
         }
         if let ids = result.pendingRestoreSnapshotIds {
