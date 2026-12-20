@@ -178,6 +178,7 @@ def main():
                              fixtures / "HostLocalizationBehaviorJourney.swift",
                              fixtures / "HostFeedbackDiagnosticsJourney.swift",
                              entrypoint],
+            diagnostic_fixture=ROOT / "tests/fixtures/numeric_editor_contract/MetricCardCalls.swift",
             output=executable,
             swiftc=SWIFT,
             cwd=ROOT,

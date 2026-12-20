@@ -34,6 +34,12 @@ Git-index test discovery:
 | First standalone module, absent from `app.json` | new module | new module | Missing declaration and mismatched manifest ID fail; the same field with its count declaration and generated binding passes |
 | Core-only | Core and the Reference fixture | Core | Stale Reference Host range fails Core without changing the product module check |
 
+The Core macOS presentation test type-checks a client against the real Core module:
+a count and a field-backed percentage stat compile, as does a typed multiplier.
+A free-form `"×"` passed as a unit, the old stat `suffix:` initializer, and a
+multiplier `suffix:` argument each have to produce their expected diagnostic.
+It does not scan unrelated arithmetic, icons, or historical strings.
+
 The compiled workbench fixtures compare the Host value catalogs (Dead Cells 8,
 Hades I 21, Hades II 29) to the typed ratios and independent non-ratio classifications.
 They also exercise the existing Worker preference boundaries without starting a

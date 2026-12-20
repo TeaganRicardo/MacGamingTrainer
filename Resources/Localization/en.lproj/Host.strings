@@ -22,6 +22,7 @@
 "host.percent.range" = "Enter a percentage from {0}% to {1}%.";
 "host.percent.accessibility" = "{0}, percent";
 "host.percent.points" = "pp";
+"host.unit.seconds" = "s";
 "host.amount" = "Amount";
 "host.input.currentValue" = "Current {0}";
 "host.input.maximumValue" = "Maximum {0}";

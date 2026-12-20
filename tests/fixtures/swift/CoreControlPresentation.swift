@@ -1,24 +1,9 @@
-"""Compile the portable Core control presentation policies once."""
-
-from pathlib import Path
-import shutil
-import subprocess
-import tempfile
-
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
-
-ROOT = Path(__file__).resolve().parents[1]
-SWIFTC = shutil.which("swiftc")
-if not SWIFTC:
-    raise SystemExit("swiftc required for Core control presentation")
-
-HARNESS = r"""
 import Foundation
 
 func checkSliderAndPicker() {
     func approx(_ a: Double, _ b: Double, _ eps: Double = 0.000001) -> Bool { abs(a - b) <= eps }
     func fail(_ message: String) -> Never {
-        fputs("FAIL: \(message)\n", stderr)
+        FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
         exit(1)
     }
 
@@ -296,23 +281,8 @@ func checkOptionReconciliation() {
     print("acquisition_rarity_contract_ok")
 }
 
-checkSliderAndPicker()
-checkNoticeTiming()
-checkOptionReconciliation()
-"""
-
-with tempfile.TemporaryDirectory(prefix="mgt-core-control-presentation-") as temporary:
-    folder = Path(temporary)
-    harness, output = folder / "main.swift", folder / "control-presentation"
-    harness.write_text(HARNESS, encoding="utf-8")
-    ui = ROOT / "Sources/Core/UI"
-    compile_swift_test(
-        modules=[SwiftModule(SWIFT_CORE_MODULE, [
-            ui / "Primitives/TrainerSliderMapping.swift",
-            ui / "TrainerPickerActionSizing.swift",
-            ui / "TrainerFeedbackTiming.swift",
-            ui / "TrainerOrderedOptionReconciler.swift",
-        ])],
-        harness_sources=[harness], output=output, flags=(), swiftc=SWIFTC, cwd=ROOT,
-    )
-    subprocess.run([str(output)], check=True, cwd=ROOT, timeout=10)
+func runCoreControlPresentationChecks() {
+    checkSliderAndPicker()
+    checkNoticeTiming()
+    checkOptionReconciliation()
+}

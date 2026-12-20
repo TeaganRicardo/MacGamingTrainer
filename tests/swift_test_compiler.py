@@ -691,6 +691,7 @@ def compile_swift_test(
     *,
     harness_sources: Sequence[Path],
     output: Path,
+    diagnostic_fixture: Path | None = None,
     games: Sequence[str] = (),
     checkout: Path = ROOT,
     modules: Sequence[SwiftModule] | None = None,
@@ -814,6 +815,13 @@ def compile_swift_test(
                 module_dirs[module.name] = directory
                 module_keys[module.name] = None
 
+        if diagnostic_fixture is not None:
+            # Check the external package API against these exact built modules.
+            subprocess.run([
+                compiler, *_sdk_args(toolchain, ()), *PACKAGE_FLAGS, "-typecheck", "-Xfrontend", "-verify",
+                "-Xfrontend", "-verify-ignore-unrelated",  # External declaration notes are not fixture errors.
+                *(arg for path in module_dirs.values() for arg in ("-I", str(path))), str(diagnostic_fixture),
+            ], check=True, cwd=cwd, env=child_env)
         shimmed = _write_harness_shims(harness_sources, scratch / "harness", [module.name for module in library])
         link_flags = [flag for flag in flags if flag != "-whole-module-optimization"]
         if len(shimmed) > 1:

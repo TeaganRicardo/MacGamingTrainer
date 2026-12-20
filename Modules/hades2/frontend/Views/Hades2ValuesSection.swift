@@ -258,12 +258,12 @@ struct Hades2ValuesSection: View {
         }
     }
 
-    private func statSuffix(_ stat: String) -> String {
+    private func statUnit(_ stat: String, field: TrainerPercentField?) -> TrainerStatMetricUnit {
         if Hades2BoonStat(rawValue: stat)?.usesSeconds == true {
-            return text("hades2.unit.seconds")
+            return .seconds
         }
-        if Hades2WorkbenchPercent.stats[stat] != nil { return "%" }
-        return stat == "manaRegen" ? "/s" : ""
+        if let field { return .percent(field) }
+        return stat == "manaRegen" ? .perSecond : .count
     }
 
     private var damageMetric: some View {
@@ -359,7 +359,6 @@ struct Hades2ValuesSection: View {
         let title = definition.label.resolve(using: localization)
         let field = Hades2WorkbenchPercent.stats[stat]
         let reading = model.values.observedStatPercents[stat].map { Hades2DraftText.compactNumber($0) + "%" }
-        let suffix = statSuffix(stat)
         let card = TrainerStatMetricCard(
             title: title,
             icon: definition.icon,
@@ -367,7 +366,7 @@ struct Hades2ValuesSection: View {
             text: text,
             focus: $focusedField,
             focusValue: focus,
-            suffix: reading.map { suffix + " → " + $0 } ?? suffix,
+            unit: statUnit(stat, field: field), observedReading: reading,
             accessibilityIdentifier: definition.id,
             accessibilityLabel: field.map { _ in
                 localization.localized("host.percent.accessibility", arguments: [title])

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Independent UI-percent expectations; no application, games or product packaging."""
+"""Portable Core percent fields and control presentation contracts."""
 
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 MGT_PLATFORM = "both"
@@ -124,23 +125,26 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         script = root / "main.swift"
-        script.write_text(CASES)
+        core = ROOT / "Sources/Core"
+        ui = core / "UI"
+        sources = [core / "Input/TrainerPercentField.swift", ui / "Primitives/TrainerSliderMapping.swift"]
+        cases = CASES
+        if sys.platform == "linux":
+            sources += [
+                ui / "TrainerPickerActionSizing.swift",
+                ui / "TrainerFeedbackTiming.swift",
+                ui / "TrainerOrderedOptionReconciler.swift",
+                ROOT / "tests/fixtures/swift/CoreControlPresentation.swift",
+            ]
+            cases += "\nrunCoreControlPresentationChecks()\n"
+        script.write_text(cases)
+        binary = root / "test"
         subprocess.run(
-            [
-                "swiftc",
-                "-swift-version",
-                "6",
-                "-package-name",
-                "Trainer",
-                str(ROOT / "Sources/Core/Input/TrainerPercentField.swift"),
-                str(ROOT / "Sources/Core/UI/Primitives/TrainerSliderMapping.swift"),
-                str(script),
-                "-o",
-                str(root / "test"),
-            ],
+            ["swiftc", "-swift-version", "6", "-package-name", "Trainer", "-whole-module-optimization",
+             *sources, script, "-o", binary],
             check=True,
         )
-        subprocess.run([str(root / "test")], check=True)
+        subprocess.run([binary], check=True, timeout=10)
         check_numeric_editor_declarations(root)
 
 
