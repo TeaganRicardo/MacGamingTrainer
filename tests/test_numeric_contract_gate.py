@@ -260,6 +260,38 @@ let title = "6 × 4"
     assert result.returncode == 0 and "PASS: Modules/product/tests/test_product_numeric.py" in result.stdout, result
     assert select_tests("macos", root=root, scope="product") == ["Modules/product/tests/test_product_model.py"]
 
+    # A previously registered fixture does not cover a fresh authored editor.
+    authored = write(
+        "Modules/product/frontend/Authored.swift",
+        'let countEditor = TrainerCore.TrainerNumberField()\n',
+    )
+    git("add", str(authored))
+    rejected = linux_runner("product")
+    assert rejected.returncode == 1 and (
+        "Authored.swift: TrainerNumberField: shared numeric editor inventory expected 0, got 1"
+        in rejected.stderr
+    ), rejected
+    assert linux_runner("core").returncode == 0
+
+    product_manifest = root / "Modules/product/module.json"
+    product = json.loads(product_manifest.read_text(encoding="utf-8"))
+    product["commandContract"]["sharedNumericEditorInventory"] = {"Authored.swift": {"TrainerNumberField": 1}}
+    product_manifest.write_text(json.dumps(product), encoding="utf-8")
+    result = linux_runner("product")
+    assert result.returncode == 0 and "PASS: Modules/product/tests/test_product_numeric.py" in result.stdout, result
+
+    # A second use in the same previously reviewed file must fail too.
+    authored.write_text(
+        'let countEditor = TrainerCore.TrainerNumberField()\nlet otherEditor = TrainerNumberField()\n',
+        encoding="utf-8",
+    )
+    rejected = linux_runner("product")
+    assert rejected.returncode == 1 and (
+        "Authored.swift: TrainerNumberField: shared numeric editor inventory expected 1, got 2"
+        in rejected.stderr
+    ), rejected
+    authored.unlink()
+
     # Scope selection must not hide a newly added editor in a shipped module.
     bad = [*rows, row("set_extra", value("extraCount", numeric=None))]
     declare("Modules/product", "product", bad, generate=False)
@@ -324,6 +356,7 @@ let title = "6 × 4"
         custom.write_text(source + "\n")
         result = linux_runner("unbundled")
         assert result.returncode == 1 and "Custom.swift: TrainerNumberField: expected" in result.stderr, result
+    custom.write_text("// no numeric editor in the rest of this fixture\n", encoding="utf-8")
     declare("Modules/unbundled", "unbundled", non_numeric, portable_test=fixture)
     result = linux_runner("unbundled")
     assert result.returncode == 1 and f"{portable}: expected a tracked portable numeric test" in result.stderr, result

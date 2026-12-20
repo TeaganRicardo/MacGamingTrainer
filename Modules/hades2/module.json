@@ -6,6 +6,17 @@
   "commandContract": {
     "metadata": "commands.json",
     "portableNumericTest": "test_hades2_workbench_percent.py",
+    "sharedNumericEditorInventory": {
+      "Sections/Hades2Management.swift": {"TrainerPercentField": 1},
+      "Sections/Hades2Values.swift": {"TrainerPercentField": 5},
+      "Sections/Hades2WorkbenchPercent.swift": {"TrainerPercentField": 4},
+      "Views/Hades2BoonAcquisitionPanel.swift": {"TrainerNumberField": 1},
+      "Views/Hades2CommonControlsSection.swift": {"TrainerPercentField": 3, "TrainerTimeWarpRow": 2},
+      "Views/Hades2CurrentRunEffectsPanel.swift": {"TrainerNumberField": 2},
+      "Views/Hades2ElementsPanel.swift": {"TrainerAmountMetricCard": 1},
+      "Views/Hades2OccurrenceSetting.swift": {"TrainerPercentageSettingRow": 1},
+      "Views/Hades2ValuesSection.swift": {"TrainerAmountMetricCard": 1, "TrainerCounterMetricCard": 1, "TrainerStatMetricCard": 1, "TrainerVitalMetricCard": 1}
+    },
     "enumName": "Hades2Command",
     "defaultTimeoutSeconds": 6
   },
