@@ -393,7 +393,7 @@ class BackendHostLifecycle(unittest.TestCase):
             folder = Path(directory)
             peer = ROOT / "tests/fixtures/swift_host_transport_peer.py"
             names = ("worker.py", "blocked.py", *(f"invalid-{kind}.py" for kind in (
-                "overflow", "nan", "infinity", "key", "utf8", "string",
+                "overflow", "nan", "infinity", "key", "utf8", "string", "duplicate-inline", "duplicate-file",
             )))
             for name in names:
                 shutil.copy2(peer, folder / name)

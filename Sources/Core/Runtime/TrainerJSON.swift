@@ -24,6 +24,12 @@ package enum TrainerJSON {
         try object(with: data, number: wireNumber)
     }
 
+    // Foundation's object parser and JSONDecoder can choose different
+    // members when a key occurs twice. Replies are interpreted by both.
+    package static func receipt(with data: Data) throws -> Any {
+        try object(with: data, uniqueKeys: true, number: wireNumber)
+    }
+
     /// Request parity with Python: an integer -0 is 0, whereas floating
     /// signed zero in Host observations must retain its sign.
     package static func request(with data: Data) throws -> Any {
@@ -33,13 +39,16 @@ package enum TrainerJSON {
     }
 
     package static func object(with data: Data, rejectTrailingCommas: Bool = false,
-                       numberRange: ((Range<Int>) -> Void)? = nil,
+                       numberRange: ((Range<Int>) -> Void)? = nil, uniqueKeys: Bool = false,
                        number: (String) -> NSNumber?) throws -> Any {
         let bytes = Array(data)
         var result: [UInt8] = []
         var numbers: [NSNumber] = []
         var index = 0
         var inString = false
+        var stringStart = 0
+        var keyHasEscape = false
+        var scopes = [Set<String>?]()
         while index < bytes.count {
             let byte = bytes[index]
             if inString {
@@ -47,10 +56,27 @@ package enum TrainerJSON {
                 index += 1
                 if byte == 92, index < bytes.count {
                     result.append(bytes[index]); index += 1
-                } else if byte == 34 { inString = false }
+                    keyHasEscape = true
+                } else if byte == 34 {
+                    inString = false
+                    if uniqueKeys, let scope = scopes.indices.last, scopes[scope] != nil {
+                        var next = index
+                        while next < bytes.count && [9, 10, 13, 32].contains(bytes[next]) { next += 1 }
+                        if next < bytes.count, bytes[next] == 58 {
+                            let key = keyHasEscape
+                                ? try JSONDecoder().decode(String.self, from: Data(bytes[stringStart..<index]))
+                                : String(decoding: bytes[(stringStart + 1)..<(index - 1)], as: UTF8.self)
+                            guard scopes[scope]?.insert(key).inserted == true else {
+                                throw BackendDiagnostic.fixedError("Duplicate key in backend receipt.",
+                                                                   domain: NSCocoaErrorDomain, code: 3840)
+                            }
+                        }
+                    }
+                }
             } else if byte == 34 {
                 // Every original string/key gets a prefix, so the unprefixed
                 // numeric witness key cannot collide with user content.
+                stringStart = index; keyHasEscape = false
                 inString = true; result.append(contentsOf: [34, 115, 58]); index += 1
             } else if byte == 45 || (48...57).contains(byte) {
                 let start = index
@@ -69,6 +95,14 @@ package enum TrainerJSON {
                 numberRange?(start..<index)
                 numbers.append(value)
             } else {
+                if uniqueKeys {
+                    switch byte {
+                    case 123: scopes.append([])  // object
+                    case 91: scopes.append(nil)  // array
+                    case 125, 93: _ = scopes.popLast()
+                    default: break
+                    }
+                }
                 // Foundation accepts trailing commas. Reject them before a
                 // malformed mutation reaches dispatch, never inside a string.
                 if rejectTrailingCommas && byte == 44 {

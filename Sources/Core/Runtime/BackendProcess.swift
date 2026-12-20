@@ -532,7 +532,7 @@ private final class BackendPipes: Sendable {
 
     private func decode(_ line: Data, started: TimeInterval) {
         do {
-            guard let envelope = try TrainerJSON.object(with: line) as? [String: Any] else {
+            guard let envelope = try TrainerJSON.receipt(with: line) as? [String: Any] else {
                 deliverError("Backend stdout contains a non-object JSON value.")
                 return
             }
@@ -540,7 +540,7 @@ private final class BackendPipes: Sendable {
                 var payload = line
                 let object = try session.channel.decode(envelope) { data in
                     payload = data
-                    return try TrainerJSON.object(with: data)
+                    return try TrainerJSON.receipt(with: data)
                 }
                 let typed = try? JSONDecoder().decode(BackendReceiptEnvelope.self, from: payload)
                 // The framing parser and receipt decoder must agree on the
