@@ -149,7 +149,7 @@ final class TrainerHotkeyDelivery {
         let press = Press()
         presses[id] = press
         let generation = hold.owner()
-        DispatchQueue.main.async { [weak self] in
+        DispatchQueue.main.async { [weak self, press] in
             // Even a quick down/up is one tap. If the binding/owner changed
             // before dispatch, do not hand that old press to its replacement.
             guard let self, self.bindings[id] != nil, hold.owner() == generation else { return }
