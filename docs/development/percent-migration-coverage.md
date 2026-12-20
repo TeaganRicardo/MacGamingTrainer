@@ -75,12 +75,12 @@ The Dave manifest registers this fixture for a module-only change. An unbundled 
 
 ## Reproduce the offline checks
 
-Run from the repository root with Swift 6.2 available and `PYTHONPATH=.:tests`:
+Run from the repository root with Swift 6.2, Lua 5.2 on PATH (or set MGT_LUA52 to its executable), and `PYTHONPATH=.:tests`:
 
 ```sh
 python3 tests/test_core_percent_fields.py
 python3 tests/test_numeric_contract_gate.py
-python3 Tools/generate_module_commands.py --check --scope all
+python3 Tools/generate_module_commands.py --check --scope all --require-portable-numeric
 python3 tests/test_reference_swift_worker.py
 python3 tests/test_backend_host_lifecycle.py
 python3 tests/test_reference_recovery_replay.py
