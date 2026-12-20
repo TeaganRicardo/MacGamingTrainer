@@ -36,7 +36,7 @@ func previewNativeSpeedDrag(in window: NSWindow, sliderFrame: () -> NSRect,
     let down = point(start), away = point(destination)
     FixtureSpeedPointer.eventNumber += 1
     let sequence = FixtureSpeedPointer.eventNumber
-    func trace(_ message: String) {
+    @Sendable nonisolated func trace(_ message: String) {
         FileHandle.standardError.write(Data("NATIVE_SPEED_PREVIEW \(message)\n".utf8))
     }
     let host = window.contentView
