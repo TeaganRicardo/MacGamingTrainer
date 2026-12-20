@@ -1,0 +1,240 @@
+import Foundation
+import XCTest
+@testable import TrainerCore
+
+// Use in-memory defaults so the portable test does not create preference files.
+private final class ShortcutMemoryDefaults: UserDefaults {
+    private var values: [String: Any] = [:]
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func integer(forKey key: String) -> Int { values[key] as? Int ?? 0 }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func removeObject(forKey key: String) { values.removeValue(forKey: key) }
+}
+
+final class CatalogAndShortcutTests: XCTestCase {
+    private enum TestAction: String, CaseIterable, Hashable {
+        case infiniteHealth, infiniteMoney, disableAll
+    }
+
+    func testValidCatalogResolvesAliasesAndKeepsOrder() throws {
+        let valid = try TrainerCheatCatalog.validated(definitions: [
+            TrainerCheatDefinition(
+                id: "alpha",
+                kind: .toggle,
+                label: .key("host.alpha"),
+                icon: .bolt,
+                action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value"),
+                shortcutID: "alpha",
+                aliases: ["oldAlpha"]
+            ),
+            TrainerCheatDefinition(id: "speed", kind: .value, label: .key("host.speed"), icon: .bolt,
+                                   action: TrainerCheatActionSpec(command: "set_value", valueParam: "value")),
+            TrainerCheatDefinition(id: "healthLock", kind: .lock, label: .key("host.health"), icon: .bolt,
+                                   action: TrainerCheatActionSpec(command: "set_lock", valueParam: "locked")),
+            TrainerCheatDefinition(id: "disable", kind: .oneShot, label: .key("host.disable"), icon: .bolt,
+                                   action: TrainerCheatActionSpec(command: "disable_all")),
+        ], retiredIDs: ["oldRetired"])
+        XCTAssertTrue(valid.resolveID("oldAlpha") == "alpha", "alias did not resolve")
+        XCTAssertTrue(valid.resolveShortcutID("oldAlpha") == "alpha", "shortcut alias did not resolve")
+        XCTAssertTrue(valid.definitions.map(\.id) == ["alpha", "speed", "healthLock", "disable"], "catalog order changed")
+        XCTAssertTrue(valid.definitions(ofKind: .toggle).map(\.id) == ["alpha"], "toggle filtering changed")
+        XCTAssertTrue(valid.definition(id: "oldAlpha")?.id == "alpha", "alias definition lookup did not resolve")
+        XCTAssertTrue(valid.resolveID("oldRetired") == nil && valid.resolveShortcutID("oldRetired") == nil,
+              "retired identity resolved as active")
+        XCTAssertTrue(valid.legacyAliasMap() == ["oldAlpha": "alpha"], "legacy mappings include unknown IDs")
+        XCTAssertTrue(TrainerCheatKind(rawValue: "invalid") == nil && TrainerCheatKind.oneShot.rawValue == "one_shot",
+              "wire kind acceptance changed")
+    }
+
+    func testCatalogReportsInvalidDeclarations() {
+        let invalidDefs = [
+            TrainerCheatDefinition(
+                id: "",
+                kind: .toggle,
+                label: .key(""),
+                icon: .bolt,
+                action: TrainerCheatActionSpec(command: " "),
+                shortcutID: "",
+                aliases: ["dupAlias", "dupAlias", "collision", "oldRetired"]
+            ),
+            TrainerCheatDefinition(
+                id: "collision",
+                kind: .value,
+                label: .key("host.value"),
+                icon: .bolt,
+                action: TrainerCheatActionSpec(command: "set_value"),
+                shortcutID: "sameShortcut",
+                aliases: ["sharedAlias"]
+            ),
+            TrainerCheatDefinition(
+                id: "collision",
+                kind: .lock,
+                label: .key(" "),
+                icon: .bolt,
+                action: TrainerCheatActionSpec(command: "lock_vital"),
+                shortcutID: "sameShortcut",
+                aliases: ["sharedAlias"]
+            ),
+        ]
+        let issues = TrainerCheatCatalog.validationErrors(definitions: invalidDefs, retiredIDs: ["oldRetired"])
+        XCTAssertTrue(issues.contains(.emptyID), "missing emptyID issue")
+        XCTAssertTrue(issues.contains(.emptyCommand("")) && issues.contains(.emptyShortcutID("")), "missing command/shortcut validation")
+        XCTAssertTrue(issues.contains(.emptyLabel("")), "missing empty label issue")
+        XCTAssertTrue(issues.contains(.emptyLabel("collision")), "missing whitespace-only label issue")
+        XCTAssertTrue(issues.contains(.duplicateID("collision")), "missing duplicateID issue")
+        XCTAssertTrue(issues.contains(.duplicateShortcutID("sameShortcut")), "missing duplicateShortcutID issue")
+        XCTAssertTrue(issues.contains(.aliasCollidesWithCanonicalID("collision")), "missing canonical alias collision")
+        XCTAssertTrue(issues.contains(.retiredIDCollision("oldRetired")), "missing retired collision")
+        XCTAssertTrue(issues.contains(.duplicateAlias("sharedAlias")), "missing duplicate alias issue")
+    }
+
+    func testProfileResolvesAliasesWithoutOverridingCanonicalKey() {
+        let defaults = ShortcutMemoryDefaults()
+        let defaultLayout: [TestAction: HotkeyChord] = [
+            .infiniteHealth: HotkeyChord(keyCode: 18, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "1"),
+            .infiniteMoney: HotkeyChord(keyCode: 19, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "2"),
+            .disableAll: TrainerHotkeyLayout.disableAllChord,
+        ]
+        var store = TrainerShortcutStore(
+            orderedActions: [.infiniteHealth, .infiniteMoney, .disableAll],
+            defaultLayout: defaultLayout,
+            lockedActions: [.disableAll: TrainerHotkeyLayout.disableAllChord],
+            storage: TrainerShortcutStorage(moduleID: "testmod", defaults: defaults)
+        )
+        let custom1 = HotkeyChord(keyCode: 99, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "F3")
+        let custom2 = HotkeyChord(keyCode: 98, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "F5")
+        let result = store.applyProfile(
+            ["_layoutVersion": 1, "fullHealth": custom1.payload, "moneyNoDecrease": custom2.payload],
+            legacyActionAliases: ["fullHealth": .infiniteHealth, "moneyNoDecrease": .infiniteMoney]
+        )
+        XCTAssertTrue(result == .applied, "valid legacy alias profile failed to apply")
+        XCTAssertTrue(store.chord(.infiniteHealth) == custom1, "legacy shortcut alias did not apply")
+        XCTAssertTrue(store.chord(.infiniteMoney) == custom2, "second legacy shortcut alias did not apply")
+        let custom3 = HotkeyChord(keyCode: 97, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "F6")
+        _ = store.applyProfile(
+            ["_layoutVersion": 1, "moneyNoDecrease": custom2.payload, "infiniteMoney": custom3.payload],
+            legacyActionAliases: ["fullHealth": .infiniteHealth, "moneyNoDecrease": .infiniteMoney]
+        )
+        XCTAssertTrue(store.chord(.infiniteMoney) == custom3, "canonical key did not beat legacy alias on profile import")
+        XCTAssertTrue(store.applyProfile(["_layoutVersion": 99]) == .unsupportedLayoutVersion(99), "unsupported layout accepted")
+    }
+
+    func testDefaultChordBanksAreUniqueAndBounded() {
+        XCTAssertTrue(HotkeyChord.defaultShortcut(index: 9)?.displayText == "⌃⌥0")
+        XCTAssertTrue(HotkeyChord.defaultShortcut(index: 10)?.displayText == "⌃⌥Q")
+        XCTAssertTrue(HotkeyChord.defaultShortcut(index: 35)?.displayText == "⌃⌥M")
+        XCTAssertTrue(HotkeyChord.defaultShortcut(index: 36)?.displayText == "⌃⌥⇧1")
+        XCTAssertTrue(HotkeyChord.defaultShortcut(index: 72)?.displayText == "⌃⌥⌘1")
+        XCTAssertTrue(HotkeyChord.defaultShortcut(index: 108)?.displayText == "⌃⌥⇧⌘1")
+        XCTAssertTrue(HotkeyChord.defaultShortcut(index: HotkeyChord.defaultShortcutCapacity - 1)?.displayText == "⌃⌥⇧⌘M")
+        XCTAssertTrue(HotkeyChord.defaultShortcut(index: HotkeyChord.defaultShortcutCapacity) == nil)
+        let generatedDefaults = (0..<HotkeyChord.defaultShortcutCapacity).compactMap(HotkeyChord.defaultShortcut(index:))
+        XCTAssertTrue(Set(generatedDefaults.map { "\($0.keyCode):\($0.modifiers)" }).count == HotkeyChord.defaultShortcutCapacity)
+    }
+
+    func testShortcutOverridesAndLayoutVersionIsolation() {
+        enum SampleShortcutAction: String, CaseIterable, Hashable {
+            case alpha, beta, disableAll
+        }
+
+        let sampleDefaultsLayout = TrainerHotkeyLayout.defaultLayout(
+            orderedActions: SampleShortcutAction.allCases,
+            dedicated: [.disableAll: TrainerHotkeyLayout.disableAllChord]
+        )
+        let samplePrefs = ShortcutMemoryDefaults()
+        var sampleStore = TrainerShortcutStore<SampleShortcutAction>(
+            orderedActions: SampleShortcutAction.allCases,
+            defaultLayout: sampleDefaultsLayout,
+            lockedActions: [.disableAll: TrainerHotkeyLayout.disableAllChord],
+            storage: TrainerShortcutStorage(
+                moduleID: "sample",
+                defaults: samplePrefs
+            )
+        )
+        let custom = HotkeyChord(keyCode: 8, modifiers: HotkeyChord.commandModifier, keyLabel: "C")
+        XCTAssertTrue(sampleStore.set(.alpha, chord: custom) == .applied)
+        XCTAssertTrue(samplePrefs.object(forKey: "sample.shortcut.alpha") != nil)
+        XCTAssertTrue(sampleStore.set(.beta, chord: custom) == .conflict(.alpha))
+        XCTAssertTrue(sampleStore.set(.alpha, chord: sampleDefaultsLayout[.alpha]!) == .applied)
+        XCTAssertTrue(samplePrefs.object(forKey: "sample.shortcut.alpha") == nil, "setting default chord should elide override")
+        XCTAssertTrue(sampleStore.set(.beta, chord: TrainerHotkeyLayout.disableAllChord) == .conflict(.disableAll),
+                     "locked disable-all chord must remain reserved")
+        XCTAssertTrue(sampleStore.chord(.disableAll) == TrainerHotkeyLayout.disableAllChord)
+
+        // A present malformed Profile marker is not an unversioned legacy layout.
+        let alternate = HotkeyChord(keyCode: 11, modifiers: HotkeyChord.commandModifier, keyLabel: "B")
+        XCTAssertTrue(sampleStore.set(.alpha, chord: custom) == .applied)
+        for marker: Any in [NSNull(), NSNumber(value: true), NSNumber(value: 0), NSNumber(value: 1.5), "1"] {
+            XCTAssertTrue(sampleStore.applyProfile(["_layoutVersion": marker, "beta": alternate.payload]) != .applied,
+                         "an unreadable Profile marker imported shortcuts")
+            XCTAssertTrue(sampleStore.chord(.alpha) == custom)
+            XCTAssertTrue(samplePrefs.object(forKey: "sample.shortcut.beta") == nil)
+        }
+        XCTAssertTrue(sampleStore.applyProfile(["_layoutVersion": 2, "beta": alternate.payload]) == .unsupportedLayoutVersion(2))
+        XCTAssertTrue(sampleStore.chord(.alpha) == custom)
+        XCTAssertTrue(sampleStore.applyProfile(["beta": alternate.payload]) == .applied)
+        XCTAssertTrue(sampleStore.chord(.alpha) == custom && sampleStore.chord(.beta) == alternate)
+
+        // Only a non-negative integer is a layout version; absent reads as 0.
+        // Two module namespaces can share the same defaults without sharing permissions.
+        let gatedPrefs = samplePrefs
+        XCTAssertTrue(samplePrefs.integer(forKey: "sample.shortcut.layoutVersion") == 1)
+        let gatedVersionKey = "gated.shortcut.layoutVersion"
+        XCTAssertTrue(TrainerHotkeyLayout.storedLayoutVersion(in: gatedPrefs, forKey: gatedVersionKey) == 0)
+        let versionCases: [(Any, Int?)] = [
+            (NSNumber(value: 2), 2), (NSNumber(value: true), nil), (NSNumber(value: 1.5), nil),
+            (NSNumber(value: -1), nil), ("3" as NSString, nil),
+        ]
+        for (value, expected) in versionCases {
+            gatedPrefs.set(value, forKey: gatedVersionKey)
+            XCTAssertTrue(TrainerHotkeyLayout.storedLayoutVersion(in: gatedPrefs, forKey: gatedVersionKey) == expected, "\(value)")
+        }
+
+        // The default policy protects both startup cleanup and subsequent edits.
+        func openGatedStore() -> TrainerShortcutStore<SampleShortcutAction> {
+            TrainerShortcutStore(
+                orderedActions: SampleShortcutAction.allCases,
+                defaultLayout: sampleDefaultsLayout,
+                lockedActions: [.disableAll: TrainerHotkeyLayout.disableAllChord],
+                storage: TrainerShortcutStorage(moduleID: "gated", defaults: gatedPrefs)
+            )
+        }
+        let bindingKey = "gated.shortcut.alpha"
+        let lockedKey = "gated.shortcut.disableAll"
+        gatedPrefs.set(alternate.payload, forKey: bindingKey)
+        gatedPrefs.set(custom.payload, forKey: lockedKey)
+        func layoutBytes() -> Data {
+            // Binary plist dictionary ordering varies on Linux. Compare every key,
+            // value and marker type in a deterministic order.
+            let bindings = [bindingKey, lockedKey].map { key -> [[Any]] in
+                let payload = gatedPrefs.object(forKey: key) as! [String: Any]
+                return payload.keys.sorted().map { [$0, payload[$0]!] }
+            }
+            let values: [Any] = [gatedPrefs.object(forKey: gatedVersionKey)!, bindings]
+            return try! PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
+        }
+        for marker: Any in [true, false, 0.5, 1.0, "1", -1, 2] {
+            gatedPrefs.set(marker, forKey: gatedVersionKey)
+            let original = layoutBytes()
+            var store = openGatedStore()
+            XCTAssertTrue(!store.canEdit && store.chord(.alpha) == sampleDefaultsLayout[.alpha]!,
+                         "unsupported or unreadable shortcut layout became editable")
+            XCTAssertTrue(store.set(.alpha, chord: custom) == .storageUnavailable)
+            XCTAssertTrue(!store.reset())
+            XCTAssertTrue(store.applyProfile(sampleStore.payload()) == .storageUnavailable)
+            XCTAssertTrue(store.chord(.alpha) == sampleDefaultsLayout[.alpha]!)
+            XCTAssertTrue(layoutBytes() == original, "unreadable layout changed")
+            XCTAssertTrue(sampleStore.canEdit && sampleStore.chord(.alpha) == custom)
+        }
+
+        gatedPrefs.removeObject(forKey: gatedVersionKey)
+        var migrated = openGatedStore()
+        XCTAssertTrue(migrated.canEdit && migrated.chord(.alpha) == alternate)
+        XCTAssertTrue(gatedPrefs.integer(forKey: gatedVersionKey) == 1)
+        XCTAssertTrue(gatedPrefs.object(forKey: lockedKey) == nil)
+        XCTAssertTrue(openGatedStore().chord(.alpha) == alternate)
+        gatedPrefs.set(2, forKey: gatedVersionKey)
+        XCTAssertTrue(!migrated.reset(), "the store cached permission across a version change")
+        XCTAssertTrue(HotkeyChord(payload: gatedPrefs.object(forKey: bindingKey)!) == alternate)
+    }
+}

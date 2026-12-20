@@ -96,7 +96,8 @@ if buildApp {
                     "Runtime/BackendProcess.swift", "Runtime/TrainerTargetExecutable.swift",
                     "Runtime/TrainerDeferredReadinessGate.swift", "Runtime/TrainerDesiredIntents.swift",
                     "Input/TrainerJSONNumericInput.swift", "Host/TrainerModuleResources.swift",
-                    "Host/TrainerPresentationLanguage.swift"]
+                    "Host/TrainerPresentationLanguage.swift", "Cheats/TrainerCheatDefinition.swift",
+                    "Input/HotkeyChord.swift", "Input/TrainerShortcutStore.swift", "UI/TrainerSemanticIcon.swift"]
     func entries(in directory: String) throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(directory).path)
     }
