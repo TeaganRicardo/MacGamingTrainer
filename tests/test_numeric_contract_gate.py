@@ -307,7 +307,23 @@ let title = "6 × 4"
     fixture = Path(portable).name
     declare("Modules/unbundled", "unbundled", non_numeric)
     result = linux_runner("unbundled")
+    assert result.returncode == 1 and "numeric scope: expected commandContract.portableNumericTest" in result.stderr, result
+    numeric_manifest = manifest("unbundled")
+    numeric_manifest["commandContract"]["portableNumericTest"] = None
+    write("Modules/unbundled/module.json", json.dumps(numeric_manifest))
+    result = linux_runner("unbundled")
     assert result.returncode == 0 and "executed 0 of 0 scheduled" in result.stdout, result
+    # A hand-built editor can share a generic command and have no generated
+    # value row. Ignore secondary text and layout arithmetic; reject a real use.
+    custom = write("Modules/unbundled/frontend/Custom.swift",
+                   '// TrainerNumberField()\nlet note = "TrainerPercentField, 150%, 1.5×"\nlet scale = 2 * 3\n')
+    git("add", str(custom))
+    assert linux_runner("unbundled").returncode == 0
+    for source in ("let amount = TrainerCore.TrainerNumberField()", "typealias CountEditor = TrainerNumberField",
+                   "func make() -> TrainerNumberField { .init() }"):
+        custom.write_text(source + "\n")
+        result = linux_runner("unbundled")
+        assert result.returncode == 1 and "Custom.swift: TrainerNumberField: expected" in result.stderr, result
     declare("Modules/unbundled", "unbundled", non_numeric, portable_test=fixture)
     result = linux_runner("unbundled")
     assert result.returncode == 1 and f"{portable}: expected a tracked portable numeric test" in result.stderr, result

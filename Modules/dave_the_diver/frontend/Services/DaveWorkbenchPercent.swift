@@ -1,6 +1,22 @@
 import Foundation
 import TrainerCore
 
+enum DaveValue: String, CaseIterable {
+    case oxygenLevel, oxygenCapacity, rounds, magazine, swimSpeed, drones
+    case traps, depthBonus, hitGrace, breathTime, gameSpeed
+    case carryCapacity, gold, bei, chefFlame, followers, wasabi, stamina, lootPrice, cargoPrice
+    case research, trust, serving, likes, charm, tips, otherSales, battery, damageMultiplier, itemCount
+
+    var usesIntegers: Bool {
+        switch self {
+        case .oxygenLevel, .oxygenCapacity, .rounds, .magazine, .drones, .traps, .itemCount,
+             .gold, .bei, .chefFlame, .followers, .wasabi, .research, .trust, .likes,
+             .charm, .tips, .otherSales: true
+        default: false
+        }
+    }
+}
+
 // Dave's scene editors share one set_value command. Keep the display basis
 // beside each field and pass the existing encoded unit to the worker.
 enum DaveWorkbenchPercent {
