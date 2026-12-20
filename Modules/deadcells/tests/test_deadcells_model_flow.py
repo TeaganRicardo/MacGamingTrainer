@@ -164,11 +164,15 @@ let metricHost = NSHostingView(rootView: DeadCellsValuesSection(model: model)
 metricWindow.contentView = metricHost
 func metricToggle(_ feature: TrainerCheatDefinition) -> NativeAccessibilityControl? {
     metricHost.layoutSubtreeIfNeeded()
-    return namedNativeControl(metricHost, role: "AXCheckBox", name: feature.label.resolve(using: localization))
+    return namedNativeControl(metricHost, role: "AXButton", name: feature.label.resolve(using: localization))
 }
 func metricOn(_ feature: TrainerCheatDefinition) -> Bool? {
     guard let toggle = metricToggle(feature) else { return nil }
-    return (toggle.object.perform(NSSelectorFromString("accessibilityValue"))?.takeUnretainedValue() as? NSNumber)?.boolValue
+    switch toggle.valueText {
+    case localization.string("host.metricLock.selected"): return true
+    case localization.string("host.metricLock.notSelected"): return false
+    default: return nil
+    }
 }
 model.settings.numericControlsExpanded = true
 for lang in [TrainerPresentationLanguage.en, .zhCN] {
@@ -179,6 +183,9 @@ for lang in [TrainerPresentationLanguage.en, .zhCN] {
             metricToggle(feature)?.enabled == true && metricOn(feature) == false
         }
     }
+    if nativeAccessibilityControls(metricHost).contains(where: { $0.role == "AXCheckBox" }) {
+        fail("Values must not contain a checkbox")
+    }
 }
 localization.language = .en
 model.settings.numericControlsExpanded = false
@@ -188,7 +195,7 @@ guard metricToggle(keepFull)?.press() == true else { fail("cannot pre-arm Keep H
 guard model.featurePresentation(keepFull).trainerControlState(using: .standard, localization: localization).isOn else {
     fail("Values did not change the shared pending choice")
 }
-wait("acknowledged pre-arm is checked in Values") { !model.busy && model.settings.infiniteHealth && metricOn(keepFull) == true }
+wait("acknowledged pre-arm closes the lock in Values") { !model.busy && model.settings.infiniteHealth && metricOn(keepFull) == true }
 model.toggle(keepFull)
 wait("turning the same feature off clears Values") { !model.busy && !model.settings.infiniteHealth && metricOn(keepFull) == false }
 // Queue offline edits in a single turn, before any worker reply can be applied.

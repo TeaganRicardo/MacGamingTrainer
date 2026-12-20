@@ -57,11 +57,19 @@ struct HadesValuesSection: View {
                         onLock: { model.lockRerolls(!model.values.rerollsLocked) },
                         onCommit: model.workbenchCompletion(.value(.rerolls), localization: localization)
                     )
-                    // God Gauge has no fixed lock: Full God Gauge covers it.
+                    let gaugeFeature = HadesFeature.fullGodGauge
                     TrainerCounterMetricCard(
                         title: text("hades.godGauge"), icon: HadesCheatCatalog.definition(id: "godGauge")!.icon, tint: theme.accent,
                         text: draft(.value(.godGauge)), focus: $focusedField, focusValue: .value(.godGauge),
-                        detail: nil, onCommit: model.workbenchCompletion(.value(.godGauge), localization: localization), editable: model.canMutate
+                        detail: nil,
+                        feature: TrainerMetricFeatureLock(
+                            title: text(gaugeFeature.key),
+                            state: model.featurePresentation(gaugeFeature).trainerControlState(using: theme, localization: localization),
+                            help: text(gaugeFeature.helpKey)
+                        ) {
+                            model.setFeature(gaugeFeature, value: !model.settings.isEnabled(gaugeFeature))
+                        },
+                        onCommit: model.workbenchCompletion(.value(.godGauge), localization: localization), editable: model.canMutate
                     )
                 }
                 .environment(\.trainerDraftGeneration, runtimeDraftGeneration)
@@ -80,6 +88,7 @@ struct HadesValuesSection: View {
                 }
             }
         }
+        .environment(\.trainerOpenLockTint, theme.accent)
         .trainerSectionTarget(HadesWorkbenchSection.values.id)
         .trainerObservedDrafts($drafts, observed: observedRuntimeDrafts, focused: model.connected && model.heroReady ? focusedField : nil)
         .trainerObservedDrafts($drafts, observed: observedFeatureDrafts, focused: focusedField)

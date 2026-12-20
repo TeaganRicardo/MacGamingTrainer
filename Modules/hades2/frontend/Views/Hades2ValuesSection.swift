@@ -28,6 +28,7 @@ struct Hades2ValuesSection: View {
         } content: {
             sessionStatsPanel
         }
+        .environment(\.trainerOpenLockTint, theme.accent)
         .trainerSectionTarget(Hades2WorkbenchSection.values.id)
         .environment(\.trainerDraftGeneration, model.editGeneration)
         .onChange(of: connectionSnapshot, initial: true) { _, snapshot in

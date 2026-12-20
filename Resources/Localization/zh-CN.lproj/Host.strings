@@ -30,6 +30,8 @@
 "host.unlock" = "解锁";
 "host.lockValue" = "锁定{0}";
 "host.unlockValue" = "解锁{0}";
+"host.metricLock.selected" = "已选中";
+"host.metricLock.notSelected" = "未选中";
 "host.resource.searchPlaceholder" = "搜索名称或资源 ID";
 "host.search.clear" = "清除搜索";
 "host.search.revealInWorkbench" = "在功能面板中显示：{0}";
