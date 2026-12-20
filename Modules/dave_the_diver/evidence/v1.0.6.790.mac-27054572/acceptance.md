@@ -132,6 +132,31 @@ removal until the lock clears and skips a replacement controller.
 The new gameplay checks use in-memory objects and static game metadata.
 The R5 popup, visible movement and effective speed still need game testing.
 
+### Scene changes
+
+The [scene fixture](../../tests/fixtures/DaveScenes.c) supplies in-memory
+frames for the boat, protected water entry, an active dive, a replacement
+player, restaurant service, loading and another dive. The [settings
+test](../../tests/test_dave_the_diver_settings.py) decodes the resulting
+receipts with the Swift snapshot decoder. An armed switch can resume on
+the first eligible update. A refill from zero must match the observed
+amount before its switch activates. Previous balances, supply floors and
+report locks must stay with their original owner. A failed release stops
+the transition.
+
+The [mounted UI journey](../../tests/fixtures/DaveWorkbench.swift) holds
+a read in flight, keeps the current draft through a same-scene update,
+then checks that loading clears the old draft. It exercises zero versus
+missing gold, waiting versus active oxygen, restaurant controls, a second
+dive and stopping reads on disconnect and quit. The worker rejects stale
+numeric edits and locks before dispatch. Scene reads do not scan saves.
+
+For game acceptance, arm oxygen on the boat and travel without bringing
+the trainer to the foreground. Check the first available dive, open the
+restaurant, then return to the water. Compare the actual gauge and supply
+counts with the observed state. The offline checks cannot establish the
+timing of Unity updates or the visible game effects.
+
 ### Workbench checks
 
 The [workbench fixture](../../tests/test_dave_the_diver_workbench.py) uses

@@ -19,8 +19,8 @@ running debug-signed game can be discovered and cold-connected via the shared
 regardless of whether Steam, Finder, or MGT launched it. Core decides when to
 connect and respects a manual disconnect during the same game lifetime.
 
-**全部关闭** (Disable All) releases the 12 switches and any game speed
-change still owned by this session. Disconnect also releases these effects.
+**全部关闭** (Disable All) releases the armed switches, numeric locks and
+game speed changes owned by this session. Disconnect also releases these effects.
 One-time edits and promoted catches stay in the current game state. A later
 game autosave can retain them. See the [scene checks and limits](v1.0.6.790.mac-27054572/acceptance.md#single-session-manual-checks). **还原游戏文件** (Restore Game Files) is separate, runs with the game
 stopped, restores the backed-up original executable signature, and also removes
@@ -31,10 +31,10 @@ present. Save backup and restore are separate Core Save operations.
 
 | Layer | Shared with other MGT modules | Dave-specific work |
 | --- | --- | --- |
-| Host | Target observation, connection policy, command admission and status, search, metric cards, shortcut settings and Time Warp slider | Expose ordinary launch independently of signature preparation. Detect running sessions without injecting during discovery. Recheck an unavailable shortcut once after a scene change. |
+| Host | Target observation, connection policy, command admission and status, search, metric cards, shortcut settings and Time Warp slider | Observe the connected scene even while the game is in front. Only confirmed effects get the active color. Invalidate numeric drafts when the room or generation changes. |
 | Worker | BackendTargetProbe, SteamBundleInstall, WorkerSteamLaunch, Arm64MachBootstrap | Verify running ARM64 architecture, Mach-O `LC_UUID`, and Unity dependency hashes (`installed_source_hashes.json`). Detect cold-bootstrappable processes via `csops` (`CS_GET_TASK_ALLOW` set, `CS_ENFORCEMENT` clear). Launch uses Steam's normal run URL. |
 | Startup | Shared `Arm64MachBootstrap` Mach-thread `dlopen`/`dlsym` loader + `RuntimeTargetSession.bootstrapMailbox` | `DaveDirectBootstrap` invokes `MGTCommandMailboxDirectEntry`, which verifies the loaded mailbox UUID and main image `LC_UUID` and dispatches `MGTDaveUnityStart` onto `dispatch_get_main_queue()` with a deadline. Warm reconnects reuse the existing mailbox socket without re-bootstrapping. |
-| Transport | MailboxEndpoint, CommandMailbox, MailboxConsumer and MailboxRendezvous | Allow only known toggles, bounded fields, status and reset (`0xd5` packet). Match the request echo and observed values before acknowledging a change. |
+| Transport | MailboxEndpoint, CommandMailbox, MailboxConsumer and MailboxRendezvous | Check the [packet contract](../worker/Live/DavePacket.swift), request echo and observed values before acknowledging a change. |
 | Recovery | RuntimeTargetSession and RuntimeRecoveryJournal | On a lost write result or unresolved bootstrap require a new game lifetime even after restarting the worker. Never replay a request or carry a lock into a new dive, service or profile. |
 
 [Preparation](../worker/Live/DavePreparation.swift) matches Hades II's safety
