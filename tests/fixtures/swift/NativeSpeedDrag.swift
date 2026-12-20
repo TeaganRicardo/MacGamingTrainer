@@ -1,5 +1,5 @@
 import AppKit
-import TrainerCore
+@testable import TrainerCore
 
 @MainActor
 private enum FixtureSpeedPointer {
@@ -15,8 +15,11 @@ func previewNativeSpeedDrag(in window: NSWindow, sliderFrame: () -> NSRect,
                             verifyAway: () -> Void, verifyReturn: () -> Void) {
     let origin = window.frame.origin
     let wasVisible = window.isVisible
-    window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+    let offscreen = NSPoint(x: -10_000, y: -10_000)
+    window.setFrameOrigin(offscreen)
     window.orderBack(nil)
+    window.setFrameOrigin(offscreen)
+    window.contentView?.layoutSubtreeIfNeeded()
     defer {
         if !wasVisible { window.orderOut(nil) }
         window.setFrameOrigin(origin)
