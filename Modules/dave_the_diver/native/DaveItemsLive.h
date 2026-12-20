@@ -116,7 +116,8 @@ static const char *daveReadIl2CppString(void *strObj, char *arena, size_t arenaC
 static const char *daveReadLocalizedString(void *keyStrObj, char *arena, size_t arenaCap, size_t *arenaPos) {
     if (!keyStrObj) return "";
     if (daveLiveItems.dmGetText && engine.runtime_invoke) {
-        void *args[] = {keyStrObj};
+        // Static DataManager.GetText(in string) takes a by-ref Il2CppString** (VoidU2A invoker).
+        void *args[] = {&keyStrObj};
         Exception *ex = NULL;
         Object *localized = engine.runtime_invoke(daveLiveItems.dmGetText, NULL, args, &ex);
         if (!ex && localized) {
