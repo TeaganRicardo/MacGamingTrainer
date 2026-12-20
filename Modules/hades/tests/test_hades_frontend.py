@@ -1894,18 +1894,21 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     try modifyState { $0["speedDiagnosticFixture"] = test.kind }
                     model.runDiagnostics()
                     wait("diagnostic reply retained its distinct raw factors: " + test.kind) {
-                        !model.busy && model.management.diagnostics.contains {
-                            $0.id == "speed" && $0.detail.key == test.key && $0.detail.arguments == test.values
-                                && $0.status == (test.kind == "observed" ? .passed : .unknown)
-                        }
+                        let speedChecks = model.management.diagnostics.filter { $0.id == "speed" }
+                        return !model.busy && speedChecks.count == 1 && speedChecks.first?.detail.key == test.key
+                            && speedChecks.first?.detail.arguments == test.values
+                            && speedChecks.first?.status == (test.kind == "observed" ? .passed : .unknown)
                     }
                     for (language, expected) in [(TrainerPresentationLanguage.en, test.en), (.zhCN, test.zh)] {
                         locale.language = language
                         wait("native diagnostics speed detail uses whole percent units: " + language.rawValue + " " + test.kind) {
                             diagnosticHost.layoutSubtreeIfNeeded()
-                            return nativeAccessibilityControls(diagnosticHost).contains {
-                                $0.text == expected || $0.valueText == expected
+                            let controls = nativeAccessibilityControls(diagnosticHost)
+                            let matches = controls.contains { $0.text == expected || $0.valueText == expected }
+                            let retainedApplied = controls.contains {
+                                $0.text?.contains("800%") == true || $0.valueText?.contains("800%") == true
                             }
+                            return matches && (test.kind == "observed" || !retainedApplied)
                         }
                     }
                 }
