@@ -371,6 +371,21 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     assert all(set(row) == {"id", "name", "ok", "detail", "detailArguments"} for row in report["checks"])
     assert report["checks"][1]["id"] == "profile_store" and report["checks"][1]["detailArguments"] == ["1"]
     assert deleted["result"] == {"profiles": []}
+    profiles_dir = home / "Library/Application Support/MacGamingTrainer" / MODULE_ID / "profiles"
+    future = profiles_dir / "opaque-future.json"
+    future.write_text(json.dumps({"schemaVersion": 9, "name": "Future profile", "updatedAt": "2026-01-01"}))
+    try:
+        incompat, absent, invalid = worker_exchange(worker, manifest, home, [
+            {"id": "rpc-future", "command": "list_profiles"},
+            {"id": "rpc-absent", "command": "load_profile", "params": {"name": profile_name}},
+            {"id": "rpc-invalid", "command": "save_profile", "params": {"name": 3}},
+        ])
+        assert incompat["result"] == {"profiles": [{"id": "opaque-future", "name": "Future profile",
+                                                    "updatedAt": "2026-01-01", "newerSchemaVersion": "9"}]}
+        assert absent["ok"] is False and absent["error"]["code"] == "profile_not_found" and "result" not in absent
+        assert invalid["ok"] is False and invalid["error"]["code"] == "profile_invalid" and "result" not in invalid
+    finally:
+        future.unlink()
 
     # Exact JSON numbers and replay identity survive the same dispatch as
     # ordinary Reference commands. Dictionary insertion order is irrelevant.
