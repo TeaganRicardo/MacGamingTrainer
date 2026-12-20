@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -15,12 +16,17 @@ FIXTURES = MODULE / "tests/fixtures"
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "Backend"), str(ROOT / "tests")]
 import build_swift_worker
 from build_inputs import runtime_source_files
-from games.hades2 import config, operation_budgets
 from hades2_owned_mailbox import verify_owned_mailbox
 from hades2_session_contract import fixture_text, run
 from hades2_swift_diagnostic_oracle import expected_swift_reply
 from hades2_worker_scenes import scene_replies
 from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
+
+_PROTOCOL_HEADER = (ROOT / "Native/CommandMailbox/MailboxProtocol.h").read_text(encoding="utf-8")
+LUA_TRANSPORT_RESULT_LIMIT_BYTES = int(
+    re.search(r"#define\s+MGT_MAILBOX_RESULT_CAPACITY\s+UINT32_C\((\d+)\)", _PROTOCOL_HEADER).group(1)
+)
+LUA_EXPRESSION_TIMEOUT_SECONDS = 2
 
 HOST = r"""
 let args = CommandLine.arguments
@@ -92,12 +98,14 @@ def build(root, optimize=False):
     main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
     compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
     shutil.copyfile(MODULE / "module.json", root / "module.json")
-    shutil.copyfile(config.supported_reference_path("ui_terminology.json"), root / "ui_terminology.json")
+    manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
+    reference_dir = MODULE / manifest["supportedBuild"]["referenceDirectory"]
+    shutil.copyfile(reference_dir / "ui_terminology.json", root / "ui_terminology.json")
 
 
 def fixture(root):
     fixture_text(root)
-    limit = config.LUA_TRANSPORT_RESULT_LIMIT_BYTES
+    limit = LUA_TRANSPORT_RESULT_LIMIT_BYTES
     frames, requests = [], []
 
     def request(command, **params):
@@ -169,7 +177,7 @@ def fixture(root):
     reply("status:2", observation(b, 3, **rows), ack=False)
     frames.append(["ack", "fixture release failed"])
     request("status")  # Lost release: surface the same connection error without a resident call.
-    transcript = dict(pid=4242, resultLimit=limit, seconds=operation_budgets.LUA_EXPRESSION_TIMEOUT_SECONDS,
+    transcript = dict(pid=4242, resultLimit=limit, seconds=LUA_EXPRESSION_TIMEOUT_SECONDS,
                       frames=frames)
     (root / "transcript.json").write_text(json.dumps(transcript, ensure_ascii=False))
     (root / "requests.json").write_text(json.dumps(requests))
@@ -330,7 +338,7 @@ if __name__ == "__main__":
         print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies match Python")
         # The independent replay consumes only the staged Host and Swift worker.
         # Keep the old full differential as a separate check until retirement.
-        limit = config.LUA_TRANSPORT_RESULT_LIMIT_BYTES
+        limit = LUA_TRANSPORT_RESULT_LIMIT_BYTES
         expected = scene_replies(root, run, "python", limit)
         output = root / "swift-session.json"
         subprocess.run([sys.executable, "-I", "-S", MODULE / "tests/hades2_session_contract.py", root,
