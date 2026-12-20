@@ -167,7 +167,7 @@
     "daveTheDiver.section.values": "Values",
     "daveTheDiver.shortcut.decreaseGameSpeed": "Decrease Game Speed",
     "daveTheDiver.shortcut.increaseGameSpeed": "Increase Game Speed",
-    "daveTheDiver.status.battery": "Select a battery-powered tool during a dive.",
+    "daveTheDiver.status.battery": "Select a battery-powered tool",
     "daveTheDiver.status.capacityLocked": "Turn off Ignore Weight to edit capacity.",
     "daveTheDiver.status.conflict": "Check game files",
     "daveTheDiver.status.connected": "Connected",
@@ -180,17 +180,17 @@
     "daveTheDiver.status.missing": "Connection unavailable",
     "daveTheDiver.status.noSession": "Game detected. Live controls unavailable.",
     "daveTheDiver.status.offline": "Steam game not found",
-    "daveTheDiver.status.profile": "Load a save and refresh.",
+    "daveTheDiver.status.profile": "Load a save first",
     "daveTheDiver.status.quitFirst": "Quit the game first.",
     "daveTheDiver.status.ready": "Ready to connect",
-    "daveTheDiver.status.restart": "Result unknown. Restart the game before making further changes.",
-    "daveTheDiver.status.restaurant": "Refresh during restaurant service.",
+    "daveTheDiver.status.restart": "Restart the game before retrying",
+    "daveTheDiver.status.restaurant": "Available during restaurant service",
     "daveTheDiver.status.running": "Game running",
     "daveTheDiver.status.settings": "Settings are unavailable. Check the settings file or use a newer version.",
     "daveTheDiver.status.stopped": "Game not running",
     "daveTheDiver.status.unavailable": "Could not confirm the game connection.",
     "daveTheDiver.status.unsupported": "Native ARM64 required",
     "daveTheDiver.status.verified": "Waiting for the game",
-    "daveTheDiver.status.waiting": "Refresh after the dive begins and entry protection ends."
+    "daveTheDiver.status.waiting": "Waiting for the game"
   }
 }

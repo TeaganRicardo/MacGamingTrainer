@@ -58,8 +58,15 @@ enum DaveTheDiverCheats {
         feature(.noMaterialConsume, .shield)
     ]
     private static let diveToggles = initialToggles + extraDiveToggles
-    // These switches alter fish behaviour, rather than maintaining ordinary dive supplies.
-    private static let fishingIDs: Set<String> = [DaveShortcut.stealth.rawValue, DaveShortcut.freezeFish.rawValue]
+    // Keep common toggles focused on core survival & supplies (10 rows total with multipliers + speed).
+    private static let fishingIDs: Set<String> = [
+        DaveShortcut.infiniteDrones.rawValue,
+        DaveShortcut.infiniteTraps.rawValue,
+        DaveShortcut.stealth.rawValue,
+        DaveShortcut.perfectCatch.rawValue,
+        DaveShortcut.autoHarpoon.rawValue,
+        DaveShortcut.freezeFish.rawValue,
+    ]
     static let commonToggles = diveToggles.filter { !fishingIDs.contains($0.id) }
     static let fishingToggles = diveToggles.filter { fishingIDs.contains($0.id) }
     // Keep the original catalog order: it allocates default shortcut chords.

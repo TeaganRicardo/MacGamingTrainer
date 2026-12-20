@@ -167,7 +167,7 @@
     "daveTheDiver.section.values": "数值调整",
     "daveTheDiver.shortcut.decreaseGameSpeed": "降低游戏速度",
     "daveTheDiver.shortcut.increaseGameSpeed": "提高游戏速度",
-    "daveTheDiver.status.battery": "请在潜水时选中使用电池的工具。",
+    "daveTheDiver.status.battery": "请选中使用电池的工具",
     "daveTheDiver.status.capacityLocked": "关闭无视负重后可调整上限。",
     "daveTheDiver.status.conflict": "请检查游戏文件",
     "daveTheDiver.status.connected": "已连接",
@@ -180,17 +180,17 @@
     "daveTheDiver.status.missing": "连接暂不可用",
     "daveTheDiver.status.noSession": "已识别游戏，实时控制不可用。",
     "daveTheDiver.status.offline": "未找到 Steam 游戏",
-    "daveTheDiver.status.profile": "请加载存档后刷新状态。",
+    "daveTheDiver.status.profile": "请先加载存档",
     "daveTheDiver.status.quitFirst": "请先退出游戏。",
     "daveTheDiver.status.ready": "可以连接",
-    "daveTheDiver.status.restart": "操作结果未知。请重启游戏后再修改。",
-    "daveTheDiver.status.restaurant": "请在餐厅营业时刷新状态。",
+    "daveTheDiver.status.restart": "请重启游戏后再修改",
+    "daveTheDiver.status.restaurant": "仅在餐厅营业时可用",
     "daveTheDiver.status.running": "游戏运行中",
     "daveTheDiver.status.settings": "无法读写当前设置，请检查设置文件或使用更新版本。",
     "daveTheDiver.status.stopped": "游戏未运行",
     "daveTheDiver.status.unavailable": "暂时无法确认游戏连接。",
     "daveTheDiver.status.unsupported": "需要原生 ARM64 游戏",
     "daveTheDiver.status.verified": "等待游戏就绪",
-    "daveTheDiver.status.waiting": "入水保护结束后请刷新状态。"
+    "daveTheDiver.status.waiting": "等待游戏就绪"
   }
 }

@@ -10,7 +10,9 @@
 //     ARM64 detour on CommonDefine.AddPlayerGoods (0x1caeed8) and
 //     JDLC.JungleCommonDefine.AddPlayerGoods (0x15a86dc).
 //   - itemMultiplier (count > 0 only):
-//     ARM64 detour on IngredientsStorage.Add (0x21bb338).
+//     ARM64 detour on IngredientsStorage.Add (0x21bb338) and scoped gathering
+//     loot scaling via LootBox.SaveGatheringLoots (0x1f6c808) +
+//     SaveData.AddInventoryItemSaveData (0x186b884).
 //
 // Kept honestly unavailable (pending sell-caller & Int32 return verification):
 //   - noMaterialConsume: IngredientsStorage.Decrease overloads (0x21bbc20, 0x21bbd94)

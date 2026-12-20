@@ -51,9 +51,8 @@ struct DaveWorkbenchFixture {
         let restored = model.finishEdit(.swimSpeed, generation: initial, input: stale, localization: strings)
         precondition(restored == "112.5" && stale.validationMessage == nil)
         let command = DaveTheDiverShortcutStore.orderedActions
-        let quick = ["oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps",
-                     "weightless", "perfectCatch", "infiniteBattery", "autoHarpoon", "infiniteItems", "noMaterialConsume"]
-        let fishing = ["stealth", "freezeFish"]
+        let quick = ["oxygen", "damage", "ammo", "weightless", "infiniteBattery", "infiniteItems", "noMaterialConsume"]
+        let fishing = ["infiniteDrones", "infiniteTraps", "stealth", "perfectCatch", "autoHarpoon", "freezeFish"]
         let restaurant = DaveTheDiverCheats.restaurantToggles.map(\.id)
         let visible = quick + fishing + restaurant
         precondition(DaveTheDiverCheats.commonToggles.map(\.id) == quick)
