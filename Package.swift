@@ -32,7 +32,9 @@ let config: ProductConfig = try read("app.json")
 let environment = ProcessInfo.processInfo.environment
 let selection = environment["MGT_SWIFTPM_MODULES"]?.components(separatedBy: ",")
 let includeReference = selection == nil || selection == ["reference_fixture"]
-let ids = selection == ["reference_fixture"] ? [] : (selection ?? config.modules)
+// Dedicated offline contract selection; the colon cannot name a product module.
+let includeHades2PreferenceTests = selection == [":test-hades2-preferences"]
+let ids = selection == ["reference_fixture"] || includeHades2PreferenceTests ? [] : (selection ?? config.modules)
 let games: [Game] = try ids.map { id in
     // The packaging wrapper can build any valid standalone module, not only the unified selection.
     precondition(id.range(of: #"\A[a-z][a-z0-9_]{0,63}\z"#, options: .regularExpression) != nil,
@@ -53,14 +55,16 @@ let minimum = games.map(\.frontend.minimumMacOS).reduce(deployment) {
     $0.compare($1, options: .numeric) == .orderedAscending ? $1 : $0
 }
 let bindings: [Target.PluginUsage] = [.plugin(name: "GenerateBindings")]
-var targets: [Target] = [
+var targets: [Target] = includeHades2PreferenceTests ? [] : [
     .plugin(name: "GenerateBindings", capability: .buildTool()),
 ]
 var products: [Product] = []
 
 #if os(macOS)
 let native = "MGTMailboxClient"
-targets.append(.systemLibrary(name: native, path: "Native/CommandMailbox/SwiftClient"))
+if !includeHades2PreferenceTests {
+    targets.append(.systemLibrary(name: native, path: "Native/CommandMailbox/SwiftClient"))
+}
 #else
 let native = "MGTLinuxWorker"
 targets.append(.systemLibrary(name: native, path: "Native/LinuxWorker"))
@@ -90,7 +94,7 @@ if buildApp {
         linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI"), .linkedFramework("Carbon")],
         plugins: bindings))
     products.append(.executable(name: "TrainerApp", targets: ["TrainerApp"]))
-} else {
+} else if !includeHades2PreferenceTests {
     let core = "Sources/Core"
     let portable = ["Runtime/TrainerJSON.swift", "Runtime/BackendWire.swift",
                     "Runtime/BackendProcess.swift", "Runtime/TrainerTargetExecutable.swift",
@@ -120,10 +124,12 @@ if buildApp {
     targets.append(.target(name: "TrainerCore", path: core, exclude: try exclusions(), sources: portable))
 }
 
-let state = "Sources/Backend/State"
-let stateFiles = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(state).path)
-targets.append(.target(name: "TrainerBackendCore", path: state, exclude: stateFiles.filter { $0 != "BackendFiles.swift" },
-                       sources: ["BackendFiles.swift"], plugins: bindings))
+if !includeHades2PreferenceTests {
+    let state = "Sources/Backend/State"
+    let stateFiles = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(state).path)
+    targets.append(.target(name: "TrainerBackendCore", path: state, exclude: stateFiles.filter { $0 != "BackendFiles.swift" },
+                           sources: ["BackendFiles.swift"], plugins: bindings))
+}
 // Each worker has exactly one concrete adapter and one WorkerConfiguration.
 // Shared adapter-dependent sources are supplied by the build tool.
 @MainActor
@@ -156,6 +162,18 @@ if includeReference {
     targets.append(.testTarget(name: "ReferenceTests",
                                dependencies: ["TrainerCore", "TrainerBackendCore", .target(name: target.name), "SaveProbe"],
                                path: "tests/SwiftPM", resources: [.copy("Fixtures")]))
+}
+
+if includeHades2PreferenceTests {
+    #if os(macOS)
+    let dependencies: [Target.Dependency] = []
+    #else
+    let dependencies: [Target.Dependency] = [.target(name: native)]
+    #endif
+    targets.append(.plugin(name: "Hades2PreferenceSources", capability: .buildTool(),
+                           path: "Modules/hades2/tests/SwiftPMPlugins/PreferenceSources", exclude: ["prepare_sources.py"]))
+    targets.append(.testTarget(name: "Hades2PreferenceTests", dependencies: dependencies,
+                               path: "Modules/hades2/tests/SwiftPM", plugins: [.plugin(name: "Hades2PreferenceSources")]))
 }
 
 let package = Package(name: "MacGamingTrainer", platforms: [.macOS(minimum)],
