@@ -43,16 +43,6 @@ def _table(state, name):
     return value
 
 
-def _read_bool(table, identifier):
-    value = table.get(identifier)
-    if value is not None and type(value) is not bool:
-        raise Hades2ValueError(
-            "hades2.saveEditor.error.invalidMutation",
-            "Save Editor narrative flag is not boolean.",
-        )
-    return bool(value)
-
-
 def _dialogue_unique_value(owner, name):
     """Resolve exactly one string key before a first-match LuaTable mutation."""
     found = False

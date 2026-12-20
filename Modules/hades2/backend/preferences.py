@@ -111,15 +111,6 @@ def _normalize_element_locks(raw):
     return result
 
 
-def _desired_schema_version(raw):
-    if 'schemaVersion' not in raw:
-        return 0
-    value = raw['schemaVersion']
-    if type(value) is not int or value < 0:
-        raise Hades2ValueError('hades2.error.desiredSchemaInvalid', 'desired-state schemaVersion 无效。')
-    return value
-
-
 def migrate_legacy_invincibility_identity(raw):
     """Rename the retired Trainer invulnerability key at persistence boundaries only."""
     if not isinstance(raw, dict):
