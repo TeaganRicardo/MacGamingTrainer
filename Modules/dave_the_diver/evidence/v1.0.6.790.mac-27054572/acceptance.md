@@ -125,6 +125,24 @@ removal until the lock clears and skips a replacement controller.
 The new gameplay checks use in-memory objects and static game metadata.
 The R5 popup, visible movement and effective speed still need game testing.
 
+### Workbench checks
+
+The [workbench fixture](../../tests/test_dave_the_diver_workbench.py) uses
+the production SwiftUI sections, a command recorder and synthetic readings.
+At the 760-point minimum with both languages, it checks all 29 numeric
+inputs, row alignment, the eight named feature checkboxes, search navigation
+and the diagnostics results. These checkboxes share the action and phase
+with their feature rows. Only an exact target uses a padlock.
+
+[Percentage fields](../../frontend/Services/DaveWorkbenchPercent.swift)
+keep their existing command units. Speed, damage, swimming, breathing and
+both price coefficients encode 150% as 1.5. Stamina encodes 50% as 0.5
+and battery encodes 50% as 50. Both admit zero when their floor is off.
+Clearing Game Speed restores 100%. An absent live reading stays blank.
+The fixture checks the recorded edits, successful speed replies, invalid
+and stale input, and rapid shortcut changes. Effective game properties
+still require manual confirmation.
+
 The sidebar test measures the production SwiftUI card with the official
 uppercase name, icon and status dot. Before the spacing change the card took
 60 points at the standard width and 58 with extra space. The test now

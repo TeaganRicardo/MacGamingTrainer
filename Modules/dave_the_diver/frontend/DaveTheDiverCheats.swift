@@ -69,8 +69,9 @@ enum DaveTheDiverCheats {
         feature(.autoHarpoon, .focus), feature(.freezeFish, .pause), feature(.infiniteItems, .box)
     ]
     static let commonToggles = initialToggles + extraDiveToggles
-    // Keep existing default chords stable, including the three restaurant actions.
-    static let toggles = initialToggles + restaurantToggles + extraDiveToggles
+    // Allocate default chords in workbench order. The shortcut store keeps
+    // explicit assignments by action ID.
+    static let toggles = commonToggles + restaurantToggles
     static let catalog = TrainerCheatCatalog(definitions: toggles + DaveValue.allCases.map(\.definition))
 
     private static func feature(_ action: DaveShortcut, _ icon: TrainerSemanticIcon) -> TrainerCheatDefinition {

@@ -224,11 +224,17 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     let available: Bool
     let editable: Bool
     let lockEnabled: Bool
+    let feature: TrainerMetricFeatureSwitch?
     let observed: Bool?
     let onLock: (() -> Void)?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    package init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, accessibilityIdentifier: String? = nil, accessibilityLabel: String? = nil, locked: Bool = false, supported: Bool, available: Bool, editable: Bool, lockEnabled: Bool = true, observed: Bool? = nil, onLock: (() -> Void)? = nil, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    package init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>,
+                 focus: Binding<Field?>, focusValue: Field, suffix: String, accessibilityIdentifier: String? = nil,
+                 accessibilityLabel: String? = nil, locked: Bool = false, supported: Bool, available: Bool,
+                 editable: Bool, lockEnabled: Bool = true, feature: TrainerMetricFeatureSwitch? = nil,
+                 observed: Bool? = nil, onLock: (() -> Void)? = nil,
+                 onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -243,6 +249,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
         self.available = available
         self.editable = editable
         self.lockEnabled = lockEnabled
+        self.feature = feature
         self.observed = observed
         self.onLock = onLock
         self.onCommit = onCommit
@@ -252,7 +259,9 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
 
     package var body: some View {
         TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent) {
-            if let onLock {
+            if let feature {
+                feature
+            } else if let onLock {
                 TrainerLockButton(title: title, locked: locked, enabled: isEditable && lockEnabled, action: onLock)
             } else {
                 TrainerLockSlot()
@@ -271,7 +280,8 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
             )
             .id(observed)
         }
-        .opacity(supported ? (available ? 1 : theme.unavailableOpacity) : theme.disabledOpacity)
+        // A named feature can be armed while its live amount is unavailable.
+        .opacity(supported ? (available || feature != nil ? 1 : theme.unavailableOpacity) : theme.disabledOpacity)
     }
 }
 

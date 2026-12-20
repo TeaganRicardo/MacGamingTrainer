@@ -3,14 +3,15 @@ import TrainerCore
 
 extension DaveTheDiverModel {
     func observedText(_ key: DaveValue) -> String {
-        if key == .gameSpeed { return Self.numberText(desiredSpeed) }
+        if key == .gameSpeed { return DaveWorkbenchPercent.gameSpeed.editable(desiredSpeed) }
         guard let value = values[key] else { return "" }
+        if let field = DaveWorkbenchPercent.field(key) { return field.editable(value) }
         return Self.numberText(value)
     }
 
     static func numberText(_ value: Double) -> String {
-        value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never)
-            .precision(.fractionLength(0 ... 3)))
+        if let integer = Int(exactly: value) { return String(integer) }
+        return String(value)
     }
 
     func bounds(_ key: DaveValue) -> ClosedRange<Double> {
@@ -21,20 +22,17 @@ extension DaveTheDiverModel {
         case .magazine: min(999, max(baseRounds, values[.rounds] ?? 0))...999
         case .traps: (active.contains("infiniteTraps") ? 1 : 0)...99
         case .drones: (active.contains("infiniteDrones") ? 1 : 0)...99
-        case .swimSpeed, .gameSpeed: 0.1...5
-        case .damageMultiplier: 0.1...100
+        case .swimSpeed, .gameSpeed, .damageMultiplier, .breathTime, .lootPrice, .cargoPrice, .battery, .stamina:
+            DaveWorkbenchPercent.encodedBounds(key, active: active)
         case .itemCount: (active.contains("infiniteItems") ? 2 : 1)...99
         case .depthBonus: 0...1000
         case .hitGrace: 0...60
-        case .breathTime, .lootPrice, .cargoPrice: 0.1...10
         case .carryCapacity: 1...9999
         case .gold, .bei, .followers, .tips, .otherSales: 0...9_999_999
         case .chefFlame, .research, .trust, .likes: 0...999_999
         case .serving: 1...9999
         case .charm: 0...9999
         case .wasabi: (active.contains("infiniteWasabi") ? 1 : 0)...max(1, maxWasabi)
-        case .battery: (active.contains("infiniteBattery") ? 0.01 : 0)...100
-        case .stamina: (active.contains("infiniteStamina") ? 0.01 : 0)...1
         }
     }
 
@@ -63,6 +61,16 @@ extension DaveTheDiverModel {
         guard generation == editGeneration, input.changed else { return current }
         if let reason = valueReason(key) {
             return input.rejected(message: localization.string(reason), restoring: current)
+        }
+        if let field = DaveWorkbenchPercent.field(key, active: active) {
+            do {
+                let encoded = try field.parse(input.text)
+                setValue(key, encoded)
+            } catch {
+                let issue = field.rejection(error as? TrainerPercentField.InputError ?? .invalid)
+                return input.rejected(message: localization.string(issue), restoring: current)
+            }
+            return key == .gameSpeed ? field.editable(desiredSpeed) : current
         }
         let range = bounds(key)
         let raw = input.text.trimmingCharacters(in: .whitespacesAndNewlines)

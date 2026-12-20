@@ -11,7 +11,9 @@ final class DaveTheDiverModel: TrainerHostModel {
     let switches = Dictionary(uniqueKeysWithValues: DaveTheDiverCheats.toggles.map { ($0.id, DaveSwitch()) })
     private(set) var locked: Set<DaveValue> = []
     private(set) var readOnly: Set<DaveValue> = []
-    private(set) var desiredSpeed: Double = 1
+    private var acknowledgedSpeed: Double = 1
+    private var pendingSpeed: TrainerDesiredIntents<Double>?
+    var desiredSpeed: Double { pendingSpeed?.visible ?? acknowledgedSpeed }
     private(set) var settingsAvailable = true
     @ObservationIgnored private var runtimeLog = DaveRuntimeLog()
     var numericControlsExpanded = false
@@ -21,6 +23,9 @@ final class DaveTheDiverModel: TrainerHostModel {
     private(set) var editGeneration: UInt64 = 0
     @ObservationIgnored private var sceneGeneration: Int?
     var showShortcuts = false
+    var showDiagnostics = false
+    private(set) var diagnosticsBusy = false
+    private(set) var diagnosticsError: TrainerTextToken?
     var shortcuts = DaveTheDiverShortcutStore.make()
     var registrationFailure: TrainerHotkeyRegistrationFailure?
     @ObservationIgnored lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] failure in
@@ -287,8 +292,13 @@ final class DaveTheDiverModel: TrainerHostModel {
         guard valueReason(key) == nil, bounds(key).contains(value),
               !key.usesIntegers || Int(exactly: value) != nil else { return }
         if key == .gameSpeed {
-            send(.setGameSpeed, operation: key.definition.label.rawKey, params: ["value": value])
-        } else if values[key] != value {
+            guard Float(desiredSpeed) != Float(value) else { return }
+            let id = TrainerDesiredIntents.enqueue(value, in: &pendingSpeed, acknowledged: acknowledgedSpeed)
+            send(.setGameSpeed, operation: key.definition.label.rawKey, params: ["value": value]) { [weak self] in
+                guard let self else { return }
+                TrainerDesiredIntents.settle(id, in: &pendingSpeed)
+            }
+        } else if let observed = values[key], Float(observed) != Float(value) {
             send(.setValue, operation: key.definition.label.rawKey, params: ["field": key.rawValue, "value": value])
         }
     }
@@ -359,12 +369,28 @@ final class DaveTheDiverModel: TrainerHostModel {
         )
     }
 
-    func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
+    func openDiagnostics() {
         guard unavailableReason(.diagnostics) == nil else { return }
+        showDiagnostics = true
+        runDiagnostics()
+    }
+
+    func runDiagnostics() { requestDiagnostics(export: false, saveHandler: nil) }
+
+    func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
+        requestDiagnostics(export: true, saveHandler: saveHandler)
+    }
+
+    private func requestDiagnostics(export: Bool, saveHandler: TrainerDiagnosticsService.ExportSaveHandler?) {
+        guard !diagnosticsBusy, unavailableReason(.diagnostics) == nil else { return }
+        diagnosticsBusy = true
+        diagnosticsError = nil
+        let target = services.targetObservation
         services.session.send(
-            DaveTheDiverCommand.diagnostics, connected: connected, operation: "daveTheDiver.diagnostics.export",
+            DaveTheDiverCommand.diagnostics, connected: connected,
+            operation: export ? "daveTheDiver.diagnostics.export" : "daveTheDiver.diagnostics.title",
             announceSuccess: false, reply: { [weak self] reply in
-                guard let self else { return }
+                guard export, let self else { return }
                 services.exportDiagnosticReply(reply, report: { payload in
                     guard var report = payload["diagnostics"] as? [String: Any] else { return nil }
                     report["gameRunning"] = self.gameRunning
@@ -372,6 +398,14 @@ final class DaveTheDiverModel: TrainerHostModel {
                     report["liveControlsAvailable"] = self.connected && self.connectionMode != .offlineOnly
                     return report
                 }, saveHandler: saveHandler)
+            }, completion: { [weak self] success in
+                guard let self else { return }
+                diagnosticsBusy = false
+                if target != services.targetObservation {
+                    diagnosticsError = .init(key: "host.diagnostics.targetChanged")
+                } else if !success, !backendStatus.error.isEmpty {
+                    diagnosticsError = .init(key: backendStatus.error, arguments: backendStatus.errorArguments)
+                }
             }
         )
     }
@@ -380,8 +414,11 @@ final class DaveTheDiverModel: TrainerHostModel {
         if let pid = payload["pid"] as? Int, pid != services.targetObservation.processIdentifier.map(Int.init) { return }
         let desired = (payload["desired"] as? [String]).map(Set.init)
         if let enabled = payload["settingsAvailable"] as? Bool { settingsAvailable = enabled }
-        if let rate = (payload["desiredSpeed"] as? NSNumber)?.doubleValue, (0.1...5).contains(rate),
-           rate != desiredSpeed { desiredSpeed = rate }
+        if let raw = payload["desiredSpeed"] as? NSNumber, let rate = DaveWorkbenchPercent.reading(raw),
+           bounds(.gameSpeed).contains(rate), rate != acknowledgedSpeed {
+            acknowledgedSpeed = rate
+            pendingSpeed?.acknowledged = rate
+        }
         if let present = payload["liveAvailable"] as? Bool,
            let attached = payload["connected"] as? Bool {
             if present || payload["pid"] != nil {
@@ -420,7 +457,8 @@ final class DaveTheDiverModel: TrainerHostModel {
             var next = [DaveValue: Double]()
             if connected, let readings = payload["values"] as? [String: NSNumber] {
                 for (name, raw) in readings {
-                    if let key = DaveValue(rawValue: name), raw.doubleValue.isFinite { next[key] = raw.doubleValue }
+                    guard let key = DaveValue(rawValue: name), raw.doubleValue.isFinite else { continue }
+                    next[key] = key.usesIntegers ? raw.doubleValue : DaveWorkbenchPercent.reading(raw)
                 }
             }
             if values != next { values = next }

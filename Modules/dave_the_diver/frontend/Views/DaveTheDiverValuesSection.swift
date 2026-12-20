@@ -19,8 +19,8 @@ struct DaveTheDiverValuesSection: View {
         } content: {
             VStack(spacing: 0) {
                 TrainerMetricGrid {
-                    vital(.oxygenLevel, .oxygenCapacity, lock: .oxygen, tint: theme.metricTint(.vitality))
-                    vital(.rounds, .magazine, lock: .ammo, tint: theme.metricTint(.charge))
+                    vital(.oxygenLevel, .oxygenCapacity, toggle: .oxygen, tint: theme.metricTint(.vitality))
+                    vital(.rounds, .magazine, toggle: .ammo, tint: theme.metricTint(.charge))
                     metric(.carryCapacity, theme.metricTint(.capacity))
                     metric(.gold, theme.metricTint(.currency))
                 }
@@ -36,19 +36,19 @@ struct DaveTheDiverValuesSection: View {
                         metric(.otherSales, theme.metricTint(.economy))
                         metric(.serving, theme.metricTint(.mobility))
                         metric(.charm, theme.metricTint(.chance))
-                        amount(.wasabi, lock: .infiniteWasabi, tint: theme.metricTint(.recovery))
-                        amount(.stamina, lock: .infiniteStamina, tint: theme.metricTint(.energy))
-                        amount(.drones, lock: .infiniteDrones, tint: theme.metricTint(.capacity))
-                        amount(.traps, lock: .infiniteTraps, tint: theme.metricTint(.precision))
-                        amount(.battery, lock: .infiniteBattery, tint: theme.metricTint(.energy))
-                        amount(.itemCount, lock: .infiniteItems, tint: theme.metricTint(.capacity))
-                        multiplier(.damageMultiplier, theme.metricTint(.impact))
-                        multiplier(.swimSpeed, theme.metricTint(.mobility))
+                        metric(.wasabi, theme.metricTint(.recovery), toggle: .infiniteWasabi)
+                        metric(.stamina, theme.metricTint(.energy), toggle: .infiniteStamina)
+                        metric(.drones, theme.metricTint(.capacity), toggle: .infiniteDrones)
+                        metric(.traps, theme.metricTint(.precision), toggle: .infiniteTraps)
+                        metric(.battery, theme.metricTint(.energy), toggle: .infiniteBattery)
+                        metric(.itemCount, theme.metricTint(.capacity), toggle: .infiniteItems)
+                        metric(.damageMultiplier, theme.metricTint(.impact))
+                        metric(.swimSpeed, theme.metricTint(.mobility))
                         metric(.depthBonus, theme.metricTint(.reach))
                         metric(.hitGrace, theme.metricTint(.protection))
-                        multiplier(.breathTime, theme.metricTint(.duration))
-                        multiplier(.lootPrice, theme.metricTint(.economy))
-                        multiplier(.cargoPrice, theme.metricTint(.economy))
+                        metric(.breathTime, theme.metricTint(.duration))
+                        metric(.lootPrice, theme.metricTint(.economy))
+                        metric(.cargoPrice, theme.metricTint(.economy))
                     }
                     .padding(.top, 12)
                 }
@@ -73,57 +73,61 @@ struct DaveTheDiverValuesSection: View {
         return { model.finishEdit(key, generation: generation, input: $0, localization: localization) }
     }
 
-    private func vital(_ key: DaveValue, _ max: DaveValue, lock: DaveShortcut, tint: Color) -> some View {
-        let toggle = DaveTheDiverCheats.catalog.definition(id: lock.rawValue)!
+    private func featureControl(_ action: DaveShortcut) -> TrainerMetricFeatureSwitch {
+        let toggle = DaveTheDiverCheats.catalog.definition(id: action.rawValue)!
         let generation = model.editGeneration
+        let state = model.featurePresentation(toggle).trainerControlState(using: theme, localization: localization)
+        return TrainerMetricFeatureSwitch(title: toggle.label.resolve(using: localization), state: state,
+                                          help: toggle.help?.resolve(using: localization) ?? "") {
+            guard generation == model.editGeneration else { return }
+            model.toggle(toggle)
+        }
+    }
+
+    private func vital(_ key: DaveValue, _ max: DaveValue, toggle action: DaveShortcut, tint: Color) -> some View {
         return TrainerVitalMetricCard(
             title: key.definition.label.resolve(using: localization), icon: key.icon, tint: tint,
             current: draft(key), maximum: draft(max), focus: $focused,
             currentField: key, onCurrentCommit: completion(key), onMaximumCommit: completion(max), maximumField: max,
-            locked: model.switches[toggle.id]?.active == true, editable: model.valueReason(key) == nil,
-            maximumFieldEnabled: model.valueReason(max) == nil, lockEditable: model.values[key] != nil && model.featureReason(toggle.id) == nil,
-            currentObserved: model.values[key] != nil,
-            maximumObserved: model.values[max] != nil,
-            onLock: { if generation == model.editGeneration { model.toggle(toggle) } })
+            editable: model.valueReason(key) == nil, maximumFieldEnabled: model.valueReason(max) == nil,
+            feature: featureControl(action),
+            currentObserved: model.values[key] != nil, maximumObserved: model.values[max] != nil)
         .environment(\.trainerUnavailableFieldHelp, model.valueReason(key).map { localization.string($0) })
     }
 
-    private func amount(_ key: DaveValue, lock: DaveShortcut, tint: Color) -> some View {
-        let toggle = DaveTheDiverCheats.catalog.definition(id: lock.rawValue)!
+    private func metric(_ key: DaveValue, _ tint: Color, toggle action: DaveShortcut? = nil) -> some View {
         let generation = model.editGeneration
+        let title = key.definition.label.resolve(using: localization)
         let issue = model.valueReason(key)
-        return TrainerAmountMetricCard(
-            title: key.definition.label.resolve(using: localization), icon: key.icon, tint: tint,
-            text: draft(key), focus: $focused, focusValue: key, locked: model.switches[toggle.id]?.active == true,
-            editable: issue == nil, lockEditable: model.values[key] != nil && model.featureReason(toggle.id) == nil, observed: model.values[key] != nil,
-            onLock: { if generation == model.editGeneration { model.toggle(toggle) } }, onCommit: completion(key))
-        .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
-        .help(key.definition.help?.resolve(using: localization) ?? "")
-    }
-
-    private func multiplier(_ key: DaveValue, _ tint: Color) -> some View {
-        let issue = model.valueReason(key)
-        let generation = model.editGeneration
-        return TrainerStatMetricCard(
-            title: key.definition.label.resolve(using: localization), icon: key.icon, tint: tint,
-            text: model.values[key] == nil ? .constant("") : draft(key), focus: $focused, focusValue: key,
-            suffix: "×", locked: model.locked.contains(key), supported: true,
-            available: model.values[key] != nil, editable: issue == nil,
-            lockEnabled: model.unavailableReason(.setLock) == nil, observed: model.values[key] != nil,
-            onLock: { if generation == model.editGeneration { model.toggleLock(key) } }, onCommit: completion(key))
-        .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
-        .help(key.definition.help?.resolve(using: localization) ?? "")
-    }
-
-    private func metric(_ key: DaveValue, _ tint: Color) -> some View {
-        let generation = model.editGeneration
-        let issue = model.valueReason(key)
-        return TrainerAmountMetricCard(
-            title: key.definition.label.resolve(using: localization), icon: key.icon, tint: tint,
-            text: draft(key), focus: $focused, focusValue: key, locked: model.locked.contains(key),
-            editable: issue == nil, lockEditable: issue == nil && model.unavailableReason(.setLock) == nil,
-            observed: model.values[key] != nil,
-            onLock: { if generation == model.editGeneration { model.toggleLock(key) } }, onCommit: completion(key))
+        let observed = model.values[key] != nil
+        let enabled = model.unavailableReason(.setLock) == nil
+        let onLock = {
+            guard generation == model.editGeneration else { return }
+            model.toggleLock(key)
+        }
+        return Group {
+            if DaveWorkbenchPercent.field(key) != nil {
+                TrainerStatMetricCard(
+                    title: title, icon: key.icon, tint: tint,
+                    text: observed ? draft(key) : .constant(""), focus: $focused, focusValue: key, suffix: "%",
+                    accessibilityIdentifier: key.definition.label.rawKey,
+                    accessibilityLabel: localization.string("host.percent.accessibility", arguments: [title]),
+                    locked: model.locked.contains(key), supported: true, available: observed, editable: issue == nil,
+                    lockEnabled: enabled, feature: action.map(featureControl), observed: observed,
+                    onLock: action == nil ? onLock : nil, onCommit: completion(key))
+            } else if let action {
+                TrainerCounterMetricCard(
+                    title: title, icon: key.icon, tint: tint, text: draft(key), focus: $focused, focusValue: key,
+                    detail: nil, feature: featureControl(action), onCommit: completion(key),
+                    editable: issue == nil, observed: observed)
+            } else {
+                TrainerAmountMetricCard(
+                    title: title, icon: key.icon, tint: tint,
+                    text: draft(key), focus: $focused, focusValue: key, locked: model.locked.contains(key),
+                    editable: issue == nil, lockEnabled: enabled, observed: observed,
+                    onLock: onLock, onCommit: completion(key))
+            }
+        }
         .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
         .help(key.definition.help?.resolve(using: localization) ?? "")
     }

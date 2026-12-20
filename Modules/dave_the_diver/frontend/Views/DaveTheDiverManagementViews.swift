@@ -14,6 +14,26 @@ struct DaveTheDiverManagement: View {
     }
 }
 
+struct DaveTheDiverDiagnostics: View {
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    let model: DaveTheDiverModel
+
+    var body: some View {
+        let enabled = model.unavailableReason(.diagnostics) == nil
+        TrainerDiagnosticsView(
+            labels: .init(
+                title: localization.string("daveTheDiver.diagnostics.title"),
+                explanation: localization.string("daveTheDiver.diagnostics.explanation"),
+                refresh: localization.string("daveTheDiver.diagnostics.rerun"),
+                export: localization.string("daveTheDiver.diagnostics.export")),
+            checks: model.sources.map { TrainerDiagnosticEntry(check: $0, localization: localization) },
+            busy: model.diagnosticsBusy, canRefresh: enabled, canExport: enabled,
+            error: model.diagnosticsError.map { localization.string($0) } ?? "",
+            actions: .init(refresh: model.runDiagnostics, export: { model.exportDiagnostics() },
+                           dismiss: { model.showDiagnostics = false }))
+    }
+}
+
 struct DaveTheDiverShortcutSettings: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let model: DaveTheDiverModel

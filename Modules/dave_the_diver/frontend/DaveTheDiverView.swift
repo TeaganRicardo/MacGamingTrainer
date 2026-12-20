@@ -18,6 +18,9 @@ struct DaveTheDiverView: View {
         .sheet(isPresented: Bindable(model).showShortcuts) {
             DaveTheDiverShortcutSettings(model: model)
         }
+        .sheet(isPresented: Bindable(model).showDiagnostics) {
+            DaveTheDiverDiagnostics(model: model)
+        }
         .alert(title, isPresented: Binding(
             get: { model.confirmSetup != nil },
             set: { if !$0 { model.confirmSetup = nil } }

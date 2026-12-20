@@ -2,6 +2,12 @@ import Foundation
 import Observation
 import TrainerCore
 
+extension DaveTheDiverModel {
+    func featurePresentation(_ feature: TrainerCheatDefinition) -> TrainerFeaturePresentation {
+        switches[feature.id]!.presentation(connected: connected, issue: featureReason(feature.id))
+    }
+}
+
 /// Per-row observation keeps an in-flight switch from disabling or repainting
 /// the rest of the workbench. Only a verified snapshot can mark it active.
 @MainActor @Observable

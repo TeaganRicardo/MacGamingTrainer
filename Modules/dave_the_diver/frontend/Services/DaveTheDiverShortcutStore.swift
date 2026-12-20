@@ -43,10 +43,8 @@ extension DaveTheDiverModel {
         guard !showShortcuts, let action = DaveShortcut(rawValue: id) else { return }
         if action == .disableAll { disableAll(); return }
         if action == .decreaseGameSpeed || action == .increaseGameSpeed {
-            let speed = desiredSpeed
-            let step: Double = action == .decreaseGameSpeed ? -1 : 1
-            let range = bounds(.gameSpeed)
-            setValue(.gameSpeed, min(range.upperBound, max(range.lowerBound, ((speed * 10).rounded() + step) / 10)))
+            let points = action == .decreaseGameSpeed ? -10 : 10
+            setValue(.gameSpeed, DaveWorkbenchPercent.gameSpeed.offset(desiredSpeed, by: points))
             return
         }
         if let feature = DaveTheDiverCheats.catalog.definition(id: action.rawValue) { toggle(feature) }
