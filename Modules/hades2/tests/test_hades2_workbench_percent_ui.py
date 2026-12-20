@@ -142,6 +142,7 @@ def main():
                 ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                 ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+                ROOT / "tests/fixtures/swift/NativeSpeedDrag.swift",
                 FIXTURES / "WorkbenchPercentJourney.swift",
             ],
         )
