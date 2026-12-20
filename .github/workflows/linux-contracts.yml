@@ -45,8 +45,10 @@ jobs:
           lanes="$(jq -c '
             [
               (if index("core") == null then empty else {name: "core", key: "core", scopes: ["core"]} end),
-              (map(select(. != "core")) | select(length > 0) |
-                if length == 3 then {name: "modules", key: ("group+" + join("+")), scopes: .}
+              (map(select(. != "core")) |
+                range(0; length; 3) as $start | .[$start:$start + 3] |
+                if length == 3 then
+                  {name: ("modules: " + join("+")), key: ("group+" + join("+")), scopes: .}
                 else .[] | {name: ., key: ., scopes: [.]}
                 end)
             ]
