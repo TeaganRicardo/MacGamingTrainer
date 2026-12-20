@@ -751,6 +751,7 @@ def check_workbench_percent_writes(binary, work):
     harness = Harness(binary, work)
     overlay = harness.overlay
     vectors = (
+        ("gameSpeed", 15, ((0.25, 25), (3, 300), (1.25, 125)), (0, 0.24, 3.01)),
         ("movementSpeed", 153, ((0.25, 25), (3, 300), (1.25, 125)), (0.24, 3.01)),
         ("damageMultiplier", 154, ((0.25, 25), (3, 300), (1.25, 125)), (0.24, 3.01)),
         ("cellsMultiplier", 155, ((20, 20), (1, 1), (2, 2)), (0, 1.5, 21)),
@@ -801,9 +802,9 @@ def check_workbench_percent_writes(binary, work):
 
         # Start from a distinctly different readback, not a batch that merely
         # echoes scalar writes. A passive read can't change the observed state.
-        native = {"movementSpeed": 1, "damageMultiplier": 1, "cellsMultiplier": 1,
+        native = {"gameSpeed": 1, "movementSpeed": 1, "damageMultiplier": 1, "cellsMultiplier": 1,
                   **dict.fromkeys(chances, -1)}
-        first = {"movementSpeed": 1.25, "damageMultiplier": 1.25, "cellsMultiplier": 2, **chances}
+        first = {"gameSpeed": 0.25, "movementSpeed": 1.25, "damageMultiplier": 1.25, "cellsMultiplier": 2, **chances}
         harness.ok("live_disable", resetDesired=True)
         expect_preference_state(native, pending=False)
         stage(first)
@@ -815,7 +816,7 @@ def check_workbench_percent_writes(binary, work):
         # The count contributes one (unlike the single edit's two); zero
         # chances and native chances must not share the same encoding.
         call = packet(applied, 142, (1 << 24) | (1 << 17),
-                      target=100 | (125 << 9) | (125 << 18),
+                      target=25 | (125 << 9) | (125 << 18),
                       payload=struct.pack("<i", (1 << 7) | (101 << 14)).hex())
         assert call["method"] == "live_apply_preferences" and type(call["value"]) is int, call
         expect_values(values(applied["result"]["live"]), first)
@@ -827,7 +828,7 @@ def check_workbench_percent_writes(binary, work):
         expect_preference_state(first, pending=True)
         overlay.post[142] = lambda state: state.fields.update(damageMultiplier=1.25)
         unknown = harness.fail("live_apply_preferences", "outcome_unknown", pid=1234, runId=12)
-        packet(unknown, 142, (2 << 24) | (1 << 17), target=100 | (175 << 9) | (225 << 18),
+        packet(unknown, 142, (2 << 24) | (1 << 17), target=25 | (175 << 9) | (225 << 18),
                payload=struct.pack("<i", (1 << 7) | (101 << 14)).hex())
         assert unknown["error"]["presentation"] == "deadcells.live.unknownOutcome", unknown
         for command, params in (
