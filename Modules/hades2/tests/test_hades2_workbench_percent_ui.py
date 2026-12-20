@@ -157,6 +157,8 @@ def main():
         if result.returncode != 0:
             raise SystemExit(result.stdout + "\n" + result.stderr)
         assert "hades2_native_workbench_percent_ok" in result.stdout, result.stdout
+        if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
+            assert "hades2_native_speed_preview_return_no_write_ok" in result.stdout.splitlines(), result.stdout
         print(result.stdout.strip())
 
 

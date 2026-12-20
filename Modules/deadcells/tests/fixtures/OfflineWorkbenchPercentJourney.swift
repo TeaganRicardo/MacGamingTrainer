@@ -169,34 +169,38 @@ import SwiftUI
         typeSpeed("175%").doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         refresh()
         precondition(speedField()?.stringValue == "25" && speedDescription() == "25%" && speedWrites() == [0.25])
-        for language in [TrainerPresentationLanguage.en, .zhCN] {
-            localization.language = language
-            wait("25% speed did not mount in \(language.rawValue)") {
-                speedField()?.stringValue == "25" && speedDescription() == "25%"
+        if canActivateHostedSpeedFixture {
+            for language in [TrainerPresentationLanguage.en, .zhCN] {
+                localization.language = language
+                wait("25% speed did not mount in \(language.rawValue)") {
+                    speedField()?.stringValue == "25" && speedDescription() == "25%"
+                }
+                let mapping = TrainerSliderMapping.wholeGameSpeed
+                previewNativeSpeedDrag(in: window, sliderFrame: { speedSlider()?.frame ?? .zero },
+                    from: mapping.position(for: 0.25), to: mapping.position(for: 0.5),
+                    describe: {
+                        "locale=\(language.rawValue) input=\(speedField()?.stringValue ?? "nil") AX=\(speedDescription() ?? "nil") observed=\(model.settings.acknowledgedGameSpeed) wire=\(speedWrites())"
+                    },
+                    verifyAway: {
+                        wait("native 50% speed preview missing in \(language.rawValue)") {
+                            speedField()?.stringValue == "50" && speedDescription() == "50%"
+                        }
+                        precondition(!model.busy && model.settings.acknowledgedGameSpeed == 0.25 && speedWrites() == [0.25],
+                                     "Dead Cells wrote before releasing the speed preview")
+                    },
+                    verifyReturn: {
+                        wait("native Dead Cells speed drag did not return to its 25% start") {
+                            speedField()?.stringValue == "25" && speedDescription() == "25%"
+                        }
+                    })
+                refresh()
+                precondition(model.settings.acknowledgedGameSpeed == 0.25 && speedWrites() == [0.25],
+                             "releasing at the starting point wrote Dead Cells speed")
             }
-            let mapping = TrainerSliderMapping.wholeGameSpeed
-            previewNativeSpeedDrag(in: window, sliderFrame: { speedSlider()?.frame ?? .zero },
-                from: mapping.position(for: 0.25), to: mapping.position(for: 0.5),
-                describe: {
-                    "locale=\(language.rawValue) input=\(speedField()?.stringValue ?? "nil") AX=\(speedDescription() ?? "nil") observed=\(model.settings.acknowledgedGameSpeed) wire=\(speedWrites())"
-                },
-                verifyAway: {
-                    wait("native 50% speed preview missing in \(language.rawValue)") {
-                        speedField()?.stringValue == "50" && speedDescription() == "50%"
-                    }
-                    precondition(!model.busy && model.settings.acknowledgedGameSpeed == 0.25 && speedWrites() == [0.25],
-                                 "Dead Cells wrote before releasing the speed preview")
-                },
-                verifyReturn: {
-                    wait("native Dead Cells speed drag did not return to its 25% start") {
-                        speedField()?.stringValue == "25" && speedDescription() == "25%"
-                    }
-                })
-            refresh()
-            precondition(model.settings.acknowledgedGameSpeed == 0.25 && speedWrites() == [0.25],
-                         "releasing at the starting point wrote Dead Cells speed")
+            print("deadcells_native_speed_preview_return_no_write_ok")
+        } else {
+            print("native_speed_preview_not_run_outside_hosted_fixture")
         }
-        print("deadcells_native_speed_preview_return_no_write_ok")
         let slider = speedSlider()!.object
         let increment = NSSelectorFromString("accessibilityPerformIncrement")
         typealias Increment = @convention(c) (AnyObject, Selector) -> Bool

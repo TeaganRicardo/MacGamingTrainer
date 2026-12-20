@@ -6,6 +6,11 @@ private enum FixtureSpeedPointer {
     static var eventNumber = 0
 }
 
+var canActivateHostedSpeedFixture: Bool {
+    let environment = ProcessInfo.processInfo.environment
+    return environment["GITHUB_ACTIONS"] == "true" && environment["RUNNER_ENVIRONMENT"] == "github-hosted"
+}
+
 /// Route one complete pointer gesture to a disposable AppKit fixture window.
 /// No device event is posted. The caller observes both in-progress previews
 /// before the pointer is released at the original, unchanged position.
@@ -14,16 +19,26 @@ func previewNativeSpeedDrag(in window: NSWindow, sliderFrame: () -> NSRect,
                             from start: Double, to destination: Double,
                             describe: () -> String,
                             verifyAway: () -> Void, verifyReturn: () -> Void) {
+    precondition(canActivateHostedSpeedFixture, "only a disposable hosted fixture may become active")
     let origin = window.frame.origin
     let wasVisible = window.isVisible
+    let originalPolicy = NSApp.activationPolicy()
     let offscreen = NSPoint(x: -10_000, y: -10_000)
+    precondition(NSApp.setActivationPolicy(.accessory), "could not promote the fixture activation policy")
     window.setFrameOrigin(offscreen)
-    window.orderBack(nil)
+    NSApp.activate()
+    window.makeKeyAndOrderFront(nil)
     window.setFrameOrigin(offscreen)
+    let focusDeadline = Date().addingTimeInterval(2)
+    while (!NSApp.isActive || !window.isKeyWindow) && Date() < focusDeadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+    precondition(NSApp.isActive && window.isKeyWindow, "offscreen fixture did not become the active key window")
     window.contentView?.layoutSubtreeIfNeeded()
     defer {
         if !wasVisible { window.orderOut(nil) }
         window.setFrameOrigin(origin)
+        _ = NSApp.setActivationPolicy(originalPolicy)
     }
     let frame = sliderFrame()
     precondition(!frame.isEmpty, "the native speed slider has no frame")
@@ -52,7 +67,18 @@ func previewNativeSpeedDrag(in window: NSWindow, sliderFrame: () -> NSRect,
         let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, eventNumber: sequence, clickCount: 1, pressure: 1)!
-        NSApp.sendEvent(event)
+        // Use only this process's AppKit queue. Dequeuing records the
+        // current event before normal responder dispatch.
+        let masks: [NSEvent.EventType: NSEvent.EventTypeMask] = [
+            .leftMouseDown: .leftMouseDown, .leftMouseDragged: .leftMouseDragged, .leftMouseUp: .leftMouseUp,
+        ]
+        NSApp.postEvent(event, atStart: true)
+        guard let dequeued = NSApp.nextEvent(matching: masks[type]!, until: Date().addingTimeInterval(1),
+                                             inMode: .default, dequeue: true),
+              dequeued.windowNumber == window.windowNumber && dequeued.eventNumber == sequence else {
+            preconditionFailure("fixture event was not dequeued to its own window")
+        }
+        NSApp.sendEvent(dequeued)
     }
     send(.leftMouseDown, at: down)
     RunLoop.main.run(until: Date().addingTimeInterval(0.05))
