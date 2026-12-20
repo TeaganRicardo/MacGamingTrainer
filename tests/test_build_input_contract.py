@@ -245,7 +245,8 @@ Path(arg("--output-partial-info-plist")).write_bytes(plistlib.dumps({
         actool.chmod(0o755)
         cache = root / "cache"
 
-        def build(name, inputs=b"same inputs", sdk="MacOSX.sdk", minimum="26.0", accent="AccentColor", cached=True):
+        def build(name, inputs=b"same inputs", sdk="MacOSX.sdk", minimum="26.0", accent="AccentColor",
+                  cached=True, toolchain="xcode-a/sdk-a"):
             staging = root / name
             catalog = staging / "Assets.xcassets"
             catalog.mkdir(parents=True)
@@ -253,7 +254,7 @@ Path(arg("--output-partial-info-plist")).write_bytes(plistlib.dumps({
             resources = staging / "App.app/Contents/Resources"
             resources.mkdir(parents=True)
             info = staging / "partial.plist"
-            env = dict(os.environ, ACTOOL_CALLS=str(count))
+            env = dict(os.environ, ACTOOL_CALLS=str(count), MGT_BUILD_APP_ASSET_TOOLCHAIN=toolchain)
             env.pop("MGT_BUILD_APP_ASSET_CACHE_DIR", None)
             if cached:
                 env["MGT_BUILD_APP_ASSET_CACHE_DIR"] = str(cache)
@@ -270,6 +271,11 @@ Path(arg("--output-partial-info-plist")).write_bytes(plistlib.dumps({
             return run.stdout.strip()
 
         assert build("unified") == "MGT_APP_ASSET_CACHE miss"
+        baseline, = cache.iterdir()
+        # Simulate an Actions archive restored into a different runner temp path.
+        restored = root / "runner-restored-assets"
+        shutil.copytree(cache, restored)
+        cache = restored
         for diagnostic in ("diagnostic-a", "diagnostic-b", "diagnostic-c"):
             assert build(diagnostic) == "MGT_APP_ASSET_CACHE hit"
         assert count.read_text().splitlines() == ["compile"]
@@ -278,9 +284,16 @@ Path(arg("--output-partial-info-plist")).write_bytes(plistlib.dumps({
         assert build("new-sdk", sdk="MacOSX-next.sdk") == "MGT_APP_ASSET_CACHE miss"
         assert build("new-deployment", minimum="27.0") == "MGT_APP_ASSET_CACHE miss"
         assert build("new-accent", accent="Blue") == "MGT_APP_ASSET_CACHE miss"
+        assert build("new-xcode-build", toolchain="xcode-b/sdk-a") == "MGT_APP_ASSET_CACHE miss"
+        assert build("new-sdk-build", toolchain="xcode-a/sdk-b") == "MGT_APP_ASSET_CACHE miss"
+        (cache / baseline.name / "resources/Assets.car").write_bytes(b"corrupt cached output")
+        assert build("corrupt-restored", cached=True) == "MGT_APP_ASSET_CACHE miss"
+        assert build("repaired-restored") == "MGT_APP_ASSET_CACHE hit"
+        actool.write_text(actool.read_text() + "\n# changed compiler at the same path\n")
+        assert build("new-actool-at-the-same-path") == "MGT_APP_ASSET_CACHE miss"
         assert build("cold-release", cached=False) == ""
-        assert count.read_text().splitlines() == ["compile"] * 6
-        assert len(list(cache.iterdir())) == 5
+        assert count.read_text().splitlines() == ["compile"] * 10
+        assert len(list(cache.iterdir())) == 8
 
 
 def test_build_identity_checkout_states():
