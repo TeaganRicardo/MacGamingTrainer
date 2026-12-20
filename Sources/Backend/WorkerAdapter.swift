@@ -52,6 +52,35 @@ struct WorkerReply: WorkerResponse {
     }
 }
 
+/// The shipped Hades modules share offline inventory and newer-profile
+/// management. Their mixed live/detached load replies remain module-owned.
+struct OfflineProfileMetadataResponse: WorkerResponse {
+    private struct Body: Codable {
+        let profiles: [BackendProfileEntry]?
+        let saved: Bool?
+        let deleted: Bool?
+        let name: String?
+        let profileBytes: String?
+    }
+
+    let reply: WorkerReply
+
+    func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
+        let payload = reply.payload
+        let rows = try (payload["profiles"] as? [[String: Any]])?.map { row -> BackendProfileEntry in
+            guard let id = row["id"] as? String, let name = row["name"] as? String,
+                  let updatedAt = row["updatedAt"] as? String else { throw CocoaError(.fileReadCorruptFile) }
+            return BackendProfileEntry(id: id, name: name, updatedAt: updatedAt,
+                newerSchemaVersion: row["newerSchemaVersion"] as? String,
+                newerPayloadVersion: row["newerPayloadVersion"] as? String,
+                shortcuts: try (row["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init))
+        }
+        let body = Body(profiles: rows, saved: payload["saved"] as? Bool, deleted: payload["deleted"] as? Bool,
+                        name: payload["name"] as? String, profileBytes: payload["profileBytes"] as? String)
+        return try TypedWorkerReply(body: body, target: BackendTargetScope(evidence: reply.target)).encode(id: id, identity: identity)
+    }
+}
+
 typealias WorkerFailure = BackendFailure
 
 extension BackendFailure: Error {

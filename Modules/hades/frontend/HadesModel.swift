@@ -495,6 +495,16 @@ final class HadesModel: TrainerHostModel {
         }
     }
 
+    func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
+        guard let command = BackendManagementCommand(rawValue: reply.command),
+              [.listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile].contains(command),
+              let inventory = reply.decodeManagementResult(BackendProfileInventory.self),
+              let payload = reply.result else { return false }
+        applyBackendPayload(payload, acceptsTargetObservation: reply.isForCurrentTarget,
+                            profileEntries: inventory.profiles.map(TrainerProfileEntry.init(wire:)))
+        return true
+    }
+
     func applyStaleBackendPayload(_ payload: [String: Any]) {
         applyBackendPayload(payload, acceptsTargetObservation: false)
     }
@@ -503,10 +513,11 @@ final class HadesModel: TrainerHostModel {
         applyBackendPayload(payload, acceptsTargetObservation: true)
     }
 
-    private func applyBackendPayload(_ payload: [String: Any], acceptsTargetObservation: Bool) {
+    private func applyBackendPayload(_ payload: [String: Any], acceptsTargetObservation: Bool,
+                                     profileEntries: [TrainerProfileEntry]? = nil) {
         let catalogPayload = payload["catalog"] != nil
         do {
-            try decode(payload, acceptsTargetObservation: acceptsTargetObservation)
+            try decode(payload, acceptsTargetObservation: acceptsTargetObservation, profileEntries: profileEntries)
             // Only the same kind of payload proves its failure resolved.
             if catalogPayload { boons.catalogIssue = nil }
             else if acceptsTargetObservation && payload["connected"] != nil { observationIssue = nil }
@@ -522,9 +533,10 @@ final class HadesModel: TrainerHostModel {
         }
     }
 
-    private func decode(_ payload: [String: Any], acceptsTargetObservation: Bool) throws {
+    private func decode(_ payload: [String: Any], acceptsTargetObservation: Bool,
+                        profileEntries: [TrainerProfileEntry]?) throws {
         let data = try JSONSerialization.data(withJSONObject: payload)
-        try profileSection.applyReply(payload, applyShortcuts: { management.shortcuts.applyProfile($0) }, installShortcuts: {
+        try profileSection.applyReply(payload, profileEntries: profileEntries, applyShortcuts: { management.shortcuts.applyProfile($0) }, installShortcuts: {
             management.shortcutRevision += 1
             installShortcuts()
         })
