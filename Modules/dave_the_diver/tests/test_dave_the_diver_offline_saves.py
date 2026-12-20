@@ -21,13 +21,20 @@ with tempfile.TemporaryDirectory(prefix="dave-offline-") as scratch:
     binaries = Path(subprocess.check_output(
         ["swift", "build", *options, "--show-bin-path"], env=build_environment, text=True,
     ).strip())
-    bundle = binaries / "MacGamingTrainerPackageTests.xctest"
+    aggregate = binaries / "MacGamingTrainerPackageTests.xctest"
     selector = "DaveOfflineSaveTests.DaveOfflineSaveTests/testSyntheticSnapshotLabelsAndRestore"
     if sys.platform == "darwin":
+        # SwiftBuild emits a target bundle; the native builder emits the
+        # package bundle. The scratch directory is fresh for each invocation.
+        candidates = [p for p in (binaries / "DaveOfflineSaveTests.xctest", aggregate) if p.is_dir()]
+        if len(candidates) != 1:
+            raise RuntimeError(f"Expected one Dave Save test bundle in {binaries}, found {len(candidates)}")
         xctest = subprocess.check_output(["xcrun", "--find", "xctest"], text=True).strip()
-        command = [xctest, "-XCTest", selector, bundle]
+        command = [xctest, "-XCTest", selector, candidates[0]]
     else:
-        command = [bundle, selector]
+        if not aggregate.is_file():
+            raise RuntimeError(f"Dave Save test executable was not built: {aggregate}")
+        command = [aggregate, selector]
     # Run the built test directly: the watchdog owns the process that exercises
     # the fixture, not a SwiftPM parent that starts it later.
     result = launch_fixture(
