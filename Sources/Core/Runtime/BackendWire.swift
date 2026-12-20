@@ -105,6 +105,14 @@ struct BackendHello: Codable {
     let backendVersion: String
     let hostProtocolVersion: Int
     let game: BackendFields
+
+    func matches(gameID: String, protocolVersion: Int) -> Bool {
+        !backendVersion.isEmpty && hostProtocolVersion == protocolVersion && game["id"] == .string(gameID)
+    }
+
+    struct Read: Decodable {
+        let result: BackendHello
+    }
 }
 
 /// Open module data retains signed and unsigned 64-bit integers without a Double round trip.

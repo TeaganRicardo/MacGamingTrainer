@@ -21,6 +21,25 @@ for raw in sys.stdin:
         continue
     if game == 'exit':
         sys.exit(7)
+    if game.startswith('hello-'):
+        assert cmd == 'hello' and req['params'] == {}
+        greeting = {'backendVersion':'1.0', 'hostProtocolVersion':6,
+                    'game':{'id':game, 'displayName':'Legacy peer'}, 'futureField':{'ignored':True}}
+        if game == 'hello-empty':
+            greeting = {}
+        elif game == 'hello-invalid-version':
+            greeting['hostProtocolVersion'] = '6'
+        elif game == 'hello-body-mismatch':
+            greeting['hostProtocolVersion'] = 7
+        elif game == 'hello-wrong-module':
+            greeting['game']['id'] = 'other'
+        elif game == 'hello-null-game':
+            greeting['game'] = None
+        elif game == 'hello-blank-version':
+            greeting['backendVersion'] = ''
+        print(json.dumps({'type':'result', 'id':rid, 'protocolVersion':6, 'moduleProtocolVersion':1,
+                          'gameID':game, 'ok':True, 'result':greeting}), flush=True)
+        continue
     def reply(reply_id):
         print(json.dumps({
             'type':'result', 'id':reply_id, 'protocolVersion':99 if game == 'mismatch' else 6,

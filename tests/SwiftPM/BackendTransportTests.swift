@@ -126,6 +126,23 @@ final class BackendTransportTests: XCTestCase {
     }
 
     @MainActor
+    func testDevelopmentGreetingChecksLegacyVersionOneBody() async throws {
+        // A valid envelope alone cannot establish compatibility.
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        for (game, succeeds) in [("hello-v1", true), ("hello-empty", false), ("hello-invalid-version", false),
+                                 ("hello-body-mismatch", false), ("hello-wrong-module", false),
+                                 ("hello-null-game", false), ("hello-blank-version", false)] {
+            let probe = try Probe(worker: worker, game: game)
+            var accepted: Bool?
+            probe.client.sendHello { accepted = $0 }
+            let completed = await transportWait(transportWaitBudget) { accepted != nil }
+            await probe.stopAndWait()
+            XCTAssertTrue(completed, "\(game) did not complete")
+            XCTAssertEqual(accepted, succeeds, "\(game) greeting compatibility changed")
+        }
+    }
+
+    @MainActor
     func testWrongReplyIDDoesNotReplaceOutstandingRequest() async throws {
         // A wrong request ID is ignored; the correct reply can still complete the request.
         let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
