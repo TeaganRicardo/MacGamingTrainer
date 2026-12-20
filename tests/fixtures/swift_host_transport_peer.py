@@ -45,7 +45,13 @@ if Path(__file__).name in invalid_replies:
     sys.stdin.read()
     raise SystemExit(0)
 
-inline_bytes = json.loads((directory / "session.json").read_bytes())["inlineBytes"]
+# Verify the independent v1 reader still sees exactly the original wire record.
+config = json.loads((directory / "session.json").read_bytes())
+assert set(config) == {"version", "inlineBytes", "hostPID"}
+assert all(type(value) is int for value in config.values())
+assert config["version"] == 1 and config["hostPID"] == os.getppid()
+inline_bytes = config["inlineBytes"]
+assert 4096 <= inline_bytes <= 1_048_576
 
 
 def read_request(line):
