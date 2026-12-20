@@ -96,6 +96,30 @@ print("passed percentage encodings, boundaries, legacy units, locale, invalid in
 """
 
 
+def check_numeric_editor_declarations(root: Path):
+    """Type-check actual TrainerNumberField use in a different module."""
+    fixture = ROOT / "tests/fixtures/numeric_editor_contract"
+    core = ROOT / "Sources/Core"
+    flags = ["swiftc", "-package-name", "Trainer", "-I", str(root)]
+    subprocess.run(
+        [*flags, "-emit-module", "-module-name", "SwiftUI", "-emit-module-path", str(root / "SwiftUI.swiftmodule"),
+         str(fixture / "SwiftUI.swift")],
+        check=True,
+    )
+    subprocess.run(
+        [*flags, "-emit-module", "-module-name", "TrainerCore", "-emit-module-path", str(root / "TrainerCore.swiftmodule"),
+         str(fixture / "CoreDependencies.swift"), str(core / "Input/TrainerPercentField.swift"),
+         str(core / "UI/Primitives/TrainerField.swift")],
+        check=True,
+    )
+    command = [*flags, "-typecheck", "-module-name", "NumericFixture", str(fixture / "NumberFieldCalls.swift")]
+    subprocess.run(command, check=True)
+    for flag in ("OMIT_DIRECT_DECLARATION", "OMIT_QUALIFIED_DECLARATION"):
+        result = subprocess.run([*command, "-D", flag], capture_output=True, text=True)
+        assert result.returncode == 1 and "missing argument for parameter 'numeric'" in result.stderr, result.stderr
+    print("compiled declared numeric editors and rejected both undeclared calls with Swift regex literals")
+
+
 def main():
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -117,6 +141,7 @@ def main():
             check=True,
         )
         subprocess.run([str(root / "test")], check=True)
+        check_numeric_editor_declarations(root)
 
 
 if __name__ == "__main__":

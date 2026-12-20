@@ -40,6 +40,10 @@ if [ "$scope" = "all" ]; then
 else
   tests="$(python3 Tools/test_platform.py macos --scope "$scope")" || { echo "ERROR: macOS test discovery failed for scope '$scope'" >&2; exit 2; }
 fi
+if ! numeric_contracts="$(python3 Tools/test_platform.py macos --scope "$scope" --native-numeric-coverage)"; then
+  echo "ERROR: required native numeric test discovery failed for scope '$scope'" >&2
+  exit 2
+fi
 printf '%s\n' "$tests" > "$LANE_TMP/full-tests"
 if [ -n "$shard" ] && [ "$shard" != "1/1" ]; then
   tests="$(python3 Tools/test_platform.py macos --scope "$scope" --shard "$shard")" ||
@@ -50,9 +54,33 @@ shard_label="${shard:-1/1}"
 export MGT_MACOS_TEST_SCOPE="$scope" MGT_MACOS_TEST_SHARD="$shard_label"
 failures=()
 run() {
-  local started=$SECONDS
+  local started=$SECONDS journey completion contract
   echo "==> $1"
-  if MGT_MACOS_TEST_PATH="$1" "${@:2}"; then
+  if ! contract="$(awk -F '	' -v test="$1" '$1 == test { print $2 "	" $3 }' <<< "$numeric_contracts")"; then
+    failures+=("$1")
+    echo "ERROR: cannot read required native numeric coverage for $1" >&2
+    return 1
+  fi
+  if [ -n "$contract" ]; then
+    IFS=$'\t' read -r journey completion <<< "$contract"
+    if MGT_MACOS_TEST_PATH="$1" "${@:2}" | tee "$LANE_TMP/native-numeric.log"; then
+      if awk -v journey="$journey" -v completion="$completion" '
+        $1 == "macos_fixture_watchdog_done" && $2 == "journey=" journey {
+          completed = verified = 0
+          for (i = 3; i <= NF; i++) {
+            if ($i == "returncode=0") completed = 1
+            if ($i == "native_completion=" completion) verified = 1
+          }
+          if (completed && verified) found = 1
+        }
+        END { exit !found }
+      ' "$LANE_TMP/native-numeric.log"; then
+        echo "PASS: $1 ($((SECONDS - started))s)"
+        return 0
+      fi
+      echo "ERROR: $1 did not complete required native numeric journey '$journey' ($completion)" >&2
+    fi
+  elif MGT_MACOS_TEST_PATH="$1" "${@:2}"; then
     echo "PASS: $1 ($((SECONDS - started))s)"
     return 0
   fi

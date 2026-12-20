@@ -247,20 +247,20 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
 /// multiplier carries no lock, so the header row is the label alone.
 struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     @Environment(\.trainerTheme) private var theme
+    @EnvironmentObject private var localization: TrainerLocalizationStore
     let title: String
     let icon: TrainerSemanticIcon
     let tint: Color?
     @Binding var text: String
     let focus: Binding<Field?>
     let focusValue: Field
-    let suffix: String
-    let accessibilityIdentifier: String?
-    let accessibilityLabel: String?
+    let meaning: TrainerPercentField.Meaning
+    let accessibilityIdentifier: String
     let editable: Bool
     let reset: (label: String, enabled: Bool, action: () -> Void)?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, suffix: String, accessibilityIdentifier: String, accessibilityLabel: String?, editable: Bool,
+    init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, meaning: TrainerPercentField.Meaning, accessibilityIdentifier: String, editable: Bool,
          reset: (label: String, enabled: Bool, action: () -> Void)?, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
@@ -268,15 +268,20 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
         self._text = text
         self.focus = focus
         self.focusValue = focusValue
-        self.suffix = suffix
+        self.meaning = meaning
         self.accessibilityIdentifier = accessibilityIdentifier
-        self.accessibilityLabel = accessibilityLabel
         self.editable = editable
         self.reset = reset
         self.onCommit = onCommit
     }
 
+    @MainActor private var suffix: String {
+        if case .addedPoints = meaning { return localization.string("host.percent.points") }
+        return "%"
+    }
+
     var body: some View {
+        let suffix = self.suffix
         TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent) {
             if let reset {
                 TrainerResetButton(title: reset.label, enabled: editable && reset.enabled, action: reset.action)
@@ -291,7 +296,8 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
                 focusValue: focusValue,
                 suffix: suffix,
                 accessibilityIdentifier: accessibilityIdentifier,
-                accessibilityLabel: accessibilityLabel,
+                accessibilityLabel: suffix == "%"
+                    ? localization.localized("host.percent.accessibility", arguments: [title]) : nil,
                 enabled: editable,
                 onCommit: onCommit
             )

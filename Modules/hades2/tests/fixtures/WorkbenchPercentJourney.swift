@@ -72,6 +72,12 @@ import SwiftUI
                 (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
             }.filter { $0["command"] as? String == name }
         }
+        func refreshObservation() {
+            wait("earlier requests did not settle before reading status") { !model.busy }
+            let before = commands("status").count
+            model.refreshFromHost()
+            wait("passive status did not complete") { commands("status").count == before + 1 && !model.busy }
+        }
         func lastParams(_ command: String) -> [String: Any]? {
             commands(command).last?["params"] as? [String: Any]
         }
@@ -85,6 +91,15 @@ import SwiftUI
             model.connected && !model.busy
                 && field("damageMultiplier").stringValue == "375" && field("manaCost").stringValue == "80.1234"
         }
+        let preciseMana = field("manaCost")
+        check((preciseMana.stringValue as NSString).size(withAttributes: [.font: preciseMana.font!]).width
+              <= preciseMana.bounds.width, "compact mana editor clips 80.1234")
+        let beforeInitialObservation = commands("set_stat").count
+        check(window.makeFirstResponder(preciseMana) && window.makeFirstResponder(nil),
+              "initial passive revisit did not finish")
+        refreshObservation()
+        check(commands("set_stat").count == beforeInitialObservation && preciseMana.stringValue == "80.1234"
+              && model.values.observedStatTargets["manaCost"] == 80.1234, "passive status rewrote precise mana cost")
         check(field("moneyMultiplier").placeholderString == "200"
               && field("resourceMultiplier").placeholderString == "200", "gain presets are not percentage inputs")
         check(field("moveSpeed").stringValue == "100", "native movement observation was presented as an editable target")
@@ -176,7 +191,9 @@ import SwiftUI
         let beforeCancelled = commands("set_stat").count
         type("80.12", at: "manaCost").doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         wait("cancel did not restore precise mana cost") { field("manaCost").stringValue == "80.1234" }
-        check(commands("set_stat").count == beforeCancelled, "cancel wrote a rounded sample")
+        refreshObservation()
+        check(commands("set_stat").count == beforeCancelled && model.values.observedStatTargets["manaCost"] == 80.1234,
+              "cancel wrote a rounded sample")
         model.lockStat("manaCost", locked: true)
         wait("locking an existing mana target rounded it") {
             !model.busy && commands("set_stat").count == beforeCancelled + 1
@@ -185,19 +202,26 @@ import SwiftUI
         let lock = commands("set_stat").last?["params"] as? [String: Any]
         check(lock?["locked"] as? Bool == true && lock?["value"] == nil, "lock sent formatted draft as state")
 
-        _ = type("80.12", at: "manaCost")
+        let retiredManaEditor = type("80.12", at: "manaCost")
         model.loadProfile("wide")
-        wait("profile transition did not retire prior draft or render the high factor") {
-            !model.busy && field("manaCost").currentEditor() == nil && field("manaCost").stringValue == "80.1234"
+        wait("profile transition did not retire the old draft and adopt the new exact values") {
+            !model.busy && field("manaCost").currentEditor() == nil && field("manaCost").stringValue == "91.2345"
+                && model.values.observedStatTargets["manaCost"] == 91.2345
                 && field("damageMultiplier").stringValue == "9999.99"
         }
+        retiredManaEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        refreshObservation()
         let wide = field("damageMultiplier")
         check((wide.stringValue as NSString).size(withAttributes: [.font: wide.font!]).width <= wide.bounds.width,
               "high and fractional percentage was clipped by the AppKit field")
-        check(commands("set_stat").count == beforeCancelled + 1, "profile adoption wrote the old draft")
+        check(commands("set_stat").count == beforeCancelled + 1 && field("manaCost").stringValue == "91.2345",
+              "profile adoption wrote the retired draft")
 
         model.loadProfile("old-factor")
-        wait("legacy factor after adoption was rescaled") { !model.busy && field("damageMultiplier").stringValue == "375" }
+        wait("round-trip profile did not adopt the original exact factor and mana cost") {
+            !model.busy && field("damageMultiplier").stringValue == "375" && field("manaCost").stringValue == "80.1234"
+                && model.values.observedStatTargets["manaCost"] == 80.1234
+        }
         model.saveProfile("round-trip")
         let saved = folder.appendingPathComponent("saved-profile.json")
         wait("saving without editing did not finish") { !model.busy && FileManager.default.fileExists(atPath: saved.path) }
@@ -206,6 +230,7 @@ import SwiftUI
               && (written["statLocks"] as? [String: Double])?["manaCost"] == 80.1234,
               "round-trip converted the saved wire values")
 
+        let beforeReconnect = commands("set_stat").count
         model.disconnectFromHost()
         wait("disconnect did not remove the stat observation") {
             !model.connected && !model.busy && field("manaCost").stringValue.isEmpty
@@ -216,10 +241,12 @@ import SwiftUI
         wait("synthetic reconnect lost the percent observation") {
             model.connected && !model.busy && field("manaCost").stringValue == "80.1234"
         }
-        let beforePassive = commands("set_stat").count
         check(window.makeFirstResponder(field("manaCost")) && window.makeFirstResponder(nil),
               "read-only revisit did not finish")
-        check(commands("set_stat").count == beforePassive, "reconnect or unchanged editor rewrote the precision")
+        refreshObservation()
+        check(commands("set_stat").count == beforeReconnect && field("manaCost").stringValue == "80.1234"
+              && model.values.observedStatTargets["manaCost"] == 80.1234,
+              "disconnect, reconnect or unchanged editor rewrote the precise mana cost")
         // Independent endpoint expectations check that every mounted editor
         // sends its own unit and rejects values below and above its range.
         let gainIDs = ["damageMultiplier", "moneyMultiplier", "resourceMultiplier"]
@@ -284,6 +311,82 @@ import SwiftUI
                 && field("moneyMultiplier").stringValue == "200" && field("resourceMultiplier").stringValue == "200"
                 && !model.settings.moneyMultiplierEnabled && !model.settings.resourceMultiplierEnabled
         }
+
+        // The real Common Controls row must preserve the distinction between
+        // typed speed, a positive slider step, and the profile's pinned draft.
+        let speedHost = NSHostingView(rootView: Hades2CommonControlsSection(model: model)
+            .environmentObject(localization).trainerTheme(.standard))
+        let speedWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 780),
+                                   styleMask: [.titled], backing: .buffered, defer: false)
+        speedWindow.isReleasedWhenClosed = false
+        speedWindow.contentView = speedHost
+        defer { speedWindow.close() }
+        func speedField() -> NSTextField? {
+            speedHost.layoutSubtreeIfNeeded()
+            return fields(speedHost).first {
+                $0.accessibilityLabel() == localization.localized("host.percent.accessibility",
+                    arguments: [localization.string("hades2.gameSpeed.a11y")])
+            }
+        }
+        func speedSlider() -> NativeAccessibilityControl? {
+            namedNativeControl(speedHost, role: "AXSlider", name: localization.string("hades2.gameSpeed.a11y"))
+        }
+        func speedDescription() -> String? {
+            speedSlider()?.object.perform(NSSelectorFromString("accessibilityValueDescription"))?.takeUnretainedValue() as? String
+        }
+        func typeSpeed(_ text: String) -> NSTextView {
+            guard let input = speedField(), speedWindow.makeFirstResponder(input),
+                  let editor = input.currentEditor() as? NSTextView else { fatalError("Native speed editor did not focus") }
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+            return editor
+        }
+        func speedWrites() -> [Double] {
+            commands("set_desired").compactMap { request in
+                guard let params = request["params"] as? [String: Any],
+                      params["feature"] as? String == "gameSpeed" else { return nil }
+                return params["value"] as? Double
+            }
+        }
+
+        model.loadProfile("speed-wide")
+        for (language, label) in [(TrainerPresentationLanguage.en, "Game Speed, percent"), (.zhCN, "游戏速度，百分比")] {
+            localization.language = language
+            wait("old 800% speed must display unchanged in \(language.rawValue)") {
+                !model.busy && model.settings.gameSpeed == 8 && speedField()?.accessibilityLabel() == label
+                    && speedField()?.stringValue == "800" && speedDescription() == "800%"
+            }
+        }
+        check(speedWrites().isEmpty, "localizing or reading a speed outside the slider rewrote the profile")
+        let speeds: [(String, Double)] = [("25%", 0.25), ("112.5%", 1.125), ("236%", 2.36), ("0%", 0), ("100%", 1)]
+        var expectedSpeedWrites: [Double] = []
+        for (text, factor) in speeds {
+            typeSpeed(text).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            expectedSpeedWrites.append(factor)
+            wait("native Hades II speed input lost \(text)") {
+                !model.busy && model.settings.gameSpeed == factor && speedDescription() == text
+                    && speedWrites() == expectedSpeedWrites
+            }
+        }
+        let speedControl = speedSlider()!.object
+        let increment = NSSelectorFromString("accessibilityPerformIncrement")
+        typealias IncrementAction = @convention(c) (AnyObject, Selector) -> Bool
+        _ = unsafeBitCast(speedControl.method(for: increment), to: IncrementAction.self)(speedControl, increment)
+        expectedSpeedWrites.append(1.1)
+        wait("the native slider must advance ten points once") {
+            !model.busy && model.settings.gameSpeed == 1.1 && speedDescription() == "110%"
+                && speedWrites() == expectedSpeedWrites
+        }
+        let oldSpeedEditor = typeSpeed("236%")
+        model.loadProfile("speed-profile")
+        wait("the new profile must retire the old speed edit") {
+            !model.busy && model.settings.gameSpeed == 2 && speedDescription() == "200%"
+                && speedField()?.currentEditor() == nil
+        }
+        oldSpeedEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+        check(model.settings.gameSpeed == 2 && speedWrites() == expectedSpeedWrites,
+              "the retired speed editor wrote into a different profile")
+        print("hades2_native_speed_percent_ok")
         print("hades2_native_workbench_percent_ok")
     }
 }

@@ -37,6 +37,7 @@ struct HadesGatheringPanel: View {
                     enabled: !model.workbenchDisplay.resources.isEmpty || moneyDescription != nil || model.canMutate
                 )
                 TrainerNumberField(
+                    numeric: .count(basis: "resource gain amount"),
                     text: $amount, accessibilityLabel: text("hades.gainAmount"), width: theme.resourceFieldWidth,
                     enabled: model.canMutate,
                     onEditingChanged: { editing in if editing { capturedTarget = model.target } },

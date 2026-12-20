@@ -81,6 +81,7 @@ struct HadesBoonAcquisitionPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)
                 TrainerNumberField(
+                    numeric: .count(basis: "new boon level"),
                     text: Bindable(model.boons).acquisitionLevel,
                     accessibilityLabel: text("hades.level"),
                     accessibilityIdentifier: "hades.acquisition.level",
@@ -195,6 +196,7 @@ struct HadesBoonAcquisitionPanel: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: true, vertical: false)
                     TrainerNumberField(
+                        numeric: .count(basis: "Chaos encounter count"),
                         text: Bindable(model.boons).acquisitionEncounters,
                         accessibilityLabel: text("hades.chaosEncounters"),
                         accessibilityIdentifier: "hades.acquisition.encounters",

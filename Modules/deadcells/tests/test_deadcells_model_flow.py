@@ -11,6 +11,7 @@ import sys
 import tempfile
 
 MGT_PLATFORM = "macos"
+MGT_NATIVE_NUMERIC_COVERAGE = ("deadcells.model_flow", "deadcells_model_flow_ok")
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
@@ -608,6 +609,7 @@ def main() -> None:
         result = launch_fixture(
             [str(binary), FixtureWorker(str(worker)), str(ROOT / "Modules/deadcells/module.json"), str(temp)],
             journey="deadcells.model_flow",
+            native_completion=MGT_NATIVE_NUMERIC_COVERAGE[1],
             budgets=JOURNEY_BUDGETS,
             cwd=temp,
             env={

@@ -49,6 +49,8 @@ protocol SaveEditorCodec {
     func stagedRows(_ document: Document, entryIDs: [String], generation: String, language: String) throws -> [SaveObject]
     func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws
     func validate(_ draft: Document) throws
+    func receiptChanges(_ edits: [SaveEdit], in installed: Document, language: String)
+        -> [[String: String]]
 }
 
 extension SaveEditorCodec {
@@ -69,6 +71,8 @@ extension SaveEditorCodec {
         try rows(document, language: language)
     }
     func validate(_ draft: Document) throws {}
+    func receiptChanges(_ edits: [SaveEdit], in installed: Document, language: String)
+        -> [[String: String]] { [] }
 }
 
 extension SaveFailure {
@@ -530,6 +534,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
             if let recovery = error.recoveryPath { doc.recovery = [recovery] }
             throw error
         }
+        let displayChanges = doc.codec.receiptChanges(doc.edits, in: draft, language: language)
         let count = doc.edits.count
         destination.digest = hash
         doc.destination = destination
@@ -544,6 +549,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         output["runtimeReloaded"] = false
         output["relativePath"] = destination.key.relativePath
         output["changeCount"] = count
+        if !displayChanges.isEmpty { output["displayChanges"] = displayChanges }
         if planner != nil { output["continuousDraftEntryIds"] = continuous }
         return output
     }

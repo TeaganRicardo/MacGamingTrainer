@@ -28,6 +28,7 @@ struct HadesEffectLifecycleControls: View {
                         .lineLimit(1)
 
                     TrainerNumberField(
+                        numeric: .count(basis: "remaining boon uses"),
                         text: Binding(get: { uses.text }, set: { uses.update($0) }),
                         accessibilityLabel: text("hades.remainingUses"),
                         width: theme.inlineFieldWidth,

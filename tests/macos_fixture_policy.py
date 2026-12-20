@@ -526,7 +526,8 @@ def _drain(process: subprocess.Popen,
 def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
                  environ: Mapping[str, str] | None = None,
                  phase_file: Path | None = None, wrapper_step: str | None = None,
-                 diagnostics: Iterable[Path] = (), check: bool = False, **kwargs) -> subprocess.CompletedProcess:
+                 diagnostics: Iterable[Path] = (), check: bool = False,
+                 native_completion: str | None = None, **kwargs) -> subprocess.CompletedProcess:
     """Run one fixture under an explicit budget and classify the outcome.
 
     The fixture inherits the harness's group and session. Declared worker
@@ -587,8 +588,13 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
     stderr = _capture_output(stderr, text_capture)
     elapsed = time.monotonic() - started
     step = f" wrapper_step={wrapper_step}" if wrapper_step is not None else ""
+    marker = native_completion.encode("utf-8") if native_completion and isinstance(stdout, bytes) else native_completion
+    completion = (
+        f" native_completion={native_completion}"
+        if process.returncode == 0 and marker and stdout and marker in stdout.splitlines() else ""
+    )
     print(f"macos_fixture_watchdog_done {budget.describe()} elapsed={elapsed:.1f}s "
-          f"returncode={process.returncode}{step}", flush=True)
+          f"returncode={process.returncode}{step}{completion}", flush=True)
     _record_timing(budget, elapsed, "completed", env)
     result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     if check:

@@ -107,6 +107,8 @@ A new module runs the same scope check even before it is listed in `app.json`.
 - `python3 Tools/generate_module_commands.py --check --scope <id>` for the new
   standalone module, after regenerating its Host binding.
 - Add a portable expected-value fixture and a macOS model/UI journey to the
-  selected scope. For custom editors, show both presentation and exact
-  command/storage values, including rejected inputs and no-op reads. See
+  selected scope. For custom editors, enumerate editable IDs independently
+  from the presentation and command or Save provider. Compare both sides,
+  then verify exact stored values, rejected inputs and no-op reads. New
+  fields do not inherit a legacy exception. See
   [module standard §§5 and 11](../../docs/development/game-module-standard.md).

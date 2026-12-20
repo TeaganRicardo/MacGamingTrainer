@@ -401,6 +401,11 @@ package struct TrainerSaveEditorView: View {
             maintenanceWarning: receipt.maintenanceWarning,
             namingWarning: receipt.namingWarning
         ) {
+            ForEach(receipt.displayChanges ?? []) { change in
+                Text(change.name + ": " + change.displayValue)
+                    .font(.caption.monospacedDigit())
+                    .textSelection(.enabled)
+            }
             Text(receipt.target.id).font(.caption).textSelection(.enabled)
             Text("SHA-256 · " + receipt.installedSHA256)
                 .font(.caption2.monospaced())
