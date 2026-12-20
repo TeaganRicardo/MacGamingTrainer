@@ -224,7 +224,6 @@ struct TrainerFeatureMultiplierRow: View {
     var body: some View {
         TrainerLabeledControlRow(title: title, icon: icon, tint: state.indicatorColor,
                                 emphasized: state.isOn, opacity: state.opacity) {
-            TrainerReadbackCaption(source: .setting)
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 TrainerNumberField(text: $text, placeholder: percentPreset,
                     accessibilityLabel: valueLabel, accessibilityIdentifier: valueID,

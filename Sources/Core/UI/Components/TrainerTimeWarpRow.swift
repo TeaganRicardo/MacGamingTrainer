@@ -70,7 +70,6 @@ package struct TrainerTimeWarpRow: View {
             emphasized: emphasized,
             helpText: helpText
         ) {
-            TrainerReadbackCaption(source: readback)
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 TrainerNumberField(
                     text: $input,

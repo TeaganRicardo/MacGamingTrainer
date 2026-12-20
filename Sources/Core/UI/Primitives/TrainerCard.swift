@@ -31,19 +31,10 @@ extension View {
     }
 }
 
-struct TrainerReadbackCaption: View {
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    let source: TrainerValueReadback
-    var body: some View {
-        Text(source.label(localization))
-            .font(.caption2).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
 struct TrainerMetricCard<Content: View, Accessory: View>: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.trainerMetricSource) private var readback
+    @EnvironmentObject private var localization: TrainerLocalizationStore
     let title: String
     let icon: TrainerSemanticIcon
     let tint: Color
@@ -81,7 +72,6 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
             }
             content
                 .frame(maxWidth: .infinity, alignment: .center)
-            if let readback { TrainerReadbackCaption(source: readback) }
         }
         // Let the header/value pair determine the card height.  A previous
         // minHeight centered the padded stack inside extra vertical space,
@@ -91,6 +81,7 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .trainerSurface(.panel, cornerRadius: theme.cardCornerRadius)
+        .accessibilityHint(readback.map { $0.label(localization) } ?? "")
     }
 }
 

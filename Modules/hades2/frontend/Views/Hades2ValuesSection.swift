@@ -388,7 +388,7 @@ struct Hades2ValuesSection: View {
             onLock: { model.lockStat(stat, locked: !locked) },
             onCommit: model.textCompletion(.stat(stat), localization: localization)
         )
-        .trainerValueReadback(Hades2TrainerModel.readback(stat, measurement: reading))
+        .trainerValueReadback(Hades2TrainerModel.readback(stat, measurement: reading, locked: locked))
         .environment(\.trainerLockAwaitingEffect, model.statLockAwaitingEffect(stat))
         .environment(\.trainerUnavailableFieldHelp, statUnavailableHelp(stat))
         if Hades2TrainerModel.relativeStats.contains(stat) {

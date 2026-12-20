@@ -8,11 +8,17 @@ enum DaveValue: String, CaseIterable {
     case research, trust, serving, likes, charm, tips, otherSales, battery, damageMultiplier, itemCount
 
     // These snapshots report coefficients, not final damage, velocity or prices.
-    var isCoefficient: Bool {
+    // damageMultiplier reports the trainer's own recorded damage.rate (or 1), not an in-game attack buff coefficient.
+    var readback: TrainerValueReadback {
         switch self {
-        case .gameSpeed, .swimSpeed, .breathTime, .damageMultiplier, .lootPrice, .cargoPrice: true
-        default: false
+        case .damageMultiplier: .setting
+        case .gameSpeed, .swimSpeed, .breathTime, .lootPrice, .cargoPrice: .coefficient
+        default: .sample
         }
+    }
+
+    var isCoefficient: Bool {
+        readback == .coefficient
     }
 
     var usesIntegers: Bool {

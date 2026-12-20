@@ -55,7 +55,14 @@ struct DaveTheDiverValuesSection: View {
             }
         }
         .trainerSectionTarget(section.id)
-        .trainerObservedDrafts($drafts, observed: readings, focused: focused)
+        .onChange(of: readings, initial: true) { _, next in
+            var activeFocus = focused
+            if let current = activeFocus, next[current] == nil || next[current] == "" {
+                self.focused = nil
+                activeFocus = nil
+            }
+            drafts.observe(next, focused: activeFocus)
+        }
         .environment(\.trainerDraftGeneration, model.editGeneration)
         .trainerResetDrafts($drafts, focus: $focused, on: model.editGeneration, to: readings)
     }
@@ -130,7 +137,7 @@ struct DaveTheDiverValuesSection: View {
             }
         }
         .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
-        .trainerValueReadback(key.isCoefficient ? .coefficient : .sample)
+        .trainerValueReadback(key.readback)
         .help(key.definition.help?.resolve(using: localization) ?? "")
     }
 }

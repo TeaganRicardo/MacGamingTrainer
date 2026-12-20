@@ -1,6 +1,6 @@
 # Where the numeric dashboard gets its numbers
 
-The [per-field inventory](workbench-numeric-readback.tsv) covers all four **Values** sections, including read-only capacity/cost details, plus shared time controls and the two Hades economy editors. A dynamic resource entry applies to each actual catalog ID; it is not an invented zero for every catalog entry. Save editors are outside this inventory.
+The [per-field inventory](workbench-numeric-readback.tsv) covers all four **Values** sections, including read-only capacity/cost details, plus shared time controls and the two Hades economy editors. A dynamic resource entry applies to each actual catalog ID; it is not an invented zero for every catalog entry. Save editors are outside this inventory. Readback classifications are exposed as zero-layout-impact accessibility metadata on metric cards rather than extra visible caption lines, keeping card and row heights unchanged from `main`.
 
 - **Game sample** is the most recent value received for the current owner/scene. It does not assert continuous sampling. A retained sample identified by the incoming status as historical is labeled **Last sample**. Missing values are not neutral defaults.
 - **Trainer setting** is a requested factor, chance bonus in percentage points or extra count, not a measured game total. In particular 100% outgoing damage is neutral, not proof of the character’s current damage.

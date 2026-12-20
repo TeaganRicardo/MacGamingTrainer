@@ -1,5 +1,7 @@
 """Compile only storage and validation sources beside the portable numeric harness."""
 
+from __future__ import annotations
+
 import csv
 from pathlib import Path
 import re
