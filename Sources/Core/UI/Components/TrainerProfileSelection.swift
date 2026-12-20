@@ -35,6 +35,11 @@ package struct TrainerProfileEntry: Identifiable, Equatable, Decodable {
         newerPayloadVersion = try container.decodeIfPresent(String.self, forKey: .newerPayloadVersion)
     }
 
+    package init(wire: BackendProfileEntry) {
+        self.init(id: wire.id.isEmpty ? wire.name : wire.id, name: wire.name, updatedAt: wire.updatedAt,
+                  newerSchemaVersion: wire.newerSchemaVersion, newerPayloadVersion: wire.newerPayloadVersion)
+    }
+
     package var title: String { updatedAt.isEmpty ? name : "\(name) · \(updatedAt)" }
     var isNewer: Bool { newerSchemaVersion != nil || newerPayloadVersion != nil }
 }

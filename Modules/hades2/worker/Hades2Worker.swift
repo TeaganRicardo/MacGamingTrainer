@@ -302,7 +302,12 @@ final class Hades2Worker: WorkerAdapter {
             defer { saves.codec.finishRequest() }
             return try saves.worker.service.managementReply(request.command, fields: request.params)
         }
-        return try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+        let reply = try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+        switch SelectedWorkerCommand(rawValue: request.command) {
+        case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
+            return OfflineProfileMetadataResponse(reply: reply)
+        default: return reply
+        }
     }
 
     func dispatch(_ command: String, params: Object, requestID: String) throws -> WorkerReply {

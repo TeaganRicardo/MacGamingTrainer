@@ -48,7 +48,12 @@ final class HadesWorker: WorkerAdapter {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
         }
-        return try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+        let reply = try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+        switch SelectedWorkerCommand(rawValue: request.command) {
+        case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
+            return OfflineProfileMetadataResponse(reply: reply)
+        default: return reply
+        }
     }
 
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {

@@ -271,7 +271,7 @@ struct Hades2StatePatch {
     let resources: [MaterialResource]?
     let lastAction: Hades2ActionReceipt?
 
-    init(_ payload: [String: Any]) {
+    init(_ payload: [String: Any], profileEntries: [TrainerProfileEntry]? = nil) {
         connected = payload["connected"] as? Bool
         hasCurrentRuntimeObservations = payload["hasCurrentRuntimeObservations"] as? Bool
         pid = Self.field(payload, "pid", Int.self)
@@ -407,7 +407,7 @@ struct Hades2StatePatch {
             }
         } else { stats = nil }
 
-        profiles = (payload["profiles"] as? [[String: Any]])?.compactMap(Self.decodeProfile)
+        profiles = profileEntries ?? (payload["profiles"] as? [[String: Any]])?.compactMap(Self.decodeProfile)
         shortcuts = payload["shortcuts"] as? [String: Any]
 
         health = Self.numberField(payload, "health")
