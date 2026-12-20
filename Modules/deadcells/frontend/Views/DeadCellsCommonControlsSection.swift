@@ -17,7 +17,7 @@ struct DeadCellsCommonControlsSection: View {
 }
 
 /// Game Speed is a desired setting, so it stays editable without the game.
-private struct DeadCellsGameSpeedRow: View {
+struct DeadCellsGameSpeedRow: View {
     let model: DeadCellsModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
@@ -80,7 +80,7 @@ private struct DeadCellsGameSpeedRow: View {
         )
     }
 
-    private func sliderValue(generation: UInt64) -> Binding<Double> {
+    func sliderValue(generation: UInt64) -> Binding<Double> {
         Binding(
             get: { model.gameSpeed },
             set: { value in

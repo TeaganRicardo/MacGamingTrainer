@@ -413,6 +413,46 @@ import SwiftUI
         RunLoop.main.run(until: Date().addingTimeInterval(0.12))
         check(model.settings.gameSpeed == 2 && speedWrites() == expectedSpeedWrites,
               "the retired speed editor wrote into a different profile")
+        // Retain the same generation-bound binding used by the mounted row.
+        // Deliver a late pointer-up directly, whether or not SwiftUI removed
+        // the old gesture recognizer when it replaced the view.
+        let mapping = TrainerTimeWarpRow.defaultMapping
+        let geometry = TrainerSliderGeometry(width: 200, thumbDiameter: 20)
+        func holdPointer(at position: Double) -> () -> Void {
+            let binding = Hades2GameSpeedPanel(model: model).gameSpeedSliderValue
+            let current = mapping.position(for: binding.wrappedValue)
+            let pointer = geometry.x(at: position)
+            var drag = TrainerSliderDrag()
+            let preview = drag.update(startX: geometry.x(at: current), pointerX: pointer,
+                                      currentPosition: current, geometry: geometry)
+            check(drag.isActive && preview == position, "the fixture did not hold a real drag preview")
+            return {
+                guard let release = drag.finish(pointerX: pointer, geometry: geometry) else {
+                    fatalError("held drag did not release")
+                }
+                binding.wrappedValue = mapping.value(at: mapping.settledPosition(release))
+            }
+        }
+        holdPointer(at: 1)()
+        expectedSpeedWrites.append(5)
+        wait("a valid pointer release must commit once") {
+            !model.busy && speedDescription() == "500%" && speedWrites() == expectedSpeedWrites
+        }
+        let staleRelease = holdPointer(at: 0)
+        let originalGeneration = model.editGeneration
+        model.disconnectFromHost()
+        wait("mock disconnect must retire the original drag generation") {
+            !model.connected && !model.busy && model.editGeneration != originalGeneration
+        }
+        model.connectFromHost(reason: .manual)
+        wait("reconnect must restore the previously confirmed 500% without a speed write") {
+            model.connected && !model.busy && speedDescription() == "500%" && speedWrites() == expectedSpeedWrites
+        }
+        staleRelease()
+        refreshObservation()
+        check(speedDescription() == "500%" && speedWrites() == expectedSpeedWrites,
+              "the released drag wrote into a replacement session")
+        print("hades2_speed_reconnect_stale_drag_no_write_ok")
         print("hades2_native_speed_percent_ok")
         print("hades2_native_workbench_percent_ok")
     }
