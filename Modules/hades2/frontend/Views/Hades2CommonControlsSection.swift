@@ -39,7 +39,7 @@ struct Hades2CommonControlsSection: View {
     }
 }
 
-private struct Hades2GameSpeedPanel: View {
+struct Hades2GameSpeedPanel: View {
     let model: Hades2TrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
@@ -110,7 +110,7 @@ private struct Hades2GameSpeedPanel: View {
         )
     }
 
-    private var gameSpeedSliderValue: Binding<Double> {
+    var gameSpeedSliderValue: Binding<Double> {
         let generation = model.editGeneration
         return Binding(
             get: { model.settings.gameSpeed },
