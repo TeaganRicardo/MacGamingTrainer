@@ -1,0 +1,56 @@
+import Foundation
+
+typealias SelectedWorkerAdapter = DaveTheDiverWorker
+
+final class DaveTheDiverWorker: WorkerAdapter {
+    private let live: DaveLive
+    private let saves: CoreSaveService
+
+    init(dataDirectory: URL) throws {
+        live = try DaveLive(directory: dataDirectory)
+        saves = try CoreSaveService(dataDirectory: dataDirectory, provider: DaveTheDiverSaves())
+    }
+
+    func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
+        do {
+            if command.hasPrefix("core.save.") {
+                return WorkerReply(try saves.manage(command, params: params))
+            }
+            guard let action = SelectedWorkerCommand(rawValue: command),
+                  params.isEmpty || [.setFeature, .setValue, .setLock, .setGameSpeed].contains(action) else {
+                throw WorkerFailure.invalid("Unsupported command or parameters.")
+            }
+            switch action {
+            case .prepare, .restore: return try live.prepare(restore: action == .restore)
+            case .launch: return try live.launch()
+            case .connect: return try live.connect()
+            case .observeScene: return live.observeScene()
+            case .resetDesired: return try live.resetDesired()
+            case .disconnect, .disableAll, .setFeature, .setValue, .setLock, .setGameSpeed:
+                return try live.change(action, params: params, requestID: requestID)
+            case .status, .diagnostics:
+                let checks = DaveTheDiverSaves.inventory(try saves.resolve())
+                let status = live.status()
+                var payload = status.payload
+                if action == .diagnostics {
+                    var report = payload
+                    report.removeValue(forKey: "pid")
+                    report["checks"] = checks
+                    payload["diagnostics"] = report
+                } else {
+                    payload["saveSources"] = checks
+                }
+                return WorkerReply(payload, target: status.target)
+            }
+        } catch let error as SaveFailure {
+            throw WorkerFailure(error.code, error.presentation, diagnostic: error.description,
+                                arguments: error.recoveryPath.map { [$0] } ?? [], recoveryPath: error.recoveryPath)
+        }
+    }
+
+    func close() { live.close() }
+
+    static func helper(_ mode: String) -> Int32 {
+        mode == DaveDirectBootstrap.mode ? DaveDirectBootstrap.serve() : 64
+    }
+}
