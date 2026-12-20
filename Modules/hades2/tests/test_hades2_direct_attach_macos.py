@@ -6,9 +6,12 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import signal
+import socket
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -21,17 +24,66 @@ MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades2"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 import build_swift_worker  # noqa: E402
 from build_module_native import build_libraries, build_process_time_warp  # noqa: E402
-from core.mailbox_rendezvous import (  # noqa: E402
-    MailboxRendezvousClient,
-    parse_uuid_bytes,
-    slice_uuid_bytes,
-)
 from macho_uuid import macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
+
+
+_RDV_PROTOCOL = (ROOT / "Native/CommandMailbox/MailboxRendezvousProtocol.h").read_text(encoding="utf-8")
+
+
+def _rdv_int(name: str) -> int:
+    match = re.search(rf"\b{name}\s*(?:=\s*(-?\d+)|UINT32_C\((0x[0-9a-fA-F]+|\d+)\)|\s+(\d+)u\b)", _RDV_PROTOCOL)
+    assert match, f"{name} is not declared in MailboxRendezvousProtocol.h"
+    return int(next(group for group in match.groups() if group is not None), 0)
+
+
+RDV_MAGIC = _rdv_int("MGT_RDV_MAGIC")
+RDV_VERSION = _rdv_int("MGT_RDV_VERSION")
+RDV_PING = _rdv_int("MGT_RDV_PING")
+RDV_OK = _rdv_int("MGT_RDV_OK")
+RDV_READY = 1 << int(re.search(r"\bMGT_RDV_RESP_READY\s*=\s*1u\s*<<\s*(\d+)", _RDV_PROTOCOL).group(1))
+RDV_TAINTED = 1 << int(re.search(r"\bMGT_RDV_RESP_TAINTED\s*=\s*1u\s*<<\s*(\d+)", _RDV_PROTOCOL).group(1))
+RDV_REQUEST = struct.Struct("<6I2Q16s16s")
+RDV_RESPONSE = struct.Struct("<2Ii3Id16s16s")
+
+
+def _recv_exact(sock: socket.socket, count: int) -> bytes:
+    chunks = bytearray()
+    while len(chunks) < count:
+        chunk = sock.recv(count - len(chunks))
+        if not chunk:
+            raise AssertionError(f"Short rendezvous read: expected {count} bytes, got {len(chunks)}")
+        chunks.extend(chunk)
+    return bytes(chunks)
+
+
+def _assert_ping_ready(
+    sock_path: Path,
+    target_pid: int,
+    *,
+    dylib_uuid_bytes: bytes,
+    game_uuid_bytes: bytes,
+    timeout: float = 1.0,
+) -> None:
+    request = RDV_REQUEST.pack(RDV_MAGIC, RDV_VERSION, RDV_PING, 0, 0, 0, 0, 0, dylib_uuid_bytes, game_uuid_bytes)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect(os.fsencode(sock_path))
+        peer_pid = sock.getsockopt(0, 2)  # SOL_LOCAL, LOCAL_PEERPID
+        assert peer_pid == target_pid, f"Unexpected rendezvous peer PID {peer_pid} != {target_pid}"
+        sock.sendall(request)
+        raw = _recv_exact(sock, RDV_RESPONSE.size)
+        magic, version, status, flags, u32_value, diag_len, _f64, resp_dylib, resp_game = RDV_RESPONSE.unpack(raw)
+        if diag_len:
+            _recv_exact(sock, diag_len)
+    assert (magic, version, status) == (RDV_MAGIC, RDV_VERSION, RDV_OK), (magic, version, status)
+    assert (resp_dylib, resp_game) == (dylib_uuid_bytes, game_uuid_bytes)
+    assert u32_value == target_pid, (u32_value, target_pid)
+    assert (flags & RDV_READY) and not (flags & RDV_TAINTED), flags
 
 EXPECTED_APP_UPDATE_PROLOGUE = "eb2bb86de923016dfc6f02a9fa6703a9"
 MH_EXECUTE = 2
@@ -451,8 +503,8 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     mailbox_dylib = Path(str(cfg["mailbox_dylib"]))
     query_dylib = Path(str(cfg["query_dylib"]))
     minimum_macos = str(cfg["minimum_macos"])
-    game_uuid_bytes = parse_uuid_bytes(str(cfg["target_uuid"]))
-    mailbox_uuid_bytes = slice_uuid_bytes(mailbox_dylib, architecture="arm64")
+    game_uuid_bytes = UUID(str(cfg["target_uuid"])).bytes
+    mailbox_uuid_bytes = UUID(macho_slice_uuid(mailbox_dylib, architecture="arm64")).bytes
     dev_mode = _developer_mode_enabled()
 
     # 1a. Refused from the signing flags alone: asking for the task port of an
@@ -621,21 +673,23 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             attach_ms.append(round(elapsed, 3))
             frame_gap_ms.append(round(run.wait_hooked(), 3))
 
-            client = MailboxRendezvousClient(
+            _assert_ping_ready(
                 sock,
                 run.pid,
                 dylib_uuid_bytes=mailbox_uuid_bytes,
                 game_uuid_bytes=game_uuid_bytes,
             )
-            pong = client.ping(timeout=1.0)
-            assert pong is not None and pong.pid == run.pid and pong.ready and not pong.tainted, pong
             run.assert_running()
 
             if trial == 9:
                 repeat, _ = _bootstrap(signed_worker, manifest, target_bin, run.pid, sock, req_id="ok-repeat")
                 assert repeat.get("result") is True and repeat["state"]["tainted"] is False, repeat
-                pong2 = client.ping(timeout=1.0)
-                assert pong2 is not None and pong2.pid == run.pid and pong2.ready and not pong2.tainted, pong2
+                _assert_ping_ready(
+                    sock,
+                    run.pid,
+                    dylib_uuid_bytes=mailbox_uuid_bytes,
+                    game_uuid_bytes=game_uuid_bytes,
+                )
                 run.assert_running()
 
     # Two workers at once: one connects, and the other may be told to try again.
@@ -708,13 +762,12 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             assert time.monotonic() < deadline, "the library did not finish without its worker"
             time.sleep(0.005)
         run.assert_running()
-        pong = MailboxRendezvousClient(
+        _assert_ping_ready(
             kill_sock,
             run.pid,
             dylib_uuid_bytes=mailbox_uuid_bytes,
             game_uuid_bytes=game_uuid_bytes,
-        ).ping(timeout=1.0)
-        assert pong is not None and pong.pid == run.pid and pong.ready and not pong.tainted, pong
+        )
 
     # 7. Tainted failure (INSTALL_RESTART_REQUIRED) -> outcome_unknown + tainted
     taint_dir = root / "case-taint"
