@@ -34,6 +34,7 @@ package struct BackendReply {
     package let state: [String: Any]?
     package let failure: BackendFailure?
     let targetScope: BackendTargetScope
+    let hello: BackendHello?
     let save: BackendSaveReply?
     let managementPayload: Data?
     package var isForCurrentTarget: Bool { targetAccepted }
@@ -214,6 +215,15 @@ final class BackendClient {
         dispatch(request)
     }
 
+    /// Development replacement must verify the greeting, not just a generic
+    /// success wrapper. Older Swift workers already emit this same v1 body.
+    func sendHello(completion: @escaping (Bool) -> Void) {
+        var greetingAccepted = false
+        send("hello", operation: "hello", announceSuccess: false, reply: { reply in
+            greetingAccepted = reply.hello?.matches(gameID: reply.gameID, protocolVersion: reply.hostProtocolVersion) == true
+        }, completion: { ok in completion(ok && greetingAccepted) })
+    }
+
     func stop() {
         let activeID = current?.id
         let failure = reportInterruptedRequest()
@@ -384,6 +394,8 @@ final class BackendClient {
             state: received.fields["state"] as? [String: Any],
             failure: failure,
             targetScope: envelope.targetScope,
+            hello: success && request.command == "hello"
+                ? (try? JSONDecoder().decode(BackendHello.Read.self, from: received.payload))?.result : nil,
             save: success && TrainerSaveRequest.Command(rawValue: request.command) != nil
                 ? (try? JSONDecoder().decode(BackendSaveReply.Read.self, from: received.payload))?.result : nil,
             managementPayload: success && BackendManagementCommand(rawValue: request.command) != nil
