@@ -135,6 +135,14 @@ import SwiftUI
         func speedDescription() -> String? {
             speedSlider()?.object.perform(NSSelectorFromString("accessibilityValueDescription"))?.takeUnretainedValue() as? String
         }
+        func speedFrames() -> [NSRect]? {
+            guard let field = speedField(), let slider = speedSlider()?.frame else { return nil }
+            let title = localization.string("deadcells.feature.freezeTimer")
+            guard let neighbor = nativeAccessibilityControls(host).first(where: {
+                $0.text == title && !$0.frame.isEmpty
+            })?.frame else { return nil }
+            return [window.convertToScreen(field.convert(field.bounds, to: nil)), slider, neighbor]
+        }
         func speedWrites() -> [Double] {
             writes().compactMap {
                 guard let params = $0["params"] as? [String: Any], params["feature"] as? String == "gameSpeed" else { return nil }
@@ -156,8 +164,27 @@ import SwiftUI
             wait("speed label and old 200% profile in \(language.rawValue)") {
                 model.gameSpeed == 2 && speedField()?.accessibilityLabel() == label
                     && speedField()?.stringValue == "200" && speedDescription() == "200%"
+                    && speedFrames() != nil
             }
+            let resting = speedFrames()!
+            let draft = "300%"
+            let editor = typeSpeed(draft)
+            precondition(editor.string == draft
+                    && ceil((draft as NSString).size(withAttributes: [.font: editor.font!]).width) <= editor.visibleRect.width,
+                         "maximum Game Speed draft clipped at minimum width in \(language.rawValue)")
+            let editing = speedFrames() ?? []
+            let content = window.convertToScreen(host.convert(host.bounds, to: nil))
+            precondition(host.bounds.width == width && editing.count == resting.count
+                    && zip(resting, editing).allSatisfy { idle, live in
+                        !idle.isEmpty && !live.isEmpty && idle.minX >= content.minX - 1
+                            && idle.maxX <= content.maxX + 1 && abs(idle.minX - live.minX) <= 1
+                            && abs(idle.minY - live.minY) <= 1 && abs(idle.width - live.width) <= 1
+                            && abs(idle.height - live.height) <= 1
+                    }, "Game Speed editing displaced its lane or neighboring row in \(language.rawValue)")
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            wait("minimum-width speed draft did not cancel") { speedField()?.stringValue == "200" }
         }
+        print("deadcells_speed_minimum_width_neighbor_ok")
         precondition(speedWrites().isEmpty)
         commitSpeed("25%")
         wait("25% value, saved factor and AX announcement") {
@@ -192,7 +219,25 @@ import SwiftUI
         }
         retiredEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         refresh()
-        precondition(speedWrites() == [0.25, 0.30, 0.40, 0.50, 1.0])
+        let beforeRepeats = [0.25, 0.30, 0.40, 0.50, 1.0]
+        precondition(speedWrites() == beforeRepeats)
+        // Simulate already-delivered shortcut callbacks, with the first
+        // worker receipt still withheld, without registering OS hotkeys.
+        let holdSpeed = worker.deletingLastPathComponent().appendingPathComponent("hold-speed")
+        try Data().write(to: holdSpeed)
+        for _ in 0..<3 { model.performShortcut(DeadCellsShortcutAction.increaseGameSpeed.rawValue) }
+        wait("three delivered repeats must be queued ahead of the first receipt") {
+            model.busy && model.settings.acknowledgedGameSpeed == 2
+                && speedDescription() == "230%" && speedWrites() == beforeRepeats + [2.1]
+        }
+        try FileManager.default.removeItem(at: holdSpeed)
+        wait("all three queued ten-point steps must reach the worker once") {
+            !model.busy && model.settings.acknowledgedGameSpeed == 2.3 && speedDescription() == "230%"
+                && speedWrites() == beforeRepeats + [2.1, 2.2, 2.3]
+        }
+        refresh()
+        precondition(speedDescription() == "230%" && speedWrites() == beforeRepeats + [2.1, 2.2, 2.3])
+        print("deadcells_speed_queued_repeats_ok")
         print("deadcells_native_game_speed_percent_ok")
         precondition(requests("restore_desired").isEmpty, "offline reads silently restored state")
         print("deadcells_native_offline_numeric_no_write_ok")

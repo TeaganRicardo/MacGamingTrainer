@@ -342,8 +342,8 @@ import SwiftUI
         // The real Common Controls row must preserve the distinction between
         // typed speed, a positive slider step, and the profile's pinned draft.
         let speedHost = NSHostingView(rootView: Hades2CommonControlsSection(model: model)
-            .environmentObject(localization).trainerTheme(.standard))
-        let speedWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 780),
+            .frame(width: viewport).environmentObject(localization).trainerTheme(theme))
+        let speedWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: viewport, height: 780),
                                    styleMask: [.titled], backing: .buffered, defer: false)
         speedWindow.isReleasedWhenClosed = false
         speedWindow.contentView = speedHost
@@ -360,6 +360,14 @@ import SwiftUI
         }
         func speedDescription() -> String? {
             speedSlider()?.object.perform(NSSelectorFromString("accessibilityValueDescription"))?.takeUnretainedValue() as? String
+        }
+        func speedFrames() -> [NSRect]? {
+            guard let field = speedField(), let slider = speedSlider()?.frame else { return nil }
+            let title = Hades2CheatCatalog.commonToggleDefinitions.last!.label.resolve(using: localization)
+            guard let neighbor = nativeAccessibilityControls(speedHost).first(where: {
+                $0.text == title && !$0.frame.isEmpty
+            })?.frame else { return nil }
+            return [speedWindow.convertToScreen(field.convert(field.bounds, to: nil)), slider, neighbor]
         }
         func typeSpeed(_ text: String) -> NSTextView {
             guard let input = speedField(), speedWindow.makeFirstResponder(input),
@@ -381,8 +389,27 @@ import SwiftUI
             wait("old 800% speed must display unchanged in \(language.rawValue)") {
                 !model.busy && model.settings.gameSpeed == 8 && speedField()?.accessibilityLabel() == label
                     && speedField()?.stringValue == "800" && speedDescription() == "800%"
+                    && speedFrames() != nil
             }
+            let resting = speedFrames()!
+            let draft = "1000%"
+            let editor = typeSpeed(draft)
+            check(editor.string == draft
+                    && ceil((draft as NSString).size(withAttributes: [.font: editor.font!]).width) <= editor.visibleRect.width,
+                  "four-digit Game Speed draft clipped at minimum width in \(language.rawValue)")
+            let editing = speedFrames() ?? []
+            let content = speedWindow.convertToScreen(speedHost.convert(speedHost.bounds, to: nil))
+            check(speedHost.bounds.width == viewport && editing.count == resting.count
+                    && zip(resting, editing).allSatisfy { idle, live in
+                        !idle.isEmpty && !live.isEmpty && idle.minX >= content.minX - 1
+                            && idle.maxX <= content.maxX + 1 && abs(idle.minX - live.minX) <= 1
+                            && abs(idle.minY - live.minY) <= 1 && abs(idle.width - live.width) <= 1
+                            && abs(idle.height - live.height) <= 1
+                    }, "Game Speed editing displaced its lane or neighboring row in \(language.rawValue)")
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            wait("minimum-width speed draft did not cancel") { speedField()?.stringValue == "800" }
         }
+        print("hades2_speed_minimum_width_neighbor_ok")
         check(speedWrites().isEmpty, "localizing or reading a speed outside the slider rewrote the profile")
         let speeds: [(String, Double)] = [("25%", 0.25), ("112.5%", 1.125), ("236%", 2.36),
                                          ("0%", 0), ("1000%", 10)]
@@ -500,6 +527,25 @@ import SwiftUI
         check(speedDescription() == "500%" && speedWrites() == expectedSpeedWrites,
               "the released drag wrote into a replacement session")
         print("hades2_speed_reconnect_stale_drag_no_write_ok")
+
+        // Deliver the repeated callbacks before the first synthetic receipt.
+        // This exercises the real shortcut action/queue, not OS key repeat.
+        let holdSpeed = folder.appendingPathComponent("hold-factor")
+        try Data().write(to: holdSpeed)
+        for _ in 0..<3 { model.performShortcut(.increaseGameSpeed) }
+        wait("three delivered repeats must remain staged while the first receipt is held") {
+            model.busy && speedDescription() == "530%" && speedWrites() == expectedSpeedWrites + [5.1]
+        }
+        try FileManager.default.removeItem(at: holdSpeed)
+        expectedSpeedWrites += [5.1, 5.2, 5.3]
+        wait("held speed repeats must deliver all ten-point steps outside the slider range") {
+            !model.busy && model.settings.gameSpeed == 5.3
+                && speedDescription() == "530%" && speedWrites() == expectedSpeedWrites
+        }
+        refreshObservation()
+        check(speedDescription() == "530%" && speedWrites() == expectedSpeedWrites,
+              "passive readback rewrote or lost the final shortcut value")
+        print("hades2_speed_queued_repeats_ok")
         print("hades2_native_speed_percent_ok")
         print("hades2_native_workbench_percent_ok")
     }
