@@ -376,6 +376,13 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
+        if reply.command == BackendManagementCommand.diagnostics.rawValue,
+           let payload = reply.result, payload["connected"] as? Bool == false,
+           let decoded = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) {
+            if reply.isForCurrentTarget { applyBackendPayload(payload, diagnosticSummary: decoded.diagnostics) }
+            else { applyStaleBackendPayload(payload) }
+            return true
+        }
         guard let command = BackendManagementCommand(rawValue: reply.command),
               [.listProfiles, .saveProfile, .loadProfile, .deleteProfile].contains(command),
               let inventory = reply.decodeManagementResult(DeadCellsProfileSection.OfflineInventory.self),
@@ -396,11 +403,16 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func applyBackendPayload(_ payload: [String: Any]) {
+        applyBackendPayload(payload, diagnosticSummary: nil)
+    }
+
+    private func applyBackendPayload(_ payload: [String: Any], diagnosticSummary: BackendDiagnosticSummary?) {
         applyProfileMetadata(payload)
         if let observation = payload["live"] {
             installLiveObservation(observation)
         }
-        management.apply(payload["diagnostics"])
+        if let diagnosticSummary { management.apply(diagnosticSummary) }
+        else { management.apply(payload["diagnostics"]) }
         if let desired = payload["desired"] as? [String: Any] { settings.apply(desired) }
     }
 

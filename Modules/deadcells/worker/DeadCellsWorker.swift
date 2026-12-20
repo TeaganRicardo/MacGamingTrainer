@@ -74,6 +74,41 @@ final class DeadCellsWorker: WorkerAdapter {
         }
     }
 
+    private struct OfflineDiagnosticReceipt: WorkerResponse {
+        struct Body: Codable {
+            let connected: Bool
+            let desired: BackendFields
+            let diagnostics: BackendDiagnosticReport<DetachedStatus>
+        }
+
+        let reply: WorkerReply
+
+        func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
+            let outer = reply.payload
+            guard let report = outer["diagnostics"] as? [String: Any],
+                  let state = report["state"] as? [String: Any],
+                  let rows = report["checks"] as? [[String: Any]] else { throw CocoaError(.fileReadCorruptFile) }
+
+            func status(_ fields: [String: Any]) throws -> DetachedStatus {
+                guard let connected = fields["connected"] as? Bool,
+                      let desired = fields["desired"] as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
+                return DetachedStatus(connected: connected, desired: try desired.mapValues(BackendValue.init))
+            }
+            let checks = try rows.map { row -> BackendDiagnosticCheck in
+                guard let id = row["id"] as? String, let name = row["name"] as? String,
+                      let ok = row["ok"] as? Bool, let detail = row["detail"] as? String else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return BackendDiagnosticCheck(id: id, name: name, nameArguments: row["nameArguments"] as? [String],
+                    ok: ok, detail: detail, detailArguments: row["detailArguments"] as? [String], status: row["status"] as? String)
+            }
+            let observation = try status(outer)
+            let body = Body(connected: observation.connected, desired: observation.desired,
+                            diagnostics: BackendDiagnosticReport(checks: checks, state: try status(state)))
+            return try TypedWorkerReply(body: body, target: BackendTargetScope(evidence: reply.target)).encode(id: id, identity: identity)
+        }
+    }
+
     func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
@@ -89,6 +124,8 @@ final class DeadCellsWorker: WorkerAdapter {
                 // Conversion occurs after dispatch so an encoding error cannot
                 // turn a committed profile write into an ordinary refusal.
                 return OfflineProfileReceipt(reply: try profileCommand(action, params))
+            case .diagnostics:
+                return OfflineDiagnosticReceipt(reply: try profileCommand(action, params))
             default: break
             }
         }

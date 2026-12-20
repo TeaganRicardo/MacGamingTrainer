@@ -380,11 +380,6 @@ final class ReferenceFixtureModel: TrainerHostModel {
         refreshFromHost()
     }
 
-    private struct DiagnosticsBody: Decodable {
-        struct Report: Decodable { let checks: [BackendDiagnosticCheck] }
-        let diagnostics: Report
-    }
-
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
         guard let command = BackendManagementCommand(rawValue: reply.command), let payload = reply.result else { return false }
         switch command {
@@ -398,18 +393,9 @@ final class ReferenceFixtureModel: TrainerHostModel {
             }
             applyProfileShortcuts(payload)
         case .diagnostics:
-            guard let report = reply.decodeManagementResult(DiagnosticsBody.self) else { return false }
+            guard let report = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) else { return false }
             if reply.isForCurrentTarget {
-                diagnostics = report.diagnostics.checks.compactMap { row in
-                    guard !row.name.isEmpty else { return nil }
-                    let args = row.nameArguments ?? []
-                    return TrainerDiagnosticCheck(
-                        id: row.id.isEmpty ? ([row.name] + args).joined(separator: ":") : row.id,
-                        name: TrainerTextToken(key: row.name, arguments: args), ok: row.ok,
-                        detail: TrainerTextToken(key: row.detail, arguments: row.detailArguments ?? []),
-                        status: row.status.flatMap(TrainerDiagnosticStatus.init(rawValue:))
-                    )
-                }
+                diagnostics = report.diagnostics.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
             }
         }
         if reply.isForCurrentTarget { applyBackendObservation(payload) }

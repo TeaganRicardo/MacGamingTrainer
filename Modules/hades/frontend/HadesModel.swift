@@ -496,6 +496,13 @@ final class HadesModel: TrainerHostModel {
     }
 
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
+        if reply.command == BackendManagementCommand.diagnostics.rawValue,
+           let payload = reply.result, payload["connected"] as? Bool == false,
+           let decoded = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) {
+            applyBackendPayload(payload, acceptsTargetObservation: reply.isForCurrentTarget,
+                                diagnosticSummary: decoded.diagnostics)
+            return true
+        }
         guard let command = BackendManagementCommand(rawValue: reply.command),
               [.listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile].contains(command),
               let inventory = reply.decodeManagementResult(BackendProfileInventory.self),
@@ -514,10 +521,12 @@ final class HadesModel: TrainerHostModel {
     }
 
     private func applyBackendPayload(_ payload: [String: Any], acceptsTargetObservation: Bool,
-                                     profileEntries: [TrainerProfileEntry]? = nil) {
+                                     profileEntries: [TrainerProfileEntry]? = nil,
+                                     diagnosticSummary: BackendDiagnosticSummary? = nil) {
         let catalogPayload = payload["catalog"] != nil
         do {
-            try decode(payload, acceptsTargetObservation: acceptsTargetObservation, profileEntries: profileEntries)
+            try decode(payload, acceptsTargetObservation: acceptsTargetObservation, profileEntries: profileEntries,
+                       diagnosticSummary: diagnosticSummary)
             // Only the same kind of payload proves its failure resolved.
             if catalogPayload { boons.catalogIssue = nil }
             else if acceptsTargetObservation && payload["connected"] != nil { observationIssue = nil }
@@ -534,13 +543,15 @@ final class HadesModel: TrainerHostModel {
     }
 
     private func decode(_ payload: [String: Any], acceptsTargetObservation: Bool,
-                        profileEntries: [TrainerProfileEntry]?) throws {
+                        profileEntries: [TrainerProfileEntry]?, diagnosticSummary: BackendDiagnosticSummary?) throws {
         let data = try JSONSerialization.data(withJSONObject: payload)
         try profileSection.applyReply(payload, profileEntries: profileEntries, applyShortcuts: { management.shortcuts.applyProfile($0) }, installShortcuts: {
             management.shortcutRevision += 1
             installShortcuts()
         })
-        if acceptsTargetObservation,
+        if acceptsTargetObservation, let diagnosticSummary {
+            management.diagnostics = diagnosticSummary.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
+        } else if acceptsTargetObservation,
            let report = payload["diagnostics"] as? [String: Any],
            let checks = report["checks"] as? [[String: Any]] {
             management.diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)

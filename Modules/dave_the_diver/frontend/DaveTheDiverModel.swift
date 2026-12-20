@@ -450,7 +450,19 @@ final class DaveTheDiverModel: TrainerHostModel {
         )
     }
 
+    func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
+        guard reply.command == BackendManagementCommand.diagnostics.rawValue, reply.isForCurrentTarget,
+              let payload = reply.result, payload["connected"] as? Bool == false,
+              let decoded = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) else { return false }
+        applyBackendPayload(payload, diagnosticSummary: decoded.diagnostics)
+        return true
+    }
+
     func applyBackendPayload(_ payload: [String: Any]) {
+        applyBackendPayload(payload, diagnosticSummary: nil)
+    }
+
+    private func applyBackendPayload(_ payload: [String: Any], diagnosticSummary: BackendDiagnosticSummary?) {
         if let pid = payload["pid"] as? Int, pid != services.targetObservation.processIdentifier.map(Int.init) { return }
         let desired = (payload["desired"] as? [String]).map(Set.init)
         if let enabled = payload["settingsAvailable"] as? Bool, settingsAvailable != enabled { settingsAvailable = enabled }
@@ -521,7 +533,9 @@ final class DaveTheDiverModel: TrainerHostModel {
             }
         }
         let diagnostics = payload["diagnostics"] as? [String: Any]
-        if let rows = (payload["saveSources"] ?? diagnostics?["checks"]) as? [[String: Any]] {
+        if let diagnosticSummary, payload["saveSources"] == nil {
+            sources = diagnosticSummary.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
+        } else if let rows = (payload["saveSources"] ?? diagnostics?["checks"]) as? [[String: Any]] {
             sources = rows.compactMap(TrainerDiagnosticCheck.decode)
         }
     }
