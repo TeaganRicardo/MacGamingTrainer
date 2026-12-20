@@ -90,7 +90,7 @@ def artifact_manifest(directory: Path, name: str, mode: str, key: str) -> dict:
     return {"version": FORMAT_VERSION, "key": key, "artifacts": digests}
 
 
-def restore(entry: Path, output: Path, name: str, mode: str, key: str) -> bool:
+def restore(entry: Path, output: Path, name: str, mode: str, key: str, *, touch: bool = True) -> bool:
     try:
         if entry.is_symlink() or (entry / MANIFEST).is_symlink():
             return False
@@ -102,7 +102,8 @@ def restore(entry: Path, output: Path, name: str, mode: str, key: str) -> bool:
     for filename in manifest["artifacts"]:
         shutil.copyfile(entry / filename, output / filename)
     # CI saves only the entries that its build used, by modification time.
-    os.utime(entry)
+    if touch:
+        os.utime(entry)
     return True
 
 
@@ -125,7 +126,7 @@ def toolchain_identity(compiler: str, sdk: str) -> dict:
 
 def restore_or_compile(
     cache: Path, output: Path, name: str, mode: str, key_inputs: Callable[[], str], compiler: Callable[[], None],
-    *, log_name: str | None = None,
+    *, log_name: str | None = None, fallback_cache: Path | None = None,
 ) -> str:
     """Fill the output directory from the cache, or compile into it and cache the result. Return the key."""
     key = key_inputs()
@@ -136,8 +137,12 @@ def restore_or_compile(
     with (locks / key).open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         hit = restore(entry, output, name, mode, key)
+        promoted = False
         if not hit:
-            compiler()
+            if fallback_cache is not None and not fallback_cache.is_symlink():
+                promoted = restore(fallback_cache / key, output, name, mode, key, touch=False)
+            if not promoted:
+                compiler()
             if key != key_inputs():
                 raise ValueError(f"Swift sources for {name} changed during compilation")
             with tempfile.TemporaryDirectory(prefix=".staging-", dir=cache) as temporary:
@@ -150,8 +155,9 @@ def restore_or_compile(
                 elif entry.exists():
                     shutil.rmtree(entry)
                 staged.rename(entry)
-    status = "hit" if hit else "miss"
-    print(f"MGT_SWIFT_BUILD_CACHE {status} mode={mode} module={log_name or name}", flush=True)
+    status = "hit" if hit or promoted else "miss"
+    source = " source=main-diagnostic" if promoted else ""
+    print(f"MGT_SWIFT_BUILD_CACHE {status} mode={mode} module={log_name or name}{source}", flush=True)
     return key
 
 
@@ -173,6 +179,7 @@ def compile_library(
 def compile_executable(
     cache: Path, output: Path, toolchain: dict, command: list[str],
     sources: list[str], headers: list[str], generated: Path, *, label: str | None = None,
+    fallback_cache: Path | None = None,
 ) -> None:
     """Link one executable. The key covers only the sources and C headers named here."""
     with tempfile.TemporaryDirectory(prefix="mgt-executable-") as temporary:
@@ -182,6 +189,7 @@ def compile_executable(
             lambda: cache_key(EXECUTABLE_ARTIFACT, "executable", toolchain, command[1:], [*sources, *headers], generated),
             lambda: subprocess.run([*command, "-o", str(directory / EXECUTABLE_ARTIFACT), *sources], cwd=generated, check=True),
             log_name=label or output.name,
+            fallback_cache=fallback_cache,
         )
         shutil.copyfile(directory / EXECUTABLE_ARTIFACT, output)
     output.chmod(0o755)

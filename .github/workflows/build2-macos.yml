@@ -107,6 +107,23 @@ jobs:
         name: Install Lua 5.2
         run: bash Tools/ci_prerequisites/lua52.sh
 
+      # Read from the existing main-only diagnostic namespace. The restore
+      # path must match that job's save path to keep the same cache version.
+      - name: Restore recent main Dead Cells diagnostic Swift code
+        id: main-diagnostic-swift
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/app-swift-cache
+          key: mgt-diagnostic-swift-v1-${{ runner.arch }}-deadcells-${{ github.sha }}
+          restore-keys: mgt-diagnostic-swift-v1-${{ runner.arch }}-deadcells-
+
+      - name: Separate the read-only diagnostic fallback
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.main-diagnostic-swift.outputs.cache-matched-key != ''
+        run: |
+          mv "$RUNNER_TEMP/app-swift-cache" "$RUNNER_TEMP/main-diagnostic-swift-cache"
+          echo "MGT_MAIN_DIAGNOSTIC_SWIFT_CACHE=$RUNNER_TEMP/main-diagnostic-swift-cache" >> "$GITHUB_ENV"
+
       # Each entry is keyed by its exact inputs and toolchain, so any earlier cache
       # is safe to start from. Only main saves one; pull requests restore it.
       - name: Restore compiled App Swift code
@@ -144,17 +161,17 @@ jobs:
             python3 Tools/verify_module_build.py "$game" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
             shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
           done
-          if grep -q '^MGT_SWIFT_BUILD_CACHE miss ' "$build_log"; then
-            echo "compiled=true" >> "$GITHUB_OUTPUT"
+          if grep -Eq '^MGT_SWIFT_BUILD_CACHE (miss |hit .* source=main-diagnostic$)' "$build_log"; then
+            echo "updated=true" >> "$GITHUB_OUTPUT"
           fi
 
       - &drop_unused_app_swift
         name: Drop compiled App Swift code that this build did not use
-        if: github.ref == 'refs/heads/main' && steps.build-apps.outputs.compiled == 'true'
+        if: github.ref == 'refs/heads/main' && steps.build-apps.outputs.updated == 'true'
         run: find "$RUNNER_TEMP/app-swift-cache" -mindepth 1 -maxdepth 1 ! -newer "$RUNNER_TEMP/app-build-started" -exec rm -rf {} +
 
       - name: Save compiled App Swift code
-        if: github.ref == 'refs/heads/main' && steps.build-apps.outputs.compiled == 'true'
+        if: github.ref == 'refs/heads/main' && steps.build-apps.outputs.updated == 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/app-swift-cache
@@ -206,7 +223,7 @@ jobs:
           touch "$RUNNER_TEMP/app-build-started"
           ./build.sh "$MGT_DIAGNOSTIC_GAME" | tee "$RUNNER_TEMP/app-build.log"
           if grep -q '^MGT_SWIFT_BUILD_CACHE miss ' "$RUNNER_TEMP/app-build.log"; then
-            echo "compiled=true" >> "$GITHUB_OUTPUT"
+            echo "updated=true" >> "$GITHUB_OUTPUT"
           fi
           diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$MGT_DIAGNOSTIC_GAME.zip"
           python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
@@ -215,7 +232,7 @@ jobs:
       - *drop_unused_app_swift
 
       - name: Save compiled diagnostic Swift code
-        if: github.ref == 'refs/heads/main' && steps.build-apps.outputs.compiled == 'true'
+        if: github.ref == 'refs/heads/main' && steps.build-apps.outputs.updated == 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/app-swift-cache

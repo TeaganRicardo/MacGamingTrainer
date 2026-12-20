@@ -61,6 +61,15 @@ NATIVE_ROOT = NATIVE if sys.platform == "linux" else NATIVE.parent
 FLAGS = ["-package-name", "MacGamingTrainer", "-parse-as-library", "-I", str(NATIVE)]
 
 
+def trusted_diagnostic_worker_cache(game_id: str, env: Mapping[str, str]) -> Path | None:
+    """The build workflow exposes this fallback only on its main-push App job."""
+    path = env.get("MGT_MAIN_DIAGNOSTIC_SWIFT_CACHE")
+    if (game_id == "deadcells" and path and env.get("GITHUB_ACTIONS") == "true"
+            and env.get("GITHUB_EVENT_NAME") == "push" and env.get("GITHUB_REF") == "refs/heads/main"):
+        return Path(path)
+    return None
+
+
 def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: str | None = None,
                  typecheck: bool = False, compiler: str = "swiftc", cache: Path | None = None,
                  source_overrides: Mapping[str, str] | None = None) -> None:
@@ -105,6 +114,7 @@ def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: s
                 compile_executable(
                     cache, output, toolchain, [compiler, *flags],
                     [*cached_sources, generated.name], [str(path) for path in headers], generated_dir,
+                    fallback_cache=trusted_diagnostic_worker_cache(game_id, os.environ) if target and optimize else None,
                 )
                 return
             flags.extend(["-o", output])
