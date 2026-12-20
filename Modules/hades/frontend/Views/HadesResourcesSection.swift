@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct HadesResourcesSection: View {
-    let model: HadesTrainerModel
+    let model: HadesModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     private enum EditField: Hashable {
@@ -99,7 +99,7 @@ struct HadesResourcesSection: View {
                 },
                 itemLabel: { $0.name(language: localization.language.rawValue) },
                 popupItemLabel: { resource in
-                    let countText = model.balances.resources[resource.id].map { " · \(HadesTrainerModel.displayText($0))" } ?? ""
+                    let countText = model.balances.resources[resource.id].map { " · \(HadesModel.displayText($0))" } ?? ""
                     let lockText = observedLocks[resource.id] != nil ? " · " + text("hades.vital.lockedSuffix") : ""
                     return TrainerPopupLabel(primary: resource.name(language: localization.language.rawValue), mutedSuffixes: [countText, lockText])
                 },
@@ -110,7 +110,7 @@ struct HadesResourcesSection: View {
                 onCommit: model.workbenchCompletion(.resource(selectedResource), localization: localization)
             )
             .environment(\.trainerUnavailableFieldHelp,
-                localization.string(model.resourceEditorPresentationReason ?? HadesTrainerModel.workbenchUnavailable))
+                localization.string(model.resourceEditorPresentationReason ?? HadesModel.workbenchUnavailable))
             .environment(\.trainerDraftGeneration, runtimeDraftGeneration)
             .environment(\.trainerActionPause, model.settingPause)
             .trainerPanel()
@@ -136,7 +136,7 @@ struct HadesResourcesSection: View {
 
     private var observedRuntimeDrafts: [EditField: String] {
         guard !selectedResource.isEmpty else { return [:] }
-        return [.resource(selectedResource): model.balances.resources[selectedResource].map(HadesTrainerModel.displayText) ?? ""]
+        return [.resource(selectedResource): model.balances.resources[selectedResource].map(HadesModel.displayText) ?? ""]
     }
 
     private var observedFeatureDrafts: [EditField: String] {

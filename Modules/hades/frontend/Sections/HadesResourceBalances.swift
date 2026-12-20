@@ -39,7 +39,7 @@ final class HadesResourceBalances {
     }
 }
 
-extension HadesTrainerModel {
+extension HadesModel {
     /// Permanent resources follow the loaded save, not the Hero.
     private var resourceMutationUnavailableReason: TrainerTextToken? {
         if let reason = intentUnavailableReason { return reason }
