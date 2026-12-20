@@ -127,12 +127,32 @@ extension HadesModel {
         }
     }
 
-    func performShortcut(_ rawValue: String) {
+    func heldSpeedShortcut(_ action: HadesShortcutAction) -> TrainerHeldHotkey? {
+        guard action == .decreaseGameSpeed || action == .increaseGameSpeed else { return nil }
+        return TrainerHeldHotkey(owner: { [weak self] in
+            guard let self, !self.exiting,
+                  !self.management.shortcutSettingsPresented, self.shortcutUnavailableReason(action) == nil,
+                  self.speedShortcutTarget(action) != self.settings.number(.gameSpeed) else { return nil }
+            return self.gameSpeedDraftGeneration
+        }, step: { [weak self] receipt in
+            guard let self else { receipt(false); return }
+            self.performShortcut(action.rawValue, speedReceipt: receipt)
+        })
+    }
+
+    private func speedShortcutTarget(_ action: HadesShortcutAction) -> Double {
+        TrainerPercentField.gameSpeed.offset(settings.number(.gameSpeed), by: action == .decreaseGameSpeed ? -10 : 10)
+    }
+
+    func performShortcut(_ rawValue: String, speedReceipt: ((Bool) -> Void)? = nil) {
         guard !management.shortcutSettingsPresented, let action = HadesShortcutAction(rawValue: rawValue) else {
-            rejectShortcut(rawValue); return
+            rejectShortcut(rawValue)
+            speedReceipt?(false)
+            return
         }
         if let reason = shortcutUnavailableReason(action) {
             rejectShortcut(rawValue, reason: reason)
+            speedReceipt?(false)
             return
         }
         // A Generate row's shortcut acts on the selection the row shows, under
@@ -164,13 +184,17 @@ extension HadesModel {
         } else if action == .generateChaosGate {
             if !generateChaosGate(completion: makeOneShotShortcutResult()) { rejectShortcut(rawValue) }
         } else if action == .decreaseGameSpeed || action == .increaseGameSpeed {
-            let current = settings.number(.gameSpeed)
-            let next = TrainerPercentField.gameSpeed.offset(current, by: action == .decreaseGameSpeed ? -10 : 10)
-            guard next != current else {
+            let next = speedShortcutTarget(action)
+            guard next != settings.number(.gameSpeed) else {
                 rejectShortcut(rawValue)
+                speedReceipt?(false)
                 return
             }
-            setFeature(.gameSpeed, value: next, completion: makeOneShotShortcutResult())
+            let feedback = makeOneShotShortcutResult()
+            setFeature(.gameSpeed, value: next) { success in
+                feedback(success)
+                speedReceipt?(success)
+            }
         } else if action == .disableAll {
             let wasConnected = connected
             disableAll { [weak self] success in

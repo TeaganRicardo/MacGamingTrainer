@@ -120,13 +120,30 @@ extension DeadCellsModel {
     func installShortcuts() {
         hotkeys.register(
             DeadCellsShortcutStore.orderedActions.map {
-                HotkeyBinding(actionID: $0.rawValue, chord: shortcuts.chord($0))
+                HotkeyBinding(actionID: $0.rawValue, chord: shortcuts.chord($0), hold: heldSpeedShortcut($0))
             }
         )
     }
 
-    func performShortcut(_ rawValue: String) {
+    private func heldSpeedShortcut(_ action: DeadCellsShortcutAction) -> TrainerHeldHotkey? {
+        guard action == .decreaseGameSpeed || action == .increaseGameSpeed else { return nil }
+        return TrainerHeldHotkey(owner: { [weak self] in
+            guard let self, !self.management.shortcutSettingsPresented, self.desiredUnavailableReason == nil,
+                  self.speedShortcutTarget(action) != self.gameSpeed else { return nil }
+            return self.editGeneration
+        }, step: { [weak self] receipt in
+            guard let self else { receipt(false); return }
+            self.performShortcut(action.rawValue, speedReceipt: receipt)
+        })
+    }
+
+    private func speedShortcutTarget(_ action: DeadCellsShortcutAction) -> Double {
+        TrainerPercentField.wholeGameSpeed.offset(gameSpeed, by: action == .decreaseGameSpeed ? -10 : 10)
+    }
+
+    func performShortcut(_ rawValue: String, speedReceipt: ((Bool) -> Void)? = nil) {
         guard !management.shortcutSettingsPresented, let action = DeadCellsShortcutAction(rawValue: rawValue) else {
+            speedReceipt?(false)
             return
         }
         switch action {
@@ -134,7 +151,7 @@ extension DeadCellsModel {
             guard desiredUnavailableReason == nil else { return }
             setInfiniteHealth(!infiniteHealthEnabled)
         case .decreaseGameSpeed, .increaseGameSpeed:
-            setGameSpeed(TrainerPercentField.wholeGameSpeed.offset(gameSpeed, by: action == .decreaseGameSpeed ? -10 : 10))
+            if !setGameSpeed(speedShortcutTarget(action), completion: speedReceipt) { speedReceipt?(false) }
         case .disableAll:
             disableAll()
         case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .revealHidden, .freeMovement, .ignoreDoorConditions, .noSkillCooldowns, .noKnockback,

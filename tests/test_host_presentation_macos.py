@@ -25,6 +25,8 @@ struct HostPresentationEntrypoint {
     static func main() throws {
         if CommandLine.arguments.dropFirst() == ["--localization"] {
             LocalizationBehaviorTest.main()
+        } else if CommandLine.arguments.dropFirst() == ["--held-hotkey"] {
+            HostHotkeyHoldJourney.run()
         } else {
             try HostFeedbackDiagnosticsTest.main()
         }
@@ -162,6 +164,13 @@ def check_feedback(executable, temp):
     assert check_export(binary) == dirty
 
 
+def check_held_hotkey(executable):
+    result = subprocess.run([str(executable), "--held-hotkey"], text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "host_registered_speed_hold_receipts_ok" in result.stdout, result.stdout
+    print("host_registered_speed_hold_receipts_ok")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="mgt-host-presentation-") as temporary:
         root = Path(temporary)
@@ -177,6 +186,7 @@ def main():
             harness_sources=[fixtures / "InMemoryDefaults.swift",
                              fixtures / "HostLocalizationBehaviorJourney.swift",
                              fixtures / "HostFeedbackDiagnosticsJourney.swift",
+                             fixtures / "HostHotkeyHoldJourney.swift",
                              entrypoint],
             diagnostic_fixture=ROOT / "tests/fixtures/numeric_editor_contract/MetricCardCalls.swift",
             output=executable,
@@ -189,6 +199,7 @@ def main():
             unittest.FunctionTestCase(lambda: check_localization(executable), description="Host localization"),
             unittest.FunctionTestCase(lambda: check_feedback(feedback_executable, feedback_root),
                                       description="Host feedback and diagnostics"),
+            unittest.FunctionTestCase(lambda: check_held_hotkey(executable), description="Registered speed hold and receipts"),
         ])
         if not unittest.TextTestRunner(verbosity=2).run(journeys).wasSuccessful():
             raise SystemExit(1)
