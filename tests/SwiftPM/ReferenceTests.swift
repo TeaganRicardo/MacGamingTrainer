@@ -16,6 +16,47 @@ final class ReferenceTests: XCTestCase {
         }
     }
 
+    func testLegacySaveIntegerSpellingsKeepExactRangesAndReplayPositions() throws {
+        func request(_ json: String) throws -> BackendInboundRequest {
+            try XCTUnwrap(BackendInboundRequest.parse(Data(json.utf8)))
+        }
+        let inRange = try request(#"{"id":"r","command":"save_editor_stage","params":{"value":{"luaType":"table","entries":[{"key":{"luaType":"number","value":-9223372036854775808},"value":{"luaType":"number","value":18446744073709551615}}]}}}"#)
+        XCTAssertNil(inRange.saveIntegerWitness)
+        guard case .object(let table) = inRange.parameters?["value"],
+              case .array(let entries) = table["entries"],
+              case .object(let entry) = entries.first,
+              case .object(let key) = entry["key"], case .object(let value) = entry["value"] else {
+            return XCTFail("missing typed table and exact 64-bit members")
+        }
+        XCTAssertEqual(key["value"], .integer(Int64.min))
+        XCTAssertEqual(value["value"], .unsigned(UInt64.max))
+
+        let exact = try request(#"{"id":"r","command":"save_editor_stage","params":{"unrelated":18446744073709551617,"value":{"entries":[{"key":{"value":1},"value":{"value":18446744073709551616}}]}}}"#)
+        XCTAssertEqual(exact.saveIntegerWitness?.replayKey, "1:18446744073709551616")
+        XCTAssertEqual(exact.saveIntegerWitness?.exact, true)
+
+        let inexact = try request(#"{"id":"r","command":"save_editor_stage","params":{"value":{"value":18446744073709551617}}}"#)
+        XCTAssertEqual(inexact.saveIntegerWitness?.replayKey, "0:18446744073709551617")
+        XCTAssertEqual(inexact.saveIntegerWitness?.exact, false)
+        var bridged = try XCTUnwrap(inexact.parameters).mapValues(\.foundation)
+        inexact.saveIntegerWitness?.restoreIfInexact(in: &bridged)
+        XCTAssertFalse((bridged["value"] as? [String: Any])?["value"] is NSNumber)
+
+        let query = try request(#"{"id":"r","command":"save_editor_query","params":{"domain":"advanced","path":[false,{"value":-18446744073709551617},18446744073709551616]}}"#)
+        XCTAssertEqual(query.saveIntegerWitness?.replayKey, "1:-18446744073709551617,2:18446744073709551616")
+        XCTAssertEqual(query.saveIntegerWitness?.exact, false)
+        var path = try XCTUnwrap(query.parameters).mapValues(\.foundation)
+        query.saveIntegerWitness?.restoreIfInexact(in: &path)
+        XCTAssertFalse(path["path"] is [Any])
+
+        let spelledReal = try request(#"{"id":"r","command":"save_editor_stage","params":{"value":{"value":1.8446744073709552e19}}}"#)
+        XCTAssertEqual(inexact.parameters, spelledReal.parameters)
+        XCTAssertNil(spelledReal.saveIntegerWitness)
+        let opaque = try request(#"{"id":"r","command":"status","params":{"value":18446744073709551617}}"#)
+        XCTAssertEqual(opaque.parameters?["value"], .real(18_446_744_073_709_551_616))
+        XCTAssertNil(opaque.saveIntegerWitness)
+    }
+
     private typealias Request = (id: String, command: String, params: [String: Any]?)
 
     private let invalidSaveRequests: [(String, [String: Any])] = [
