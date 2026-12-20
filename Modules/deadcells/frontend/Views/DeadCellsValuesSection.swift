@@ -59,7 +59,12 @@ struct DeadCellsValuesSection: View {
         }
         .trainerValueReadback(model.numericObservationDelayed ? .previous : (model.liveReady ? .sample : .unavailable))
         .trainerSectionTarget(section.id)
-        .trainerObservedDrafts($drafts, observed: observedDrafts, focused: focusedField)
+        .onChange(of: observedDrafts, initial: true) { _, next in
+            if let focusedField, next[focusedField] == nil || next[focusedField] == "" {
+                self.focusedField = nil
+            }
+            drafts.observe(next, focused: focusedField)
+        }
         .environment(\.trainerDraftGeneration, model.editGeneration)
         .trainerResetDrafts($drafts, focus: $focusedField, on: model.editGeneration, to: observedDrafts)
     }
@@ -208,20 +213,21 @@ struct DeadCellsValuesSection: View {
         let generation = model.editGeneration
         let unavailable = model.cellsMultiplierUnavailableReason
         let clearHelp = text(DeadCellsWorkbenchMultiplier.cellsMultiplier.helpKey)
+        let hasValue = model.cellsMultiplierEditorValue != nil
         return TrainerCheatMultiplierCard(
             definition: function,
             tint: theme.accent,
-            text: $drafts.binding(.cellsMultiplier, default: cellsEditorText),
+            text: hasValue ? $drafts.binding(.cellsMultiplier, default: cellsEditorText) : .constant(""),
             focus: $focusedField,
             focusValue: .cellsMultiplier,
             field: cellScale,
-            editable: unavailable == nil || keepingDraft(.cellsMultiplier),
+            editable: hasValue && (unavailable == nil || keepingDraft(.cellsMultiplier)),
             placeholder: cellScale.editable(1),
             fieldHelp: clearHelp,
             onCommit: { input in
                 guard input.changed else { return input.text }
                 let current = cellsEditorText
-                guard generation == model.editGeneration,
+                guard generation == model.editGeneration, model.cellsMultiplierEditorValue != nil,
                       model.cellsMultiplierUnavailableReason == nil || model.canKeepLiveDraft else { return current }
                 let encoded: Double
                 do { encoded = try cellScale.parse(input.text) }
@@ -236,7 +242,9 @@ struct DeadCellsValuesSection: View {
                 return cellsEditorText
             }
         )
-        .trainerValueReadback(model.numericObservationDelayed ? .previous : (model.liveReady ? .coefficient : .setting))
+        .id(hasValue)
+        .trainerValueReadback(!hasValue ? .unavailable
+            : model.numericObservationDelayed ? .previous : (model.liveReady ? .coefficient : .setting))
         .help(clearHelp)
         .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
     }
@@ -248,19 +256,20 @@ struct DeadCellsValuesSection: View {
         let unavailable = model.localMultiplierUnavailableReason(field)
         let scale = localScale(field)
         let clearHelp = text(DeadCellsWorkbenchMultiplier(field).helpKey)
+        let hasValue = model.multiplierEditorValue(field) != nil
         return TrainerCheatMultiplierCard(
             definition: function,
             tint: tint,
-            text: $drafts.binding(.multiplier(field), default: multiplierEditorText(field)),
+            text: hasValue ? $drafts.binding(.multiplier(field), default: multiplierEditorText(field)) : .constant(""),
             focus: $focusedField,
             focusValue: .multiplier(field),
             field: scale,
-            editable: unavailable == nil || keepingDraft(.multiplier(field)),
+            editable: hasValue && (unavailable == nil || keepingDraft(.multiplier(field))),
             placeholder: scale.editable(1),
             fieldHelp: clearHelp,
             onCommit: { input in
                 guard input.changed else { return input.text }
-                guard generation == model.editGeneration,
+                guard generation == model.editGeneration, model.multiplierEditorValue(field) != nil,
                       model.localMultiplierUnavailableReason(field) == nil || model.canKeepLiveDraft else {
                     return multiplierEditorText(field)
                 }
@@ -276,7 +285,9 @@ struct DeadCellsValuesSection: View {
                 return multiplierEditorText(field)
             }
         )
-        .trainerValueReadback(model.numericObservationDelayed ? .previous : (model.liveReady ? .configured(reportedCoefficient: model.liveValue(field.rawValue).map(localScale(field).display)) : .setting))
+        .id(hasValue)
+        .trainerValueReadback(!hasValue ? .unavailable : model.numericObservationDelayed ? .previous
+            : (model.liveReady ? .configured(reportedCoefficient: model.liveValue(field.rawValue).map(localScale(field).display)) : .setting))
         .help(clearHelp)
         .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
     }
@@ -326,7 +337,7 @@ struct DeadCellsValuesSection: View {
             guard input.changed else { return input.text }
             let current = observedText(field)
             guard generation == model.editGeneration,
-                  canEdit(field) || model.canKeepLiveDraft else { return current }
+                  isObserved(field), canEdit(field) || model.canKeepLiveDraft else { return current }
             guard let value = field.parse(input.text) else {
                 return input.rejected(message: text("deadcells.error.invalidValue"))
             }

@@ -473,6 +473,13 @@ import SwiftUI
         precondition(model.gameSpeedEditorText == "130")
         observe("stale", [:])
         precondition(model.numericObservationDelayed && model.multiplierEditorValue(.movementSpeed) == 1.75)
+        _ = type("275%", at: damage)
+        let runGeneration = model.editGeneration
+        observe("ready", ["movementSpeed": 1.75])
+        wait("focused draft survived withdrawal in the same run") {
+            field(damage).stringValue.isEmpty && field(damage).currentEditor() == nil
+        }
+        precondition(model.editGeneration == runGeneration)
         observe("ready", ["damageMultiplier": 1])
         wait("an omitted coefficient displayed neutral or an old reading") {
             field(movement).stringValue.isEmpty && field(damage).stringValue == "100" && field(cells).stringValue.isEmpty

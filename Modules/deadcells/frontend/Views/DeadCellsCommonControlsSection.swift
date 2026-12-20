@@ -37,7 +37,8 @@ struct DeadCellsGameSpeedRow: View {
             sliderValue: sliderValue(generation: generation),
             mapping: .wholeGameSpeed,
             placeholder: model.liveReady ? "—" : TrainerPercentField.wholeGameSpeed.editable(DeadCellsGameSpeed.defaultValue),
-            readback: model.numericObservationDelayed ? .previous : (model.liveReady ? .coefficient : .setting),
+            readback: model.gameSpeedEditorText.isEmpty ? .unavailable
+                : model.numericObservationDelayed ? .previous : (model.liveReady ? .coefficient : .setting),
             accessibilityLabel: localization.string("deadcells.feature.gameSpeed"),
             accessibilityHint: localization.string("deadcells.feature.gameSpeed.help"),
             enabled: enabled || (editing && model.canKeepLiveDraft),
@@ -59,6 +60,7 @@ struct DeadCellsGameSpeedRow: View {
             }
         )
         .id(generation)
+        .id(model.gameSpeedEditorText.isEmpty)
         .environment(\.trainerDraftGeneration, generation)
         .onChange(of: generation) { _, _ in
             editing = false
@@ -66,7 +68,13 @@ struct DeadCellsGameSpeedRow: View {
             input = model.gameSpeedEditorText
         }
         .onChange(of: model.gameSpeedEditorText, initial: true) { _, value in
-            if preview == nil && !editing { input = value }
+            if value.isEmpty {
+                editing = false
+                preview = nil
+                input = ""
+            } else if preview == nil && !editing {
+                input = value
+            }
         }
     }
 
