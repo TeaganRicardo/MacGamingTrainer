@@ -364,8 +364,9 @@ struct Hades2ValuesSection: View {
         let definition = Hades2CheatCatalog.definition(id: stat)!
         let title = definition.label.resolve(using: localization)
         let field = Hades2WorkbenchPercent.stats[stat]
-        let reading = model.values.observedStatPercents[stat].map { Hades2DraftText.compactNumber($0) + "%" }
-        let coefficient = field.flatMap { format in model.statValue(stat).map(format.display) }
+        let reading = Hades2TrainerModel.relativeStats.contains(stat) && model.connected
+            ? model.values.observedStatPercents[stat].map { Hades2DraftText.compactNumber($0) + "%" }
+            : nil
         let card = TrainerStatMetricCard(
             title: title,
             icon: definition.icon,
@@ -387,7 +388,7 @@ struct Hades2ValuesSection: View {
             onLock: { model.lockStat(stat, locked: !locked) },
             onCommit: model.textCompletion(.stat(stat), localization: localization)
         )
-        .trainerValueReadback(Hades2TrainerModel.readback(stat, measurement: reading, reportedCoefficient: coefficient))
+        .trainerValueReadback(Hades2TrainerModel.readback(stat, measurement: reading))
         .environment(\.trainerLockAwaitingEffect, model.statLockAwaitingEffect(stat))
         .environment(\.trainerUnavailableFieldHelp, statUnavailableHelp(stat))
         if Hades2TrainerModel.relativeStats.contains(stat) {

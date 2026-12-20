@@ -107,6 +107,25 @@ import SwiftUI
               && field("resourceMultiplier").placeholderString == "200", "gain presets are not percentage inputs")
         check(field("moveSpeed").stringValue == "100", "native movement observation was presented as an editable target")
         check(model.values.observedStatPercents["moveSpeed"] == 130, "native movement reading was lost")
+        check(field("enemyProjectileSpeed").stringValue == "65" && model.values.observedStatTargets["enemyProjectileSpeed"] == 42,
+              "a lock target replaced the reported projectile coefficient")
+
+        let beforeIncoming = commands("set_stat").count
+        model.applyBackendPayload(["stats": [
+            "enemyProjectileSpeed": ["value": 38, "target": 42],
+            "moveSpeed": ["value": 100, "target": 100, "observedPercent": 142],
+        ]])
+        wait("passive report failed to replace the coefficient or preserve the speed target") {
+            field("enemyProjectileSpeed").stringValue == "38" && field("moveSpeed").stringValue == "100"
+                && model.values.observedStatPercents["moveSpeed"] == 142
+        }
+        check(window.makeFirstResponder(field("enemyProjectileSpeed")) && window.makeFirstResponder(nil),
+              "passive coefficient focus did not end")
+        refreshObservation()
+        wait("fixture refresh did not restore the initial stats") {
+            field("enemyProjectileSpeed").stringValue == "65" && model.values.observedStatPercents["moveSpeed"] == 130
+        }
+        check(commands("set_stat").count == beforeIncoming, "incoming readback or unchanged blur sent a write")
         for (lang, damageLabel, bonusLabel, moveLabel, correction) in [
             (TrainerPresentationLanguage.en, "Damage Multiplier, percent", "Final Critical Chance, percent",
              "Move Speed Multiplier, percent", "Enter 150% instead of a multiplication factor."),
@@ -190,8 +209,8 @@ import SwiftUI
             ("moveSpeed", 130), ("sprintSpeed", 120), ("dashSpeed", 135),
             ("attackSpeed", 125), ("castRadius", 150),
         ]
-        check(Hades2TrainerModel.readback("manaCost", measurement: nil, reportedCoefficient: "80%") ==
-              .configured(reportedCoefficient: "80%"), "coefficient was described as a final cost")
+        check(Hades2TrainerModel.readback("manaCost", measurement: nil) == .coefficient,
+              "coefficient was described as a final cost")
         for (id, reading) in native {
             check(Hades2TrainerModel.readback(id, measurement: nil) == .target(measured: nil)
                    && Hades2TrainerModel.readback(id, measurement: "137%") == .target(measured: "137%"),

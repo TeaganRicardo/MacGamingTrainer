@@ -79,31 +79,31 @@ hades2	resources	material[id]	snapshot	material.count for selected game catalog 
 hades2	resources	moneyMultiplier	trainer setting	settings.moneyMultiplier	no per-event total
 hades2	resources	resourceMultiplier	trainer setting	settings.resourceMultiplier	no per-event total
 hades2	values	armor	snapshot	observation.armor	explicit unavailable clears; absent patch leaves last known
-hades2	values	attackRange	reported coefficient	stats[attackRange].target/value, separate reported coefficient	no final per-event total
+hades2	values	attackRange	reported coefficient	stats[attackRange].value, not a stored target	no final per-event total
 hades2	values	attackSpeed	target + measurement	stats[attackSpeed].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target
 hades2	values	biomeTime	snapshot	observation.biomeTime	explicit unavailable clears; absent patch leaves last known
 hades2	values	castDuration	snapshot	stats[castDuration].value, native count/probability/duration/rate	unavailable is blank
 hades2	values	castRadius	target + measurement	stats[castRadius].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target
-hades2	values	chargeSpeed	reported coefficient	stats[chargeSpeed].target/value, separate reported coefficient	no final per-event total
+hades2	values	chargeSpeed	reported coefficient	stats[chargeSpeed].value, not a stored target	no final per-event total
 hades2	values	crit	snapshot	stats[crit].value, native count/probability/duration/rate	unavailable is blank
 hades2	values	damageMultiplier	trainer setting	settings.damageMultiplier	no final per-hit damage
 hades2	values	dashInterval	snapshot	stats[dashInterval].value, native count/probability/duration/rate	unavailable is blank
 hades2	values	dashSpeed	target + measurement	stats[dashSpeed].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target
 hades2	values	dodge	snapshot	stats[dodge].value, native count/probability/duration/rate	unavailable is blank
-hades2	values	enemyDamage	reported coefficient	stats[enemyDamage].target/value, separate reported coefficient	no final per-event total
-hades2	values	enemyHealth	reported coefficient	stats[enemyHealth].target/value, separate reported coefficient	no final per-event total
-hades2	values	enemyProjectileSpeed	reported coefficient	stats[enemyProjectileSpeed].target/value, separate reported coefficient	no final per-event total
+hades2	values	enemyDamage	reported coefficient	stats[enemyDamage].value, not a stored target	no final per-event total
+hades2	values	enemyHealth	reported coefficient	stats[enemyHealth].value, not a stored target	no final per-event total
+hades2	values	enemyProjectileSpeed	reported coefficient	stats[enemyProjectileSpeed].value, not a stored target	no final per-event total
 hades2	values	grasp	snapshot	stats[grasp].value, native count/probability/duration/rate	unavailable is blank
 hades2	values	health	snapshot	observation.health	explicit unavailable clears; absent patch leaves last known
 hades2	values	mana	snapshot	observation.mana	explicit unavailable clears; absent patch leaves last known
-hades2	values	manaCost	reported coefficient	stats[manaCost].target/value, separate reported coefficient	no final per-event total
+hades2	values	manaCost	reported coefficient	stats[manaCost].value, not a stored target	no final per-event total
 hades2	values	manaRegen	snapshot	stats[manaRegen].value, native count/probability/duration/rate	unavailable is blank
 hades2	values	maxHealth	snapshot	observation.maxHealth	explicit unavailable clears; absent patch leaves last known
 hades2	values	maxMana	snapshot	observation.maxMana	explicit unavailable clears; absent patch leaves last known
 hades2	values	money	snapshot	observation.money	explicit unavailable clears; absent patch leaves last known
 hades2	values	moveSpeed	target + measurement	stats[moveSpeed].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target
 hades2	values	rerolls	snapshot	observation.rerolls	explicit unavailable clears; absent patch leaves last known
-hades2	values	specialRange	reported coefficient	stats[specialRange].target/value, separate reported coefficient	no final per-event total
+hades2	values	specialRange	reported coefficient	stats[specialRange].value, not a stored target	no final per-event total
 hades2	values	spellCharge	snapshot	observation.spellCharge	explicit unavailable clears; absent patch leaves last known
 hades2	values	spellChargeCost	snapshot	observation.spellChargeCost	explicit unavailable clears; absent patch leaves last known
 hades2	values	sprintSpeed	target + measurement	stats[sprintSpeed].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target

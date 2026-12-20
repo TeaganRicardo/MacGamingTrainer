@@ -164,16 +164,16 @@ extension Hades2TrainerModel {
         let max: Double
         let integer: Bool
     }
-    static func readback(_ stat: String, measurement: String?, reportedCoefficient: String? = nil) -> TrainerValueReadback {
+    static func readback(_ stat: String, measurement: String?) -> TrainerValueReadback {
         if Hades2TrainerModel.relativeStats.contains(stat) { return .target(measured: measurement) }
         switch stat {
         case "chargeSpeed", "enemyHealth", "enemyDamage", "attackRange", "specialRange", "manaCost", "enemyProjectileSpeed":
-            return .configured(reportedCoefficient: reportedCoefficient)
+            return .coefficient
         default: return .sample
         }
     }
 
-    static let relativeStats: Set<String> = ["moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "castRadius"]
+    static let relativeStats = Hades2WorkbenchPercent.measuredStats
     private static let statRules: [String: StatRule] = [
         "grasp": StatRule(min: 0, max: 999, integer: true),
         "castDuration": StatRule(min: 0.3, max: 30, integer: false),
