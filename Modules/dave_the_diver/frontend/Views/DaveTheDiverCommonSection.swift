@@ -15,14 +15,16 @@ struct DaveTheDiverCommonSection: View {
     }
 }
 
-struct DaveTheDiverRestaurantSection: View {
+struct DaveTheDiverToggleSection: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let model: DaveTheDiverModel
 
+    let section: TrainerWorkbenchSectionItem
+    let toggles: [TrainerCheatDefinition]
+
     var body: some View {
-        let section = DaveTheDiverGameModule.restaurant
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
-            DaveToggleGroup(model: model, definitions: DaveTheDiverCheats.restaurantToggles)
+            DaveToggleGroup(model: model, definitions: toggles)
         }
         .trainerSectionTarget(section.id)
     }

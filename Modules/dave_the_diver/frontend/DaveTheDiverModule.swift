@@ -27,6 +27,9 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     static let common = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-common", titleKey: "daveTheDiver.section.common", icon: TrainerSemanticIcon.Section.general
     )
+    static let fishing = TrainerWorkbenchSectionItem(
+        id: "\(descriptor.id)-workbench-fishing", titleKey: "daveTheDiver.section.fishing", icon: .fish
+    )
     static let restaurant = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-restaurant", titleKey: "daveTheDiver.section.restaurant", icon: .fork
     )
@@ -36,7 +39,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     )
 
     static func workbenchSections(model: DaveTheDiverModel) -> [TrainerWorkbenchSectionItem] {
-        [values, common, restaurant, management]
+        [values, common, fishing, restaurant, management]
     }
 
     static func workbenchSearch(model: DaveTheDiverModel) -> TrainerWorkbenchSearchCatalog? {
@@ -64,10 +67,11 @@ struct DaveTheDiverGameModule: TrainerGameModule {
                 }
             }
             let commonControls = toggles(DaveTheDiverCheats.commonToggles, in: common)
+            let fishingControls = toggles(DaveTheDiverCheats.fishingToggles, in: fishing)
             let restaurantControls = toggles(DaveTheDiverCheats.restaurantToggles, in: restaurant)
             let speed = entry(DaveValue.gameSpeed.definition.label.rawKey, common, DaveValue.gameSpeed.icon,
                               id: "daveTheDiver.search.gameSpeed", reason: model.valueReason(.gameSpeed))
-            let entries = numeric + commonControls + [speed] + restaurantControls + [
+            let entries = numeric + commonControls + [speed] + fishingControls + restaurantControls + [
                 entry("host.saveManagement", management, .archive,
                       reason: model.admission.issue(for: DaveTheDiverCommand.status, connected: false)),
                 entry("host.refreshStatus", management, .refresh, reason: model.unavailableReason(.status)),
