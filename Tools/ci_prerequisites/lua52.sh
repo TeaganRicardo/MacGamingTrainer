@@ -4,13 +4,17 @@ set -euo pipefail
 os_name="$(uname -s)"
 case "$os_name" in
   Linux)
-    if [[ "$(id -u)" -eq 0 ]]; then
-      apt-get update -qq
-      apt-get install -y --no-install-recommends lua5.2 liblua5.2-dev
-    else
-      sudo apt-get update -qq
-      sudo apt-get install -y --no-install-recommends lua5.2 liblua5.2-dev
+    apt=(apt-get)
+    if ((EUID != 0)); then apt=(sudo apt-get); fi
+    ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+    if [[ "${GITHUB_ACTIONS:-}" == true && -f "$ubuntu_sources" ]]; then
+      # Lua comes from Ubuntu. Leave unrelated vendor repositories out of
+      # these two calls without changing the runner's sources or trust policy.
+      apt+=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o 'Dir::Etc::sourceparts=-')
+      echo "Installing Lua 5.2 from the runner's Ubuntu package sources."
     fi
+    "${apt[@]}" update -qq
+    "${apt[@]}" install -y --no-install-recommends lua5.2 liblua5.2-dev
     ;;
   Darwin)
     cache_root="${MGT_PREREQUISITES_CACHE_DIR:-${RUNNER_TEMP:-/tmp}/ci-prerequisites}"
