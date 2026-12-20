@@ -18,13 +18,14 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Backend"))
+sys.path.insert(0, str(ROOT / "Modules/deadcells/tools"))
 
 from fixtures.offline_contract import DEFAULTS as DESIRED_DEFAULTS  # noqa: E402
 from core.adapter import AdapterError, GameAdapterContext  # noqa: E402
 from core.protocol import JsonlRequestRouter  # noqa: E402
 from games.deadcells.adapter import DeadCellsAdapter  # noqa: E402
 from games.deadcells.runtime import session as live  # noqa: E402
-from games.deadcells.runtime.fields import (  # noqa: E402
+from overlay_fields import (  # noqa: E402
     ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, REMOVE_AFFIX, APPLY_PREFERENCES, DISABLE_EFFECTS, EDITABLE, FIELDS,
     REFILL_FLASKS, REFRESH_SHOP, IMMUNE_MALAISE, REMOVE_MUTATION, REQUEST_HEADER, SCROLL_ITEMS, SESSION_PLACEHOLDER,
     ACTIVATE_TELEPORTERS, TAKE_EXIT, SET_GEAR_LEVEL, SPAWN_EQUIPMENT, GRANT_RUNE, PERMANENT_RUNES, PREFERENCE_FLAGS, RESTOCK_SHOP, OUTFIT, HEAD,
