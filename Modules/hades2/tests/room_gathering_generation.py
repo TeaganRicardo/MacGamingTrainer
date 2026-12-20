@@ -1,16 +1,6 @@
+from room_generation_models import model
 
-import subprocess
-import tempfile
-from pathlib import Path
-
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
-from lua_runtime_support import require_lua52
-
-ROOT = Path(__file__).resolve().parents[3]
-LUA = require_lua52('gathering generation native owner')
-PREFIX = (Path(__file__).resolve().parent / 'fixtures/gathering_room_model.lua').read_text()
+PREFIX = model("gathering_room_model.lua")
 HARNESS = PREFIX + r'''
 GameState.WeaponsUnlocked = { ToolPickaxe = true, ToolShovel = true, ToolExorcismBook = true, ToolFishingRod = true }
 ResourceData = { PlantFMoly = {}, OreFSilver = {}, SeedMystery = {}, MemPointsCommon = {}, FishFCommon = {} }
@@ -108,17 +98,6 @@ local duplicate = M.dispatch('generate_gathering', { requestId = 'flora-one', fa
 assert(duplicate.duplicate and duplicate.actionOutcome == 'completed' and setupCalls == 1, 'duplicate resurrected collected point')
 print('gathering_generation_ok')
 '''
-
-
-def run(code):
-    with tempfile.TemporaryDirectory(prefix='mgt-gathering-generation-') as temporary:
-        harness = Path(temporary) / 'generation.lua'; harness.write_text(code)
-        result = subprocess.run([LUA, str(harness), str(ROOT / 'Modules/hades2/runtime/hades.lua'),
-                                 str(RESIDENT_DISPATCH_CONTRACT)], text=True, capture_output=True, timeout=30)
-        if result.returncode:
-            print(result.stdout, result.stderr)
-            raise SystemExit(result.returncode)
-        assert 'gathering_generation_ok' in result.stdout
 
 
 BASE = HARNESS.split("local state = M.dispatch")[0]
@@ -316,6 +295,5 @@ local ok, errorText = pcall(M.dispatch, 'generate_gathering', { requestId = 'pol
 assert(not ok and tostring(errorText):find('MGT_OUTCOME_UNKNOWN') and M.terminalActionUnknown and next(MapState.ActiveObstacles) ~= nil, 'postactivation polymorph falsely completed or removed native result')
 print('gathering_generation_ok')
 ''')
-for code in CASES:
-    run(code)
-print('hades2_gathering_generation_ok')
+
+SCENARIOS = CASES
