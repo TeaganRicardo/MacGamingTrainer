@@ -95,7 +95,12 @@ struct BackendInboundRequest: Codable {
     }
 
     private func name(_ key: Key) -> String? {
-        guard case .string(let value) = fields[key.rawValue], (1...128).contains(value.unicodeScalars.count) else { return nil }
+        guard case .string(let value) = fields[key.rawValue] else { return nil }
+        return Self.validatedName(value)
+    }
+
+    static func validatedName(_ value: String?) -> String? {
+        guard let value, (1...128).contains(value.unicodeScalars.count) else { return nil }
         return value
     }
 

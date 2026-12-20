@@ -32,6 +32,11 @@ final class WorkerRouter {
             id: id, identity: identity, targetScope: target, state: evidence, outcome: .failure(detail)))
     }
 
+    // Modules also validate IDs for their own adapter receipts.
+    static func validID(_ value: String?) -> String? {
+        BackendInboundRequest.validatedName(value)
+    }
+
     /// JSON encoders may write 1.0 as 1. Record numeric kinds in the same
     /// canonical object order so those two mutations cannot share a receipt.
     private func fingerprint(_ request: BackendFields) throws -> Data {
@@ -51,6 +56,12 @@ final class WorkerRouter {
         }
         numbers(.object(request))
         return data
+    }
+
+    // In-process fixture adapters can still supply their locally constructed
+    // dictionaries. WorkerMain sends only token-aware typed ingress.
+    func route(_ fields: [String: Any]) throws -> Data {
+        try route(BackendInboundRequest(fields: fields.mapValues(BackendValue.init)))
     }
 
     func route(_ request: BackendInboundRequest, payload: Data? = nil) throws -> Data {
