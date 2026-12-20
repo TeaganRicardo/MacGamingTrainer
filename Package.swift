@@ -86,11 +86,22 @@ if buildApp {
         plugins: bindings))
     products.append(.executable(name: "TrainerApp", targets: ["TrainerApp"]))
 } else {
-    let runtime = "Sources/Core/Runtime"
-    let portable = ["TrainerJSON.swift", "BackendWire.swift", "BackendProcess.swift", "TrainerTargetExecutable.swift"]
-    let files = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(runtime).path)
-    targets.append(.target(name: "TrainerCore", path: runtime, exclude: files.filter { !portable.contains($0) },
-                           sources: portable))
+    let core = "Sources/Core"
+    let portable = ["Runtime/TrainerJSON.swift", "Runtime/BackendWire.swift",
+                    "Runtime/BackendProcess.swift", "Runtime/TrainerTargetExecutable.swift",
+                    "Runtime/TrainerDeferredReadinessGate.swift", "Runtime/TrainerDesiredIntents.swift",
+                    "Input/TrainerJSONNumericInput.swift"]
+    func entries(in directory: String) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(directory).path)
+    }
+    // SwiftPM otherwise warns about the excluded UI alongside these portable inputs.
+    let groups = Set(portable.map { String($0.prefix(while: { $0 != "/" })) })
+    var excluded = try entries(in: core).filter { !groups.contains($0) }
+    for group in groups.sorted() {
+        excluded += try entries(in: core + "/" + group).map { group + "/" + $0 }
+            .filter { !portable.contains($0) }
+    }
+    targets.append(.target(name: "TrainerCore", path: core, exclude: excluded.sorted(), sources: portable))
 }
 
 let state = "Sources/Backend/State"
