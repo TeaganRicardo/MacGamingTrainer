@@ -16,11 +16,12 @@ package struct TrainerMetricFeatureLock: View {
     }
 
     package var body: some View {
+        let selected = state.supported && state.enabled
         let hint = [title, help, state.helpText(using: localization)].filter { !$0.isEmpty }.joined(separator: "\n")
-        TrainerLockButton(title: title, locked: state.enabled, enabled: state.isInteractive, action: action)
-            .environment(\.trainerLockAwaitingEffect, state.supported && state.enabled && state.phase != .active)
+        TrainerLockButton(title: title, locked: selected, enabled: state.isInteractive, action: action)
+            .environment(\.trainerLockAwaitingEffect, selected && state.phase != .active)
             .accessibilityLabel(Text(verbatim: title))
-            .accessibilityValue(Text(verbatim: localization.string(state.enabled ? "host.metricLock.selected" : "host.metricLock.notSelected")))
+            .accessibilityValue(Text(verbatim: localization.string(selected ? "host.metricLock.selected" : "host.metricLock.notSelected")))
             .accessibilityHint(Text(verbatim: hint))
             .help(hint)
     }
