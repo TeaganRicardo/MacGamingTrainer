@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from itertools import zip_longest
 import json
 import re
@@ -251,25 +252,48 @@ def generated_output_path(path: Path, manifest: dict, spec: CommandContractSpec)
     return frontend / "Generated" / f"{spec.enum_name}.generated.swift"
 
 
-# On a first standalone PR a hand-built editor does not necessarily have a
-# generated value row. Inspect uses of actual numeric Core components, not
-# percentages or multiplication signs in strings, comments or layout math.
+# Hand-built editors can share one generic Worker command and never appear
+# in generated value rows. Track uses of known Core types without inferring
+# the semantics of arbitrary Swift.
 _NUMERIC_CORE_REFERENCES = frozenset({
-    "TrainerPercentField", "TrainerNumberField", "TrainerTimeWarpRow",
-    "TrainerVitalMetricCard", "TrainerAmountMetricCard", "TrainerCounterMetricCard",
-    "TrainerStatMetricCard", "TrainerMultiplierMetricCard",
+    "TrainerPercentField", "TrainerNumberField", "TrainerTimeWarpRow", "TrainerMappedSlider",
+    "TrainerPercentageSettingRow", "TrainerVitalMetricCard", "TrainerAmountMetricCard",
+    "TrainerCounterMetricCard", "TrainerStatMetricCard", "TrainerMultiplierMetricCard",
 })
+_NUMERIC_REFERENCE_NODE = re.compile(
+    r'^\s*\((?:[a-z_]+=)?(?:unresolved_(?:decl_ref|dot|member)_expr|type_(?:un)?qualified_ident)'
+    r' [^\n]*?\b(?:name|field|id)="([^"]+)"',
+)
 
 
-def frontend_numeric_reference(root: Path, frontend: Path) -> str | None:
-    # Only needed for a module that claims no portable fixture. Avoid parsing
-    # anything when a tracked file doesn't even mention a numeric component.
+def source_numeric_references(parsed: str):
+    processed_init_indent = None
+    for line in parsed.splitlines():
+        node = line.lstrip()
+        indent = len(line) - len(node)
+        if processed_init_indent is not None and indent > processed_init_indent:
+            continue
+        processed_init_indent = None
+        if node.startswith("(processed_init="):
+            # The parser emits both an original and a processed initializer.
+            # Inventory the handwritten reference only once.
+            processed_init_indent = indent
+            continue
+        ref = _NUMERIC_REFERENCE_NODE.match(node)
+        if ref and ref[1] in _NUMERIC_CORE_REFERENCES:
+            yield ref[1]
+
+
+def frontend_numeric_inventory(root: Path, generated: Path) -> dict[str, dict[str, int]]:
+    frontend = generated.parent.parent
     tracked = subprocess.check_output(
         ["git", "ls-files", "-z", "--", str(frontend.relative_to(root))], cwd=root,
     ).decode().split("\0")
+    inventory = {}
     for name in tracked:
         source = root / name
-        if source.suffix != ".swift" or not source.is_file():
+        # Generated controls are checked against their declarations separately.
+        if source == generated or source.suffix != ".swift" or not source.is_file():
             continue
         contents = source.read_text(encoding="utf-8")
         if not any(component in contents for component in _NUMERIC_CORE_REFERENCES):
@@ -280,18 +304,38 @@ def frontend_numeric_reference(root: Path, frontend: Path) -> str | None:
             raise CommandMetadataError(f"{name}: cannot parse numeric editor uses: {parsed.stderr.strip()}")
         # The compiler emits named prefixes for nodes such as result types
         # and initializers. Match node lines, never a printed literal's value.
-        for ref in re.finditer(
-            r'^\s*\((?:[a-z_]+=)?(?:unresolved_(?:decl_ref|dot|member)_expr|type_(?:un)?qualified_ident)'
-            r' [^\n]*?\b(?:name|field|id)="([^"]+)"', parsed.stdout, flags=re.MULTILINE,
+        counts = Counter(source_numeric_references(parsed.stdout))
+        if counts:
+            inventory[source.relative_to(frontend).as_posix()] = dict(sorted(counts.items()))
+    return inventory
+
+
+def check_shared_numeric_editor_inventory(contract: dict, actual: dict[str, dict[str, int]]) -> None:
+    key = "sharedNumericEditorInventory"
+    expected = contract.get(key, {})
+    if not isinstance(expected, dict):
+        raise CommandMetadataError(f"commandContract.{key}: expected a map of frontend files to shared references.")
+    for path, counts in expected.items():
+        if not isinstance(counts, dict) or not counts or any(
+            kind not in _NUMERIC_CORE_REFERENCES or type(count) is not int or count <= 0
+            for kind, count in counts.items()
         ):
-            if ref[1] in _NUMERIC_CORE_REFERENCES:
-                return f"{name}: {ref[1]}"
-    return None
+            raise CommandMetadataError(f"{path}: expected positive counts of known shared numeric references.")
+    for path in sorted(expected.keys() | actual.keys()):
+        wanted, observed = expected.get(path, {}), actual.get(path, {})
+        for kind in sorted(wanted.keys() | observed.keys()):
+            want, got = wanted.get(kind, 0), observed.get(kind, 0)
+            if want != got:
+                raise CommandMetadataError(
+                    f"{path}: {kind}: shared numeric editor inventory expected {want}, got {got}. "
+                    f"Update commandContract.{key} and the independent field coverage in the scoped fixture."
+                )
 
 
 def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec: CommandContractSpec) -> None:
-    # Generated value rows cannot opt out. Hand-built catalogs register the
-    # existing fixture that enumerates their own declarations.
+    data = read_json(manifest)
+    contract = data["commandContract"]
+    generated = generated_output_path(manifest, data, spec)
     if spec.portable_numeric_test is None:
         values = [
             control["id"]
@@ -303,15 +347,21 @@ def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec:
             raise CommandMetadataError(
                 f"{', '.join(values)}: expected commandContract.portableNumericTest, got no portable numeric fixture."
             )
-        data = read_json(manifest)
-        witness = frontend_numeric_reference(root, generated_output_path(manifest, data, spec).parent.parent)
-        if witness is not None:
-            raise CommandMetadataError(f"{witness}: expected commandContract.portableNumericTest for a custom numeric editor, got none.")
-        if "portableNumericTest" not in data["commandContract"]:
+        inventory = frontend_numeric_inventory(root, generated)
+        if inventory:
+            path, counts = next(iter(inventory.items()))
+            kind = next(iter(counts))
+            source = generated.parent.parent / path
+            raise CommandMetadataError(
+                f"{source.relative_to(root)}: {kind}: expected commandContract.portableNumericTest "
+                "for a custom numeric editor, got none."
+            )
+        if "portableNumericTest" not in contract:
             raise CommandMetadataError(
                 "numeric scope: expected commandContract.portableNumericTest, got no declaration; "
                 "use an explicit null only for a module without editable numeric controls."
             )
+        check_shared_numeric_editor_inventory(contract, inventory)
         return
     from test_platform import platform_for_test, tracked_tests
     parent = "tests" if scope == "core" else f"Modules/{scope}/tests"
@@ -321,6 +371,7 @@ def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec:
     platform = platform_for_test(root / test)
     if platform not in ("linux", "both"):
         raise CommandMetadataError(f"{test}: expected a portable numeric test, got platform {platform!r}.")
+    check_shared_numeric_editor_inventory(contract, frontend_numeric_inventory(root, generated))
 
 
 def check_scoped_bindings(root: Path, scope: str, *, require_portable_numeric: bool = False) -> list[str]:
