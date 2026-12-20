@@ -5,7 +5,7 @@ import SwiftUI
 @main
 struct DaveWorkbenchFixture {
     static func main() throws {
-        try DaveNumericFixture.verify()
+        try DaveNumericFixture.verify(matrixPath: CommandLine.arguments[3])
         NSApplication.shared.setActivationPolicy(.prohibited)
         enableNativeAccessibility()
         let home = URL(fileURLWithPath: CommandLine.arguments[1])

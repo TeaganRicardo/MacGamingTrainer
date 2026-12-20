@@ -2,7 +2,7 @@ import Foundation
 import TrainerCore
 
 enum DaveNumericFixture {
-    static func verify() throws {
+    static func verify(matrixPath: String) throws {
         let expected: [DaveValue: ClosedRange<Double>] = [
             .gameSpeed: 0.1...5, .damageMultiplier: 0.1...100, .swimSpeed: 0.1...5,
             .breathTime: 0.1...10, .cargoPrice: 0.1...10, .lootPrice: 0.1...10,
@@ -17,21 +17,12 @@ enum DaveNumericFixture {
         let amounts: Set<DaveValue> = [.depthBonus, .hitGrace, .carryCapacity, .serving]
         precondition(Set(DaveValue.allCases) == integers.union(amounts).union(expected.keys))
         precondition(Set(DaveValue.allCases.filter(\.usesIntegers)) == integers)
-        let semantics: [DaveValue: (TrainerPercentField.Meaning, TrainerPercentField.Unit, String)] = [
-            .gameSpeed: (.relativeScale, .factor, "normalGameTime"),
-            .damageMultiplier: (.relativeScale, .factor, "damageWithBonuses"),
-            .swimSpeed: (.relativeScale, .factor, "swimSpeed"),
-            .breathTime: (.relativeScale, .factor, "breathInterval"),
-            .lootPrice: (.coefficientOverride, .factor, "catchPrice"),
-            .cargoPrice: (.coefficientOverride, .factor, "cargoPrice"),
-            .stamina: (.cappedScale, .factor, "maximumStamina"),
-            .battery: (.cappedScale, .percentage, "fullToolCharge"),
-        ]
+        let fields = Dictionary(uniqueKeysWithValues: DaveValue.allCases.compactMap { value in
+            DaveWorkbenchPercent.field(value).map { (value.rawValue, $0) }
+        })
+        try checkWorkbenchMatrix("dave_the_diver", fields: fields, matrixPath: matrixPath)
         for (key, range) in expected {
-            let field = DaveWorkbenchPercent.field(key)!
-            let rule = semantics[key]!
-            precondition(field.meaning == rule.0 && field.unit == rule.1 && field.basis == rule.2,
-                         "dave_the_diver: \(key): expected \(rule), got \(field.meaning) / \(field.unit) / \(field.basis)")
+            let field = fields[key.rawValue]!
             precondition(DaveWorkbenchPercent.encodedBounds(key, active: []) == range)
             for encoded in [range.lowerBound, range.upperBound, key == .battery ? 61.25 : 0.6125] {
                 let roundTrip = try field.parse(field.editable(encoded))
