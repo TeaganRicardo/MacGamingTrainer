@@ -43,10 +43,10 @@ not the latest [discovery count](../reference/core/backend-test-inventory.md#pha
 Its 55.9% runner-minutes figure was a projection from **before** that change,
 not a matched end-to-end saving or proof of the ≤25% target.
 [#1890](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1890) makes no
-end-to-end occupancy claim. For routine work, #1770 permits an exact-commit
-pass on an eligible dedicated Mac without duplicating it on hosted macOS;
-record the actual runner and toolchain. This does not establish that routing is
-deployed or replace release verification.
+end-to-end occupancy claim. [#1836](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1836)
+superseded #1770’s local Mac routing: routine CI is GitHub-hosted only.
+See the [December 20 occupancy ledger](ci-occupancy-ledger-2026-12-20.md) for
+assigned runner time, matched full routes and queue time.
 
 The final #1729 baseline needs the same clean, no-change, module-edit,
 shared-edit and ready-worker workloads on one post-#1728 revision. Compare
