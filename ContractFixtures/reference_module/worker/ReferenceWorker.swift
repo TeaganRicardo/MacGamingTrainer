@@ -39,9 +39,106 @@ final class ReferenceWorker: WorkerAdapter {
         let gold: Int?
     }
 
+    private struct SessionObservation: Codable {
+        let connected: Bool
+        let enabled: Bool
+        let sampleScale: Double
+        let sampleChance: Double
+        let sampleOutput: Double
+        let gold: Int?
+    }
+
+    private var sessionObservation: SessionObservation {
+        SessionObservation(connected: connected, enabled: enabled, sampleScale: sampleScale,
+                           sampleChance: sampleChance, sampleOutput: 80 * sampleScale, gold: connected ? gold : nil)
+    }
+
+    private struct DiagnosticsReply: Codable {
+        let diagnostics: BackendDiagnosticReport<SessionObservation>
+
+        private enum Keys: String, CodingKey { case diagnostics }
+        init(diagnostics: BackendDiagnosticReport<SessionObservation>) { self.diagnostics = diagnostics }
+        init(from decoder: Decoder) throws {
+            diagnostics = try decoder.container(keyedBy: Keys.self).decode(
+                BackendDiagnosticReport<SessionObservation>.self, forKey: .diagnostics)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            try diagnostics.state.encode(to: encoder)
+            var fields = encoder.container(keyedBy: Keys.self)
+            try fields.encode(diagnostics, forKey: .diagnostics)
+        }
+    }
+
+    private struct LoadedProfileReply: Codable {
+        let profiles: [BackendProfileEntry]
+        let shortcuts: BackendFields?
+        let observation: SessionObservation
+
+        private enum Keys: String, CodingKey { case profiles, shortcuts }
+        init(profiles: [BackendProfileEntry], shortcuts: BackendFields?, observation: SessionObservation) {
+            self.profiles = profiles
+            self.shortcuts = shortcuts
+            self.observation = observation
+        }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: Keys.self)
+            profiles = try fields.decode([BackendProfileEntry].self, forKey: .profiles)
+            shortcuts = try fields.decodeIfPresent(BackendFields.self, forKey: .shortcuts)
+            observation = try SessionObservation(from: decoder)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            try observation.encode(to: encoder)
+            var fields = encoder.container(keyedBy: Keys.self)
+            try fields.encode(profiles, forKey: .profiles)
+            try fields.encodeIfPresent(shortcuts, forKey: .shortcuts)
+        }
+    }
+
+    private struct ProfileResponse: WorkerResponse {
+        let result: ReferenceProfiles.Result
+        let observation: SessionObservation?
+
+        func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
+            let profiles = try result.typedRows()
+            if let observation {
+                let body = LoadedProfileReply(profiles: profiles, shortcuts: try result.shortcuts?.mapValues(BackendValue.init),
+                                              observation: observation)
+                return try TypedWorkerReply(body: body, target: .observation).encode(id: id, identity: identity)
+            }
+            let body = BackendProfileInventory(profiles: profiles)
+            return try TypedWorkerReply(body: body, target: .independent).encode(id: id, identity: identity)
+        }
+    }
+
+    private func profileResult(_ command: String, _ params: [String: Any]) throws -> ReferenceProfiles.Result {
+        try profiles.dispatch(command, params: params, enabled: &enabled, scale: &sampleScale, chance: &sampleChance)
+    }
+
+    private func diagnosticReport() throws -> BackendDiagnosticReport<SessionObservation> {
+        func check(_ id: String, _ key: String, _ detail: String) -> BackendDiagnosticCheck {
+            BackendDiagnosticCheck(id: id, name: "referenceFixture.diagnostics.\(key).name", nameArguments: nil, ok: true,
+                                   detail: "referenceFixture.diagnostics.\(key).detail", detailArguments: [detail], status: nil)
+        }
+        return BackendDiagnosticReport(checks: [check("backend_session", "session", WorkerConfiguration.displayName),
+                                                check("profile_store", "profileStore", String(try profiles.count()))],
+                                       state: sessionObservation)
+    }
+
     func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
+        }
+        let command = SelectedWorkerCommand(rawValue: request.command)
+        switch command {
+        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
+            let result = try profileResult(request.command, request.params.mapValues(\.foundation))
+            return ProfileResponse(result: result, observation: command == .loadProfile ? sessionObservation : nil)
+        case .diagnostics:
+            return TypedWorkerReply(body: DiagnosticsReply(diagnostics: try diagnosticReport()), target: .observation)
+        default: break
         }
         let reply = try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
         guard request.command == SelectedWorkerCommand.Gold.command.rawValue,
@@ -82,15 +179,13 @@ final class ReferenceWorker: WorkerAdapter {
                                   ?? SelectedWorkerCommand.SampleFeature.defaultValue)
         case .disableAll: enabled = false
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
-            let result = try profiles.dispatch(command, params: params, enabled: &enabled, scale: &sampleScale, chance: &sampleChance)
+            let result = try profileResult(command, params).fields
             return command == "load_profile" ? observation(result) : WorkerReply(result)
         case .diagnostics:
-            func check(_ id: String, _ key: String, _ detail: String) -> [String: Any] {
-                ["id": id, "name": "referenceFixture.diagnostics.\(key).name", "ok": true,
-                 "detail": "referenceFixture.diagnostics.\(key).detail", "detailArguments": [detail]]
+            let report = try diagnosticReport()
+            let checks: [[String: Any]] = report.checks.map {
+                ["id": $0.id, "name": $0.name, "ok": $0.ok, "detail": $0.detail, "detailArguments": $0.detailArguments ?? []]
             }
-            let checks = [check("backend_session", "session", WorkerConfiguration.displayName),
-                          check("profile_store", "profileStore", String(try profiles.count()))]
             return observation(["diagnostics": ["checks": checks, "state": observation().payload]])
         case .fail:
             throw WorkerFailure("reference_failure", "referenceFixture.error.failed",
