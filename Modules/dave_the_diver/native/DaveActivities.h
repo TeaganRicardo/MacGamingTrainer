@@ -1,26 +1,23 @@
 // All activity methods run on Unity's main queue. Keep managed objects local
 // to the sample. Only immutable metadata and numeric identities can outlive it.
 typedef struct {
-    Class *integer, *boolean, *single, *empty, *text, *object, *type;
-    Class *loader, *loot, *signal, *manager, *customer, *staff, *staffData, *rank, *data;
+    Class *integer, *boolean, *single, *empty, *object, *type;
+    Class *loader, *loot, *signal, *manager, *customer, *staff, *staffData, *rank, *tutorialManager;
     Class *tool, *toolSlot, *goldPanel, *saveSystem;
     const Method *zoneGold, *refreshGold, *gameInfo, *isJungle, *gameLoaded, *findPanel;
     int32_t includeInactive;
     Field *remaining, *uses;
-    Field *harpoonBonus, *netBonus;
     const Method *focusedTool, *usesBattery, *duration, *toolType, *inventory, *currentTool, *refreshTools;
     int32_t consumables[5];
     unsigned consumableCount;
-    Class *slot, *lift, *boxType, *balance, *place, *analytics, *today;
+    Class *balance, *place, *analytics, *today;
     const Method *room, *changing, *save, *playerInfo, *sns, *sushi, *hash, *toInt, *fromInt;
-    const Method *operation, *open, *move, *moveData, *grater, *update, *nowRank, *portions;
+    const Method *operation, *open, *move, *moveData, *grater, *update, *nowRank, *portions, *tutorialDone;
     const Method *limitOffset, *setOffset, *refresh, *threshold, *player;
     const Method *findAll, *length, *at, *waitFood, *waitDrink, *waitSpeed, *setWaitSpeed, *customerPlace, *staffPlace;
-    const Method *slots, *lookup, *makeKey, *add, *remove, *getID, *getLift, *getGrade, *setGrade;
-    const Method *fish, *getCount, *setCount, *getTimes, *setTimes, *copy, *initSlot;
     const Method *get[METRIC_COUNT], *set[METRIC_COUNT];
-    int32_t lobby, restaurant, title, main, camouflage, inGame;
-    bool rooms, dining, hasSignal, catches;
+    int32_t lobby, restaurant, title, main, camouflage;
+    bool rooms, dining, hasSignal, places;
 } Activity;
 static Activity gameAPI;
 
@@ -98,7 +95,6 @@ static void property(DaveMetric key, Class *owner, Class *type, const char *get,
 #include "DaveTime.h"
 
 static void bindCombat(const Image *game, const Image *core, Class *object);
-static void bindCatch(const Image *game);
 static void bindRestaurant(const Image *game, const Image *core, Class *object);
 
 static void bindActivities(const Image *game, const Image *core, Class *object, Class *type) {
@@ -108,7 +104,6 @@ static void bindActivities(const Image *game, const Image *core, Class *object, 
     a->single = engine.class_from_name(core, "System", "Single");
     a->empty = engine.class_from_name(core, "System", "Void");
     a->object = engine.class_from_name(core, "System", "Object");
-    a->text = engine.class_from_name(core, "System", "String");
     a->type = type;
     a->loader = engine.class_from_name(game, "", "SceneLoader");
     Class *room = engine.class_from_name(game, "", "SceneType");
@@ -177,7 +172,6 @@ static void bindActivities(const Image *game, const Image *core, Class *object, 
     a->hasSignal = enumValue(a->signal, "PlayerCamouflage", &a->camouflage);
     bindProtection(game);
     bindRestaurant(game, core, object);
-    bindCatch(game);
     bindCombat(game, core, object);
 }
 
@@ -250,7 +244,7 @@ static void readBalances(Scene *scene, DaveFrame *f) {
     }
 }
 
-#include "DaveRestaurant.h"
 #include "DaveCatch.h"
+#include "DaveRestaurant.h"
 #include "DaveCombat.h"
 #include "DaveCargo.h"

@@ -28,11 +28,16 @@ static void bindRestaurant(const Image *game, const Image *core, Class *object) 
     a->grater = method(operation, "WasabiGraters", false, grater, a->place);
     a->get[WASABI] = method(grater, "get_NowCount", false, a->integer, NULL);
     a->update = signature(grater, "UpdateWasabiCount", false, a->boolean, 2, (Class *[]){a->place, a->integer});
+    a->tutorialManager = engine.class_from_name(game, "", "TutorialManager");
+    a->tutorialDone = method(a->tutorialManager, "get_TutorialAllDone", false, a->boolean, NULL);
     a->rank = engine.class_from_name(game, "", "SNSInfoManager");
     a->nowRank = method(a->rank, "get_NowCookStar", false, engine.class_from_name(game, "DR", "CookStarEntity"), NULL);
     // The game spells the capacity "MaxWasibiCount". WasabiAmount is one grind.
     a->portions = method(engine.class_from_name(game, "DR", "CookStar"), "get_MaxWasibiCount", false, a->integer, NULL);
     a->dining = a->operation && a->open && a->staff && enumValue(a->place, "Main", &a->main);
+    int32_t branch, limit;
+    a->places = a->dining && a->main == 0 && enumValue(a->place, "Branch", &branch) && branch == 1 &&
+                enumValue(a->place, "Max", &limit) && limit == 2;
     a->customer = engine.class_from_name(game, "SushiBar.Customer", "SushiBarCustomer");
     a->waitFood = method(a->customer, "get_IsOrderWait", false, a->boolean, NULL);
     a->waitDrink = method(a->customer, "get_IsOrderWaitDrink", false, a->boolean, NULL);
@@ -108,6 +113,11 @@ static void readRestaurant(Scene *s, DaveFrame *f) {
         readValue(a->get[WASABI], s->grater, &count, sizeof(count)) && count >= 0 && count <= max) {
         f->max_wasabi = max;
         daveRecord(f, WASABI, count);
+        // During the tutorial UpdateWasabiCount can acknowledge without
+        // changing the count. Do not attempt an empty refill there.
+        Object *tutorial = count == 0 ? existing(a->tutorialManager) : NULL;
+        if (a->places && ruleReady(DAVE_WASABI) && (count > 0 || (tutorial && flag(tutorial, a->tutorialDone, true))))
+            f->supported |= DAVE_WASABI;
     }
     if (!s->locks) readServiceValues(s, f, staff);
 }

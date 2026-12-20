@@ -1,31 +1,19 @@
 // Exercise binding before behavior. Supplying pre-bound methods would hide
 // both the nested-type lookup failure and the wrong OverlappedFlag overload.
-static Class lootType, saveType, liftType, boxType, textType, fishData;
 static Class contextType, operationType, graterType, placeType;
+static Class tutorialType, tutorialParent;
+static bool tutorialDone;
 static Class staffType, snsType, snsSingleton, cookStar, cookStarEntity;
 static Class fishBase, fishAI, fishSize, flagType, flagBag;
 static Method fishingMethods[] = {
-    {&manager, "GetFishDataByWholeItemID", &fishData, 1, {&integer}, false},
-    {&lootType, "GetAllLootBoxSlots", &list, 0, {}, false},
-    {&lootType, "GetLootBoxSlotInfo", &slotType, 1, {&textType}, false},
-    {&slotType, "GetKey", &textType, 3, {&integer, &integer, &liftType}, true},
-    {&saveType, "AddLootBox", &empty, 3, {&boxType, &textType, &slotType}, false},
-    {&saveType, "RemoveLootBox", &empty, 2, {&boxType, &textType}, false},
-    {&slotType, "get_ItemID", &balance, 0, {}, false},
-    {&slotType, "get_AutoLiftedType", &liftType, 0, {}, false},
-    {&slotType, "get_Grade", &balance, 0, {}, false},
-    {&slotType, "set_Grade", &empty, 1, {&balance}, false},
-    {&slotType, "get_TotalCount", &balance, 0, {}, false},
-    {&slotType, "set_TotalCount", &empty, 1, {&balance}, false},
-    {&slotType, "get_GetTimes", &timeList, 0, {}, false},
-    {&slotType, "set_GetTimes", &empty, 1, {&timeList}, false},
-    {&slotType, ".ctor", &empty, 0, {}, false},
-    {&slotType, "CopyFrom", &empty, 1, {&slotType}, false},
     {&contextType, "get_Operation", &operationType, 0, {}, true},
     {&operationType, "get_IsOpen", &boolean, 0, {}, false},
     {&operationType, "WasabiGraters", &graterType, 1, {&placeType}, false},
     {&graterType, "get_NowCount", &integer, 0, {}, false},
     {&graterType, "UpdateWasabiCount", &boolean, 2, {&placeType, &integer}, false},
+    {&tutorialParent, "get_hasInstance", &boolean, 0, {}, true},
+    {&tutorialParent, "get_Instance", &tutorialType, 0, {}, true},
+    {&tutorialType, "get_TutorialAllDone", &boolean, 0, {}, false},
     {&staffType, "get_PlaceTag", &placeType, 0, {}, false},
     {&snsSingleton, "get_hasInstance", &boolean, 0, {}, true},
     {&snsSingleton, "get_Instance", &snsType, 0, {}, true},
@@ -64,9 +52,8 @@ static const Method *fishingMethod(Class *type, void **cursor) {
 static Class *fishingClass(const Image *image, const char *ns, const char *key) {
     (void)image;
     static const struct { const char *ns, *name; Class *type; } classes[] = {
-        {"", "SaveData", &saveType}, {"", "LootBoxSlot", &slotType},
-        {"", "DataManager", &manager}, {"DR", "FishInfoData", &fishData},
         {"", "SushiBarContext", &contextType}, {"SushiBar", "Place", &placeType},
+        {"", "TutorialManager", &tutorialType},
         {"", "StaffDave", &staffType}, {"", "SNSInfoManager", &snsType},
         {"DR", "CookStar", &cookStar}, {"DR", "CookStarEntity", &cookStarEntity},
         {"DR.AI", "SABaseFishSystem", &fishBase}, {"DR.AI", "FishAISystem", &fishAI},
@@ -80,42 +67,42 @@ static Class *fishingClass(const Image *image, const char *ns, const char *key) 
 static Class *nestedType(Class *owner, void **cursor) {
     size_t index = (uintptr_t)*cursor;
     *cursor = (void *)(index + 1);
-    if (owner == &lootType && !index) return &liftType;
-    if (owner == &saveType && !index) return &boxType;
     if (owner == &contextType && index < 2) return index ? &operationType : &graterType;
     return NULL;
 }
 
 static const char *nestedName(Class *type) {
-    if (type == &liftType) return "AutoLiftedType";
-    if (type == &boxType) return "LootBoxType";
     return type == &operationType ? "OperationData" : "WasabiGratersData";
 }
 
 static Field *fishingField(Class *type, const char *key) {
     static Field field;
-    static Field mainPlace = {&placeType};
-    if (type == &placeType && !strcmp(key, "Main")) return &mainPlace;
-    if (type == &lootType && !strcmp(key, "k_LowBonusGrade")) return &lowBonus;
-    if (type == &lootType && !strcmp(key, "k_HighBonusGrade")) return &highBonus;
-    const char *names[] = {"ingame", "Small", "Medium", "Big", "DisableMove", "InQTEState", "NoStopMove"};
-    for (unsigned i = 0; i < sizeof(names) / sizeof(*names); i++) {
-        if (strcmp(key, names[i]) || type != (!i ? &boxType : i < 4 ? &fishSize : &flagType)) continue;
+    if (type == &placeType) {
         field.type = type;
-        type->enumValue = (int)i;
+        type->enumValue = !strcmp(key, "Main") ? 0 : !strcmp(key, "Branch") ? 1 : 2;
+        return &field;
+    }
+    const char *names[] = {"Small", "Medium", "Big", "DisableMove", "InQTEState", "NoStopMove"};
+    for (unsigned i = 0; i < sizeof(names) / sizeof(*names); i++) {
+        if (strcmp(key, names[i]) || type != (i < 3 ? &fishSize : &flagType)) continue;
+        field.type = type;
+        type->enumValue = (int)i + 1;
         return &field;
     }
     return NULL;
 }
 static void enumConstant(Field *field, void *out) {
-    if (field == &lowBonus || field == &highBonus) readBonus(field, out);
-    else *(int32_t *)out = field->type->enumValue;
+    *(int32_t *)out = field->type->enumValue;
 }
 
-static Class *serviceParent(Class *type) { return type == &snsType ? &snsSingleton : parent(type); }
+static Class *serviceParent(Class *type) {
+    if (type == &tutorialType) return &tutorialParent;
+    return type == &snsType ? &snsSingleton : parent(type);
+}
 
 static Method findStaff, staffActive;
 static Object *serviceDispatch(const Method *m, void *target, void **args, Exception **error) {
+    if (m == gameAPI.tutorialDone) return number(&boolean, tutorialDone);
     if (m == gameAPI.operation) return allocate(&operationType);
     if (m == gameAPI.open || m == &staffActive) return number(&boolean, 1);
     if (m == &findStaff) return number(&staffType, 1);
@@ -133,7 +120,13 @@ static Object *serviceDispatch(const Method *m, void *target, void **args, Excep
     return dispatch(m, target, args, error);
 }
 
+static bool updateFixtureEffects(DaveFrame f, DaveFlags mask) {
+    return applyEffects(&(Scene){0}, f, mask);
+}
+
 static void wasabiBindings(void) {
+    DaveRuntime originalRuntime = runtime;
+    runtime.effects = updateFixtureEffects;
     Dive previous = dive;
     int saved = portions;
     dive.find = &findStaff;
@@ -141,6 +134,12 @@ static void wasabiBindings(void) {
     engine.class_get_parent = serviceParent;
     engine.runtime_invoke = serviceDispatch;
     bindRestaurant(NULL, NULL, NULL);
+    portions = 0;
+    Scene emptyKitchen = {.locks = DAVE_WASABI};
+    DaveFrame early = {.region = RESTAURANT, .profile = 1};
+    readRestaurant(&emptyKitchen, &early);
+    assert((early.metrics & (1u << WASABI)) && !(available(early) & DAVE_WASABI));
+    tutorialDone = true;
     // A full grater, and any stock above a single grind, must remain usable.
     for (portions = 0; portions <= 21; ++portions) {
         Scene scene = {.locks = DAVE_WASABI};
@@ -149,11 +148,12 @@ static void wasabiBindings(void) {
         assert(frame.actor);
         assert(!!(frame.metrics & (1u << WASABI)) == (portions <= 20));
         if (portions <= 20) assert(frame.max_wasabi == 20 && frame.value[WASABI] == portions);
-        if (portions > 0 && portions <= 20) assert(available(frame) & DAVE_WASABI);
+        assert(!!(available(frame) & DAVE_WASABI) == (portions <= 20));
     }
     engine.class_get_parent = parent;
     engine.runtime_invoke = dispatch;
     dive = previous;
+    runtime = originalRuntime;
     portions = saved;
 }
 
@@ -209,12 +209,6 @@ static void fishingBindings(void) {
     engine.class_get_methods = fishingMethod;
     engine.class_get_field_from_name = fishingField;
     engine.field_static_get_value = enumConstant;
-    gameAPI.loot = &lootType;
-    gameAPI.text = &textType;
-    bindCatch(NULL);
-    assert(gameAPI.catches && gameAPI.lift == &liftType && gameAPI.boxType == &boxType);
-    assert(gameAPI.harpoonBonus == &lowBonus && gameAPI.netBonus == &highBonus && catchReady(false));
-    assert(!nestedClass(&saveType, "AutoLiftedType"));
     wasabiBindings();
     gameAPI = original;
     dive.instance = &resolveFish;

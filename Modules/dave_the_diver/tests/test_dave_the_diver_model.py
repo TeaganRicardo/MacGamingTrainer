@@ -283,15 +283,17 @@ precondition(previewSwitch.enabled && !previewSwitch.active)
 var stateLog = DaveRuntimeLog()
 let event: [String: Any] = [
     "connected": true, "region": 1, "desired": ["freezeFish", "perfectCatch"],
-    "values": ["gold": 505050, "drones": 0], "frozenFish": 4, "promotedFish": 1, "skippedFish": 2,
-    "directThreeStarFish": 5, "removedStops": 3
+    "values": ["gold": 505050, "drones": 0], "frozenFish": 4, "removedStops": 3
 ]
 let bytes = try JSONSerialization.data(withJSONObject: event)
 let decoded = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
 let line = stateLog.observation(decoded)!
-precondition(line.contains("frozen=4 promoted=1 skipped=2") && line.contains("drones=empty"))
-precondition(line.contains("directThreeStar=5 removedStops=3"))
+precondition(line.contains("frozen=4 removedStops=3") && line.contains("drones=empty"))
 precondition(!line.contains("505050") && stateLog.observation(decoded) == nil)
+for (values, condition) in [([String: Int](), "absent"), (["wasabi": 0], "empty"), (["wasabi": 12], "ready")] {
+    let service: [String: Any] = ["connected": true, "region": 2, "values": values]
+    precondition(stateLog.observation(service)?.contains("wasabi=" + condition) == true)
+}
 let loss: [String: Any] = ["connected": false, "statusIssue": "readback"]
 precondition(stateLog.observation(loss) == "DaveState disconnected cause=readback" && stateLog.observation(loss) == nil)
 precondition(stateLog.observation(["connected": false, "statusIssue": "private"]) == nil)

@@ -33,12 +33,9 @@ static bool resolve(void *image) {
     BIND(class_get_field_from_name);
     BIND(field_get_type);
     BIND(field_static_get_value);
-    engine.field_get_flags = dlsym(image, "il2cpp_field_get_flags");
-    engine.field_static_set_value = dlsym(image, "il2cpp_field_static_set_value");
     BIND(class_get_parent);
     BIND(field_get_value_object);
     engine.field_set_value = dlsym(image, "il2cpp_field_set_value");
-    BIND(object_new);
     BIND(object_get_class);
     BIND(class_is_assignable_from);
     BIND(thread_current);
@@ -46,6 +43,7 @@ static bool resolve(void *image) {
     return true;
 }
 
+static void bindGameRules(void);
 static void bindUnityUI(const Image *unity, Class *object, Class *type);
 static void bindGameTime(const Image *game, const Image *core, const Image *unity);
 static void bindActivities(const Image *game, const Image *core, Class *object, Class *type);
@@ -134,6 +132,7 @@ static bool bindDive(char *error, size_t size) {
         snprintf(error, size, "Missing Unity diving methods");
         return false;
     }
+    bindGameRules();
     bindActivities(game, core, object, type);
     bindGameTime(game, core, unity);
     bindUnityUI(unity, object, type);
@@ -235,11 +234,6 @@ static DaveFrame sample(Scene *scene) {
             if (effects.actor == frame.actor && effects.profile == frame.profile) {
                 frame.removedStops = removedStops;
                 if (effects.mask & DAVE_FREEZE) frame.frozenFish = (uint32_t)frozenCount;
-                if (effects.mask & DAVE_CATCH) {
-                    frame.directThreeStarFish = directThreeStarFish;
-                    frame.promotedFish = promotedFish;
-                    frame.skippedFish = skippedFish;
-                }
             }
         }
     }

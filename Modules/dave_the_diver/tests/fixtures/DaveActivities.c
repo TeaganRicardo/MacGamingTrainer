@@ -3,6 +3,7 @@
 #include <assert.h>
 #include "../../native/DaveControls.h"
 #include "../../native/DaveManaged.h"
+#define DAVE_RULE_FIXTURE
 #include "../../native/DaveActivities.h"
 
 struct Il2CppClass { int enumValue; };
@@ -11,9 +12,6 @@ struct MethodInfo { Class *owner; const char *name; Class *result; unsigned arit
 struct Il2CppObject {
     Class *type;
     union { int32_t number; float decimal; double seconds; };
-    CatchStack stack;
-    Object *times;
-    int32_t stamps[12];
     float rate;
     bool food, drink;
     int32_t place;
@@ -21,13 +19,8 @@ struct Il2CppObject {
     bool hooked;
 };
 
-static Class integer, boolean, empty, balance, slotType, list, timeList, manager, singleton, signalType, sender, propertyType;
+static Class integer, boolean, empty, balance, list, manager, singleton, signalType, sender, propertyType;
 static Method reflected[] = {
-    {&list, "get_Count", &integer, 0, {}, false},
-    {&list, "get_Item", &slotType, 1, {&integer}, false},
-    {&timeList, "get_Count", &integer, 0, {}, false},
-    {&timeList, "GetRange", &timeList, 2, {&integer, &integer}, false},
-    {&timeList, "AddRange", &empty, 1, {&timeList}, false},
     {&singleton, "get_hasInstance", &boolean, 0, {}, true},
     {&singleton, "get_Instance", &manager, 0, {}, true},
     {&signalType, "GetSignalRP", &propertyType, 1, {&signalType}, false},
@@ -77,19 +70,6 @@ static Object *decimal(float value) {
 }
 
 static Class toolType, toolSlot, singleType;
-static Field lowBonus = {&integer}, highBonus = {&integer};
-static int32_t low = 1, high = 2, bonusWrites;
-static bool refuseBonus;
-static int bonusFlags(Field *field) { return field == &lowBonus || field == &highBonus ? 0x36 : 0; }
-static void readBonus(Field *field, void *out) {
-    assert(field == &lowBonus || field == &highBonus);
-    *(int32_t *)out = field == &lowBonus ? low : high;
-}
-static void writeBonus(Field *field, void *in) {
-    assert(field == &lowBonus);
-    ++bonusWrites;
-    if (!refuseBonus) low = *(int32_t *)in;
-}
 static Field currentTool = {&toolType}, seconds = {&singleType};
 static Object tool = {.type = &toolType, .number = 23}, selected = {.type = &toolSlot, .decimal = 36};
 static Field *lookupField(Class *c, const char *key) {
@@ -110,9 +90,9 @@ static void writeField(Object *target, Field *field, void *input) {
     selected.decimal = *(float *)input;
 }
 
-static Object *stacks[4], *visible[4], customers[4], player, signalManager;
+static Object customers[4], player, signalManager;
 static float limit = 185, weightOffset = 5, threshold, energy;
-static int tips = 700, sales = 210, portions = 9, refreshes, additions, removals, rejectGrade, rejected;
+static int tips = 700, sales = 210, portions = 9, refreshes;
 static bool hidden, rejectSignal, skipRefresh;
 static Method getLimit, setMaximum, getGold, setGold, setEnergy, identify;
 static Method guestByID, guestEnabled;
@@ -159,47 +139,10 @@ static Object *dispatch(const Method *m, void *instance, void **args, Exception 
     else if (m == a->waitDrink) return number(&boolean, o->drink);
     else if (m == a->waitSpeed) return decimal(o->rate);
     else if (m == a->setWaitSpeed) o->rate = *(float *)args[0];
-    else if (m == a->slots) {
-        int n = 0;
-        for (int i = 1; i <= 3; ++i) if (stacks[i]) visible[n++] = stacks[i];
-        return number(&list, n);
-    } else if (m == a->getID) return number(&balance, o->stack.item);
-    else if (m == a->getGrade) return number(&balance, o->stack.grade);
-    else if (m == a->setGrade) o->stack.grade = *(int *)args[0];
-    else if (m == a->getCount) return number(&balance, o->stack.count);
-    else if (m == a->setCount) o->stack.count = *(int *)args[0];
-    else if (m == a->getLift) return number(&integer, o->stack.lift);
-    else if (m == a->getTimes) return o->times;
-    else if (m == a->setTimes) o->times = args[0];
-    else if (m == a->initSlot) return NULL;
-    else if (m == a->copy) *o = *(Object *)args[0];
-    else if (m == a->makeKey) {
-        assert(*(int *)args[0] == 77 && *(int *)args[2] == 2);
-        return number(&integer, *(int *)args[1]);
-    } else if (m == a->lookup) return stacks[((Object *)args[0])->number];
-    else if (m == a->add || m == a->remove) {
-        int grade = ((Object *)args[1])->number;
-        assert(*(int *)args[0] == a->inGame);
-        if (m == a->remove) { stacks[grade] = NULL; removals++; }
-        else if (grade == rejectGrade) { rejectGrade = 0; rejected++; }
-        else { assert(!stacks[grade]); stacks[grade] = args[2]; additions++; }
-    } else if (m == a->fish) return *(int *)args[0] == 77 ? o : NULL;
     else if (!strcmp(name(m), "get_Count") || !strcmp(name(m), "get_Value")) return o;
-    else if (!strcmp(name(m), "get_Item")) return visible[*(int *)args[0]];
     else if (!strcmp(name(m), "get_hasInstance")) return number(&boolean, 1);
     else if (!strcmp(name(m), "get_Instance")) return allocate(&manager);
-    else if (!strcmp(name(m), "GetRange")) {
-        int start = *(int *)args[0], count = *(int *)args[1];
-        assert(start >= 0 && count >= 0 && start + count <= o->number);
-        Object *slice = number(&timeList, count);
-        memcpy(slice->stamps, o->stamps + start, count * sizeof(int));
-        return slice;
-    } else if (!strcmp(name(m), "AddRange")) {
-        Object *extra = args[0];
-        assert(o->number + extra->number <= 12);
-        memcpy(o->stamps + o->number, extra->stamps, extra->number * sizeof(int));
-        o->number += extra->number;
-    } else if (!strcmp(name(m), "GetSignalRP")) return number(&propertyType, hidden);
+    else if (!strcmp(name(m), "GetSignalRP")) return number(&propertyType, hidden);
     else {
         assert(o == &signalManager && args[1] == &player && *(int *)args[0] == a->camouflage);
         if (!strcmp(name(m), "RemoveSingal_BySender")) hidden = false;
@@ -209,18 +152,16 @@ static Object *dispatch(const Method *m, void *instance, void **args, Exception 
 }
 
 static void prepare(void) {
-    engine = (Engine){.runtime_invoke = dispatch, .object_new = allocate, .object_unbox = unbox,
+    engine = (Engine){.runtime_invoke = dispatch, .object_unbox = unbox,
         .object_get_class = objectClass, .class_from_type = classFromType, .class_get_type = typeOf,
         .type_get_object = boxedType, .class_get_methods = methods, .class_get_parent = parent,
         .method_get_param = parameter, .method_get_return_type = result, .method_get_param_count = arity,
         .method_is_generic = generic, .method_get_name = name, .method_get_flags = flags,
         .class_is_assignable_from = compatible, .field_set_value = writeField, .field_get_value_object = readField,
-        .class_get_field_from_name = lookupField, .field_get_type = fieldType,
-        .field_get_flags = bonusFlags, .field_static_get_value = readBonus, .field_static_set_value = writeBonus};
+        .class_get_field_from_name = lookupField, .field_get_type = fieldType};
     gameAPI = (Activity){.balance = &balance, .integer = &integer, .boolean = &boolean, .empty = &empty,
         .tool = &toolType, .toolSlot = &toolSlot, .single = &singleType, .remaining = &seconds,
-        .data = &manager, .slot = &slotType, .customer = &manager, .main = 5, .inGame = 17,
-        .harpoonBonus = &lowBonus, .netBonus = &highBonus, .catches = true,
+        .customer = &manager, .main = 5,
         .object = &sender, .signal = &signalType, .camouflage = 8};
     gameAPI.get[LOAD_LIMIT] = &getLimit;
     gameAPI.set[LOAD_LIMIT] = &setMaximum;
@@ -236,9 +177,7 @@ static void prepare(void) {
     STUB(focusedTool); STUB(duration); STUB(usesBattery); STUB(hash);
     STUB(toInt); STUB(fromInt); STUB(limitOffset); STUB(setOffset); STUB(refresh); STUB(threshold);
     STUB(update); STUB(findAll); STUB(length); STUB(at); STUB(customerPlace); STUB(waitFood);
-    STUB(waitDrink); STUB(waitSpeed); STUB(setWaitSpeed); STUB(slots); STUB(getID); STUB(getGrade);
-    STUB(setGrade); STUB(getCount); STUB(setCount); STUB(getLift); STUB(getTimes); STUB(setTimes);
-    STUB(initSlot); STUB(copy); STUB(makeKey); STUB(lookup); STUB(add); STUB(remove); STUB(fish);
+    STUB(waitDrink); STUB(waitSpeed); STUB(setWaitSpeed);
 #undef STUB
 }
 
@@ -311,82 +250,64 @@ static void restaurant(Scene *scene) {
     assert(customers[2].rate == 1);
 }
 
-static Object *stack(int grade, int count, int start) {
-    Object *s = allocate(&slotType);
-    s->stack = (CatchStack){77, grade, 2, count};
-    s->times = number(&timeList, count);
-    for (int i = 0; i < count; i++) s->times->stamps[i] = start + i;
-    return s;
+static uint32_t simulated[RULE_COUNT];
+static int failGroup = -1, writes;
+
+static bool commitRuleGroup(unsigned first, unsigned end, bool enable) {
+    if ((int)first == failGroup) return false;
+    for (unsigned i = first; i < end; ++i) {
+        assert(ruleWords[i] == &simulated[i]);
+        simulated[i] = enable ? rules[i].enabled : rules[i].original;
+        writes++;
+    }
+    return true;
 }
 
 static void catches(Scene *scene) {
     DaveFrame f = {.actor = 3, .profile = 1, .region = DIVING};
-    // The game snapshots the bonus for both outputs before another sample.
-    // Arm even if it has not published a list of loot slots yet.
-    Scene early = {.loot = scene->loot};
-    assert(catchReady(false) && !catchReady(true));
-    assert(applyEffects(&early, f, DAVE_CATCH) && catchReady(true) && bonusWrites == 1);
-    int32_t popup = 1 + low;
-    stacks[3] = stack(1 + low, 1, 0);
-    assert(popup == 3 && stacks[3]->stack.grade == popup);
-    assert(applyEffects(scene, f, DAVE_CATCH) && bonusWrites == 1 && !promotedFish);
-    assert(applyEffects(scene, (DaveFrame){0}, 0) && low == 1 && high == 2 && bonusWrites == 2);
-    assert(applyEffects(scene, f, 0) && bonusWrites == 2);
-    low = high; // A pre-existing bonus must not be claimed on release.
-    assert(applyEffects(scene, f, DAVE_CATCH) && applyEffects(scene, f, 0) && low == high && bonusWrites == 2);
-    low = 1;
+    assert(!ruleReady(DAVE_CATCH));
+    for (unsigned i = 0; i < RULE_COUNT; ++i) {
+        simulated[i] = rules[i].original;
+        ruleWords[i] = &simulated[i];
+    }
+    assert(ruleReady(DAVE_CATCH) && ruleReady(DAVE_WASABI));
+    simulated[0] = rules[0].enabled;
+    assert(!ruleReady(DAVE_CATCH) && ruleReady(DAVE_WASABI));
+    assert(!applyEffects(scene, f, DAVE_CATCH) && !writes);
+    assert(applyEffects(scene, f, 0) && simulated[0] == rules[0].enabled);
+    simulated[0] = rules[0].original;
+    failGroup = 2;
+    assert(!applyEffects(scene, f, DAVE_CATCH));
+    for (unsigned i = 0; i < RULE_COUNT; ++i)
+        assert(simulated[i] == rules[i].original && !ruleOwned[i]);
+    assert(!ruleReady(DAVE_CATCH) && ruleReady(DAVE_WASABI));
+    failGroup = -1;
+    blockedRules = 0;
     assert(applyEffects(scene, f, DAVE_CATCH));
-    low = 0;
-    assert(!catchReady(true) && applyEffects(scene, f, 0) && low == 0);
-    low = 1;
-    high = 9;
-    assert(!catchReady(false) && !setHarpoonBonus(true) && low == 1);
-    high = 2;
-    refuseBonus = true;
-    assert(!setHarpoonBonus(true) && !ownsHarpoonBonus && low == 1);
-    refuseBonus = false;
-    stacks[1] = stack(1, 2, 10);
-    stacks[3] = stack(3, 1, 5);
-    assert(applyEffects(scene, f, DAVE_CATCH) && priorCount == 2 && !additions && !removals);
-    assert(promotedFish == 0 && skippedFish == 0);
-    Object *before = stacks[1] = stack(1, 4, 10);
-    Object *original = stacks[3];
-    assert(applyEffects(scene, f, DAVE_CATCH));
-    assert(stacks[1]->stack.count == 2 && stacks[1]->times->number == 2 && stacks[1]->times->stamps[1] == 11);
-    assert(stacks[3]->stack.count == 3 && stacks[3]->stack.lift == 2 && stacks[3]->times->number == 3);
-    assert(stacks[3]->times->stamps[0] == 5 && stacks[3]->times->stamps[1] == 12 && stacks[3]->times->stamps[2] == 13);
-    assert(original->times->number == 1 && before->times->number == 4);
-    assert(applyEffects(scene, f, DAVE_CATCH) && additions == 2 && removals == 2);
-    assert(promotedFish == 2 && skippedFish == 0 && !directThreeStarFish);
-    stacks[2] = stack(2, 1, 30);
-    assert(applyEffects(scene, f, DAVE_CATCH) && !stacks[2] && stacks[3]->stack.count == 4);
-    assert(promotedFish == 3 && skippedFish == 0);
-    assert(applyEffects(scene, f, 0) && low == 1);
-    stacks[2] = stack(2, 3, 40);
-    assert(applyEffects(scene, f, DAVE_CATCH) && stacks[2]->stack.count == 3);
-    stacks[2]->stack.count++;
-    assert(applyEffects(scene, f, DAVE_CATCH) && stacks[2]->stack.count == 4 && stacks[3]->stack.count == 4);
-    assert(promotedFish == 0 && skippedFish == 1);
-    // Simulate a rejected replacement of the source after the new key was published.
-    before = stacks[1] = stack(1, 3, 10);
-    original = stacks[3];
-    rejectGrade = 1;
-    assert(!applyEffects(scene, f, DAVE_CATCH) && rejected == 1);
-    assert(promotedFish == 0 && skippedFish == 1);
-    assert(stacks[1] == before && stacks[3] == original);
-    assert(applyEffects(scene, f, 0));
-    stacks[1] = stacks[2] = stacks[3] = NULL;
-    assert(applyEffects(scene, f, DAVE_CATCH));
-    stacks[1] = stack(1, 1, 60);
-    assert(applyEffects(scene, f, DAVE_CATCH) && !stacks[1] && stacks[3]->stack.grade == 3);
-    assert(!directThreeStarFish && promotedFish == 1);
-    stacks[3] = stack(low + 1, 3, 60);
-    assert(applyEffects(scene, f, DAVE_CATCH) && directThreeStarFish == 2 && promotedFish == 1);
-    assert(applyEffects(scene, f, DAVE_CATCH) && directThreeStarFish == 2);
-    stacks[1] = stack(1, 1, 61);
-    stacks[1]->stack.item = 99;
-    assert(applyEffects(scene, f, DAVE_CATCH) && stacks[1]->stack.grade == 1);
-    assert(applyEffects(scene, f, 0));
+    int before = writes;
+    assert(applyEffects(scene, f, DAVE_CATCH) && before == writes);
+    // Both primary drops take the same perfect bonus for the slot and popup.
+    // The separate drone record retains its bonus even after a reset.
+    assert(simulated[0] == 0x52800053 && simulated[1] == simulated[0]);
+    assert(simulated[2] == 0x52800049 && simulated[3] == 0xb9001689 && simulated[4] == 0x52800061);
+    assert(simulated[5] == rules[5].original && simulated[6] == rules[6].original);
+    assert(applyEffects(scene, (DaveFrame){0}, 0));
+    for (unsigned i = 0; i < RULE_COUNT; ++i)
+        assert(simulated[i] == rules[i].original && !ruleOwned[i]);
+    f.region = RESTAURANT;
+    f.actor++;
+    assert(applyEffects(scene, f, DAVE_WASABI));
+    assert(simulated[5] == 0x4b0103e2 && simulated[6] == simulated[5]);
+    simulated[5] = 0;
+    assert(!ruleReady(DAVE_WASABI));
+    assert(applyEffects(scene, f, 0) && simulated[5] == 0 && simulated[6] == rules[6].original);
+    simulated[5] = rules[5].original;
+    blockedRules = 0;
+    assert(setRule(DAVE_CATCH, true));
+    simulated[3] = 0;
+    assert(!setRule(DAVE_CATCH, false) && !ruleReady(DAVE_CATCH));
+    assert(simulated[3] == 0 && simulated[0] == rules[0].original && simulated[1] == rules[1].original);
+    assert(ruleReady(DAVE_WASABI));
 }
 
 #include "DaveFishing.h"

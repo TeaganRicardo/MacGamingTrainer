@@ -66,14 +66,13 @@ precondition(after == before)
 // and the amount slots. Unavailable controls cannot report completed work.
 let read = DaveLive.Packet()
 let mask = DaveLive.features["perfectCatch"]! | DaveLive.features["freezeFish"]!
-var observation: [UInt32] = read.echo + [1, mask, mask, 0, 4099, 0, 1, 1, 0, 0, 0, 0, mask, 2, 3, 1, 4, 6]
+var observation: [UInt32] = read.echo + [1, mask, mask, 0, 4099, 0, 1, 1, 0, 0, 0, 0, mask, 2, 6]
 observation += Array(repeating: 0, count: 30)
-observation[22] = Float(54).bitPattern
-observation[23] = Float(120).bitPattern
-observation[34] = Float(4305).bitPattern
+observation[19] = Float(54).bitPattern
+observation[20] = Float(120).bitPattern
+observation[31] = Float(4305).bitPattern
 let snap = try DaveLive.Snapshot(observation, request: read)
-precondition(snap.frozenFish == 2 && snap.promotedFish == 3 && snap.skippedFish == 1)
-precondition(snap.directThreeStarFish == 4 && snap.removedStops == 6)
+precondition(snap.frozenFish == 2 && snap.removedStops == 6)
 precondition(snap.values["gold"] == 4305 && snap.values["oxygenLevel"] == 54)
 let current = try DaveLive.packet(.setValue, ["field": "gold", "value": 538, "generation": 1], observed: snap)
 precondition(current.value == 538)
@@ -102,12 +101,12 @@ precondition(pending.active == mask && pending.values["gameSpeed"] == nil && pen
 clock[5] |= DaveLive.features["gameSpeed"]!
 clock[6] = clock[5]
 clock[8] |= 1 << 10
-clock[32] = Float(2).bitPattern
+clock[29] = Float(2).bitPattern
 precondition((try? DaveLive.Snapshot(clock, request: plan)) == nil)
-clock[32] = plan.value.bitPattern
+clock[29] = plan.value.bitPattern
 let applied = try DaveLive.Snapshot(clock, request: plan)
 precondition(applied.values["gameSpeed"] == speed.speed)
-for (index, invalid) in [(0, UInt32(0xd7)), (17, 2049), (6, 0), (11, 2)] {
+for (index, invalid) in [(0, UInt32(0xd8)), (17, 2049), (6, 0), (11, 2)] {
     var bad = observation
     bad[index] = invalid
     precondition((try? DaveLive.Snapshot(bad, request: read)) == nil)
@@ -118,8 +117,7 @@ thawed[17] = 0
 let afterRelease = try DaveLive.Snapshot(thawed, request: read)
 precondition(afterRelease.frozenFish == 0 && afterRelease.removedStops == 6)
 thawed[6] = 0
-thawed[18] = 0
-thawed[19] = 0
+thawed[17] = 1
 precondition((try? DaveLive.Snapshot(thawed, request: read)) == nil)
 
 // Verify the actual C policy receipts through the production Swift decoder.
@@ -137,6 +135,9 @@ let refilled = frames.first { $0.values["drones"] == 3 }!
 precondition(refilled.active & DaveLive.features["infiniteDrones"]! != 0)
 let service = frames.first { $0.region == 2 }!
 precondition(service.active & DaveLive.features["patientCustomers"]! != 0)
+let wasabi = DaveLive.features["infiniteWasabi"]!
+precondition(frames.contains { $0.values["wasabi"] == 0 && $0.available & wasabi != 0 && $0.active & wasabi == 0 })
+precondition(frames.contains { $0.values["wasabi"] == 20 && $0.active & wasabi != 0 })
 precondition(service.values["stamina"] == 0.5 && service.values["oxygenLevel"] == nil)
 precondition(service.generation != refilled.generation && service.locked.isEmpty)
 let loading = frames.first { $0.region == 0 }!

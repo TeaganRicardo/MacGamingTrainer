@@ -40,13 +40,10 @@ typedef struct {
     void *(*object_unbox)(Object *);
     Field *(*class_get_field_from_name)(Class *, const char *);
     const Type *(*field_get_type)(Field *);
-    int (*field_get_flags)(Field *);
     void (*field_static_get_value)(Field *, void *);
-    void (*field_static_set_value)(Field *, void *);
     Class *(*class_get_parent)(Class *);
     void (*field_set_value)(Object *, Field *, void *);
     Object *(*field_get_value_object)(Field *, Object *);
-    Object *(*object_new)(Class *);
     Class *(*object_get_class)(Object *);
     bool (*class_is_assignable_from)(Class *, Class *);
     void *(*thread_current)(void);

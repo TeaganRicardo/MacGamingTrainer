@@ -24,7 +24,8 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     int result = daveCommand((const uint8_t *)request->source, request->length, reply, &length);
     if (result) {
         const char *error = result == INVALID_PACKET ? "invalid" : "readback";
-        finishRequest(lease, request, MGT_MAILBOX_ERROR, result, error, strlen(error), started);
+        finishRequest(lease, request, result == READBACK_FAILED ? MGT_MAILBOX_UNKNOWN : MGT_MAILBOX_ERROR,
+                      result, error, strlen(error), started);
         return;
     }
     finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, reply, length, started);
@@ -307,6 +308,11 @@ EXPORT void UnityPluginLoad(void *interfaces) {
 
 EXPORT void UnityPluginUnload(void) {
     playerLoaded = false;
+    if (pthread_main_np() && runtime.read) {
+        bool released = setRule(DAVE_CATCH, false);
+        released &= setRule(DAVE_WASABI, false);
+        if (!released) process_tainted = 1;
+    }
     if (playerTimer) {
         dispatch_source_cancel(playerTimer);
         dispatch_release(playerTimer);

@@ -89,18 +89,17 @@ struct DaveRuntimeLog {
             return list.sorted().joined(separator: ",")
         }
         let readings = payload["values"] as? [String: NSNumber] ?? [:]
-        let supplies = ["drones", "traps", "battery", "itemCount"].map { id in
+        let tracked = region == "restaurant" ? ["wasabi"] : ["drones", "traps", "battery", "itemCount"]
+        let supplies = tracked.map { id in
             let status = readings[id].map { $0.doubleValue > 0 ? "ready" : "empty" } ?? "absent"
             return "\(id)=\(status)"
         }.joined(separator: " ")
         let fishing = "frozen=\(payload["frozenFish"] as? UInt32 ?? 0) " +
-            "promoted=\(payload["promotedFish"] as? UInt32 ?? 0) skipped=\(payload["skippedFish"] as? UInt32 ?? 0) " +
-            "directThreeStar=\(payload["directThreeStarFish"] as? UInt32 ?? 0) " +
             "removedStops=\(payload["removedStops"] as? UInt32 ?? 0)"
         let state = "DaveState scene=\(region) generation=\(payload["generation"] as? Int ?? 0) " +
             "desired=\(ids("desired")) active=\(ids("active")) locks=\(ids("locks")) " +
             "available=\(ids("available")) readOnly=\(ids("readOnly"))" +
-            (region == "dive" ? " \(fishing) \(supplies)" : "")
+            (region == "dive" ? " \(fishing) \(supplies)" : region == "restaurant" ? " \(supplies)" : "")
         guard previous != state || !reasons.isEmpty else { return nil }
         previous = state
         return state + (reasons.isEmpty ? "" : " released=\(reasons.joined(separator: ","))")

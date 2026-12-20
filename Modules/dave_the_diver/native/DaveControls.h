@@ -10,9 +10,9 @@
 enum {
     INVALID_PACKET = -1000, READBACK_FAILED = -1001,
     PROTECTION = DAVE_OXYGEN | DAVE_DAMAGE,
-    PERIODIC = DAVE_CATCH | DAVE_PATIENCE | DAVE_HARPOON | DAVE_FREEZE,
-    EFFECTS = DAVE_WEIGHT | DAVE_STEALTH | PERIODIC,
-    TOGGLES = PROTECTION | EFFECTS | DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS | DAVE_WASABI | DAVE_STAMINA | DAVE_BATTERY | DAVE_ITEMS
+    PERIODIC = DAVE_PATIENCE | DAVE_HARPOON | DAVE_FREEZE,
+    EFFECTS = DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_WASABI | PERIODIC,
+    TOGGLES = PROTECTION | EFFECTS | DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS | DAVE_STAMINA | DAVE_BATTERY | DAVE_ITEMS
 };
 static DaveRuntime runtime;
 static DaveFlags active, requested;
@@ -30,10 +30,14 @@ static uint64_t actor, weapon, accessory;
 static DaveRegion region;
 static uint32_t ownerProfile, buffs;
 static bool extraUse;
+// Only the first activation in a service may refill an empty grater. If a
+// script subsequently clears it, wait for a refill or an explicit off/on.
+static uint64_t wasabiService;
+static uint32_t wasabiProfile;
 static float minimum[METRIC_COUNT], ownedRate, ownedPower;
 static const struct { DaveFlags bit; DaveMetric field; } supplies[] = {
     {DAVE_AMMO, ROUNDS}, {DAVE_DRONES, DRONES}, {DAVE_TRAPS, TRAPS},
-    {DAVE_WASABI, WASABI}, {DAVE_STAMINA, STAMINA}, {DAVE_BATTERY, BATTERY}, {DAVE_ITEMS, ITEMS}
+    {DAVE_STAMINA, STAMINA}, {DAVE_BATTERY, BATTERY}, {DAVE_ITEMS, ITEMS}
 };
 #define SUPPLY_COUNT (sizeof(supplies) / sizeof(supplies[0]))
 static DaveFrame observed;
@@ -58,6 +62,10 @@ static DaveFlags available(DaveFrame f) {
     if (!ready(f)) return 0;
     DaveFlags mask = f.region == DIVING ? PROTECTION & (~f.protected | active) & ~f.blockedProtection : 0;
     if (runtime.effects) mask |= f.supported & EFFECTS;
+    if (f.region != RESTAURANT || !(f.metrics & (1u << WASABI)) ||
+        (!f.value[WASABI] && wasabiService == f.actor && wasabiProfile == f.profile) ||
+        f.max_wasabi < 1 || f.max_wasabi > 999 || !(f.value[WASABI] >= 0 && f.value[WASABI] <= f.max_wasabi))
+        mask &= ~DAVE_WASABI;
     if (metrics(f) & (1u << SPEED)) mask |= DAVE_SPEED;
     if (f.buffs && (metrics(f) & (1u << POWER))) mask |= DAVE_POWER;
     for (size_t i = 0; i < SUPPLY_COUNT; i++) {
@@ -115,6 +123,7 @@ static bool releaseCurrent(void) {
 
 static bool reset(void) {
     requested = 0;
+    wasabiService = 0;
     requestedRate = 1;
     releases = 0;
     return releaseCurrent();
@@ -146,6 +155,19 @@ static bool toggle(DaveFlags bit, bool enable, DaveFrame f) {
     if (bit & PROTECTION) {
         if (!runtime.protect(f.actor, bit, enable)) return false;
     } else if (bit & EFFECTS) {
+        // An empty kitchen cannot start cooking. Refill once through the
+        // normal UI-aware game method. Never repeat an unconfirmed edit.
+        if (enable && bit == DAVE_WASABI) {
+            wasabiService = f.actor;
+            wasabiProfile = f.profile;
+        }
+        if (enable && bit == DAVE_WASABI && f.value[WASABI] == 0) {
+            if (!runtime.edit(f, WASABI, f.max_wasabi)) return false;
+            DaveFrame after = runtime.read(DAVE_WASABI);
+            if (!sameScene(after, f) || !(after.supported & DAVE_WASABI) ||
+                after.max_wasabi != f.max_wasabi || after.value[WASABI] != f.max_wasabi) return false;
+            f = after;
+        }
         if (!runtime.effects(f, next & EFFECTS)) return false;
     } else if (!enable && bit == DAVE_ITEMS) {
         if (!releaseExtraUse(f)) return false;
@@ -230,7 +252,7 @@ static bool edit(DaveFrame f, DaveMetric key, float value) {
 // Supply and vital cards share their gameplay toggle. Other numeric locks
 // are explicit, local to the observed scene and never part of preferences.
 static bool canLock(DaveMetric key) {
-    if (key == SPEED || key == AIR || key == CAPACITY || key == MAGAZINE) return false;
+    if (key == WASABI || key == SPEED || key == AIR || key == CAPACITY || key == MAGAZINE) return false;
     for (size_t i = 0; i < SUPPLY_COUNT; ++i)
         if (key == supplies[i].field) return false;
     return true;
@@ -337,7 +359,6 @@ static bool maintain(void) {
     }
     if (!(f.metrics & (1u << ITEMS)) || f.value[ITEMS] <= 0) active &= ~DAVE_ITEMS;
     if (!(active & DAVE_ITEMS)) extraUse = false;
-    if (minimum[WASABI] > f.max_wasabi) active &= ~DAVE_WASABI;
     DaveFlags effects = active & EFFECTS;
     DaveFlags mask = available(f);
     if (active & ~mask) releases |= LOST_CONTROL;
@@ -372,7 +393,7 @@ static uint32_t bits(float number) {
 
 // Little-endian Dave payload. Keep this private format in sync with DavePacket.swift.
 // Each unsigned 32-bit reply field needs at most ten digits and a separator.
-enum { DAVE_PACKET_TAG = 0xd8, DAVE_REPLY_BYTES = 12 * (23 + METRIC_COUNT) };
+enum { DAVE_PACKET_TAG = 0xd9, DAVE_REPLY_BYTES = 12 * (20 + METRIC_COUNT) };
 static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY_BYTES], size_t *written) {
     if (size != 12 || packet[0] != DAVE_PACKET_TAG || packet[1] > 1 || packet[2] || packet[3])
         return INVALID_PACKET;
@@ -405,6 +426,7 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         ok = reset();
     } else if (plan) {
         requested = action & TOGGLES;
+        if (!(requested & DAVE_WASABI)) wasabiService = 0;
         requestedRate = value;
         ok = applyPlan(frame);
     }
@@ -449,12 +471,9 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
                           (fields & (1u << MAGAZINE)) ? (unsigned)observed.base_rounds : 0, generation,
                           fields ? (unsigned)observed.region : 0,
                           (fields & (1u << WASABI)) ? (unsigned)observed.max_wasabi : 0);
-    length += snprintf(reply + length, DAVE_REPLY_BYTES - (size_t)length, ",%u,%u,%u,%u,%u,%u,%u,%u,%u",
+    length += snprintf(reply + length, DAVE_REPLY_BYTES - (size_t)length, ",%u,%u,%u,%u,%u,%u",
                        locked, observed.readOnly & fields, releases, requested,
                        (active & DAVE_FREEZE) ? observed.frozenFish : 0,
-                       (active & DAVE_CATCH) ? observed.promotedFish : 0,
-                       (active & DAVE_CATCH) ? observed.skippedFish : 0,
-                       (active & DAVE_CATCH) ? observed.directThreeStarFish : 0,
                        fields && observed.region == DIVING ? observed.removedStops : 0);
     releases = 0;
     for (unsigned i = 0; i < METRIC_COUNT; i++)
