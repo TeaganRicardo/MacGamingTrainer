@@ -445,6 +445,13 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
+        if reply.command == BackendManagementCommand.diagnostics.rawValue,
+           let payload = reply.result, let state = payload["state"] as? [String: Any], state.isEmpty,
+           let summary = reply.decodeManagementResult(BackendDiagnosticSummary.self) {
+            if reply.isForCurrentTarget { management.diagnostics = summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)) }
+            else { applyStaleBackendPayload(payload) }
+            return true
+        }
         guard let command = BackendManagementCommand(rawValue: reply.command),
               [.listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile].contains(command),
               let inventory = reply.decodeManagementResult(BackendProfileInventory.self),

@@ -704,6 +704,16 @@ package struct BackendDiagnosticCheck: Codable {
     package let status: String?
 }
 
+/// Display-only part of an existing diagnostics result. The rest of the
+/// report belongs to the module and stays opaque, including exported fields.
+package struct BackendDiagnosticSummary: Codable {
+    package let checks: [BackendDiagnosticCheck]
+
+    package struct Nested: Decodable {
+        package let diagnostics: BackendDiagnosticSummary
+    }
+}
+
 struct BackendDiagnosticReport<State: Codable>: Codable {
     let checks: [BackendDiagnosticCheck]
     let state: State

@@ -21,6 +21,17 @@ for raw in sys.stdin:
         continue
     if game == 'exit':
         sys.exit(7)
+    if game.startswith('offline-diagnostics-'):
+        assert cmd == 'diagnostics'
+        check = {'id':'profile_store', 'name':'profile.label', 'ok':False,
+                 'status':'unknown', 'detail':'profile.detail', 'detailArguments':['2']}
+        if game.endswith('legacy'):
+            check.pop('id')
+        report = {'checks':[check], 'passed':0, 'total':1, 'opaque':{'exact':9007199254740993, 'kept':None}}
+        result = report if game.endswith('flat') else {'connected':False, 'diagnostics':report}
+        print(json.dumps({'type':'result', 'id':rid, 'protocolVersion':6, 'moduleProtocolVersion':1,
+                          'gameID':game, 'ok':True, 'result':result}), flush=True)
+        continue
     if game.startswith('hello-'):
         assert cmd == 'hello' and req['params'] == {}
         greeting = {'backendVersion':'1.0', 'hostProtocolVersion':6,

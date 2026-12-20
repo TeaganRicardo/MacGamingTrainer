@@ -430,7 +430,7 @@ guard Set(model.testDecodedProfiles).isSuperset(of: ["list_profiles", "save_prof
 
 // Diagnostics pass the session and profile store and warn that the game is unreachable.
 model.runDiagnostics()
-wait("diagnostics did not report") { model.management.diagnostics.count == 3 }
+wait("typed offline diagnostics did not report") { model.testDecodedOfflineDiagnostics && model.management.diagnostics.count == 3 }
 for check in model.management.diagnostics {
     let expected: TrainerDiagnosticStatus = check.id == "game_connection" ? .warning : .passed
     if check.status != expected { fail("\(check.id) is \(check.status)") }
@@ -664,11 +664,14 @@ def main() -> None:
         model_text = model.read_text()
         header = "    func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {"
         applied = "        applyProfileMetadata(payload, inventory: inventory)"
-        assert model_text.count(header) == model_text.count(applied) == 1
+        diagnostics = "            if reply.isForCurrentTarget { applyBackendPayload(payload, diagnosticSummary: decoded.diagnostics) }"
+        assert model_text.count(header) == model_text.count(applied) == model_text.count(diagnostics) == 1
         patched_model = temp / model.name
         patched_model.write_text(model_text
-            .replace(header, "    @ObservationIgnored var testDecodedProfiles: [String] = []\n\n" + header)
-            .replace(applied, "        testDecodedProfiles.append(reply.command)\n" + applied))
+            .replace(header, "    @ObservationIgnored var testDecodedProfiles: [String] = []\n"
+                            "    @ObservationIgnored var testDecodedOfflineDiagnostics = false\n\n" + header)
+            .replace(applied, "        testDecodedProfiles.append(reply.command)\n" + applied)
+            .replace(diagnostics, "            testDecodedOfflineDiagnostics = true\n" + diagnostics))
         compile_swift_test(
             games=("deadcells",),
             patched={model: patched_model},

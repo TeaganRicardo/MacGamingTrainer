@@ -12,6 +12,10 @@ final class DeadCellsManagement {
 
     func clearDiagnostics() { diagnostics = [] }
 
+    func apply(_ summary: BackendDiagnosticSummary) {
+        diagnostics = summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
+    }
+
     func apply(_ report: Any?) {
         guard let report = report as? [String: Any], let checks = report["checks"] as? [[String: Any]] else { return }
         diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
