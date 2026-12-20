@@ -4,52 +4,8 @@ import SwiftUI
 @MainActor
 @main
 struct DaveWorkbenchFixture {
-    static func percentFields() throws {
-        let expected: [DaveValue: ClosedRange<Double>] = [
-            .gameSpeed: 0.1...5, .damageMultiplier: 0.1...100, .swimSpeed: 0.1...5,
-            .breathTime: 0.1...10, .cargoPrice: 0.1...10, .lootPrice: 0.1...10,
-            .battery: 0...100, .stamina: 0...1,
-        ]
-        precondition(Set(DaveValue.allCases.filter { DaveWorkbenchPercent.field($0) != nil }) == Set(expected.keys))
-        for (key, range) in expected {
-            let field = DaveWorkbenchPercent.field(key)!
-            precondition(DaveWorkbenchPercent.encodedBounds(key, active: []) == range)
-            for encoded in [range.lowerBound, range.upperBound, key == .battery ? 61.25 : 0.6125] {
-                let roundTrip = try field.parse(field.editable(encoded))
-                precondition(roundTrip == encoded)
-            }
-            if key == .stamina || key == .battery {
-                let zero = try field.parse("0%")
-                let half = try field.parse("50%")
-                precondition(zero == 0 && half == (key == .battery ? 50 : 0.5))
-                precondition((try? field.parse("150%")) == nil)
-                let armed = DaveWorkbenchPercent.field(key, active: ["infiniteBattery", "infiniteStamina"])!
-                precondition((try? armed.parse("0%")) == nil)
-                let min = try armed.parse(key == .battery ? "0.01%" : "1%")
-                precondition(min == 0.01)
-            } else {
-                let factor = try field.parse("150%")
-                precondition(factor == 1.5 && field.editable(factor) == "150")
-                precondition((try? field.parse("0%")) == nil)
-            }
-            precondition((try? field.parse("1.5×")) == nil)
-            precondition((try? field.parse("10001%")) == nil)
-            if key != .gameSpeed { precondition((try? field.parse("")) == nil) }
-        }
-        let speed = DaveWorkbenchPercent.gameSpeed
-        let reset = try speed.parse("")
-        precondition(reset == 1 && speed.offset(1.125, by: 10) == 1.225)
-        precondition(speed.offset(0.11, by: -10) == 0.1 && speed.offset(4.99, by: 10) == 5)
-        precondition((try? speed.parse("9.99%")) == nil && (try? speed.parse("500.01%")) == nil)
-        for raw: Float in [0.1, 1.1, 1.125, 1.6000001, 0.12345679, 2.675] {
-            let reading = DaveWorkbenchPercent.reading(NSNumber(value: Double(raw)))!
-            let encoded = try speed.parse(speed.editable(reading))
-            precondition(Float(encoded) == raw)
-        }
-    }
-
     static func main() throws {
-        try percentFields()
+        try DaveNumericFixture.verify()
         NSApplication.shared.setActivationPolicy(.prohibited)
         enableNativeAccessibility()
         let home = URL(fileURLWithPath: CommandLine.arguments[1])

@@ -6,6 +6,7 @@
   "commandContract": {
     "metadata": "commands.json",
     "enumName": "DaveTheDiverCommand",
+    "portableNumericTest": "test_dave_the_diver_workbench.py",
     "defaultTimeoutSeconds": 6.0
   },
   "frontend": {

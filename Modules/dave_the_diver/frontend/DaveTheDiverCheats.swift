@@ -1,11 +1,6 @@
 import TrainerCore
 
-enum DaveValue: String, CaseIterable {
-    case oxygenLevel, oxygenCapacity, rounds, magazine, swimSpeed, drones
-    case traps, depthBonus, hitGrace, breathTime, gameSpeed
-    case carryCapacity, gold, bei, chefFlame, followers, wasabi, stamina, lootPrice, cargoPrice
-    case research, trust, serving, likes, charm, tips, otherSales, battery, damageMultiplier, itemCount
-
+extension DaveValue {
     var icon: TrainerSemanticIcon {
         switch self {
         case .oxygenLevel, .oxygenCapacity: .bottle
@@ -43,15 +38,6 @@ enum DaveValue: String, CaseIterable {
               help: .key("daveTheDiver.metric.\(rawValue).help"), icon: icon,
               action: .init(command: (self == .gameSpeed ? DaveTheDiverCommand.setGameSpeed : .setValue).rawValue,
                             valueParam: "value"))
-    }
-
-    var usesIntegers: Bool {
-        switch self {
-        case .oxygenLevel, .oxygenCapacity, .rounds, .magazine, .drones, .traps, .itemCount,
-             .gold, .bei, .chefFlame, .followers, .wasabi, .research, .trust, .likes,
-             .charm, .tips, .otherSales: true
-        default: false
-        }
     }
 }
 

@@ -1,12 +1,13 @@
 """Exercise Dave's production SwiftUI sections with local observations only."""
 
-MGT_PLATFORM = "macos"
+MGT_PLATFORM = "both"
 MGT_NATIVE_NUMERIC_COVERAGE = ("dave_the_diver.workbench", "dave_workbench_ok")
 
 import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -16,7 +17,27 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from manifest_contract import HOST_PROTOCOL_VERSION
-from swift_test_compiler import compile_swift_test
+from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
+
+def portable_numeric():
+    with tempfile.TemporaryDirectory(prefix="mgt-dave-numeric-") as temp:
+        directory = Path(temp)
+        main = directory / "main.swift"
+        main.write_text('@main struct Check { static func main() throws { try DaveNumericFixture.verify() } }')
+        binary = compile_swift_test(
+            modules=[SwiftModule(SWIFT_CORE_MODULE, (ROOT / "Sources/Core/Input/TrainerPercentField.swift",))],
+            harness_sources=[main, MODULE / "frontend/Services/DaveWorkbenchPercent.swift",
+                             MODULE / "tests/fixtures/DaveNumericFixture.swift"],
+            output=directory / "DaveNumeric",
+        )
+        subprocess.run([binary], check=True)
+        print("dave_portable_numeric_ok: 30 classified values, 8 percent definitions")
+
+
+if sys.platform != "darwin" or "--portable" in sys.argv:
+    portable_numeric()
+    raise SystemExit(0)
+
 
 WORKER = r'''
 import json
@@ -82,7 +103,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
         harness_sources=[
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-            MODULE / "tests/fixtures/DaveWorkbench.swift",
+            MODULE / "tests/fixtures/DaveWorkbench.swift", MODULE / "tests/fixtures/DaveNumericFixture.swift",
         ],
     )
     result = launch_fixture(

@@ -51,6 +51,18 @@ for any of these inventories. These checks do not infer semantics from arbitrary
 Swift, do not substitute for a new custom editor's own inventory, and do not
 prove native rendering or live effective behavior.
 
+### Fourth module after the baseline
+
+Dave adds 30 authored workbench values beyond the three-game audit. Its eight
+percentage definitions (game speed, damage, swim speed, breath interval, catch
+and cargo price, stamina and battery) use seven factor boundaries and one
+percent boundary (battery). The original 67-path matrix stays historically
+comparable. The Dave manifest registers its workbench fixture in the module's
+portable scope. Its independent classification reconciles the real `DaveValue`
+cases, integer policy, eight bases, units, ranges, reset and readback. Linux
+runs this without UI or a game; the same assertions run in the actual macOS
+workbench fixture. An unbundled module must register a portable fixture or explicitly declare that it has no numeric controls. A generated value or a reference to a standard numeric component rejects that empty declaration. This is not live-game evidence.
+
 ## Reproduce the offline checks
 
 Run from the repository root with Swift 6.2 available and `PYTHONPATH=.:tests`:
