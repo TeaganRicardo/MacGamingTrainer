@@ -2,41 +2,230 @@
 
 from __future__ import annotations
 
+import array
 from contextlib import contextmanager
+import ctypes
+from dataclasses import dataclass
 import json
 import math
+import mmap
 import os
 from pathlib import Path
+import re
+import secrets
 import shutil
+import socket
 import statistics
 import struct
 import subprocess
 import sys
 import tempfile
 import time
-from types import SimpleNamespace
+from uuid import UUID
 
 MGT_PLATFORM = "macos"
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "Tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from build_module_native import build_libraries, build_process_time_warp  # noqa: E402
-from core.mailbox_rendezvous import (  # noqa: E402
-    MGT_RDV_OK,
-    MGT_RDV_RESTART_REQUIRED,
-    MGT_RDV_UNAUTHORIZED,
-    MGT_RDV_WAITING,
-    MailboxRendezvousClient,
-    parse_uuid_bytes,
-    slice_uuid_bytes,
-)
-from games.hades2.config import SUPPORTED_BUILD  # noqa: E402
-from games.hades2.mailbox import Hades2CommandMailbox  # noqa: E402
-from games.hades2.transport_client import RemoteProcessTimeWarpController  # noqa: E402
+from macho_uuid import macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
+
+_MAILBOX_PROTOCOL = (ROOT / "Native/CommandMailbox/MailboxProtocol.h").read_text(encoding="utf-8")
+_RDV_PROTOCOL = (ROOT / "Native/CommandMailbox/MailboxRendezvousProtocol.h").read_text(encoding="utf-8")
+_SUPPORTED_BUILD = json.loads((ROOT / "Modules/hades2/module.json").read_text(encoding="utf-8"))["supportedBuild"]
+
+
+def _header_int(header: str, name: str) -> int:
+    match = re.search(rf"\b{name}\s*(?:=\s*(-?\d+)|UINT32_C\((0x[0-9a-fA-F]+|\d+)\)|(\d+)u\b)", header)
+    assert match, f"{name} is not declared in protocol header"
+    return int(next(group for group in match.groups() if group is not None), 0)
+
+
+_MAILBOX_ABI = _header_int(_MAILBOX_PROTOCOL, "MGT_MAILBOX_ABI")
+_MAILBOX_OK = _header_int(_MAILBOX_PROTOCOL, "MGT_MAILBOX_OK")
+MGT_RDV_MAGIC = _header_int(_RDV_PROTOCOL, "MGT_RDV_MAGIC")
+MGT_RDV_VERSION = _header_int(_RDV_PROTOCOL, "MGT_RDV_VERSION")
+MGT_RDV_PING = _header_int(_RDV_PROTOCOL, "MGT_RDV_PING")
+MGT_RDV_INSTALL_SLOT = _header_int(_RDV_PROTOCOL, "MGT_RDV_INSTALL_SLOT")
+MGT_RDV_CONTROL = _header_int(_RDV_PROTOCOL, "MGT_RDV_CONTROL")
+MGT_RDV_OK = _header_int(_RDV_PROTOCOL, "MGT_RDV_OK")
+MGT_RDV_RESTART_REQUIRED = _header_int(_MAILBOX_PROTOCOL, "MGT_MAILBOX_INSTALL_RESTART_REQUIRED")
+MGT_RDV_WAITING = _header_int(_RDV_PROTOCOL, "MGT_RDV_WAITING")
+MGT_RDV_UNAUTHORIZED = _header_int(_RDV_PROTOCOL, "MGT_RDV_UNAUTHORIZED")
+MGT_RDV_RESP_READY = 1 << int(re.search(r"\bMGT_RDV_RESP_READY\s*=\s*1u\s*<<\s*(\d+)", _RDV_PROTOCOL).group(1))
+MGT_RDV_RESP_TAINTED = 1 << int(re.search(r"\bMGT_RDV_RESP_TAINTED\s*=\s*1u\s*<<\s*(\d+)", _RDV_PROTOCOL).group(1))
+_RDV_REQUEST = struct.Struct("<5I4x2Q16s16s")
+_RDV_RESPONSE = struct.Struct("<2Ii3Id16s16s")
+
+
+@dataclass(frozen=True)
+class _RdvReply:
+    status: int
+    u32_value: int
+    f64_value: float
+    ready: bool
+    tainted: bool
+    diagnostic: str
+
+
+def _recv_exact(sock: socket.socket, count: int) -> bytes:
+    chunks = bytearray()
+    while len(chunks) < count:
+        chunk = sock.recv(count - len(chunks))
+        if not chunk:
+            raise AssertionError(f"Short rendezvous read: expected {count} bytes, got {len(chunks)}")
+        chunks.extend(chunk)
+    return bytes(chunks)
+
+
+def _slice_uuid_bytes(path: Path) -> bytes:
+    return UUID(macho_slice_uuid(path, architecture="arm64")).bytes
+
+
+class _MailboxLease:
+    def __init__(self, library_path: Path, target_pid: int) -> None:
+        self._lib = ctypes.CDLL(str(library_path))
+        ptr, u64, u32, size = ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_size_t
+        for name, argtypes, restype in (
+            ("MGTMailboxABI", [], u32),
+            ("MGTMailboxSize", [], size),
+            ("MGTMailboxInit", [ptr, size, u64, u64, u32, u32], ctypes.c_int),
+            ("MGTMailboxClose", [ptr, u64, u64], ctypes.c_int),
+        ):
+            fn = getattr(self._lib, name)
+            fn.argtypes, fn.restype = argtypes, restype
+        assert self._lib.MGTMailboxABI() == _MAILBOX_ABI
+        slot_size = self._lib.MGTMailboxSize()
+        fd, raw_path = tempfile.mkstemp(prefix="mgt-h2-mb-", dir="/tmp")
+        self.path = Path(raw_path)
+        os.ftruncate(fd, slot_size)
+        self._mapping = mmap.mmap(fd, slot_size, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+        os.close(fd)
+        self._view = ctypes.c_char.from_buffer(self._mapping)
+        self._base = ctypes.addressof(self._view)
+        self.generation_hi = secrets.randbits(64) or 1
+        self.generation_lo = secrets.randbits(64) or 1
+        status = self._lib.MGTMailboxInit(
+            self._base, slot_size, self.generation_hi, self.generation_lo, os.getpid(), target_pid
+        )
+        assert status == _MAILBOX_OK, status
+        self._wake: socket.socket | None = None
+
+    def close(self) -> None:
+        status = self._lib.MGTMailboxClose(self._base, self.generation_hi, self.generation_lo)
+        assert status == _MAILBOX_OK, status
+        if self._wake is not None:
+            self._wake.close()
+            self._wake = None
+        del self._view
+        self._mapping.close()
+        self.path.unlink(missing_ok=True)
+
+
+class _RendezvousClient:
+    def __init__(
+        self,
+        socket_path: Path,
+        target_pid: int,
+        *,
+        dylib_uuid_bytes: bytes,
+        game_uuid_bytes: bytes,
+    ) -> None:
+        self.socket_path = Path(socket_path)
+        self.target_pid = target_pid
+        self.dylib_uuid_bytes = dylib_uuid_bytes
+        self.game_uuid_bytes = game_uuid_bytes
+
+    def _roundtrip(
+        self,
+        *,
+        opcode: int,
+        subop: int = 0,
+        payload: bytes = b"",
+        hi: int = 0,
+        lo: int = 0,
+        fds: tuple[int, ...] = (),
+        timeout: float = 2.5,
+    ) -> _RdvReply:
+        header = _RDV_REQUEST.pack(
+            MGT_RDV_MAGIC,
+            MGT_RDV_VERSION,
+            opcode,
+            subop,
+            len(payload),
+            hi,
+            lo,
+            self.dylib_uuid_bytes,
+            self.game_uuid_bytes,
+        )
+        message = header + payload
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(os.fsencode(self.socket_path))
+            peer_pid = sock.getsockopt(0, 2)  # SOL_LOCAL, LOCAL_PEERPID
+            assert peer_pid == self.target_pid, f"Unexpected rendezvous peer PID {peer_pid} != {self.target_pid}"
+            if fds:
+                ancillary = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))]
+                sent = sock.sendmsg([message], ancillary)
+                if sent < len(message):
+                    sock.sendall(message[sent:])
+            else:
+                sock.sendall(message)
+            raw = _recv_exact(sock, _RDV_RESPONSE.size)
+            magic, version, status, flags, u32_value, diag_len, f64_value, resp_dylib, resp_game = (
+                _RDV_RESPONSE.unpack(raw)
+            )
+            assert (magic, version) == (MGT_RDV_MAGIC, MGT_RDV_VERSION), (magic, version)
+            assert (resp_dylib, resp_game) == (self.dylib_uuid_bytes, self.game_uuid_bytes)
+            diagnostic = _recv_exact(sock, diag_len).decode("utf-8", errors="replace") if diag_len else ""
+        return _RdvReply(
+            status=status,
+            u32_value=u32_value,
+            f64_value=f64_value,
+            ready=bool(flags & MGT_RDV_RESP_READY),
+            tainted=bool(flags & MGT_RDV_RESP_TAINTED),
+            diagnostic=diagnostic,
+        )
+
+    def ping(self, *, timeout: float = 0.5) -> _RdvReply:
+        reply = self._roundtrip(opcode=MGT_RDV_PING, timeout=timeout)
+        assert reply.status == MGT_RDV_OK and reply.u32_value == self.target_pid, reply
+        return reply
+
+    def install_slot(self, mailbox: _MailboxLease, *, timeout: float = 3.0) -> tuple[int, str]:
+        slot_fd = os.open(mailbox.path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+        wake_read, wake_write = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            reply = self._roundtrip(
+                opcode=MGT_RDV_INSTALL_SLOT,
+                hi=mailbox.generation_hi,
+                lo=mailbox.generation_lo,
+                fds=(slot_fd, wake_write.fileno()),
+                timeout=timeout,
+            )
+            if reply.status == MGT_RDV_OK:
+                mailbox._wake = wake_read
+                wake_read = None
+            return reply.status, reply.diagnostic
+        finally:
+            os.close(slot_fd)
+            wake_write.close()
+            if wake_read is not None:
+                wake_read.close()
+
+    def control(
+        self,
+        subop: int,
+        payload: bytes = b"",
+        *,
+        hi: int,
+        lo: int,
+        timeout: float = 3.0,
+    ) -> _RdvReply:
+        return self._roundtrip(opcode=MGT_RDV_CONTROL, subop=subop, hi=hi, lo=lo, payload=payload, timeout=timeout)
 
 _UPDATE_RVA = 0x320428
 _LUA_RVA = 0x602B648
@@ -261,7 +450,7 @@ def build_standins(tmp):
         process_time_warp_helper=partial_helper, **build_args,
     )
 
-    game_uuid = parse_uuid_bytes(SUPPORTED_BUILD["uuid"])
+    game_uuid = UUID(_SUPPORTED_BUILD["uuid"]).bytes
     stub_writes = "\n".join(
         f'{{ static const uint8_t b_{name}[16] = {{ {_c_bytes(hex_bytes)} }}; '
         f'write_hex_bytes((uint8_t *)(base + 0x{rva:x}), b_{name}, 16); }}'
@@ -306,10 +495,10 @@ def standin(target, native, socket_path, game_uuid, preload=None):
         try:
             line = read_fixture_line(proc.stdout, deadline=time.monotonic() + 5, description="Hades II native stand-in")
             assert line == "READY", line
-            client = MailboxRendezvousClient(
+            client = _RendezvousClient(
                 socket_path,
                 proc.pid,
-                dylib_uuid_bytes=slice_uuid_bytes(mailbox_path, architecture="arm64"),
+                dylib_uuid_bytes=_slice_uuid_bytes(mailbox_path),
                 game_uuid_bytes=game_uuid,
             )
             ping = client.ping()
@@ -336,20 +525,37 @@ def control(client, token, helper_uuid, subop, speed=1.0):
 def refuse_other_producer(client, token, helper_uuid):
     # The peer knows both lease words but Darwin supplies a different PID.
     source = """
-from pathlib import Path
+import os
+import socket
+import struct
 import sys
 import time
-from core.mailbox_rendezvous import MGT_RDV_WAITING, MailboxRendezvousClient
-client = MailboxRendezvousClient(
-    Path(sys.argv[1]), int(sys.argv[2]), dylib_uuid_bytes=bytes.fromhex(sys.argv[3]),
-    game_uuid_bytes=bytes.fromhex(sys.argv[4]),
-)
+
+magic, version, control_op, waiting = map(int, sys.argv[8:12])
+req_struct = struct.Struct("<5I4x2Q16s16s")
+resp_struct = struct.Struct("<2Ii3Id16s16s")
+payload = bytes.fromhex(sys.argv[7])
+message = req_struct.pack(
+    magic, version, control_op, 2, len(payload),
+    int(sys.argv[5]), int(sys.argv[6]),
+    bytes.fromhex(sys.argv[3]), bytes.fromhex(sys.argv[4]),
+) + payload
 deadline = time.monotonic() + 2
 while True:
-    reply = client.control(2, bytes.fromhex(sys.argv[7]), hi=int(sys.argv[5]), lo=int(sys.argv[6]), timeout=1)
-    if reply.status != MGT_RDV_WAITING or time.monotonic() >= deadline:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(1)
+        sock.connect(os.fsencode(sys.argv[1]))
+        sock.sendall(message)
+        raw = bytearray()
+        while len(raw) < resp_struct.size:
+            chunk = sock.recv(resp_struct.size - len(raw))
+            if not chunk:
+                raise RuntimeError("short rendezvous response")
+            raw.extend(chunk)
+    _, _, status, _, _, _, _, _, _ = resp_struct.unpack(raw)
+    if status != waiting or time.monotonic() >= deadline:
         break
-print(reply.status)
+print(status)
 """
     child = subprocess.run(
         [
@@ -363,8 +569,11 @@ print(reply.status)
             str(token[0]),
             str(token[1]),
             _CONTROL.pack(4.0, helper_uuid).hex(),
+            str(MGT_RDV_MAGIC),
+            str(MGT_RDV_VERSION),
+            str(MGT_RDV_CONTROL),
+            str(MGT_RDV_WAITING),
         ],
-        env=dict(os.environ, PYTHONPATH=str(ROOT / "Backend")),
         check=True,
         capture_output=True,
         text=True,
@@ -384,34 +593,25 @@ def check_clocks(proc, expected):
 
 def check_installed_helper(client, mailbox_path, helper_path, helper_uuid, proc):
     assert control(client, (1, 2), helper_uuid, _SET, 2.5).status == MGT_RDV_UNAUTHORIZED
-    lease = Hades2CommandMailbox(mailbox_path, client.target_pid, alive=lambda: True)
+    lease = _MailboxLease(mailbox_path, client.target_pid)
     token = (lease.generation_hi, lease.generation_lo)
     wrong_uuid = bytes([helper_uuid[0] ^ 1]) + helper_uuid[1:]
     try:
         status, diagnostic = client.install_slot(lease)
         assert status == MGT_RDV_OK, diagnostic
-        transport = SimpleNamespace(
-            pid=client.target_pid,
-            alive=lambda: True,
-            tainted=False,
-            _direct_client=client,
-            _direct_mailbox=lease,
-        )
-        speed_controller = RemoteProcessTimeWarpController(
-            transport,
-            helper_path=helper_path,
-            image_names=["h2_time_warp_standin"],
-        )
+
 
         assert control(client, (token[0], token[1] ^ 1), helper_uuid, _SET, 2.5).status == MGT_RDV_UNAUTHORIZED
         refuse_other_producer(client, token, helper_uuid)
 
         wrong_image = control(client, token, wrong_uuid, _SET, 2.5)
         assert wrong_image.status != MGT_RDV_OK and wrong_image.u32_value == _LOAD_FAILED, wrong_image
-        assert speed_controller.current_speed() == 1.0
+        current = control(client, token, helper_uuid, _CURRENT)
+        assert current.status == MGT_RDV_OK and current.f64_value == 1.0, current
         check_clocks(proc, 1.0)
 
-        assert speed_controller.set_speed(2.5) == 2.5
+        updated = control(client, token, helper_uuid, _SET, 2.5)
+        assert updated.status == MGT_RDV_OK and updated.f64_value == 2.5, updated
         check_clocks(proc, 2.5)
         wrong_loaded = control(client, token, wrong_uuid, _RESET)
         assert wrong_loaded.status != MGT_RDV_OK and wrong_loaded.u32_value == _LOAD_FAILED, wrong_loaded
@@ -424,7 +624,8 @@ def check_installed_helper(client, mailbox_path, helper_path, helper_uuid, proc)
             applied = control(client, token, helper_uuid, _SET, speed)
             samples_ms.append((time.perf_counter() - started) * 1000)
             assert applied.status == MGT_RDV_OK and applied.f64_value == speed, applied
-        assert speed_controller.reset() == 1.0
+        reset_reply = control(client, token, helper_uuid, _RESET)
+        assert reset_reply.status == MGT_RDV_OK and reset_reply.f64_value == 1.0, reset_reply
         check_clocks(proc, 1.0)
         assert not client.ping().tainted
     finally:
@@ -434,7 +635,7 @@ def check_installed_helper(client, mailbox_path, helper_path, helper_uuid, proc)
 
 
 def check_substituted_helper(client, mailbox_path, expected_uuid, substituted_uuid):
-    lease = Hades2CommandMailbox(mailbox_path, client.target_pid, alive=lambda: True)
+    lease = _MailboxLease(mailbox_path, client.target_pid)
     token = (lease.generation_hi, lease.generation_lo)
     try:
         status, diagnostic = client.install_slot(lease)
@@ -448,7 +649,7 @@ def check_substituted_helper(client, mailbox_path, expected_uuid, substituted_uu
 
 
 def check_partial_install(client, mailbox_path, helper_uuid):
-    lease = Hades2CommandMailbox(mailbox_path, client.target_pid, alive=lambda: True)
+    lease = _MailboxLease(mailbox_path, client.target_pid)
     token = (lease.generation_hi, lease.generation_lo)
     try:
         status, diagnostic = client.install_slot(lease)
@@ -470,8 +671,8 @@ def exercise():
     ):
         tmp, socket_dir = Path(workspace), Path(socket_dir)
         target, native, helper, partial_native, partial_helper, game_uuid, preload = build_standins(tmp)
-        original_uuid = slice_uuid_bytes(helper, architecture="arm64")
-        partial_uuid = slice_uuid_bytes(partial_helper, architecture="arm64")
+        original_uuid = _slice_uuid_bytes(helper)
+        partial_uuid = _slice_uuid_bytes(partial_helper)
         assert original_uuid != partial_uuid
         samples = []
         for name, inserted in (("regular.sock", None), ("preloaded.sock", preload)):

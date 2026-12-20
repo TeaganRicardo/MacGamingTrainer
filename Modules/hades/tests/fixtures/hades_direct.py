@@ -1,5 +1,6 @@
 """Connect the ordinary Swift worker to an owned Intel process through Direct, then use its mailbox and real Lua 5.2."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,11 +16,22 @@ MODULE = Path(__file__).resolve().parents[2]
 ROOT = MODULE.parents[1]
 FIXTURES = Path(__file__).resolve().parent
 sys.path[:0] = [str(MODULE / "tests"), str(ROOT / "tests"), str(ROOT / "Tools")]
-from hades_lua_fixture import NATIVE
-from games.hades.config import executable_uuid
-from games.hades.world import runtime_definitions, runtime_definitions_identity
-from lua_native_prerequisites import require_lua52_native
-from macos_fixture_policy import read_fixture_line
+from hades_native_lua_fixture import NATIVE  # noqa: E402
+from lua_native_prerequisites import require_lua52_native  # noqa: E402
+from macho_uuid import CPU_TYPE_X86_64, macho_slice_uuid  # noqa: E402
+from macos_fixture_policy import read_fixture_line  # noqa: E402
+
+WORLD_PRESENTATION_FIELDS = frozenset(("names", "group", "section", "sectionNames"))
+
+
+def runtime_definitions_identity():
+    rewards = json.loads((MODULE / "data/world_catalog.json").read_text(encoding="utf-8"))["rewards"]
+    definitions = {
+        identifier: {key: value for key, value in row.items() if key not in WORLD_PRESENTATION_FIELDS}
+        for identifier, row in rewards.items()
+    }
+    canonical = json.dumps(definitions, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 UPDATE = "_ZN3sgg8HadesApp6UpdateEf"
 
@@ -39,7 +51,7 @@ def prepare(root, *, process_name=None):
     entitlements = root / "entitlements.plist"
     entitlements.write_bytes(plistlib.dumps({"com.apple.security.get-task-allow": True}))
     subprocess.run(["codesign", "--sign", "-", "--entitlements", entitlements, binary], check=True, capture_output=True)
-    uuid = executable_uuid(binary)
+    uuid = macho_slice_uuid(binary, target_cputype=CPU_TYPE_X86_64, dashed=True)
     metadata["supportedBuild"]["uuid"] = uuid
     (root / "module.json").write_text(json.dumps(metadata))
     (root / "backend").mkdir()
@@ -61,7 +73,7 @@ def prepare(root, *, process_name=None):
                     f"-DMGT_SUPPORTED_GAME_UUID_BYTES={build}", FIXTURES / "direct_consumer.c",
                     *flags, "-o", helper], check=True)
     (root / "backend/symbols.json").write_text(json.dumps({"symbols": {UPDATE: update_symbol(binary)}}))
-    expected = runtime_definitions_identity(runtime_definitions())
+    expected = runtime_definitions_identity()
     (root / "setup.lua").write_text(NATIVE + '\nCurrentDeathAreaRoom={Name="DeathArea"}\n'
                                     f'expectedIdentity="{expected}"\n')
     return binary, helper

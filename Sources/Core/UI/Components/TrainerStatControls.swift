@@ -209,6 +209,21 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
     }
 }
 
+/// The editor declares its unit; an observed reading is a separate annotation.
+package enum TrainerStatMetricUnit {
+    case count, capacity(Int), seconds, perSecond, percent(TrainerPercentField)
+
+    @MainActor func suffix(using localization: TrainerLocalizationStore) -> String {
+        switch self {
+        case .count: ""
+        case .capacity(let maximum): "/ \(maximum)"
+        case .seconds: localization.string("host.unit.seconds")
+        case .perSecond: "/s"
+        case .percent(let field): field.meaning == .addedPoints ? localization.string("host.percent.points") : "%"
+        }
+    }
+}
+
 package struct TrainerStatMetricCard<Field: Hashable>: View {
     @Environment(\.trainerTheme) private var theme
     let title: String
@@ -217,7 +232,9 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     @Binding var text: String
     let focus: Binding<Field?>
     let focusValue: Field
-    let suffix: String
+    let unit: TrainerStatMetricUnit
+    let observedReading: String?
+    @EnvironmentObject private var localization: TrainerLocalizationStore
     let accessibilityIdentifier: String?
     let accessibilityLabel: String?
     let locked: Bool
@@ -231,7 +248,8 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
     package init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>,
-                 focus: Binding<Field?>, focusValue: Field, suffix: String, accessibilityIdentifier: String? = nil,
+                 focus: Binding<Field?>, focusValue: Field, unit: TrainerStatMetricUnit,
+                 observedReading: String? = nil, accessibilityIdentifier: String? = nil,
                  accessibilityLabel: String? = nil, locked: Bool = false, supported: Bool, available: Bool,
                  editable: Bool, lockEnabled: Bool = true, feature: TrainerMetricFeatureLock? = nil,
                  observed: Bool? = nil, onLock: (() -> Void)? = nil,
@@ -242,7 +260,8 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
         self._text = text
         self.focus = focus
         self.focusValue = focusValue
-        self.suffix = suffix
+        self.unit = unit
+        self.observedReading = observedReading
         self.accessibilityIdentifier = accessibilityIdentifier
         self.accessibilityLabel = accessibilityLabel
         self.locked = locked
@@ -259,6 +278,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     private var isEditable: Bool { editable && supported && available }
 
     package var body: some View {
+        let suffix = unit.suffix(using: localization)
         TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent) {
             if let feature {
                 feature
@@ -273,7 +293,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
                 text: $text,
                 focus: focus,
                 focusValue: focusValue,
-                suffix: suffix,
+                suffix: observedReading.map { suffix + " → " + $0 } ?? suffix,
                 accessibilityIdentifier: accessibilityIdentifier,
                 accessibilityLabel: accessibilityLabel,
                 enabled: isEditable,

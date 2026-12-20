@@ -107,10 +107,10 @@ struct DaveTheDiverValuesSection: View {
             model.toggleLock(key)
         }
         return Group {
-            if DaveWorkbenchPercent.field(key) != nil {
+            if let field = DaveWorkbenchPercent.field(key, active: model.active) {
                 TrainerStatMetricCard(
                     title: title, icon: key.icon, tint: tint,
-                    text: observed ? draft(key) : .constant(""), focus: $focused, focusValue: key, suffix: "%",
+                    text: observed ? draft(key) : .constant(""), focus: $focused, focusValue: key, unit: .percent(field),
                     accessibilityIdentifier: key.definition.label.rawKey,
                     accessibilityLabel: localization.string("host.percent.accessibility", arguments: [title]),
                     locked: model.locked.contains(key), supported: true, available: observed, editable: issue == nil,
