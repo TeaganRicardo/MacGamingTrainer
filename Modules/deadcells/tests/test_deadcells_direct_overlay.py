@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 TOOLS = ROOT / "Modules" / "deadcells" / "tools"
 NATIVE = ROOT / "Modules" / "deadcells" / "native"
-sys.path[:0] = [str(TOOLS), str(ROOT / "Backend")]
+sys.path[:0] = [str(TOOLS)]
 
 from build_live_boot import (  # noqa: E402
     DC_RESP_MALFORMED,
@@ -28,7 +28,7 @@ from build_live_boot import (  # noqa: E402
     FILE_IO_FINDEXES,
     LiveUpdate,
 )
-from games.deadcells.runtime.fields import REQUEST_HEADER, SESSION_PLACEHOLDER  # noqa: E402
+from overlay_fields import REQUEST_HEADER, SESSION_PLACEHOLDER  # noqa: E402
 from hl_bytecode import (  # noqa: E402
     Bytecode,
     DebugInfo,

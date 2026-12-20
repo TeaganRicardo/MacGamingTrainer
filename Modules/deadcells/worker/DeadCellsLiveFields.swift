@@ -1,7 +1,7 @@
 import Foundation
 
 /// The Dead Cells runtime overlay's versioned field layout
-/// (backend/runtime/fields.py): observation order, kinds, bounds and the
+/// (tools/overlay_fields.py): observation order, kinds, bounds and the
 /// fields presented as editable. The 82-token receipt positions and
 /// the worker's live rows both depend on this exact order.
 enum DeadCellsLiveFieldKind: String {
