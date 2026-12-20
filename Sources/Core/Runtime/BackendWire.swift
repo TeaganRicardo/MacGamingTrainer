@@ -69,6 +69,45 @@ struct BackendRequest<Parameters: Codable>: Codable {
     let params: Parameters
 }
 
+/// Keep enough of a malformed request to send an error for its valid ID.
+/// Unknown members still count toward the request's replay identity.
+struct BackendInboundRequest: Codable {
+    let fields: BackendFields
+
+    private enum Key: String { case id, command, params }
+
+    init(fields: BackendFields) { self.fields = fields }
+
+    init(from decoder: Decoder) throws {
+        fields = try decoder.singleValueContainer().decode(BackendFields.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(fields)
+    }
+
+    var id: String? { name(.id) }
+    var command: String? { name(.command) }
+    var parameters: BackendFields? {
+        guard case .object(let value) = fields[Key.params.rawValue] ?? .object([:]) else { return nil }
+        return value
+    }
+
+    private func name(_ key: Key) -> String? {
+        guard case .string(let value) = fields[key.rawValue], (1...128).contains(value.unicodeScalars.count) else { return nil }
+        return value
+    }
+
+    static func parse(_ data: Data) throws -> BackendFields? {
+        // JSONDecoder alone would accept 1.0 as Int. Keep the token-aware
+        // numeric distinctions at the transport boundary.
+        let value = try TrainerJSON.request(with: data)
+        guard let object = value as? [String: Any] else { return nil }
+        return try object.mapValues(BackendValue.init)
+    }
+}
+
 /// Encodes typed parameters in the existing JSON request envelope.
 /// Core Save fields are strings, booleans and exact integers. Generic JSONEncoder
 /// does not preserve the floating spelling of integral Doubles; use the
@@ -480,11 +519,41 @@ final class BackendFileChannel: Sendable {
         try frame(request.encoded(), id: request.id)
     }
 
-    private struct FileControl: Encodable {
+    /// V1 descriptor used in both directions. Validate the existing parsed
+    /// tokens so type coercion cannot make a floating length an integer.
+    private struct FileControl: Codable {
+        static let kind = "mgt.file"
+        enum CodingKeys: String, CodingKey, CaseIterable { case id, type, file, bytes }
+
         let id: String
-        let type = "mgt.file"
+        let type: String
         let file: String
         let bytes: Int
+
+        init(id: String, file: String, bytes: Int) {
+            self.id = id
+            type = Self.kind
+            self.file = file
+            self.bytes = bytes
+        }
+
+        init(validating fields: BackendFields, inlineBytes: Int) throws {
+            func value(_ key: CodingKeys) -> BackendValue? { fields[key.rawValue] }
+            let count: Int?
+            switch value(.bytes) {
+            case .integer(let number): count = Int(exactly: number)
+            case .unsigned(let number): count = Int(exactly: number)
+            default: count = nil
+            }
+            guard Set(fields.keys) == Set(CodingKeys.allCases.map(\.rawValue)), value(.type) == .string(Self.kind),
+                  case .string(let id) = value(.id), (1...128).contains(id.unicodeScalars.count),
+                  case .string(let file) = value(.file),
+                  file.range(of: #"^payload-[0-9a-f]{32}\.json\z"#, options: .regularExpression) != nil,
+                  let count, count >= inlineBytes else {
+                throw BackendFileChannel.failure("Invalid private message descriptor.")
+            }
+            self.init(id: id, file: file, bytes: count)
+        }
     }
 
     /// Duplicate replies reuse their frozen JSON, never a consumed payload file.
@@ -530,15 +599,22 @@ final class BackendFileChannel: Sendable {
     }
 
     func decode(_ envelope: [String: Any], using parse: (Data) throws -> Any = TrainerJSON.object(with:)) throws -> [String: Any] {
-        guard envelope["type"] as? String == "mgt.file" else { return envelope }
-        guard Set(envelope.keys) == ["id", "type", "file", "bytes"],
-              let id = envelope["id"] as? String, !id.isEmpty, id.unicodeScalars.count <= 128,
-              let name = envelope["file"] as? String,
-              name.range(of: #"^payload-[0-9a-f]{32}\.json\z"#, options: .regularExpression) != nil,
-              let number = envelope["bytes"] as? NSNumber, String(cString: number.objCType) != "d",
-              let bytes = envelope["bytes"] as? Int, bytes >= inlineBytes else {
-            throw Self.failure("Invalid private message descriptor.")
-        }
+        guard envelope["type"] as? String == FileControl.kind else { return envelope }
+        let control = try FileControl(validating: envelope.mapValues(BackendValue.init), inlineBytes: inlineBytes)
+        return try consume(control, parse: { try parse($0) as? [String: Any] }, id: { $0["id"] as? String })
+    }
+
+    func decode(_ envelope: BackendFields, using parse: (Data) throws -> BackendFields?) throws -> BackendFields {
+        guard envelope[FileControl.CodingKeys.type.rawValue] == .string(FileControl.kind) else { return envelope }
+        let control = try FileControl(validating: envelope, inlineBytes: inlineBytes)
+        return try consume(control, parse: parse, id: {
+            guard case .string(let id) = $0[FileControl.CodingKeys.id.rawValue] else { return nil }
+            return id
+        })
+    }
+
+    private func consume<T>(_ control: FileControl, parse: (Data) throws -> T?, id: (T) -> String?) throws -> T {
+        let name = control.file, bytes = control.bytes
         let file = openat(descriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard file >= 0 else { throw Self.posixError() }
         let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
@@ -557,8 +633,8 @@ final class BackendFileChannel: Sendable {
             throw Self.failure("Invalid private message file type or length.")
         }
         guard let payload = try Self.readPayload(expectedBytes: bytes, using: handle.read(upToCount:)),
-              let object = try parse(payload) as? [String: Any],
-              let actual = object["id"] as? String, actual.utf8.elementsEqual(id.utf8) else {
+              let object = try parse(payload),
+              let actual = id(object), actual.utf8.elementsEqual(control.id.utf8) else {
             throw Self.failure("Invalid private message body or request ID.")
         }
         return object
