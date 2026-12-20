@@ -107,7 +107,7 @@ for raw in sys.stdin:
         **factors, "desiredFeatures": toggles, "desiredLocks": {"stats": locks},
         "status": "ready" if connected else "disconnected", "connected": connected,
         "scene": "run" if connected else "unknown",
-        "featureSupport": {"gameSpeed": True, **dict.fromkeys(toggles, True)},
+        "featureSupport": {"gameSpeed": not (folder / "disable-speed-support").exists(), **dict.fromkeys(toggles, True)},
         "capabilities": {"setStats": connected, "setFeature": connected},
         "statSupport": dict.fromkeys(stats, True), "statAvailable": dict.fromkeys(stats, connected),
         "stats": stats if connected else {}, "boonRarity": {"target": "Heroic", "multiplier": 100},

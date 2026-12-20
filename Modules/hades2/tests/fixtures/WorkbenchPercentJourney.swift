@@ -384,7 +384,8 @@ import SwiftUI
             }
         }
         check(speedWrites().isEmpty, "localizing or reading a speed outside the slider rewrote the profile")
-        let speeds: [(String, Double)] = [("25%", 0.25), ("112.5%", 1.125), ("236%", 2.36), ("0%", 0), ("100%", 1)]
+        let speeds: [(String, Double)] = [("25%", 0.25), ("112.5%", 1.125), ("236%", 2.36),
+                                         ("0%", 0), ("1000%", 10)]
         var expectedSpeedWrites: [Double] = []
         for (text, factor) in speeds {
             typeSpeed(text).doCommand(by: #selector(NSResponder.insertNewline(_:)))
@@ -394,6 +395,29 @@ import SwiftUI
                     && speedWrites() == expectedSpeedWrites
             }
         }
+        for language in TrainerPresentationLanguage.allCases {
+            localization.language = language
+            wait("speed editor did not adopt \(language.rawValue)") { speedField()?.isEnabled == true }
+            let hint = localization.string("host.percent.range", arguments: ["0", "1000"])
+            typeSpeed("1001%").doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            wait("1001% must restore 1000% and show its localized range in \(language.rawValue)") {
+                !model.busy && speedField()?.stringValue == "1000"
+                    && speedField()?.accessibilityHelp() == hint && speedDescription() == "1000%"
+                    && speedWrites() == expectedSpeedWrites
+            }
+        }
+        typeSpeed("236%").doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        refreshObservation()
+        check(speedField()?.stringValue == "1000" && speedDescription() == "1000%"
+                && speedWrites() == expectedSpeedWrites, "Escape submitted or lost the confirmed 1000%")
+        typeSpeed("").doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        expectedSpeedWrites.append(1)
+        wait("clearing the speed editor must reset to normal once") {
+            !model.busy && model.settings.gameSpeed == 1 && speedField()?.stringValue == "100"
+                && speedDescription() == "100%" && speedWrites() == expectedSpeedWrites
+        }
+        print("hades2_speed_edges_reset_cancel_ok")
+
         let speedControl = speedSlider()!.object
         let increment = NSSelectorFromString("accessibilityPerformIncrement")
         typealias IncrementAction = @convention(c) (AnyObject, Selector) -> Bool
@@ -438,6 +462,29 @@ import SwiftUI
         wait("a valid pointer release must commit once") {
             !model.busy && speedDescription() == "500%" && speedWrites() == expectedSpeedWrites
         }
+        let disabledSpeed = folder.appendingPathComponent("disable-speed-support")
+        let releaseDisabledDrag = holdPointer(at: 0)
+        let supportedGeneration = model.editGeneration
+        try Data().write(to: disabledSpeed)
+        refreshObservation()
+        wait("withdrawing support must disable the native speed editor without changing owner") {
+            model.connected && model.canEditDesired && model.settings.featureSupport["gameSpeed"] == false
+                && model.editGeneration == supportedGeneration && speedField()?.isEnabled == false
+        }
+        let desiredBeforeDisabledRelease = commands("set_desired").count
+        releaseDisabledDrag()
+        refreshObservation()
+        check(model.settings.gameSpeed == 5 && speedDescription() == "500%"
+                && commands("set_desired").count == desiredBeforeDisabledRelease
+                && speedWrites() == expectedSpeedWrites,
+              "the held speed release wrote while the observed target did not support speed")
+        try FileManager.default.removeItem(at: disabledSpeed)
+        refreshObservation()
+        wait("restoring support must re-enable the editor without a write") {
+            speedField()?.isEnabled == true && speedDescription() == "500%" && speedWrites() == expectedSpeedWrites
+        }
+        print("hades2_speed_disabled_stale_drag_no_write_ok")
+
         let staleRelease = holdPointer(at: 0)
         let originalGeneration = model.editGeneration
         model.disconnectFromHost()

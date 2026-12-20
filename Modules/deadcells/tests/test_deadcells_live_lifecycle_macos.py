@@ -1074,7 +1074,21 @@ if mode == "clean" || mode == "unknown" {
         wait("an unknown reset must close the target trust gate") {
             model.backendStatus.requiresTargetRestart && !model.busy
         }
+        precondition(model.desiredUnavailableReason?.key == "host.backend.admission.targetRestartRequired")
+        let desiredSpeedLog = home.appendingPathComponent("speed-desired-requests.log")
+        let desiredBeforeRelease = try? Data(contentsOf: desiredSpeedLog)
+        let beforeRelease = requests()
+        let disabledSpeed = model.gameSpeed
+        let released = drag.finish(pointerX: pointer, geometry: geometry)!
+        let nextSpeed = mapping.value(at: mapping.settledPosition(released))
+        precondition(nextSpeed != disabledSpeed, "stale write would be an uninformative no-op")
+        speedBinding.wrappedValue = nextSpeed
+        precondition(model.gameSpeed == disabledSpeed, "stale release changed the read-only speed")
         checkReadOnlyAfterUnknown()
+        precondition(requests().dropFirst(beforeRelease.count).allSatisfy { $0 == "live_state:readOnly" }
+                         && (try? Data(contentsOf: desiredSpeedLog)) == desiredBeforeRelease,
+                     "old speed pointer release issued a mutation against a read-only target")
+        print("deadcells_speed_disabled_stale_drag_no_write_ok")
     } else {
         wait("disconnect must settle after a real clear receipt") { !model.liveReady && !model.busy }
         precondition(model.live?.effectsCleared == true)
@@ -1272,6 +1286,10 @@ def main() -> None:
                     {"field": field, "value": True}
                     for field in ("invincible", "unlimitedJumps", "noMalaise", "lifeLock")
                 ] + [{"field": "lifeLock", "value": False}, {"field": "extraJumps", "value": 5}], sets
+            if mode == "unknown":
+                marker = "deadcells_speed_disabled_stale_drag_no_write_ok"
+                assert marker in result.stdout, result.stdout
+                print(marker)
             if mode != "unknown" and not mode.startswith("disconnect-"):
                 records = [
                     json.loads(row) for row in (home / "scroll-requests.jsonl").read_text(encoding="ascii").splitlines()
