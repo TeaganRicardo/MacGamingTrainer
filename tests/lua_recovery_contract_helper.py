@@ -9,8 +9,6 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from core.adapter import AdapterError
-
 
 class BackendExit(BaseException):
     """Abrupt backend exit after dispatch, before a reply can be accepted."""
@@ -66,6 +64,12 @@ class FixtureBoundary:
 
 class RecoveryContractMixin:
     fixture_cls = None
+    # A module's own refusal type. It must carry a string `code`; the suite
+    # imports no runtime package, so a fixture may narrow this to its own class.
+    error_type = Exception
+
+    def is_refusal(self, error):
+        return isinstance(error, self.error_type) and isinstance(getattr(error, "code", None), str)
 
     @contextmanager
     def game(self):
@@ -73,8 +77,9 @@ class RecoveryContractMixin:
             yield self.fixture_cls(directory)
 
     def assert_blocked(self, operation):
-        with self.assertRaises(AdapterError) as raised:
+        with self.assertRaises(self.error_type) as raised:
             operation()
+        self.assertTrue(self.is_refusal(raised.exception), repr(raised.exception))
         self.assertIn(raised.exception.code, ("restart_required", "outcome_unknown"))
 
     def lose_action(self, backend, request_id="once"):
@@ -209,14 +214,16 @@ class RecoveryContractMixin:
             old.boundary.before_reply = replace_before_reply
             try:
                 old.action("old-action")
-            except AdapterError:
-                pass
+            except Exception as error:
+                if not self.is_refusal(error):
+                    raise
             self.assertEqual(len(replacement_records), 1)
             self.assertIsNotNone(replacement_records[0])
             self.assertEqual(game.pending_bytes(), replacement_records[0])
             boundary_count = len(game.calls)
-            with self.assertRaises(AdapterError) as raised:
+            with self.assertRaises(self.error_type) as raised:
                 old.action("late-followup")
+            self.assertTrue(self.is_refusal(raised.exception), repr(raised.exception))
             self.assertIn(raised.exception.code, ("restart_required", "outcome_unknown", "disconnected"))
             restarted = game.backend()
             self.assert_blocked(restarted.open)
