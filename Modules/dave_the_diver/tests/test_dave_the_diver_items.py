@@ -3,7 +3,6 @@
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 
 MODULE = Path(__file__).resolve().parents[1]
@@ -83,6 +82,7 @@ int main(void) {
 
     assert(daveItemCommand((const uint8_t *)list_req, strlen(list_req), reply, sizeof(reply), &len) == 0);
     assert(strstr(reply, "Carrot_Name") && strstr(reply, "Mima_Wakame_Mandoo_Name") && strstr(reply, "AntidoteHerb"));
+    assert(strstr(reply, "\"truncated\":true") == NULL);
 
     const char *grp_req = "{\"cmd\":\"list_items\",\"group\":\"herbs_and_consumables_dlc\"}";
     assert(daveItemCommand((const uint8_t *)grp_req, strlen(grp_req), reply, sizeof(reply), &len) == 0);
@@ -99,6 +99,51 @@ int main(void) {
     const char *neg_req = "{\"cmd\":\"set_item_count\",\"item_id\":1027001,\"kind\":\"ingredient\",\"count\":-1}";
     assert(daveItemCommand((const uint8_t *)neg_req, strlen(neg_req), reply, sizeof(reply), &len) == 0);
     assert(strstr(reply, "\"error\":\"invalid_request\"") != NULL);
+
+    // 6. Malformed numeric values rejected.
+    const char *float_req = "{\"cmd\":\"set_item_count\",\"item_id\":1027001,\"kind\":\"ingredient\",\"count\":5.9}";
+    assert(daveItemCommand((const uint8_t *)float_req, strlen(float_req), reply, sizeof(reply), &len) == 0);
+    assert(strstr(reply, "\"error\":\"invalid_request\"") != NULL);
+
+    const char *trail_req = "{\"cmd\":\"set_item_count\",\"item_id\":1027001,\"kind\":\"ingredient\",\"count\":5x}";
+    assert(daveItemCommand((const uint8_t *)trail_req, strlen(trail_req), reply, sizeof(reply), &len) == 0);
+    assert(strstr(reply, "\"error\":\"invalid_request\"") != NULL);
+
+    // 7. String-value / nested key-name confusion rejected.
+    const char *confuse_req = "{\"search\":\"\\\"cmd\\\":\\\"list_items\\\"\",\"extra\":{\"item_id\":1027001,\"kind\":\"ingredient\",\"count\":1}}";
+    assert(daveItemCommand((const uint8_t *)confuse_req, strlen(confuse_req), reply, sizeof(reply), &len) == 0);
+    assert(strstr(reply, "\"error\":\"invalid_request\"") != NULL);
+
+    const char *fake_cmd_req = "{\"note\":\"{\\\"cmd\\\":\\\"list_items\\\"}\",\"cmd\":\"bad\"}";
+    assert(daveItemCommand((const uint8_t *)fake_cmd_req, strlen(fake_cmd_req), reply, sizeof(reply), &len) == 0);
+    assert(strstr(reply, "\"error\":\"invalid_request\"") != NULL);
+
+    // 8. Unsupported escape sequence rejected.
+    const char *esc_req = "{\"cmd\":\"list_items\",\"search\":\"\\u0041\"}";
+    assert(daveItemCommand((const uint8_t *)esc_req, strlen(esc_req), reply, sizeof(reply), &len) == 0);
+    // Rejects \u escape cleanly without silently dropping backslash (treats search as absent or rejects).
+    assert(strstr(reply, "Carrot_Name") != NULL);
+    const char *bad_cmd_esc = "{\"cmd\":\"list\\u005fitems\"}";
+    assert(daveItemCommand((const uint8_t *)bad_cmd_esc, strlen(bad_cmd_esc), reply, sizeof(reply), &len) == 0);
+    assert(strstr(reply, "\"error\":\"invalid_request\"") != NULL);
+
+    // 9. Oversized request (>4096 bytes) rejected.
+    char huge[4200];
+    memset(huge, 'a', sizeof(huge));
+    huge[0] = '{';
+    huge[sizeof(huge) - 2] = '}';
+    huge[sizeof(huge) - 1] = '\0';
+    assert(daveItemCommand((const uint8_t *)huge, strlen(huge), reply, sizeof(reply), &len) == -1);
+
+    // 10. Truncation boundary: small buffer rolls back trailing comma and emits valid JSON with truncated:true.
+    char small[180];
+    size_t small_len = 0;
+    assert(daveItemCommand((const uint8_t *)list_req, strlen(list_req), small, sizeof(small), &small_len) == 0);
+    assert(small_len == strlen(small));
+    assert(strstr(small, ",]") == NULL);
+    assert(strstr(small, "\"truncated\":true}") != NULL);
+    assert(strstr(small, "Carrot_Name") != NULL);
+    printf("TRUNC:%s\n", small);
 
     printf("dave_items_c_ok\n");
     return 0;
@@ -118,6 +163,9 @@ def check_c_protocol():
         )
         out = subprocess.run([str(exe)], check=True, capture_output=True, text=True)
         assert "dave_items_c_ok" in out.stdout
+        trunc_line = next(line for line in out.stdout.splitlines() if line.startswith("TRUNC:"))
+        parsed = json.loads(trunc_line[len("TRUNC:"):])
+        assert parsed["ok"] is True and parsed["truncated"] is True and len(parsed["items"]) >= 1
 
 
 def check_grouping_localization_parity():
@@ -130,15 +178,26 @@ def check_grouping_localization_parity():
         "charms_memory_and_misc_gear", "furniture_and_decor", "mima_dumplings",
         "system_only", "uncategorized_item",
     }
+    expected_new_keys = {
+        "daveTheDiver.items.apply",
+        "daveTheDiver.items.empty",
+        "daveTheDiver.items.filterGroup",
+        "daveTheDiver.items.group.all",
+        "daveTheDiver.items.refresh",
+        "daveTheDiver.items.searchPlaceholder",
+        "daveTheDiver.section.items",
+    } | {f"daveTheDiver.items.group.{g}" for g in expected_groups}
+    assert len(expected_new_keys) == 29
+
     if SPEC.is_file():
         spec = json.loads(SPEC.read_text())
         spec_groups = set(spec["ingredient_groups"].keys()) | set(spec["extra_dr_items_groups"].keys())
         assert spec_groups == expected_groups, (spec_groups - expected_groups, expected_groups - spec_groups)
+
     for lang in ("en", "zh-CN"):
         data = json.loads((MODULE / f"frontend/Presentation/Localization/dave_the_diver.{lang}.json").read_text())
         entries = data["entries"]
-        for group in expected_groups:
-            key = f"daveTheDiver.items.group.{group}"
+        for key in expected_new_keys:
             assert key in entries and entries[key].strip(), f"Missing {key} in {lang}"
 
 

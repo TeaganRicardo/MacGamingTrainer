@@ -321,11 +321,19 @@ final class DaveLive {
             if code == "not_ready" { throw WorkerFailure("not_ready", "daveTheDiver.status.waiting") }
             throw WorkerFailure.invalid("Item count update rejected.")
         }
+        guard let respID = response["item_id"] as? NSNumber, CFGetTypeID(respID) != CFBooleanGetTypeID(),
+              let confirmedID = Int(exactly: respID.doubleValue),
+              let respPrev = response["previous_count"] as? NSNumber, CFGetTypeID(respPrev) != CFBooleanGetTypeID(),
+              let previousCount = Int(exactly: respPrev.doubleValue),
+              let respNew = response["new_count"] as? NSNumber, CFGetTypeID(respNew) != CFBooleanGetTypeID(),
+              let newCount = Int(exactly: respNew.doubleValue) else {
+            throw Self.unavailable
+        }
         return WorkerReply([
             "ok": true,
-            "item_id": response["item_id"] ?? itemID,
-            "previous_count": response["previous_count"] ?? 0,
-            "new_count": response["new_count"] ?? count
+            "item_id": confirmedID,
+            "previous_count": previousCount,
+            "new_count": newCount
         ], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
     }
 }

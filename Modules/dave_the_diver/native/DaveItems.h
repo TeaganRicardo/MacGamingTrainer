@@ -85,24 +85,102 @@ static inline const char *daveExtraItemGroup(int32_t itemType, int32_t categoryT
     return "uncategorized_item";
 }
 
-static bool daveJsonFindKey(const char *json, size_t len, const char *key, const char **val_out) {
-    char pattern[64];
-    int plen = snprintf(pattern, sizeof(pattern), "\"%s\"", key);
-    if (plen <= 0 || (size_t)plen >= sizeof(pattern)) return false;
-    const char *end = json + len;
-    const char *p = json;
+static bool daveJsonSkipString(const char **cursor, const char *end) {
+    const char *p = *cursor;
+    if (p >= end || *p != '"') return false;
+    ++p;
     while (p < end) {
-        const char *hit = strstr(p, pattern);
-        if (!hit || hit + plen >= end) return false;
-        const char *c = hit + plen;
-        while (c < end && isspace((unsigned char)*c)) ++c;
-        if (c < end && *c == ':') {
-            ++c;
-            while (c < end && isspace((unsigned char)*c)) ++c;
-            *val_out = c;
-            return c < end;
+        if (*p == '\\') {
+            if (p + 1 >= end) return false;
+            p += 2;
+        } else if (*p == '"') {
+            *cursor = p + 1;
+            return true;
+        } else {
+            ++p;
         }
-        p = hit + plen;
+    }
+    return false;
+}
+
+static bool daveJsonDecodeStringToken(const char *start, const char *end, char *out, size_t cap) {
+    if (start >= end || *start != '"') return false;
+    const char *p = start + 1;
+    size_t i = 0;
+    while (p < end && *p != '"') {
+        char ch = *p++;
+        if (ch == '\\') {
+            if (p >= end) return false;
+            char esc = *p++;
+            switch (esc) {
+                case '"': ch = '"'; break;
+                case '\\': ch = '\\'; break;
+                case '/': ch = '/'; break;
+                case 'b': ch = '\b'; break;
+                case 'f': ch = '\f'; break;
+                case 'n': ch = '\n'; break;
+                case 'r': ch = '\r'; break;
+                case 't': ch = '\t'; break;
+                default: return false;
+            }
+        }
+        if (i + 1 >= cap) return false;
+        out[i++] = ch;
+    }
+    if (p >= end || *p != '"') return false;
+    out[i] = '\0';
+    return true;
+}
+
+// Scan only top-level keys of a JSON object, skipping string values and nested containers.
+static bool daveJsonFindKey(const char *json, size_t len, const char *key, const char **val_out) {
+    const char *p = json;
+    const char *end = json + len;
+    while (p < end && isspace((unsigned char)*p)) ++p;
+    if (p >= end || *p != '{') return false;
+    ++p;
+
+    while (p < end) {
+        while (p < end && isspace((unsigned char)*p)) ++p;
+        if (p >= end || *p == '}') return false;
+        if (*p == ',') { ++p; continue; }
+        if (*p != '"') return false;
+
+        const char *keyStart = p;
+        if (!daveJsonSkipString(&p, end)) return false;
+        char candidate[64];
+        bool match = daveJsonDecodeStringToken(keyStart, p, candidate, sizeof(candidate))
+                     && strcmp(candidate, key) == 0;
+
+        while (p < end && isspace((unsigned char)*p)) ++p;
+        if (p >= end || *p != ':') return false;
+        ++p;
+        while (p < end && isspace((unsigned char)*p)) ++p;
+        if (p >= end) return false;
+
+        if (match) {
+            *val_out = p;
+            return true;
+        }
+
+        // Skip value at top level.
+        if (*p == '"') {
+            if (!daveJsonSkipString(&p, end)) return false;
+        } else if (*p == '{' || *p == '[') {
+            int depth = 0;
+            do {
+                if (*p == '"') {
+                    if (!daveJsonSkipString(&p, end)) return false;
+                    continue;
+                }
+                if (*p == '{' || *p == '[') ++depth;
+                else if (*p == '}' || *p == ']') --depth;
+                ++p;
+            } while (p < end && depth > 0);
+            if (depth != 0) return false;
+        } else {
+            while (p < end && *p != ',' && *p != '}') ++p;
+        }
     }
     return false;
 }
@@ -110,17 +188,7 @@ static bool daveJsonFindKey(const char *json, size_t len, const char *key, const
 static bool daveJsonReadString(const char *json, size_t len, const char *key, char *out, size_t cap) {
     const char *v = NULL;
     if (!daveJsonFindKey(json, len, key, &v) || *v != '"') return false;
-    ++v;
-    const char *end = json + len;
-    size_t i = 0;
-    while (v < end && *v != '"') {
-        if (*v == '\\' && v + 1 < end) ++v;
-        if (i + 1 >= cap) return false;
-        out[i++] = *v++;
-    }
-    if (v >= end || *v != '"') return false;
-    out[i] = '\0';
-    return true;
+    return daveJsonDecodeStringToken(v, json + len, out, cap);
 }
 
 static bool daveJsonReadInt(const char *json, size_t len, const char *key, int32_t *out) {
@@ -130,6 +198,8 @@ static bool daveJsonReadInt(const char *json, size_t len, const char *key, int32
     char *after = NULL;
     long parsed = strtol(v, &after, 10);
     if (after == v || parsed < INT32_MIN || parsed > INT32_MAX) return false;
+    const char *end = json + len;
+    if (after < end && !isspace((unsigned char)*after) && *after != ',' && *after != '}') return false;
     *out = (int32_t)parsed;
     return true;
 }
@@ -188,40 +258,43 @@ static int daveItemCommand(const uint8_t *source, size_t length, char *reply, si
             free(entries);
             return daveItemError(reply, capacity, out_length, "not_ready");
         }
+        const size_t footerReserve = sizeof("],\"truncated\":true}");
         size_t pos = 0;
         int head = snprintf(reply, capacity, "{\"ok\":true,\"items\":[");
-        if (head < 0 || (size_t)head >= capacity) { free(entries); return -1; }
+        if (head < 0 || (size_t)head + footerReserve > capacity) { free(entries); return -1; }
         pos = (size_t)head;
+        bool truncated = false;
+        size_t bodyCap = capacity - footerReserve;
         for (int i = 0; i < count; ++i) {
             const DaveItemEntry *e = &entries[i];
             const char *kind = e->kind == DAVE_ITEM_KIND_INGREDIENT ? "ingredient" : "item";
+            size_t saved = pos;
             if (i > 0) {
-                if (pos + 2 >= capacity) break;
+                if (pos + 1 > bodyCap) { pos = saved; truncated = true; break; }
                 reply[pos++] = ',';
             }
-            size_t saved = pos;
-            int n = snprintf(reply + pos, capacity - pos,
+            int n = snprintf(reply + pos, bodyCap - pos,
                              "{\"item_id\":%d,\"kind\":\"%s\",\"group\":\"",
                              (int)e->item_id, kind);
-            if (n < 0 || pos + (size_t)n >= capacity) { pos = saved; break; }
+            if (n < 0 || pos + (size_t)n >= bodyCap) { pos = saved; truncated = true; break; }
             pos += (size_t)n;
-            if (!daveJsonAppendEscaped(reply, capacity, &pos, e->group)) { pos = saved; break; }
-            n = snprintf(reply + pos, capacity - pos, "\",\"text_id\":\"");
-            if (n < 0 || pos + (size_t)n >= capacity) { pos = saved; break; }
+            if (!daveJsonAppendEscaped(reply, bodyCap, &pos, e->group)) { pos = saved; truncated = true; break; }
+            n = snprintf(reply + pos, bodyCap - pos, "\",\"text_id\":\"");
+            if (n < 0 || pos + (size_t)n >= bodyCap) { pos = saved; truncated = true; break; }
             pos += (size_t)n;
-            if (!daveJsonAppendEscaped(reply, capacity, &pos, e->text_id)) { pos = saved; break; }
-            n = snprintf(reply + pos, capacity - pos,
+            if (!daveJsonAppendEscaped(reply, bodyCap, &pos, e->text_id)) { pos = saved; truncated = true; break; }
+            n = snprintf(reply + pos, bodyCap - pos,
                          "\",\"count\":%d,\"max_count\":%d,\"is_use\":%s}",
                          (int)e->count, (int)e->max_count, e->is_use ? "true" : "false");
-            if (n < 0 || pos + (size_t)n >= capacity) { pos = saved; break; }
+            if (n < 0 || pos + (size_t)n >= bodyCap) { pos = saved; truncated = true; break; }
             pos += (size_t)n;
         }
         free(entries);
-        if (pos + 3 >= capacity) return -1;
-        reply[pos++] = ']';
-        reply[pos++] = '}';
-        reply[pos] = '\0';
-        *out_length = pos;
+        int tail = truncated
+            ? snprintf(reply + pos, capacity - pos, "],\"truncated\":true}")
+            : snprintf(reply + pos, capacity - pos, "]}");
+        if (tail < 0 || pos + (size_t)tail >= capacity) return -1;
+        *out_length = pos + (size_t)tail;
         return 0;
     }
 

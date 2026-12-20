@@ -285,9 +285,9 @@ final class DaveDirect {
             timeout: 3, classifyError: { _, reason in .unknown(reason) },
             packet: { _ in payload }
         )
+        defer { try? mailbox.acknowledge(reply.ticket) }
         let object = try JSONSerialization.jsonObject(with: Data(reply.text.utf8))
         guard let dict = object as? [String: Any] else { throw DaveLive.unavailable }
-        try mailbox.acknowledge(reply.ticket)
         return dict
         #else
         throw DaveLive.unavailable

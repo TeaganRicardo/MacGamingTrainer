@@ -87,6 +87,13 @@ struct DaveTheDiverItemsSection: View {
             }
         }
         .trainerSectionTarget(section.id)
+        .onChange(of: model.liveItems) { _, updated in
+            let validIDs = Set(updated.map(\.id))
+            drafts = drafts.filter { validIDs.contains($0.key) }
+            for item in updated {
+                drafts.removeValue(forKey: item.id)
+            }
+        }
     }
 
     private var controlsBar: some View {

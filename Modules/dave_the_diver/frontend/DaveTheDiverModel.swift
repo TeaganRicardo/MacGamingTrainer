@@ -22,6 +22,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     var itemSearchQuery = ""
     private(set) var liveItems: [DaveLiveItem] = []
     private(set) var itemsLoading = false
+    @ObservationIgnored private var itemsRequestGeneration: UInt64 = 0
     private(set) var values: [DaveValue: Double] = [:]
     private(set) var maxWasabi = 0.0
     private(set) var baseRounds: Double = 0
@@ -158,6 +159,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         scene = nil
         liveItems = []
         itemsLoading = false
+        itemsRequestGeneration &+= 1
         editGeneration &+= 1
     }
 
@@ -344,21 +346,22 @@ final class DaveTheDiverModel: TrainerHostModel {
     func loadItems() {
         guard itemsUnavailableReason == nil, !itemsLoading else { return }
         itemsLoading = true
+        itemsRequestGeneration &+= 1
+        let requestID = itemsRequestGeneration
         let target = services.targetObservation
-        var params: [String: Any] = [:]
-        if !selectedItemGroup.isEmpty { params["group"] = selectedItemGroup }
-        let query = itemSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty { params["search"] = query }
         services.session.send(
-            DaveTheDiverCommand.listItems, connected: true, params: params,
+            DaveTheDiverCommand.listItems, connected: true, params: [:],
             operation: "daveTheDiver.items.refresh", announceSuccess: false,
             reply: { [weak self] reply in
-                guard let self, target == services.targetObservation else { return }
+                guard let self, requestID == itemsRequestGeneration,
+                      target == services.targetObservation else { return }
                 let rows = (reply.result?["items"] as? [[String: Any]]) ?? []
                 liveItems = rows.compactMap(DaveLiveItem.init(dictionary:))
             },
             completion: { [weak self] _ in
-                self?.itemsLoading = false
+                guard let self, requestID == itemsRequestGeneration,
+                      target == services.targetObservation else { return }
+                itemsLoading = false
             }
         )
     }
