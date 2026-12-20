@@ -313,6 +313,7 @@ def save_command(command, params, state):
         }
     raise ValueError("unknown save command")
 
+speed_repeat_receipt = 0
 for line in sys.stdin:
     request = json.loads(line)
     request["fixtureGame"] = args.game
@@ -321,8 +322,13 @@ for line in sys.stdin:
     state = json.loads((folder / "state.json").read_text())
     command = request["command"]
     params = request.get("params") or {}
+    prefix = None
     if command == state.get("holdRuntimeReply"):
         prefix = "post-load" if state.get("holdPostLoad") else "pre-reset"
+    if command == "set_feature" and params.get("feature") == "gameSpeed" and state.get("holdSpeedShortcutReceipts"):
+        speed_repeat_receipt += 1
+        prefix = f"speed-repeat-{speed_repeat_receipt}"
+    if prefix:
         (folder / f"{prefix}-receipt-captured").touch()
         deadline = time.monotonic() + 5
         while not (folder / f"release-{prefix}-receipt").exists():
@@ -1742,25 +1748,31 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             // Model the callback stream of one held shortcut: deliver the
             // repeat callbacks while the first acknowledgement is blocked.
             // Deliberately do not generate system-wide keyboard events.
-            let captured = folder.appendingPathComponent("pre-reset-receipt-captured")
-            let release = folder.appendingPathComponent("release-pre-reset-receipt")
-            try modifyState { $0["holdRuntimeReply"] = "set_feature" }
+            try modifyState { $0["holdSpeedShortcutReceipts"] = true }
             let feedbackStart = resetFeedback.count
             let repeatStart = speedWrites()
             let increaseSpeed = HadesShortcutAction.increaseGameSpeed.rawValue
-            model.performShortcut(increaseSpeed)
-            wait("first speed shortcut reached the synthetic worker without a reply") {
-                FileManager.default.fileExists(atPath: captured.path) && model.busy
-                    && speedWrites() == repeatStart + [1.2]
-            }
-            model.performShortcut(increaseSpeed)
-            model.performShortcut(increaseSpeed)
             let repeatedFactors = [1.2, 1.3, 1.4]
-            check(model.settings.pendingGameSpeedIntents.map(\.value) == repeatedFactors
-                  && model.settings.observedFeature(.gameSpeed)?.actualNumber == 1.1
-                  && resetFeedback.count == feedbackStart,
-                  "held shortcut lost a ten-point repeat or confirmed an unacknowledged edit")
-            try Data().write(to: release)
+            model.performShortcut(increaseSpeed)
+            for (index, observedBeforeReceipt) in [1.1, 1.2, 1.3].enumerated() {
+                let stage = index + 1
+                let captured = folder.appendingPathComponent("speed-repeat-\(stage)-receipt-captured")
+                let release = folder.appendingPathComponent("release-speed-repeat-\(stage)-receipt")
+                wait("held shortcut stage \(stage): previous receipt settled, current one still withheld") {
+                    FileManager.default.fileExists(atPath: captured.path) && model.busy
+                        && speedWrites() == repeatStart + Array(repeatedFactors.prefix(stage))
+                        && model.settings.observedFeature(.gameSpeed)?.actualNumber == observedBeforeReceipt
+                        && resetFeedback.count == feedbackStart + index
+                }
+                if index == 0 {
+                    model.performShortcut(increaseSpeed)
+                    model.performShortcut(increaseSpeed)
+                    check(model.settings.pendingGameSpeedIntents.map(\.value) == repeatedFactors
+                          && resetFeedback.count == feedbackStart,
+                          "held shortcut lost a ten-point repeat or confirmed an unacknowledged edit")
+                }
+                try Data().write(to: release)
+            }
             expectedWrites += repeatedFactors
             wait("held shortcut sends each factor exactly once in order") {
                 !model.busy && model.settings.pendingGameSpeedIntents.isEmpty
@@ -1772,7 +1784,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 if case .completed = $0 { return true }
                 return false
             }, "held speed shortcut did not acknowledge each confirmed step")
-            try modifyState { $0["holdRuntimeReply"] = nil }
+            try modifyState { $0["holdSpeedShortcutReceipts"] = nil }
             print("hades_speed_held_shortcut_callbacks_ok")
             model.disableAll()
             wait("reset returns to 100% and does not submit another speed edit") {
