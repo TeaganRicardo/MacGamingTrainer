@@ -1,5 +1,38 @@
 import Foundation
 
+/// Core owns the reply shape, but snapshot rows and operation details keep the
+/// storage/provider schema. Convert them only once, after command execution.
+struct SaveManagementObservation {
+    let snapshots: [SaveObject]
+    let retention: SaveObject
+    let storageUsage: [String: Int]
+    let pendingRestore: SaveObject?
+    let pendingRestoreSnapshotIds: [String]
+    let recoveryPaths: [String]
+    let namingWarning: String
+
+    /// Legacy in-process entry points; not used to encode a worker receipt.
+    var legacyObject: SaveObject {
+        ["snapshots": snapshots, "retention": retention, "storageUsage": storageUsage,
+         "pendingRestore": pendingRestore as Any? ?? NSNull(),
+         "pendingRestoreSnapshotIds": pendingRestoreSnapshotIds, "recoveryPaths": recoveryPaths,
+         "namingWarning": namingWarning]
+    }
+}
+
+struct SaveManagementResult {
+    var observation: SaveManagementObservation?
+    var operation: SaveObject?
+    var folder: String?
+
+    var legacyObject: SaveObject {
+        var fields: SaveObject = observation?.legacyObject ?? ["stateRefreshFailed": true]
+        if let operation { fields["operation"] = operation }
+        if let folder { fields["folder"] = folder }
+        return fields
+    }
+}
+
 extension CoreSaveService {
     private var staged: URL { saveRoot.appendingPathComponent("staged-restore.json") }
 
@@ -63,16 +96,16 @@ extension CoreSaveService {
         return (pending, ids, marker)
     }
 
-    func listState() throws -> SaveObject {
+    func listState() throws -> SaveObject { try observeManagement().legacyObject }
+
+    private func observeManagement() throws -> SaveManagementObservation {
         let rows = try snapshotRows(), recovery = try recoveryFolders()
         let markers = try stagedState()
-        var result = retentionState(rows: rows, recovery: recovery)
-        result["snapshots"] = rows
-        result["namingWarning"] = rows.contains { $0["namingWarning"] as? String == "provider_invalid" } ? "provider_invalid" : ""
-        result["pendingRestore"] = markers.pending as Any? ?? NSNull()
-        result["pendingRestoreSnapshotIds"] = markers.ids.sorted()
-        result["recoveryPaths"] = recovery.map(\.savePhysicalPath)
-        return result
+        let retention = retentionState(rows: rows, recovery: recovery)
+        return SaveManagementObservation(snapshots: rows, retention: retention.policy, storageUsage: retention.usage,
+            pendingRestore: markers.pending, pendingRestoreSnapshotIds: markers.ids.sorted(),
+            recoveryPaths: recovery.map(\.savePhysicalPath),
+            namingWarning: rows.contains { $0["namingWarning"] as? String == "provider_invalid" } ? "provider_invalid" : "")
     }
 
     private func stage(_ id: String, preserve: Bool) throws -> SaveObject {
@@ -160,23 +193,25 @@ extension CoreSaveService {
         return ["applied": true, "snapshotId": id, "restore": result]
     }
 
-    func manage(_ request: TrainerSaveRequest) throws -> SaveObject {
-        var answer = SaveObject()
+    func manage(_ request: TrainerSaveRequest) throws -> SaveObject { try manageResult(request).legacyObject }
+
+    func manageResult(_ request: TrainerSaveRequest) throws -> SaveManagementResult {
+        var answer = SaveManagementResult()
         switch request {
         case .list:
-            return try listState()
+            return SaveManagementResult(observation: try observeManagement())
         case let .backup(name):
-            answer["operation"] = try backup(name: name).row
+            answer.operation = try backup(name: name).row
         case let .rename(id, name):
-            answer["operation"] = try updateSnapshot(id) {
+            answer.operation = try updateSnapshot(id) {
                 $0["displayName"] = name
                 $0["automaticName"] = false
                 $0["protected"] = true
             }
         case let .retention(count, bytes):
-            answer["operation"] = try configureRetention(maxCount: count, maxBytes: bytes)
+            answer.operation = try configureRetention(maxCount: count, maxBytes: bytes)
         case let .protect(id, value):
-            answer["operation"] = try updateSnapshot(id) {
+            answer.operation = try updateSnapshot(id) {
                 guard $0["origin"] as? String == "automaticPreEdit" else {
                     throw SaveFailure.request("Only automatic backups participate in retention.")
                 }
@@ -184,17 +219,17 @@ extension CoreSaveService {
             }
         case let .delete(item):
             guard try !stagedState().ids.contains(item) else { throw SaveFailure.request("Pending restore.") }
-            answer["operation"] = try deleteSnapshot(item)
+            answer.operation = try deleteSnapshot(item)
         case let .openFolder(id):
             if let id {
-                answer["folder"] = try inventoryFolder(id).savePhysicalPath
+                answer.folder = try inventoryFolder(id).savePhysicalPath
             } else {
                 _ = try ensureStorage(create: true)
                 _ = try saveDirectory(snapshots, create: true)
-                answer["folder"] = snapshots.savePhysicalPath
+                answer.folder = snapshots.savePhysicalPath
             }
         case let .restore(id, preserve):
-            answer["operation"] = try restore(id, preserve: preserve)
+            answer.operation = try restore(id, preserve: preserve)
         case .cancelStaged:
             let cancelled = try ensureStorage() && withStagedLock {
                 var markers = try claims()
@@ -204,12 +239,13 @@ extension CoreSaveService {
                 }
                 return !markers.isEmpty
             }
-            answer["operation"] = ["cancelled": cancelled]
+            answer.operation = ["cancelled": cancelled]
         case let .applyStaged(id):
-            answer["operation"] = try applyStaged(expected: id)
+            answer.operation = try applyStaged(expected: id)
         }
-        do { answer.merge(try listState()) { old, _ in old } }
-        catch { answer["stateRefreshFailed"] = true }
+        // A successful command remains committed even if its subsequent
+        // inventory refresh fails; absence here differs from an empty list.
+        answer.observation = try? observeManagement()
         return answer
     }
 }

@@ -76,7 +76,7 @@ extension CoreSaveService {
         return policy.fields
     }
 
-    func retentionState(rows: [SaveObject], recovery: [URL]) -> SaveObject {
+    func retentionState(rows: [SaveObject], recovery: [URL]) -> (policy: SaveObject, usage: [String: Int]) {
         let policy = policy()
         var usage = [String: Int]()
         func record(_ prefix: String, _ group: [SaveObject]) {
@@ -100,7 +100,7 @@ extension CoreSaveService {
         retention["overBudget"] = policy.exceeded(automatic.count, usage["automaticBytes"]!)
         retention["usageComplete"] = automatic.allSatisfy { $0["storageBytes"] is Int }
         retention["warning"] = policy.valid ? retentionWarning : "policy_invalid"
-        return ["retention": retention, "storageUsage": usage]
+        return (retention, usage)
     }
 
     // Only a verified edit allows eviction. Neither a maintenance failure nor a
