@@ -126,6 +126,36 @@ final class BackendTransportTests: XCTestCase {
     }
 
     @MainActor
+    func testOfflineDiagnosticSummaryLeavesOpaqueReportUntouched() async throws {
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        for mode in ["nested", "flat", "legacy"] {
+            let probe = try Probe(worker: worker, game: "offline-diagnostics-\(mode)")
+            var receipt: BackendReply?
+            probe.client.send("diagnostics", operation: "diagnostics", reply: { receipt = $0 })
+            let completed = await transportWait(transportWaitBudget) { receipt != nil }
+            await probe.stopAndWait()
+            XCTAssertTrue(completed)
+            let result = try XCTUnwrap(receipt)
+            XCTAssertTrue(result.success)
+            let summary = mode == "flat" ? result.decodeManagementResult(BackendDiagnosticSummary.self)
+                : result.decodeManagementResult(BackendDiagnosticSummary.Nested.self)?.diagnostics
+            if mode == "legacy" {
+                XCTAssertNil(summary, "a legacy row with no ID must stay on the existing dictionary path")
+            } else {
+                XCTAssertEqual(summary?.checks.count, 1)
+                XCTAssertEqual(summary?.checks.first?.id, "profile_store")
+                XCTAssertEqual(summary?.checks.first?.status, "unknown")
+                XCTAssertEqual(summary?.checks.first?.detailArguments, ["2"])
+            }
+            let raw = try XCTUnwrap(mode == "flat" ? result.result : result.result?["diagnostics"] as? [String: Any])
+            let opaque = try XCTUnwrap(raw["opaque"] as? [String: Any])
+            XCTAssertEqual(raw["total"] as? Int, 1)
+            XCTAssertEqual((opaque["exact"] as? NSNumber)?.stringValue, "9007199254740993")
+            XCTAssertTrue(opaque["kept"] is NSNull)
+        }
+    }
+
+    @MainActor
     func testDevelopmentGreetingChecksLegacyVersionOneBody() async throws {
         // A valid envelope alone cannot establish compatibility.
         let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))

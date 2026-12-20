@@ -33,6 +33,18 @@ package struct TrainerDiagnosticCheck: Identifiable, Equatable {
         )
     }
 
+    package init?(wire row: BackendDiagnosticCheck) {
+        guard !row.name.isEmpty else { return nil }
+        let labels = row.nameArguments ?? []
+        self.init(
+            id: row.id.isEmpty ? ([row.name] + labels).joined(separator: ":") : row.id,
+            name: TrainerTextToken(key: row.name, arguments: labels),
+            ok: row.ok,
+            detail: TrainerTextToken(key: row.detail, arguments: row.detailArguments ?? []),
+            status: row.status.flatMap(TrainerDiagnosticStatus.init(rawValue:))
+        )
+    }
+
     package static func decode(_ row: [String: Any]) -> TrainerDiagnosticCheck? {
         guard let name = row["name"] as? String, !name.isEmpty else { return nil }
         let nameArguments = (row["nameArguments"] as? [Any])?.map { String(describing: $0) } ?? []
