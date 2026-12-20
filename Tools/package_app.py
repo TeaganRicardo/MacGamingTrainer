@@ -84,7 +84,8 @@ def build_swiftpm_products(selection: dict, contents: Path, root: Path, sdk: str
         for path in targets
     }
     modules = ",".join(selection["moduleIDs"])
-    environment = dict(os.environ, MGT_SWIFTPM_MODULES=modules, MGT_SWIFTPM_SOURCES=json.dumps(inputs))
+    environment = dict(os.environ, MGT_SWIFTPM_MODULES=modules, MGT_SWIFTPM_SOURCES=json.dumps(inputs),
+                       MGT_SWIFTPM_MINIMUM_MACOS=selection["frontend"]["minimumMacOS"])
     directories = []
     for arch in selection["frontend"]["architectures"]:
         # The selected catalog changes the App even when its product name is unchanged.
