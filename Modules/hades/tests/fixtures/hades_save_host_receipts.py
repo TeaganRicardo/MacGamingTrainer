@@ -1,10 +1,12 @@
 """Run the prebuilt Swift Host and Save worker on one independently staged module."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 # -I -S leaves only this explicit fixture directory on the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -33,11 +35,8 @@ def main(host, worker, module):
     def request(label, command="save_editor_inventory", **params):
         return {"id": label, "command": command, "params": params}
 
-    for case in (
-        check_all, check_aspects, check_backups, check_balances, check_browse, check_interrupted_apply, check_mirror,
-        check_narrative, check_records, check_relationships, check_resource_editor, check_runs,
-        check_scalar, check_scope, check_workspace_edges, check_mixed_workspace, check_wire_errors, check_workspace_tails,
-    ):
+    def run_case(case):
+        started = time.monotonic()
         home = module.parents[1] / "homes" / case.__name__
         saves = home / "saves"
         saves.mkdir(parents=True)
@@ -62,6 +61,26 @@ def main(host, worker, module):
             case(saves, snapshots, request, run, worker=worker, manifest=manifest)
         else:
             case(saves, snapshots, request, run)
+        print(f"Hades Save receipt case {case.__name__}: {time.monotonic() - started:.2f}s", flush=True)
+
+    cases = (
+        check_all, check_aspects, check_backups, check_balances, check_browse, check_interrupted_apply, check_mirror,
+        check_narrative, check_records, check_relationships, check_resource_editor, check_runs,
+        check_scalar, check_scope, check_workspace_edges, check_mixed_workspace, check_wire_errors, check_workspace_tails,
+    )
+    # The module/manifest and compiler outputs are read-only. Each case owns
+    # its home, request/reply files, Save roots, snapshots and worker processes.
+    failures = []
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = {case: executor.submit(run_case, case) for case in cases}
+        for case, future in futures.items():
+            try:
+                future.result()
+            except Exception as error:
+                error.add_note(f"Hades Save receipt fixture: {case.__name__}")
+                failures.append(error)
+    if failures:
+        raise ExceptionGroup("Hades Save receipt fixtures failed", failures)
     assert not any(name.partition(".")[0] in {"core", "games", "debugger"} for name in sys.modules)
 
 
