@@ -967,8 +967,7 @@ extension TrainerBackendSession {
         do {
             try startClient(clearStatus: false, recoveryNotice: nil)
             let ok = await withCheckedContinuation { continuation in
-                client.send("hello", operation: "hello", announceSuccess: false,
-                            completion: { continuation.resume(returning: $0) })
+                client.sendHello { continuation.resume(returning: $0) }
             }
             guard ok, client.isRunning, !terminationRequested else { throw Failure.startup }
         } catch {

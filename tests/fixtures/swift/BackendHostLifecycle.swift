@@ -127,6 +127,20 @@ private func checkClientReliability(args: [String]) throws {
         }
     }
 
+    // An independent pre-Codable JSON peer can still greet the development
+    // Host. A valid outer success cannot stand in for a malformed greeting.
+    for (game, succeeds) in [("hello-v1", true), ("hello-empty", false), ("hello-invalid-version", false),
+                             ("hello-body-mismatch", false), ("hello-wrong-module", false),
+                             ("hello-null-game", false), ("hello-blank-version", false)] {
+        let p = try Probe(python: python, worker: worker, game: game)
+        var accepted: Bool? = nil
+        p.client.sendHello { accepted = $0 }
+        guard waitUntil(waitBudget, { accepted != nil }), accepted == succeeds else {
+            fail("\(game) development greeting compatibility changed")
+        }
+        p.stopAndWait()
+    }
+
     // A wrong request ID is ignored; the correct reply can still complete the request.
     do {
         let p = try Probe(python: python, worker: worker, game: "wrong_then_right")

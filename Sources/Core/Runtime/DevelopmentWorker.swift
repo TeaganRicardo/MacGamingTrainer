@@ -67,10 +67,10 @@ final class DevelopmentWorker {
                     onStderr: { _ in }, onLog: { _ in },
                     onTermination: { _, _ in continuation.resume(returning: accepted) },
                     onClientError: { _, _ in })
-                probe.send("hello", operation: "hello", completion: { success in
+                probe.sendHello { success in
                     accepted = success
                     process.stop()
-                })
+                }
             } catch { continuation.resume(throwing: error) }
         }
         withExtendedLifetime(probe) {}
