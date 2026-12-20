@@ -106,7 +106,7 @@ import Foundation
                 try require(service.unresolved(for: [key]).isEmpty, "restored bytes still block this target")
                 state = try service.listState()
             case "cancel-staged":
-                state = try service.manage("core.save.cancel_staged", params: [:])
+                state = try service.manage(.cancelStaged)
             default:
                 state = try service.listState()
             }
@@ -238,7 +238,7 @@ import Foundation
         let firstID = first["previousSnapshotId"] as! String
         try require(service.read(key, snapshotID: firstID) == value(1), "first checkpoint")
         try require(try saveStat(file.url)!.st_mode & 0o777 == 0o640, "mode")
-        _ = try service.manage("core.save.protect", params: ["snapshotId": firstID, "protected": true])
+        _ = try service.manage(.protect(id: firstID, protected: true))
         let second = try replace(12)
         let third = try replace(13)
         let ids = try Set(service.inventory().map(\.lastPathComponent))

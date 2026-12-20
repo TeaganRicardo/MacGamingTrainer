@@ -47,6 +47,9 @@ final class DeadCellsWorker: WorkerAdapter {
     }
 
     func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+        if request.command.hasPrefix("core.save.") {
+            return try saves.service.managementReply(request.command, fields: request.params)
+        }
         if request.command == SelectedWorkerCommand.status.rawValue {
             let status = try DetachedStatus(connected: false, desired: preferences.desired.mapValues(BackendValue.init))
             return TypedWorkerReply(body: status, target: .observation)

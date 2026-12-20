@@ -45,7 +45,7 @@ for member in members where member.key.relativePath != "activeProfile" {
 }
 running = true
 let live = try service.backup()
-let restore = try service.manage("core.save.restore", params: ["snapshotId": original.id])
+let restore = try service.manage(.restore(id: original.id, preserveCurrent: true))
 let operation = restore["operation"] as! SaveObject
 let previous = try service.snapshot(operation["previousSnapshotId"] as! String)
 let backup: SaveObject = [

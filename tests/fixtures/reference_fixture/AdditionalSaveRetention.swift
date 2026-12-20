@@ -124,7 +124,7 @@ extension SaveTransactionJourney {
                 for field in ["origin", "protected", "retentionEligible", "createdAtNs"] { $0.removeValue(forKey: field) }
             }
             let automatic = try f.replace(11)["previousSnapshotId"] as! String
-            _ = try f.service.manage("core.save.rename", params: ["snapshotId": automatic, "name": "Keep checkpoint"])
+            _ = try f.service.manage(.rename(id: automatic, name: "Keep checkpoint"))
             let named = try f.service.createSnapshot(hot: false, origin: "automaticPreEdit", name: "Explicit") {
                 try f.service.resolve()
             }
@@ -139,7 +139,7 @@ extension SaveTransactionJourney {
             try require(rows[automatic]?["origin"] as? String == "automaticPreEdit"
                         && rows[automatic]?["protected"] as? Bool == true
                         && rows[named.id]?["protected"] as? Bool == true, "rename or explicit name did not protect")
-            _ = try f.service.manage("core.save.protect", params: ["snapshotId": automatic, "protected": false])
+            _ = try f.service.manage(.protect(id: automatic, protected: false))
             _ = try f.replace(14)
             try require(f.rows()[automatic] == nil && f.rows()[named.id] != nil, "explicit unprotect changed the wrong copy")
         }

@@ -128,7 +128,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
 
     func dispatch(_ command: String, params: SaveObject, requestID: String) throws -> WorkerReply {
         if command == "core.save.list" {
-            return WorkerReply(try saves.service.manage(command, params: params))
+            return WorkerReply(try saves.dispatch(command, params: params))
         }
         precondition(command.hasPrefix("save_editor_"))
         var record = try JSONSerialization.data(withJSONObject: ["command": command, "params": params, "id": requestID])

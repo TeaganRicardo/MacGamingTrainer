@@ -11,10 +11,17 @@ final class DaveTheDiverWorker: WorkerAdapter {
         saves = try CoreSaveService(dataDirectory: dataDirectory, provider: DaveTheDiverSaves())
     }
 
+    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+        if request.command.hasPrefix("core.save.") {
+            return try saves.managementReply(request.command, fields: request.params)
+        }
+        return try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+    }
+
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         do {
             if command.hasPrefix("core.save.") {
-                return WorkerReply(try saves.manage(command, params: params))
+                return try saves.managementReply(command, fields: params.mapValues(BackendValue.init))
             }
             guard let action = SelectedWorkerCommand(rawValue: command),
                   params.isEmpty || [.setFeature, .setValue, .setLock, .setGameSpeed].contains(action) else {

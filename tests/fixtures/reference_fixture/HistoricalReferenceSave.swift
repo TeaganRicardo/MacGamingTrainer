@@ -56,7 +56,7 @@ func exerciseHistoricalReferenceSaves(home: URL, fixture: URL, manifest: URL) th
         }
 
         _ = try open(initial, gold: initialGold)
-        let result = try store.manage("core.save.restore", params: ["snapshotId": checkpoint.id])
+        let result = try store.manage(.restore(id: checkpoint.id, preserveCurrent: true))
         let receipt = result["operation"] as! SaveObject
         let previous = receipt["previousSnapshotId"] as! String
         precondition(receipt["restored"] as? Bool == true && receipt["snapshotId"] as? String == checkpoint.id)

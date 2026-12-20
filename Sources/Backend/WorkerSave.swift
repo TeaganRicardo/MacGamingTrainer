@@ -1,6 +1,17 @@
 import Foundation
 
 extension CoreSaveService {
+    /// Normal Host requests keep their typed tokens through command validation.
+    /// Save providers and snapshot rows still own their existing payload formats.
+    func managementReply(_ command: String, fields: BackendFields) throws -> WorkerReply {
+        do {
+            return WorkerReply(try manage(TrainerSaveRequest(command: command, fields: fields)))
+        } catch let failure as SaveFailure {
+            throw WorkerFailure(failure.code, failure.presentation, diagnostic: failure.description,
+                                arguments: failure.recoveryPath.map { [$0] } ?? [], recoveryPath: failure.recoveryPath)
+        }
+    }
+
     convenience init(dataDirectory: URL, provider: any SaveProvider = DefaultSaveProvider(),
                      running: (() throws -> Bool)? = nil) throws {
         let selection = try Data(contentsOf: WorkerConfiguration.manifestURL)
@@ -31,11 +42,78 @@ struct WorkerSave<Codec: SaveEditorCodec> {
                   inspect: ((Codec, Codec.Document, String, Int) throws -> SaveObject)? = nil,
                   detail: ((Codec.Document, String, () throws -> Codec.Document) throws -> SaveObject)? = nil) throws -> SaveObject {
         do {
-            if command.hasPrefix("core.save.") { return try service.manage(command, params: params) }
+            if command.hasPrefix("core.save.") {
+                return try service.managementReply(command, fields: params.mapValues(BackendValue.init)).payload
+            }
             return try editor.dispatch(command, params: params, inspect: inspect, detail: detail)
         } catch let error as SaveFailure {
             throw WorkerFailure(error.code, error.presentation, diagnostic: error.description,
                                 arguments: error.recoveryPath.map { [$0] } ?? [], recoveryPath: error.recoveryPath)
+        }
+    }
+}
+
+private extension TrainerSaveRequest {
+    init(command: String, fields: BackendFields) throws {
+        func field(_ key: Parameters.CodingKeys) -> BackendValue? { fields[key.rawValue] }
+
+        func id() throws -> String {
+            guard case .string(let value) = field(.snapshotId), !value.isEmpty else {
+                throw SaveFailure.request("Missing snapshot ID.")
+            }
+            return value
+        }
+        func empty() throws {
+            guard fields.isEmpty else { throw SaveFailure.request("Unexpected save parameters.") }
+        }
+        func integer(_ field: BackendValue?) -> Int? {
+            switch field {
+            case let .integer(n): return Int(exactly: n)
+            case let .unsigned(n): return Int(exactly: n)
+            default: return nil
+            }
+        }
+
+        guard let kind = Command(rawValue: command) else { throw SaveFailure.request("Unknown save command.") }
+        switch kind {
+        case .list:
+            try empty()
+            self = .list
+        case .backup:
+            switch field(.name) {
+            case nil, .null: self = .backup(name: nil)
+            case .string(let name): self = .backup(name: name)
+            default: throw SaveFailure.request("Invalid snapshot name.")
+            }
+        case .rename:
+            guard case .string(let name) = field(.name) else { throw SaveFailure.request("Invalid snapshot display name.") }
+            let clean = try SaveSnapshot.displayName(name)
+            self = .rename(id: try id(), name: clean)
+        case .retention:
+            guard let count = integer(field(.maxCount)), let bytes = integer(field(.maxBytes)) else {
+                throw SaveFailure.request("Invalid automatic backup limits.")
+            }
+            self = .retention(maxCount: count, maxBytes: bytes)
+        case .protect:
+            guard case .bool(let value) = field(.protected) else { throw SaveFailure.request("Invalid protection.") }
+            self = .protect(id: try id(), protected: value)
+        case .delete:
+            self = .delete(id: try id())
+        case .openFolder:
+            switch field(.snapshotId) {
+            case nil, .null: self = .openFolder(id: nil)
+            default: self = .openFolder(id: try id())
+            }
+        case .restore:
+            guard case .bool(let preserve) = field(.preserveCurrent) ?? .bool(true) else {
+                throw SaveFailure.request("Invalid preserveCurrent.")
+            }
+            self = .restore(id: try id(), preserveCurrent: preserve)
+        case .cancelStaged:
+            try empty()
+            self = .cancelStaged
+        case .applyStaged:
+            self = .applyStaged(id: fields.isEmpty ? nil : try id())
         }
     }
 }
