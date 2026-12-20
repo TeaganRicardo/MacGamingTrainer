@@ -234,7 +234,15 @@ if CommandLine.arguments.count == 4 {
     precondition(step(5) == 200110)
     model.setValue(.gameSpeed, 0.5)
     waitFor("unknown blocks writes") { model.backendStatus.requiresTargetRestart && !model.connected }
-    precondition(model.featureReason("oxygen") != nil && model.canRefreshFromHost)
+    // Disconnected toggles stage preferences only. The same command against
+    // a live target and any attempt to reconnect must remain blocked.
+    precondition(model.backendStatus.admissionIssue(for: DaveTheDiverCommand.setFeature, connected: true) != nil)
+    precondition(model.unavailableReason(.connect) != nil && model.unavailableReason(.setValue) != nil)
+    precondition(model.featureReason("oxygen") == nil && model.canRefreshFromHost)
+    let protectedBefore = step(8), switchesBefore = step(7)
+    model.toggle(oxygen)
+    waitFor("offline intent after unknown") { model.switches["oxygen"]!.desired && !model.backendStatus.busy }
+    precondition(!model.connected && model.active.isEmpty && step(8) == protectedBefore && step(7) == switchesBefore)
     precondition(context.backendRestartAllowed)
     context.restartBackend()
     waitFor("backend restart after unknown") { model.backendStatus.backendAvailable && !model.backendStatus.busy }
@@ -243,7 +251,9 @@ if CommandLine.arguments.count == 4 {
         model.liveAvailable && model.canRefreshFromHost && model.sources.count == 2
     }
     precondition(model.connectionDetailText.key == "daveTheDiver.status.restart")
-    precondition(!model.connected && !model.hostActionsEnabled && model.featureReason("oxygen") != nil)
+    precondition(!model.connected && !model.hostActionsEnabled && model.unavailableReason(.setValue) != nil)
+    precondition(model.switches["oxygen"]!.desired && model.active.isEmpty && model.featureReason("oxygen") == nil)
+    precondition(step(8) == protectedBefore && step(7) == switchesBefore)
     precondition(step(0) == 200110)
     return
 }
@@ -564,12 +574,28 @@ def check_plugin(worker, root):
     assert executable.read_bytes() == stock_bytes
 
 
+def build_fixture_mailbox(module, declaration, *, cold):
+    native = module / "native"
+    native.mkdir()
+    # Keep the synthetic build identity beside the translation unit. Resolve
+    # all other headers from the module, just as the production build does.
+    shutil.copyfile(MODULE / "native/CommandMailbox.c", native / "CommandMailbox.c")
+    (native / "SupportedBuildIdentity.h").write_text(
+        native_header(declaration["supportedBuild"], game_name=declaration["displayName"])
+    )
+    subprocess.run([
+        "xcrun", "clang", "-dynamiclib", "-arch", "arm64", "-std=c11", "-Wall", "-Wextra",
+        *(["-DMGT_DAVE_DIRECT_FIXTURE"] if cold else []),
+        "-I", ROOT / "Native/CommandMailbox", "-I", MODULE / "native", native / "CommandMailbox.c",
+        MODULE / "tests/fixtures/DaveGame.c", "-o", native / "libMGTCommandMailbox.dylib",
+    ], check=True)
+
+
 def check_cold_connect(worker, root):
     """Verify real ARM64 Mach cold bootstrap against running stock and debug-signed processes."""
     home = root / "cold-home"
     module = root / "cold-module"
-    native = module / "native"
-    native.mkdir(parents=True)
+    module.mkdir()
     manifest = module / "module.json"
     app = home / "Library/Application Support/Steam/steamapps/common/Dave the Diver/DaveTheDiver.app/Contents"
     (app / "MacOS").mkdir(parents=True)
@@ -596,18 +622,7 @@ def check_cold_connect(worker, root):
     reference = module / "dave_the_diver.installed_source_hashes.json"
     reference.write_text(json.dumps({"files": {"Resources/Data/dep.bin": hashlib.sha256(b"cold-dep").hexdigest()}}))
 
-    for name in ("CommandMailbox.c", "DaveRuntime.h", "DaveUnity.h", "DaveActivities.h", "DaveCargo.h",
-                 "DaveRestaurant.h", "DaveCatch.h"):
-        shutil.copyfile(MODULE / "native" / name, native / name)
-    (native / "SupportedBuildIdentity.h").write_text(
-        native_header(declaration["supportedBuild"], game_name=declaration["displayName"])
-    )
-    subprocess.run([
-        "xcrun", "clang", "-dynamiclib", "-arch", "arm64", "-std=c11", "-Wall", "-Wextra",
-        "-DMGT_DAVE_DIRECT_FIXTURE",
-        "-I", ROOT / "Native/CommandMailbox", "-I", native, native / "CommandMailbox.c",
-        MODULE / "tests/fixtures/DaveGame.c", "-o", native / "libMGTCommandMailbox.dylib",
-    ], check=True)
+    build_fixture_mailbox(module, declaration, cold=True)
 
     signed_worker = root / "DaveColdWorkerSigned"
     shutil.copy2(worker, signed_worker)
@@ -814,18 +829,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     declaration["supportedBuild"]["originalExecutableSHA256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
     build = declaration["supportedBuild"]
     build["uuid"] = macho_slice_uuid(binary, architecture="arm64", require_filetype=2)
-    native = directory / "native"
-    native.mkdir()
-    for name in ("CommandMailbox.c", "DaveRuntime.h", "DaveUnity.h", "DaveManaged.h", "DaveControls.h",
-                 "DaveActivities.h", "DaveCargo.h", "DaveCombat.h", "DaveDamage.h", "DaveFish.h", "DaveHarpoon.h",
-                 "DaveRestaurant.h", "DaveCatch.h", "DaveProtection.h", "DaveTime.h"):
-        shutil.copyfile(MODULE / "native" / name, native / name)
-    (native / "SupportedBuildIdentity.h").write_text(native_header(build, game_name=declaration["displayName"]))
-    subprocess.run([
-        "xcrun", "clang", "-dynamiclib", "-arch", "arm64", "-std=c11", "-Wall", "-Wextra",
-        "-I", ROOT / "Native/CommandMailbox", "-I", native, native / "CommandMailbox.c",
-        MODULE / "tests/fixtures/DaveGame.c", "-o", native / "libMGTCommandMailbox.dylib",
-    ], check=True)
+    build_fixture_mailbox(directory, declaration, cold=False)
     reference = directory / "dave_the_diver.installed_source_hashes.json"
     reference.write_text(json.dumps({"files": {f"{directory.name}/{binary.name}": build["originalExecutableSHA256"]}}))
     manifest.write_text(json.dumps(declaration))

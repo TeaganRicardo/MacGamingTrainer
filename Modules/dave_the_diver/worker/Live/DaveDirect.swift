@@ -197,13 +197,11 @@ final class DaveDirect {
         #endif
     }
 
+    #if canImport(Darwin)
     func ping() throws -> MailboxReply? {
-        #if canImport(Darwin)
         try endpoint?.ping()
-        #else
-        nil
-        #endif
     }
+    #endif
 
     func locate() throws -> BackendTarget? {
         observedPID = nil
