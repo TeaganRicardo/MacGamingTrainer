@@ -46,6 +46,34 @@ final class DeadCellsWorker: WorkerAdapter {
         let desired: BackendFields
     }
 
+    private struct OfflineProfileReceipt: WorkerResponse {
+        struct Body: Codable {
+            let profiles: [BackendProfileEntry]
+            let shortcuts: BackendFields?
+            let desired: BackendFields?
+            let profileRecoveryPath: String?
+        }
+
+        let reply: WorkerReply
+
+        func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
+            let payload = reply.payload
+            guard let rows = payload["profiles"] as? [[String: Any]] else { throw BackendStorageError.malformed }
+            let profiles = try rows.map { row -> BackendProfileEntry in
+                guard let id = row["id"] as? String, let name = row["name"] as? String,
+                      let updatedAt = row["updatedAt"] as? String else { throw BackendStorageError.malformed }
+                return BackendProfileEntry(id: id, name: name, updatedAt: updatedAt,
+                    newerSchemaVersion: row["newerSchemaVersion"] as? String,
+                    newerPayloadVersion: row["newerPayloadVersion"] as? String,
+                    shortcuts: try (row["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init))
+            }
+            let body = Body(profiles: profiles, shortcuts: try (payload["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init),
+                            desired: try (payload["desired"] as? [String: Any])?.mapValues(BackendValue.init),
+                            profileRecoveryPath: payload["profileRecoveryPath"] as? String)
+            return try TypedWorkerReply(body: body, target: BackendTargetScope(evidence: reply.target)).encode(id: id, identity: identity)
+        }
+    }
+
     func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
@@ -54,7 +82,17 @@ final class DeadCellsWorker: WorkerAdapter {
             let status = try DetachedStatus(connected: false, desired: preferences.desired.mapValues(BackendValue.init))
             return TypedWorkerReply(body: status, target: .observation)
         }
-        return try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+        let params = request.params.mapValues(\.foundation)
+        if let action = SelectedWorkerCommand(rawValue: request.command) {
+            switch action {
+            case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
+                // Conversion occurs after dispatch so an encoding error cannot
+                // turn a committed profile write into an ordinary refusal.
+                return OfflineProfileReceipt(reply: try profileCommand(action, params))
+            default: break
+            }
+        }
+        return try dispatch(request.command, params: params, requestID: request.id)
     }
 
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
