@@ -7,6 +7,7 @@ import argparse
 from itertools import zip_longest
 import json
 import re
+import subprocess
 from pathlib import Path
 import sys
 
@@ -250,6 +251,39 @@ def generated_output_path(path: Path, manifest: dict, spec: CommandContractSpec)
     return frontend / "Generated" / f"{spec.enum_name}.generated.swift"
 
 
+# On a first standalone PR a hand-built editor does not necessarily have a
+# generated value row. Inspect uses of actual numeric Core components, not
+# percentages or multiplication signs in strings, comments or layout math.
+_NUMERIC_CORE_REFERENCES = frozenset({
+    "TrainerPercentField", "TrainerNumberField", "TrainerTimeWarpRow",
+    "TrainerVitalMetricCard", "TrainerAmountMetricCard", "TrainerCounterMetricCard",
+    "TrainerStatMetricCard", "TrainerMultiplierMetricCard",
+})
+
+
+def frontend_numeric_reference(root: Path, frontend: Path) -> str | None:
+    # Only needed for a module that claims no portable fixture. Avoid parsing
+    # anything when a tracked file doesn't even mention a numeric component.
+    tracked = subprocess.check_output(
+        ["git", "ls-files", "-z", "--", str(frontend.relative_to(root))], cwd=root,
+    ).decode().split("\0")
+    for name in tracked:
+        source = root / name
+        if source.suffix != ".swift" or not source.is_file():
+            continue
+        contents = source.read_text(encoding="utf-8")
+        if not any(component in contents for component in _NUMERIC_CORE_REFERENCES):
+            continue
+        parsed = subprocess.run(["swiftc", "-frontend", "-dump-parse", str(source)],
+                                cwd=root, capture_output=True, text=True)
+        if parsed.returncode:
+            raise CommandMetadataError(f"{name}: cannot parse numeric editor uses: {parsed.stderr.strip()}")
+        for ref in re.finditer(r'^\s*\((?:unresolved_decl_ref_expr|unresolved_dot_expr|unresolved_member_expr) [^\n]*?\b(?:name|field)="([^"]+)"', parsed.stdout, flags=re.MULTILINE):
+            if ref[1] in _NUMERIC_CORE_REFERENCES:
+                return f"{name}: {ref[1]}"
+    return None
+
+
 def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec: CommandContractSpec) -> None:
     # Generated value rows cannot opt out. Hand-built catalogs register the
     # existing fixture that enumerates their own declarations.
@@ -264,6 +298,9 @@ def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec:
             raise CommandMetadataError(
                 f"{', '.join(values)}: expected commandContract.portableNumericTest, got no portable numeric fixture."
             )
+        witness = frontend_numeric_reference(root, generated_output_path(manifest, read_json(manifest), spec).parent.parent)
+        if witness is not None:
+            raise CommandMetadataError(f"{witness}: expected commandContract.portableNumericTest for a custom numeric editor, got none.")
         return
     from test_platform import platform_for_test, tracked_tests
     parent = "tests" if scope == "core" else f"Modules/{scope}/tests"
