@@ -2901,6 +2901,54 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                   "reading, saving or reconnecting sent an extra write: " + tail(passiveOffset).joined(separator: ","))
             print("hades_passive_legacy_factors_ok")
 
+            // A previously accepted edit is not a pending intent. A new
+            // connection must observe both paired settings without replay.
+            let acceptedStart = commands().count
+            for (feature, toggle, expected) in [
+                (HadesFeature.moneyMultiplier, HadesFeature.moneyMultiplierEnabled, 1.5),
+                (.resourceMultiplier, .resourceMultiplierEnabled, 1.5),
+            ] {
+                let display = model.completeTextEdit(.feature(feature), text: "150%", changed: true, target: nil) {
+                    _ in fatalError("valid Hades gain edit was rejected")
+                }
+                check(display == "150", "gain edit did not preserve the entered percentage")
+                wait("gain factor acknowledged: " + feature.rawValue) {
+                    !model.busy && model.settings.number(feature) == expected
+                }
+                model.setFeature(toggle, value: true)
+                wait("paired gain switch acknowledged: " + toggle.rawValue) {
+                    !model.busy && model.settings.isEnabled(toggle)
+                }
+            }
+            let accepted = commands().dropFirst(acceptedStart)
+            let expectedFeatureIDs = ["moneyMultiplier", "moneyMultiplierEnabled", "resourceMultiplier", "resourceMultiplierEnabled"]
+            let acceptedParameters = accepted.compactMap { $0["params"] as? [String: Any] }
+            check(tail(acceptedStart) == Array(repeating: "set_feature", count: 4)
+                && acceptedParameters.compactMap { $0["feature"] as? String } == expectedFeatureIDs
+                && acceptedParameters[0]["value"] as? Double == 1.5 && acceptedParameters[1]["value"] as? Bool == true
+                && acceptedParameters[2]["value"] as? Double == 1.5 && acceptedParameters[3]["value"] as? Bool == true,
+                  "the accepted gain settings did not use their own factor and paired switch")
+            let reconnectStart = commands().count
+            try setConnection(false, heroReady: false)
+            model.disconnectFromHost()
+            wait("detach after accepted gain settings") { !model.connected && model.hostActionsEnabled }
+            try setConnection(true, heroReady: true)
+            model.connectFromHost(reason: .manual)
+            wait("reconnect observed accepted gain settings") {
+                model.connected && model.hostActionsEnabled
+                    && model.settings.observedFeature(.moneyMultiplier) == .number(1.5)
+                    && model.settings.observedFeature(.resourceMultiplier) == .number(1.5)
+                    && model.settings.isEnabled(.moneyMultiplierEnabled) && model.settings.isEnabled(.resourceMultiplierEnabled)
+            }
+            for feature in [HadesFeature.moneyMultiplier, .resourceMultiplier] {
+                check(model.completeTextEdit(.feature(feature), text: "150", changed: false, target: nil) {
+                    _ in fatalError("passive gain readback was rejected")
+                } == "150", "reconnect did not display 150% from factor 1.5")
+            }
+            pump(0.05)
+            check(tail(reconnectStart) == ["disconnect", "connect"], "reconnect replayed an accepted gain write")
+            print("hades_accepted_gain_no_replay_ok")
+
             let ammoDuo = model.boons.catalog.first { $0.id == "AmmoBoltTrait" }!
             check(ammoDuo.sourceGroup(language: "en") == "Duo" && ammoDuo.matches("Zeus 闪电"),
                   "Duo group heading or bilingual search failed")

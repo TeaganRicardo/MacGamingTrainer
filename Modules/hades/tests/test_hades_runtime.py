@@ -2712,6 +2712,41 @@ assert(GameState.Resources.Gems == 40, "resourceMultiplierEnabled did not scale 
 AddResource("Gems", 5, "MacGamingTrainer.Hades")
 assert(GameState.Resources.Gems == 45, "trainer-sourced AddResource must not be multiplied")
 
+-- Verify the production reward transforms against independently expected
+-- amounts, not another expression implementing their rounding rule.
+local initialMoney, initialGems = CurrentRun.Money, GameState.Resources.Gems
+runtime.set_feature("moneyMultiplier", 1.5)
+runtime.set_feature("resourceMultiplier", 1.5)
+local function checkRewards(amount, expected)
+  local money, gems = CurrentRun.Money, GameState.Resources.Gems
+  local moneyCount, gemsCount = #addMoneyCalls, #addResourceCalls
+  AddMoney(amount, "RoomReward")
+  AddResource("Gems", amount, "RoomReward")
+  assert(#addMoneyCalls == moneyCount + 1 and addMoneyCalls[#addMoneyCalls].amount == expected
+         and CurrentRun.Money == money + expected, "unexpected native gold reward for " .. amount)
+  assert(#addResourceCalls == gemsCount + 1 and addResourceCalls[#addResourceCalls].amount == expected
+         and GameState.Resources.Gems == gems + expected, "unexpected native Gems reward for " .. amount)
+end
+checkRewards(3, 5)
+checkRewards(0, 0)
+checkRewards(-3, -3)
+runtime.set_feature("moneyMultiplierEnabled", false)
+runtime.set_feature("resourceMultiplierEnabled", false)
+checkRewards(3, 3)
+checkRewards(0, 0)
+checkRewards(-3, -3)
+local disabledGains = runtime.status().features
+assert(disabledGains.moneyMultiplier == 1.5 and disabledGains.resourceMultiplier == 1.5,
+       "disabling a gain multiplier discarded its stored factor")
+runtime.set_feature("moneyMultiplierEnabled", true)
+runtime.set_feature("resourceMultiplierEnabled", true)
+checkRewards(3, 5)
+AddResource("UnknownFixtureResource", 3, "RoomReward")
+assert(addResourceCalls[#addResourceCalls].amount == 3 and GameState.Resources.UnknownFixtureResource == 3,
+       "a resource without a known numeric definition was multiplied")
+GameState.Resources.UnknownFixtureResource = nil
+CurrentRun.Money, GameState.Resources.Gems = initialMoney, initialGems
+
 local locked = runtime.lock_resource("Gems", true)
 assert(locked.resourceLocks.Gems == 45, "lock_resource did not capture current Gems count")
 SpendResource("Gems", 15, "Shop")
