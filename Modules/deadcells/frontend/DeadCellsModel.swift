@@ -375,6 +375,19 @@ final class DeadCellsModel: TrainerHostModel {
         )
     }
 
+    func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
+        guard let command = BackendManagementCommand(rawValue: reply.command), command != .diagnostics,
+              let inventory = reply.decodeManagementResult(DeadCellsProfileSection.OfflineInventory.self),
+              let payload = reply.result else { return false }
+        applyProfileMetadata(payload, inventory: inventory)
+        if reply.isForCurrentTarget {
+            if let desired = payload["desired"] as? [String: Any] { settings.apply(desired) }
+        } else {
+            settings.liveRefresh = nil
+        }
+        return true
+    }
+
     /// A retired target's reply only contributes process-independent metadata.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
         settings.liveRefresh = nil
