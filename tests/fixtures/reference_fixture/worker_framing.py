@@ -82,6 +82,30 @@ def check(root, worker, manifest):
     assert not list(session.glob("payload-*.json"))
 
 
+def check_session_record(root, worker, manifest):
+    """An independent v1 writer exercises the actual worker startup decoder."""
+    session = root / "v1-session"
+    session.mkdir(mode=0o700)
+    directory = session / "session.json"
+    identity = json.loads(manifest.read_bytes())["id"]
+    env = dict(PATH=os.defpath, HOME=str(root), CFFIXED_USER_HOME=str(root), TMPDIR=str(root),
+               MGT_JSONL_SESSION_V1=str(session))
+    valid = {"version": 1, "inlineBytes": 4096, "hostPID": os.getpid()}
+    for record, accepted in [
+        (valid | {"inlineBytes": 1_048_576, "extra": "ignored"}, True),
+        (valid | {"version": 2}, False), (valid | {"hostPID": os.getppid()}, False),
+        (valid | {"inlineBytes": 4095}, False), (valid | {"inlineBytes": 1_048_577}, False),
+        (valid | {"inlineBytes": None}, False),
+    ]:
+        directory.write_text(json.dumps(record))
+        run = subprocess.run([worker, manifest, "--game", identity], env=env, cwd=root,
+                             input=b'{"id":"v1","command":"hello"}\n', capture_output=True, timeout=12)
+        if accepted:
+            assert run.returncode == 0 and json.loads(run.stdout)["ok"], run
+        else:
+            assert run.returncode != 0 and not run.stdout, run
+
+
 def check_error_presentations(root, worker, manifest, keys):
     module = json.loads(manifest.read_bytes())
     session = root / "presentation-session"
@@ -115,5 +139,6 @@ if __name__ == "__main__":
         root = Path(folder).resolve()
         worker, manifest = (Path(arg).resolve() for arg in sys.argv[1:3])
         check(root, worker, manifest)
+        check_session_record(root, worker, manifest)
         if len(sys.argv) == 4:
             check_error_presentations(root, worker, manifest, set(json.loads(Path(sys.argv[3]).read_bytes())))

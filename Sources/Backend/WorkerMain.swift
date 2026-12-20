@@ -6,12 +6,6 @@ import Darwin
 import Glibc
 #endif
 
-private struct SessionConfiguration: Decodable {
-    let version: Int
-    let inlineBytes: Int
-    let hostPID: Int32
-}
-
 @main
 enum WorkerMain {
     // BackendProcess.stop closes stdin and sends SIGTERM concurrently. Keep
@@ -47,9 +41,9 @@ enum WorkerMain {
             throw WorkerFailure.invalid("Selected module does not match the worker.")
         }
         let root = URL(fileURLWithPath: directory, isDirectory: true)
-        let config = try JSONDecoder().decode(SessionConfiguration.self,
+        let config = try JSONDecoder().decode(BackendSessionConfiguration.self,
             from: Data(contentsOf: root.appendingPathComponent("session.json")))
-        guard config.version == 1, (4096...1_048_576).contains(config.inlineBytes), config.hostPID == getppid() else {
+        guard config.matches(parentPID: getppid()) else {
             throw WorkerFailure.invalid("Invalid private JSONL session configuration.")
         }
         let channel = try BackendFileChannel(directory: root, inlineBytes: config.inlineBytes)

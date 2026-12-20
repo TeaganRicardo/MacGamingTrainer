@@ -81,6 +81,26 @@ package struct BackendTypedParameters: Sendable {
     }
 }
 
+/// V1 startup record shared by the separate Host and worker processes.
+struct BackendSessionConfiguration: Codable {
+    static let currentVersion = 1
+    static let supportedInlineBytes = 4_096...1_048_576
+
+    let version: Int
+    let inlineBytes: Int
+    let hostPID: Int32
+
+    init(inlineBytes: Int, hostPID: Int32) {
+        version = Self.currentVersion
+        self.inlineBytes = inlineBytes
+        self.hostPID = hostPID
+    }
+
+    func matches(parentPID: Int32) -> Bool {
+        version == Self.currentVersion && Self.supportedInlineBytes.contains(inlineBytes) && hostPID == parentPID
+    }
+}
+
 struct BackendHello: Codable {
     let backendVersion: String
     let hostProtocolVersion: Int
