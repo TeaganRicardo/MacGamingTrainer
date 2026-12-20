@@ -43,18 +43,13 @@ All measurements below were collected on Apple Silicon (`macOS 27.0.1`, Build `2
 | Independent runtime Mac without Xcode (`CLT only`) | Unverified | The build host had Xcode. Record CLT, Rosetta where applicable, and other prerequisites separately. |
 | Independent runtime Mac without Xcode or CLT | Unverified | No relocated signed archive was verified in this environment. |
 | Developer ID signed and notarized archive | Not produced by the current workflow | Local archives were signed ad hoc. The [release workflow](../../../.github/workflows/release.yml) verifies a fresh extraction of the ad-hoc signed build and publishes that ZIP unchanged; it does not add Developer ID signing or notarization. |
-| Real installed Hades II Steam game process | Preliminary check only | The [earlier owner-approved check](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1488#issuecomment-7729358515) covered one session on a separately built worker, not the shipped Swift selection in a signed unified ZIP. Full workflows and matched Game Mode/performance checks remain under [#1509](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509) and [#1725](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1725). |
+| Real installed Hades II Steam game process | Signed unified candidate, partial in-run pass | [#1793](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1793) records owner-run qualification for [#1725](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1725) on the exact signed December ZIP below. This supersedes the earlier separate-worker smoke as the best candidate evidence. It is not a matched diagnostic/unified workflow, a newer published release, or an independent clean-Mac result. |
 
 ## Offline data rollback
 
 This is the source compatibility check from [#1667](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1667). For the separate release-archive check and the later pre-migration backup from [#1687](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1687), see [offline release rollback](offline-release-rollback.md).
 
-On macOS, run [the opt-in fixture](../tests/hades2_offline_rollback.py) with a separate checkout of the parent of #1648:
-
-```sh
-git worktree add --detach ../mgt-before-hades2-switch 896282642617025184940cc90fb443c4172999c6
-python3 Modules/hades2/tests/hades2_offline_rollback.py ../mgt-before-hades2-switch
-```
+This comparison used a pre-switch Python checkout. [#1944](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1944) retired the opt-in comparator with the Python backend, so the recorded run below is historical, not a check available on current `main`.
 
 At `b6788a0f`, the Host received 44 successful replies across six sequential worker sessions. Each case shared one disposable home across Swift → pre-switch Python → Swift. The workers loaded each other's profiles and shortcuts after changing the active preference to the opposite value. Both selected and opened `Profile2_Temp.sav` with the expected SHA-256 when its validation marker was one nanosecond newer than the main file.
 
