@@ -381,7 +381,8 @@ for line in sys.stdin:
     if command == "catalog":
         result = json.loads((folder / "catalog.json").read_text())
     elif command == "load_profile" and state.get("editTransitionFixture"):
-        state["features"].update(damageMultiplier=3, gameSpeed={"desired": 2.0, "actual": 2.0, "active": True})
+        speed = 8.0 if params.get("name") == "Wide Speed" else 2.0
+        state["features"].update(damageMultiplier=3, gameSpeed={"desired": speed, "actual": speed, "active": True})
         state.update(fishingChance=30.0, chaosGateChance=25.0)
         (folder / "state.json").write_text(json.dumps(state))
         result = {**state, "profiles": profiles}
@@ -1580,6 +1581,100 @@ private func pump(_ seconds: TimeInterval = 0.05) {
 
         if journey == "speed_transition" {
             try modifyState { $0["editTransitionFixture"] = true }
+            // Mount the production Hades I control; the peer only echoes
+            // canned reads and acknowledged factor writes. No game is opened.
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            enableNativeAccessibility()
+            let locale = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            locale.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix,
+                                               resolver: HadesGameModule.presentationText)
+            let host = NSHostingView(rootView: HadesCommonControlsSection(model: model)
+                .environmentObject(locale).trainerTheme(.standard))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 780),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.contentView = nil; window.close() }
+
+            func speedField() -> NSTextField? {
+                host.layoutSubtreeIfNeeded()
+                let label = locale.string("host.percent.accessibility", arguments: [locale.string("hades.gameSpeed")])
+                func find(_ view: NSView) -> NSTextField? {
+                    if let field = view as? NSTextField, field.accessibilityLabel() == label { return field }
+                    return view.subviews.lazy.compactMap(find).first
+                }
+                return find(host)
+            }
+            func speedSlider() -> NativeAccessibilityControl? {
+                namedNativeControl(host, role: "AXSlider", name: locale.string("hades.gameSpeed"))
+            }
+            func speedDescription() -> String? {
+                speedSlider()?.object.perform(NSSelectorFromString("accessibilityValueDescription"))?.takeUnretainedValue() as? String
+            }
+            func typeSpeed(_ input: String) -> NSTextView {
+                guard let field = speedField(), window.makeFirstResponder(field),
+                      let editor = field.currentEditor() as? NSTextView else { fatalError("Could not focus native Hades I speed") }
+                editor.insertText(input, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+                return editor
+            }
+            func speedWrites() -> [Double] {
+                commands().compactMap { request in
+                    guard request["command"] as? String == "set_feature",
+                          let params = request["params"] as? [String: Any],
+                          params["feature"] as? String == "gameSpeed" else { return nil }
+                    return params["value"] as? Double
+                }
+            }
+            var expectedWrites = speedWrites()
+            model.loadProfile("Wide Speed")
+            for (language, label) in [(TrainerPresentationLanguage.en, "Game Speed, percent"), (.zhCN, "游戏速度，百分比")] {
+                locale.language = language
+                wait("old 800% Profile remains readable beyond the positive slider range in " + language.rawValue) {
+                    !model.busy && model.settings.number(.gameSpeed) == 8
+                        && speedField()?.accessibilityLabel() == label && speedField()?.stringValue == "800"
+                        && speedDescription() == "800%"
+                }
+            }
+            check(speedWrites() == expectedWrites, "passive Profile/localization rewrote speed")
+            let inputs: [(String, Double)] = [("25%", 0.25), ("112.5%", 1.125), ("236%", 2.36),
+                                              ("0%", 0), ("1000%", 10), ("100%", 1)]
+            for (text, factor) in inputs {
+                typeSpeed(text).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+                expectedWrites.append(factor)
+                wait("native Hades I input keeps exact " + text) {
+                    !model.busy && model.settings.number(.gameSpeed) == factor && speedDescription() == text
+                        && speedWrites() == expectedWrites
+                }
+            }
+            typeSpeed("1001%").doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            wait("speed outside the typed range is rejected") {
+                speedField()?.stringValue == "100" && speedField()?.accessibilityHelp()
+                    == locale.string("host.percent.range", arguments: ["0", "1000"])
+            }
+            typeSpeed("236%").doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            wait("cancel restores native Hades I speed without a write") {
+                speedField()?.stringValue == "100" && speedDescription() == "100%" && speedWrites() == expectedWrites
+            }
+            let slider = speedSlider()!.object
+            let increment = NSSelectorFromString("accessibilityPerformIncrement")
+            typealias Increment = @convention(c) (AnyObject, Selector) -> Bool
+            _ = unsafeBitCast(slider.method(for: increment), to: Increment.self)(slider, increment)
+            expectedWrites.append(1.1)
+            wait("native Hades I slider advances one ten-point step") {
+                !model.busy && speedDescription() == "110%" && speedWrites() == expectedWrites
+            }
+            for desired in [1.2, 1.3] {
+                model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+                expectedWrites.append(desired)
+                wait("repeated shortcut advances one ten-point step") {
+                    !model.busy && model.settings.number(.gameSpeed) == desired && speedWrites() == expectedWrites
+                }
+            }
+            model.disableAll()
+            wait("reset returns to 100% and does not submit another speed edit") {
+                !model.busy && model.settings.number(.gameSpeed) == 1 && speedDescription() == "100%"
+                    && speedWrites() == expectedWrites
+            }
             // Hold the production pointer state and the Hades binding a
             // mounted row hands to the slider. Deliver the pending release
             // explicitly, even if the UI would have already cancelled it.
@@ -1609,12 +1704,16 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             }
             let profileStart = commands().count
             let releaseProfileDrag = holdDrag(to: 0)
+            let retiredTextEditor = typeSpeed("236%")
             model.loadProfile("Fixture")
             wait("profile loaded while drag is held") {
                 !model.busy && tail(profileStart) == ["load_profile"] && model.settings.number(.gameSpeed) == 2
             }
             releaseProfileDrag()
-            wait("profile-crossing release settled") { !model.busy }
+            retiredTextEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            wait("profile change retires both pointer and text drafts") {
+                !model.busy && speedDescription() == "200%" && speedField()?.currentEditor() == nil
+            }
             if tail(profileStart) != ["load_profile"] || model.settings.number(.gameSpeed) != 2 {
                 staleWrites.append("profile: \(tail(profileStart)), speed=\(model.settings.number(.gameSpeed))")
             }
@@ -1667,6 +1766,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             wait("independent profile reply settled") {
                 freshProfile == true && model.profileSection.entries.contains { $0.name == "Independent Profile" }
             }
+            print("hades_native_speed_percent_ok")
             print("hades_speed_drag_transition_ok")
             stopBackend()
             return
