@@ -297,9 +297,12 @@ contents and Core's retained original/recovery marker. The old mailbox test
 still imports legacy Core helpers. Passing portable Core does not cover
 these macOS UI or mailbox journeys or the game tests.
 
-**Hades II (#1529, deferred).** The three test-helper-only candidates are
-`test_offline_replay` via shared framing, `hades2_worker_connect` via
-`hades2_adapter_fixture`, and `fixtures/speed_worker` via `prewarm_worker`.
+**Hades II (#1529, retired legacy Python differential helpers).** The
+remaining Swift-worker contracts live in `test_hades2_worker_reads.py` and
+`hades2_session_contract.py`; the Python-backend oracle helpers
+(`hades2_adapter_fixture`, `hades2_recorded_reads`, `hades2_owned_mailbox`,
+`hades2_recovery_oracle`, `hades2_worker_scan`, `fixtures/speed_worker`, and
+`prewarm_worker`) were deleted with the legacy backend (#1728).
 Retain the scripted cases from #1483/#1519 and scoped #1521 recovery evidence:
 generation and bilingual page invalidation, confirmed receipt vs failed readback,
 lost acknowledgement and speed cleanup. Move physical Save key order and

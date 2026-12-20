@@ -31,10 +31,10 @@ def fixture_text(root):
         )
 
 
-def run(root, mode, *, journey=None):
-    worker, entry = ((sys.executable, FIXTURES / "hades2_recorded_reads.py")
-                     if mode == "python" else (root / "worker", root / "module.json"))
-    launch_fixture([str(root / "host"), FixtureWorker(str(worker)), str(entry), str(root), mode],
+def run(root, mode="swift", *, journey=None):
+    if mode != "swift":
+        raise ValueError(f"Retired worker mode: {mode!r}")
+    launch_fixture([str(root / "host"), FixtureWorker(str(root / "worker")), str(root / "module.json"), str(root), mode],
                    env=dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root)),
                    journey=journey or "hades2.worker_reads." + mode, provisional=True, check=True, capture_output=True)
     return json.loads((root / (mode + ".json")).read_bytes())

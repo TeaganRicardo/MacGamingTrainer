@@ -78,7 +78,6 @@ at that interpreter), select one fixed sequence without a worker or input file:
 
 ```sh
 python3 Tools/run_backend.py --scenario reference-recovery
-python3 Tools/run_backend.py --scenario hades2-journey
 ```
 
 Each case owns its disposable home, target generations and logical clock.

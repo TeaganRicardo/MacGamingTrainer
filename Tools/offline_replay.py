@@ -10,7 +10,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = {
     "reference-recovery": ROOT / "tests/reference_replay.py",
-    "hades2-journey": ROOT / "Modules/hades2/tests/replay_journey.py",
 }
 
 
