@@ -269,4 +269,63 @@ final class DaveLive {
         guard result.accepted else { throw WorkerFailure("not_ready", "daveTheDiver.status.waiting") }
         return reply(pid: target.lifetime.pid)
     }
+
+    func listItems(params: [String: Any]) throws -> WorkerReply {
+        let group = params["group"] as? String
+        let search = params["search"] as? String
+        if let raw = params["group"], !(raw is String) {
+            throw WorkerFailure.invalid("Invalid item group filter.")
+        }
+        if let raw = params["search"], !(raw is String) {
+            throw WorkerFailure.invalid("Invalid item search filter.")
+        }
+        guard params.keys.allSatisfy({ $0 == "group" || $0 == "search" }) else {
+            throw WorkerFailure.invalid("Unexpected list_items parameter.")
+        }
+        guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
+              target.lifetime.same(owner.lifetime) else { throw Self.unavailable }
+        guard session.ready else { throw Self.unknown }
+        var request: [String: Any] = ["cmd": "list_items"]
+        if let group, !group.isEmpty { request["group"] = group }
+        if let search, !search.isEmpty { request["search"] = search }
+        let response = try direct.exchangeJSON(request)
+        guard response["ok"] as? Bool == true else {
+            let code = response["error"] as? String ?? "not_ready"
+            if code == "not_ready" { throw WorkerFailure("not_ready", "daveTheDiver.status.waiting") }
+            throw WorkerFailure.invalid("Item query rejected.")
+        }
+        let items = response["items"] as? [[String: Any]] ?? []
+        return WorkerReply(["items": items], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
+    }
+
+    func setItemCount(params: [String: Any]) throws -> WorkerReply {
+        guard params.count == 3,
+              let idNum = params["item_id"] as? NSNumber, CFGetTypeID(idNum) != CFBooleanGetTypeID(),
+              let itemID = Int(exactly: idNum.doubleValue), itemID > 0,
+              let kind = params["kind"] as? String, kind == "ingredient" || kind == "item",
+              let countNum = params["count"] as? NSNumber, CFGetTypeID(countNum) != CFBooleanGetTypeID(),
+              let count = Int(exactly: countNum.doubleValue), (0...999999).contains(count) else {
+            throw WorkerFailure.invalid("Invalid set_item_count parameters.")
+        }
+        guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
+              target.lifetime.same(owner.lifetime) else { throw Self.unavailable }
+        guard session.ready else { throw Self.unknown }
+        let response = try direct.exchangeJSON([
+            "cmd": "set_item_count",
+            "item_id": itemID,
+            "kind": kind,
+            "count": count
+        ])
+        guard response["ok"] as? Bool == true else {
+            let code = response["error"] as? String ?? "not_ready"
+            if code == "not_ready" { throw WorkerFailure("not_ready", "daveTheDiver.status.waiting") }
+            throw WorkerFailure.invalid("Item count update rejected.")
+        }
+        return WorkerReply([
+            "ok": true,
+            "item_id": response["item_id"] ?? itemID,
+            "previous_count": response["previous_count"] ?? 0,
+            "new_count": response["new_count"] ?? count
+        ], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
+    }
 }

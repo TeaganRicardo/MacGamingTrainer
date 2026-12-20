@@ -17,6 +17,11 @@ final class DaveTheDiverModel: TrainerHostModel {
     private(set) var settingsAvailable = true
     @ObservationIgnored private var runtimeLog = DaveRuntimeLog()
     var numericControlsExpanded = false
+    var itemsExpanded = false
+    var selectedItemGroup = ""
+    var itemSearchQuery = ""
+    private(set) var liveItems: [DaveLiveItem] = []
+    private(set) var itemsLoading = false
     private(set) var values: [DaveValue: Double] = [:]
     private(set) var maxWasabi = 0.0
     private(set) var baseRounds: Double = 0
@@ -151,6 +156,8 @@ final class DaveTheDiverModel: TrainerHostModel {
         maxWasabi = 0
         baseRounds = 0
         scene = nil
+        liveItems = []
+        itemsLoading = false
         editGeneration &+= 1
     }
 
@@ -319,6 +326,66 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     var disableAllReason: TrainerTextToken? { unavailableReason(.disableAll) }
+
+    var itemsUnavailableReason: TrainerTextToken? {
+        if !connected { return .init(key: "daveTheDiver.status.unavailable") }
+        return unavailableReason(.listItems)
+    }
+
+    var filteredLiveItems: [DaveLiveItem] {
+        let query = itemSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return liveItems.filter { item in
+            if !selectedItemGroup.isEmpty && item.group != selectedItemGroup { return false }
+            if query.isEmpty { return true }
+            return item.textID.lowercased().contains(query) || String(item.itemID).contains(query)
+        }
+    }
+
+    func loadItems() {
+        guard itemsUnavailableReason == nil, !itemsLoading else { return }
+        itemsLoading = true
+        let target = services.targetObservation
+        var params: [String: Any] = [:]
+        if !selectedItemGroup.isEmpty { params["group"] = selectedItemGroup }
+        let query = itemSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty { params["search"] = query }
+        services.session.send(
+            DaveTheDiverCommand.listItems, connected: true, params: params,
+            operation: "daveTheDiver.items.refresh", announceSuccess: false,
+            reply: { [weak self] reply in
+                guard let self, target == services.targetObservation else { return }
+                let rows = (reply.result?["items"] as? [[String: Any]]) ?? []
+                liveItems = rows.compactMap(DaveLiveItem.init(dictionary:))
+            },
+            completion: { [weak self] _ in
+                self?.itemsLoading = false
+            }
+        )
+    }
+
+    func setItemCount(_ item: DaveLiveItem, count: Int) {
+        guard itemsUnavailableReason == nil, unavailableReason(.setItemCount) == nil,
+              (0...999999).contains(count) else { return }
+        let target = services.targetObservation
+        services.session.send(
+            DaveTheDiverCommand.setItemCount, connected: true,
+            params: ["item_id": item.itemID, "kind": item.kind, "count": count],
+            operation: "daveTheDiver.items.apply", announceSuccess: false,
+            reply: { [weak self] reply in
+                guard let self, target == services.targetObservation,
+                      reply.result?["ok"] as? Bool == true,
+                      let updated = reply.result?["new_count"] as? Int else { return }
+                if let index = liveItems.firstIndex(where: { $0.id == item.id }) {
+                    let old = liveItems[index]
+                    liveItems[index] = DaveLiveItem(dictionary: [
+                        "item_id": old.itemID, "kind": old.kind, "group": old.group,
+                        "text_id": old.textID, "count": updated, "max_count": old.maxCount,
+                        "is_use": old.isUse
+                    ]) ?? old
+                }
+            }
+        )
+    }
 
     func toggleLock(_ key: DaveValue) {
         guard connected, let scene, scene.ready, valueReason(key) == nil, unavailableReason(.setLock) == nil else { return }

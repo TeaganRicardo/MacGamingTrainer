@@ -17,6 +17,8 @@ enum DaveTheDiverCommand: String, TrainerCommandContract {
     case setFeature = "set_feature"
     case setLock = "set_lock"
     case setGameSpeed = "set_game_speed"
+    case listItems = "list_items"
+    case setItemCount = "set_item_count"
 
     var timeout: TimeInterval {
         switch self {
@@ -37,7 +39,7 @@ enum DaveTheDiverCommand: String, TrainerCommandContract {
 
     var requiresTargetOwnership: Bool {
         switch self {
-        case .prepare, .restore, .launch, .connect, .disconnect, .disableAll, .resetDesired, .setValue, .setFeature, .setLock, .setGameSpeed: return true
+        case .prepare, .restore, .launch, .connect, .disconnect, .disableAll, .resetDesired, .setValue, .setFeature, .setLock, .setGameSpeed, .setItemCount: return true
         default: return false
         }
     }
