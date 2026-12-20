@@ -81,13 +81,34 @@ runtime.set_feature("fullHealth", false)
 Damage(unit, { DamageAmount = 10 })
 assert(unit.Health == unit.MaxHealth - 10)
 unit.IncomingDamageModifiers = { { Name = "NativeProtection", GlobalMultiplier = 0.7 } }
-runtime.set_feature("incomingDamageMultiplier", 0.2)
-assert(#unit.IncomingDamageModifiers == 2 and unit.IncomingDamageModifiers[2].GlobalMultiplier == 0.2)
+local function effectiveIncoming(base)
+  for _, modifier in ipairs(unit.IncomingDamageModifiers) do base = base * modifier.GlobalMultiplier end
+  return base
+end
+runtime.set_feature("incomingDamageMultiplier", 0.5)
+assert(#unit.IncomingDamageModifiers == 2 and unit.IncomingDamageModifiers[2].GlobalMultiplier == 0.5)
+assert(effectiveIncoming(100) == 35, "50% did not halve eligible damage after native protection")
 Save()
 assert(#savedState.run.Hero.IncomingDamageModifiers == 1 and #unit.IncomingDamageModifiers == 2,
   "temporary damage projection entered native save or was lost after saving")
+runtime.set_feature("incomingDamageMultiplier", 1.5)
+assert(#unit.IncomingDamageModifiers == 2 and effectiveIncoming(100) == 105,
+  "new incoming factor compounded with the earlier one or discarded native protection")
 runtime.set_feature("incomingDamageMultiplier", 1)
-assert(unit.IncomingDamageModifiers[2] == nil and unit.IncomingDamageModifiers[1].Name == "NativeProtection")
+assert(#unit.IncomingDamageModifiers == 1 and unit.IncomingDamageModifiers[1].Name == "NativeProtection"
+  and effectiveIncoming(100) == 70, "neutral incoming damage did not retain the original protection")
+
+local function expectPeriods(charge, duration)
+  assert(math.abs(unit.properties.ChargeTime - charge) < 1e-8, "wrong final attack charge time")
+  assert(math.abs(unit.properties.Duration - duration) < 1e-8, "wrong final attack duration")
+end
+expectPeriods(2, 0.4)
+runtime.set_feature("attackSpeedMultiplier", 2)
+expectPeriods(1, 0.2)
+runtime.set_feature("attackSpeedMultiplier", 4)
+expectPeriods(0.5, 0.1)
+runtime.set_feature("attackSpeedMultiplier", 1)
+expectPeriods(2, 0.4)
 runtime.set_feature("infiniteAmmo", true)
 ammo.RangedWeapon, ammo.GunWeapon = 0, 0
 UpdateAmmoUI({ Ammo = 0 }); UpdateGunUI({ Ammo = 0 })
