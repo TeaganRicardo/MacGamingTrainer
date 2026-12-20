@@ -94,12 +94,21 @@ def prepare(work):
                        "CFBundleName": "Workbench Speech", "CFBundlePackageType": "APPL",
                        "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "LSMinimumSystemVersion": "27.0",
                        "NSPrincipalClass": "NSApplication"}, info)
-    compile_swift_test(games=games, output=executable, harness_sources=[
+    staging = work / "staged-workbench"
+    staging.mkdir()
+    # The shared compiler stages game data alongside its binary for ordinary
+    # CLI fixtures. A signed .app may only keep executable code in MacOS/.
+    test_binary = staging / executable.name
+    compile_swift_test(games=games, output=test_binary, harness_sources=[
         ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
         ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
         Path(__file__).with_name("WorkbenchSpeechHost.swift"),
     ])
+    shutil.copy2(test_binary, executable)
+    if (staging / "Modules").is_dir():
+        shutil.copytree(staging / "Modules", resources / "Modules", dirs_exist_ok=True)
     subprocess.run(["codesign", "--force", "--sign", "-", str(app.parent)], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", str(app.parent)], check=True)
 
 
 if __name__ == "__main__":
