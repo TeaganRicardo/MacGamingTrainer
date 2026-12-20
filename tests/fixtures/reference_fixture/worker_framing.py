@@ -82,6 +82,36 @@ def check(root, worker, manifest):
     assert not list(session.glob("payload-*.json"))
 
 
+def check_descriptors(root, worker, manifest):
+    """Only an exact v1 file control can consume its file and dispatch."""
+    session = root / "descriptor-session"
+    session.mkdir(mode=0o700)
+    (session / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=4096, hostPID=os.getpid())))
+    identity = json.loads(manifest.read_bytes())["id"]
+    env = dict(PATH=os.defpath, HOME=str(root), CFFIXED_USER_HOME=str(root), TMPDIR=str(root),
+               MGT_JSONL_SESSION_V1=str(session))
+    name = "payload-" + "a" * 32 + ".json"
+    file = session / name
+    body = b'{"id":"file-connect","command":"connect"}'.ljust(4500)
+    file.write_bytes(body)
+    valid = dict(id="file-connect", type="mgt.file", file=name, bytes=len(body))
+    controls = [valid | {"bytes": value} for value in (4500.0, "4500", True, 4095, 2**64 - 1)]
+    controls += [valid | {"extra": "not a v1 member"}, {key: value for key, value in valid.items() if key != "bytes"}]
+    transcript = [*controls, {"id": "before-file", "command": "status"}, valid, {"id": "after-file", "command": "status"}]
+    run = subprocess.run([worker, manifest, "--game", identity], env=env, cwd=root,
+                         input=b"".join(json.dumps(item).encode() + b"\n" for item in transcript),
+                         capture_output=True, check=True, timeout=12)
+    receipts = [json.loads(line) for line in run.stdout.splitlines()]
+    assert len(receipts) == len(transcript) and [row["id"] for row in receipts] == [item["id"] for item in transcript]
+    for reply in receipts[:len(controls)]:
+        assert not reply["ok"] and reply["error"]["code"] == "invalid_request", reply
+        assert reply["error"]["diagnostic"] == "Invalid private message descriptor.", reply
+    initial, attached, final = receipts[-3:]
+    assert initial["ok"] and initial["result"]["connected"] is False
+    assert attached["ok"] and final["ok"] and final["result"]["connected"] is True
+    assert not file.exists()
+
+
 def check_session_record(root, worker, manifest):
     """An independent v1 writer exercises the actual worker startup decoder."""
     session = root / "v1-session"
@@ -140,5 +170,6 @@ if __name__ == "__main__":
         worker, manifest = (Path(arg).resolve() for arg in sys.argv[1:3])
         check(root, worker, manifest)
         check_session_record(root, worker, manifest)
+        check_descriptors(root, worker, manifest)
         if len(sys.argv) == 4:
             check_error_presentations(root, worker, manifest, set(json.loads(Path(sys.argv[3]).read_bytes())))

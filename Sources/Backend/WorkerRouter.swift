@@ -32,9 +32,9 @@ final class WorkerRouter {
             id: id, identity: identity, targetScope: target, state: evidence, outcome: .failure(detail)))
     }
 
-    static func validID(_ value: Any?) -> String? {
-        guard let id = value as? String, (1...128).contains(id.unicodeScalars.count) else { return nil }
-        return id
+    // Modules also validate IDs for their own adapter receipts.
+    static func validID(_ value: String?) -> String? {
+        BackendInboundRequest.validatedName(value)
     }
 
     /// JSON encoders may write 1.0 as 1. Record numeric kinds in the same
@@ -58,13 +58,19 @@ final class WorkerRouter {
         return data
     }
 
-    func route(_ request: [String: Any], payload: Data? = nil) throws -> Data {
-        guard let id = Self.validID(request["id"]) else {
+    // In-process fixture adapters can still supply their locally constructed
+    // dictionaries. WorkerMain sends only token-aware typed ingress.
+    func route(_ fields: [String: Any]) throws -> Data {
+        try route(BackendInboundRequest(fields: fields.mapValues(BackendValue.init)))
+    }
+
+    func route(_ request: BackendInboundRequest, payload: Data? = nil) throws -> Data {
+        guard let id = request.id else {
             return try errorReply(nil, .invalid("request id must be a UTF-8 string of 1 to 128 characters"))
         }
         let key = Data(id.utf8)
         let wideIntegers = try payload.flatMap { try WideSaveIntegers(request, payload: $0) }
-        let fields = try request.mapValues(BackendValue.init)
+        let fields = request.fields
         var stamp = try fingerprint(fields)
         if let wideIntegers {
             stamp.append(0)
@@ -78,11 +84,11 @@ final class WorkerRouter {
             adapter.replyReplayed()
             return previous.reply
         }
-        guard let command = Self.validID(request["command"]) else {
+        guard let command = request.command else {
             return try errorReply(id, .invalid("command must be a non-empty string of at most 128 characters"),
                                   state: adapter.stateForError())
         }
-        guard case .object(let params) = fields["params"] ?? .object([:]) else {
+        guard let params = request.parameters else {
             return try errorReply(id, .invalid("params must be a JSON object"), state: adapter.stateForError())
         }
         let reply: Data
@@ -149,11 +155,12 @@ private struct WideSaveIntegers {
         return result
     }
 
-    init?(_ request: [String: Any], payload: Data) throws {
-        let command = request["command"] as? String
-        query = command == "save_editor_query" && (request["params"] as? [String: Any])?["domain"] as? String == "advanced"
+    init?(_ request: BackendInboundRequest, payload: Data) throws {
+        let command = request.command
+        query = command == "save_editor_query" && request.parameters?["domain"] == .string("advanced")
         guard query || command == "save_editor_stage" else { return nil }
-        let inputs = Self.numbers(request, query: query)
+        // This compatibility witness only applies to legacy Save Editor codecs.
+        let inputs = Self.numbers(request.fields.mapValues(\.foundation), query: query)
         let wide = inputs.indices.filter {
             abs(inputs[$0].doubleValue) >= 0x1p63 && String(cString: inputs[$0].objCType) == "d"
         }
