@@ -31,11 +31,28 @@ static uint32_t *ruleWords[RULE_COUNT];
 static bool ruleOwned[RULE_COUNT];
 static DaveFlags blockedRules;
 
+#ifdef __APPLE__
+#include <mach-o/getsect.h>
+
+// In this build Unity stores its generated methods separately from __text.
+static void bindRuleSection(const struct mach_header_64 *h) {
+    unsigned long size = 0;
+    uint8_t *text = getsectiondata(h, "__TEXT", "il2cpp", &size);
+    if (!text || size < 4) return;
+    uint32_t *bound[RULE_COUNT];
+    for (unsigned n = 0; n < RULE_COUNT; n++) {
+        uintptr_t address = (uintptr_t)h + rules[n].offset;
+        if (address < (uintptr_t)text || address - (uintptr_t)text > size - 4) return;
+        bound[n] = (uint32_t *)address;
+    }
+    memcpy(ruleWords, bound, sizeof(bound));
+}
+#endif
+
 #ifdef DAVE_RULE_FIXTURE
 static bool commitRuleGroup(unsigned first, unsigned end, bool enable);
 #else
 #include <mach-o/dyld.h>
-#include <mach-o/getsect.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <libkern/OSCacheControl.h>
@@ -58,16 +75,7 @@ static void bindGameRules(void) {
             p += lc->cmdsize;
         }
         if (!verified) return;
-        unsigned long size = 0;
-        uint8_t *text = getsectiondata(h, "__TEXT", "__text", &size);
-        if (!text || size < 4) return;
-        uint32_t *bound[RULE_COUNT];
-        for (unsigned n = 0; n < RULE_COUNT; n++) {
-            uintptr_t address = (uintptr_t)h + rules[n].offset;
-            if (address < (uintptr_t)text || address - (uintptr_t)text > size - 4) return;
-            bound[n] = (uint32_t *)address;
-        }
-        memcpy(ruleWords, bound, sizeof(bound));
+        bindRuleSection(h);
         return;
     }
 }

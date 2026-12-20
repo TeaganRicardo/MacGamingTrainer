@@ -250,6 +250,35 @@ static void restaurant(Scene *scene) {
     assert(customers[2].rate == 1);
 }
 
+#ifdef __APPLE__
+// Exercise section lookup before the simulated rules supply their own words.
+// Only compare addresses here. This synthetic image contains no game code.
+static void ruleSections(void) {
+    struct {
+        struct mach_header_64 header;
+        struct segment_command_64 text;
+        struct section_64 sections[2];
+    } image = {
+        .header = {.magic = MH_MAGIC_64, .cputype = CPU_TYPE_ARM64, .filetype = MH_DYLIB,
+                   .ncmds = 1, .sizeofcmds = sizeof(image.text) + sizeof(image.sections)},
+        .text = {.cmd = LC_SEGMENT_64, .cmdsize = sizeof(image.text) + sizeof(image.sections),
+                 .segname = "__TEXT", .vmsize = 0x8fd0000, .nsects = 2},
+        .sections = {
+            {.sectname = "__text", .segname = "__TEXT", .addr = 0x988, .size = 0x9f2dd8},
+            {.sectname = "il2cpp", .segname = "__TEXT", .addr = 0x9f3760, .size = 4}
+        }
+    };
+    bindRuleSection(&image.header);
+    for (unsigned i = 0; i < RULE_COUNT; i++) assert(!ruleWords[i]);
+    image.sections[1].size = 0x752d2b4;
+    bindRuleSection(&image.header);
+    for (unsigned i = 0; i < RULE_COUNT; i++) {
+        assert((uintptr_t)ruleWords[i] == (uintptr_t)&image.header + rules[i].offset);
+        ruleWords[i] = NULL;
+    }
+}
+#endif
+
 static uint32_t simulated[RULE_COUNT];
 static int failGroup = -1, writes;
 
@@ -321,6 +350,9 @@ int main(void) {
     scene.owner[GOLD] = allocate(NULL);
     cargo(&scene);
     restaurant(&scene);
+#ifdef __APPLE__
+    ruleSections();
+#endif
     catches(&scene);
     fishingBindings();
     guardBindings();

@@ -162,8 +162,14 @@ switch. No game bundle or save file is patched.
   services the mailbox, scene lifetime and unrelated controls. Neither
   rule scans cargo or periodically rewrites a supply.
 
-The offline checks exercise the control policy and simulated rule storage.
-Static comparison confirmed all seven original calculations on this build.
+In the 2026-12-20 13:39 UTC session (3bee7134), Perfect Catches stayed
+requested during the dive but never appeared in the available or active
+sets, including after toggling it at 13:52:39. The original fixture supplied
+rule addresses directly. The real lookup checked `__TEXT,__text`, while
+all seven calculations live in `__TEXT,il2cpp`. Both switches shared this
+lookup. Replaying it on a read-only mapping of the installed ARM64 image
+found zero matches before the fix and seven afterwards. The macOS fixture
+now checks both a truncated section and the supported two-section layout.
 Actual in-process activation, visible popups and kitchen behavior still
 require game testing. Start with a fresh game process when changing helpers.
 
