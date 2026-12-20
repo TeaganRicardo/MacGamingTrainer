@@ -555,6 +555,77 @@ eq(M.damageMultiplier, 1, "damageMultiplier failed to roll back after guard erro
 UpdateTimers = originalUpdateTimers
 eq(CalculateDamageMultipliers(CurrentRun.Hero), 1, "failed damageMultiplier install left hook wrapped")
 
+-- Drive the shipped damage arithmetic on plain Lua fixture objects. Keep the
+-- separate frontend test as the witness for how typed percentages reach the wire.
+do
+  local hero, enemy = CurrentRun.Hero, { ObjectId = 99 }
+  local hits = 0
+  Damage = function(_, args) hits = hits + 1; return args.DamageAmount end
+  for _, row in ipairs({
+    -- Historical raw 100 used in both units, then the three corrected UI pairs.
+    { 100, 100, 8000, 80 }, { 1, 100, 80, 80 },
+    { 1.5, 150, 120, 120 }, { 2, 200, 160, 160 },
+  }) do
+    local outgoing = setFeature("damageMultiplier", row[1])
+    local incoming = M.dispatch("set_stat", {stat="enemyDamage", value=row[2], includeCatalogs=false})
+    eq(outgoing.damageMultiplier, row[1], "outgoing factor readback")
+    eq(incoming.stats.enemyDamage.value, row[2], "incoming percent readback")
+    eq(80 * CalculateDamageMultipliers(hero, enemy), row[3], "eligible outgoing damage on base 80")
+    eq(80 * CalculateDamageMultipliers(enemy, hero), 80, "outgoing factor applied to another attacker")
+    local source = { AttackerId = enemy.ObjectId, DamageAmount = 80 }
+    local before = hits
+    eq(Damage(hero, source), row[4], "eligible incoming damage on base 80")
+    eq(source.DamageAmount, 80, "incoming scaling mutated the source hit")
+    eq(Damage(hero, { AttackerId = hero.ObjectId, DamageAmount = 80 }), 80, "incoming scaled self damage")
+    eq(Damage(hero, { DamageAmount = 80 }), 80, "incoming scaled unattributed damage")
+    eq(hits - before, 3, "one original hit per damage request")
+  end
+  M.dispatch("disable_all", {includeCatalogs=false})
+  eq(80 * CalculateDamageMultipliers(hero, enemy), 80, "outgoing scale did not reset")
+  eq(Damage(hero, { AttackerId = enemy.ObjectId, DamageAmount = 80 }), 80, "incoming scale did not reset")
+end
+print("hades2_damage_percent_effects_ok")
+
+-- The trainer must pass fractional eligible gains through exactly once: the
+-- original game callback, not the percent editor, owns the rounding policy.
+do
+  ResourceData = { Money={}, PlantFMoly={} }
+  ResourceDisplayOrderData = { "Money", "PlantFMoly" }
+  local calls = 0
+  AddResource = function(id, amount, source, args)
+    calls = calls + 1
+    return {id=id, amount=amount, source=source, args=args}
+  end
+  local function gain(id, amount, source, expected)
+    local before, context = calls, {}
+    local result = AddResource(id, amount, source, context)
+    eq(calls, before + 1, "single original gain callback")
+    eq(result.id, id, "gain resource identity")
+    eq(result.amount, expected, "unrounded gain passed to original callback")
+    eq(result.source, source, "gain source")
+    eq(result.args, context, "unchanged gain context")
+  end
+  setFeature("moneyMultiplier", 1.5)
+  setFeature("resourceMultiplier", 1.5)
+  for _, id in ipairs({"Money", "PlantFMoly"}) do gain(id, 3, "Reward", 3) end
+  setFeature("moneyMultiplierEnabled", true)
+  gain("Money", 3, "Reward", 4.5)
+  gain("PlantFMoly", 3, "Reward", 3)
+  setFeature("resourceMultiplierEnabled", true)
+  for _, id in ipairs({"Money", "PlantFMoly"}) do
+    gain(id, 3, "Reward", 4.5)
+    gain(id, 0, "Reward", 0)
+    gain(id, -3, "Reward", -3)
+    gain(id, 3, "MacGamingTrainer", 3)
+  end
+  gain("UnknownResource", 3, "Reward", 3)
+  setFeature("moneyMultiplierEnabled", false)
+  gain("Money", 3, "Reward", 3)
+  gain("PlantFMoly", 3, "Reward", 4.5)
+  setFeature("resourceMultiplierEnabled", false)
+  gain("PlantFMoly", 3, "Reward", 3)
+end
+print("hades2_gain_percent_dispatch_ok")
 print("hades2_scene_owner_availability_ok")
 '''
 
