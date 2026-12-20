@@ -159,12 +159,25 @@ private struct KeyboardActionProbe: View {
             check(HadesHeroValues.project(dto, ready: false, lastHero: settled.lastHero).health == 47,
                   "zero placeholder replaced last observed health")
             let heroReadback = HadesHeroValues()
-            check(heroReadback.source(ready: false) == .unavailable, "empty hero described as observed")
+            check(heroReadback.source(for: [.health], ready: false) == .unavailable, "empty hero described as observed")
             heroReadback.apply(dto, ready: false, lastHero: settled.lastHero)
-            check(heroReadback.health == 47 && heroReadback.source(ready: false) == .previous,
+            check(heroReadback.health == 47 && heroReadback.source(for: [.health], ready: false) == .previous,
                   "older hero sample described as current")
-            heroReadback.clearRuntime()
-            check(heroReadback.source(ready: false) == .unavailable, "retired hero sample still presented")
+            let partial = Data(#"{"connected":true,"heroReady":true,"health":48,"rerolls":0}"#.utf8)
+            let ready = try! JSONDecoder().decode(HadesObservation.self, from: partial)
+            heroReadback.apply(ready, ready: true, lastHero: settled.lastHero)
+            check(heroReadback.health == 48 && heroReadback.source(for: [.health], ready: true) == .sample,
+                  "a newer current sample did not replace the historical sample")
+            check(heroReadback.rerolls == 0 && heroReadback.source(for: [.rerolls], ready: true) == .sample
+                    && heroReadback.source(for: [.money], ready: true) == .unavailable,
+                  "missing field was labeled current or a present zero was lost")
+            let disconnected = Data(#"{"connected":false,"heroReady":false,"lastRuntimeObservation":{"heroReady":true,"health":47}}"#.utf8)
+            let detached = try! JSONDecoder().decode(HadesObservation.self, from: disconnected)
+            let detachedScene = HadesSceneProjection(detached, waitingScene: nil, loaded: true, ownerRead: true,
+                hadReadyResources: false, recovering: false, requiresTargetRestart: false)
+            heroReadback.apply(detached, ready: detachedScene.heroReady, lastHero: detachedScene.lastHero)
+            check(heroReadback.health == nil && heroReadback.source(for: [.health], ready: false) == .unavailable,
+                  "a disconnected source repopulated the editor with an old sample")
         }
         let coldSearch = HadesGameModule.workbenchSearch(model: coldModel)!
         check(coldModel.workbenchDisplay.resources.count == 7 && !coldModel.backendAvailable,

@@ -66,13 +66,13 @@ hades	values	dashIntervalMultiplier	trainer setting	settings.number(dashInterval
 hades	values	dodgeBonus	trainer setting	settings.number(dodgeBonus), added percentage points	no effective game total
 hades	values	enemyHealthMultiplier	trainer setting	settings.number(enemyHealthMultiplier), factor	no effective game total
 hades	values	enemyProjectileSpeedMultiplier	trainer setting	settings.number(enemyProjectileSpeedMultiplier), factor	no effective game total
-hades	values	godGauge	snapshot	ready Hero.godGauge	last sample explicitly historical; otherwise blank
-hades	values	health	snapshot	ready Hero.health	last sample explicitly historical; otherwise blank
+hades	values	godGauge	snapshot	ready Hero.godGauge	last sample marked historical only while connected; missing or disconnected is blank
+hades	values	health	snapshot	ready Hero.health	last sample marked historical only while connected; missing or disconnected is blank
 hades	values	incomingDamageMultiplier	trainer setting	settings.number(incomingDamageMultiplier), factor	no effective game total
-hades	values	maxHealth	snapshot	ready Hero.maxHealth	last sample explicitly historical; otherwise blank
-hades	values	money	snapshot	ready Hero.money	last sample explicitly historical; otherwise blank
+hades	values	maxHealth	snapshot	ready Hero.maxHealth	last sample marked historical only while connected; missing or disconnected is blank
+hades	values	money	snapshot	ready Hero.money	last sample marked historical only while connected; missing or disconnected is blank
 hades	values	moveSpeedMultiplier	trainer setting	settings.number(moveSpeedMultiplier), factor	no effective game total
-hades	values	rerolls	snapshot	ready Hero.rerolls	last sample explicitly historical; otherwise blank
+hades	values	rerolls	snapshot	ready Hero.rerolls	last sample marked historical only while connected; missing or disconnected is blank
 hades	values	specialHitboxMultiplier	trainer setting	settings.number(specialHitboxMultiplier), factor	no effective game total
 hades2	common	gameSpeed	trainer setting	settings.gameSpeed	no measured clock speed
 hades2	resources	material[id]	snapshot	material.count for selected game catalog ID	unobserved count is blank

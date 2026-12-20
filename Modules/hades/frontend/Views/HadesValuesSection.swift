@@ -38,27 +38,34 @@ struct HadesValuesSection: View {
                         onCurrentCommit: model.workbenchCompletion(.value(.health), localization: localization),
                         onMaximumCommit: model.workbenchCompletion(.value(.maxHealth), localization: localization),
                         maximumField: .value(.maxHealth),
-                        locked: observesHero && model.values.healthLocked, editable: model.canMutate,
+                        locked: observesHero && model.values.healthLocked, editable: canEdit(.health),
+                        maximumFieldEnabled: canEdit(.maxHealth), lockEditable: model.canMutate,
+                        currentObserved: isObserved(.health), maximumObserved: isObserved(.maxHealth),
                         onLock: { model.lockHealth(!model.values.healthLocked) }
                     )
+                    .trainerValueReadback(model.values.source(for: [.health, .maxHealth], ready: observesHero))
                     .environment(\.trainerLockAwaitingEffect, !observesHero && model.values.healthLocked)
                     TrainerAmountMetricCard(
                         title: text("hades.money"), icon: HadesCheatCatalog.definition(id: "money")!.icon, tint: .yellow,
                         text: draft(.value(.money)), focus: $focusedField, focusValue: .value(.money),
-                        locked: observesHero && model.values.moneyLocked, editable: model.canMutate,
+                        locked: observesHero && model.values.moneyLocked, editable: canEdit(.money),
                         lockEnabled: !model.settings.isEnabled(.infiniteMoney) || (observesHero && model.values.moneyLocked),
+                        lockEditable: model.canMutate, observed: isObserved(.money),
                         onLock: { model.lockMoney(!model.values.moneyLocked) },
                         onCommit: model.workbenchCompletion(.value(.money), localization: localization)
                     )
+                    .trainerValueReadback(model.values.source(for: [.money], ready: observesHero))
                     .environment(\.trainerLockAwaitingEffect, !observesHero && model.values.moneyLocked)
                     TrainerAmountMetricCard(
                         title: text("hades.rerolls"), icon: HadesCheatCatalog.definition(id: "rerolls")!.icon, tint: theme.accent,
                         text: draft(.value(.rerolls)), focus: $focusedField, focusValue: .value(.rerolls),
-                        locked: observesHero && model.values.rerollsLocked, editable: model.canMutate,
+                        locked: observesHero && model.values.rerollsLocked, editable: canEdit(.rerolls),
                         lockEnabled: !model.settings.isEnabled(.infiniteRerolls) || (observesHero && model.values.rerollsLocked),
+                        lockEditable: model.canMutate, observed: isObserved(.rerolls),
                         onLock: { model.lockRerolls(!model.values.rerollsLocked) },
                         onCommit: model.workbenchCompletion(.value(.rerolls), localization: localization)
                     )
+                    .trainerValueReadback(model.values.source(for: [.rerolls], ready: observesHero))
                     .environment(\.trainerLockAwaitingEffect, !observesHero && model.values.rerollsLocked)
                     let gaugeFeature = HadesFeature.fullGodGauge
                     TrainerCounterMetricCard(
@@ -72,10 +79,11 @@ struct HadesValuesSection: View {
                         ) {
                             model.setFeature(gaugeFeature, value: !model.settings.isEnabled(gaugeFeature))
                         },
-                        onCommit: model.workbenchCompletion(.value(.godGauge), localization: localization), editable: model.canMutate
+                        onCommit: model.workbenchCompletion(.value(.godGauge), localization: localization),
+                        editable: canEdit(.godGauge), observed: isObserved(.godGauge)
                     )
+                    .trainerValueReadback(model.values.source(for: [.godGauge], ready: observesHero))
                 }
-                .trainerValueReadback(model.values.source(ready: observesHero))
                 .environment(\.trainerDraftGeneration, runtimeDraftGeneration)
                 .environment(\.trainerUnavailableFieldHelp, model.liveEditUnavailableReason.map { localization.string($0) })
                 TrainerDisclosure(isExpanded: model.values.numericControlsExpanded) {
@@ -94,7 +102,7 @@ struct HadesValuesSection: View {
             }
         }
         .trainerSectionTarget(HadesWorkbenchSection.values.id)
-        .trainerObservedDrafts($drafts, observed: observedRuntimeDrafts, focused: model.connected && model.heroReady ? focusedField : nil)
+        .trainerObservedDrafts($drafts, observed: observedRuntimeDrafts, focused: validRuntimeFocus)
         .trainerObservedDrafts($drafts, observed: observedFeatureDrafts, focused: focusedField)
         .trainerResetDrafts($drafts, focus: $focusedField, on: model.runtimeOwnerGeneration, to: observedRuntimeDrafts) {
             if case .feature = $0 { return true }
@@ -125,6 +133,20 @@ struct HadesValuesSection: View {
                 onCommit: model.workbenchCompletion(.feature(feature), localization: localization)
             )
         }
+    }
+
+    private func isObserved(_ field: HadesHeroValue) -> Bool {
+        model.values.observed(field) != nil
+    }
+
+    private func canEdit(_ field: HadesHeroValue) -> Bool {
+        model.canMutate && isObserved(field)
+    }
+
+    private var validRuntimeFocus: EditField? {
+        guard model.connected && model.heroReady, let focusedField,
+              case let .value(value) = focusedField, isObserved(value) else { return nil }
+        return focusedField
     }
 
     private var observedRuntimeDrafts: [EditField: String] {

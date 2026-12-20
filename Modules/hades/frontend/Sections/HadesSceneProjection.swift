@@ -74,7 +74,7 @@ struct HadesSceneProjection {
         scene = waitingScene ?? (state.scene?.isEmpty == false ? state.scene : nil) ?? "unknown"
         roomName = acceptsHero ? state.roomName : nil
         let last = waitingScene == nil ? state.lastRuntimeObservation : nil
-        lastHero = last?.heroReady == true ? last : nil
+        lastHero = state.connected && last?.heroReady == true ? last : nil
         lastResources = last?.resourcesReady == true ? last?.resources : nil
     }
 }

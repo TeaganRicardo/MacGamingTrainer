@@ -29,10 +29,9 @@ final class HadesHeroValues {
         }
     }
 
-    func source(ready: Bool) -> TrainerValueReadback {
-        if ready { return .sample }
-        let previous = [health, maxHealth, money, rerolls, godGauge].contains { $0 != nil }
-        return previous ? .previous : .unavailable
+    func source(for fields: [HadesHeroValue], ready: Bool) -> TrainerValueReadback {
+        guard fields.contains(where: { observed($0) != nil }) else { return .unavailable }
+        return ready ? .sample : .previous
     }
 
     struct Readings: Equatable {
