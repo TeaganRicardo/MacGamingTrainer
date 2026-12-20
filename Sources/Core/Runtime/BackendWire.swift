@@ -199,6 +199,13 @@ package struct BackendTypedParameters: Sendable {
     }
 }
 
+/// A queued request owns one wire representation; typed Core requests never
+/// carry or snapshot a compatibility dictionary on their way to the writer.
+enum BackendRequestBody {
+    case typed(BackendTypedParameters)
+    case legacy([String: Any])
+}
+
 /// V1 startup record shared by the separate Host and worker processes.
 struct BackendSessionConfiguration: Codable {
     static let currentVersion = 1
@@ -220,6 +227,8 @@ struct BackendSessionConfiguration: Codable {
 }
 
 struct BackendHello: Codable {
+    struct Parameters: Codable, Sendable {}
+
     let backendVersion: String
     let hostProtocolVersion: Int
     let game: BackendFields
