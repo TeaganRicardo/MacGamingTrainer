@@ -1,11 +1,37 @@
 import Foundation
 
+/// Conversion stays on the encoding side of the router's dispatch fence:
+/// if a write committed before encoding fails, its receipt is outcome_unknown.
+struct SaveManagementWorkerReply: WorkerResponse {
+    let values: SaveObject
+
+    func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
+        func get(_ key: BackendSaveReply.CodingKeys) -> Any? { values[key.rawValue] }
+        func object(_ value: SaveObject?) throws -> BackendFields? { try value?.mapValues(BackendValue.init) }
+        var reply = BackendSaveReply()
+        reply.snapshots = try (get(.snapshots) as? [SaveObject])?.map { try $0.mapValues(BackendValue.init) }
+        reply.retention = try object(get(.retention) as? SaveObject)
+        reply.storageUsage = try object(get(.storageUsage) as? SaveObject)
+        reply.pendingRestore = try get(.pendingRestore).map(BackendValue.init)
+        reply.pendingRestoreSnapshotIds = get(.pendingRestoreSnapshotIds) as? [String]
+        reply.recoveryPaths = get(.recoveryPaths) as? [String]
+        reply.namingWarning = get(.namingWarning) as? String
+        reply.stateRefreshFailed = get(.stateRefreshFailed) as? Bool
+        reply.folder = get(.folder) as? String
+        reply.operation = try object(get(.operation) as? SaveObject)
+        return try TypedWorkerReply(body: reply, target: .independent).encode(id: id, identity: identity)
+    }
+}
+
 extension CoreSaveService {
     /// Normal Host requests keep their typed tokens through command validation.
-    /// Save providers and snapshot rows still own their existing payload formats.
-    func managementReply(_ command: String, fields: BackendFields) throws -> WorkerReply {
+    func managementReply(_ command: String, fields: BackendFields) throws -> SaveManagementWorkerReply {
+        SaveManagementWorkerReply(values: try managementResult(command, fields: fields))
+    }
+
+    func managementResult(_ command: String, fields: BackendFields) throws -> SaveObject {
         do {
-            return WorkerReply(try manage(TrainerSaveRequest(command: command, fields: fields)))
+            return try manage(TrainerSaveRequest(command: command, fields: fields))
         } catch let failure as SaveFailure {
             throw WorkerFailure(failure.code, failure.presentation, diagnostic: failure.description,
                                 arguments: failure.recoveryPath.map { [$0] } ?? [], recoveryPath: failure.recoveryPath)
@@ -43,7 +69,7 @@ struct WorkerSave<Codec: SaveEditorCodec> {
                   detail: ((Codec.Document, String, () throws -> Codec.Document) throws -> SaveObject)? = nil) throws -> SaveObject {
         do {
             if command.hasPrefix("core.save.") {
-                return try service.managementReply(command, fields: params.mapValues(BackendValue.init)).payload
+                return try service.managementResult(command, fields: params.mapValues(BackendValue.init))
             }
             return try editor.dispatch(command, params: params, inspect: inspect, detail: detail)
         } catch let error as SaveFailure {

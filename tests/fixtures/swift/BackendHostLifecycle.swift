@@ -226,7 +226,13 @@ private func checkReplyCallbacks(args: [String]) throws {
         "core.save.list", params: ["receipt": vectors["success"]!],
         operation: "list",
         reply: { reply in
-            snapshots = (reply.result?["snapshots"] as? [[String: Any]])?.count ?? 0
+            guard let save = reply.save else { fail("Core data did not reach the typed reply") }
+            snapshots = save.snapshots?.count ?? 0
+            if save.snapshots?.first?["storageBytes"] != .integer(9_007_199_254_740_993)
+                || save.pendingRestore != .null || save.pendingRestoreSnapshotIds != []
+                || save.retention != nil || save.operation?["staged"] != .bool(true) {
+                fail("typed Core reply changed numeric precision, nulls, or independent fields")
+            }
             events.append("reply")
         },
         completion: { ok in

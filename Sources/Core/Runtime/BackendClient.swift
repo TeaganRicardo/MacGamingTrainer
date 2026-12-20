@@ -1,4 +1,3 @@
-import CoreFoundation
 import Foundation
 
 /// A language-neutral presentation token contributed by a game module.
@@ -35,6 +34,7 @@ package struct BackendReply {
     package let state: [String: Any]?
     package let failure: BackendFailure?
     let targetScope: BackendTargetScope
+    let save: BackendSaveReply?
     var targetAccepted = false
     var admittedObservation: UUID?
 }
@@ -60,42 +60,6 @@ final class BackendClient {
         let reply: ((BackendReply) -> Void)?
         let failed: ((BackendFailure) -> Void)?
         let completion: ((Bool) -> Void)?
-    }
-
-    private struct Receipt {
-        let success: Bool
-        let result: [String: Any]?
-        let state: [String: Any]?
-        let failure: BackendFailure?
-        let terminal: Bool
-
-        init?(_ message: [String: Any]) {
-            guard let success = Self.jsonBoolean(message["ok"]) else { return nil }
-            self.success = success
-            state = message["state"] as? [String: Any]
-            guard message["state"] == nil || state != nil else { return nil }
-
-            if success {
-                guard let result = message["result"] as? [String: Any], message["error"] == nil else { return nil }
-                self.result = result
-                failure = nil
-                terminal = false
-            } else {
-                guard message["result"] == nil,
-                      let detail = message["error"] as? [String: Any],
-                      let values = try? detail.mapValues(BackendValue.init),
-                      let error = try? JSONDecoder().decode(BackendFailure.self, from: JSONEncoder().encode(values))
-                else { return nil }
-                result = nil
-                failure = error
-                terminal = error.terminal
-            }
-        }
-
-        private static func jsonBoolean(_ field: Any?) -> Bool? {
-            guard let number = field as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
-            return number.boolValue
-        }
     }
 
     private let process: BackendProcess
@@ -166,7 +130,7 @@ final class BackendClient {
         try process.start(
             scriptURL: scriptURL,
             gameID: expectation.gameID,
-            onMessage: { [weak self] message in self?.receive(message) },
+            onReceipt: { [weak self] message in self?.receive(message) },
             onProtocolError: { [weak self] message in self?.protocolViolation(message) },
             onStderr: { [weak self] message in self?.receiveStderr(message) },
             onTermination: { [weak self] status in self?.terminated(status) },
@@ -337,8 +301,8 @@ final class BackendClient {
     }
 
 
-    private func receive(_ message: [String: Any]) {
-        guard let id = message["id"] as? String else {
+    private func receive(_ received: BackendProcess.Received) {
+        guard let envelope = received.envelope, let id = envelope.id else {
             protocolViolation("Backend result is missing a request ID.")
             return
         }
@@ -346,7 +310,7 @@ final class BackendClient {
             onLog?("Ignored a result for an unknown request.")
             return
         }
-        guard message["type"] as? String == "result" else {
+        guard envelope.type == "result" else {
             protocolViolation("Request \(id) received a non-result message.")
             return
         }
@@ -355,9 +319,9 @@ final class BackendClient {
             return
         }
 
-        let hostVersion = message["protocolVersion"] as? Int
-        let moduleVersion = message["moduleProtocolVersion"] as? Int
-        let gameID = message["gameID"] as? String
+        let hostVersion = envelope.protocolVersion
+        let moduleVersion = envelope.moduleProtocolVersion
+        let gameID = envelope.gameID
         guard hostVersion == expectation.hostProtocolVersion,
               moduleVersion == expectation.moduleProtocolVersion,
               gameID == expectation.gameID else {
@@ -383,10 +347,17 @@ final class BackendClient {
             return
         }
 
-        guard let receipt = Receipt(message) else {
+        guard let outcome = envelope.outcome else {
             protocolViolation("Request \(id) received an invalid result receipt.")
             return
         }
+        let success: Bool
+        let failure: BackendFailure?
+        switch outcome {
+        case .success: success = true; failure = nil
+        case .failure(let error): success = false; failure = error
+        }
+        let terminal = failure?.terminal ?? false
         var reply = BackendReply(
             requestID: request.id,
             command: request.command,
@@ -395,25 +366,27 @@ final class BackendClient {
             gameID: gameID!,
             operation: TrainerTextToken(key: request.operation, arguments: request.operationArguments),
             announceSuccess: request.announceSuccess,
-            success: receipt.success,
-            result: receipt.result,
-            state: receipt.state,
-            failure: receipt.failure,
-            targetScope: BackendTargetScope(evidence: message["targetScope"] as? [String: Any])
+            success: success,
+            result: received.fields["result"] as? [String: Any],
+            state: received.fields["state"] as? [String: Any],
+            failure: failure,
+            targetScope: envelope.targetScope,
+            save: success && TrainerSaveRequest.Command(rawValue: request.command) != nil
+                ? (try? JSONDecoder().decode(BackendSaveReply.Read.self, from: received.payload))?.result : nil
         )
 
         cancelCurrentTimeout()
         current = nil
-        if receipt.terminal { terminalFailureReported = true }
+        if terminal { terminalFailureReported = true }
         deliveringReply = true
         let applyStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
         onReply?(&reply)
-        let cancelled = receipt.terminal ? takeQueuedRequests() :
-            (receipt.failure?.outcomeUnknown == true ? takeUnsafeQueuedRequests() : [])
+        let cancelled = terminal ? takeQueuedRequests() :
+            (failure?.outcomeUnknown == true ? takeUnsafeQueuedRequests() : [])
         request.reply?(reply)
-        request.completion?(receipt.success)
+        request.completion?(success)
         complete(cancelled, success: false)
-        if receipt.terminal { process.stop() }
+        if terminal { process.stop() }
         BackendOperationProfile.emit("host.reply_callbacks", id: request.id, command: request.command,
             seconds: BackendOperationProfile.now() - applyStarted, log: onLog)
         BackendOperationProfile.emit("host.end_to_end", id: request.id, command: request.command,
