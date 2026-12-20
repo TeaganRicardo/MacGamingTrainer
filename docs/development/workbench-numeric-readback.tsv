@@ -55,7 +55,7 @@ deadcells	values	tacticTier	snapshot	owned run rows[tacticTier]	missing is blank
 hades	common	gameSpeed	trainer setting	settings.number(gameSpeed), normal-time factor	no measured clock speed
 hades	resources	moneyMultiplier	trainer setting	settings.number(moneyMultiplier), gain factor	no per-event total
 hades	resources	resourceMultiplier	trainer setting	settings.number(resourceMultiplier), gain factor	no per-event total
-hades	resources	resource[id]	snapshot	selected resource balance by game catalog ID	unobserved balance is blank
+hades	resources	resource[id]	snapshot	selected resource balance by game catalog ID (GameState.Resources)	missing keys in GameState.Resources are coerced to 0 when the table exists
 hades	values	attackHitboxMultiplier	trainer setting	settings.number(attackHitboxMultiplier), factor	no effective game total
 hades	values	attackSpeedMultiplier	trainer setting	settings.number(attackSpeedMultiplier), factor	no effective game total
 hades	values	castDurationMultiplier	trainer setting	settings.number(castDurationMultiplier), factor	no effective game total
@@ -79,20 +79,20 @@ hades2	resources	material[id]	snapshot	material.count for selected game catalog 
 hades2	resources	moneyMultiplier	trainer setting	settings.moneyMultiplier	no per-event total
 hades2	resources	resourceMultiplier	trainer setting	settings.resourceMultiplier	no per-event total
 hades2	values	armor	snapshot	observation.armor	explicit unavailable clears; absent patch leaves last known
-hades2	values	attackRange	reported coefficient	stats[attackRange].value, not a stored target	no final per-event total
-hades2	values	attackSpeed	target + measurement	stats[attackSpeed].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target
+hades2	values	attackRange	trainer target / default	hades.lua returns M.statRuntime.attackRange.target when active or hardcoded 100	not an independent game reading or reported coefficient
+hades2	values	attackSpeed	target + measurement	stats[attackSpeed].target/value + 100 / GetLuaWeaponSpeedMultiplier(weapon)	Lua-level multiplier, not engine frame timing; arbitrary fallback weapon if GetEquippedWeapon() missing
 hades2	values	biomeTime	snapshot	observation.biomeTime	explicit unavailable clears; absent patch leaves last known
 hades2	values	castDuration	snapshot	stats[castDuration].value, native count/probability/duration/rate	unavailable is blank
-hades2	values	castRadius	target + measurement	stats[castRadius].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target
+hades2	values	castRadius	target + measurement	stats[castRadius].target/value + WeaponCast.DamageRadius / ProjectileCast.DamageRadius * 100	WeaponCast.DamageRadius ratio only; excludes independent projectiles (e.g. HestiaSprintDefense) and visual scale
 hades2	values	chargeSpeed	trainer target / default	hades.lua returns M.statTargets.chargeSpeed or hardcoded 100	not an independent game reading or reported coefficient
 hades2	values	crit	trainer target	hades.lua returns M.statTargets.crit	nil when unset; not an independent game reading
 hades2	values	damageMultiplier	trainer setting	settings.damageMultiplier	no final per-hit damage
 hades2	values	dashInterval	snapshot	stats[dashInterval].value, native count/probability/duration/rate	unavailable is blank
 hades2	values	dashSpeed	target + measurement	stats[dashSpeed].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target
-hades2	values	dodge	target when locked / snapshot when unlocked	hades.lua returns M.statTargets.dodge when locked, otherwise getDodgeRaw(hero) * 100	unavailable is blank; locked value is the trainer target
+hades2	values	dodge	target when locked / snapshot when unlocked	hades.lua returns M.statTargets.dodge when locked, otherwise originalHeroTraitValue("DodgeChance") * 100	unlocked reading is trait-only and excludes non-trait dodge sources; unavailable is blank
 hades2	values	enemyDamage	trainer target / default	hades.lua returns M.statTargets.enemyDamage or hardcoded 100	not an independent game reading or reported coefficient
 hades2	values	enemyHealth	trainer target / default	hades.lua returns M.statTargets.enemyHealth or hardcoded 100	not an independent game reading or reported coefficient
-hades2	values	enemyProjectileSpeed	reported coefficient	stats[enemyProjectileSpeed].value, not a stored target	no final per-event total
+hades2	values	enemyProjectileSpeed	target when active / reported coefficient when inactive	hades.lua returns M.statRuntime.enemyProjectileSpeed when active, otherwise originalHeroTraitValue("EnemyProjectileSpeedMultiplier") * 100	inactive reading is trait-only; active value is the trainer target
 hades2	values	grasp	snapshot	stats[grasp].value, native count/probability/duration/rate	unavailable is blank
 hades2	values	health	snapshot	observation.health	explicit unavailable clears; absent patch leaves last known
 hades2	values	mana	snapshot	observation.mana	explicit unavailable clears; absent patch leaves last known
@@ -103,7 +103,7 @@ hades2	values	maxMana	snapshot	observation.maxMana	explicit unavailable clears; 
 hades2	values	money	snapshot	observation.money	explicit unavailable clears; absent patch leaves last known
 hades2	values	moveSpeed	target + measurement	stats[moveSpeed].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target
 hades2	values	rerolls	snapshot	observation.rerolls	explicit unavailable clears; absent patch leaves last known
-hades2	values	specialRange	reported coefficient	stats[specialRange].value, not a stored target	no final per-event total
+hades2	values	specialRange	trainer target / default	hades.lua returns M.statRuntime.specialRange.target when active or hardcoded 100	not an independent game reading or reported coefficient
 hades2	values	spellCharge	snapshot	observation.spellCharge	explicit unavailable clears; absent patch leaves last known
 hades2	values	spellChargeCost	snapshot	observation.spellChargeCost	explicit unavailable clears; absent patch leaves last known
 hades2	values	sprintSpeed	target + measurement	stats[sprintSpeed].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target

@@ -209,13 +209,16 @@ import SwiftUI
             ("moveSpeed", 130), ("sprintSpeed", 120), ("dashSpeed", 135),
             ("attackSpeed", 125), ("castRadius", 150),
         ]
-        for id in ["chargeSpeed", "enemyDamage", "enemyHealth", "manaCost", "crit", "manaRegen"] {
+        for id in ["chargeSpeed", "enemyDamage", "enemyHealth", "manaCost", "crit", "manaRegen", "attackRange", "specialRange"] {
             check(Hades2TrainerModel.readback(id, measurement: nil) == .setting,
                   "\(id) target or default fallback was mislabeled as a game sample or coefficient")
         }
         check(Hades2TrainerModel.readback("dodge", measurement: nil, locked: true) == .setting
                && Hades2TrainerModel.readback("dodge", measurement: nil, locked: false) == .sample,
               "dodge did not distinguish locked target from unlocked raw reading")
+        check(Hades2TrainerModel.readback("enemyProjectileSpeed", measurement: nil, locked: true) == .setting
+               && Hades2TrainerModel.readback("enemyProjectileSpeed", measurement: nil, locked: false) == .coefficient,
+              "enemyProjectileSpeed did not distinguish locked target from unlocked trait coefficient")
         for (id, reading) in native {
             check(Hades2TrainerModel.readback(id, measurement: nil) == .target(measured: nil)
                    && Hades2TrainerModel.readback(id, measurement: "137%") == .target(measured: "137%"),
