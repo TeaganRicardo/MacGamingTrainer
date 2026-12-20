@@ -307,6 +307,11 @@ let title = "6 × 4"
     fixture = Path(portable).name
     declare("Modules/unbundled", "unbundled", non_numeric)
     result = linux_runner("unbundled")
+    assert result.returncode == 1 and "numeric scope: expected commandContract.portableNumericTest" in result.stderr, result
+    numeric_manifest = manifest("unbundled")
+    numeric_manifest["commandContract"]["portableNumericTest"] = None
+    write("Modules/unbundled/module.json", json.dumps(numeric_manifest))
+    result = linux_runner("unbundled")
     assert result.returncode == 0 and "executed 0 of 0 scheduled" in result.stdout, result
     # A hand-built editor can share a generic command and have no generated
     # value row. Ignore secondary text and layout arithmetic; reject a real use.

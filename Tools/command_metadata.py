@@ -48,7 +48,7 @@ def parse_command_contract(manifest: dict) -> CommandContractSpec | None:
     if not _positive_seconds(timeout):
         raise CommandMetadataError("commandContract.defaultTimeoutSeconds must be a finite positive number.")
     portable_test = raw.get("portableNumericTest")
-    if "portableNumericTest" in raw and (
+    if portable_test is not None and (
         not isinstance(portable_test, str) or not re.fullmatch(r"test_[A-Za-z0-9_]+\.py", portable_test)
     ):
         raise CommandMetadataError("commandContract.portableNumericTest must name a test_*.py entry point in its own scope.")

@@ -303,9 +303,15 @@ def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec:
             raise CommandMetadataError(
                 f"{', '.join(values)}: expected commandContract.portableNumericTest, got no portable numeric fixture."
             )
-        witness = frontend_numeric_reference(root, generated_output_path(manifest, read_json(manifest), spec).parent.parent)
+        data = read_json(manifest)
+        witness = frontend_numeric_reference(root, generated_output_path(manifest, data, spec).parent.parent)
         if witness is not None:
             raise CommandMetadataError(f"{witness}: expected commandContract.portableNumericTest for a custom numeric editor, got none.")
+        if "portableNumericTest" not in data["commandContract"]:
+            raise CommandMetadataError(
+                "numeric scope: expected commandContract.portableNumericTest, got no declaration; "
+                "use an explicit null only for a module without editable numeric controls."
+            )
         return
     from test_platform import platform_for_test, tracked_tests
     parent = "tests" if scope == "core" else f"Modules/{scope}/tests"
