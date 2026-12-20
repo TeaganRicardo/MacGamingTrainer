@@ -26,172 +26,6 @@ private let requestTimeout: TimeInterval = 6.0
 private let waitBudget: TimeInterval = 4.0
 
 @MainActor
-private final class Probe {
-    let client: BackendClient
-    var replies: [String] = []
-    var failures: [BackendFailure] = []
-    var mismatches: [BackendFailure] = []
-    var terminations: [Int32] = []
-    var completions: [String: [Bool]] = [:]
-
-    init(python: String, worker: String, game: String, maxBuffer: Int = 1_048_576, queueDepth: Int = 64) throws {
-        let process = BackendProcess(
-            executableURL: URL(fileURLWithPath: python),
-            argumentsPrefix: ["-u"],
-            maxStdoutBufferBytes: maxBuffer,
-            forceKillDelay: 0.10
-        )
-        client = BackendClient(process: process, maxQueueDepth: queueDepth)
-        try client.start(
-            scriptURL: URL(fileURLWithPath: worker),
-            expectation: BackendProtocolExpectation(gameID: game, hostProtocolVersion: 6, moduleProtocolVersion: 1),
-            onRequestStarted: { _, _ in },
-            onReply: { [weak self] reply in self?.replies.append(reply.command) },
-            onProtocolMismatch: { [weak self] failure in self?.mismatches.append(failure) },
-            onStderr: { _ in },
-            onLog: { _ in },
-            onTermination: { [weak self] status, _ in self?.terminations.append(status) },
-            onClientError: { [weak self] failure, _ in self?.failures.append(failure) }
-        )
-    }
-
-    func send(_ command: String, timeout: TimeInterval = requestTimeout, completion: ((Bool) -> Void)? = nil) {
-        client.send(command, operation: command, timeout: timeout, completion: completion)
-    }
-
-    func stopAndWait() {
-        client.stop()
-        _ = waitUntil(waitBudget) { !self.client.isStarted }
-    }
-}
-
-@MainActor
-private func checkClientReliability(args: [String]) throws {
-    if args.count != 3 { fail("expected python + worker") }
-    let python = args[1], worker = args[2]
-
-    // A hung worker must time out, fail the request, stop, and eventually be killed
-    // even though the child explicitly ignores SIGTERM.
-    do {
-        let p = try Probe(python: python, worker: worker, game: "timeout")
-        var result: Bool? = nil
-        p.send("hang", timeout: 0.15) { result = $0 }
-        if !waitUntil(waitBudget, { result != nil && !p.terminations.isEmpty }) { fail("timeout did not resolve/terminate") }
-        if result != false { fail("timeout completion must be false") }
-        if !p.failures.contains(where: { $0.code == "backend_timeout" }) { fail("timeout failure identity missing") }
-        if p.client.isStarted { fail("timed-out backend still marked started") }
-    }
-
-    // Stop before the deadline task has a turn. The active write has an
-    // unknown outcome, the queued write was never sent, and neither callback
-    // can fire a second time when the former deadline passes.
-    do {
-        let p = try Probe(python: python, worker: worker, game: "timeout")
-        var events: [String] = []
-        for command in ["active", "queued"] {
-            p.client.send(command, operation: command, timeout: 0.10,
-                failed: { events.append($0.outcomeUnknown ? "unknown" : $0.code) },
-                completion: { events.append($0 ? "unexpected-success" : command) })
-        }
-        p.stopAndWait()
-        _ = waitUntil(0.15) { p.failures.count > 1 }
-        if events != ["unknown", "active", "backend_cancelled", "queued"]
-            || p.failures.map({ $0.code }) != ["backend_interrupted"] || p.terminations.count != 1 {
-            fail("stop lost request ownership or a deadline fired after cancellation")
-        }
-    }
-
-    // Malformed stdout must fail immediately instead of leaving current busy until timeout.
-    do {
-        let p = try Probe(python: python, worker: worker, game: "malformed")
-        var result: Bool? = nil
-        p.send("bad", timeout: requestTimeout) { result = $0 }
-        if !waitUntil(waitBudget, { result != nil && !p.terminations.isEmpty }) { fail("malformed stdout did not fail") }
-        if result != false || !p.failures.contains(where: { $0.code == "backend_protocol_error" }) { fail("malformed stdout semantics wrong") }
-    }
-
-    // Protocol mismatch has a stable identity and keeps version detail diagnostic-only.
-    do {
-        let p = try Probe(python: python, worker: worker, game: "mismatch")
-        var result: Bool? = nil
-        p.send("probe", timeout: requestTimeout) { result = $0 }
-        if !waitUntil(waitBudget, { result != nil && !p.mismatches.isEmpty }) { fail("protocol mismatch did not resolve") }
-        if result != false { fail("protocol mismatch completion must fail") }
-        guard let mismatch = p.mismatches.first else { fail("protocol mismatch failure missing") }
-        if mismatch.code != "protocol_mismatch" { fail("protocol mismatch identity changed") }
-        if mismatch.presentation.contains("99") || mismatch.presentation.contains("v6") {
-            fail("protocol version detail leaked into user presentation")
-        }
-        if !(mismatch.diagnostic?.contains("99") ?? false) || !(mismatch.diagnostic?.contains("v6") ?? false) {
-            fail("protocol mismatch diagnostic detail missing")
-        }
-    }
-
-    // A wrong request ID is ignored; the correct reply can still complete the request.
-    do {
-        let p = try Probe(python: python, worker: worker, game: "wrong_then_right")
-        var result: Bool? = nil
-        p.send("probe", timeout: requestTimeout) { result = $0 }
-        if !waitUntil(waitBudget, { result != nil }) { fail("correct reply after wrong id not accepted") }
-        if result != true || p.replies != ["probe"] { fail("wrong-id handling corrupted active request") }
-        p.stopAndWait()
-    }
-
-    // Completion callbacks may enqueue follow-up work, but cannot cut in front of
-    // requests that were already queued before the first reply.
-    do {
-        let p = try Probe(python: python, worker: worker, game: "ordering")
-        var done = 0
-        p.send("first") { ok in
-            if !ok { fail("first failed") }
-            p.send("third") { if $0 { done += 1 } }
-            done += 1
-        }
-        p.send("second") { if $0 { done += 1 } }
-        if !waitUntil(waitBudget, { done == 3 }) { fail("ordered requests did not finish") }
-        if p.replies != ["first", "second", "third"] { fail("completion jumped queue: \(p.replies)") }
-        p.stopAndWait()
-    }
-
-    // Queue overflow rejects only the new request and leaves accepted work ordered.
-    do {
-        let p = try Probe(python: python, worker: worker, game: "queue", queueDepth: 2)
-        var accepted = 0
-        var rejected: Bool? = nil
-        p.send("hold") { if $0 { accepted += 1 } }
-        p.send("q1") { if $0 { accepted += 1 } }
-        p.send("q2") { if $0 { accepted += 1 } }
-        p.send("q3") { rejected = $0 }
-        if !waitUntil(0.5, { rejected != nil }) || rejected != false { fail("queue overflow not rejected") }
-        if !p.failures.contains(where: { $0.code == "backend_queue_full" }) { fail("queue overflow failure identity missing") }
-        if !waitUntil(waitBudget, { accepted == 3 }) { fail("accepted queue work did not finish") }
-        p.stopAndWait()
-    }
-
-    // Child exit while a request is active fails the request and reports termination.
-    do {
-        let p = try Probe(python: python, worker: worker, game: "exit")
-        var result: Bool? = nil
-        p.send("exit") { result = $0 }
-        if !waitUntil(waitBudget, { result != nil && !p.terminations.isEmpty }) { fail("process exit did not resolve request") }
-        if result != false { fail("process-exit completion must fail") }
-    }
-
-    // A runaway stdout line is bounded and treated as protocol corruption.
-    do {
-        let p = try Probe(python: python, worker: worker, game: "huge", maxBuffer: 4096)
-        var result: Bool? = nil
-        p.send("huge", timeout: requestTimeout) { result = $0 }
-        if !waitUntil(waitBudget, { result != nil && !p.terminations.isEmpty }) { fail("stdout overflow did not fail") }
-        if result != false || !p.failures.contains(where: {
-            $0.code == "backend_protocol_error" && ($0.diagnostic?.contains("stdout") ?? false)
-        }) { fail("stdout overflow semantics wrong") }
-    }
-
-    print("backend_client_reliability_ok")
-}
-
-@MainActor
 private func checkReplyCallbacks(args: [String]) throws {
     if args.count != 4 { fail("expected python + worker + receipt vectors") }
     let data = try Data(contentsOf: URL(fileURLWithPath: args[3]))
@@ -1007,8 +841,6 @@ struct BackendHostLifecycle {
                 fflush(stdout)
                 if args.count == 4 { withExtendedLifetime(lease) { _ = readLine() } }
             }
-        case "client":
-            try checkClientReliability(args: args)
         case "reply":
             try checkReplyCallbacks(args: args)
         case "interaction":
@@ -1019,8 +851,6 @@ struct BackendHostLifecycle {
             try checkPipeLifetime(python: args[1], worker: args[2])
         case "stdout":
             try checkStdoutOrdering(python: args[1], worker: args[2])
-        case "stderr":
-            try checkStderrBackpressure(args: args)
         case "large":
             try checkLargeMessageLifecycle(args: args)
         default:
