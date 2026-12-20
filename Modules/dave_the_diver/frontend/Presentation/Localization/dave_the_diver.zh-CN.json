@@ -31,7 +31,7 @@
     "daveTheDiver.feature.infiniteWasabi": "无限芥末",
     "daveTheDiver.feature.infiniteWasabi.help": "本店营业时做菜不消耗芥末。开启时若已用完，自动补满一次。",
     "daveTheDiver.feature.noMaterialConsume": "材料不消耗",
-    "daveTheDiver.feature.noMaterialConsume.help": "做菜、配方研究、播种、制作及订单交付时不消耗材料与食材；出售仍正常扣除。",
+    "daveTheDiver.feature.noMaterialConsume.help": "烹饪、研究或升级配方、播种、制作及交付订单时不消耗食材、种子、鱼饵与制作材料；出售仍正常扣除。",
     "daveTheDiver.feature.oxygen": "无限氧气",
     "daveTheDiver.feature.oxygen.help": "停止呼吸耗氧。受伤仍可能消耗氧气。",
     "daveTheDiver.feature.patientCustomers": "顾客耐心不减",

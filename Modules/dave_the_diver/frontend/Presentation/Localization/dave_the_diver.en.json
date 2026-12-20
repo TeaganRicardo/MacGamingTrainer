@@ -31,7 +31,7 @@
     "daveTheDiver.feature.infiniteWasabi": "Unlimited Wasabi",
     "daveTheDiver.feature.infiniteWasabi.help": "Cooking in the main restaurant uses no wasabi. An empty grater is filled once when activated.",
     "daveTheDiver.feature.noMaterialConsume": "No Material Consumption",
-    "daveTheDiver.feature.noMaterialConsume.help": "Keep ingredients, seeds, bait, and crafting materials when cooking, upgrading, sowing, or delivering orders. Selling still consumes items.",
+    "daveTheDiver.feature.noMaterialConsume.help": "Keep ingredients, seeds, bait, and crafting materials when cooking, studying or upgrading recipes, sowing, crafting, or delivering orders. Selling still consumes items.",
     "daveTheDiver.feature.oxygen": "Infinite Oxygen",
     "daveTheDiver.feature.oxygen.help": "Stops breathing from consuming oxygen. Taking damage can still cost oxygen.",
     "daveTheDiver.feature.patientCustomers": "Patient Customers",

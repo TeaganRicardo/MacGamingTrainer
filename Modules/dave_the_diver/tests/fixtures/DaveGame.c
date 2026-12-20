@@ -47,7 +47,7 @@ static bool effects(DaveFrame expected, DaveFlags mask) {
 }
 
 int fixtureStart(const char *path, char *diagnostic, size_t capacity) {
-    DaveRuntime api = {readFrame, protect, edit, scale, effects};
+    DaveRuntime api = {readFrame, protect, edit, scale, effects, NULL};
     return MGTDaveStart(path, api, diagnostic, capacity);
 }
 

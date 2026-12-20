@@ -290,6 +290,6 @@ static bool MGTDaveUnityRuntime(DaveRuntime *api, char *error, size_t size) {
     if (!bindDive(error, size)) return false;
     if (size) error[0] = 0;
     *api = (DaveRuntime){.read = readScene, .protect = protectDive, .edit = editDive,
-                         .scale = scaleDive, .effects = updateEffects};
+                         .scale = scaleDive, .effects = updateEffects, .resetEconomy = resetEconomy};
     return true;
 }

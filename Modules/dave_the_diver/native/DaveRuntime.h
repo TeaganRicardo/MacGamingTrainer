@@ -53,6 +53,7 @@ typedef struct {
     bool (*scale)(float rate);
     // Stateful effects are owned by the current actor only.
     bool (*effects)(DaveFrame expected, DaveFlags mask);
+    void (*resetEconomy)(void);
 } DaveRuntime;
 
 int MGTDaveStart(const char *path, DaveRuntime api, char *diagnostic, size_t size);

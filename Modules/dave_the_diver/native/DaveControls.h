@@ -120,6 +120,7 @@ static bool releaseCurrent(void) {
             if (active & DAVE_ITEMS) ok &= releaseExtraUse(frame);
         }
     }
+    if (runtime.resetEconomy) runtime.resetEconomy();
     active = 0;
     locked = 0;
     extraUse = false;

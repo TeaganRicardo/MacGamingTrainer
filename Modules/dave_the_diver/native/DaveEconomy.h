@@ -28,11 +28,15 @@ static struct {
     float moneyRate, itemRate;
     bool noConsume, perfectService;
     uint32_t profile;
-    uint64_t actor;
-    const Method *calcRating, *giveRating, *addLikeCount, *maxRestrict;
-    Class *restrictUtil;
-    int32_t followerRestrictType;
-} economy = {.moneyRate = 1.0f, .itemRate = 1.0f, .followerRestrictType = 0x3eb};
+    const Method *calcRating, *giveRating, *addLikeCount;
+} economy = {.moneyRate = 1.0f, .itemRate = 1.0f};
+
+static void resetEconomy(void) {
+    economy.moneyRate = 1.0f;
+    economy.itemRate = 1.0f;
+    economy.noConsume = false;
+    economy.perfectService = false;
+}
 
 static void bindEconomy(const Image *game) {
     Class *today = engine.class_from_name(game, "", "SushiBarAnalyticsTodayData");
@@ -40,27 +44,16 @@ static void bindEconomy(const Image *game) {
     economy.calcRating = method(today, "CalcRating", false, gameAPI.single, NULL);
     economy.giveRating = method(today, "GiveRating", false, gameAPI.empty, gameAPI.single);
     economy.addLikeCount = method(sns, "AddLikeCount", false, gameAPI.empty, gameAPI.integer);
-    economy.restrictUtil = engine.class_from_name(game, "", "ContentsRestrictUtil");
-    economy.maxRestrict = method(economy.restrictUtil, "GetMaxRestrictValue", true, gameAPI.integer, gameAPI.integer);
 }
 
 static void readEconomy(Scene *s, DaveFrame *f) {
     (void)s;
-    if (f->profile && f->profile != economy.profile) {
-        economy.moneyRate = 1.0f;
-        economy.itemRate = 1.0f;
-        economy.noConsume = false;
-        economy.perfectService = false;
+    if (f->profile != economy.profile) {
+        resetEconomy();
         economy.profile = f->profile;
     }
-    daveRecord(f, MONEY_MULT, economy.moneyRate);
-    daveRecord(f, ITEM_MULT, economy.itemRate);
-    // ARM64 trampoline hooks for money/item multipliers and material consumption
-    // remain gated until live-verified on v1.0.6.790.mac; surface service-rating
-    // lock when SushiBarAnalyticsTodayData rating accessors are bound.
-    if (f->region == RESTAURANT && economy.calcRating && economy.giveRating && economy.addLikeCount) {
-        f->supported |= DAVE_PERFECT_SERVICE;
-    }
+    // Keep all four features unavailable until the ARM64 live hooks and
+    // DR.CookStar ChefFlame cap are wired and verified on v1.0.6.790.mac.
 }
 
 static bool editEconomy(DaveMetric key, float value) {

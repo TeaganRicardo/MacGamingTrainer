@@ -38,8 +38,8 @@ extension DaveLive {
 
     // Paired vitals and supplies use their native toggle instead.
     private static let lockable = Set(fields).subtracting([
-        "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "gameSpeed", "drones", "traps",
-        "wasabi", "stamina", "battery", "itemCount"
+        "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "gameSpeed", "moneyMultiplier", "itemMultiplier",
+        "drones", "traps", "wasabi", "stamina", "battery", "itemCount"
     ])
 
     static func settingsPacket(_ settings: DavePreferences) -> Packet {
@@ -79,7 +79,7 @@ extension DaveLive {
             let headerCount = 19
             guard reply.count == headerCount + names.count, reply.starts(with: request.echo), reply[4] <= 1,
                   reply[5] & ~DaveLive.featureMask == 0, reply[6] & ~reply[5] == 0, reply[7] & ~33 == 0,
-                  reply[7] & reply[5] == reply[6] & 33, reply[8] >> names.count == 0 else {
+                  reply[7] & reply[5] == reply[6] & 33 else {
                 throw DaveLive.unavailable
             }
             accepted = reply[4] == 1
@@ -149,10 +149,13 @@ extension DaveLive {
                     else { throw DaveLive.unavailable }
                 } else if available & bit != 0 { throw DaveLive.unavailable }
             }
-            for (name, limit) in [("gameSpeed", Float(5)), ("damageMultiplier", Float(100))] {
+            for (name, lower, limit) in [("gameSpeed", Float(0.1), Float(5)),
+                                         ("damageMultiplier", Float(0.1), Float(100)),
+                                         ("moneyMultiplier", Float(1), Float(100)),
+                                         ("itemMultiplier", Float(1), Float(100))] {
                 let bit = DaveLive.features[name]!
                 if let rate = values[name] {
-                    guard available & bit != 0, (0.1...limit).contains(rate), (rate != 1) == (active & bit != 0)
+                    guard available & bit != 0, (lower...limit).contains(rate), (rate != 1) == (active & bit != 0)
                     else { throw DaveLive.unavailable }
                 } else if available & bit != 0 { throw DaveLive.unavailable }
             }

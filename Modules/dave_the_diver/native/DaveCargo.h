@@ -185,6 +185,8 @@ static bool editActivity(Scene *s, DaveFrame f, DaveMetric key, float value) {
 
 static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     bool changedOwner = effects.actor != f.actor || effects.profile != f.profile;
+    if (changedOwner || !(mask & DAVE_NO_CONSUME)) economy.noConsume = false;
+    if (changedOwner || !(mask & DAVE_PERFECT_SERVICE)) economy.perfectService = false;
     // Release both scene rules before any cleanup that might fail.
     bool released = true;
     if (changedOwner || !(mask & DAVE_CATCH)) released &= setRule(DAVE_CATCH, false);
