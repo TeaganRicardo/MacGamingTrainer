@@ -3,6 +3,7 @@ import SwiftUI
 /// Describe the source of the editor independently of the text being edited.
 package enum TrainerValueReadback: Equatable {
     case setting, coefficient, previous, sample, unavailable
+    case historical(String)
     case target(measured: String?)
     case configured(reportedCoefficient: String?)
 
@@ -12,6 +13,7 @@ package enum TrainerValueReadback: Equatable {
         case .setting: strings.string("host.readback.setting")
         case .coefficient: strings.string("host.readback.coefficient")
         case .previous: strings.string("host.readback.previous")
+        case .historical(let reading): strings.string("host.readback.historical", arguments: [reading])
         case .sample: strings.string("host.readback.sample")
         case .target(let reading): strings.string("host.readback.targetMeasured", arguments: [reading ?? "—"])
         case .configured(let reading): strings.string("host.readback.settingReported", arguments: [reading ?? "—"])

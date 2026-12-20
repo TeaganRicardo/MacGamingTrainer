@@ -29,9 +29,18 @@ final class HadesHeroValues {
         }
     }
 
+    // Frozen telemetry stays in the model for recovery and status presentation.
+    // Its values must never populate the editor for the current Hero.
+    func editorValue(_ field: HadesHeroValue, ready: Bool) -> Double? {
+        ready ? observed(field) : nil
+    }
+
     func source(for fields: [HadesHeroValue], ready: Bool) -> TrainerValueReadback {
-        guard fields.contains(where: { observed($0) != nil }) else { return .unavailable }
-        return ready ? .sample : .previous
+        let samples = fields.map(observed)
+        guard samples.contains(where: { $0 != nil }) else { return .unavailable }
+        if ready { return .sample }
+        let previous = samples.map { $0.map(HadesModel.displayText) ?? "—" }.joined(separator: " / ")
+        return .historical(previous)
     }
 
     struct Readings: Equatable {

@@ -299,3 +299,4 @@
 "host.readback.targetMeasured" = "设定 · 游戏：{0}";
 "host.readback.settingReported" = "设定 · 系数回报：{0}";
 "host.readback.unavailable" = "暂无游戏读数";
+"host.readback.historical" = "上次读数：{0}";

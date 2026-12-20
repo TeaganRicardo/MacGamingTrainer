@@ -299,3 +299,4 @@
 "host.readback.targetMeasured" = "Target · Game: {0}";
 "host.readback.settingReported" = "Setting · Reported: {0}";
 "host.readback.unavailable" = "No game sample";
+"host.readback.historical" = "Last sample: {0}";

@@ -135,8 +135,12 @@ struct HadesValuesSection: View {
         }
     }
 
+    private func currentReading(_ field: HadesHeroValue) -> Double? {
+        model.values.editorValue(field, ready: model.connected && model.heroReady)
+    }
+
     private func isObserved(_ field: HadesHeroValue) -> Bool {
-        model.values.observed(field) != nil
+        currentReading(field) != nil
     }
 
     private func canEdit(_ field: HadesHeroValue) -> Bool {
@@ -151,7 +155,7 @@ struct HadesValuesSection: View {
 
     private var observedRuntimeDrafts: [EditField: String] {
         Dictionary(uniqueKeysWithValues: Self.heroValues.map { value in
-            (.value(value), model.values.observed(value).map(HadesModel.displayText) ?? "")
+            (.value(value), currentReading(value).map(HadesModel.displayText) ?? "")
         })
     }
 

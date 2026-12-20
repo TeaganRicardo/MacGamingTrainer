@@ -2204,6 +2204,9 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     check(model.values.health == 50 && model.balances.resources["Gems"] == 5
                           && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
                           "initial refresh did not show frozen telemetry")
+                    check(model.values.editorValue(.health, ready: model.heroReady) == nil
+                          && model.values.source(for: [.health], ready: model.heroReady) == .historical("50"),
+                          "frozen telemetry did not stay separate from the blank current Hero editor")
                     let newIntent = !model.settings.isEnabled(.invincibility)
                     model.setFeature(.invincibility, value: newIntent)
                     wait("detached desired intent after the read") {
