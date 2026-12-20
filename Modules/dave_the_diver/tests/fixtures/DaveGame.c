@@ -51,6 +51,29 @@ int fixtureStart(const char *path, char *diagnostic, size_t capacity) {
     return MGTDaveStart(path, api, diagnostic, capacity);
 }
 
+#ifdef MGT_DAVE_DIRECT_FIXTURE
+#include <dispatch/dispatch.h>
+static dispatch_source_t fixtureTimer;
+static void fixtureTick(void *unused) {
+    (void)unused;
+    MGTDaveUpdate();
+}
+
+int fixtureDirectStart(const char *path, char *diagnostic, size_t capacity) {
+    int status = fixtureStart(path, diagnostic, capacity);
+    if (status != 0) return status;
+    if (!fixtureTimer) {
+        fixtureTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        if (fixtureTimer) {
+            dispatch_source_set_timer(fixtureTimer, DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC, 2 * NSEC_PER_MSEC);
+            dispatch_source_set_event_handler_f(fixtureTimer, fixtureTick);
+            dispatch_resume(fixtureTimer);
+        }
+    }
+    return 0;
+}
+#endif
+
 int fixtureStep(int step) {
     static DaveFrame dive;
     switch (step) {

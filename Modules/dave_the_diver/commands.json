@@ -4,7 +4,7 @@
   {"name": "prepare", "timeoutSeconds": 30.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
   {"name": "restore", "timeoutSeconds": 30.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
   {"name": "launch", "timeoutSeconds": 15.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
-  {"name": "connect", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+  {"name": "connect", "timeoutSeconds": 15.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
   {"name": "disconnect", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
   {"name": "disable_all", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
   {"name": "reset_desired", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},

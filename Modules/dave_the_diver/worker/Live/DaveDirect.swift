@@ -1,12 +1,16 @@
 import Foundation
 #if canImport(Darwin)
 import Darwin
+import MachO
 #endif
 
-/// Only a verified, already resident ARM64 consumer can answer this probe.
-/// Discovery never bootstraps a process or claims a mailbox.
+/// Discovery never bootstraps a process or claims a mailbox. A running build is
+/// live-available when either a compatible mailbox is already resident (warm
+/// reconnect) or its ARM64 signature allows cold Mach bootstrap.
 final class DaveDirect {
     enum State: String { case absent, unsupported, incompatible, verified, ready, restart }
+    enum PreparationState: String { case missing, stock, prepared, repair, conflict }
+
     private let probe: BackendTargetProbe
     private let uuid: UUID
     private let hash: String
@@ -19,6 +23,7 @@ final class DaveDirect {
     private var verified: ProcessLifetime?
     private(set) var observedPID: Int32?
     private(set) var state: State = .absent
+    private(set) var isWarmReady = false
     #if canImport(Darwin)
     private var endpoint: MailboxEndpoint?
     private var mailbox: CommandMailbox?
@@ -42,9 +47,21 @@ final class DaveDirect {
         appID = id
         name = process
         bundleID = identifier
-        hash = executable
+        hash = executable.lowercased()
         module = manifest.deletingLastPathComponent()
     }
+
+    #if canImport(Darwin)
+    private static func canColdBootstrap(_ pid: pid_t) -> Bool {
+        typealias CsopsFn = @convention(c) (pid_t, UInt32, UnsafeMutableRawPointer, Int) -> Int32
+        guard let raw = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "csops") else { return false }
+        let csops = unsafeBitCast(raw, to: CsopsFn.self)
+        let status: UInt32 = 0, getTaskAllow: UInt32 = 0x4, enforcement: UInt32 = 0x1000
+        var flags: UInt32 = 0
+        guard csops(pid, status, &flags, MemoryLayout<UInt32>.size) == 0 else { return false }
+        return (flags & getTaskAllow) != 0 && (flags & enforcement) == 0
+    }
+    #endif
 
     private func verify(_ target: BackendTarget) throws {
         #if canImport(Darwin)
@@ -62,30 +79,53 @@ final class DaveDirect {
 
     #if canImport(Darwin)
     private func verifyFiles(_ executable: URL) throws {
+        let uuidProbe = SteamBundleInstall(bundle: executable, executable: executable, manifest: executable)
+        guard let slice = uuidProbe.sliceUUID(cpu: CPU_TYPE_ARM64),
+              slice.uppercased() == uuid.uuidString.uppercased() else {
+            throw DaveLive.unavailable
+        }
         let evidence = module.appendingPathComponent("dave_the_diver.installed_source_hashes.json")
         let spec = try BackendFiles.json(Data(contentsOf: evidence))
         let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
-        guard let files = spec["files"] as? [String: String], !files.isEmpty,
-              try saveHash(Data(contentsOf: executable)) == hash else { throw DaveLive.unavailable }
+        guard let files = spec["files"] as? [String: String], !files.isEmpty else {
+            throw DaveLive.unavailable
+        }
+        let resolvedExecutable = executable.resolvingSymlinksInPath().path
         for (path, expected) in files {
-            let data = try Data(contentsOf: contents.appendingPathComponent(path), options: .mappedIfSafe)
+            let candidate = contents.appendingPathComponent(path)
+            if candidate.resolvingSymlinksInPath().path == resolvedExecutable { continue }
+            let data = try Data(contentsOf: candidate, options: .mappedIfSafe)
             guard saveHash(data) == expected else { throw DaveLive.unavailable }
         }
     }
 
     private var installation: SteamBundleInstall? {
         guard let home = ProcessInfo.processInfo.environment["HOME"] else { return nil }
-        let install = SteamBundleInstall.resolve(home: URL(fileURLWithPath: home), appID: appID,
-            directory: "Dave the Diver", appName: "DaveTheDiver.app", executableName: name, bundleID: bundleID)
+        let install = SteamBundleInstall.resolve(
+            home: URL(fileURLWithPath: home), appID: appID,
+            directory: "Dave the Diver", appName: "DaveTheDiver.app", executableName: name, bundleID: bundleID
+        )
         guard install.matches(executableName: name, bundleID: bundleID) else { return nil }
         return install
     }
+
+    private func makePreparation(_ install: SteamBundleInstall) -> DavePreparation {
+        DavePreparation(
+            install: install,
+            helper: helper,
+            directory: directory,
+            bundleIdentifier: bundleID,
+            executableName: name,
+            expectedUUID: uuid,
+            originalExecutableSHA256: hash
+        )
+    }
     #endif
 
-    var preparation: DaveUnityPlugin.State {
+    var preparation: PreparationState {
         #if canImport(Darwin) && arch(arm64)
         guard let install = installation else { return .missing }
-        return (try? DaveUnityPlugin(install: install, helper: helper, directory: directory).state) ?? .conflict
+        return PreparationState(rawValue: makePreparation(install).state.rawValue) ?? .conflict
         #else
         return .missing
         #endif
@@ -99,19 +139,23 @@ final class DaveDirect {
                 throw WorkerFailure("incompatible", "daveTheDiver.status.incompatible")
             }
         }
+        let prep = makePreparation(install)
+        let checkStopped: () throws -> Void = {
+            guard try !self.probe.isRunning() else { throw DaveLive.unavailable }
+        }
         do {
-            let plugin = try DaveUnityPlugin(install: install, helper: helper, directory: directory)
-            try plugin.change(install: !restore) {
-                guard try !probe.isRunning() else { throw DaveLive.unavailable }
+            if restore {
+                try prep.restore(stopped: checkStopped)
+            } else {
+                try prep.prepare(stopped: checkStopped)
             }
         } catch let failure as WorkerFailure { throw failure }
-        catch { throw DaveUnityPlugin.conflict }
+        catch { throw DavePreparation.conflict }
         #else
         throw DaveLive.unavailable
         #endif
     }
 
-    // Opening the Steam title does not require a resident Unity plug-in.
     var canLaunch: Bool {
         #if canImport(Darwin) && arch(arm64)
         state == .absent && installation != nil
@@ -133,8 +177,37 @@ final class DaveDirect {
         #endif
     }
 
+    var socketPath: String? {
+        #if canImport(Darwin)
+        endpoint?.path
+        #else
+        nil
+        #endif
+    }
+
+    func currentTarget(_ target: BackendTarget) -> ProcessLifetime? {
+        #if canImport(Darwin)
+        let owner = target.lifetime
+        guard let live = ProcessLifetime.identify(owner.pid), live.same(owner),
+              let path = TrainerTargetExecutable.path(for: live.pid),
+              TrainerTargetExecutable(path).url == target.executable.url else { return nil }
+        return live
+        #else
+        nil
+        #endif
+    }
+
+    func ping() throws -> MailboxReply? {
+        #if canImport(Darwin)
+        try endpoint?.ping()
+        #else
+        nil
+        #endif
+    }
+
     func locate() throws -> BackendTarget? {
         observedPID = nil
+        isWarmReady = false
         state = .incompatible
         #if canImport(Darwin)
         guard let target = try probe.locate(verifyBuild: verify) else { state = .absent; return nil }
@@ -151,12 +224,24 @@ final class DaveDirect {
                 return TrainerTargetExecutable(path).url == target.executable.url
             }
         )
-        guard let ping = try endpoint.ping() else { return nil }
-        guard !ping.tainted else { state = .restart; return target }
-        guard ping.ready else { return nil }
-        self.endpoint = endpoint
-        state = .ready
-        return target
+        if let ping = try endpoint.ping() {
+            guard !ping.tainted else { state = .restart; return target }
+            guard ping.ready else { return nil }
+            self.endpoint = endpoint
+            isWarmReady = true
+            state = .ready
+            return target
+        }
+        #if arch(arm64)
+        if Self.canColdBootstrap(lifetime.pid) {
+            self.endpoint = endpoint
+            isWarmReady = false
+            state = .ready
+            return target
+        }
+        #endif
+        self.endpoint = nil
+        return nil
         #else
         state = .absent
         return nil
@@ -182,8 +267,10 @@ final class DaveDirect {
     func exchange<Result>(_ frame: [UInt8], decode: ([UInt32]) throws -> Result) throws -> Result {
         #if canImport(Darwin)
         guard let mailbox else { throw DaveLive.unavailable }
-        let reply = try mailbox.execute(timeout: 2, classifyError: { _, reason in .unknown(reason) },
-                                        packet: { _ in Data(frame) })
+        let reply = try mailbox.execute(
+            timeout: 2, classifyError: { _, reason in .unknown(reason) },
+            packet: { _ in Data(frame) }
+        )
         let result = try decode(JSONDecoder().decode([UInt32].self, from: Data(reply.text.utf8)))
         try mailbox.acknowledge(reply.ticket)
         return result

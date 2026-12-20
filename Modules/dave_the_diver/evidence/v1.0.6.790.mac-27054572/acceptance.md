@@ -43,6 +43,13 @@ Game file restoration was checked by comparing the original Unity settings
 byte for byte and checking that the module plug-in was absent. Normal game
 autosaves and Steam cache changes were retained. No user save was restored.
 
+## ARM64 Direct cold-connection verification (Issue #1914)
+
+- **Code & macOS fixture verified (`test_dave_the_diver_model.py`)**:
+  - Debug-signature preparation (`DavePreparation`): stopped-only backup + ad-hoc Hardened Runtime signing with `get-task-allow`, `disable-library-validation`, and `disable-executable-page-protection` without touching `globalgamemanagers` or installing `MGTDaveUnity.bundle`; idempotent prepare/restore; corrupt-backup refusal; foreign debug-signed refusal; backward-compatible detection, restore, and upgrade of legacy Unity plug-in installations.
+  - Real `Arm64MachBootstrap` cold connection against a running ARM64 `CFRunLoopRun` fixture process (`MGTCommandMailboxDirectEntry` + `fixtureDirectStart`): stock-signed running process detected as `verified` without injection or file changes (diagnostics/offline saves preserved); debug-signed running process discovered without injecting, cold-connected on `connect`, oxygen lock/release/disconnect verified, warm reconnect verified without re-bootstrapping, unresolved recovery journal persists across worker restart and blocks `connect` with `outcome_unknown`, and a replacement process retires the prior block and cold-connects cleanly.
+- **Not yet verified against the live Steam `DaveTheDiver.app` binary**: end-to-end cold connection against a live debug-signed `DAVE THE DIVER` Steam session (IL2CPP `MGTDaveUnityRuntime` resolution on main queue after `MGTCommandMailboxDirectEntry` handoff) has not been executed in a live game session yet and requires a manual real-game acceptance pass.
+
 ## Expanded module verification
 
 The earlier 28-value, 12-switch version had code-level checks of the slider,

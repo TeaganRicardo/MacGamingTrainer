@@ -22,6 +22,7 @@ enum DaveTheDiverCommand: String, TrainerCommandContract {
         case .prepare: return 30.0
         case .restore: return 30.0
         case .launch: return 15.0
+        case .connect: return 15.0
         default: return 6.0
         }
     }

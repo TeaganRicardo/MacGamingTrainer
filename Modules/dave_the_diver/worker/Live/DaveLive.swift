@@ -91,7 +91,8 @@ final class DaveLive {
         }
         if session.binding?.lifetime.same(target.lifetime) != true { close() }
         do {
-            if let pending = try journal.read(), !target.lifetime.replaces(pending.lifetime) {
+            if let pending = try journal.read(), !target.lifetime.replaces(pending.lifetime),
+               pending.requests.contains(where: { $0.outcome == .unknown }) {
                 close()
                 return reply(pid: target.lifetime.pid, restart: true, issue: .recovery)
             }
@@ -133,23 +134,77 @@ final class DaveLive {
         return WorkerReply([:], target: ["kind": "observation"])
     }
 
+    private static let bootstrapRefusals: Set<String> = [
+        "incompatible", "attach_denied", "runtime_not_ready", "not_connected", "debugger_lost",
+    ]
+
+    private static func bootstrapRefused(_ code: String, _ diagnostic: String?) -> WorkerFailure {
+        switch code {
+        case "attach_denied":
+            return WorkerFailure("attach_denied", "daveTheDiver.error.attachDenied", diagnostic: diagnostic)
+        case "runtime_not_ready":
+            return WorkerFailure("not_ready", "daveTheDiver.status.waiting", diagnostic: diagnostic)
+        case "incompatible":
+            return WorkerFailure("incompatible", "daveTheDiver.status.incompatible", diagnostic: diagnostic)
+        default:
+            return WorkerFailure("runtime_unavailable", "daveTheDiver.status.unavailable", diagnostic: diagnostic)
+        }
+    }
+
     func connect() throws -> WorkerReply {
         guard let target = try? direct.locate() else { close(); throw Self.unavailable }
         guard direct.state != .restart else { close(); throw Self.unknown }
         do {
             if session.binding?.lifetime.same(target.lifetime) != true {
                 close()
-                _ = try session.bind(target)
-                try journal.requireClear(target.lifetime)
+                let owner = try session.bind(target)
+                do { try journal.prepare(owner.lifetime, allowConfirmed: true) }
+                catch { throw Self.unknown }
+                #if canImport(Darwin) && arch(arm64)
+                if !direct.isWarmReady {
+                    guard let socketPath = direct.socketPath else { throw Self.unavailable }
+                    let deadline = ContinuousClock.now.advanced(by: .seconds(SelectedWorkerCommand.connect.timeout))
+                    var diagnostic: String?
+                    switch try session.bootstrapMailbox(
+                        owner,
+                        method: "transport.bootstrap_mailbox",
+                        socketPath: socketPath,
+                        deadline: deadline,
+                        definiteRefusals: Self.bootstrapRefusals,
+                        allowConfirmed: true,
+                        current: { self.direct.currentTarget(target) },
+                        dispatch: { request in
+                            let reply = try DaveDirectBootstrap.handoff(request, target: target)
+                            diagnostic = (reply["error"] as? [String: Any])?["diagnostic"] as? String
+                            return reply
+                        }
+                    ) {
+                    case .notSent:
+                        throw Self.unavailable
+                    case .refused(let code):
+                        throw Self.bootstrapRefused(code, diagnostic)
+                    case .unknown:
+                        throw Self.unknown
+                    case .released:
+                        break
+                    }
+                    guard let pong = try direct.ping() else { throw Self.unavailable }
+                    guard !pong.tainted else { throw Self.unknown }
+                    guard pong.ready else { throw WorkerFailure("not_ready", "daveTheDiver.status.waiting") }
+                }
+                #endif
                 try direct.connect()
             }
             guard let owner = session.binding else { throw Self.unavailable }
             let snapshot = try exchange(Packet())
-            try session.observe(snapshot, for: owner, verifiedReady: true)
+            try session.observe(snapshot, for: owner, verifiedReady: true, retireConfirmed: true)
             guard session.ready else { throw Self.unknown }
             try restoreSettings()
             return reply(pid: target.lifetime.pid)
         } catch RecoveryFailure.unknown {
+            close()
+            throw Self.unknown
+        } catch RecoveryFailure.confirmed {
             close()
             throw Self.unknown
         } catch {

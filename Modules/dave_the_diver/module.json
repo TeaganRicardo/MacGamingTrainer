@@ -16,7 +16,9 @@
   },
   "steamAppId": "1868140",
   "buildRequirements": {
-    "swiftWorker": true
+    "swiftWorker": true,
+    "debuggerEntitlement": true,
+    "entitlements": "signing/trainer-entitlements.plist"
   },
   "targetApplication": {
     "processName": "DAVE THE DIVER",
