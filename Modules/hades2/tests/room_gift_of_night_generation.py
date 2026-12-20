@@ -1,25 +1,15 @@
 """Exact-native Gift of Night physical reward stand and claim lifecycle (#729)."""
 
-import subprocess
-import tempfile
-from pathlib import Path
+from room_generation_models import model
 
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
-from lua_runtime_support import require_lua52
-
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
-LUA = require_lua52("Hades II native Gift of Night")
-GATHERING = (FIXTURES / "gathering_room_model.lua").read_text().split(
+GATHERING = model("gathering_room_model.lua").split(
     "local nativeCreate = CreateRoom"
 )[0]
-CHAOS = (FIXTURES / "chaos_gate_room_model.lua").read_text().split(
+CHAOS = model("chaos_gate_room_model.lua").split(
     "dofile(assert(arg[1]))"
 )[0]
-SHOPS = (FIXTURES / "chamber_facility_room_model.lua").read_text()
-GIFT = (FIXTURES / "gift_of_night_room_model.lua").read_text()
+SHOPS = model("chamber_facility_room_model.lua")
+GIFT = model("gift_of_night_room_model.lua")
 PREFIX = GATHERING + CHAOS + SHOPS + GIFT + """
 dofile(assert(arg[1])); dofile(assert(arg[2]))
 local M = __MacGamingTrainerV1
@@ -51,21 +41,6 @@ local function generate(requestId)
   }),entry
 end
 """
-
-
-def run(code):
-    with tempfile.TemporaryDirectory(prefix="mgt-gift-") as directory:
-        harness = Path(directory) / "gift.lua"
-        harness.write_text(PREFIX + code)
-        result = subprocess.run(
-            [LUA, str(harness), str(ROOT / "Modules/hades2/runtime/hades.lua"),
-             str(RESIDENT_DISPATCH_CONTRACT)],
-            capture_output=True, text=True, timeout=30,
-        )
-        if result.returncode:
-            print(result.stdout, result.stderr)
-            raise SystemExit(result.returncode)
-        assert "gift_of_night_ok" in result.stdout
 
 
 CASES = [
@@ -191,6 +166,5 @@ print('gift_of_night_ok')
 """,
 ]
 
-for scenario in CASES:
-    run(scenario)
-print("hades2_gift_of_night_generation_ok")
+
+SCENARIOS = [PREFIX + case for case in CASES]

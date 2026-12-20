@@ -1,34 +1,9 @@
 """Room-scoped native Chaos Gate generation, issue #729."""
 
-import subprocess
-import tempfile
-from pathlib import Path
+from room_generation_models import model
 
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
-from lua_runtime_support import require_lua52
-
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
-LUA = require_lua52("direct Chaos Gate generation")
-PREFIX = (FIXTURES / "gathering_room_model.lua").read_text().split("local nativeCreate = CreateRoom")[0]
-PREFIX += (FIXTURES / "chaos_gate_room_model.lua").read_text()
-
-
-def run(code):
-    with tempfile.TemporaryDirectory(prefix="mgt-direct-chaos-") as directory:
-        harness = Path(directory) / "room.lua"
-        harness.write_text(PREFIX + code)
-        result = subprocess.run(
-            [LUA, str(harness), str(ROOT / "Modules/hades2/runtime/hades.lua"),
-             str(RESIDENT_DISPATCH_CONTRACT)],
-            capture_output=True, text=True, timeout=30,
-        )
-        if result.returncode:
-            print(result.stdout, result.stderr)
-            raise SystemExit(result.returncode)
-        assert "direct_chaos_ok" in result.stdout
+PREFIX = model("gathering_room_model.lua").split("local nativeCreate = CreateRoom")[0]
+PREFIX += model("chaos_gate_room_model.lua")
 
 
 CASES = [
@@ -174,6 +149,5 @@ print('direct_chaos_ok')
 """,
 ]
 
-for scenario in CASES:
-    run(scenario)
-print("hades2_chaos_gate_generation_ok")
+
+SCENARIOS = [PREFIX + case for case in CASES]
