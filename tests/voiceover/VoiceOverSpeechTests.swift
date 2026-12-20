@@ -54,7 +54,7 @@ final class VoiceOverSpeechTests: XCTestCase {
                     // slider value. The AX query locates it; only real
                     // VoiceOver output is accepted as the evidence.
                     control.hover()
-                    app.typeKey(.f5, modifierFlags: [.control, .option, .shift, .function])
+                    app.typeKey(XCUIKeyboardKey.F5, modifierFlags: [.control, .option, .shift, .function])
                     let utterance: String
                     do {
                         utterance = try focusedSpeech(speech) { text in
