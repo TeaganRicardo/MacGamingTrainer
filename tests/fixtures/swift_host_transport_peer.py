@@ -74,7 +74,13 @@ def send_payload(payload, request_id):
         name = f"payload-{uuid4().hex}.json"
         with os.fdopen(os.open(directory / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as file:
             file.write(payload)
-        payload = json.dumps(dict(type="mgt.file", id=request_id, file=name, bytes=len(payload))).encode()
+        control = json.dumps(dict(type="mgt.file", id=request_id, file=name, bytes=len(payload))).encode()
+        if Path(__file__).name == "invalid-file-length.py":
+            # The descriptor still decodes to an integral Int with JSONDecoder.
+            control = control[:-1] + b".0}"
+        else:
+            control = control.replace(b'"mgt.file"', br'"mgt\u002efile"').replace(b'"bytes"', br'"\u0062ytes"')
+        payload = control
     sys.stdout.buffer.write(payload + b"\n")
     sys.stdout.buffer.flush()
 
@@ -85,7 +91,7 @@ def send_reply(reply):
 
 
 mode = Path(__file__).name
-if mode in {"invalid-duplicate-inline.py", "invalid-duplicate-file.py"}:
+if mode in {"invalid-duplicate-inline.py", "invalid-duplicate-file.py", "invalid-file-length.py"}:
     request_id = read_request(sys.stdin.buffer.readline())["id"]
     prefix = json.dumps({"type": "result", "id": request_id, "protocolVersion": 6,
                          "moduleProtocolVersion": 1, "gameID": "fixture", "ok": True})[:-1].encode()
@@ -93,6 +99,8 @@ if mode in {"invalid-duplicate-inline.py", "invalid-duplicate-file.py"}:
         # Escaped spelling names the same member and conflicts about success.
         payload = prefix + br', "o\u006b":false, "result":{}}'
         assert len(payload) + 1 <= inline_bytes
+    elif mode == "invalid-file-length.py":
+        payload = prefix + b', "result":{"padding":"' + b'x' * inline_bytes + b'"}}'
     else:
         # Force file framing, with conflicting nested target evidence.
         payload = (prefix + b', "targetScope":{"kind":"process","pid":42,"kind":"independent"},'

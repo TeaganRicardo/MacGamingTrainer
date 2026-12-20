@@ -142,7 +142,7 @@ func checkLargeMessageLifecycle(args: [String]) throws {
     wait("replacement worker did not stop") { !client.isStarted }
     wait("replacement directory was not reclaimed") { !FileManager.default.fileExists(atPath: finalSession) }
     check(terminated == 3, "worker termination callback identity changed")
-    for invalid in ["overflow", "nan", "infinity", "key", "utf8", "string", "duplicate-inline", "duplicate-file"] {
+    for invalid in ["overflow", "nan", "infinity", "key", "utf8", "string", "duplicate-inline", "duplicate-file", "file-length"] {
         try start("invalid-\(invalid).py")
         let priorErrors = terminalErrors
         var invalidReplyDone: Bool?
@@ -160,6 +160,10 @@ func checkLargeMessageLifecycle(args: [String]) throws {
         check(activeFailure?.code == "backend_protocol_error" && activeFailure?.outcomeUnknown == true
               && queuedFailure?.code == "backend_cancelled" && queuedFailure?.outcomeUnknown == false,
               "invalid \(invalid) JSON did not distinguish the active write from unsent work")
+        if invalid == "file-length" {
+            check(activeFailure?.diagnostic?.contains("Invalid private message descriptor.") == true,
+                  "an integral floating token was not rejected at the descriptor boundary")
+        }
     }
     print("backend_large_message_lifecycle_ok")
 }

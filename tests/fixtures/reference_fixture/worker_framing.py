@@ -98,11 +98,22 @@ def check_descriptors(root, worker, manifest):
     controls = [valid | {"bytes": value} for value in (4500.0, "4500", True, 4095, 2**64 - 1)]
     controls += [valid | {"extra": "not a v1 member"}, {key: value for key, value in valid.items() if key != "bytes"}]
     transcript = [*controls, {"id": "before-file", "command": "status"}, valid, {"id": "after-file", "command": "status"}]
+    lines = [json.dumps(item).encode() for item in transcript]
+    # Valid JSON escape spellings are not a distinct wire key or frame type.
+    lines[-2] = lines[-2].replace(b'"mgt.file"', br'"mgt\u002efile"').replace(b'"bytes"', br'"\u0062ytes"')
+    # A repeated control key, even with an alternative escape spelling, must
+    # not consume the same pending file or execute its command.
+    duplicate = json.dumps(valid).encode()[:-1] + br', "\u0062ytes": 4500}'
+    lines.insert(len(controls), duplicate)
     run = subprocess.run([worker, manifest, "--game", identity], env=env, cwd=root,
-                         input=b"".join(json.dumps(item).encode() + b"\n" for item in transcript),
+                         input=b"\n".join(lines) + b"\n",
                          capture_output=True, check=True, timeout=12)
     receipts = [json.loads(line) for line in run.stdout.splitlines()]
-    assert len(receipts) == len(transcript) and [row["id"] for row in receipts] == [item["id"] for item in transcript]
+    assert len(receipts) == len(lines)
+    duplicate_reply = receipts.pop(len(controls))
+    assert duplicate_reply["id"] is None and duplicate_reply["error"]["code"] == "invalid_request", duplicate_reply
+    assert duplicate_reply["error"]["diagnostic"] == "Duplicate key in backend receipt.", duplicate_reply
+    assert [row["id"] for row in receipts] == [item["id"] for item in transcript]
     for reply in receipts[:len(controls)]:
         assert not reply["ok"] and reply["error"]["code"] == "invalid_request", reply
         assert reply["error"]["diagnostic"] == "Invalid private message descriptor.", reply
