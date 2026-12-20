@@ -12,6 +12,10 @@ sources = Path(__file__).resolve().parent
 root.mkdir(parents=True, exist_ok=True)
 for file in ("SpeechHost.swift", "VoiceOverSpeechTests.swift"):
     shutil.copyfile(sources / file, root / file)
+(root / "FixturePaths.swift").write_text(
+    "enum FixturePaths { static let home = " + json.dumps(str(root))
+    + "; static let python = " + json.dumps(sys.executable) + " }\n"
+)
 
 objects = {}
 
@@ -28,9 +32,9 @@ def listing(**settings):
     ], defaultConfigurationName="Debug")
 
 
-def sources_phase(file):
+def sources_phase(*files):
     return add("PBXSourcesBuildPhase", buildActionMask=2147483647, files=[
-        add("PBXBuildFile", fileRef=file)
+        add("PBXBuildFile", fileRef=file) for file in files
     ], runOnlyForDeploymentPostprocessing=0)
 
 
@@ -51,6 +55,7 @@ def write_value(value):
 
 host_file = file_ref("SpeechHost.swift")
 test_file = file_ref("VoiceOverSpeechTests.swift")
+paths_file = file_ref("FixturePaths.swift")
 host_product = file_ref("SpeechHost.app", product_type="wrapper.application")
 test_product = file_ref("VoiceOverTests.xctest", product_type="wrapper.cfbundle")
 common = dict(CODE_SIGN_IDENTITY="-", CODE_SIGN_STYLE="Manual", GENERATE_INFOPLIST_FILE="YES",
@@ -64,10 +69,10 @@ test = add("PBXNativeTarget", name="VoiceOverTests", productName="VoiceOverTests
            productReference=test_product, productType="com.apple.product-type.bundle.ui-testing",
            buildConfigurationList=listing(**common, PRODUCT_BUNDLE_IDENTIFIER="org.mgt.fixture.VoiceOverTests",
                                           TEST_TARGET_NAME="SpeechHost"),
-           buildPhases=[sources_phase(test_file)], buildRules=[],
+           buildPhases=[sources_phase(test_file, paths_file)], buildRules=[],
            dependencies=[add("PBXTargetDependency", target=host, targetProxy=proxy)])
 products = add("PBXGroup", children=[host_product, test_product], name="Products", sourceTree="<group>")
-group = add("PBXGroup", children=[host_file, test_file, products], sourceTree="<group>")
+group = add("PBXGroup", children=[host_file, test_file, paths_file, products], sourceTree="<group>")
 project = add("PBXProject", buildConfigurationList=listing(**common),
               compatibilityVersion="Xcode 14.0", developmentRegion="en", knownRegions=["en", "Base"],
               mainGroup=group, productRefGroup=products, projectDirPath="", projectRoot="",

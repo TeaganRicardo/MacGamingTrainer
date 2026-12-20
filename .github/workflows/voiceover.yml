@@ -14,7 +14,7 @@ jobs:
   speech:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
-    timeout-minutes: 22
+    timeout-minutes: 28
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -29,7 +29,15 @@ jobs:
           sw_vers
           xcodebuild -version
           python3 tests/voiceover/generate_project.py "$RUNNER_TEMP/mgt-voiceover"
+          python3 tests/voiceover/prepare_workbench.py "$RUNNER_TEMP/mgt-voiceover"
           xcodebuild -project "$RUNNER_TEMP/mgt-voiceover/VoiceOver.xcodeproj" -scheme VoiceOver \
             -destination 'platform=macOS' -parallel-testing-enabled NO \
             -derivedDataPath "$RUNNER_TEMP/mgt-voiceover-derived" \
             -resultBundlePath "$RUNNER_TEMP/mgt-voiceover.xcresult" test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: voiceover-speech-xcresult
+          path: ${{ runner.temp }}/mgt-voiceover.xcresult
+          if-no-files-found: ignore
+          retention-days: 14
