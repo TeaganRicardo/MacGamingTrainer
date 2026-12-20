@@ -8,4 +8,13 @@ The [per-field inventory](workbench-numeric-readback.tsv) covers all four **Valu
 - **Target · Game** contains two numbers with different meanings. Incoming measurements update the readout without replacing the editable target or creating a write. A target of 100% and a measured effective rate of 130% can both be correct. A dash means no usable report.
 - Dead Cells swaps between detached preferences and an owned-run report. Dave accepts only the current scene’s snapshot; time control has a desired speed even when the game sends no coefficient. The Dave speed readback is its named time-controller coefficient, not the effective engine clock. In Hades II a reported projectile coefficient of 65% stays 65% even when the saved lock target is 42%. Hades II field patches preserve untouched values and explicit unavailability is handled separately from zero.
 
-Updates are driven by the module’s existing observation, status and command-response paths. No new process reader, polling loop or derived measurement is introduced. The native fixture tests use synthetic peers/observations; they verify presentation and ownership transitions, not the sampling cadence or final values of a running game.
+## When a number updates
+
+| Module | Existing refresh triggers |
+| --- | --- |
+| Hades I | Initial status, manual refresh, eligible foreground reactivation, run-log readiness after room/load transitions, and replies that carry a new observation. |
+| Hades II | Manual status/scan, run-log scene readiness, foreground reactivation when a scene read is needed, and replies carrying new observations. There is no periodic ready-state status polling. |
+| Dead Cells | Initial/manual status, foreground reactivation when attached, and live command replies. The existing waiting-run checks stop when the run is ready; a ready run does not use them for continuous stat updates. |
+| Dave the Diver | Initial/manual status, target discovery, foreground reactivation, command responses, and the existing connected scene observations. The latter skip busy or inadmissible sessions. |
+
+The UI has no per-field measurement timestamp or known sample age. A current-owner reading is the last accepted observation, not necessarily the number on the current frame. It may remain unchanged during game-only activity until an eligible observation arrives. This patch adds no sampling, cadence guarantee, or inferred measurements. Native fixtures verify presentation and ownership transitions using synthetic observations; real-session freshness is tracked in [#1967](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1967).
