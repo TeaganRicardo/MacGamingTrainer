@@ -2,7 +2,9 @@
 
 import json
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 
 MODULE = Path(__file__).resolve().parents[1]
@@ -156,8 +158,14 @@ def check_c_protocol():
         src = Path(tmp) / "items_test.c"
         exe = Path(tmp) / "items_test"
         src.write_text(C_HARNESS)
+        if sys.platform == "darwin" and shutil.which("xcrun"):
+            compiler = ["xcrun", "clang"]
+        else:
+            found = shutil.which("clang") or shutil.which("cc")
+            assert found, "No C compiler (clang/cc) found"
+            compiler = [found]
         subprocess.run(
-            ["xcrun", "clang", "-std=c11", "-Wall", "-Wextra", "-Werror",
+            [*compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
              "-I", str(MODULE / "native"), str(src), "-o", str(exe)],
             check=True,
         )

@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// Keep durable settings separate from a session's observations and one-shot edits.
