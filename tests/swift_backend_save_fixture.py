@@ -1,15 +1,13 @@
-"""Exercise Save recovery, marker interchange and Swift preference versions on synthetic trees."""
+"""Run the independent Save checks against the SwiftPM-built SaveProbe."""
 
 from hashlib import sha256
 import json
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 
 from macos_fixture_watchdog_reporting import main as check_watchdog_reporting
-from portable_worker_fixture import LINUX_FLAGS, ROOT, launch_worker_fixture
-from swift_test_compiler import PACKAGE_FLAGS
+from portable_worker_fixture import ROOT, launch_worker_fixture
 
 def check_paired_drafts(root, run):
     def stage(key, value):
@@ -66,23 +64,9 @@ def recovery_marker(home, target, baseline):
     return folder, marker
 
 
-def main():
+def main(binary):
     with tempfile.TemporaryDirectory(prefix="mgt-save-worker-") as temporary:
         root = Path(temporary).resolve()
-        binary = root / "SaveProbe"
-        subprocess.run([
-            "swiftc", "-swift-version", "6", *PACKAGE_FLAGS, *LINUX_FLAGS,
-            ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
-            ROOT / "Sources/Backend/State/BackendFiles.swift",
-            ROOT / "Sources/Backend/State/VersionedDocumentStore.swift",
-            ROOT / "Sources/Backend/State/LinuxSHA256.swift",
-            ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
-            *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
-            ROOT / "ContractFixtures/reference_module/worker/Save/ReferenceSaveCodec.swift",
-            ROOT / "tests/fixtures/reference_fixture/PairedSaveDraft.swift",
-            ROOT / "tests/fixtures/reference_fixture/SaveOwnershipJourney.swift",
-            ROOT / "tests/fixtures/reference_fixture/SaveTransactionJourney.swift", "-o", binary,
-        ], check=True, timeout=90)
 
         def run(home, action, expected=0, *, operands=(), capture=False):
             result = launch_worker_fixture(
@@ -181,5 +165,5 @@ if __name__ == "__main__":
     try:
         watchdog_status = check_watchdog_reporting()
     finally:
-        main()
+        main(Path(sys.argv[1]).resolve(strict=True))
     sys.exit(watchdog_status)

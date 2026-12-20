@@ -11,4 +11,4 @@ These byte-for-byte fixtures were captured with the real legacy Python
   same synthetic input in a second disposable home. Old Python restored that
   Swift checkpoint byte for byte, leaving this old-Python checkpoint with Gold 46.
 
-[The portable Save test](../../../test_swift_backend_save.py) reads, restores and edits both frozen checkpoints through Swift. It does not rerun the capture or the old executable. [The Reference worker test](../../../test_reference_swift_worker.py) separately checks reopen and restore across fresh Swift workers through the real Host. This is not a current Python-to-Swift wire replay.
+[The native archive tests](../../../SwiftPM/ReferenceSaveArchiveTests.swift) reads, restores and edits both frozen checkpoints through Swift. It does not rerun the capture or the old executable. [The Reference worker test](../../../test_reference_swift_worker.py) separately checks reopen and restore across fresh Swift workers through the real Host. This is not a current Python-to-Swift wire replay.
