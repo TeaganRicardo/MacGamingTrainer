@@ -305,22 +305,38 @@ struct DaveWorkbenchFixture {
             window.close()
             model.numericControlsExpanded = false
         }
-        func checkbox(_ id: String) -> NativeAccessibilityControl? {
+        func featureLock(_ id: String) -> NativeAccessibilityControl? {
             section.layoutSubtreeIfNeeded()
             let title = strings.string("daveTheDiver.feature." + id)
-            return namedNativeControl(section, role: "AXCheckBox", name: title)
+            return namedNativeControl(section, role: "AXButton", name: title)
         }
+        let features = ["oxygen", "ammo", "infiniteBattery", "infiniteDrones", "infiniteTraps",
+                        "infiniteWasabi", "infiniteStamina", "infiniteItems"]
+        let amounts: [DaveValue] = [.carryCapacity, .gold, .bei, .chefFlame, .followers, .research, .trust,
+                                   .likes, .tips, .otherSales, .serving, .charm, .damageMultiplier, .swimSpeed,
+                                   .depthBonus, .hitGrace, .breathTime, .lootPrice, .cargoPrice]
         for lang in TrainerPresentationLanguage.allCases {
             strings.language = lang
-            for id in ["oxygen", "ammo", "infiniteBattery", "infiniteDrones", "infiniteTraps",
-                       "infiniteWasabi", "infiniteStamina", "infiniteItems"] {
-                wait("Missing preset \(id) in \(lang)") { checkbox(id)?.enabled == true }
+            wait("Missing numeric locks in \(lang)") {
+                section.layoutSubtreeIfNeeded()
+                let nodes = nativeAccessibilityControls(section)
+                let labels = nodes.filter { $0.role == "AXButton" }.compactMap(\.label)
+                let titles = features.map { strings.string("daveTheDiver.feature." + $0) } + amounts.map {
+                    strings.string("host.lockValue", arguments: [$0.definition.label.resolve(using: strings)])
+                }
+                return titles.allSatisfy { title in labels.filter { $0 == title }.count == 1 }
+                    && !nodes.contains { $0.role == "AXCheckBox" }
+            }
+            for id in features {
+                let lock = featureLock(id)
+                precondition(lock?.enabled == true && lock?.valueText == strings.string("host.metricLock.notSelected"))
             }
         }
         precondition(!model.connected && model.valueReason(.oxygenLevel) != nil)
-        precondition(checkbox("oxygen")?.press() == true)
+        precondition(featureLock("oxygen")?.press() == true)
         let feature = DaveTheDiverCheats.catalog.definition(id: "oxygen")!
         wait("Offline selection acknowledged") { model.switches["oxygen"]?.desired == true }
+        wait("Selected oxygen lock") { featureLock("oxygen")?.valueText == strings.string("host.metricLock.selected") }
         precondition(model.featurePresentation(feature).tint(using: .standard) == TrainerTheme.standard.warning)
     }
 

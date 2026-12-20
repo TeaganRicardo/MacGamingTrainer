@@ -54,6 +54,7 @@ struct DaveTheDiverValuesSection: View {
                 }
             }
         }
+        .environment(\.trainerOpenLockTint, theme.accent)
         .trainerSectionTarget(section.id)
         .trainerObservedDrafts($drafts, observed: readings, focused: focused)
         .environment(\.trainerDraftGeneration, model.editGeneration)
@@ -73,11 +74,11 @@ struct DaveTheDiverValuesSection: View {
         return { model.finishEdit(key, generation: generation, input: $0, localization: localization) }
     }
 
-    private func featureControl(_ action: DaveShortcut) -> TrainerMetricFeatureSwitch {
+    private func featureControl(_ action: DaveShortcut) -> TrainerMetricFeatureLock {
         let toggle = DaveTheDiverCheats.catalog.definition(id: action.rawValue)!
         let generation = model.editGeneration
         let state = model.featurePresentation(toggle).trainerControlState(using: theme, localization: localization)
-        return TrainerMetricFeatureSwitch(title: toggle.label.resolve(using: localization), state: state,
+        return TrainerMetricFeatureLock(title: toggle.label.resolve(using: localization), state: state,
                                           help: toggle.help?.resolve(using: localization) ?? "") {
             guard generation == model.editGeneration else { return }
             model.toggle(toggle)

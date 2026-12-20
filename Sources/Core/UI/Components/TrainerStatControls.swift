@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// A named feature can share the header with a numeric value without implying a fixed target.
-package struct TrainerMetricFeatureSwitch: View {
+package struct TrainerMetricFeatureLock: View {
+    @EnvironmentObject private var localization: TrainerLocalizationStore
     let title: String
     let state: TrainerFeatureControlState
     let help: String
@@ -16,11 +17,11 @@ package struct TrainerMetricFeatureSwitch: View {
 
     package var body: some View {
         let hint = [title, help, state.helpText].filter { !$0.isEmpty }.joined(separator: "\n")
-        TrainerCheckboxControl(title: title, isOn: state.isOn, enabled: state.isInteractive, tint: state.indicatorColor) { _ in action() }
-            .labelsHidden()
+        TrainerLockButton(title: title, locked: state.isOn, enabled: state.isInteractive, action: action)
+            .accessibilityLabel(Text(verbatim: title))
+            .accessibilityValue(Text(verbatim: localization.string(state.isOn ? "host.metricLock.selected" : "host.metricLock.notSelected")))
             .accessibilityHint(Text(verbatim: hint))
             .help(hint)
-            .frame(width: 26, height: 24)
     }
 }
 
@@ -41,12 +42,12 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
     let maximumEditable: Bool
     let maximumFieldEnabled: Bool
     let lockEditable: Bool
-    let feature: TrainerMetricFeatureSwitch?
+    let feature: TrainerMetricFeatureLock?
     let currentObserved: Bool?
     let maximumObserved: Bool?
     let onLock: (() -> Void)?
 
-    package init(title: String, icon: TrainerSemanticIcon, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool = false, editable: Bool, maximumEditable: Bool = true, maximumFieldEnabled: Bool? = nil, lockEditable: Bool? = nil, feature: TrainerMetricFeatureSwitch? = nil, currentObserved: Bool? = nil, maximumObserved: Bool? = nil, onLock: (() -> Void)? = nil) {
+    package init(title: String, icon: TrainerSemanticIcon, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool = false, editable: Bool, maximumEditable: Bool = true, maximumFieldEnabled: Bool? = nil, lockEditable: Bool? = nil, feature: TrainerMetricFeatureLock? = nil, currentObserved: Bool? = nil, maximumObserved: Bool? = nil, onLock: (() -> Void)? = nil) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -167,12 +168,12 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
     let focus: Binding<Field?>
     let focusValue: Field
     let detail: String?
-    let feature: TrainerMetricFeatureSwitch?
+    let feature: TrainerMetricFeatureLock?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
     let editable: Bool
     let observed: Bool?
 
-    package init(title: String, icon: TrainerSemanticIcon, tint: Color, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, detail: String?, feature: TrainerMetricFeatureSwitch? = nil, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, editable: Bool, observed: Bool? = nil) {
+    package init(title: String, icon: TrainerSemanticIcon, tint: Color, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, detail: String?, feature: TrainerMetricFeatureLock? = nil, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, editable: Bool, observed: Bool? = nil) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -224,7 +225,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     let available: Bool
     let editable: Bool
     let lockEnabled: Bool
-    let feature: TrainerMetricFeatureSwitch?
+    let feature: TrainerMetricFeatureLock?
     let observed: Bool?
     let onLock: (() -> Void)?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
@@ -232,7 +233,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     package init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>,
                  focus: Binding<Field?>, focusValue: Field, suffix: String, accessibilityIdentifier: String? = nil,
                  accessibilityLabel: String? = nil, locked: Bool = false, supported: Bool, available: Bool,
-                 editable: Bool, lockEnabled: Bool = true, feature: TrainerMetricFeatureSwitch? = nil,
+                 editable: Bool, lockEnabled: Bool = true, feature: TrainerMetricFeatureLock? = nil,
                  observed: Bool? = nil, onLock: (() -> Void)? = nil,
                  onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
