@@ -225,6 +225,8 @@ def check_scopes(root, rows):
         )
 
     git("init", "-q", "--template=")
+    # Like the real checkout, keep Python import caches out of the scoped commits.
+    write(".git/info/exclude", "__pycache__/\n")
     (root / "Tools").mkdir()
     for name in ("generate_module_commands.py", "command_metadata.py", "module_inventory.py", "numeric_control.py",
                  "test_platform.py", "run_linux_checks.sh"):
