@@ -57,7 +57,6 @@ struct DeadCellsValuesSection: View {
                 }
             }
         }
-        .environment(\.trainerOpenLockTint, theme.accent)
         .trainerSectionTarget(section.id)
         .trainerObservedDrafts($drafts, observed: observedDrafts, focused: focusedField)
         .environment(\.trainerDraftGeneration, model.editGeneration)
@@ -116,7 +115,7 @@ struct DeadCellsValuesSection: View {
 
     private func featureControl(_ feature: TrainerCheatDefinition) -> TrainerMetricFeatureLock {
         let generation = model.editGeneration
-        let state = model.featurePresentation(feature).trainerControlState(using: theme, localization: localization)
+        let state = model.featurePresentation(feature)
         return TrainerMetricFeatureLock(title: feature.label.resolve(using: localization), state: state,
                                           help: feature.help?.resolve(using: localization) ?? "") {
             guard generation == model.editGeneration else { return }

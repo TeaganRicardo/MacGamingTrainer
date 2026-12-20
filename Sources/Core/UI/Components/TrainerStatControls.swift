@@ -4,11 +4,11 @@ import SwiftUI
 package struct TrainerMetricFeatureLock: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let title: String
-    let state: TrainerFeatureControlState
+    let state: TrainerFeaturePresentation
     let help: String
     let action: () -> Void
 
-    package init(title: String, state: TrainerFeatureControlState, help: String, action: @escaping () -> Void) {
+    package init(title: String, state: TrainerFeaturePresentation, help: String, action: @escaping () -> Void) {
         self.title = title
         self.state = state
         self.help = help
@@ -16,10 +16,12 @@ package struct TrainerMetricFeatureLock: View {
     }
 
     package var body: some View {
-        let hint = [title, help, state.helpText].filter { !$0.isEmpty }.joined(separator: "\n")
-        TrainerLockButton(title: title, locked: state.isOn, enabled: state.isInteractive, action: action)
+        let selected = state.supported && state.enabled
+        let hint = [title, help, state.helpText(using: localization)].filter { !$0.isEmpty }.joined(separator: "\n")
+        TrainerLockButton(title: title, locked: selected, enabled: state.isInteractive, action: action)
+            .environment(\.trainerLockAwaitingEffect, selected && state.phase != .active)
             .accessibilityLabel(Text(verbatim: title))
-            .accessibilityValue(Text(verbatim: localization.string(state.isOn ? "host.metricLock.selected" : "host.metricLock.notSelected")))
+            .accessibilityValue(Text(verbatim: localization.string(selected ? "host.metricLock.selected" : "host.metricLock.notSelected")))
             .accessibilityHint(Text(verbatim: hint))
             .help(hint)
     }

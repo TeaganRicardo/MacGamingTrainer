@@ -93,20 +93,21 @@ package struct TrainerCheckboxControl: View {
     }
 }
 
-private enum TrainerOpenLockTintKey: EnvironmentKey {
-    static let defaultValue: Color = .secondary
+private enum TrainerLockAwaitingEffectKey: EnvironmentKey {
+    static let defaultValue = false
 }
 
 extension EnvironmentValues {
-    /// Values uses one purple tint for both glyphs. Other editors retain their neutral open lock.
-    package var trainerOpenLockTint: Color {
-        get { self[TrainerOpenLockTintKey.self] }
-        set { self[TrainerOpenLockTintKey.self] = newValue }
+    /// A requested Values lock has not been confirmed by a matching observation.
+    /// Changes only the glyph tint, never its action, selection or availability.
+    package var trainerLockAwaitingEffect: Bool {
+        get { self[TrainerLockAwaitingEffectKey.self] }
+        set { self[TrainerLockAwaitingEffectKey.self] = newValue }
     }
 }
 
 struct TrainerLockButton: View {
-    @Environment(\.trainerOpenLockTint) private var openTint
+    @Environment(\.trainerLockAwaitingEffect) private var awaitingEffect
     @Environment(\.trainerTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var localization: TrainerLocalizationStore
@@ -120,7 +121,7 @@ struct TrainerLockButton: View {
         TrainerActionButton(title: label, enabled: enabled, action: action) {
             Image(systemName: locked ? "lock.fill" : "lock.open")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(locked ? theme.accent : openTint)
+                .foregroundStyle(awaitingEffect ? theme.warning : (locked ? theme.accent : Color.secondary))
                 .frame(width: 26, height: 24)
                 .contentShape(Rectangle())
                 .contentTransition(.opacity)
