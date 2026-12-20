@@ -12,14 +12,14 @@
 static struct {
     bool bound;
     Class *dataManager;
-    Class *drItems, *drIngredients, *drFarmCrop;
+    Class *drItems, *drIngredients, *drFarmCrop, *ingredientsSave;
     size_t dmIngDic, dmItemDic, dmCropDic;
     size_t ingTid, ingType, ingNameId, ingIsUse;
     size_t itemTid, itemTextId, itemType, itemCat, itemDataId, itemMaxStack, itemDlc;
     size_t cropIngId;
     const Method *saveIngDic;
     const Method *saveInvCount, *saveInvAdd, *saveInvRemove;
-    const Method *ingTotalCount, *ingSetCount, *ingUpdateSave;
+    const Method *ingGetCount, *ingSetCount;
 } daveLiveItems;
 
 static bool daveFieldOffset(Class *cls, const char *name, size_t *out) {
@@ -156,7 +156,11 @@ static Object *daveFindIngredientEntry(Object *save, int32_t ingId) {
         void *val = daveReadPtr(entry, 16);
         if (hc >= 0 && val) {
             ++seen;
-            if (key == ingId) return (Object *)val;
+            if (key == ingId) {
+                Object *obj = (Object *)val;
+                return (daveLiveItems.ingredientsSave && engine.object_get_class(obj) == daveLiveItems.ingredientsSave)
+                    ? obj : NULL;
+            }
         }
     }
     return NULL;
@@ -275,8 +279,8 @@ static int daveLiveListItems(const char *groupFilter, const char *searchFilter,
             }
             int32_t liveCount = 0;
             Object *ingEntry = daveFindIngredientEntry(save, tid);
-            if (ingEntry && daveLiveItems.ingTotalCount) {
-                readValue(daveLiveItems.ingTotalCount, ingEntry, &liveCount, sizeof(liveCount));
+            if (ingEntry && daveLiveItems.ingGetCount) {
+                integerProperty(ingEntry, daveLiveItems.ingGetCount, &liveCount);
             }
             out[written++] = (DaveItemEntry){
                 .item_id = tid,
@@ -348,16 +352,11 @@ static int daveLiveSetItemCount(int32_t itemId, DaveItemKind kind, int32_t targe
 
     if (kind == DAVE_ITEM_KIND_INGREDIENT) {
         Object *entry = daveFindIngredientEntry(save, itemId);
-        if (!entry || !daveLiveItems.ingTotalCount || !daveLiveItems.ingSetCount) return 1;
+        if (!entry || !daveLiveItems.ingGetCount || !daveLiveItems.ingSetCount) return 1;
         int32_t prev = 0, applied = 0;
-        if (!readValue(daveLiveItems.ingTotalCount, entry, &prev, sizeof(prev))) return -1;
-        int32_t place = gameAPI.main;
-        void *args[] = {&place, &targetCount};
-        Exception *ex = NULL;
-        engine.runtime_invoke(daveLiveItems.ingSetCount, entry, args, &ex);
-        if (ex) return -1;
-        if (daveLiveItems.ingUpdateSave) (void)call(daveLiveItems.ingUpdateSave, entry, NULL);
-        if (!readValue(daveLiveItems.ingTotalCount, entry, &applied, sizeof(applied))) return -1;
+        if (!integerProperty(entry, daveLiveItems.ingGetCount, &prev)) return -1;
+        if (!setInteger(entry, daveLiveItems.ingSetCount, targetCount)) return -1;
+        if (!integerProperty(entry, daveLiveItems.ingGetCount, &applied)) return -1;
         *previousOut = prev;
         *newOut = applied;
         return 0;
@@ -411,9 +410,10 @@ static void bindLiveItems(const Image *game, const Image *core) {
     daveLiveItems.drIngredients = engine.class_from_name(game, "DR", "Ingredients");
     daveLiveItems.drFarmCrop = engine.class_from_name(game, "DR", "FarmCrop");
     Class *saveCls = engine.class_from_name(game, "", "SaveData");
-    Class *ingDataCls = engine.class_from_name(game, "", "IngredientsData");
+    Class *ingSaveCls = engine.class_from_name(game, "", "IngredientsSave");
+    daveLiveItems.ingredientsSave = ingSaveCls;
     if (!daveLiveItems.dataManager || !daveLiveItems.drItems || !daveLiveItems.drIngredients ||
-        !saveCls || !ingDataCls || !intClass) return;
+        !saveCls || !ingSaveCls || !intClass || !gameAPI.balance) return;
 
     bool ok = daveFieldOffset(daveLiveItems.dataManager, "<IngredientsDataDic>k__BackingField", &daveLiveItems.dmIngDic)
         && daveFieldOffset(daveLiveItems.dataManager, "ItemBaseDataDic", &daveLiveItems.dmItemDic)
@@ -436,9 +436,8 @@ static void bindLiveItems(const Image *game, const Image *core) {
     daveLiveItems.saveInvCount = daveFindMethodByNameAndArity(saveCls, "GetInventoryItemTotalCount", false, 1, intClass);
     daveLiveItems.saveInvAdd = daveFindMethodByNameAndArity(saveCls, "AddInventoryItemSaveData", false, 3, intClass);
     daveLiveItems.saveInvRemove = daveFindMethodByNameAndArity(saveCls, "RemoveInventoryItemSaveData", false, 2, intClass);
-    daveLiveItems.ingTotalCount = daveFindMethodByNameAndArity(ingDataCls, "TotalCount", false, 0, NULL);
-    daveLiveItems.ingSetCount = daveFindMethodByNameAndArity(ingDataCls, "SetCount", false, 2, NULL);
-    daveLiveItems.ingUpdateSave = daveFindMethodByNameAndArity(ingDataCls, "UpdateSaveData", false, 0, NULL);
+    daveLiveItems.ingGetCount = daveFindMethodByNameAndArity(ingSaveCls, "get_Count", false, 0, NULL);
+    daveLiveItems.ingSetCount = daveFindMethodByNameAndArity(ingSaveCls, "set_Count", false, 1, gameAPI.balance);
 
     daveLiveItems.bound = true;
     daveItemRuntime.listItems = daveLiveListItems;
