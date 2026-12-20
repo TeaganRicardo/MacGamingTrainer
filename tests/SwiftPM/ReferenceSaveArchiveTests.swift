@@ -36,6 +36,68 @@ final class ReferenceSaveArchiveTests: XCTestCase {
         }
     }
 
+    func testManagementReceiptKeepsOpaqueRowsAndCommittedWarning() throws {
+        try withHome { home in
+            let f = try RetentionFixture(home, "typed-management", hot: true, provider: LocalizedBackupName())
+            let identity = BackendProtocolExpectation(gameID: f.service.gameID, hostProtocolVersion: 1, moduleProtocolVersion: 1)
+
+            func send(_ command: TrainerSaveRequest.Command, _ fields: BackendFields = [:]) throws -> SaveObject {
+                let reply = try f.service.managementReply(command.rawValue, fields: fields)
+                let encoded = try reply.encode(id: "save", identity: identity)
+                let envelope = try BackendFiles.json(encoded)
+                XCTAssertEqual(envelope["id"] as? String, "save")
+                XCTAssertEqual(envelope["ok"] as? Bool, true)
+                XCTAssertEqual((envelope["targetScope"] as? SaveObject)?["kind"] as? String, "independent")
+                XCTAssertNil(envelope["state"])
+                return try XCTUnwrap(envelope["result"] as? SaveObject)
+            }
+
+            let inventoryKeys: Set<String> = ["snapshots", "retention", "storageUsage", "pendingRestore",
+                                               "pendingRestoreSnapshotIds", "recoveryPaths", "namingWarning"]
+            let empty = try send(.list)
+            XCTAssertEqual(Set(empty.keys), inventoryKeys)
+            XCTAssertTrue(empty["pendingRestore"] is NSNull)
+            XCTAssertEqual(empty["pendingRestoreSnapshotIds"] as? [String], [])
+            XCTAssertEqual((empty["snapshots"] as? [SaveObject])?.count, 0)
+
+            let backup = try send(.backup)
+            XCTAssertEqual(Set(backup.keys), inventoryKeys.union(["operation"]))
+            let operation = try XCTUnwrap(backup["operation"] as? SaveObject)
+            let id = try XCTUnwrap(operation["id"] as? String)
+            let first = try XCTUnwrap((backup["snapshots"] as? [SaveObject])?.first)
+            let expected = try f.service.snapshot(id).row
+            for row in [first, operation] {
+                XCTAssertEqual(try JSONSerialization.data(withJSONObject: row, options: .sortedKeys),
+                               try JSONSerialization.data(withJSONObject: expected, options: .sortedKeys))
+            }
+            XCTAssertEqual((first["localizedPresentation"] as? [String: SaveObject])?["en"]?["name"] as? String,
+                           "Before edit")
+
+            let staged = try send(.restore, ["snapshotId": .string(id)])
+            let pending = try XCTUnwrap(staged["pendingRestore"] as? SaveObject)
+            XCTAssertEqual(staged["pendingRestoreSnapshotIds"] as? [String], [id])
+            XCTAssertEqual(pending["snapshotId"] as? String, id)
+            XCTAssertEqual(pending["preserveCurrent"] as? Bool, true)
+            XCTAssertEqual(pending["canRetryWhileRunning"] as? Bool, false)
+            let cancelled = try send(.cancelStaged)
+            XCTAssertTrue(cancelled["pendingRestore"] is NSNull)
+            XCTAssertEqual((cancelled["operation"] as? SaveObject)?["cancelled"] as? Bool, true)
+
+            // The policy update succeeds; only the shared follow-up inventory
+            // fails because the isolated recovery directory is now a file.
+            try Data().write(to: f.service.transactions)
+            XCTAssertThrowsError(try send(.list))
+            let bytes: Int64 = 9_007_199_254_740_991
+            let committed = try send(.retention, ["maxCount": .integer(3), "maxBytes": .integer(bytes)])
+            XCTAssertEqual(Set(committed.keys), ["operation", "stateRefreshFailed"])
+            XCTAssertEqual(committed["stateRefreshFailed"] as? Bool, true)
+            XCTAssertEqual(BackendFiles.integer((committed["operation"] as? SaveObject)?["maxBytes"]), Int(bytes))
+            XCTAssertEqual(try BackendFiles.integer(BackendFiles.json(Data(contentsOf: f.policy))["maxBytes"]), Int(bytes))
+            XCTAssertEqual(try Data(contentsOf: f.service.live(f.key).url), f.value(1))
+            XCTAssertEqual(try Data(contentsOf: f.service.live(f.peer).url), f.value(2))
+        }
+    }
+
     struct LocalizedBackupName: SaveProvider {
         func describeSnapshot(files: [SaveFile], createdAt: String) throws -> SaveObject? {
             ["defaultName": "Before edit", "localizedPresentation": ["en": ["name": "Before edit", "details": []]]]

@@ -3,22 +3,24 @@ import Foundation
 /// Conversion stays on the encoding side of the router's dispatch fence:
 /// if a write committed before encoding fails, its receipt is outcome_unknown.
 struct SaveManagementWorkerReply: WorkerResponse {
-    let values: SaveObject
+    let result: SaveManagementResult
 
     func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
-        func get(_ key: BackendSaveReply.CodingKeys) -> Any? { values[key.rawValue] }
-        func object(_ value: SaveObject?) throws -> BackendFields? { try value?.mapValues(BackendValue.init) }
         var reply = BackendSaveReply()
-        reply.snapshots = try (get(.snapshots) as? [SaveObject])?.map { try $0.mapValues(BackendValue.init) }
-        reply.retention = try object(get(.retention) as? SaveObject)
-        reply.storageUsage = try object(get(.storageUsage) as? SaveObject)
-        reply.pendingRestore = try get(.pendingRestore).map(BackendValue.init)
-        reply.pendingRestoreSnapshotIds = get(.pendingRestoreSnapshotIds) as? [String]
-        reply.recoveryPaths = get(.recoveryPaths) as? [String]
-        reply.namingWarning = get(.namingWarning) as? String
-        reply.stateRefreshFailed = get(.stateRefreshFailed) as? Bool
-        reply.folder = get(.folder) as? String
-        reply.operation = try object(get(.operation) as? SaveObject)
+        if let observation = result.observation {
+            reply.snapshots = try observation.snapshots.map { try $0.mapValues(BackendValue.init) }
+            reply.retention = try observation.retention.mapValues(BackendValue.init)
+            reply.storageUsage = observation.storageUsage.mapValues { .integer(Int64($0)) }
+            reply.pendingRestore = try observation.pendingRestore
+                .map { .object(try $0.mapValues(BackendValue.init)) } ?? .null
+            reply.pendingRestoreSnapshotIds = observation.pendingRestoreSnapshotIds
+            reply.recoveryPaths = observation.recoveryPaths
+            reply.namingWarning = observation.namingWarning
+        } else {
+            reply.stateRefreshFailed = true
+        }
+        reply.folder = result.folder
+        reply.operation = try result.operation?.mapValues(BackendValue.init)
         return try TypedWorkerReply(body: reply, target: .independent).encode(id: id, identity: identity)
     }
 }
@@ -26,16 +28,17 @@ struct SaveManagementWorkerReply: WorkerResponse {
 extension CoreSaveService {
     /// Normal Host requests keep their typed tokens through command validation.
     func managementReply(_ command: String, fields: BackendFields) throws -> SaveManagementWorkerReply {
-        SaveManagementWorkerReply(values: try managementResult(command, fields: fields))
-    }
-
-    func managementResult(_ command: String, fields: BackendFields) throws -> SaveObject {
         do {
-            return try manage(TrainerSaveRequest(command: command, fields: fields))
+            return SaveManagementWorkerReply(result: try manageResult(TrainerSaveRequest(command: command, fields: fields)))
         } catch let failure as SaveFailure {
             throw WorkerFailure(failure.code, failure.presentation, diagnostic: failure.description,
                                 arguments: failure.recoveryPath.map { [$0] } ?? [], recoveryPath: failure.recoveryPath)
         }
+    }
+
+    /// Legacy direct in-process callers do not pass through WorkerResponse.
+    func managementResult(_ command: String, fields: BackendFields) throws -> SaveObject {
+        try managementReply(command, fields: fields).result.legacyObject
     }
 
     convenience init(dataDirectory: URL, provider: any SaveProvider = DefaultSaveProvider(),
