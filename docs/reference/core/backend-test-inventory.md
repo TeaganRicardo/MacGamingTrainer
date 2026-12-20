@@ -7,9 +7,9 @@ test drivers. No test or product selection changes here.
 
 ## Phase 5.3 closeout (#1729)
 
-Hosted evidence through `145d25fc`. The shipped Swift Apps and the Swift Reference
-template do not include a Python worker or an LLDB payload. The Reference C
-mailbox is synthetic; these checks are not a real-game qualification.
+The historical and current receipts below cover different revisions. The shipped
+Swift Apps and Swift Reference template have no Python worker or LLDB payload.
+The Reference mailbox and session checks are synthetic, not real-game qualification.
 
 | Landed work | Evidence |
 | --- | --- |
@@ -28,28 +28,33 @@ separately verified the signed artifact. `Sources/Backend/` is active Swift;
 `backend/runtime.lua` in a package is a resource destination, not a source
 directory.
 
-**Remaining comparison code.** An AST scan of tracked `Tools/`, `tests/`, and
-module `tools/` and `tests/` counts direct imports of `core`, `games` and
-`debugger`, including submodules. Main before #1869 (`1bdc306a`) had 100 files
-and 398 sites; the merged layout (`60d03a3e`) has 90 and 355. This fixture
-batch brings the count to 80 and 324: 4 shared tests/helpers, 24 Hades,
-44 Hades II and 5 Dead Cells tests/helpers, plus 3 active Dead Cells tools.
-The count is not a number of scheduled tests and excludes indirect and
-path-only dependencies. In particular, the opt-in version rollback still
-uses its separate historical checkout; the current sample writer does not.
-Remaining Python tests and developer tools are distinct from the shipped
-Swift runtime.
+Legacy comparison drivers and opt-in historical rollback fixtures are distinct
+from the shipped runtime. The rollback fixture can still require a separate
+historical checkout; that is not a shipped Python dependency.
 
-**Offline Save migration (#1728).** Against `93d2958f`, the combined Hades
-Save fixtures and retired shared Save transaction helper reduce direct legacy
-imports from 69 files / 273 statements to 45 / 162. The remaining split is Core
-3 / 5, Hades 8 / 44, Hades II 26 / 96, and Dead Cells 8 / 17 (including three
-tools). These are static top-level package imports across tracked tests and
-tools, not a count of behavioral assertions or embedded imports. The platform
-selector lists 113 Linux and 36 macOS entries (148 unique; Reference is shared).
-The retired source trees still contain 122 tracked files: 40 Core, 27 Hades,
-45 Hades II, 10 Dead Cells, and none in the Reference template. Only the unused
-Dead Cells config leaf is deleted here. Source-tree deletion is not complete.
+**Offline Save migration (#1728).** [#1909](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1909)
+landed at `04abd386`. Hades I [hosted Save replay and detached Save ingress](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50490729840/job/155794789700)
+passed on disposable data, including backup and restore. Hades II passed both the
+[six-group Linux offline Save entry](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50490729830/job/155792708373)
+and the [macOS synthetic Save journeys and physical codec replay](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50490729840/job/155794789639).
+These are named test passes on that merge SHA, not proof of connected behavior.
+
+| Pinned tree | Legacy source files | Files / statements directly importing retired packages | Linux / macOS / unique entrypoints |
+| --- | ---: | ---: | ---: |
+| [`aba76ec4`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/aba76ec42acd8b30ea9febc84fd8551d6a7c6223), before #1909 | 123 | 69 / 273 | 115 / 36 / 150 |
+| [`e660665e`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/e660665ec89c2422933886f9aa70f2927a054e09), main after #1916 | 122 | 45 / 162 | 120 / 41 / 156 |
+
+The 122 files are 40 Core, 27 Hades, 45 Hades II, 10 Dead Cells, and none
+in the old Reference backend. The 45 direct caller files are 3 Core, 8 Hades,
+26 Hades II, and 8 Dead Cells (including three tools). The AST scan counts
+direct `import` and `from … import` statements for the retired packages, not
+embedded imports, indirect dependencies, or path references. Test selector
+counts include five entries available on both platforms at `e660665e`; they do
+not say how many a scoped job ran.
+
+[The unmerged #1728 candidate](https://github.com/TeaganRicardo/MacGamingTrainer/commit/1f3e5389af1f0a5c6d00f00cf509053f06375eba)
+also removed an unused Hades source, for 121 on that tree. Do not count that
+removal as shipped or use that tree as the post-deletion baseline.
 
 In #1869, the Hades II offline profile fixture checks 215 frozen historical
 reply envelopes and the matching persisted documents without running the retired
@@ -61,18 +66,58 @@ Swift Save-only worker with a separately authored SGB1 input and reader.
 [#1727](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1727) closed
 the shipping layout. [#1728](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1728)
 tracks remaining callers and physical source deletion.
-[#1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) is
-complete for the [historical measured baseline](../../development/worker-loop.md).
-Shard weights are estimates, not pass criteria; refresh them from
-representative successful post-cleanup shards, not from queue or cancellation
-times. The hosted checks above establish behavior, not new timing baselines.
+[#1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) closed for
+its historical measurement. The [December checkpoint](../../development/worker-loop.md#december-19-checkpoint-before-source-deletion)
+is a pre-deletion comparator; final timings and representative post-cleanup
+shard weights still follow #1728.
 
-Of the predecessor trackers listed in #1729, #1499, #1509 and #1530 remain
-open. The merged fixture replacements do not close their remaining scope.
-[#1729](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729) and
-its parent [#1718](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1718)
-stay open while the remaining cleanup is tracked. The inventory below is
-historical where it cites earlier revisions or superseded controls.
+### Predecessor trackers
+
+Of the 20 predecessors named by [#1729](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729),
+17 were closed when checked on December 19. Closed does not mean independently passed.
+
+| GitHub disposition | Trackers |
+| --- | --- |
+| Completed (3) | #1503, #1513, #1517 |
+| Duplicate (5) | #1359, #1369, #1370, #1371, #1372 |
+| Not planned (9) | #1360, #1373, #1488, #1489, #1490, #1514, #1515, #1516, #1525 |
+| Open (3) | [#1499](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1499), [#1509](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509), [#1530](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1530) |
+
+[#1742](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1742) precedes the
+recorded reclosure of #1503; #1513's closing event has no linked commit;
+[#1717](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1717) closed #1517.
+These dispositions do not certify product release coverage.
+[#1238](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1238)
+and [#1647](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1647) are
+separate open scopes, not #1729 predecessor checkboxes.
+
+### Remaining acceptance for the three open trackers
+
+- **Hades I (#1499):** [relocated Save reads, offline co-load and versioned rollback](../../../Modules/hades/evidence/direct-runtime.md#after-the-hades-i-cutover-1499)
+  and the [24-pair offline Worker timing](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1499#issuecomment-7727803315)
+  do not replace matched diagnostic/unified product journeys with a sibling active,
+  command accounting, or old/new startup, connection, action and memory measurements.
+  [#1524's Hades I waiver](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1524#issuecomment-7729581836)
+  removed the separate no-Xcode live retest requirement after the signed Hades I selection
+  showed no Xcode prerequisite in either UI language. It did not certify a clean Mac.
+- **Hades II (#1509):** the [default switch](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1648),
+  [offline co-load](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1673)
+  and [packaged historical rollback](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1669)
+  are distinct from matched release journeys and optimized before/after measurements.
+  The [reopened release gate](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509#issuecomment-7735090867)
+  still requires signed-selection qualification on a separate Mac without full
+  Xcode and does not inherit the Hades I waiver.
+- **Dead Cells (#1530):** [independent offline coverage](#dead-cells-independent-offline-contract-1530)
+  covers Save selection, recovery, settings and related data. The outstanding
+  task is an assertion-by-assertion independent replacement for the connected
+  lifecycle and receipt comparisons listed below, preserving rejection, success
+  and unknown-outcome semantics. A green shard that still loads retired code
+  is not evidence of independence.
+
+Keep [#1729](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729) and
+[#1718](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1718) open until
+physical deletion, final measurement and the relevant acceptance are reconciled.
+The rest of this inventory describes its named historical revisions.
 
 ## Snapshot
 
