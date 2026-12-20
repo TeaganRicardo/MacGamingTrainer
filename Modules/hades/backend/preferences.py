@@ -46,18 +46,6 @@ def _store_for(path):
     )
 
 
-def refuse_replacing_newer_schema(path, error):
-    """Never replace a document a newer Trainer wrote; this version cannot interpret it."""
-    store = VersionedDocumentStore(
-        path,
-        schema_version=PREFERENCE_SCHEMA_VERSION,
-        defaults=default_preferences,
-        normalize=lambda raw, version: raw,
-        newer_schema_error=lambda _found, _supported: error(),
-    )
-    store.protect_future_overwrite()
-
-
 class HadesPreferenceStore:
     def __init__(self, path):
         self.path = Path(path)

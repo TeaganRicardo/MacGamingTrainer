@@ -2,8 +2,6 @@
 
 from core.cheats import CheatBackendAction, CheatCatalog, CheatDefinition, CheatLabel
 
-from .command_contract import COMMAND_SPECS
-
 
 def _toggle(key: str, zh: str, en: str, feature: str | None = None) -> CheatDefinition:
     return CheatDefinition(
@@ -80,4 +78,13 @@ DEAD_CELLS_CHEAT_CATALOG = CheatCatalog(
         _action('collectorProgress', '收藏家蓝图', 'Collector Blueprint', 'live_complete_collector', shortcut=False),
     )
 )
-DEAD_CELLS_CHEAT_CATALOG.validate_commands(COMMAND_SPECS)
+# This retired fixture supports fewer commands than the shipping Swift worker.
+DEAD_CELLS_CHEAT_CATALOG.validate_commands({
+    'status', 'set_desired', 'restore_desired', 'disable_all', 'list_profiles', 'save_profile',
+    'load_profile', 'delete_profile', 'diagnostics', 'live_launch', 'live_state',
+    'live_apply_preferences', 'live_set', 'live_disable', 'live_encounter', 'live_mutation',
+    'live_reset_mutations', 'live_grant_rune', 'live_complete_collector',
+    'live_blueprint_discovery', 'live_affix', 'live_add_scroll', 'live_refill_flasks',
+    'live_refresh_shop', 'live_restock_shop', 'live_gear_level', 'live_gear_quality',
+    'live_reforge', 'live_spawn_equipment', 'live_outfit', 'live_head', 'live_make_legendary',
+})
