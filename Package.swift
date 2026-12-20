@@ -98,7 +98,7 @@ if buildApp {
                     "Input/TrainerJSONNumericInput.swift", "Host/TrainerModuleResources.swift",
                     "Host/TrainerPresentationLanguage.swift", "Cheats/TrainerCheatDefinition.swift",
                     "Input/HotkeyChord.swift", "Input/TrainerShortcutStore.swift", "UI/TrainerSemanticIcon.swift",
-                    "Runtime/BackendClient.swift", "Save/TrainerSaveRequest.swift",
+                    "Runtime/BackendClient.swift", "Save/TrainerSaveRequest.swift", "Save/TrainerSaveTypes.swift",
                     "Input/TrainerPercentField.swift", "UI/Primitives/TrainerSliderMapping.swift",
                     "UI/TrainerPickerActionSizing.swift", "UI/TrainerFeedbackTiming.swift",
                     "UI/TrainerOrderedOptionReconciler.swift"]

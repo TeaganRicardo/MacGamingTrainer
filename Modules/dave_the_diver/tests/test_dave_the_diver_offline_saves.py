@@ -89,6 +89,7 @@ with tempfile.TemporaryDirectory(prefix="dave-offline-") as scratch:
         flags=("-I", ROOT / "Native/LinuxWorker") if linux else (),
         harness_sources=[
             ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+            ROOT / "Sources/Core/Runtime/BackendWire.swift",
             ROOT / "Sources/Backend/State/BackendFiles.swift",
             ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
             ROOT / "Sources/Core/Save/TrainerSaveTypes.swift",
