@@ -1,13 +1,20 @@
-"""Real macOS arm64 & Rosetta x86_64 AF_UNIX rendezvous, SCM_RIGHTS, wakeup & taint tests."""
+"""Real macOS arm64 & Rosetta x86_64 AF_UNIX rendezvous, SCM_RIGHTS, wakeup & taint tests.
+
+The owned native consumer is built from Native/CommandMailbox. The shipped Swift
+producer (Sources/Backend/Mailbox through tests/fixtures/swift/MailboxClient.swift)
+drives slot installation, SCM_RIGHTS transfer, commands, controls and recovery.
+A local byte encoder checks the fixed rendezvous wire records directly.
+"""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 import json
 import os
+import re
+import socket
 import struct
 import uuid
-import select
 from pathlib import Path
 import shutil
 import statistics
@@ -15,75 +22,56 @@ import subprocess
 import sys
 import tempfile
 import time
-from unittest import TestCase, mock
 
 MGT_PLATFORM = "macos"
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "Backend"), str(ROOT / "Tools")]
+sys.path.insert(0, str(ROOT / "Tools"))
 
 from reference_module_project import MODULE_ID, create_swift_project, tool  # noqa: E402
 from macho_uuid import CPU_TYPE_ARM64, CPU_TYPE_X86_64, MH_DYLIB, macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
-from core.adapter import AdapterError  # noqa: E402
-from core.command_mailbox import CommandMailbox, INSTALL_FAILURE, Refusal, UnknownOutcome  # noqa: E402
-from core.mailbox_rendezvous import (  # noqa: E402
-    MGT_RDV_OK,
-    MGT_RDV_RESTART_REQUIRED,
-    MailboxRendezvousClient,
-    RendezvousMismatchError,
-    RendezvousProtocolError,
-    parse_uuid_bytes,
-    pid_alive,
-)
-
 GAME_UUID_BYTES = "0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01"
 GAME_UUID_RAW = bytes.fromhex("112233445566778899aabbccddeeff01")
 SPEED_HELPER_UUID = uuid.UUID("4c039418-5303-44dc-a05e-7c47d9013ba2")
 
+# The wire record is a Core contract, read from its native owner.
+_PROTOCOL = "\n".join(
+    (ROOT / "Native/CommandMailbox" / name).read_text(encoding="utf-8")
+    for name in ("MailboxProtocol.h", "MailboxRendezvousProtocol.h")
+)
 
-class StandInMailbox(CommandMailbox):
-    label = "RdvStandIn"
-    temporary_prefix = "mgt-rdv-slot-"
-    source_limit = 4096
-    result_limit = 4096
 
-    def _outcome_unknown_error(self, detail):
-        return AdapterError("outcome_unknown", "test.unknown", diagnostic=detail)
+def _native_int(name: str) -> int:
+    match = re.search(rf"\b{name}\s*(?:=\s*(-?\d+)|UINT32_C\((0x[0-9a-fA-F]+|\d+)\)|\s+(\d+)u\b)", _PROTOCOL)
+    assert match, f"{name} is not declared in Native/CommandMailbox"
+    return int(next(group for group in match.groups() if group is not None), 0)
 
-    def _restart_required_error(self):
-        return AdapterError("restart_required", "test.restart")
 
-    def _not_connected_error(self):
-        return AdapterError("disconnected", "test.disconnected")
+def _native_flag(name: str) -> int:
+    match = re.search(rf"\b{name}\s*=\s*1u\s*<<\s*(\d+)", _PROTOCOL)
+    assert match, f"{name} is not declared in Native/CommandMailbox"
+    return 1 << int(match.group(1))
 
-    def _unaccepted_reply_error(self):
-        return AdapterError("unacknowledged", "test.unack")
 
-    def _check_payload(self, payload):
-        if not 0 < len(payload) <= self.source_limit:
-            raise AdapterError("invalid", "test.size")
-
-    def _publication_rejected_error(self, result):
-        return AdapterError("rejected", "test.rejected", diagnostic=str(result))
-
-    def _not_started_error(self, target_lost):
-        return AdapterError("disconnected" if target_lost else "waiting", "test.not_started")
-
-    def _close_failed_error(self, status):
-        return AdapterError("close_failed", "test.close_failed", diagnostic=str(status))
-
-    def _cancelled_error(self):
-        return AdapterError("waiting", "test.cancelled")
-
-    def _classify_error(self, receipt, text):
-        if "UNKNOWN:" in text:
-            return UnknownOutcome(text)
-        return Refusal(AdapterError("refusal", text or "test.refusal"))
-
-    def execute(self, source, timeout_seconds=2.0):
-        return self._execute(source, timeout_seconds)
+RDV_MAGIC = _native_int("MGT_RDV_MAGIC")
+RDV_VERSION = _native_int("MGT_RDV_VERSION")
+RDV_MAX_DIAG = _native_int("MGT_RDV_MAX_DIAG")
+RDV_PING = _native_int("MGT_RDV_PING")
+RDV_OK = _native_int("MGT_RDV_OK")
+RDV_FAILURE = _native_int("MGT_MAILBOX_INSTALL_FAILURE")
+RDV_MISMATCH = _native_int("MGT_RDV_MISMATCH")
+RDV_UNSUPPORTED = _native_int("MGT_RDV_UNSUPPORTED")
+RDV_READY = _native_flag("MGT_RDV_RESP_READY")
+RDV_TAINTED = _native_flag("MGT_RDV_RESP_TAINTED")
+# MGTMailboxRdvRequest / MGTMailboxRdvResponse, little-endian with no padding.
+RDV_REQUEST = struct.Struct("<6I2Q16s16s")
+RDV_RESPONSE = struct.Struct("<2Ii3Id16s16s")
+assert (RDV_MAGIC, RDV_VERSION, RDV_PING, RDV_FAILURE) == (0x4D475452, 1, 1, -1)
+assert (RDV_REQUEST.size, RDV_RESPONSE.size) == (72, 64)
+assert re.search(r"sizeof\(MGTMailboxRdvRequest\) == 72", _PROTOCOL)
+assert re.search(r"sizeof\(MGTMailboxRdvResponse\) == 64", _PROTOCOL)
 
 
 _LIB_SOURCE = f"""
@@ -266,142 +254,68 @@ def wait_for_socket(sock_path: Path, proc: subprocess.Popen, timeout: float = 5.
     assert sock_path.is_socket(), f"missing socket at {sock_path}"
 
 
-def paired_wake_timings(client, dylib_path, pid, arch):
-    samples = {False: [], True: []}
-    observed_wakes = 0
-    select_socket = select.select
-
-    def count_wakes(*args):
-        nonlocal observed_wakes
-        result = select_socket(*args)
-        observed_wakes += bool(result[0])
-        return result
-
-    with mock.patch("core.command_mailbox.select.select", side_effect=count_wakes):
-        for index in range(4):
-            for wake in (False, True) if index % 2 == 0 else (True, False):
-                mailbox = StandInMailbox(dylib_path, pid, alive=lambda: pid_alive(pid))
-                try:
-                    status, diagnostic = client.install_slot(mailbox, wake=wake)
-                    assert status == MGT_RDV_OK, (status, diagnostic)
-                    wakes_before = observed_wakes
-                    for command in range(100):
-                        started = time.perf_counter_ns()
-                        reply = mailbox.execute(f"sample{command}")
-                        samples[wake].append((time.perf_counter_ns() - started) / 1_000_000)
-                        assert reply == f"echo:sample{command}"
-                        mailbox.acknowledge()
-                    if not wake:
-                        assert observed_wakes == wakes_before, "polling unexpectedly used the wake socket"
-                finally:
-                    mailbox.close()
-    assert observed_wakes > 0, "select did not observe a single native completion wake"
-    for wake, timings in samples.items():
-        p95 = sorted(timings)[int(0.95 * len(timings)) - 1]
-        print(f"mailbox_stand_in arch={arch} wake={int(wake)} n={len(timings)} "
-              f"p50_ms={statistics.median(timings):.3f} p95_ms={p95:.3f} "
-              f"native_wakes={observed_wakes if wake else 0}", flush=True)
-
-
-def exercise_arch(dylib_path: Path, host_bin: Path, *, arch: str):
+def helper_uuid(dylib: Path, arch: str) -> bytes:
     cputype = CPU_TYPE_ARM64 if arch == "arm64" else CPU_TYPE_X86_64
-    dylib_uuid = parse_uuid_bytes(
-        macho_slice_uuid(dylib_path, target_cputype=cputype, require_filetype=MH_DYLIB, dashed=False)
-    )
-    rdv_dir = Path(tempfile.mkdtemp(prefix=f"mgt-rdv-{arch}-", dir="/tmp"))
-    cmd = [str(host_bin), str(dylib_path)]
-    if arch == "x86_64":
-        cmd = ["arch", "-x86_64", *cmd]
+    return bytes.fromhex(macho_slice_uuid(dylib, target_cputype=cputype, require_filetype=MH_DYLIB, dashed=False))
 
-    sock_path = rdv_dir / "t.sock"
-    proc = subprocess.Popen(
-        [*cmd, str(sock_path)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        wait_for_socket(sock_path, proc)
-        client = MailboxRendezvousClient(
-            sock_path,
-            proc.pid,
-            dylib_uuid_bytes=dylib_uuid,
-            game_uuid_bytes=GAME_UUID_RAW,
-        )
-        ping = client.ping()
-        assert ping is not None and ping.pid == proc.pid and ping.ready and not ping.tainted, ping
 
-        for helper_uuid, game_uuid in ((bytes(16), GAME_UUID_RAW), (dylib_uuid, bytes(16))):
-            mismatched = MailboxRendezvousClient(
-                sock_path, proc.pid, dylib_uuid_bytes=helper_uuid, game_uuid_bytes=game_uuid,
-            )
-            with TestCase().assertRaises(RendezvousMismatchError):
-                mismatched.ping()
+def _recv_exact(sock: socket.socket, count: int) -> bytes:
+    data = b""
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        assert chunk, "rendezvous reply ended early"
+        data += chunk
+    return data
 
-        # Install first slot with SCM_RIGHTS + socketpair wake FD.
-        mb1 = StandInMailbox(dylib_path, proc.pid, alive=lambda: pid_alive(proc.pid))
-        try:
-            status, diag = client.install_slot(mb1)
-            assert status == MGT_RDV_OK, (status, diag)
-            assert mb1.execute("hello") == "echo:hello"
-            mb1.acknowledge()
 
-            # Contending live producer must be refused cleanly without evicting mb1.
-            mb_compete = StandInMailbox(dylib_path, proc.pid, alive=lambda: pid_alive(proc.pid))
-            try:
-                status2, _diag2 = client.install_slot(mb_compete)
-                assert status2 == INSTALL_FAILURE, status2
-            finally:
-                mb_compete.close()
+def rendezvous(path: Path, helper: bytes, game: bytes, *, opcode: int = RDV_PING, subop: int = 0,
+               magic: int = RDV_MAGIC) -> dict:
+    """Send one fixed 72-byte request and decode the fixed 64-byte reply."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(2.5)
+        sock.connect(os.fsencode(path))
+        sock.sendall(RDV_REQUEST.pack(magic, RDV_VERSION, opcode, subop, 0, 0, 0, 0, helper, game))
+        fields = RDV_RESPONSE.unpack(_recv_exact(sock, RDV_RESPONSE.size))
+        magic_out, version, status, flags, value, length, number, dylib_out, game_out = fields
+        assert (magic_out, version) == (RDV_MAGIC, RDV_VERSION), fields
+        assert length < RDV_MAX_DIAG, fields
+        diagnostic = _recv_exact(sock, length).decode("utf-8") if length else ""
+    return dict(status=status, ready=bool(flags & RDV_READY), tainted=bool(flags & RDV_TAINTED),
+                unknown_flags=flags & ~(RDV_READY | RDV_TAINTED), value=value, number=number,
+                helper=dylib_out, game=game_out, diagnostic=diagnostic)
 
-            assert mb1.execute("still-alive") == "echo:still-alive"
-            mb1.acknowledge()
-        finally:
-            mb1.close()
 
-        paired_wake_timings(client, dylib_path, proc.pid, arch)
+def check_wire(dylib: Path, host: Path, arch: str):
+    """The native listener's byte-level answers to the Swift producer's records."""
+    helper = helper_uuid(dylib, arch)
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix=f"mgt-rdv-{arch}-") as tmp_dir:
+        directory = Path(tmp_dir)
+        with owned_host(dylib, host, arch, directory, "wire") as target:
+            path = directory / "wire.sock"
+            identity = dict(helper=helper, game=GAME_UUID_RAW)
+            ping = rendezvous(path, helper, GAME_UUID_RAW)
+            assert ping == dict(status=RDV_OK, ready=True, tainted=False, unknown_flags=0, value=target.pid,
+                                number=0.0, diagnostic="", **identity), ping
+            # Either identity mismatch is refused; the reply names the loaded target.
+            for wrong_helper, wrong_game in ((bytes(16), GAME_UUID_RAW), (helper, bytes(16))):
+                refused = rendezvous(path, wrong_helper, wrong_game)
+                assert refused["status"] == RDV_MISMATCH and refused["diagnostic"], refused
+                assert (refused["helper"], refused["game"], refused["tainted"]) == (helper, GAME_UUID_RAW, False)
+            for request in (dict(magic=RDV_MAGIC ^ 1), dict(subop=1)):
+                malformed = rendezvous(path, helper, GAME_UUID_RAW, **request)
+                assert malformed["status"] == RDV_FAILURE and malformed["diagnostic"], (request, malformed)
+            unsupported = rendezvous(path, helper, GAME_UUID_RAW, opcode=9)
+            assert unsupported["status"] == RDV_UNSUPPORTED, unsupported
+            assert rendezvous(path, helper, GAME_UUID_RAW) == ping
 
-        # Warm reconnect after a clean close, through the first successful receipt.
-        started = time.perf_counter_ns()
-        mb2 = StandInMailbox(dylib_path, proc.pid, alive=lambda: pid_alive(proc.pid))
-        try:
-            warm_ping = client.ping()
-            assert warm_ping is not None and warm_ping.ready
-            status, diag = client.install_slot(mb2)
-            assert status == MGT_RDV_OK, (status, diag)
-            assert mb2.execute("first") == "echo:first"
-            mb2.acknowledge()
-            print(f"mailbox_stand_in arch={arch} warm_reconnect_first_receipt_ms="
-                  f"{(time.perf_counter_ns() - started) / 1_000_000:.3f}", flush=True)
 
-            # Hard Rule 2: Unknown outcome taints target permanently for its lifetime.
-            with TestCase().assertRaises(AdapterError) as unknown:
-                mb2.execute("trigger_unknown")
-            assert unknown.exception.code == "outcome_unknown" and mb2.tainted
-        finally:
-            mb2.close()
-
-        ping_deadline = time.monotonic() + 1.0
-        ping_after = client.ping()
-        while ping_after is not None and not ping_after.tainted and time.monotonic() < ping_deadline:
-            time.sleep(0.005)
-            ping_after = client.ping()
-        assert ping_after is not None and ping_after.tainted is True, ping_after
-        mb3 = StandInMailbox(dylib_path, proc.pid, alive=lambda: pid_alive(proc.pid))
-        try:
-            status3, _ = client.install_slot(mb3)
-            assert status3 == MGT_RDV_RESTART_REQUIRED, status3
-        finally:
-            mb3.close()
-    finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=3.0)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=2.0)
-        shutil.rmtree(rdv_dir, ignore_errors=True)
-
+def wait_for_taint(path: Path, helper: bytes, timeout: float = 2.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while True:
+        reply = rendezvous(path, helper, GAME_UUID_RAW)
+        if reply["tainted"] or time.monotonic() >= deadline:
+            return reply
+        time.sleep(0.005)
 
 
 @contextmanager
@@ -453,105 +367,31 @@ def exercise_worker(worker, directory, mode, target, dylib, arch, other=None):
         report_samples(arch, "swift", replies[0]["result"])
 
 
-def compare_clients(dylib, host, worker, arch):
-    # Each implementation receives its own disposable consumer. Exercise
-    # deferred acknowledgements on Intel and immediate readback on arm64.
+def check_swift_client(dylib, host, worker, arch):
+    # Each mode receives its own disposable consumer. Exercise deferred
+    # acknowledgements on Intel and immediate readback on arm64.
     deferred = arch == "x86_64"
-    helper_uuid = parse_uuid_bytes(macho_slice_uuid(
-        dylib, target_cputype=CPU_TYPE_X86_64 if deferred else CPU_TYPE_ARM64,
-        require_filetype=MH_DYLIB, dashed=False,
-    ))
-    modes = ["normal", "late", "malformed", "invalid_utf8", "exit", "worker_loss", "lost_control"]
+    helper = helper_uuid(dylib, arch)
+    modes = ["normal", "late", "malformed", "invalid_utf8", "trigger_unknown", "exit", "worker_loss", "lost_control"]
     if deferred:
         modes.append("tainted_control")
     for mode in modes:
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="mgt-diff-") as tmp_dir:
             directory = Path(tmp_dir)
-            with owned_host(dylib, host, arch, directory, "python") as target:
-                pid = target.pid
-                client = MailboxRendezvousClient(directory / "python.sock", pid, dylib_uuid_bytes=helper_uuid,
-                                                game_uuid_bytes=GAME_UUID_RAW)
-                def open_slot(expected=MGT_RDV_OK):
-                    box = StandInMailbox(dylib, pid, alive=lambda: target.poll() is None)
-                    status, diagnostic = client.install_slot(box)
-                    assert status == expected, (status, diagnostic)
-                    return box
-
-                box = open_slot()
-                try:
-                    if mode == "normal":
-                        with TestCase().assertRaises(AdapterError) as refusal:
-                            box.execute("refuse")
-                        assert refusal.exception.code == "refusal"
-                        def control(operation, payload=b""):
-                            reply = client.control(operation, payload, hi=box.generation_hi, lo=box.generation_lo)
-                            assert reply.status == 0
-                            return reply
-
-                        def speed_payload(value):
-                            return struct.pack("<d16s", value, SPEED_HELPER_UUID.bytes)
-
-                        speed = control(2, struct.pack("<f", 2) if deferred else speed_payload(2))
-                        assert speed.f64_value == 2
-                        if deferred:
-                            control(4, struct.pack("<I", speed.u32_value))
-                        assert control(3, b"" if deferred else speed_payload(1)).f64_value == 1
-                        assert box.execute("pause") == "echo:pause"
-                        box.acknowledge()
-                        with TestCase().assertRaises(AdapterError) as cancelled:
-                            box.execute("cancelled", timeout_seconds=0.01)
-                        assert cancelled.exception.code == "waiting"
-                        assert box.execute("resumed") == "echo:resumed"
-                        box.acknowledge()
-                        idle = time.process_time_ns()
-                        time.sleep(.1)
-                        idle_us = (time.process_time_ns() - idle) // 1000
-                        box.close()
-                        data = {"idle_us": [idle_us], "reconnect": [],
-                                "total": [], "queue": [], "execution": [], "client": []}
-                        for _ in range(20):
-                            start = time.monotonic_ns()
-                            assert client.ping().ready
-                            box = open_slot()
-                            assert box.execute("first") == "echo:first"
-                            box.acknowledge()
-                            data["reconnect"].append(time.monotonic_ns() - start)
-                            for _ in range(10):
-                                assert box.execute("direct") == "echo:direct"
-                                box.acknowledge()
-                                for label, key in (("total", "roundTrip"), ("queue", "queue"),
-                                                   ("execution", "execution"), ("client", "overhead")):
-                                    data[label].append(int(box.last_profile[key + "Seconds"] * 1e9))
-                            box.close()
-                        report_samples(arch, "python", data)
-                    elif mode == "worker_loss":
-                        assert box.execute("mutation") == "1"  # close without ACK
-                    elif mode == "tainted_control":
-                        reply = client.control(2, struct.pack("<f", 3), hi=box.generation_hi, lo=box.generation_lo)
-                        assert reply.tainted and reply.status == MGT_RDV_RESTART_REQUIRED and reply.u32_value == 4
-                        assert reply.diagnostic == "clock readback failed"
-                    elif mode == "lost_control":
-                        with TestCase().assertRaises((OSError, RendezvousProtocolError)):
-                            client.control(5, hi=box.generation_hi, lo=box.generation_lo)
-                    else:
-                        with TestCase().assertRaises(AdapterError) as failed:
-                            box.execute(mode, timeout_seconds=.5)
-                        assert failed.exception.code == "outcome_unknown" and box.tainted
-                        with TestCase().assertRaises(AdapterError) as retry:
-                            box.execute("must-not-replay")
-                        assert retry.exception.code == "restart_required"
-                finally:
-                    box.close()
-                if mode not in ("normal", "exit", "lost_control"):
-                    open_slot(MGT_RDV_RESTART_REQUIRED).close()
-
             with owned_host(dylib, host, arch, directory, "swift") as target:
+                path = directory / "swift.sock"
                 if mode == "normal":
                     (directory / f"mgt-r-test-{os.getpid()}.sock").symlink_to("swift.sock")
                     with owned_host(dylib, host, arch, directory, "other") as other:
                         exercise_worker(worker, directory, mode, target, dylib, arch, other)
+                    # Refusals, cancellation and clean closes never taint the target.
+                    after = rendezvous(path, helper, GAME_UUID_RAW)
+                    assert after["ready"] and not after["tainted"], after
                 else:
                     exercise_worker(worker, directory, mode, target, dylib, arch)
+                    if mode in ("trigger_unknown", "tainted_control"):
+                        tainted = wait_for_taint(path, helper)
+                        assert tainted["status"] == RDV_OK and tainted["tainted"], tainted
                     if mode not in ("exit", "lost_control"):
                         exercise_worker(worker, directory, "reconnect", target, dylib, arch)
 
@@ -592,7 +432,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-rdv-build-") as temp:
     tool(checkout, "build_swift_worker.py", MODULE_ID, "--output", swift)
     worker = [swift, module / "module.json", "--game", MODULE_ID]
     for arch, host in hosts.items():
-        exercise_arch(universal_lib, host, arch=arch)
-        compare_clients(universal_lib, host, worker, arch)
+        check_wire(universal_lib, host, arch)
+        check_swift_client(universal_lib, host, worker, arch)
 
 print("mailbox_rendezvous_macos_ok")
