@@ -35,7 +35,8 @@ let includeReference = selection == nil || selection == ["reference_fixture"]
 // Dedicated offline contract selection; the colon cannot name a product module.
 let includeHades2PreferenceTests = selection == [":test-hades2-preferences"]
 let includeHadesPreferenceTests = selection == [":test-hades-preferences"]
-let offlinePreferenceTests = includeHadesPreferenceTests || includeHades2PreferenceTests
+let includeDeadCellsPreferenceTests = selection == [":test-deadcells-preferences"]
+let offlinePreferenceTests = includeHadesPreferenceTests || includeHades2PreferenceTests || includeDeadCellsPreferenceTests
 let ids = selection == ["reference_fixture"] || offlinePreferenceTests ? [] : (selection ?? config.modules)
 let games: [Game] = try ids.map { id in
     // The packaging wrapper can build any valid standalone module, not only the unified selection.
@@ -194,6 +195,27 @@ if includeHadesPreferenceTests {
                            path: "Modules/hades/tests/SwiftPMPlugins/PreferenceSources", exclude: ["prepare_sources.py"]))
     targets.append(.testTarget(name: "HadesPreferenceTests", dependencies: dependencies,
                                path: "Modules/hades/tests/SwiftPM", plugins: [.plugin(name: "HadesPreferenceSources")]))
+}
+
+if includeDeadCellsPreferenceTests {
+    let core = "Sources/Core"
+    let coreSources = [
+        "Input/TrainerPercentField.swift", "Save/TrainerSaveRequest.swift", "Runtime/TrainerJSON.swift",
+        "Runtime/BackendWire.swift", "Runtime/BackendProcess.swift", "Runtime/BackendClient.swift",
+        "Runtime/TrainerBackendSession.swift", "Host/TrainerTargetOwnership.swift",
+        "Cheats/TrainerCheatDefinition.swift", "UI/TrainerSemanticIcon.swift",
+    ]
+    targets.append(.target(name: "TrainerCore", path: core,
+                           exclude: try exclusions(for: core, keeping: coreSources), sources: coreSources,
+                           plugins: [.plugin(name: "DeadCellsPreferenceSources")]))
+    let frontend = "Modules/deadcells/frontend"
+    let sources = ["Generated/DeadCellsCommand.generated.swift", "DeadCellsCheats.swift", "Sections/DeadCellsWorkbenchPercent.swift"]
+    targets.append(.target(name: "DeadCellsPercentFixture", dependencies: ["TrainerCore"],
+                           path: frontend, exclude: try exclusions(for: frontend, keeping: sources), sources: sources))
+    targets.append(.plugin(name: "DeadCellsPreferenceSources", capability: .buildTool(),
+                           path: "Modules/deadcells/tests/SwiftPMPlugins/PreferenceSources", exclude: ["prepare_sources.py"]))
+    targets.append(.testTarget(name: "DeadCellsPreferenceTests", dependencies: ["TrainerCore", "DeadCellsPercentFixture"],
+                               path: "Modules/deadcells/tests/SwiftPM", plugins: [.plugin(name: "DeadCellsPreferenceSources")]))
 }
 
 let package = Package(name: "MacGamingTrainer", platforms: [.macOS(minimum)],
