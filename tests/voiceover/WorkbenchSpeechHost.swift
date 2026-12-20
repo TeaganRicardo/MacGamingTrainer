@@ -30,7 +30,7 @@ struct WorkbenchSpeechHost {
                 HadesModel(services: $0, defaults: InMemoryDefaults(), runLogDirectoryURL: folder)
             }
             content = AnyView(HadesCommonControlsSection(model: model))
-        case "hades2", "hades2-wide", "hades2-limit":
+        case "hades2", "hades2-positive", "hades2-wide", "hades2-limit":
             localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
                 Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
             }
@@ -38,7 +38,7 @@ struct WorkbenchSpeechHost {
                 Hades2TrainerModel(services: $0, runLogDirectoryURL: folder, shortcutDefaults: InMemoryDefaults())
             }
             model.values.numericControlsExpanded = true
-            content = scenario == "hades2" ? AnyView(Hades2CommonControlsSection(model: model))
+            content = (scenario == "hades2" || scenario == "hades2-positive") ? AnyView(Hades2CommonControlsSection(model: model))
                                           : AnyView(Hades2ValuesSection(model: model))
         case "deadcells":
             localization.registerModulePresentation(prefix: DeadCellsGameModule.presentationKeyPrefix) {

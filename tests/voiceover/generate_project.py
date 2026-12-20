@@ -59,16 +59,19 @@ paths_file = file_ref("FixturePaths.swift")
 host_product = file_ref("SpeechHost.app", product_type="wrapper.application")
 test_product = file_ref("VoiceOverTests.xctest", product_type="wrapper.cfbundle")
 common = dict(CODE_SIGN_IDENTITY="-", CODE_SIGN_STYLE="Manual", GENERATE_INFOPLIST_FILE="YES",
-              MACOSX_DEPLOYMENT_TARGET="27.0", SDKROOT="macosx", SWIFT_VERSION="6.0")
+              MACOSX_DEPLOYMENT_TARGET="27.0", SDKROOT="macosx", SWIFT_VERSION="6.0",
+              ALWAYS_SEARCH_USER_PATHS="NO")
 host = add("PBXNativeTarget", name="SpeechHost", productName="SpeechHost",
            productReference=host_product, productType="com.apple.product-type.application",
-           buildConfigurationList=listing(**common, PRODUCT_BUNDLE_IDENTIFIER="org.mgt.fixture.SpeechHost"),
+           buildConfigurationList=listing(**common, PRODUCT_BUNDLE_IDENTIFIER="org.mgt.fixture.SpeechHost",
+                                          PRODUCT_NAME="SpeechHost", PRODUCT_MODULE_NAME="SpeechHost"),
            buildPhases=[sources_phase(host_file)], buildRules=[], dependencies=[])
 proxy = add("PBXContainerItemProxy", proxyType=1, remoteGlobalIDString=host, remoteInfo="SpeechHost")
 test = add("PBXNativeTarget", name="VoiceOverTests", productName="VoiceOverTests",
            productReference=test_product, productType="com.apple.product-type.bundle.ui-testing",
            buildConfigurationList=listing(**common, PRODUCT_BUNDLE_IDENTIFIER="org.mgt.fixture.VoiceOverTests",
-                                          TEST_TARGET_NAME="SpeechHost"),
+                                          TEST_TARGET_NAME="SpeechHost", PRODUCT_NAME="VoiceOverTests",
+                                          PRODUCT_MODULE_NAME="VoiceOverTests"),
            buildPhases=[sources_phase(test_file, paths_file)], buildRules=[],
            dependencies=[add("PBXTargetDependency", target=host, targetProxy=proxy)])
 products = add("PBXGroup", children=[host_product, test_product], name="Products", sourceTree="<group>")

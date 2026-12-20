@@ -29,15 +29,21 @@ jobs:
           sw_vers
           xcodebuild -version
           python3 tests/voiceover/generate_project.py "$RUNNER_TEMP/mgt-voiceover"
+          project="$RUNNER_TEMP/mgt-voiceover/VoiceOver.xcodeproj"
+          common=(-project "$project" -scheme VoiceOver -destination 'platform=macOS'
+                  -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/mgt-voiceover-derived")
+          xcodebuild "${common[@]}" -resultBundlePath "$RUNNER_TEMP/mgt-voiceover-smoke.xcresult" \
+            -only-testing:VoiceOverTests/VoiceOverSpeechTests/testHintCannotSupplyCurrentValue \
+            -only-testing:VoiceOverTests/VoiceOverSpeechTests/testHostedSpeechService test
           python3 tests/voiceover/prepare_workbench.py "$RUNNER_TEMP/mgt-voiceover"
-          xcodebuild -project "$RUNNER_TEMP/mgt-voiceover/VoiceOver.xcodeproj" -scheme VoiceOver \
-            -destination 'platform=macOS' -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/mgt-voiceover-derived" \
-            -resultBundlePath "$RUNNER_TEMP/mgt-voiceover.xcresult" test
+          xcodebuild "${common[@]}" -resultBundlePath "$RUNNER_TEMP/mgt-voiceover.xcresult" \
+            -only-testing:VoiceOverTests/VoiceOverSpeechTests/testBilingualWorkbenchUtterances test-without-building
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: voiceover-speech-xcresult
-          path: ${{ runner.temp }}/mgt-voiceover.xcresult
+          path: |
+            ${{ runner.temp }}/mgt-voiceover-smoke.xcresult
+            ${{ runner.temp }}/mgt-voiceover.xcresult
           if-no-files-found: ignore
           retention-days: 14

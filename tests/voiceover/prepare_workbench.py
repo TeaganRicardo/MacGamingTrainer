@@ -16,6 +16,7 @@ from swift_test_compiler import compile_swift_test
 HOSTS = {
     "hades": ("hades", "test_hades_frontend.py"),
     "hades2": ("hades2", "test_hades2_workbench_percent_ui.py"),
+    "hades2-positive": ("hades2", "test_hades2_workbench_percent_ui.py"),
     "hades2-wide": ("hades2", "test_hades2_workbench_percent_ui.py"),
     "hades2-limit": ("hades2", "test_hades2_workbench_percent_ui.py"),
     "deadcells": ("deadcells", "fixtures/OfflineWorkbenchPercentPeer.py"),
@@ -61,9 +62,11 @@ def stage_peers(directory):
                 (folder / "state.json").write_text(json.dumps(state))
                 (folder / "catalog.json").write_text('{"catalog":[],"resourceCatalog":[]}')
             elif game == "hades2":
-                value = {"hades2": "3.75", "hades2-wide": "99.9999", "hades2-limit": "100.0"}[scenario]
+                value = {"hades2": "3.75", "hades2-positive": "3.75",
+                         "hades2-wide": "99.9999", "hades2-limit": "100.0"}[scenario]
+                speed = "1.125" if scenario == "hades2-positive" else "0.0"
                 text = substitute_once(text, '"gameSpeed": 1.0, "damageMultiplier": 3.75',
-                                       f'"gameSpeed": 0.0, "damageMultiplier": {value}')
+                                       f'"gameSpeed": {speed}, "damageMultiplier": {value}')
             text = (text.replace("__HOST__", str(HOST_PROTOCOL_VERSION))
                         .replace("__MODULE_PROTOCOL__", str(protocol)).replace("__MODULE__", str(protocol)))
         (folder / "worker.py").write_text(text, encoding="utf-8")

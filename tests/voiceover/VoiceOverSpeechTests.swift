@@ -28,6 +28,7 @@ final class VoiceOverSpeechTests: XCTestCase {
         let cases = [
             ("hades", "Game Speed", "游戏速度", "800"),
             ("hades2", "Game Speed", "游戏速度", "0"),
+            ("hades2-positive", "Game Speed", "游戏速度", "112.5"), // Same control and unchanged 0% hint.
             ("deadcells", "Game Speed", "游戏速度", "25"),
             ("dave", "Game Speed", "游戏速度", "112.5"),
             ("hades2-wide", "Damage Multiplier", "伤害倍率", "9999.99"),
@@ -41,15 +42,23 @@ final class VoiceOverSpeechTests: XCTestCase {
                     defer { app.terminate() }
                     XCTAssertTrue(app.windows["Workbench Speech"].waitForExistence(timeout: 10))
                     app.activate()
+                    let isEdit = scenario == "hades2-wide" || scenario == "hades2-limit"
+                    let roles = isEdit ? ["text field", "edit text", "文本栏", "文本框", "编辑文本"]
+                                       : ["slider", "滑块", "滑桿"]
+                    // Match the focused control before looking at the value.
+                    // Choosing a focus by searching for a wanted numeral
+                    // could accidentally select a hint containing that numeral.
                     let utterance = try seek(speech) { text in
-                        let normalized = text.replacingOccurrences(of: ",", with: "")
-                            .replacingOccurrences(of: "\u{202F}", with: "")
-                            .replacingOccurrences(of: "\u{00A0}", with: "")
-                        let pattern = "(?<![0-9.])" + NSRegularExpression.escapedPattern(for: value) + "(?![0-9.])"
-                        return normalized.localizedCaseInsensitiveContains(label)
-                            && normalized.range(of: pattern, options: .regularExpression) != nil
-                            && (normalized.contains("%") || normalized.localizedCaseInsensitiveContains("percent")
-                                || normalized.contains("百分比") || normalized.contains("百分之"))
+                        text.localizedCaseInsensitiveContains(label)
+                            && roles.contains { text.localizedCaseInsensitiveContains($0) }
+                    }
+                    let primary = Self.withoutHint(utterance)
+                    XCTAssertTrue(primary.contains("%") || primary.localizedCaseInsensitiveContains("percent")
+                                  || primary.contains("百分比") || primary.contains("百分之"), primary)
+                    let spokenValue = Self.firstSpokenValue(primary)
+                    XCTAssertEqual(spokenValue, Double(value), "Focused value: \(utterance)")
+                    if scenario == "hades2-positive" {
+                        XCTAssertNotEqual(spokenValue, 0, "The unchanged pause hint must not pass as the current value")
                     }
                     let witness = XCTAttachment(string: utterance)
                     witness.name = "\(scenario)-\(locale)-VoiceOver"
@@ -59,6 +68,31 @@ final class VoiceOverSpeechTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testHintCannotSupplyCurrentValue() {
+        XCTAssertEqual(Self.firstSpokenValue(Self.withoutHint(
+            "Game Speed, 112.5%, slider, Type 0–1000% (0% pauses); drag from 10–500%.")), 112.5)
+        XCTAssertNil(Self.firstSpokenValue(Self.withoutHint(
+            "Game Speed, slider, Type 0–1000% (0% pauses); drag from 10–500%.")))
+        XCTAssertEqual(Self.firstSpokenValue(Self.withoutHint(
+            "Game Speed, 100%, slider, Enter 25–300% in whole points.")), 100)
+        XCTAssertEqual(Self.firstSpokenValue(Self.withoutHint(
+            "伤害倍率，百分比，9,999.99，编辑文本。")), 9999.99)
+    }
+
+    private static func withoutHint(_ text: String) -> String {
+        let starts = ["Type ", "Enter ", "Set game speed", "Drag from ", "Clear to ",
+                      "Use the ", "You are currently on ", "输入", "可提前", "拖动", "清空"]
+        let hints = starts.compactMap { text.range(of: $0, options: [.caseInsensitive])?.lowerBound }
+        return String(text[..<(hints.min() ?? text.endIndex)])
+    }
+
+    private static func firstSpokenValue(_ text: String) -> Double? {
+        let normalized = text.replacingOccurrences(of: "(?<=[0-9])[,\u{202F}\u{00A0}](?=[0-9]{3}(?![0-9]))",
+                                                   with: "", options: .regularExpression)
+        guard let range = normalized.range(of: "[0-9]+(?:[.][0-9]+)?", options: .regularExpression) else { return nil }
+        return Double(normalized[range])
     }
 
     @MainActor
