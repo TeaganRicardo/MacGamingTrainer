@@ -444,8 +444,23 @@ final class Hades2TrainerModel: TrainerHostModel {
         materials.resources = []
     }
 
+    func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
+        guard let command = BackendManagementCommand(rawValue: reply.command),
+              [.listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile].contains(command),
+              let inventory = reply.decodeManagementResult(BackendProfileInventory.self),
+              let payload = reply.result else { return false }
+        let entries = inventory.profiles.map(TrainerProfileEntry.init(wire:))
+        if reply.isForCurrentTarget { applyBackendPayload(payload, profileEntries: entries) }
+        else { applyStaleBackendPayload(payload, profileEntries: entries) }
+        return true
+    }
+
     func applyStaleBackendPayload(_ payload: [String: Any]) {
-        let patch = Hades2StatePatch(payload)
+        applyStaleBackendPayload(payload, profileEntries: nil)
+    }
+
+    private func applyStaleBackendPayload(_ payload: [String: Any], profileEntries: [TrainerProfileEntry]?) {
+        let patch = Hades2StatePatch(payload, profileEntries: profileEntries)
         applyDesiredPatch(patch)
         if let receipt = patch.lastAction { presentActionReceipt(receipt) }
         applyManagementPatch(patch)
@@ -466,6 +481,10 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     func applyBackendPayload(_ payload: [String: Any]) {
+        applyBackendPayload(payload, profileEntries: nil)
+    }
+
+    private func applyBackendPayload(_ payload: [String: Any], profileEntries: [TrainerProfileEntry]?) {
         if let checks = payload["checks"] as? [[String: Any]] {
             management.diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
             return
@@ -473,7 +492,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         let generation = (payload["catalogGeneration"] as? String).map(Hades2CatalogGeneration.init)
         let isCatalog = generation != nil && payload["boons"] != nil
         if isCatalog, !boonCatalog.accepts(generation) { return }
-        let patch = Hades2StatePatch(payload)
+        let patch = Hades2StatePatch(payload, profileEntries: profileEntries)
         // A partial resident update need not repeat connection state. Explicit
         // withdrawal, not the model's previous connection state, rejects echoes.
         let observesRuntime = patch.connected != false && patch.hasCurrentRuntimeObservations != false

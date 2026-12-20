@@ -658,6 +658,7 @@ final class BackendFileChannel: Sendable {
 package enum BackendManagementCommand: String {
     case listProfiles = "list_profiles", saveProfile = "save_profile"
     case loadProfile = "load_profile", deleteProfile = "delete_profile"
+    case manageNewerProfile = "manage_newer_profile"
     case diagnostics
 }
 

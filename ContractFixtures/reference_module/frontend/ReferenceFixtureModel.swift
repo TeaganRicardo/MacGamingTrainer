@@ -388,6 +388,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
         guard let command = BackendManagementCommand(rawValue: reply.command), let payload = reply.result else { return false }
         switch command {
+        case .manageNewerProfile: return false
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
             guard let profile = reply.decodeManagementResult(BackendProfileInventory.self) else { return false }
             // Inventory/shortcuts survive a stale target observation.

@@ -376,7 +376,8 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
-        guard let command = BackendManagementCommand(rawValue: reply.command), command != .diagnostics,
+        guard let command = BackendManagementCommand(rawValue: reply.command),
+              [.listProfiles, .saveProfile, .loadProfile, .deleteProfile].contains(command),
               let inventory = reply.decodeManagementResult(DeadCellsProfileSection.OfflineInventory.self),
               let payload = reply.result else { return false }
         applyProfileMetadata(payload, inventory: inventory)
