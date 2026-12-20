@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+MGT_PLATFORM = "both"
+
 ROOT = Path(__file__).resolve().parents[3]
 
 with tempfile.TemporaryDirectory(prefix="h2-durable-rules-") as scratch:
