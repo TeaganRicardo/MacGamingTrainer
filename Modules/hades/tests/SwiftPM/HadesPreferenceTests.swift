@@ -1,0 +1,157 @@
+import Foundation
+import TrainerCore
+import XCTest
+@testable import HadesPercentFixture
+
+final class HadesPreferenceTests: XCTestCase {
+    func testOfflineCatalogAndLegacyPreferenceFactors() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mgt-hades-workbench-percent-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let matrix = root.appendingPathComponent("tests/fixtures/percent_migration_paths.tsv").path
+
+        let combat: Set<String> = [
+            "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier",
+            "dashIntervalMultiplier", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier",
+            "attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier",
+        ]
+        let gains: Set<String> = ["moneyMultiplier", "resourceMultiplier"]
+        let bonus: Set<String> = ["criticalBonus", "dodgeBonus"]
+        let fields = HadesWorkbenchPercent.fields
+        let percent = fields.merging(["gameSpeed": .gameSpeed]) { _, speed in speed }
+        let other: [String: NumericCatalogUnit] = [
+            "dashBonus": .count, "health": .count, "maxHealth": .count,
+            "money": .count, "rerolls": .count, "godGauge": .count,
+        ]
+        let catalog = HadesCheatCatalog.catalog
+        checkNumericCatalog("hades", catalog, percent: percent, other: other)
+        let hostSettings = Set(catalog.definitions(ofKind: .value)
+            .filter { $0.action.command == "set_feature" }.map(\.id))
+        let workerSettings = HadesPreferences.featureKeys.subtracting(HadesPreferences.toggles).union(["gameSpeed"])
+        XCTAssertTrue(hostSettings == workerSettings,
+                     "hades: numeric settings; Host \(hostSettings.sorted()), Worker \(workerSettings.sorted()).")
+
+        // Removing either side must fail even though the remaining fields agree.
+        let unclassified = other.filter { $0.key != "dashBonus" }
+        XCTAssertTrue(numericCatalogIssues("hades", catalog, percent: percent, other: unclassified)
+            == ["hades: dashBonus: numeric classification; expected exactly one, got none."])
+        let orphan = TrainerCheatCatalog(definitions: catalog.definitions.filter { $0.id != "dashBonus" })
+        XCTAssertTrue(numericCatalogIssues("hades", orphan, percent: percent, other: other)
+            == ["hades: dashBonus: Host numeric definition; expected value, got missing."])
+        XCTAssertTrue(Set(fields.keys) == combat.union(gains).union(bonus))
+        let expectedToggles = ["moneyMultiplier": "moneyMultiplierEnabled", "resourceMultiplier": "resourceMultiplierEnabled"]
+        for (valueID, field) in fields {
+            XCTAssertTrue(field.binding?.valueID == valueID)
+            XCTAssertTrue(field.binding?.toggleID == expectedToggles[valueID])
+        }
+        for id in combat.union(gains).sorted() {
+            let field = fields[id]!
+            let minimum = gains.contains(id) ? 100 : 10
+            let restore = HadesWorkbenchPercent.originalText(for: id)
+            XCTAssertTrue(restore == "100%" && field.reset == nil)
+            let original = try field.parse(restore!)
+            XCTAssertTrue(original == 1)
+            do { _ = try field.parse(""); XCTFail("\(id): blank silently restored") }
+            catch TrainerPercentField.InputError.invalid {}
+            for (text, encoded) in [(String(minimum), Double(minimum) / 100), ("100%", 1),
+                                    ("150", 1.5), ("137.5555%", 1.375555), ("9999.99%", 99.9999), ("10000%", 100)] {
+                let value = try field.parse(text)
+                XCTAssertTrue(value == encoded, "\(id): \(text) encoded as \(value), expected \(encoded)")
+                let roundTrip = try field.parse(field.editable(value))
+                XCTAssertTrue(roundTrip == encoded, "\(id): a display round trip changed the factor")
+            }
+            let old: [(Double, String)] = [(2, "200%"), (100, "10000%")] + (combat.contains(id) ? [(0.5, "50%")] : [])
+            for (encoded, display) in old {
+                XCTAssertTrue(field.display(encoded) == display, "\(id): wrong legacy display for \(encoded)")
+            }
+            for text in ["\(minimum - 1)%", "10000.1%"] {
+                do { _ = try field.parse(text); XCTFail("\(id): accepted \(text)") }
+                catch TrainerPercentField.InputError.outsideRange {}
+            }
+            do { _ = try field.parse("2×"); XCTFail("\(id): accepted a legacy factor") }
+            catch TrainerPercentField.InputError.legacyFactor(let correction) { XCTAssertTrue(correction == "200") }
+        }
+        for id in bonus {
+            XCTAssertTrue(HadesWorkbenchPercent.originalText(for: id) == nil)
+            let field = fields[id]!
+            let increase = try field.parse("10")
+            XCTAssertTrue(increase == 10 && 20 + increase == 30)
+        }
+        XCTAssertTrue(HadesWorkbenchPercent.originalText(for: "fishingChance") == nil)
+        XCTAssertTrue(HadesWorkbenchPercent.originalText(for: "chaosGateChance") == nil)
+        // Independent synthetic outcome checks; no real game or runtime dispatch.
+        let stock = HadesPreferences.defaults
+        for (valueID, toggleID) in expectedToggles {
+            XCTAssertTrue((stock[valueID] as? NSNumber)?.doubleValue == 2 && stock[toggleID] as? Bool == false)
+        }
+        try checkUneditedFactors(stock, fields: fields, directory: directory)
+        XCTAssertTrue(stock["fishingChance"] is NSNull)
+        let chance = try HadesPreferences.edit(stock, action: .setFishingChance, params: ["chance": 0])
+        XCTAssertTrue(chance["fishingChance"] as? Double == 0)
+        let native = try HadesPreferences.edit(chance, action: .setFishingChance, params: ["chance": NSNull()])
+        XCTAssertTrue(native["fishingChance"] is NSNull)
+        let encoded = try fields["damageMultiplier"]!.parse("150%")
+        let applied = try HadesPreferences.edit(stock, action: .setFeature,
+                                                params: ["feature": "damageMultiplier", "value": encoded])
+        XCTAssertTrue(applied["damageMultiplier"] as? Double == 1.5)
+        do {
+            _ = try HadesPreferences.edit(stock, action: .setFeature,
+                                           params: ["feature": "damageMultiplier", "value": 150])
+            XCTFail("hades: damageMultiplier accepted 150 instead of factor 1.5")
+        } catch let error as WorkerFailure {
+            XCTAssertTrue(error.code == "invalid_value")
+        }
+        let incoming = try fields["incomingDamageMultiplier"]!.parse("50%")
+        let speed = try fields["attackSpeedMultiplier"]!.parse("200")
+        let interval = try fields["dashIntervalMultiplier"]!.parse("150")
+        let duration = try fields["castDurationMultiplier"]!.parse("80")
+        let gain = try fields["moneyMultiplier"]!.parse("150")
+        XCTAssertTrue(80 * 0.8 * incoming == 32 && 0.8 / speed == 0.4)
+        XCTAssertTrue(interval * 2 == 3 && duration * 5 == 4)
+        XCTAssertTrue((3 * gain).rounded(.toNearestOrAwayFromZero) == 5)
+        var migrated = fields.filter { !bonus.contains($0.key) }
+        migrated["gameSpeed"] = .gameSpeed
+        try checkWorkbenchMatrix("hades", fields: migrated, matrixPath: matrix)
+        print("hades_workbench_percent_ok")
+    }
+
+    private func checkUneditedFactors(_ defaults: HadesPreferences.Fields, fields: [String: TrainerPercentField],
+                                      directory: URL) throws {
+        let preferences = VersionedDocumentStore(path: directory.appendingPathComponent("preferences.json"),
+                                                 versions: HadesPreferences.versions)
+        let profiles = HadesPreferences.profiles(in: directory.appendingPathComponent("profiles"))
+        let factors: [String: (Double, String)] = [
+            "damageMultiplier": (0.5, "50%"), "moneyMultiplier": (2, "200%"), "resourceMultiplier": (100, "10000%"),
+        ]
+        var original = defaults
+        for (id, sample) in factors { original[id] = sample.0 }
+        try preferences.save(["features": original]) // Seed the old factor representation directly.
+        let originalPreferences = try Data(contentsOf: preferences.path)
+        let loaded = try HadesPreferences.load(from: preferences)
+        for (id, sample) in factors {
+            XCTAssertTrue(loaded[id] as? Double == sample.0 && fields[id]!.display(sample.0) == sample.1)
+        }
+        let afterRead = try Data(contentsOf: preferences.path)
+        XCTAssertTrue(afterRead == originalPreferences, "passive load rewrote preferences")
+        _ = try profiles.save("Original", payload: loaded)
+        _ = try profiles.save("Alternate", payload: defaults)
+        let originalProfile = try Data(contentsOf: profiles.path("Original"))
+        for (name, expected) in [("Original", original), ("Alternate", defaults), ("Original", original)] {
+            let record = try profiles.load(name)
+            let features = record["features"] as! HadesPreferences.Fields
+            for id in factors.keys {
+                XCTAssertTrue((features[id] as? NSNumber)?.doubleValue == (expected[id] as! NSNumber).doubleValue,
+                             "profile switch changed the stored factor: " + id)
+            }
+        }
+        let afterSwitch = try Data(contentsOf: profiles.path("Original"))
+        XCTAssertTrue(originalProfile == afterSwitch, "passive profile switch rewrote the saved profile")
+        try HadesPreferences.save(loaded, to: preferences)
+        let afterSave = try Data(contentsOf: preferences.path)
+        XCTAssertTrue(afterSave == originalPreferences, "saving untouched settings changed their representation")
+        print("hades_unedited_preference_and_profile_factors_ok")
+    }
+}

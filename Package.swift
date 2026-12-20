@@ -34,7 +34,9 @@ let selection = environment["MGT_SWIFTPM_MODULES"]?.components(separatedBy: ",")
 let includeReference = selection == nil || selection == ["reference_fixture"]
 // Dedicated offline contract selection; the colon cannot name a product module.
 let includeHades2PreferenceTests = selection == [":test-hades2-preferences"]
-let ids = selection == ["reference_fixture"] || includeHades2PreferenceTests ? [] : (selection ?? config.modules)
+let includeHadesPreferenceTests = selection == [":test-hades-preferences"]
+let offlinePreferenceTests = includeHadesPreferenceTests || includeHades2PreferenceTests
+let ids = selection == ["reference_fixture"] || offlinePreferenceTests ? [] : (selection ?? config.modules)
 let games: [Game] = try ids.map { id in
     // The packaging wrapper can build any valid standalone module, not only the unified selection.
     precondition(id.range(of: #"\A[a-z][a-z0-9_]{0,63}\z"#, options: .regularExpression) != nil,
@@ -55,14 +57,14 @@ let minimum = games.map(\.frontend.minimumMacOS).reduce(deployment) {
     $0.compare($1, options: .numeric) == .orderedAscending ? $1 : $0
 }
 let bindings: [Target.PluginUsage] = [.plugin(name: "GenerateBindings")]
-var targets: [Target] = includeHades2PreferenceTests ? [] : [
+var targets: [Target] = offlinePreferenceTests ? [] : [
     .plugin(name: "GenerateBindings", capability: .buildTool()),
 ]
 var products: [Product] = []
 
 #if os(macOS)
 let native = "MGTMailboxClient"
-if !includeHades2PreferenceTests {
+if !offlinePreferenceTests {
     targets.append(.systemLibrary(name: native, path: "Native/CommandMailbox/SwiftClient"))
 }
 #else
@@ -77,6 +79,19 @@ let buildApp = !games.isEmpty
 #else
 let buildApp = false
 #endif
+// SwiftPM otherwise warns about unselected UI beside a portable source slice.
+func exclusions(for directory: String, keeping sources: [String], in subpath: String = "") throws -> [String] {
+    let folder = subpath.isEmpty ? directory : directory + "/" + subpath
+    let entries = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(folder).path)
+    return try entries.sorted().flatMap { item -> [String] in
+        let relative = subpath.isEmpty ? item : subpath + "/" + item
+        if sources.contains(relative) { return [] }
+        if sources.contains(where: { $0.hasPrefix(relative + "/") }) {
+            return try exclusions(for: directory, keeping: sources, in: relative)
+        }
+        return [relative]
+    }
+}
 let hostFlags: [SwiftSetting] = [.unsafeFlags(["-strict-concurrency=targeted", "-warnings-as-errors"])]
 if buildApp {
     targets.append(.target(name: "TrainerCore", path: "Sources/Core", sources: inputs?["Sources/Core"], swiftSettings: hostFlags))
@@ -94,7 +109,7 @@ if buildApp {
         linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI"), .linkedFramework("Carbon")],
         plugins: bindings))
     products.append(.executable(name: "TrainerApp", targets: ["TrainerApp"]))
-} else if !includeHades2PreferenceTests {
+} else if !offlinePreferenceTests {
     let core = "Sources/Core"
     let portable = ["Runtime/TrainerJSON.swift", "Runtime/BackendWire.swift",
                     "Runtime/BackendProcess.swift", "Runtime/TrainerTargetExecutable.swift",
@@ -106,25 +121,11 @@ if buildApp {
                     "Input/TrainerPercentField.swift", "UI/Primitives/TrainerSliderMapping.swift",
                     "UI/TrainerPickerActionSizing.swift", "UI/TrainerFeedbackTiming.swift",
                     "UI/TrainerOrderedOptionReconciler.swift"]
-    func entries(in directory: String) throws -> [String] {
-        try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(directory).path)
-    }
-    // SwiftPM otherwise warns about the excluded UI alongside these portable inputs.
-    func exclusions(in subpath: String = "") throws -> [String] {
-        let paths = try entries(in: subpath.isEmpty ? core : core + "/" + subpath)
-        return try paths.sorted().flatMap { item -> [String] in
-            let relative = subpath.isEmpty ? item : subpath + "/" + item
-            if portable.contains(relative) { return [] }
-            if portable.contains(where: { $0.hasPrefix(relative + "/") }) {
-                return try exclusions(in: relative)
-            }
-            return [relative]
-        }
-    }
-    targets.append(.target(name: "TrainerCore", path: core, exclude: try exclusions(), sources: portable))
+    targets.append(.target(name: "TrainerCore", path: core,
+                           exclude: try exclusions(for: core, keeping: portable), sources: portable))
 }
 
-if !includeHades2PreferenceTests {
+if !offlinePreferenceTests {
     let state = "Sources/Backend/State"
     let stateFiles = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(state).path)
     targets.append(.target(name: "TrainerBackendCore", path: state, exclude: stateFiles.filter { $0 != "BackendFiles.swift" },
@@ -174,6 +175,25 @@ if includeHades2PreferenceTests {
                            path: "Modules/hades2/tests/SwiftPMPlugins/PreferenceSources", exclude: ["prepare_sources.py"]))
     targets.append(.testTarget(name: "Hades2PreferenceTests", dependencies: dependencies,
                                path: "Modules/hades2/tests/SwiftPM", plugins: [.plugin(name: "Hades2PreferenceSources")]))
+}
+
+if includeHadesPreferenceTests {
+    let core = "Sources/Core"
+    let coreSources = ["Input/TrainerPercentField.swift", "Cheats/TrainerCheatDefinition.swift", "UI/TrainerSemanticIcon.swift"]
+    targets.append(.target(name: "TrainerCore", path: core,
+                           exclude: try exclusions(for: core, keeping: coreSources), sources: coreSources))
+    let frontend = "Modules/hades/frontend"
+    let sources = ["Sections/HadesWorkbenchPercent.swift", "HadesCheats.swift"]
+    targets.append(.target(name: "HadesPercentFixture", dependencies: ["TrainerCore"],
+                           path: frontend, exclude: try exclusions(for: frontend, keeping: sources), sources: sources))
+    var dependencies: [Target.Dependency] = ["TrainerCore", "HadesPercentFixture"]
+    #if !os(macOS)
+    dependencies.append(.target(name: native))
+    #endif
+    targets.append(.plugin(name: "HadesPreferenceSources", capability: .buildTool(),
+                           path: "Modules/hades/tests/SwiftPMPlugins/PreferenceSources", exclude: ["prepare_sources.py"]))
+    targets.append(.testTarget(name: "HadesPreferenceTests", dependencies: dependencies,
+                               path: "Modules/hades/tests/SwiftPM", plugins: [.plugin(name: "HadesPreferenceSources")]))
 }
 
 let package = Package(name: "MacGamingTrainer", platforms: [.macOS(minimum)],
