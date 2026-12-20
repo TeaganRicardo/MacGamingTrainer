@@ -1,6 +1,6 @@
 # MacGamingTrainer
 
-MacGamingTrainer is a native macOS trainer host with game-specific modules. The unified App built from this branch includes **Hades II**, **Hades**, and **Dead Cells**, selected from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
+MacGamingTrainer is a native macOS trainer host with game-specific modules. The unified App built from this branch includes **Hades II**, **Hades**, **Dead Cells**, and **DAVE THE DIVER**, selected from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
 
 ## Download and system requirements
 
@@ -9,7 +9,7 @@ Download the App ZIP and its SHA-256 file from [GitHub Releases](https://github.
 | Package | Mac requirements | Included games |
 | --- | --- | --- |
 | Published [v0.5.1 (build 10)](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.5.1) | Apple silicon, macOS 14.0 or later | Hades, Hades II |
-| Builds from current source | Apple silicon, macOS 26.0 or later ([build manifest](app.json)) | Hades, Hades II, Dead Cells |
+| Builds from current source | Apple silicon, macOS 26.0 or later ([build manifest](app.json)) | Hades, Hades II, Dead Cells, DAVE THE DIVER |
 
 The module notes below describe the current source build, not the published v0.5.1 ZIP. CI artifacts are test builds, not Releases, even if they display the same version and build number. Xcode and Lua in the build instructions are for building from source, not for opening an extracted App. Rosetta is needed for Intel game builds, not to open the arm64 App.
 
@@ -30,6 +30,12 @@ On Apple silicon the Intel game requires Rosetta. Open Hades from Steam or the t
 Build the standalone App with `./build.sh deadcells`. The Dead Cells module uses the Swift worker and Direct in both the standalone and unified Apps, so both the standalone App and the unified App ship no Python runtime or LLDB client. Build and test scripts still use Python.
 
 On Apple silicon the Intel game requires Rosetta. Open Dead Cells from Steam or the trainer and connect to the supported build; once you are in a run, live controls become available. A new game process needs a first connection, and a healthy session can reconnect to the existing mailbox. Restart Dead Cells after an unknown outcome. Before connecting you can configure desired settings, edit saves, and open Workshop Export. The installed game files stay unchanged.
+
+## DAVE THE DIVER
+
+The unified App and the standalone build (`./build.sh dave_the_diver`) use the Swift worker and Direct for the [supported ARM64 Steam build](Modules/dave_the_diver/module.json). Run Prepare with the game closed, then launch the game and connect. Diving and restaurant controls become available in their respective scenes.
+
+Disable All releases switches and numeric locks. Completed catches and one-time edits may persist in game saves. Close the game before restoring its files or restoring a save. See [connection and recovery](Modules/dave_the_diver/evidence/native-direct.md) and [gameplay checks](Modules/dave_the_diver/evidence/v1.0.6.790.mac-27054572/acceptance.md).
 
 ## Build
 

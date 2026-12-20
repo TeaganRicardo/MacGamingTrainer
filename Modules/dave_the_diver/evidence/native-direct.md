@@ -1,0 +1,80 @@
+# DAVE THE DIVER on Apple Silicon
+
+The [manifest](../module.json) selects the exact [Steam build evidence](v1.0.6.790.mac-27054572/acceptance.md).
+The sidebar opens the native Steam title with **启动游戏** (Launch Game).
+Discovery and launch leave the game installation unchanged. An unmodified
+running game (whose stock signature lacks `com.apple.security.get-task-allow`)
+is detected as `verified`, but live controls remain unavailable and no injection
+or file mutation occurs.
+
+To enable ARM64 Direct cold connection, **游戏管理** (Game Management) offers
+**准备调试签名** (Prepare Debug Signature) while the game is stopped, matching
+Hades II's preparation contract. It backs up the original game executable under
+the module's data directory and applies an ad-hoc Hardened Runtime signature
+with `com.apple.security.get-task-allow`, `com.apple.security.cs.disable-library-validation`,
+and `com.apple.security.cs.disable-executable-page-protection`, without editing
+`globalgamemanagers` or installing a Unity plug-in. Once prepared, an already
+running debug-signed game can be discovered and cold-connected via the shared
+`Arm64MachBootstrap` (`--bootstrap-mailbox` -> `MGTCommandMailboxDirectEntry`)
+regardless of whether Steam, Finder, or MGT launched it. Core decides when to
+connect and respects a manual disconnect during the same game lifetime.
+
+**全部关闭** (Disable All) releases the armed switches, numeric locks and
+game speed changes owned by this session. Disconnect also releases these effects.
+One-time edits and promoted catches stay in the current game state. A later
+game autosave can retain them. See the [scene checks and limits](v1.0.6.790.mac-27054572/acceptance.md#single-session-manual-checks). **还原游戏文件** (Restore Game Files) is separate, runs with the game
+stopped, restores the backed-up original executable signature, and also removes
+any earlier MGT Unity plug-in (`globalgamemanagers` + `MGTDaveUnity.bundle`) if
+present. Save backup and restore are separate Core Save operations.
+
+## How this uses Direct
+
+| Layer | Shared with other MGT modules | Dave-specific work |
+| --- | --- | --- |
+| Host | Target observation, connection policy, command admission and status, search, metric cards, shortcut settings and Time Warp slider | Observe the connected scene even while the game is in front. Only confirmed effects get the active color. Invalidate numeric drafts when the room or generation changes. |
+| Worker | BackendTargetProbe, SteamBundleInstall, WorkerSteamLaunch, Arm64MachBootstrap | Verify running ARM64 architecture, Mach-O `LC_UUID`, and Unity dependency hashes (`installed_source_hashes.json`). Detect cold-bootstrappable processes via `csops` (`CS_GET_TASK_ALLOW` set, `CS_ENFORCEMENT` clear). Launch uses Steam's normal run URL. |
+| Startup | Shared `Arm64MachBootstrap` Mach-thread `dlopen`/`dlsym` loader + `RuntimeTargetSession.bootstrapMailbox` | `DaveDirectBootstrap` invokes `MGTCommandMailboxDirectEntry`, which verifies the loaded mailbox UUID and main image `LC_UUID` and dispatches `MGTDaveUnityStart` onto `dispatch_get_main_queue()` with a deadline. Warm reconnects reuse the existing mailbox socket without re-bootstrapping. |
+| Transport | MailboxEndpoint, CommandMailbox, MailboxConsumer and MailboxRendezvous | Check the [packet contract](../worker/Live/DavePacket.swift), request echo and observed values before acknowledging a change. |
+| Recovery | RuntimeTargetSession and RuntimeRecoveryJournal | On a lost write result or unresolved bootstrap require a new game lifetime even after restarting the worker. Never replay a request or carry a lock into a new dive, service or profile. |
+
+[Preparation](../worker/Live/DavePreparation.swift) matches Hades II's safety
+model: it refuses foreign debug-signed executables, verifies backup SHA-256 and
+ARM64 `LC_UUID` before every atomic replacement, and restores or upgrades any
+earlier [Unity plug-in](../worker/Live/DaveUnityPlugin.swift) installation.
+Steam updates may require repeating debug-signature preparation. Never use
+Steam verification as a substitute for validating a new build.
+
+## Reusing the work for new builds and controls
+
+1. Follow the [module checklist](../../../docs/development/game-module-standard.md#13-new-module-end-to-end-checklist)
+   and [build update runbook](../../../docs/development/supported-game-build-update.md).
+   Verify the runtime architecture and dependency hashes independently of the marketing version.
+2. On a pristine installation, run the optional developer tool below. It uses
+   a pinned UnityPy, prepares a candidate in memory and checks every unrelated
+   serialized object for byte equality. Compare its JSON with the selected
+   unity_plugin.json. A changed layout requires review before updating evidence.
+3. Check activation on a fully initialized diver, outside surface, tutorial,
+   entry protection and death. Verify weapon replacement separately. A missing
+   optional getter or setter must leave the affected control unavailable.
+   For other scenes, identify the owning service, profile and equipment.
+   Reject stale inputs even when the new owner exposes the same property.
+4. Trace a new edit through DaveMetric, the Unity getter and setter, DaveLive,
+   DaveValue, both locales, the catalog and the Host fixture. Read the game
+   value after each write. Distinguish that observation from a demonstrated
+   gameplay effect. Prefer the game's own lock over periodic refills.
+5. Exercise the real Swift worker and Host against the ARM64 fixture. Include
+   replacement, out-of-range input, reset, disconnect, lost acknowledgment,
+   worker restart and stopped-only file restoration. Record real-game results
+   separately by build and revision.
+
+Run from the repository root. The two scoped checks use fixtures and need no game.
+
+```sh
+python3 Modules/dave_the_diver/tools/verify_install.py
+uv run --script Modules/dave_the_diver/tools/inspect_unity_plugin.py "$GAME/Contents/Resources/Data/globalgamemanagers"
+bash Tools/run_linux_checks.sh --scope dave_the_diver
+bash Tools/run_macos_checks.sh --scope dave_the_diver
+```
+
+Here GAME is the path to DaveTheDiver.app. Keep the original asset, save
+data and any temporary experiments outside the repository.
