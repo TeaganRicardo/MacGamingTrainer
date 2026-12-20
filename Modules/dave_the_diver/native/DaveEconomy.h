@@ -1,50 +1,188 @@
 // Economy, material-consumption, and end-of-night service hooks for Steam 27054572
 // (v1.0.6.790.mac, GameAssembly.dylib ARM64 LC_UUID 4a8f685d-78ed-3f9f-9d02-ca6f9823a2ac).
 //
-// Verified gain interception points (multiply only when delta > 0):
-//   CommonDefine.AddPlayerGoods                    0x1caeed8  (gold, bei, ChefFlame; 51 callers)
-//   JDLC.JungleCommonDefine.AddPlayerGoods         0x15a86dc  (Jungle DLC currency; 25 callers)
-//   IngredientsStorage.Add                         0x21bb338  (sole funnel for AddFromLootBox + AddIngredients)
-//   LootBox.SaveGatheringLoots                     0x1f6c808  (dive loot items)
-//   LootBox.SaveKeyItems                           0x1f6d02c  (dive key items)
-//   RewardManager.Reward                           0x211fb0c  (quest/reward items)
+// Live-wired in this pass:
+//   - perfectServiceResult (RESTAURANT only): fixed 2-word DaveRule patch on
+//     SushiBarAnalyticsTodayData.CalcRating (0x21a9b3c -> fmov s0, #5.0; ret),
+//     producing legal 5.0 rating and floor(5.0) = +5 ChefFlame via
+//     SushiBarAnalyticsResultSequence.Bind (0x22194e4).
+//   - moneyMultiplier (GoodsType.gold=1, GoodsType.Bei=3, value > 0 only):
+//     ARM64 detour on CommonDefine.AddPlayerGoods (0x1caeed8) and
+//     JDLC.JungleCommonDefine.AddPlayerGoods (0x15a86dc).
+//   - itemMultiplier (count > 0 only):
+//     ARM64 detour on IngredientsStorage.Add (0x21bb338).
 //
-// Verified consumption interception points (sell paths explicitly excluded):
-//   IngredientsStorage.Decrease(id,place,n,flag)   0x21bbc20  (restaurant/kitchen debit)
-//   IngredientsStorage.Decrease(id,n,flag)         0x21bbd94  (study, potion, momo, mission delivery)
-//   IngredientsData.SetCount(place,value)          0x21ba488  (PasteBaitMakerPanel, MomoFriendshipFoodPanel)
-//   SaveData.RemoveInventoryItemSaveData(tid,n)    0x1878af4  (battery recharge, blacksmith, buff, delivery)
-//   MVInventoryItemStorage.Remove(id,n)            0x1c08218  (VillageFarmSystem.RequestSowSeed)
-//   JDLC.SaveDataJungle.DecreaseIngredients        0x1563dac  (Jungle DLC ingredient debit)
-//
-// Verified end-of-night evaluation symbols:
-//   SushiBarAnalyticsTodayData.GiveRating          0x21a9c70  (sum += [this+0x24], count += [this+0x5c])
-//   SushiBarAnalyticsTodayData.CalcRating          0x21a9b3c  (avg rounded half-to-even 1dp, min 1.0f)
-//   SNSInfoManager.AddLikeCount                    0x21535a0  (clamped by ContentsRestrictUtil 0x3eb)
-//   NOTE: DR.CookStar nightly ChefFlame cap and ContentsRestrictUtil.GetMaxRestrictValue(0x3eb)
-//         require live runtime verification on v1.0.6.790.mac before writing ChefFlame directly.
+// Kept honestly unavailable (pending sell-caller & Int32 return verification):
+//   - noMaterialConsume: IngredientsStorage.Decrease overloads (0x21bbc20, 0x21bbd94)
+//     return Int32; SaveData.RemoveInventoryItemSaveData (0x187569c, 0x1878af4)
+//     requires sell-caller return-address exclusion to avoid infinite-money sell.
+//   - SushiBarCustomer.EatFnished (0xef52c8) per-customer +1 follower boost.
+
+#include <limits.h>
+#include <stdatomic.h>
 
 static struct {
-    float moneyRate, itemRate;
+    _Atomic float moneyRate, itemRate;
     bool noConsume, perfectService;
+    bool moneyHooked, itemHooked, noConsumeHooked;
     uint32_t profile;
-    const Method *calcRating, *giveRating, *addLikeCount;
 } economy = {.moneyRate = 1.0f, .itemRate = 1.0f};
 
 static void resetEconomy(void) {
-    economy.moneyRate = 1.0f;
-    economy.itemRate = 1.0f;
+    atomic_store_explicit(&economy.moneyRate, 1.0f, memory_order_release);
+    atomic_store_explicit(&economy.itemRate, 1.0f, memory_order_release);
     economy.noConsume = false;
     economy.perfectService = false;
 }
 
-static void bindEconomy(const Image *game) {
-    Class *today = engine.class_from_name(game, "", "SushiBarAnalyticsTodayData");
-    Class *sns = engine.class_from_name(game, "", "SNSInfoManager");
-    economy.calcRating = method(today, "CalcRating", false, gameAPI.single, NULL);
-    economy.giveRating = method(today, "GiveRating", false, gameAPI.empty, gameAPI.single);
-    economy.addLikeCount = method(sns, "AddLikeCount", false, gameAPI.empty, gameAPI.integer);
+#if defined(__APPLE__) && defined(__aarch64__) && !defined(DAVE_RULE_FIXTURE)
+#include <mach-o/dyld.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <libkern/OSCacheControl.h>
+
+typedef void (*AddPlayerGoodsFn)(int32_t type, int32_t value, int32_t max, bool doNotUpdateHUD, const void *method);
+typedef void (*IngredientsAddFn)(void *self, int32_t id, int32_t parentID, int32_t rank, int32_t grade, int32_t count, int32_t place, const void *method);
+
+static AddPlayerGoodsFn origAddPlayerGoods;
+static AddPlayerGoodsFn origJungleAddPlayerGoods;
+static IngredientsAddFn origIngredientsAdd;
+
+static int32_t scalePositiveInt(int32_t value, float rate) {
+    if (value <= 0 || !(rate > 1.0f) || !isfinite(rate)) return value;
+    double scaled = (double)value * (double)rate;
+    if (scaled >= (double)INT32_MAX) return INT32_MAX;
+    int32_t out = (int32_t)(scaled + 0.5);
+    return out > value ? out : value;
 }
+
+static void detourAddPlayerGoods(int32_t type, int32_t value, int32_t max, bool doNotUpdateHUD, const void *method) {
+    if (value > 0 && (type == 1 || type == 3))
+        value = scalePositiveInt(value, atomic_load_explicit(&economy.moneyRate, memory_order_acquire));
+    origAddPlayerGoods(type, value, max, doNotUpdateHUD, method);
+}
+
+static void detourJungleAddPlayerGoods(int32_t type, int32_t value, int32_t max, bool doNotUpdateHUD, const void *method) {
+    if (value > 0 && (type == 1 || type == 3))
+        value = scalePositiveInt(value, atomic_load_explicit(&economy.moneyRate, memory_order_acquire));
+    origJungleAddPlayerGoods(type, value, max, doNotUpdateHUD, method);
+}
+
+static void detourIngredientsAdd(void *self, int32_t id, int32_t parentID, int32_t rank, int32_t grade, int32_t count, int32_t place, const void *method) {
+    if (count > 0)
+        count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
+    origIngredientsAdd(self, id, parentID, rank, grade, count, place, method);
+}
+
+// Each stub slot holds 4 copied position-independent prologue instructions
+// plus ldr x16, #8; br x16; .quad (target + 16).
+__attribute__((aligned(16384), used))
+static uint8_t daveTrampolinePool[16384];
+static unsigned daveTrampolineUsed;
+
+static bool protectPage(uintptr_t addr, size_t len, vm_prot_t prot, vm_prot_t *prev) {
+    mach_vm_address_t page = addr & ~(mach_vm_address_t)(vm_page_size - 1);
+    mach_vm_address_t end = (addr + len + vm_page_size - 1) & ~(mach_vm_address_t)(vm_page_size - 1);
+    mach_vm_size_t span = end - page;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t obj = MACH_PORT_NULL;
+    mach_vm_address_t base = page;
+    mach_vm_size_t bytes = 0;
+    kern_return_t kr = mach_vm_region(mach_task_self(), &base, &bytes, VM_REGION_BASIC_INFO_64,
+                                      (vm_region_info_t)&info, &count, &obj);
+    if (obj != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), obj);
+    if (kr != KERN_SUCCESS || base > page || page + span > base + bytes) return false;
+    if (prev) *prev = info.protection;
+    return mach_vm_protect(mach_task_self(), page, span, FALSE, prot) == KERN_SUCCESS;
+}
+
+static bool installDetour(const struct mach_header_64 *h, const uint8_t *il2cppText, unsigned long il2cppSize,
+                          uint32_t offset, const uint32_t expected[4], void *replacement, void **trampolineOut) {
+    uintptr_t target = (uintptr_t)h + offset;
+    if (target < (uintptr_t)il2cppText || target - (uintptr_t)il2cppText > il2cppSize - 16) return false;
+    const uint32_t *words = (const uint32_t *)target;
+    for (int i = 0; i < 4; ++i) if (words[i] != expected[i]) return false;
+    if (daveTrampolineUsed + 32 > sizeof(daveTrampolinePool)) return false;
+
+    uint8_t *slot = daveTrampolinePool + daveTrampolineUsed;
+    vm_prot_t stubPrev = VM_PROT_READ;
+    if (!protectPage((uintptr_t)slot, 32, VM_PROT_READ | VM_PROT_WRITE, &stubPrev)) return false;
+    uint32_t *sw = (uint32_t *)slot;
+    for (int i = 0; i < 4; ++i) sw[i] = expected[i];
+    sw[4] = 0x58000050u; // ldr x16, #8
+    sw[5] = 0xd61f0200u; // br x16
+    uint64_t resume = (uint64_t)(target + 16);
+    memcpy(sw + 6, &resume, sizeof(resume));
+    sys_icache_invalidate(slot, 32);
+    if (!protectPage((uintptr_t)slot, 32, VM_PROT_READ | VM_PROT_EXECUTE, NULL)) return false;
+
+    vm_prot_t prev = VM_PROT_READ | VM_PROT_EXECUTE;
+    *trampolineOut = slot;
+    if (!protectPage(target, 16, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY, &prev)) { *trampolineOut = NULL; return false; }
+    if (prev != (VM_PROT_READ | VM_PROT_EXECUTE)) {
+        (void)protectPage(target, 16, prev, NULL);
+        return false;
+    }
+    uint32_t *tw = (uint32_t *)target;
+    tw[0] = 0x58000050u; // ldr x16, #8
+    tw[1] = 0xd61f0200u; // br x16
+    uint64_t dest = (uint64_t)(uintptr_t)replacement;
+    memcpy(tw + 2, &dest, sizeof(dest));
+    sys_icache_invalidate(tw, 16);
+    if (!protectPage(target, 16, prev, NULL)) {
+        for (int i = 0; i < 4; ++i) tw[i] = expected[i];
+        sys_icache_invalidate(tw, 16);
+        (void)protectPage(target, 16, prev, NULL);
+        return false;
+    }
+    daveTrampolineUsed += 32;
+    *trampolineOut = slot;
+    return true;
+}
+
+static const struct mach_header_64 *findVerifiedGameAssembly(void) {
+    static const uint8_t uuid[] = {0x4a,0x8f,0x68,0x5d,0x78,0xed,0x3f,0x9f,0x9d,0x02,0xca,0x6f,0x98,0x23,0xa2,0xac};
+    for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
+        const struct mach_header_64 *h = (const void *)_dyld_get_image_header(i);
+        const char *path = _dyld_get_image_name(i);
+        const char *name = path ? strrchr(path, '/') : NULL;
+        if (!h || !name || strcmp(name, "/GameAssembly.dylib") ||
+            h->magic != MH_MAGIC_64 || h->filetype != MH_DYLIB || h->cputype != CPU_TYPE_ARM64) continue;
+        const uint8_t *p = (const uint8_t *)(h + 1), *end = p + h->sizeofcmds;
+        for (uint32_t j = 0; j < h->ncmds; ++j) {
+            const struct load_command *lc = (const void *)p;
+            if ((size_t)(end - p) < sizeof(*lc) || lc->cmdsize < sizeof(*lc) || lc->cmdsize > (size_t)(end - p)) return NULL;
+            if (lc->cmd == LC_UUID && lc->cmdsize == sizeof(struct uuid_command) &&
+                !memcmp(((const struct uuid_command *)lc)->uuid, uuid, sizeof(uuid)))
+                return h;
+            p += lc->cmdsize;
+        }
+        return NULL;
+    }
+    return NULL;
+}
+
+static void bindEconomy(const Image *game) {
+    (void)game;
+    const struct mach_header_64 *h = findVerifiedGameAssembly();
+    if (!h) return;
+    unsigned long size = 0;
+    const uint8_t *text = getsectiondata(h, "__TEXT", "il2cpp", &size);
+    if (!text || size < 16) return;
+
+    static const uint32_t addGoodsPrologue[4] = {0xd10283ffu, 0xa9065ff8u, 0xa90757f6u, 0xa9084ff4u};
+    static const uint32_t jungleGoodsPrologue[4] = {0xa9bc5ff8u, 0xa90157f6u, 0xa9024ff4u, 0xa9037bfdu};
+    static const uint32_t ingAddPrologue[4] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa90357f6u};
+
+    bool g1 = installDetour(h, text, size, 0x1caeed8u, addGoodsPrologue, (void *)detourAddPlayerGoods, (void **)&origAddPlayerGoods);
+    bool g2 = installDetour(h, text, size, 0x15a86dcu, jungleGoodsPrologue, (void *)detourJungleAddPlayerGoods, (void **)&origJungleAddPlayerGoods);
+    economy.moneyHooked = g1 && g2;
+    economy.itemHooked = installDetour(h, text, size, 0x21bb338u, ingAddPrologue, (void *)detourIngredientsAdd, (void **)&origIngredientsAdd);
+}
+#else
+static void bindEconomy(const Image *game) { (void)game; }
+#endif
 
 static void readEconomy(Scene *s, DaveFrame *f) {
     (void)s;
@@ -52,28 +190,31 @@ static void readEconomy(Scene *s, DaveFrame *f) {
         resetEconomy();
         economy.profile = f->profile;
     }
-    // Keep all four features unavailable until the ARM64 live hooks and
-    // DR.CookStar ChefFlame cap are wired and verified on v1.0.6.790.mac.
+    if (economy.moneyHooked)
+        daveRecord(f, MONEY_MULT, atomic_load_explicit(&economy.moneyRate, memory_order_acquire));
+    if (economy.itemHooked)
+        daveRecord(f, ITEM_MULT, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
+    if (economy.noConsumeHooked)
+        f->supported |= DAVE_NO_CONSUME;
+    if (f->region == RESTAURANT && ruleReady(DAVE_PERFECT_SERVICE))
+        f->supported |= DAVE_PERFECT_SERVICE;
 }
 
 static bool editEconomy(DaveMetric key, float value) {
-    if (key == MONEY_MULT) {
-        economy.moneyRate = value;
+    if (key == MONEY_MULT && economy.moneyHooked) {
+        atomic_store_explicit(&economy.moneyRate, value, memory_order_release);
         return true;
     }
-    if (key == ITEM_MULT) {
-        economy.itemRate = value;
+    if (key == ITEM_MULT && economy.itemHooked) {
+        atomic_store_explicit(&economy.itemRate, value, memory_order_release);
         return true;
     }
     return false;
 }
 
 static bool applyEconomy(Scene *s, DaveFrame f, DaveFlags mask) {
-    economy.noConsume = (mask & DAVE_NO_CONSUME) != 0;
-    economy.perfectService = (mask & DAVE_PERFECT_SERVICE) != 0;
-    if (!economy.perfectService || f.region != RESTAURANT) return true;
     (void)s;
-    // Clamp live rating/followers strictly within game mechanics on settlement.
-    // ChefFlame cap depends on DR.CookStar and awaits runtime verification.
+    economy.noConsume = economy.noConsumeHooked && (mask & DAVE_NO_CONSUME) != 0;
+    economy.perfectService = f.region == RESTAURANT && ruleReady(DAVE_PERFECT_SERVICE) && (mask & DAVE_PERFECT_SERVICE) != 0;
     return true;
 }
