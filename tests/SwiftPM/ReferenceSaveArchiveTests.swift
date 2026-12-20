@@ -1,0 +1,278 @@
+import Foundation
+import XCTest
+@testable import ReferenceFixtureWorker
+
+final class ReferenceSaveArchiveTests: XCTestCase {
+    private enum SaveFixtureFailure: Error { case conditionFailed }
+
+    private static func require(_ test: @autoclosure () throws -> Bool, _ label: String,
+                                file: StaticString = #filePath, line: UInt = #line) throws {
+        guard try test() else {
+            XCTFail(label, file: file, line: line)
+            throw SaveFixtureFailure.conditionFailed
+        }
+    }
+
+    private func withHome(_ check: (URL) throws -> Void) throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try check(home)
+    }
+
+    func testBackupRetentionAndSnapshotProtection() throws {
+        try withHome(Self.checkAdditionalRetention)
+    }
+
+    func testHistoricalArchivesRestoreAndEditExactBytes() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        try withHome { home in
+            try Self.exerciseHistoricalReferenceSaves(
+                home: home,
+                fixture: root.appendingPathComponent("tests/fixtures/reference_fixture/historical_reference_save"),
+                manifest: root.appendingPathComponent("ContractFixtures/reference_module/module.json")
+            )
+        }
+    }
+
+    struct LocalizedBackupName: SaveProvider {
+        func describeSnapshot(files: [SaveFile], createdAt: String) throws -> SaveObject? {
+            ["defaultName": "Before edit", "localizedPresentation": ["en": ["name": "Before edit", "details": []]]]
+        }
+    }
+
+    struct RetentionFixture {
+        let home: URL
+        let service: CoreSaveService
+        let key = SaveKey(rootID: "main", relativePath: "Slot1.json")
+        let peer = SaveKey(rootID: "main", relativePath: "Slot2.json")
+
+        init(_ base: URL, _ name: String, hot: Bool = false, provider: any SaveProvider = DefaultSaveProvider()) throws {
+            home = base.appendingPathComponent(name, isDirectory: true)
+            let root = home.appendingPathComponent("fixture", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let spec = SaveManagement(roots: [.init(id: "main", path: root.path, include: ["*.json"])],
+                                      hotBackup: true, restorePolicy: "stoppedOnly", stagedRestore: true)
+            service = try CoreSaveService(gameID: "reference_fixture", spec: spec,
+                                          dataDirectory: home.appendingPathComponent("data/reference_fixture"),
+                                          home: home, provider: provider, running: { hot })
+            try value(1).write(to: service.live(key).url)
+            try value(2).write(to: service.live(peer).url)
+        }
+
+        func value(_ gold: Int) -> Data { Data("{\"formatVersion\":1,\"gold\":\(gold)}".utf8) }
+        var policy: URL { service.saveRoot.appendingPathComponent("automatic-backup-policy.json") }
+
+        func configure(_ count: Int = 1, _ bytes: Int = 1_048_576) throws {
+            _ = try service.configureRetention(["maxCount": count, "maxBytes": bytes])
+        }
+
+        func replace(_ gold: Int, at destination: SaveKey? = nil, verify: () throws -> Void = {}) throws -> SaveObject {
+            let selected = destination ?? key
+            return try service.replace([selected: value(gold)], expectedPaths: [selected: service.live(selected).physicalPath],
+                                       verify: verify)
+        }
+
+        func rows() throws -> [String: SaveObject] {
+            try Dictionary(uniqueKeysWithValues: service.snapshotRows().map { ($0["id"] as! String, $0) })
+        }
+
+        func assertNoStagedPolicy() throws {
+            let names = try FileManager.default.contentsOfDirectory(atPath: service.saveRoot.path)
+            try require(!names.contains { $0.hasPrefix(".automatic-backup-policy.json.") }, "policy staging residue")
+        }
+    }
+
+    static func expectSaveFailure(_ code: String, _ body: () throws -> Void) throws {
+        do {
+            try body()
+            XCTFail("expected \(code)"); throw SaveFixtureFailure.conditionFailed
+        } catch let failure as SaveFailure {
+            try require(failure.code == code, "expected \(code), got \(failure)")
+        }
+    }
+
+    static func checkAdditionalRetention(_ home: URL) throws {
+        do {
+            let f = try RetentionFixture(home, "default-cap")
+            var latest = ""
+            for gold in 11...32 { latest = try f.replace(gold)["previousSnapshotId"] as! String }
+            let rows = try f.rows()
+            try require(rows.count == 20 && rows[latest] != nil, "default retention cap")
+            try require(rows.values.allSatisfy {
+                $0["valid"] as? Bool == true && $0["origin"] as? String == "automaticPreEdit"
+                    && $0["retentionEligible"] as? Bool == true
+            }, "default retention eligibility")
+            try require(f.service.read(f.key, snapshotID: latest) == f.value(31), "newest checkpoint bytes")
+        }
+        do {
+            let f = try RetentionFixture(home, "configure")
+            for gold in 11...13 { _ = try f.replace(gold) }
+            try f.configure()
+            try require(f.rows().count == 3, "configuring pruned before a verified edit")
+            let reloaded = try CoreSaveService(gameID: f.service.gameID, spec: f.service.spec,
+                                               dataDirectory: f.service.dataDirectory, home: f.home, running: { false })
+            try require((reloaded.listState()["retention"] as? SaveObject)?["maxCount"] as? Int == 1, "policy reload")
+            _ = try f.replace(14)
+            try require(f.rows().count == 1, "next verified edit did not apply policy")
+            let previous = try Data(contentsOf: f.policy)
+            for (count, size) in [(0, 10), (true, 10), (1, 0), (1, false)] as [(Any, Any)] {
+                try expectSaveFailure("invalid_request") {
+                    _ = try f.service.configureRetention(["maxCount": count, "maxBytes": size])
+                }
+            }
+            try require(Data(contentsOf: f.policy) == previous, "invalid policy changed saved bytes")
+            try "{invalid".write(to: f.policy, atomically: true, encoding: .utf8)
+            let written = try f.replace(15)
+            try require(f.rows().count == 2, "malformed policy authorized pruning")
+            try require((written["retention"] as? SaveObject)?["warning"] as? String == "policy_invalid",
+                        "invalid policy warning")
+            try require((f.service.listState()["retention"] as? SaveObject)?["policyValid"] as? Bool == false,
+                        "malformed policy reported valid")
+            try f.configure(3, 4096)
+            let repaired = try f.service.listState()["retention"] as! SaveObject
+            try require(repaired["policyValid"] as? Bool == true && repaired["maxCount"] as? Int == 3
+                        && repaired["maxBytes"] as? Int == 4096, "explicit repair")
+            if geteuid() != 0 {
+                let original = try Data(contentsOf: f.policy)
+                guard chmod(f.policy.path, 0) == 0 else { throw savePOSIXError() }
+                defer { _ = chmod(f.policy.path, 0o600) }
+                do {
+                    try f.configure()
+                    XCTFail("replaced an unreadable policy"); throw SaveFixtureFailure.conditionFailed
+                } catch POSIXError.EACCES {}
+                guard chmod(f.policy.path, 0o600) == 0 else { throw savePOSIXError() }
+                try require(Data(contentsOf: f.policy) == original, "denied read changed the policy")
+                try f.assertNoStagedPolicy()
+                try f.configure(2, 8192)
+                try require((f.service.listState()["retention"] as? SaveObject)?["maxCount"] as? Int == 2,
+                            "policy was not writable after access recovered")
+            }
+        }
+        do {
+            let f = try RetentionFixture(home, "snapshot-protection", provider: LocalizedBackupName())
+            let manual = try f.service.backup()
+            try require(manual.row["automaticName"] as? Bool == true, "provider did not supply an automatic name")
+            let legacy = try f.service.backup()
+            _ = try f.service.updateSnapshot(legacy.id) {
+                for field in ["origin", "protected", "retentionEligible", "createdAtNs"] { $0.removeValue(forKey: field) }
+            }
+            let automatic = try f.replace(11)["previousSnapshotId"] as! String
+            _ = try f.service.manage(.rename(id: automatic, name: "Keep checkpoint"))
+            let named = try f.service.createSnapshot(hot: false, origin: "automaticPreEdit", name: "Explicit") {
+                try f.service.resolve()
+            }
+            _ = try f.service.updateSnapshot(named.id) { $0["retentionEligible"] = true }
+            try f.configure()
+            _ = try f.replace(12)
+            let latest = try f.replace(13)["previousSnapshotId"] as! String
+            let rows = try f.rows()
+            try require(Set(rows.keys) == [manual.id, legacy.id, automatic, named.id, latest], "pruned a protected copy")
+            try require(rows[manual.id]?["origin"] as? String == "manual"
+                        && rows[legacy.id]?["origin"] as? String == "unclassified", "name inferred snapshot origin")
+            try require(rows[automatic]?["origin"] as? String == "automaticPreEdit"
+                        && rows[automatic]?["protected"] as? Bool == true
+                        && rows[named.id]?["protected"] as? Bool == true, "rename or explicit name did not protect")
+            _ = try f.service.manage(.protect(id: automatic, protected: false))
+            _ = try f.replace(14)
+            try require(f.rows()[automatic] == nil && f.rows()[named.id] != nil, "explicit unprotect changed the wrong copy")
+        }
+    }
+
+    /// Restore exact checkpoints written by old Python without running that oracle.
+    private static func exerciseHistoricalReferenceSaves(home: URL, fixture: URL, manifest: URL) throws {
+        struct Checkpoint: Decodable { let id: String; let manifestSHA256: String; let memberSHA256: String }
+        struct Provenance: Decodable { let pythonApply: Checkpoint; let pythonRestoreOfSwift: Checkpoint }
+        struct Manifest: Decodable { let id: String; let saveManagement: SaveManagement }
+        let manifestData = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifest))
+        let gameID = manifestData.id
+        let spec = manifestData.saveManagement
+        let original = try Data(contentsOf: fixture.appendingPathComponent("python-pre-apply/files/main/Slot1.json"))
+        let updated = try Data(contentsOf: fixture.appendingPathComponent("python-pre-restore/files/main/Slot1.json"))
+        let archived = try JSONDecoder().decode(Provenance.self, from: Data(contentsOf: fixture.appendingPathComponent("provenance.json")))
+        let cases = [
+            ("python-pre-apply", archived.pythonApply, updated, original, 46, 12),
+            ("python-pre-restore", archived.pythonRestoreOfSwift, original, updated, 12, 46),
+        ]
+        let key = SaveKey(rootID: "main", relativePath: "Slot1.json")
+        for (name, checkpoint, initial, restored, initialGold, restoredGold) in cases {
+            let isolated = home.appendingPathComponent(name)
+            let store = try CoreSaveService(gameID: gameID, spec: spec,
+                dataDirectory: isolated.appendingPathComponent("data"), home: isolated, running: { false })
+            let slot = try store.live(key)
+            let files = FileManager.default
+            try files.createDirectory(at: slot.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try initial.write(to: slot.url)
+            try files.createDirectory(at: store.snapshots, withIntermediateDirectories: true)
+            let directory = store.snapshots.appendingPathComponent(checkpoint.id)
+            try files.copyItem(at: fixture.appendingPathComponent(name), to: directory)
+
+            let metadata = try Data(contentsOf: directory.appendingPathComponent("manifest.json"))
+            XCTAssertTrue(saveHash(metadata) == checkpoint.manifestSHA256 && saveHash(restored) == checkpoint.memberSHA256)
+            try Self.require(store.read(key, snapshotID: checkpoint.id) == restored, "Historical member did not verify")
+            let editor = CoreSaveEditor(service: store, codec: ReferenceSaveCodec())
+            func open(_ actual: Data, gold: Int) throws -> SaveObject {
+                let opened = try editor.dispatch("save_editor_open", params: ["source": key.identity])
+                XCTAssertTrue(opened["sourceSHA256"] as? String == saveHash(actual))
+                XCTAssertTrue(opened["recoveryPath"] is NSNull && opened["recoveryUnresolved"] as? Bool == false)
+                let context = opened.filter { $0.key == "workspaceId" || $0.key == "baselineGeneration" }
+                let page = try editor.dispatch("save_editor_query", params: context.merging(["domain": "inventory"]) { _, new in new })
+                let goldRow: SaveObject = [
+                    "id": "gold", "baselineGeneration": context["baselineGeneration"]!, "domain": "inventory",
+                    "name": "Gold", "englishName": "Gold", "group": "Currency", "groupId": "currency",
+                    "owner": "Player", "ownerId": "player", "valueType": "integer", "value": gold, "displayValue": String(gold),
+                    "editable": true, "operations": ["set"], "choices": [SaveObject](), "constraints": NSNull(),
+                    "warning": NSNull(), "hasChildren": false,
+                ]
+                let rows = page["rows"] as! [SaveObject]
+                // Compare the entire JSON response, without Foundation's platform-dependent collection bridging.
+                let actualRows = try JSONSerialization.data(withJSONObject: rows, options: .sortedKeys)
+                let expectedRows = try JSONSerialization.data(withJSONObject: [goldRow], options: .sortedKeys)
+                try Self.require(actualRows == expectedRows,
+                    "\(name): historical Gold row mismatch: \(String(decoding: actualRows, as: UTF8.self))")
+                try Self.require(slot.data() == actual, "Historical query changed bytes")
+                return context
+            }
+
+            _ = try open(initial, gold: initialGold)
+            let result = try store.manage(.restore(id: checkpoint.id, preserveCurrent: true))
+            let receipt = result["operation"] as! SaveObject
+            let previous = receipt["previousSnapshotId"] as! String
+            XCTAssertTrue(receipt["restored"] as? Bool == true && receipt["snapshotId"] as? String == checkpoint.id)
+            XCTAssertTrue((result["snapshots"] as? [SaveObject])?.count == 2)
+            try Self.require(slot.data() == restored, "Historical restore changed bytes")
+            try Self.require(store.read(key, snapshotID: previous) == initial, "Historical restore lost the replaced file")
+
+            editor.close()
+            let context = try open(restored, gold: restoredGold)
+            let stage = context.merging(["entryId": "gold", "operation": "set", "value": initialGold]) { _, new in new }
+            let reviewed = try editor.dispatch("save_editor_stage", params: stage)
+            XCTAssertTrue(reviewed["count"] as? Int == 1)
+            try Self.require(slot.data() == restored, "Staging a historical slot wrote to disk")
+            let applied = try editor.dispatch("save_editor_apply", params: context)
+            XCTAssertTrue(applied["verified"] as? Bool == true && applied["changeCount"] as? Int == 1)
+            XCTAssertTrue(applied["runtimeReloaded"] as? Bool == false && applied["installedSHA256"] as? String == saveHash(initial))
+            XCTAssertTrue(applied["baselineGeneration"] as? String != context["baselineGeneration"] as? String)
+            try Self.require(slot.data() == initial, "Swift edit lost historical bytes")
+            do { _ = try editor.dispatch("save_editor_stage", params: stage); XCTFail("Accepted the retired generation"); throw SaveFixtureFailure.conditionFailed }
+            catch let failure as SaveFailure {
+                XCTAssertTrue(failure.code == "stale_baseline" && failure.presentation == "host.saveEditor.staleBaseline")
+            }
+            editor.close()
+            let text = String(decoding: initial, as: UTF8.self)
+            for invalid in [
+                Data("{".utf8),
+                Data(text.replacingOccurrences(of: #""formatVersion":1"#, with: #""formatVersion":2"#).utf8),
+                Data(text.replacingOccurrences(of: #""gold" :"#, with: #""gold":0,"gold" :"#).utf8),
+            ] {
+                try invalid.write(to: slot.url)
+                do { _ = try editor.dispatch("save_editor_open", params: ["source": key.identity]); XCTFail("Opened invalid historical bytes"); throw SaveFixtureFailure.conditionFailed }
+                catch let failure as SaveFailure {
+                    XCTAssertTrue(failure.code == "invalid_request" && failure.presentation == "host.backend.error.invalidRequest")
+                }
+                try Self.require(slot.data() == invalid, "Refusing an invalid historical slot changed it")
+            }
+        }
+    }
+}
