@@ -41,9 +41,76 @@ package enum TrainerJSON {
     package static func object(with data: Data, rejectTrailingCommas: Bool = false,
                        numberRange: ((Range<Int>) -> Void)? = nil, uniqueKeys: Bool = false,
                        number: (String) -> NSNumber?) throws -> Any {
+        var numbers = [NSNumber]()
+        let rewritten = try rewriteNumbers(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: uniqueKeys) { token, range in
+            guard let value = number(token) else {
+                throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
+            }
+            let slot = numbers.count
+            numberRange?(range)
+            numbers.append(value)
+            return slot
+        }
+        let object = try JSONSerialization.jsonObject(with: rewritten, options: [.fragmentsAllowed])
+        // A legal save can nest 250 tables (about 500 JSON containers).
+        // Keep one frame per open container off the Host read queue's stack.
+        struct Frame {
+            let keys: [String]?
+            var values: [Any]
+            var index = 0
+        }
+        var parents = [Frame]()
+        var value = object
+        while true {
+            if let text = value as? String {
+                value = String(decoding: text.utf8.dropFirst(2), as: UTF8.self)
+            } else if let items = value as? [Any], !items.isEmpty {
+                parents.append(Frame(keys: nil, values: items))
+                value = items[0]
+                continue
+            } else if let fields = value as? [String: Any], !fields.isEmpty {
+                if let index = fields["n"] as? String {
+                    value = numbers[Int(index)!]
+                } else {
+                    let keys = fields.keys.map { String(decoding: $0.utf8.dropFirst(2), as: UTF8.self) }
+                    let items = Array(fields.values)
+                    parents.append(Frame(keys: keys, values: items))
+                    value = items[0]
+                    continue
+                }
+            }
+            while true {
+                guard let last = parents.indices.last else { return value }
+                let i = parents[last].index
+                parents[last].values[i] = value
+                if i + 1 < parents[last].values.count {
+                    parents[last].index += 1
+                    value = parents[last].values[i + 1]
+                    break
+                }
+                let frame = parents.removeLast()
+                if let keys = frame.keys { value = Dictionary(uniqueKeysWithValues: zip(keys, frame.values)) }
+                else { value = frame.values }
+            }
+        }
+    }
+
+    /// Expose exact token spelling to a typed decoder without constructing a
+    /// Foundation JSON object. The decoder independently checks the structure.
+    static func numberTokens(with data: Data, rejectTrailingCommas: Bool) throws -> [String] {
+        var tokens = [String]()
+        _ = try rewriteNumbers(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: true) { token, _ in
+            let slot = tokens.count
+            tokens.append(token)
+            return slot
+        }
+        return tokens
+    }
+
+    private static func rewriteNumbers(_ data: Data, rejectTrailingCommas: Bool, uniqueKeys: Bool,
+                                       indexNumber: (String, Range<Int>) throws -> Int) throws -> Data {
         let bytes = Array(data)
         var result: [UInt8] = []
-        var numbers: [NSNumber] = []
         var index = 0
         var inString = false
         var stringStart = 0
@@ -87,13 +154,11 @@ package enum TrainerJSON {
                 }
                 let token = String(decoding: bytes[start..<index], as: UTF8.self)
                 guard token.range(of: #"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$"#,
-                                  options: .regularExpression) != nil,
-                      let value = number(token) else {
+                                  options: .regularExpression) != nil else {
                     throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
                 }
-                result.append(contentsOf: "{\"n\":\"\(numbers.count)\"}".utf8)
-                numberRange?(start..<index)
-                numbers.append(value)
+                let slot = try indexNumber(token, start..<index)
+                result.append(contentsOf: "{\"n\":\"\(slot)\"}".utf8)
             } else {
                 if uniqueKeys {
                     switch byte {
@@ -115,48 +180,7 @@ package enum TrainerJSON {
                 result.append(byte); index += 1
             }
         }
-        let object = try JSONSerialization.jsonObject(with: Data(result), options: [.fragmentsAllowed])
-        // A legal save can nest 250 tables (about 500 JSON containers).
-        // Keep one frame per open container off the Host read queue's stack.
-        struct Frame {
-            let keys: [String]?
-            var values: [Any]
-            var index = 0
-        }
-        var parents = [Frame]()
-        var value = object
-        while true {
-            if let text = value as? String {
-                value = String(decoding: text.utf8.dropFirst(2), as: UTF8.self)
-            } else if let items = value as? [Any], !items.isEmpty {
-                parents.append(Frame(keys: nil, values: items))
-                value = items[0]
-                continue
-            } else if let fields = value as? [String: Any], !fields.isEmpty {
-                if let index = fields["n"] as? String {
-                    value = numbers[Int(index)!]
-                } else {
-                    let keys = fields.keys.map { String(decoding: $0.utf8.dropFirst(2), as: UTF8.self) }
-                    let items = Array(fields.values)
-                    parents.append(Frame(keys: keys, values: items))
-                    value = items[0]
-                    continue
-                }
-            }
-            while true {
-                guard let last = parents.indices.last else { return value }
-                let i = parents[last].index
-                parents[last].values[i] = value
-                if i + 1 < parents[last].values.count {
-                    parents[last].index += 1
-                    value = parents[last].values[i + 1]
-                    break
-                }
-                let frame = parents.removeLast()
-                if let keys = frame.keys { value = Dictionary(uniqueKeysWithValues: zip(keys, frame.values)) }
-                else { value = frame.values }
-            }
-        }
+        return Data(result)
     }
 
     /// Builds the integer from IEEE bits; decimal formatters can round large

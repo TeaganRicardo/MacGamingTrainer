@@ -532,15 +532,28 @@ private final class BackendPipes: Sendable {
 
     private func decode(_ line: Data, started: TimeInterval) {
         do {
-            guard let envelope = try TrainerJSON.receipt(with: line) as? [String: Any] else {
-                deliverError("Backend stdout contains a non-object JSON value.")
-                return
+            let control = try session.channel.inspectControl(line, request: false)
+            var inline: [String: Any] = [:]
+            if control == nil {
+                guard let object = try TrainerJSON.receipt(with: line) as? [String: Any] else {
+                    deliverError("Backend stdout contains a non-object JSON value.")
+                    return
+                }
+                inline = object
             }
             do {
                 var payload = line
-                let object = try session.channel.decode(envelope) { data in
-                    payload = data
-                    return try TrainerJSON.receipt(with: data)
+                let object: [String: Any]
+                if let control {
+                    object = try session.channel.readControl(control, parse: { data in
+                        payload = data
+                        return try TrainerJSON.receipt(with: data) as? [String: Any]
+                    }, id: { $0["id"] as? String })
+                } else {
+                    guard inline["type"] as? String != BackendFileChannel.controlType else {
+                        throw BackendFileChannel.failure("Invalid private message descriptor.")
+                    }
+                    object = inline
                 }
                 let typed = try? JSONDecoder().decode(BackendReceiptEnvelope.self, from: payload)
                 // The framing parser and receipt decoder must agree on the
@@ -552,8 +565,7 @@ private final class BackendPipes: Sendable {
                 }
                 let receipt = BackendProcess.Received(fields: object, envelope: admitted, payload: payload)
                 let decodedAt = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
-                let fileBytes = BackendOperationProfile.enabled && envelope["type"] as? String == "mgt.file"
-                    ? envelope["bytes"] as? Int : nil
+                let fileBytes = BackendOperationProfile.enabled ? control?.payloadBytes : nil
                 deliver(receipt, started: started, decodedAt: decodedAt, bytes: (line.count + 1, fileBytes ?? line.count))
             } catch {
                 deliverError("Invalid private backend message: \(BackendDiagnostic.detail(for: error))")

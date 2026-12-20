@@ -98,8 +98,11 @@ def check_descriptors(root, worker, manifest):
     controls = [valid | {"bytes": value} for value in (4500.0, "4500", True, 4095, 2**64 - 1)]
     controls += [valid | {"extra": "not a v1 member"}, {key: value for key, value in valid.items() if key != "bytes"}]
     transcript = [*controls, {"id": "before-file", "command": "status"}, valid, {"id": "after-file", "command": "status"}]
+    lines = [json.dumps(item).encode() for item in transcript]
+    # Valid JSON escape spellings are not a distinct wire key or frame type.
+    lines[-2] = lines[-2].replace(b'"mgt.file"', br'"mgt\u002efile"').replace(b'"bytes"', br'"\u0062ytes"')
     run = subprocess.run([worker, manifest, "--game", identity], env=env, cwd=root,
-                         input=b"".join(json.dumps(item).encode() + b"\n" for item in transcript),
+                         input=b"\n".join(lines) + b"\n",
                          capture_output=True, check=True, timeout=12)
     receipts = [json.loads(line) for line in run.stdout.splitlines()]
     assert len(receipts) == len(transcript) and [row["id"] for row in receipts] == [item["id"] for item in transcript]
