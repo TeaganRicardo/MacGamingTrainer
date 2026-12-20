@@ -158,6 +158,13 @@ private struct KeyboardActionProbe: View {
                   "a loading room exposed a retired Hero or suppressed the loaded save")
             check(HadesHeroValues.project(dto, ready: false, lastHero: settled.lastHero).health == 47,
                   "zero placeholder replaced last observed health")
+            let heroReadback = HadesHeroValues()
+            check(heroReadback.source(ready: false) == .unavailable, "empty hero described as observed")
+            heroReadback.apply(dto, ready: false, lastHero: settled.lastHero)
+            check(heroReadback.health == 47 && heroReadback.source(ready: false) == .previous,
+                  "older hero sample described as current")
+            heroReadback.clearRuntime()
+            check(heroReadback.source(ready: false) == .unavailable, "retired hero sample still presented")
         }
         let coldSearch = HadesGameModule.workbenchSearch(model: coldModel)!
         check(coldModel.workbenchDisplay.resources.count == 7 && !coldModel.backendAvailable,

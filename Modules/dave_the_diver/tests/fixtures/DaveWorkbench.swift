@@ -24,14 +24,14 @@ struct DaveWorkbenchFixture {
             DaveTheDiverGameModule.presentationText(key: $0, arguments: $1, language: $2)
         }
         precondition(registered && game.displayName == "DAVE THE DIVER")
-        precondition(model.observedText(.gameSpeed) == "100" && model.observedText(.gold).isEmpty)
+        precondition(model.editorText(.gameSpeed) == "100" && model.observedText(.gameSpeed).isEmpty && model.observedText(.gold).isEmpty)
         try session.start(descriptor: game, backendScriptURL: home.appendingPathComponent("worker.py"),
                           applyPayload: model.applyBackendPayload, resetGameState: {}, log: { print($0) })
         wait("Fixture did not become ready") { model.canRefreshFromHost && !session.currentStatus.busy }
         offlinePreset(model, strings)
         let numeric: [String: NSNumber] = [
             "oxygenLevel": 43, "oxygenCapacity": 120, "rounds": 2, "magazine": 6, "gold": 9876543,
-            "stamina": 0.625, "battery": 62.5, "swimSpeed": 1.125, "damageMultiplier": 1.5,
+            "gameSpeed": 0.85, "stamina": 0.625, "battery": 62.5, "swimSpeed": 1.125, "damageMultiplier": 1.5,
             "hitGrace": 1.5, "cargoPrice": 0.75, "lootPrice": 1.25, "breathTime": 2,
         ]
         let initial = model.editGeneration
@@ -43,7 +43,7 @@ struct DaveWorkbenchFixture {
         precondition(model.connected && model.editGeneration != initial && model.locked == [.gold])
         let oxygen = DaveTheDiverCheats.catalog.definition(id: "oxygen")!
         precondition(model.featurePresentation(oxygen).tint(using: .standard) == TrainerTheme.standard.accent)
-        precondition(model.observedText(.gold) == "9876543" && model.observedText(.gameSpeed) == "110")
+        precondition(model.observedText(.gold) == "9876543" && model.editorText(.gameSpeed) == "110" && model.observedText(.gameSpeed) == "85")
         precondition(model.observedText(.stamina) == "62.5" && model.observedText(.battery) == "62.5")
         precondition(model.observedText(.damageMultiplier) == "150" && model.observedText(.swimSpeed) == "112.5")
         precondition(model.observedText(.hitGrace) == "1.5" && model.observedText(.cargoPrice) == "75")
@@ -81,9 +81,9 @@ struct DaveWorkbenchFixture {
         }
         func commit(_ key: DaveValue, _ text: String, invalid: Bool = false, changed: Bool = true) {
             let input = TrainerTextField.Completion(text: text, changed: changed)
-            let before = model.observedText(key)
+            let before = model.editorText(key)
             let result = model.finishEdit(key, generation: model.editGeneration, input: input, localization: strings)
-            let expected = key == .gameSpeed ? model.observedText(key) : before
+            let expected = key == .gameSpeed ? model.editorText(key) : before
             precondition(result == expected && (input.validationMessage != nil) == invalid, "\(key) \(text) \(result)")
         }
         commit(.damageMultiplier, "150%")
@@ -102,10 +102,10 @@ struct DaveWorkbenchFixture {
         wait("Speed acknowledgement") { model.desiredSpeed == 1.125 && !session.currentStatus.busy }
         model.performShortcut("increaseGameSpeed")
         model.performShortcut("increaseGameSpeed")
-        precondition(model.observedText(.gameSpeed) == "132.5")
+        precondition(model.editorText(.gameSpeed) == "132.5")
         model.performShortcut("decreaseGameSpeed")
-        precondition(model.observedText(.gameSpeed) == "122.5" && !model.active.contains("gameSpeed"))
-        wait("Speed shortcut") { model.observedText(.gameSpeed) == "122.5" && !session.currentStatus.busy }
+        precondition(model.editorText(.gameSpeed) == "122.5" && !model.active.contains("gameSpeed"))
+        wait("Speed shortcut") { model.editorText(.gameSpeed) == "122.5" && !session.currentStatus.busy }
         commit(.gameSpeed, "")
         wait("Clear speed") { model.desiredSpeed == 1 && !session.currentStatus.busy }
         model.toggleLock(.gold)
@@ -118,7 +118,7 @@ struct DaveWorkbenchFixture {
         model.applyBackendPayload(["liveAvailable": false, "connected": false])
         precondition(model.values.isEmpty && model.locked.isEmpty && model.observedText(.battery).isEmpty)
         precondition(model.featurePresentation(oxygen).tint(using: .standard) == TrainerTheme.standard.warning)
-        precondition(model.observedText(.gameSpeed) == "100" && !model.switches["ammo"]!.active)
+        precondition(model.editorText(.gameSpeed) == "100" && !model.switches["ammo"]!.active)
         try sceneJourney(home, model, session, strings)
         print("dave_workbench_ok")
     }

@@ -75,6 +75,7 @@ struct HadesValuesSection: View {
                         onCommit: model.workbenchCompletion(.value(.godGauge), localization: localization), editable: model.canMutate
                     )
                 }
+                .trainerValueReadback(model.values.source(ready: observesHero))
                 .environment(\.trainerDraftGeneration, runtimeDraftGeneration)
                 .environment(\.trainerUnavailableFieldHelp, model.liveEditUnavailableReason.map { localization.string($0) })
                 TrainerDisclosure(isExpanded: model.values.numericControlsExpanded) {
@@ -86,6 +87,7 @@ struct HadesValuesSection: View {
                                     model.intentUnavailableReason.map { localization.string($0) })
                         }
                     }
+                    .trainerValueReadback(.setting)
                     .environment(\.trainerDraftGeneration, model.profileDraftGeneration)
                     .padding(.top, 12)
                 }

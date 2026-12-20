@@ -190,7 +190,12 @@ import SwiftUI
             ("moveSpeed", 130), ("sprintSpeed", 120), ("dashSpeed", 135),
             ("attackSpeed", 125), ("castRadius", 150),
         ]
+        check(Hades2TrainerModel.readback("manaCost", measurement: nil, reportedCoefficient: "80%") ==
+              .configured(reportedCoefficient: "80%"), "coefficient was described as a final cost")
         for (id, reading) in native {
+            check(Hades2TrainerModel.readback(id, measurement: nil) == .target(measured: nil)
+                   && Hades2TrainerModel.readback(id, measurement: "137%") == .target(measured: "137%"),
+                  "relative \(id) hid a missing or changing independent reading")
             enter("１５０％", at: id)
             wait("\(id) confused its editable multiplier with its game reading") {
                 !model.busy && lastValue("set_stat", id: id, value: 150)

@@ -460,6 +460,25 @@ import SwiftUI
         print("deadcells_speed_receipt_feedback_and_diagnostic_bilingual_ok")
         print("deadcells_native_game_speed_percent_ok")
         precondition(requests("restore_desired").isEmpty, "offline reads silently restored state")
+        let initialWrites = writes().count
+        model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 33, processIdentifier: 3737))
+        func observe(_ phase: String, _ values: [String: Double]) {
+            let rows = values.map { ["id": $0.key, "value": $0.value] as [String: Any] }
+            model.applyBackendPayload(["live": ["phase": phase, "pid": 3737, "runId": 33, "rows": rows] as [String: Any]])
+        }
+        observe("ready", ["gameSpeed": 1.3, "movementSpeed": 1.75, "damageMultiplier": 2.5, "cellsMultiplier": 3])
+        wait("incoming coefficients did not replace detached presets") {
+            field(movement).stringValue == "175" && field(damage).stringValue == "250" && field(cells).stringValue == "300"
+        }
+        precondition(model.gameSpeedEditorText == "130")
+        observe("stale", [:])
+        precondition(model.numericObservationDelayed && model.multiplierEditorValue(.movementSpeed) == 1.75)
+        observe("ready", ["damageMultiplier": 1])
+        wait("an omitted coefficient displayed neutral or an old reading") {
+            field(movement).stringValue.isEmpty && field(damage).stringValue == "100" && field(cells).stringValue.isEmpty
+        }
+        precondition(model.gameSpeedEditorText.isEmpty)
+        precondition(!model.numericObservationDelayed && writes().count == initialWrites && requests("live_set").isEmpty)
         print("deadcells_native_offline_numeric_no_write_ok")
     }
 }

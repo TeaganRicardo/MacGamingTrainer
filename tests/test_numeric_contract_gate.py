@@ -1,6 +1,8 @@
 """Prove the offline numeric gate rejects bad declarations in each PR scope."""
 
 from copy import deepcopy
+import csv
+import re
 import json
 import os
 from pathlib import Path
@@ -543,7 +545,46 @@ elif MODE == "verified":
     assert f"ERROR: {second.relative_to(root)} did not complete required native numeric journey" in stale.stderr, stale
 
 
+def check_value_readback_inventory():
+    with (ROOT / "docs/development/workbench-numeric-readback.tsv").open() as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    keys = [(row["module"], row["area"], row["field"]) for row in rows]
+    assert len(keys) == len(set(keys)) and all(all(row.values()) for row in rows)
+    def identifiers(module, area="values"):
+        return {field for game, scope, field in keys if game == module and scope == area}
+    def source(path):
+        return (ROOT / "Modules" / path).read_text()
+    def cases(path, enum):
+        body = source(path).split("enum " + enum + ":", 1)[1].split("\n    var ", 1)[0]
+        return {key.strip() for group in re.findall(r"^\s*case ([\w, ]+)$", body, re.M)
+                for key in group.split(",")}
+
+    dave = cases("dave_the_diver/frontend/Services/DaveWorkbenchPercent.swift", "DaveValue")
+    assert identifiers("dave_the_diver") == dave - {"gameSpeed"}
+
+    cells = cases("deadcells/frontend/Views/DeadCellsValuesSection.swift", "LiveField")
+    equipment = {f"ammunition.{slot}.{part}" for slot in ("weapon1", "weapon2") for part in ("current", "capacity")}
+    assert identifiers("deadcells") == cells | equipment | {"movementSpeed", "damageMultiplier", "cellsMultiplier"}
+
+    hades_fields = source("hades/frontend/Sections/HadesWorkbenchPercent.swift")
+    percentages = set(re.findall(r'^\s*"([\w]+)":', hades_fields, re.M))
+    hero = source("hades/frontend/Views/HadesValuesSection.swift").split("private static let heroValues:", 1)[1]
+    vitals = set(re.findall(r"\.(\w+)", hero.split("\n", 1)[0]))
+    assert identifiers("hades") == vitals | {"dashBonus"} | (percentages - {"moneyMultiplier", "resourceMultiplier"})
+
+    navigation = source("hades2/frontend/Services/Hades2WorkbenchNavigation.swift")
+    stats_order = navigation.split("static let order: [Self] = [", 1)[1].split("]", 1)[0]
+    stats = set(re.findall(r'\.stat\("(\w+)"\)', stats_order))
+    assert identifiers("hades2") == stats | {
+        "health", "maxHealth", "mana", "maxMana", "armor", "money", "rerolls", "spellCharge",
+        "spellChargeCost", "biomeTime", "damageMultiplier",
+    }
+    for game in ("hades", "hades2", "deadcells", "dave_the_diver"):
+        assert identifiers(game, "common") == {"gameSpeed"}
+
+
 def main():
+    check_value_readback_inventory()
     rows = check_schema()
     with tempfile.TemporaryDirectory(prefix="mgt-numeric-gate-") as temporary:
         with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):

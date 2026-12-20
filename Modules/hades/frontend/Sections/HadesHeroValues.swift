@@ -29,6 +29,12 @@ final class HadesHeroValues {
         }
     }
 
+    func source(ready: Bool) -> TrainerValueReadback {
+        if ready { return .sample }
+        let previous = [health, maxHealth, money, rerolls, godGauge].contains { $0 != nil }
+        return previous ? .previous : .unavailable
+    }
+
     struct Readings: Equatable {
         var health, maxHealth, money, rerolls, godGauge, maxGodGauge: Double?
     }

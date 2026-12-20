@@ -92,6 +92,7 @@ struct DaveTheDiverValuesSection: View {
             editable: model.valueReason(key) == nil, maximumFieldEnabled: model.valueReason(max) == nil,
             feature: featureControl(action),
             currentObserved: model.values[key] != nil, maximumObserved: model.values[max] != nil)
+        .trainerValueReadback(.sample)
         .environment(\.trainerUnavailableFieldHelp, model.valueReason(key).map { localization.string($0) })
     }
 
@@ -129,6 +130,7 @@ struct DaveTheDiverValuesSection: View {
             }
         }
         .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
+        .trainerValueReadback(key.isCoefficient ? .coefficient : .sample)
         .help(key.definition.help?.resolve(using: localization) ?? "")
     }
 }

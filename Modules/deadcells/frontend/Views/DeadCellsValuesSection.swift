@@ -57,6 +57,7 @@ struct DeadCellsValuesSection: View {
                 }
             }
         }
+        .trainerValueReadback(model.numericObservationDelayed ? .previous : (model.liveReady ? .sample : .unavailable))
         .trainerSectionTarget(section.id)
         .trainerObservedDrafts($drafts, observed: observedDrafts, focused: focusedField)
         .environment(\.trainerDraftGeneration, model.editGeneration)
@@ -196,6 +197,12 @@ struct DeadCellsValuesSection: View {
         }
     }
 
+    private var cellsEditorText: String { model.cellsMultiplierEditorValue.map(cellScale.editable) ?? "" }
+
+    private func multiplierEditorText(_ field: DeadCellsLocalMultiplier) -> String {
+        model.multiplierEditorValue(field).map(localScale(field).editable) ?? ""
+    }
+
     private var enemyCellDropsCard: some View {
         let function = DeadCellsCheats.cellsMultiplier
         let generation = model.editGeneration
@@ -204,7 +211,7 @@ struct DeadCellsValuesSection: View {
         return TrainerCheatMultiplierCard(
             definition: function,
             tint: theme.accent,
-            text: $drafts.binding(.cellsMultiplier, default: cellScale.editable(Double(model.cellsMultiplier))),
+            text: $drafts.binding(.cellsMultiplier, default: cellsEditorText),
             focus: $focusedField,
             focusValue: .cellsMultiplier,
             field: cellScale,
@@ -213,7 +220,7 @@ struct DeadCellsValuesSection: View {
             fieldHelp: clearHelp,
             onCommit: { input in
                 guard input.changed else { return input.text }
-                let current = cellScale.editable(Double(model.cellsMultiplier))
+                let current = cellsEditorText
                 guard generation == model.editGeneration,
                       model.cellsMultiplierUnavailableReason == nil || model.canKeepLiveDraft else { return current }
                 let encoded: Double
@@ -226,9 +233,10 @@ struct DeadCellsValuesSection: View {
                 let value = Int(encoded)
                 guard value != model.cellsMultiplier else { return current }
                 model.commitValueEdit(.cellsMultiplier(value))
-                return cellScale.editable(Double(model.cellsMultiplier))
+                return cellsEditorText
             }
         )
+        .trainerValueReadback(model.numericObservationDelayed ? .previous : (model.liveReady ? .coefficient : .setting))
         .help(clearHelp)
         .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
     }
@@ -243,7 +251,7 @@ struct DeadCellsValuesSection: View {
         return TrainerCheatMultiplierCard(
             definition: function,
             tint: tint,
-            text: $drafts.binding(.multiplier(field), default: localScale(field).editable(model.localMultiplier(field))),
+            text: $drafts.binding(.multiplier(field), default: multiplierEditorText(field)),
             focus: $focusedField,
             focusValue: .multiplier(field),
             field: scale,
@@ -254,7 +262,7 @@ struct DeadCellsValuesSection: View {
                 guard input.changed else { return input.text }
                 guard generation == model.editGeneration,
                       model.localMultiplierUnavailableReason(field) == nil || model.canKeepLiveDraft else {
-                    return localScale(field).editable(model.localMultiplier(field))
+                    return multiplierEditorText(field)
                 }
                 let value: Double
                 do { value = try localScale(field).parse(input.text) }
@@ -265,9 +273,10 @@ struct DeadCellsValuesSection: View {
                 }
                 guard value != model.localMultiplier(field) else { return localScale(field).editable(value) }
                 model.commitValueEdit(.multiplier(field, value))
-                return localScale(field).editable(model.localMultiplier(field))
+                return multiplierEditorText(field)
             }
         )
+        .trainerValueReadback(model.numericObservationDelayed ? .previous : (model.liveReady ? .configured(reportedCoefficient: model.liveValue(field.rawValue).map(localScale(field).display)) : .setting))
         .help(clearHelp)
         .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
     }
@@ -279,9 +288,9 @@ struct DeadCellsValuesSection: View {
             observed[.ammo(slot, ammo?.token)] = ammo.map { String($0.current) } ?? ""
         }
         for field in DeadCellsLocalMultiplier.allCases {
-            observed[.multiplier(field)] = localScale(field).editable(model.localMultiplier(field))
+            observed[.multiplier(field)] = multiplierEditorText(field)
         }
-        observed[.cellsMultiplier] = cellScale.editable(Double(model.cellsMultiplier))
+        observed[.cellsMultiplier] = cellsEditorText
         return observed
     }
 
