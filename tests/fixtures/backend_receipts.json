@@ -1,5 +1,15 @@
 {
-  "success": {"ok": true, "result": {"snapshots": [{"id": "snap-1"}]}, "targetScope": {"kind": "observation"}},
+  "success": {
+    "ok": true,
+    "result": {
+      "snapshots": [{"id": "snap-1", "storageBytes": 9007199254740993}],
+      "pendingRestore": null,
+      "pendingRestoreSnapshotIds": [],
+      "retention": "invalid optional observation",
+      "operation": {"staged": true}
+    },
+    "targetScope": {"kind": "observation"}
+  },
   "refusal": {
     "ok": false,
     "error": {

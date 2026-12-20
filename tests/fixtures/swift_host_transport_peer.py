@@ -69,15 +69,38 @@ def read_request(line):
     return request
 
 
-def send_reply(reply):
-    payload = json.dumps(reply, ensure_ascii=False, allow_nan=False).encode()
+def send_payload(payload, request_id):
     if len(payload) + 1 > inline_bytes:
         name = f"payload-{uuid4().hex}.json"
         with os.fdopen(os.open(directory / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as file:
             file.write(payload)
-        payload = json.dumps(dict(type="mgt.file", id=reply["id"], file=name, bytes=len(payload))).encode()
+        payload = json.dumps(dict(type="mgt.file", id=request_id, file=name, bytes=len(payload))).encode()
     sys.stdout.buffer.write(payload + b"\n")
     sys.stdout.buffer.flush()
+
+
+def send_reply(reply):
+    payload = json.dumps(reply, ensure_ascii=False, allow_nan=False).encode()
+    send_payload(payload, reply["id"])
+
+
+mode = Path(__file__).name
+if mode in {"invalid-duplicate-inline.py", "invalid-duplicate-file.py"}:
+    request_id = read_request(sys.stdin.buffer.readline())["id"]
+    prefix = json.dumps({"type": "result", "id": request_id, "protocolVersion": 6,
+                         "moduleProtocolVersion": 1, "gameID": "fixture", "ok": True})[:-1].encode()
+    if mode == "invalid-duplicate-inline.py":
+        # Escaped spelling names the same member and conflicts about success.
+        payload = prefix + br', "o\u006b":false, "result":{}}'
+        assert len(payload) + 1 <= inline_bytes
+    else:
+        # Force file framing, with conflicting nested target evidence.
+        payload = (prefix + b', "targetScope":{"kind":"process","pid":42,"kind":"independent"},'
+                   b' "result":{"padding":"' + b'x' * inline_bytes + b'"}}')
+        assert len(payload) + 1 > inline_bytes
+    send_payload(payload, request_id)
+    sys.stdin.buffer.read()
+    raise SystemExit(0)
 
 
 for calls, line in enumerate(sys.stdin.buffer, start=1):

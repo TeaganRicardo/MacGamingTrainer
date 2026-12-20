@@ -21,7 +21,7 @@ final class DaveTheDiverWorker: WorkerAdapter {
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         do {
             if command.hasPrefix("core.save.") {
-                return try saves.managementReply(command, fields: params.mapValues(BackendValue.init))
+                return WorkerReply(try saves.managementResult(command, fields: params.mapValues(BackendValue.init)))
             }
             guard let action = SelectedWorkerCommand(rawValue: command),
                   params.isEmpty || [.setFeature, .setValue, .setLock, .setGameSpeed].contains(action) else {
