@@ -97,6 +97,7 @@ package final class TrainerBackendSession {
         let descriptor: GameModuleDescriptor
         let scriptURL: URL
         let applyPayload: ([String: Any]) -> Void
+        let applyDecodedReply: ((BackendReply) -> Bool)?
         let applyStalePayload: (([String: Any], Bool) -> Void)?
         let targetPresence: (() -> (running: Bool, pid: Int?))?
         let resetGameState: () -> Void
@@ -298,7 +299,8 @@ package final class TrainerBackendSession {
         backendLog: ((String) -> Void)? = nil,
         unscopedBackendLog: ((String) -> Void)? = nil,
         targetPresence: (() -> (running: Bool, pid: Int?))? = nil,
-        applyStalePayload: (([String: Any], Bool) -> Void)? = nil
+        applyStalePayload: (([String: Any], Bool) -> Void)? = nil,
+        applyDecodedReply: ((BackendReply) -> Bool)? = nil
     ) throws {
         guard !terminationRequested, !client.isStarted else { return }
         let scriptURL: URL
@@ -312,6 +314,7 @@ package final class TrainerBackendSession {
             descriptor: descriptor,
             scriptURL: scriptURL,
             applyPayload: applyPayload,
+            applyDecodedReply: applyDecodedReply,
             applyStalePayload: applyStalePayload,
             targetPresence: targetPresence,
             resetGameState: resetGameState,
@@ -676,7 +679,15 @@ package final class TrainerBackendSession {
                 }
                 let coreOwned = reply.command.hasPrefix("core.")
                 if reply.success {
-                    if !coreOwned, let result = reply.result { apply(result) }
+                    if !coreOwned, let result = reply.result {
+                        let started = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
+                        if configuration.applyDecodedReply?(reply) == true {
+                            BackendOperationProfile.emit("host.payload_apply", id: requestID, command: command,
+                                seconds: BackendOperationProfile.now() - started, log: configuration.log)
+                        } else {
+                            apply(result)
+                        }
+                    }
                     if reply.announceSuccess { self.updateStatus { $0.notice = "host.backend.notice.completed" } }
                 } else {
                     if !coreOwned, let state = reply.state { apply(state) }

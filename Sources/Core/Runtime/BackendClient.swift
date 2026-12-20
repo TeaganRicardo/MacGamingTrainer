@@ -21,7 +21,7 @@ public struct TrainerTextToken: Hashable {
 
 package struct BackendReply {
     let requestID: String
-    let command: String
+    package let command: String
     let hostProtocolVersion: Int
     let moduleProtocolVersion: Int
     let gameID: String
@@ -35,8 +35,21 @@ package struct BackendReply {
     package let failure: BackendFailure?
     let targetScope: BackendTargetScope
     let save: BackendSaveReply?
+    let managementPayload: Data?
+    package var isForCurrentTarget: Bool { targetAccepted }
+
+    /// Read the module's management body from the original, validated reply,
+    /// not from a Foundation dictionary round trip.
+    package func decodeManagementResult<Body: Decodable>(_ body: Body.Type) -> Body? {
+        guard let managementPayload else { return nil }
+        return (try? JSONDecoder().decode(BackendManagementBody<Body>.self, from: managementPayload))?.result
+    }
     var targetAccepted = false
     var admittedObservation: UUID?
+}
+
+private struct BackendManagementBody<Body: Decodable>: Decodable {
+    let result: Body
 }
 
 /// Game-agnostic request lifecycle around BackendProcess. It owns JSONL request
@@ -372,7 +385,9 @@ final class BackendClient {
             failure: failure,
             targetScope: envelope.targetScope,
             save: success && TrainerSaveRequest.Command(rawValue: request.command) != nil
-                ? (try? JSONDecoder().decode(BackendSaveReply.Read.self, from: received.payload))?.result : nil
+                ? (try? JSONDecoder().decode(BackendSaveReply.Read.self, from: received.payload))?.result : nil,
+            managementPayload: success && BackendManagementCommand(rawValue: request.command) != nil
+                ? received.payload : nil
         )
 
         cancelCurrentTimeout()
