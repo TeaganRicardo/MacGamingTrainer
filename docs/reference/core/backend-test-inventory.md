@@ -107,12 +107,9 @@ separate open scopes, not #1729 predecessor checkboxes.
   The [reopened release gate](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509#issuecomment-7735090867)
   still requires signed-selection qualification on a separate Mac without full
   Xcode and does not inherit the Hades I waiver.
-- **Dead Cells (#1530):** [independent offline coverage](#dead-cells-independent-offline-contract-1530)
-  covers Save selection, recovery, settings and related data. The outstanding
-  task is an assertion-by-assertion independent replacement for the connected
-  lifecycle and receipt comparisons listed below, preserving rejection, success
-  and unknown-outcome semantics. A green shard that still loads retired code
-  is not evidence of independence.
+- **Dead Cells (#1530):** [Post-deletion disposition](#dead-cells-post-deletion-disposition-1530)
+  maps the remaining lifecycle comparisons to their independent test cases.
+  The earlier file counts below describe their pinned revisions, not current imports.
 
 Keep [#1729](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729) and
 [#1718](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1718) open until
@@ -340,6 +337,33 @@ Workshop coverage no longer imports the retired Python adapter. See the
 [remaining Dead Cells imports](#remaining-dead-cells-legacy-imports-1530)
 for the connected lifecycle, native contract tests and active tooling still
 using those sources.
+
+### Dead Cells post-deletion disposition (#1530)
+
+[#1944](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1944)
+removed the retired source trees and legacy helper files. The zero-import scan
+alone was not enough: [#1942](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1942)
+kept twelve Host journeys but removed ten adapter-backed comparisons. The table
+separates the player-visible assertions from observations of the retired
+implementation. No new scheduled entry or live-game prerequisite was added.
+
+| Old comparison or requirement | Independent check after removal |
+| --- | --- |
+| Account/slot selection, failed Save writes and recovery, Workshop ownership and integer precision | The [offline matrix](#dead-cells-independent-offline-contract-1530) maps each assertion to an independently authored fixture: exact bytes, owner, checkpoint, and refused/recovered result. |
+| Stateful changes of run, profile, equipment and late Save refreshes | `host-transitions` retains the Host assertions from old `transitions`: keep the accepted same-owner edit, refuse a retired callback, discard late drafts. [Save refresh ownership](#dead-cells-save-editor-refresh-ownership-1530) uses independently held replies. The removed duplicate adapter check of its private operation list is not a Host contract. |
+| `restore-success`, `restore-mismatch` | Test the Host against matching and uncertain replies. Repeated refresh may observe but cannot re-submit the action. Only a confirmed selection permits edits; a mismatch disables the relevant controls and search action. |
+| `restore-lost`, `restore-read-lost` | A fixture exits before replying to a write or to the preceding read. Verify worker replacement, admission state and the exact request log: do not retry the write and do not invent a write after a lost read. |
+| `held-reset`, `held-profile`, `held-newer` | Hold a reset or profile acknowledgement while the observed owner changes. Check the committed snapshot and restored preferences, including the newer queued edit; the Host does not send live actions for the retired owner. |
+| `scroll-unknown`, `scroll-unknown-card` | An uncertain action cannot be replayed from the shortcut or connection card. Worker replacement and disappearance of a process snapshot do not clear the refusal. A new synthetic PID reported only by the peer is insufficient: the independent Host observation must agree before controls become available. |
+| Low-level receipt constants and retired Python adapter internals | [#1924](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1924) kept the native contract assertions independent of retired imports. The Host cases above check UI state and JSONL traffic; they do not claim to exercise the retired adapter, native loader, or a game. |
+
+The Host journey drives the production Swift model with an isolated standard-
+library peer (`-I -S`), temporary HOME and a file-backed **fake** process
+monitor. It neither discovers nor starts the installed game. See the
+[post-deletion Dead Cells macOS job](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50643518781/job/156268906948)
+for the existing offline, Save and Host cases. This synthetic test inventory
+does not change [#1517](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1517)'s
+separate release disposition or qualify a live game.
 
 ### Dead Cells independent offline contract (#1530)
 

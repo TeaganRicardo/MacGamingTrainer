@@ -62,6 +62,8 @@ effects = {
     "damageMultiplier": 2.5, "blueprintDropChance": 20, "cellsMultiplier": 4,
     "equipmentDropChance": 80, "extraFoodDropChance": 50, "extraGemDropChance": 0,
 }
+if mode.startswith("restore-"):
+    effects["movementSpeed"] = 1.0
 connected = False
 scroll_count = 0
 collector_purchased = False
@@ -119,6 +121,8 @@ def ready_payload():
     }
     if collector is not None:
         live["collectorSelection"] = collector
+    if mode.startswith(("restore-", "held-")) or (mode.startswith("scroll-unknown") and pid == 4321):
+        live["preferencesPending"] = not (home / "applied").exists()
     return {"connected": True, "live": live}
 
 
@@ -186,8 +190,23 @@ for line in sys.stdin:
         out = reply(req_id, result={"desired": dict(desired), "shortcuts": entry.get("shortcuts", {})})
     elif command == "live_launch":
         connected = False
-        (home / "native.pid").write_text(str(pid), encoding="ascii")
+        awaiting_observation = mode.startswith("scroll-unknown") and (home / "process-exited").exists()
+        pid = 4321 if awaiting_observation else 1234
+        (home / ("candidate.pid" if awaiting_observation else "native.pid")).write_text(str(pid), encoding="ascii")
         out = reply(req_id, result={"live": {"phase": "waiting", "pid": pid, "rows": []}, "connected": False})
+    elif command == "live_apply_preferences":
+        assert (mode.startswith(("restore-", "held-")) or pid == 4321)
+        assert params == {"pid": pid, "runId": 12}, params
+        (home / "applied").touch()
+        if mode == "restore-lost":
+            os._exit(17)
+        if mode == "restore-mismatch":
+            out = reply(req_id, ok=False, error={"code": "outcome_unknown", "presentation": "deadcells.live.unknownOutcome"},
+                        scope={"kind": "process", "pid": pid})
+        else:
+            effects.update(lifeLock=desired["infiniteHealth"], movementSpeed=desired["movementSpeed"],
+                           gameSpeed=desired["gameSpeed"])
+            out = reply(req_id, result=ready_payload(), scope={"kind": "process", "pid": pid})
     elif command == "live_disable":
         if mode == "disconnect-refused":
             out = reply(
@@ -224,7 +243,11 @@ for line in sys.stdin:
                 time.sleep(0.01)
             assert release.exists(), "Host fixture did not release the first scroll receipt"
         connected = True
-        out = reply(req_id, result=ready_payload(), scope={"kind": "process", "pid": pid})
+        if mode.startswith("scroll-unknown"):
+            out = reply(req_id, ok=False, error={"code": "outcome_unknown", "presentation": "deadcells.live.unknownOutcome"},
+                        scope={"kind": "process", "pid": pid})
+        else:
+            out = reply(req_id, result=ready_payload(), scope={"kind": "process", "pid": pid})
     elif command == "live_complete_collector":
         assert not collector_purchased and (home / "collector-open").exists()
         assert params == {"runId": 12, "profileGeneration": 7, "menuID": 66, "id": "QuickSword"}
@@ -243,6 +266,9 @@ for line in sys.stdin:
         added.append(expected)
         out = reply(req_id, result=ready_payload(), scope={"kind": "process", "pid": pid})
     elif command == "live_state":
+        if mode == "restore-read-lost" and not (home / "lost-read").exists():
+            (home / "lost-read").touch()
+            os._exit(17)
         if params == {"readOnly": True}:
             if mode == "scroll-reused":
                 if not delayed_recheck:
@@ -291,6 +317,15 @@ for line in sys.stdin:
             out = reply(req_id, result=ready_payload(), scope={"kind": "process", "pid": pid})
     else:
         raise AssertionError(f"unexpected command: {command}")
+
+    if mode.startswith("held-") and command in ("disable_all", "load_profile"):
+        assert not connected
+        (home / "committed.jsonl").write_text(json.dumps(desired), encoding="ascii")
+        release = home / "release-settings"
+        deadline = time.monotonic() + 8
+        while not release.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert release.exists(), "settings receipt not released by Host"
 
     print(out, flush=True)
 """
@@ -402,12 +437,14 @@ func requests() -> [String] {
     ((try? String(contentsOf: trace, encoding: .ascii)) ?? "").split(separator: "\n").map(String.init)
 }
 NSApplication.shared.setActivationPolicy(.accessory)
+var missingSnapshots = 0
 var launchGeneration: UInt = 0
 let monitor = TrainerTargetProcessMonitor(snapshot: {
     // An unbundled executable publishes no NSWorkspace launch notice. Only
     // a Host presence refresh can read this later process observation.
     let file = home.appendingPathComponent("native.pid")
     let identifier = (try? String(contentsOf: file, encoding: .ascii)).flatMap(Int32.init)
+    if identifier == nil { missingSnapshots += 1 }
     return TrainerTargetObservation(isRunning: identifier != nil, launchGeneration: launchGeneration, processIdentifier: identifier)
 })
 let client = BackendClient(
@@ -516,6 +553,87 @@ if mode == "host-transitions" {
     print("deadcells_live_lifecycle_fixture_ok")
     return
 }
+if mode.hasPrefix("restore-") {
+    model.setLocalMultiplier(.movementSpeed, 1.75)
+    wait("acknowledge desired speed") { !model.busy && model.localMultiplier(.movementSpeed) == 1.75 }
+    let original = session.lifecycleID
+    context.restartBackend()
+    wait("seed replacement with acknowledged settings") {
+        session.lifecycleID != original && model.hostActionsEnabled
+    }
+    model.refreshFromHost()
+    wait("inspect stored settings before launch") { !model.busy }
+    precondition(!model.connected && model.localMultiplier(.movementSpeed) == 1.75 && requests().isEmpty)
+
+    waitForLaunchAdmission()
+    let launchingWorker = session.lifecycleID
+    context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+    let accepted = mode == "restore-success"
+    let lostRead = mode == "restore-read-lost"
+    let lostWorker = lostRead || mode == "restore-lost"
+    if lostWorker {
+        wait("replace worker after losing its reply") {
+            session.lifecycleID != launchingWorker && model.hostActionsEnabled
+        }
+        precondition(!model.connected && model.backendStatus.requiresTargetRestart == !lostRead)
+    } else {
+        wait("read back the trusted write or surface its failure") {
+            model.liveReady && !model.busy && requests().contains("live_apply_preferences")
+                && (accepted ? model.localMultiplier(.movementSpeed) == 1.75 : model.backendStatus.requiresTargetRestart)
+        }
+        for _ in 0..<2 {
+            let count = requests().count
+            model.refreshFromHost()
+            wait("duplicate readiness is a read only") { !model.busy && requests().count > count }
+            precondition(requests().last == (accepted ? "live_state" : "live_state:readOnly"))
+            precondition(model.localMultiplier(.movementSpeed) == (accepted ? 1.75 : 1.0))
+            precondition(model.backendStatus.requiresTargetRestart == !accepted)
+        }
+        if accepted {
+            precondition(model.canPerformRunAction("addScroll") && model.backendStatus.errorCode == nil)
+        } else {
+            precondition(model.statusTitle.key == "deadcells.status.readOnly")
+            let reason = model.runActionUnavailableReason("addScroll")
+            precondition(reason?.key == "host.backend.admission.targetRestartRequired")
+            precondition(model.localMultiplierUnavailableReason(.movementSpeed) == reason)
+            let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            let search = DeadCellsGameModule.workbenchSearch(model: model)!
+            let result = search.search("", localization).first { $0.id == "deadcells.search.addScroll" }!
+            precondition(result.canNavigate && !result.isAvailable)
+            precondition(result.unavailableReason == reason.map { localization.string($0) })
+            let before = requests()
+            model.setLocalMultiplier(.movementSpeed, 2)
+            model.performRunShortcut("addScroll")
+            model.disableAll()
+            precondition(!model.busy && requests() == before)
+            context.restartBackend()
+            wait("replace worker after mismatch") {
+                session.lifecycleID != launchingWorker && model.hostActionsEnabled
+            }
+        }
+    }
+    precondition(monitor.targetObservation.processIdentifier == 1234)
+    if !accepted && !lostRead {
+        let before = requests()
+        precondition(model.unavailableReason(.status) == nil)
+        model.refreshFromHost()
+        wait("read offline settings without clearing process trust") { !model.busy }
+        precondition(model.backendStatus.requiresTargetRestart && model.backendStatus.errorCode == "outcome_unknown")
+        precondition(model.hostCurrentIssues.contains { $0.id == "deadcells.restartRequired" })
+        precondition(model.unavailableReason(.liveApplyPreferences)?.key == "host.backend.admission.targetRestartRequired")
+        model.performRunShortcut("addScroll")
+        model.launchActionFromHost?()
+        precondition(!model.busy && requests() == before)
+    }
+    precondition(requests().filter { !$0.hasPrefix("live_state") }
+        == (lostRead ? ["live_launch"] : ["live_launch", "live_apply_preferences"]))
+    context.beginTermination()
+    var ended = false
+    context.prepareForTermination { ended = true }
+    wait("settle restoration journey") { ended }
+    print("deadcells_live_lifecycle_fixture_ok")
+    return
+}
 if mode == "title-screen" {
     let title = home.appendingPathComponent("title-screen")
     try Data().write(to: title)
@@ -551,6 +669,69 @@ if mode == "title-screen" {
     var ended = false
     context.prepareForTermination { ended = true }
     wait("settle title screen journey") { ended }
+    print("deadcells_live_lifecycle_fixture_ok")
+    return
+}
+if mode.hasPrefix("scroll-unknown") {
+    model.setLocalMultiplier(.movementSpeed, 1.75)
+    wait("acknowledge only movement speed") { !model.busy && model.localMultiplier(.movementSpeed) == 1.75 }
+}
+if mode.hasPrefix("held-") {
+    let profile = mode == "held-profile"
+    let newer = mode == "held-newer"
+    let movement = profile ? 1.25 : 1.0
+    let speed = newer ? 1.5 : 1.0
+    if profile {
+        model.setLocalMultiplier(.movementSpeed, movement)
+        wait("stage a distinct profile with Life Lock off") { !model.busy && model.localMultiplier(.movementSpeed) == movement }
+        var saved = false
+        model.saveProfile("Off") { saved = $0 }
+        wait("save profile") { saved && !model.busy }
+    }
+    model.setInfiniteHealth(true)
+    model.setLocalMultiplier(.movementSpeed, 1.75)
+    wait("acknowledge settings before reset") { !model.busy && model.settings.infiniteHealth && model.localMultiplier(.movementSpeed) == 1.75 }
+
+    if profile { model.loadProfile("Off") } else { model.disableAll() }
+    wait("worker committed before the Host received its receipt") {
+        model.busy && FileManager.default.fileExists(atPath: home.appendingPathComponent("committed.jsonl").path)
+    }
+    precondition(model.infiniteHealthEnabled)
+    if newer {
+        precondition(model.setGameSpeed(speed))
+        precondition(model.gameSpeed == speed && model.settings.acknowledgedGameSpeed == 1)
+    }
+    let pidFile = home.appendingPathComponent("native.pid")
+    try "4321".write(to: pidFile, atomically: true, encoding: .ascii)
+    monitor.refresh()
+    try Data().write(to: home.appendingPathComponent("release-settings"))
+    wait("receipt and any later queued edit settled") { !model.busy && !model.settings.infiniteHealth && model.settings.acknowledgedGameSpeed == speed }
+    func checkOffline() {
+        precondition(model.live == nil && !model.connected && !model.infiniteHealthEnabled)
+        precondition(model.localMultiplier(.movementSpeed) == movement && model.gameSpeed == speed)
+    }
+    checkOffline()
+    let original = session.lifecycleID
+    context.restartBackend()
+    wait("replace worker after observation changed") { session.lifecycleID != original && model.hostActionsEnabled }
+    model.refreshFromHost()
+    wait("read replacement worker settings") { !model.busy }
+    checkOffline()
+    precondition(requests().isEmpty)
+    try FileManager.default.removeItem(at: pidFile)
+    monitor.refresh()
+    waitForLaunchAdmission()
+    context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+    wait("the admitted launch reached the worker") { requests().first == "live_launch" }
+    wait("next eligible run sees only confirmed settings") {
+        model.liveReady && !model.busy && !model.infiniteHealthEnabled && model.localMultiplier(.movementSpeed) == movement
+            && model.gameSpeed == speed
+    }
+    precondition(monitor.targetObservation.processIdentifier == 1234)
+    context.beginTermination()
+    var done = false
+    context.prepareForTermination { done = true }
+    wait("terminate held settings fixture") { done }
     print("deadcells_live_lifecycle_fixture_ok")
     return
 }
@@ -729,7 +910,63 @@ if mode.hasPrefix("disconnect-") {
     }
     try Data().write(to: home.appendingPathComponent("release-scroll"))
     wait("the scroll request lane should settle") { !model.busy }
-    if mode == "scroll-reused" || mode == "scroll-late-launch" {
+    if mode.hasPrefix("scroll-unknown") {
+        checkReadOnlyAfterUnknown()
+        let oldWorker = session.lifecycleID
+        let before = requests()
+        context.restartBackend()
+        wait("replace worker while the target is blocked") {
+            session.lifecycleID != oldWorker && model.hostActionsEnabled
+        }
+        precondition(model.backendStatus.requiresTargetRestart && !model.connected)
+        model.performRunShortcut("addScroll")
+        model.launchActionFromHost?()
+        model.refreshFromHost()
+        wait("read-only refresh after worker replacement") { !model.busy }
+        precondition(model.backendStatus.requiresTargetRestart && requests() == before)
+        func tryLaunch() {
+            if mode == "scroll-unknown-card" {
+                context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+            } else {
+                model.launchActionFromHost?()
+            }
+        }
+        tryLaunch()
+        precondition(!model.busy && requests() == before)
+
+        // Losing the monitor observation is not proof of a new process.
+        let pidFile = home.appendingPathComponent("native.pid")
+        try FileManager.default.removeItem(at: pidFile)
+        monitor.refresh()
+        precondition(model.backendStatus.requiresTargetRestart && !model.canPerformRunAction("addScroll"))
+        waitForLaunchAdmission()
+        try "1234".write(to: pidFile, atomically: true, encoding: .ascii)
+        tryLaunch() // The launch preflight should rediscover the same process.
+        precondition(monitor.targetObservation.processIdentifier == 1234 && model.backendStatus.requiresTargetRestart)
+        precondition(!model.busy && requests() == before)
+
+        try FileManager.default.removeItem(at: pidFile)
+        try Data().write(to: home.appendingPathComponent("process-exited"))
+        monitor.refresh()
+        precondition(model.backendStatus.requiresTargetRestart && !model.connected)
+        waitForLaunchAdmission()
+        tryLaunch()
+        wait("new launch receipt alone is not fresh process evidence") {
+            model.live?.phase == .waiting && model.live?.pid == 4321 && !model.busy
+        }
+        let prior = missingSnapshots
+        wait("startup probe still checks presence while locked") { missingSnapshots > prior }
+        precondition(!monitor.isRunning && model.backendStatus.requiresTargetRestart && !model.connected)
+        model.performRunShortcut("addScroll")
+        precondition(!model.busy && requests() == before + ["live_launch"])
+        try FileManager.default.moveItem(at: home.appendingPathComponent("candidate.pid"), to: pidFile)
+        wait("only the observed fresh owned process can receive acknowledged settings") {
+            model.liveReady && !model.busy && model.localMultiplier(.movementSpeed) == 1.75
+        }
+        precondition(monitor.targetObservation.processIdentifier == 4321 && model.live?.pid == 4321)
+        precondition(!model.backendStatus.requiresTargetRestart && model.canPerformRunAction("addScroll"))
+        precondition(!model.infiniteHealthEnabled && model.gameSpeed == 1)
+    } else if mode == "scroll-reused" || mode == "scroll-late-launch" {
         wait("the previous scroll must settle before its owner can be checked") {
             !model.busy && requests().last == "live_state:readOnly"
         }
@@ -875,6 +1112,8 @@ context.prepareForTermination { terminated = true }
 wait("trainer shutdown should finish after the owned worker settles") { terminated }
 let expected: [String]
 switch mode {
+case "scroll-unknown", "scroll-unknown-card":
+    expected = ["live_launch", "live_add_scroll", "live_launch", "live_apply_preferences", "live_disable"]
 case "scroll-late-launch":
     expected = ["live_launch", "live_add_scroll", "live_disable"]
 case "unknown", "disconnect-late", "disconnect-unknown", "disconnect-eof", "disconnect-refused":
@@ -908,6 +1147,15 @@ def main() -> None:
             cwd=temp,
         )
         for mode in (
+            "restore-success",
+            "restore-mismatch",
+            "restore-lost",
+            "restore-read-lost",
+            "scroll-unknown",
+            "scroll-unknown-card",
+            "held-profile",
+            "held-newer",
+            "held-reset",
             "host-transitions",
             "occupied",
             "disconnect-eof",
@@ -957,6 +1205,17 @@ def main() -> None:
                 result.stderr,
                 log.read_text(encoding="utf-8") if log.exists() else "",
             )
+            if mode.startswith("restore-"):
+                assert (home / "applied").exists() == (mode != "restore-read-lost")
+                continue
+            if mode.startswith("held-"):
+                snapshot = json.loads((home / "committed.jsonl").read_text())
+                replay = [json.loads(row) for row in (home / "restored.jsonl").read_text().splitlines()]
+                assert snapshot["infiniteHealth"] is False and snapshot["gameSpeed"] == 1
+                assert snapshot["movementSpeed"] == (1.25 if mode == "held-profile" else 1)
+                assert replay == [{**snapshot, "gameSpeed": 1.5 if mode == "held-newer" else 1}]
+                assert (home / "applied").exists()
+                continue
             if mode == "host-transitions":
                 sets = [json.loads(line) for line in (home / "set-requests.jsonl").read_text().splitlines()]
                 assert sets == [{"field": "money", "value": 73}], sets
