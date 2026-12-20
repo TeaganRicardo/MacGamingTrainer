@@ -55,6 +55,11 @@ Not covered here: whether the game uses signal timers, Game Mode, a Mac without 
 
 ## Evidence still missing
 
+[The #1524 closure](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1524#issuecomment-7729581836)
+removed the separate no-Xcode live retest from Hades I acceptance after the
+signed selection showed no Xcode prerequisite in either UI language. It did not
+test the clean-machine configurations below and does not waive Hades II acceptance.
+
 On the **build Mac**, record revision, OS, SDK, architecture, signing identity, package inventory, archive bytes and SHA-256 for each selection. Preserve a known-good prior release. On a separate **runtime Mac**, record OS, architecture, available tools and Rosetta independently. Use the same signed archive for each selection across environments, relocated outside the checkout. Report a re-signed smoke copy separately from the unchanged artifact.
 
 | Runtime without full Xcode | Rosetta | Hades-only | Unified with another context |

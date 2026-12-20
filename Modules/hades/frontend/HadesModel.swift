@@ -5,7 +5,7 @@ import AppKit
 import TrainerCore
 
 @Observable
-final class HadesTrainerModel: TrainerHostModel {
+final class HadesModel: TrainerHostModel {
     private(set) var connected = false { didSet { projectRequests() } }
     private(set) var pid: Int32?
     private(set) var version = ""

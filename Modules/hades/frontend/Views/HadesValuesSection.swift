@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct HadesValuesSection: View {
-    let model: HadesTrainerModel
+    let model: HadesModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     private enum EditField: Hashable {
@@ -45,7 +45,7 @@ struct HadesValuesSection: View {
                         title: text("hades.money"), icon: HadesCheatCatalog.definition(id: "money")!.icon, tint: .yellow,
                         text: draft(.value(.money)), focus: $focusedField, focusValue: .value(.money),
                         locked: observesHero && model.values.moneyLocked, editable: model.canMutate,
-                        lockEnabled: !model.settings.isEnabled(.infiniteMoney),
+                        lockEnabled: !model.settings.isEnabled(.infiniteMoney) || (observesHero && model.values.moneyLocked),
                         onLock: { model.lockMoney(!model.values.moneyLocked) },
                         onCommit: model.workbenchCompletion(.value(.money), localization: localization)
                     )
@@ -53,7 +53,7 @@ struct HadesValuesSection: View {
                         title: text("hades.rerolls"), icon: HadesCheatCatalog.definition(id: "rerolls")!.icon, tint: theme.accent,
                         text: draft(.value(.rerolls)), focus: $focusedField, focusValue: .value(.rerolls),
                         locked: observesHero && model.values.rerollsLocked, editable: model.canMutate,
-                        lockEnabled: !model.settings.isEnabled(.infiniteRerolls),
+                        lockEnabled: !model.settings.isEnabled(.infiniteRerolls) || (observesHero && model.values.rerollsLocked),
                         onLock: { model.lockRerolls(!model.values.rerollsLocked) },
                         onCommit: model.workbenchCompletion(.value(.rerolls), localization: localization)
                     )
@@ -116,7 +116,7 @@ struct HadesValuesSection: View {
 
     private var observedRuntimeDrafts: [EditField: String] {
         Dictionary(uniqueKeysWithValues: Self.heroValues.map { value in
-            (.value(value), model.values.observed(value).map(HadesTrainerModel.displayText) ?? "")
+            (.value(value), model.values.observed(value).map(HadesModel.displayText) ?? "")
         })
     }
 
@@ -124,7 +124,7 @@ struct HadesValuesSection: View {
         Dictionary(uniqueKeysWithValues: Self.multipliers.map { feature in
             let value = model.settings.number(feature)
             return (.feature(feature), feature == .dashBonus
-                ? HadesTrainerModel.displayText(value)
+                ? HadesModel.displayText(value)
                 : HadesWorkbenchPercent.fields[feature.rawValue]!.editable(value))
         })
     }

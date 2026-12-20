@@ -121,7 +121,7 @@ final class HadesBoonSelection {
     }
 }
 
-extension HadesTrainerModel {
+extension HadesModel {
     var traitActionUnavailableReason: TrainerTextToken? {
         liveEditUnavailableReason ?? (boons.traits.isEmpty ? TrainerTextToken(key: "hades.emptyTraits") : nil)
     }

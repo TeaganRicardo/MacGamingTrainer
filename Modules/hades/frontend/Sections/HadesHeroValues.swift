@@ -76,7 +76,7 @@ final class HadesHeroValues {
     }
 }
 
-extension HadesTrainerModel {
+extension HadesModel {
     static func displayText(_ value: Double) -> String {
         value.rounded() == value ? String(format: "%.0f", value) : String(value)
     }

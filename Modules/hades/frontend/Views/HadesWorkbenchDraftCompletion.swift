@@ -1,7 +1,7 @@
 import SwiftUI
 import TrainerCore
 
-extension HadesTrainerModel {
+extension HadesModel {
     /// Keep restoration in the same generation-bound edit path as typed input.
     func workbenchMultiplierReset(
         _ feature: HadesFeature, editing: Bool, localization: TrainerLocalizationStore
