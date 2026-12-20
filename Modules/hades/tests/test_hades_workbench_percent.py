@@ -169,7 +169,14 @@ if __name__ == "__main__":
         directory = Path(temp)
         main = directory / "main.swift"
         main.write_text(HARNESS, encoding="utf-8")
-        worker, flags = worker_preference_sources("hades", directory)
+        worker = worker_preference_sources("hades", "Hades", directory)
+        state = ROOT / "Sources/Backend/State"
+        worker.extend(state / f"{name}.swift" for name in (
+            "BackendFiles", "VersionedDocumentStore", "ProfileStore", "OpaqueProfile", "LinuxSHA256",
+        ))
+        flags = ["-parse-as-library"]
+        if sys.platform == "linux":
+            flags.extend(("-I", str(ROOT / "Native/LinuxWorker")))
         binary = compile_swift_test(
             modules=[
                 SwiftModule(SWIFT_CORE_MODULE, (

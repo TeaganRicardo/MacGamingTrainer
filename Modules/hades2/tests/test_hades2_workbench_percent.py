@@ -162,7 +162,8 @@ if __name__ == "__main__":
         directory = Path(temp)
         main = directory / "main.swift"
         main.write_text(HARNESS, encoding="utf-8")
-        worker, flags = worker_preference_sources("hades2", directory)
+        worker = worker_preference_sources("hades2", "Hades2", directory)
+        flags = ["-parse-as-library"]
         binary = compile_swift_test(
             modules=[
                 SwiftModule(SWIFT_CORE_MODULE, (
