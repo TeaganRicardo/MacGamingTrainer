@@ -13,12 +13,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 FORMAT_VERSION = 2
 EXECUTABLE_ARTIFACT = "executable"
 KEY_FILE = ".swift-build-key"
 MANIFEST = "manifest.json"
 CACHE_DIR_ENV = "MGT_BUILD_SWIFT_CACHE_DIR"
+_STATUS_LOG_LOCK = threading.Lock()
 
 
 def sha256_file(path: Path) -> str:
@@ -157,7 +159,9 @@ def restore_or_compile(
                 staged.rename(entry)
     status = "hit" if hit or promoted else "miss"
     source = " source=main-diagnostic" if promoted else ""
-    print(f"MGT_SWIFT_BUILD_CACHE {status} mode={mode} module={log_name or name}{source}", flush=True)
+    # CI consumes complete lines to decide whether to save the updated cache.
+    with _STATUS_LOG_LOCK:
+        print(f"MGT_SWIFT_BUILD_CACHE {status} mode={mode} module={log_name or name}{source}", flush=True)
     return key
 
 
