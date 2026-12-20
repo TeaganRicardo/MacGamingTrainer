@@ -35,12 +35,25 @@ final class DeadCellsProfileSection {
         warning = nil
     }
 
+    struct OfflineInventory: Decodable {
+        let profiles: [BackendProfileEntry]
+        let profileRecoveryPath: String?
+
+        var entries: [TrainerProfileEntry] {
+            profiles.map {
+                TrainerProfileEntry(id: $0.id.isEmpty ? $0.name : $0.id, name: $0.name, updatedAt: $0.updatedAt,
+                                    newerSchemaVersion: $0.newerSchemaVersion, newerPayloadVersion: $0.newerPayloadVersion)
+            }
+        }
+    }
+
     func applyReply(
         _ payload: [String: Any],
+        inventory: OfflineInventory? = nil,
         applyShortcuts: ([String: Any]) -> TrainerShortcutProfileApplyResult,
         installShortcuts: () -> Void
     ) {
-        if let decoded = Self.decodeEntries(payload["profiles"]), entries != decoded {
+        if let decoded = inventory?.entries ?? Self.decodeEntries(payload["profiles"]), entries != decoded {
             entries = decoded
         }
         if let shortcuts = payload["shortcuts"] as? [String: Any] {
@@ -48,7 +61,7 @@ final class DeadCellsProfileSection {
             warning = Self.shortcutWarning(outcome)
             if outcome == .applied { installShortcuts() }
         }
-        if let path = payload["profileRecoveryPath"] as? String {
+        if let path = inventory?.profileRecoveryPath ?? (payload["profileRecoveryPath"] as? String) {
             warning = TrainerTextToken(key: "deadcells.profile.corruptCopySaved", arguments: [path])
         }
     }

@@ -142,8 +142,8 @@ extension DeadCellsModel {
         }
     }
 
-    func applyProfileMetadata(_ payload: [String: Any]) {
-        profileSection.applyReply(payload, applyShortcuts: { shortcuts.applyProfile($0) },
+    func applyProfileMetadata(_ payload: [String: Any], inventory: DeadCellsProfileSection.OfflineInventory? = nil) {
+        profileSection.applyReply(payload, inventory: inventory, applyShortcuts: { shortcuts.applyProfile($0) },
                                   installShortcuts: installShortcuts)
     }
 }

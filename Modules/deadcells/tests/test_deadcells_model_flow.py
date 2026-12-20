@@ -413,6 +413,20 @@ precondition(model.profileSection.warning?.key == "deadcells.profile.corruptCopy
 precondition(model.profileSection.warning?.arguments == [backupPath])
 model.profileSection.clearWarning()
 precondition(model.profileSection.warning == nil)
+model.listProfiles()
+wait("typed profile list was not applied") { !model.busy && model.testDecodedProfiles.contains("list_profiles") }
+var disposableSaved: Bool?
+model.saveProfile("Temporary typed deletion probe") { disposableSaved = $0 }
+wait("the disposable profile was not saved") {
+    disposableSaved == true && model.profileSection.entries.contains { $0.name == "Temporary typed deletion probe" }
+}
+model.deleteProfile("Temporary typed deletion probe")
+wait("typed profile delete was not applied") {
+    !model.busy && Set(model.profileSection.entries.map(\.name)) == ["Speedrun", "Stock"]
+}
+guard Set(model.testDecodedProfiles).isSuperset(of: ["list_profiles", "save_profile", "load_profile", "delete_profile"]) else {
+    fail("offline Profile replies did not reach the typed Host application path: \(model.testDecodedProfiles)")
+}
 
 // Diagnostics pass the session and profile store and warn that the game is unreachable.
 model.runDiagnostics()
@@ -646,8 +660,18 @@ def main() -> None:
         build_worker("deadcells", worker, optimize=False)
         harness.write_text("import AppKit\nimport SwiftUI\n" + contract + main_actor_entrypoint(JOURNEY), encoding="utf-8")
         binary = temp / "deadcells-flow"
+        model = ROOT / "Modules/deadcells/frontend/DeadCellsModel.swift"
+        model_text = model.read_text()
+        header = "    func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {"
+        applied = "        applyProfileMetadata(payload, inventory: inventory)"
+        assert model_text.count(header) == model_text.count(applied) == 1
+        patched_model = temp / model.name
+        patched_model.write_text(model_text
+            .replace(header, "    @ObservationIgnored var testDecodedProfiles: [String] = []\n\n" + header)
+            .replace(applied, "        testDecodedProfiles.append(reply.command)\n" + applied))
         compile_swift_test(
             games=("deadcells",),
+            patched={model: patched_model},
             harness_sources=[
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                 ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
