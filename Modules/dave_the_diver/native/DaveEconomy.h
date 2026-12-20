@@ -43,10 +43,15 @@ static void resetEconomy(void) {
 
 typedef void (*AddPlayerGoodsFn)(int32_t type, int32_t value, int32_t max, bool doNotUpdateHUD, const void *method);
 typedef void (*IngredientsAddFn)(void *self, int32_t id, int32_t parentID, int32_t rank, int32_t grade, int32_t count, int32_t place, const void *method);
+typedef void (*SaveGatheringLootsFn)(void *self, void *onComplete, const void *method);
+typedef void (*AddInventoryItemSaveDataFn)(void *self, int32_t itemID, int32_t count, void *onAdded, const void *method);
 
 static AddPlayerGoodsFn origAddPlayerGoods;
 static AddPlayerGoodsFn origJungleAddPlayerGoods;
 static IngredientsAddFn origIngredientsAdd;
+static SaveGatheringLootsFn origSaveGatheringLoots;
+static AddInventoryItemSaveDataFn origAddInventoryItemSaveData;
+static _Thread_local int gatheringLootDepth;
 
 static int32_t scalePositiveInt(int32_t value, float rate) {
     if (value <= 0 || !(rate > 1.0f) || !isfinite(rate)) return value;
@@ -72,6 +77,18 @@ static void detourIngredientsAdd(void *self, int32_t id, int32_t parentID, int32
     if (count > 0)
         count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
     origIngredientsAdd(self, id, parentID, rank, grade, count, place, method);
+}
+
+static void detourSaveGatheringLoots(void *self, void *onComplete, const void *method) {
+    ++gatheringLootDepth;
+    origSaveGatheringLoots(self, onComplete, method);
+    --gatheringLootDepth;
+}
+
+static void detourAddInventoryItemSaveData(void *self, int32_t itemID, int32_t count, void *onAdded, const void *method) {
+    if (gatheringLootDepth > 0 && count > 0)
+        count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
+    origAddInventoryItemSaveData(self, itemID, count, onAdded, method);
 }
 
 // Each stub slot holds 4 copied position-independent prologue instructions
@@ -174,11 +191,16 @@ static void bindEconomy(const Image *game) {
     static const uint32_t addGoodsPrologue[4] = {0xd10283ffu, 0xa9065ff8u, 0xa90757f6u, 0xa9084ff4u};
     static const uint32_t jungleGoodsPrologue[4] = {0xa9bc5ff8u, 0xa90157f6u, 0xa9024ff4u, 0xa9037bfdu};
     static const uint32_t ingAddPrologue[4] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa90357f6u};
+    static const uint32_t saveGatherPrologue[4] = {0xd10343ffu, 0xa9076ffcu, 0xa90867fau, 0xa9095ff8u};
+    static const uint32_t addInvPrologue[4] = {0xd10343ffu, 0xa9076ffcu, 0xa90867fau, 0xa9095ff8u};
 
     bool g1 = installDetour(h, text, size, 0x1caeed8u, addGoodsPrologue, (void *)detourAddPlayerGoods, (void **)&origAddPlayerGoods);
     bool g2 = installDetour(h, text, size, 0x15a86dcu, jungleGoodsPrologue, (void *)detourJungleAddPlayerGoods, (void **)&origJungleAddPlayerGoods);
     economy.moneyHooked = g1 && g2;
     economy.itemHooked = installDetour(h, text, size, 0x21bb338u, ingAddPrologue, (void *)detourIngredientsAdd, (void **)&origIngredientsAdd);
+    if (installDetour(h, text, size, 0x1f6c808u, saveGatherPrologue, (void *)detourSaveGatheringLoots, (void **)&origSaveGatheringLoots)) {
+        (void)installDetour(h, text, size, 0x186b884u, addInvPrologue, (void *)detourAddInventoryItemSaveData, (void **)&origAddInventoryItemSaveData);
+    }
 }
 #else
 static void bindEconomy(const Image *game) { (void)game; }

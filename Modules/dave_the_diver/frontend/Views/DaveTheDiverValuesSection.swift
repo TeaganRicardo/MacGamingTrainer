@@ -49,8 +49,6 @@ struct DaveTheDiverValuesSection: View {
                         metric(.breathTime, theme.metricTint(.duration))
                         metric(.lootPrice, theme.metricTint(.economy))
                         metric(.cargoPrice, theme.metricTint(.economy))
-                        metric(.moneyMultiplier, theme.metricTint(.currency))
-                        metric(.itemMultiplier, theme.metricTint(.capacity))
                     }
                     .padding(.top, 12)
                 }

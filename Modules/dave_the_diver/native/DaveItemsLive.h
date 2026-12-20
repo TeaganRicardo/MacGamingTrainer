@@ -20,6 +20,7 @@ static struct {
     const Method *saveIngDic;
     const Method *saveInvCount, *saveInvAdd, *saveInvRemove;
     const Method *ingGetCount, *ingSetCount;
+    const Method *dmGetText;
 } daveLiveItems;
 
 static bool daveFieldOffset(Class *cls, const char *name, size_t *out) {
@@ -112,6 +113,20 @@ static const char *daveReadIl2CppString(void *strObj, char *arena, size_t arenaC
     return arena + start;
 }
 
+static const char *daveReadLocalizedString(void *keyStrObj, char *arena, size_t arenaCap, size_t *arenaPos) {
+    if (!keyStrObj) return "";
+    if (daveLiveItems.dmGetText && engine.runtime_invoke) {
+        void *args[] = {keyStrObj};
+        Exception *ex = NULL;
+        Object *localized = engine.runtime_invoke(daveLiveItems.dmGetText, NULL, args, &ex);
+        if (!ex && localized) {
+            const char *resolved = daveReadIl2CppString(localized, arena, arenaCap, arenaPos);
+            if (resolved && resolved[0]) return resolved;
+        }
+    }
+    return daveReadIl2CppString(keyStrObj, arena, arenaCap, arenaPos);
+}
+
 static bool daveDictLayout(void *dict, const uint8_t **entriesBase, int32_t *limit, int32_t *countOut) {
     if (!dict) return false;
     void *arr = daveReadPtr(dict, 0x18);
@@ -170,6 +185,7 @@ typedef struct {
     int32_t ing_id;
     int32_t item_type;
     const char *text_id;
+    void *text_obj;
 } DaveNameMap;
 
 static int daveLiveListItems(const char *groupFilter, const char *searchFilter,
@@ -233,12 +249,14 @@ static int daveLiveListItems(const char *groupFilter, const char *searchFilter,
                 idx = nameCount++;
                 nameMap[idx].ing_id = dataId;
                 nameMap[idx].item_type = itype;
+                nameMap[idx].text_obj = daveReadPtr(val, daveLiveItems.itemTextId);
                 nameMap[idx].text_id = daveReadIl2CppString(
-                    daveReadPtr(val, daveLiveItems.itemTextId), textArena, sizeof(textArena), &arenaPos);
+                    nameMap[idx].text_obj, textArena, sizeof(textArena), &arenaPos);
             } else if (daveItemPreferNameCandidate(true, nameMap[idx].item_type, itype)) {
                 nameMap[idx].item_type = itype;
+                nameMap[idx].text_obj = daveReadPtr(val, daveLiveItems.itemTextId);
                 nameMap[idx].text_id = daveReadIl2CppString(
-                    daveReadPtr(val, daveLiveItems.itemTextId), textArena, sizeof(textArena), &arenaPos);
+                    nameMap[idx].text_obj, textArena, sizeof(textArena), &arenaPos);
             }
         }
     }
@@ -263,16 +281,18 @@ static int daveLiveListItems(const char *groupFilter, const char *searchFilter,
             if (linkedIngCount < 1024) linkedIngIds[linkedIngCount++] = tid;
 
             const char *textId = NULL;
+            void *textObj = NULL;
             for (int j = 0; j < nameCount; ++j) {
-                if (nameMap[j].ing_id == tid) { textId = nameMap[j].text_id; break; }
+                if (nameMap[j].ing_id == tid) { textId = nameMap[j].text_id; textObj = nameMap[j].text_obj; break; }
             }
             if (!textId || !textId[0]) {
-                textId = daveReadIl2CppString(
-                    daveReadPtr(val, daveLiveItems.ingNameId), textArena, sizeof(textArena), &arenaPos);
+                textObj = daveReadPtr(val, daveLiveItems.ingNameId);
+                textId = daveReadIl2CppString(textObj, textArena, sizeof(textArena), &arenaPos);
             }
             const char *grp = daveIngredientGroup(itype, isDlc, hasCrop, textId);
             if (groupFilter && strcmp(grp, groupFilter) != 0) continue;
-            if (searchFilter && !daveCaseContains(textId, searchFilter)) {
+            const char *displayName = daveReadLocalizedString(textObj, textArena, sizeof(textArena), &arenaPos);
+            if (searchFilter && !daveCaseContains(displayName, searchFilter) && !daveCaseContains(textId, searchFilter)) {
                 char idBuf[24];
                 snprintf(idBuf, sizeof(idBuf), "%d", (int)tid);
                 if (!strstr(idBuf, searchFilter)) continue;
@@ -286,7 +306,7 @@ static int daveLiveListItems(const char *groupFilter, const char *searchFilter,
                 .item_id = tid,
                 .kind = DAVE_ITEM_KIND_INGREDIENT,
                 .group = grp,
-                .text_id = textId,
+                .text_id = displayName,
                 .count = liveCount,
                 .max_count = 9999,
                 .is_use = isUse
@@ -315,8 +335,8 @@ static int daveLiveListItems(const char *groupFilter, const char *searchFilter,
             bool isDlc = dlcType != 0 || tid >= 400000000;
             const char *grp = daveExtraItemGroup(itype, icat, isDlc);
             if (groupFilter && strcmp(grp, groupFilter) != 0) continue;
-            const char *textId = daveReadIl2CppString(
-                daveReadPtr(val, daveLiveItems.itemTextId), textArena, sizeof(textArena), &arenaPos);
+            void *textObj = daveReadPtr(val, daveLiveItems.itemTextId);
+            const char *textId = daveReadLocalizedString(textObj, textArena, sizeof(textArena), &arenaPos);
             if (searchFilter && !daveCaseContains(textId, searchFilter)) {
                 char idBuf[24];
                 snprintf(idBuf, sizeof(idBuf), "%d", (int)tid);
@@ -438,6 +458,10 @@ static void bindLiveItems(const Image *game, const Image *core) {
     daveLiveItems.saveInvRemove = daveFindMethodByNameAndArity(saveCls, "RemoveInventoryItemSaveData", false, 2, intClass);
     daveLiveItems.ingGetCount = daveFindMethodByNameAndArity(ingSaveCls, "get_Count", false, 0, NULL);
     daveLiveItems.ingSetCount = daveFindMethodByNameAndArity(ingSaveCls, "set_Count", false, 1, gameAPI.balance);
+    Class *strClass = engine.class_from_name(core, "System", "String");
+    daveLiveItems.dmGetText = strClass
+        ? daveFindMethodByNameAndArity(daveLiveItems.dataManager, "GetText", true, 1, strClass)
+        : NULL;
 
     daveLiveItems.bound = true;
     daveItemRuntime.listItems = daveLiveListItems;

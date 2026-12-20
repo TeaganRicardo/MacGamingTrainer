@@ -9,7 +9,11 @@ enum DaveShortcut: String {
 }
 
 enum DaveTheDiverShortcutStore {
-    static let orderedActions = DaveTheDiverCheats.catalog.definitions.compactMap {
+    static let orderedActions = (
+        DaveTheDiverCheats.commonToggles
+        + DaveTheDiverCheats.fishingToggles
+        + DaveTheDiverCheats.restaurantToggles
+    ).compactMap {
         $0.shortcutID.flatMap(DaveShortcut.init(rawValue:))
     } + [.decreaseGameSpeed, .increaseGameSpeed, .disableAll]
 

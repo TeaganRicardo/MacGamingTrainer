@@ -282,7 +282,7 @@ struct DaveWorkbenchFixture {
                         "infiniteWasabi", "infiniteStamina", "infiniteItems"]
         let amounts: [DaveValue] = [.carryCapacity, .gold, .bei, .chefFlame, .followers, .research, .trust,
                                    .likes, .tips, .otherSales, .serving, .charm, .damageMultiplier, .swimSpeed,
-                                   .depthBonus, .hitGrace, .breathTime, .lootPrice, .cargoPrice, .moneyMultiplier, .itemMultiplier]
+                                   .depthBonus, .hitGrace, .breathTime, .lootPrice, .cargoPrice]
         for lang in TrainerPresentationLanguage.allCases {
             strings.language = lang
             wait("Missing numeric locks in \(lang)") {
@@ -341,7 +341,7 @@ struct DaveWorkbenchFixture {
 
     static func verifySections(_ model: DaveTheDiverModel, _ strings: TrainerLocalizationStore,
                                quick: [String], fishing: [String]) {
-        func labels<V: View>(_ view: V, expected: [String]) {
+        func labels<V: View>(_ view: V, expected: [String], extraTitles: [String] = []) {
             let section = NSHostingView(rootView: view.frame(width: 704)
                 .trainerTheme(.standard).environmentObject(strings))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: section.fittingSize),
@@ -349,14 +349,17 @@ struct DaveWorkbenchFixture {
             window.isReleasedWhenClosed = false
             window.contentView = section
             defer { window.contentView = nil; window.close() }
-            let titles = Set(expected.map { strings.string("daveTheDiver.feature." + $0) })
+            let titles = Set(expected.map { strings.string("daveTheDiver.feature." + $0) } + extraTitles)
             wait("Missing or misplaced Dave switches: \(expected)") {
                 section.layoutSubtreeIfNeeded()
                 let switches = nativeAccessibilityControls(section).filter { ["AXCheckBox", "AXSwitch"].contains($0.role ?? "") }
                 return switches.count == titles.count && Set(switches.compactMap(\.label)) == titles
             }
         }
-        labels(DaveTheDiverCommonSection(model: model), expected: quick)
+        let multipliers = [DaveValue.moneyMultiplier, DaveValue.itemMultiplier].map {
+            $0.definition.label.resolve(using: strings)
+        }
+        labels(DaveTheDiverCommonSection(model: model), expected: quick, extraTitles: multipliers)
         labels(DaveTheDiverToggleSection(model: model, section: DaveTheDiverGameModule.fishing,
                                         toggles: DaveTheDiverCheats.fishingToggles), expected: fishing)
     }
@@ -385,16 +388,16 @@ struct DaveWorkbenchFixture {
         verifyPaint(in: expanded, name: strings.string("host.unlockValue", arguments: [DaveValue.gold.definition.label.resolve(using: strings)]), expected: .purple)
         let fields = inputs(expanded)
         let centers = fields.map { $0.convert($0.bounds, to: expanded).midY }.sorted()
-        precondition(centers.count == 31)
+        precondition(centers.count == 29, "Expected 29 inputs, got \(centers.count)")
         var rows: [Int] = []
         for y in centers {
             if let last = rows.indices.last, y - centers[rows.reduce(0, +) - 1] <= 1 { rows[last] += 1 }
             else { rows.append(1) }
         }
-        precondition(rows == [6, 4, 4, 4, 4, 4, 4, 1],
+        precondition(rows == [6, 4, 4, 4, 4, 4, 3] || rows == [5, 4, 4, 4, 4, 4, 4],
                      "Misaligned inputs in \(strings.language): rows=\(rows) centers=\(centers)")
         let identifiers = Set(fields.map { $0.accessibilityIdentifier() }.filter { !$0.isEmpty })
-        let percentKeys = ["battery", "stamina", "damageMultiplier", "moneyMultiplier", "itemMultiplier", "swimSpeed", "breathTime", "lootPrice", "cargoPrice"]
+        let percentKeys = ["battery", "stamina", "damageMultiplier", "swimSpeed", "breathTime", "lootPrice", "cargoPrice"]
         precondition(identifiers == Set(percentKeys.map { "daveTheDiver.metric." + $0 }))
         print("Dave grid", strings.language.rawValue, collapsed, size)
         model.numericControlsExpanded = false
