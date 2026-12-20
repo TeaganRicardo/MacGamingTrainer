@@ -4,7 +4,7 @@ The worker's portable Dead Cells live codec (DeadCellsLiveReceipt.swift) is
 compiled into a small probe. Its packets drive the production CommandMailbox.c
 on the model HL 1.10 JIT runtime of fixtures/direct_consumer.c, and its decoder
 reads full 82-token receipts returned through the 8-global DirectOverlayABI
-bridge. Constants are pinned to fields.py. No game, debugger or listener."""
+bridge. Constants are pinned to the overlay generator's tools/overlay_fields.py. No game, debugger or listener."""
 
 import ctypes
 import itertools
@@ -18,11 +18,13 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
+sys.path[:0] = [str(ROOT / "Modules/deadcells/tools"), str(Path(__file__).with_name("fixtures"))]
 
-from core.command_mailbox import ERROR, INSTALL_SUCCESS, OK, SUCCESS, UNKNOWN, _Receipt, _bind_library  # noqa: E402
-from games.deadcells.runtime.fields import (  # noqa: E402
-    DECIMAL_SCALE, EDITABLE, EQUIPMENT_SLOTS, FIELDS, REQUEST_HEADER, REVEAL_MAP,
+from mailbox_abi import ERROR, INSTALL_SUCCESS, OK, SUCCESS, UNKNOWN, Receipt, bind_library  # noqa: E402
+from overlay_fields import (  # noqa: E402
+    DECIMAL_SCALE, DISCOVERABLE_GEAR_BLUEPRINTS, DISCOVERABLE_OUTFIT_BLUEPRINTS, DROP_CHANCES, EDITABLE,
+    EQUIPMENT_SLOTS, FIELDS, LOOT_CHANCES, PERMANENT_RUNES, PREFERENCE_FLAGS, PREFERENCE_MULTIPLIERS,
+    REQUEST_HEADER, REVEAL_MAP, RUNE_STATUS_KEYS,
 )
 
 MONEY = EDITABLE["money"][0]
@@ -90,6 +92,22 @@ while let line = readLine() {
             "gameTimeRange": [DeadCellsLiveWrite.gameTimeRange.lowerBound,
                               DeadCellsLiveWrite.gameTimeRange.upperBound],
             "decimalScale": DeadCellsLiveWrite.decimalScale,
+        ] as [String: Any])
+    case "fields":
+        emit([
+            "fields": DeadCellsLiveFields.fields.map { field -> [Any] in
+                [field.id, field.category, field.kind.rawValue,
+                 field.minimum.map { $0.json } ?? NSNull(), field.maximum.map { $0.json } ?? NSNull()]
+            },
+            "equipmentSlots": DeadCellsLiveFields.equipmentSlots,
+            "permanentRunes": DeadCellsLiveFields.permanentRunes,
+            "runeStatusKeys": DeadCellsLiveFields.runeStatusKeys,
+            "preferenceFlags": DeadCellsLiveFields.preferenceFlags,
+            "preferenceMultipliers": DeadCellsLiveFields.preferenceMultipliers,
+            "lootChances": DeadCellsLiveFields.lootChances,
+            "dropChances": DeadCellsLiveFields.dropChances,
+            "discoverableGearBlueprints": DeadCellsLiveFields.discoverableGearBlueprints,
+            "discoverableOutfitBlueprints": DeadCellsLiveFields.discoverableOutfitBlueprints,
         ] as [String: Any])
     case "write":
         if let write = makeWrite(words[1], words[2]) {
@@ -161,7 +179,8 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
             swiftc, "-package-name", "DeadCellsDirectReceipt", ROOT / "Sources/Core/Runtime/BackendWire.swift",
             ROOT / "Sources/Core/Runtime/TrainerJSON.swift", ROOT / "Sources/Backend/WorkerAdapter.swift",
             ROOT / "Sources/Backend/State/BackendFiles.swift",
-            ROOT / "Modules/deadcells/worker/DeadCellsLiveReceipt.swift", main, "-o", binary,
+            ROOT / "Modules/deadcells/worker/DeadCellsLiveReceipt.swift",
+            ROOT / "Modules/deadcells/worker/DeadCellsLiveFields.swift", main, "-o", binary,
         ], check=True, timeout=180)
         cls.probe = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         cls.addClassCleanup(cls.probe.wait, timeout=10)
@@ -180,7 +199,7 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
     def setUp(self):
         image = self.library.with_name(f"{self._testMethodName}-{next(self.processes)}.so")
         shutil.copyfile(self.library, image)
-        api = self.api = _bind_library(image, "Dead Cells fixture")
+        api = self.api = bind_library(image, "Dead Cells fixture")
         api.fixtureBootstrap.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
         api.fixtureReconnect.argtypes = [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_char_p,
                                          ctypes.c_size_t]
@@ -216,7 +235,7 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
         self.assertEqual(self.api.MGTMailboxSubmit(*self.lease, self.sequence, packet, len(packet)), OK)
         self.api.fixtureFrame(1, 0)
         output = ctypes.create_string_buffer(8192)
-        receipt = _Receipt()
+        receipt = Receipt()
         self.assertEqual(
             self.api.MGTMailboxRead(*self.lease, self.sequence, ctypes.byref(receipt), output, len(output)), OK)
         self.assertEqual(self.api.MGTMailboxAck(*self.lease, self.sequence), OK)
@@ -275,6 +294,20 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
                 self.assertIsNotNone(self.ask("refusal", self.api.fixtureRefusal(which))["code"])
         # Execution abort after startedSequence commit is UNKNOWN, never a refusal.
         self.assertIsNone(self.ask("refusal", self.api.fixtureRefusal(EXECUTION_ABORTED))["code"])
+
+    def test_worker_field_tables_match_the_overlay_generator(self):
+        # The generator (tools/overlay_fields.py) and the worker read one wire contract.
+        tables = self.ask("fields")
+        self.assertEqual(tables.pop("fields"), [
+            [field.name, field.category, field.kind, field.minimum, field.maximum] for field in FIELDS
+        ])
+        self.assertEqual(tables, {
+            "equipmentSlots": list(EQUIPMENT_SLOTS), "permanentRunes": list(PERMANENT_RUNES),
+            "runeStatusKeys": list(RUNE_STATUS_KEYS), "preferenceFlags": list(PREFERENCE_FLAGS),
+            "preferenceMultipliers": list(PREFERENCE_MULTIPLIERS), "lootChances": list(LOOT_CHANCES),
+            "dropChances": list(DROP_CHANCES), "discoverableGearBlueprints": list(DISCOVERABLE_GEAR_BLUEPRINTS),
+            "discoverableOutfitBlueprints": list(DISCOVERABLE_OUTFIT_BLUEPRINTS),
+        })
 
     def test_packets_refuse_sequences_the_consumer_cannot_carry(self):
         self.assertIsNone(self.packet(0))

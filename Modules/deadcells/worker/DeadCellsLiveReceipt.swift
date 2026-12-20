@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Direct consumer's request packets (backend/runtime/fields.py
+/// The Direct consumer's request packets (tools/overlay_fields.py
 /// REQUEST_HEADER: sequence, operation, value, issued run, target).
 enum DeadCellsLivePacket {
     static let status: Int32 = 0
@@ -20,7 +20,7 @@ enum DeadCellsLivePacket {
     }
 }
 
-/// One value a receipt reports, typed as its fields.py FIELDS kind.
+/// One value a receipt reports, typed as its overlay_fields.py FIELDS kind.
 enum DeadCellsLiveValue: Equatable {
     case integer(Int32)
     case number(Double)
@@ -54,10 +54,10 @@ enum DeadCellsLiveValue: Equatable {
 }
 
 /// A plain field the Direct consumer writes in the observed run and reads
-/// back in the same receipt: fields.py's live_set operation and argument.
+/// back in the same receipt: overlay_fields.py's live_set operation and argument.
 /// Only these factories make one, so every write is in range.
 struct DeadCellsLiveWrite: Equatable {
-    /// fields.py EDITABLE operations for live_set writes supported by the
+    /// overlay_fields.py EDITABLE operations for live_set writes supported by the
     /// Direct live codec (value fields plus reversible R-class toggles).
     static let operations: [String: Int32] = [
         "money": 1, "gameTimeS": 12, "stopGameTime": 13,
@@ -66,7 +66,7 @@ struct DeadCellsLiveWrite: Equatable {
     static let editableRowFields: Set<String> = ["money", "gameTimeS", "stopGameTime"]
     static let moneyRange: ClosedRange<Int> = 0...99_999_999
     static let gameTimeRange: ClosedRange<Double> = 0...604_800
-    /// fields.py DECIMAL_SCALE: game time travels in hundredths.
+    /// overlay_fields.py DECIMAL_SCALE: game time travels in hundredths.
     static let decimalScale = 100.0
 
     let field: String
@@ -242,7 +242,7 @@ struct DeadCellsLiveStale: Error {
     let receipt: DeadCellsLiveReceipt
 }
 
-/// One request for the Direct live route: fields.py REQUEST_HEADER fields
+/// One request for the Direct live route: overlay_fields.py REQUEST_HEADER fields
 /// (operation, value, issued run, target) plus the operation payload bytes.
 struct DeadCellsLiveRequest {
     let method: String

@@ -48,7 +48,7 @@ final class DeadCellsLiveController {
     private static let targetChanged: Set<String> = [
         "stale_scene", "stale_item", "outfit_unavailable", "head_unavailable",
     ]
-    /// fields.py EDITABLE: the overlay operation each editable live field writes.
+    /// overlay_fields.py EDITABLE: the overlay operation each editable live field writes.
     private static let editableOperations: [String: Int32] = [
         "money": 1, "cells": 2, "debt": 3, "life": 4, "healings": 6,
         "tacticTier": 7, "brutalityTier": 8, "survivalTier": 9, "curseCounter": 10,

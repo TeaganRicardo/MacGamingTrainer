@@ -1,7 +1,7 @@
 """Complete the selected existing Collector purchase through the stock transaction."""
 
 from cell_investments import COLLECTOR_TRY_INVEST
-from games.deadcells.runtime.fields import COLLECTOR_COMPLETE
+from overlay_fields import COLLECTOR_COMPLETE
 
 
 def observe_collector(builder, operation, item_id, expected_profile, expected_menu, generation,

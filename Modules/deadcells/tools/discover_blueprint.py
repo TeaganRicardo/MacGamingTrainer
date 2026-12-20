@@ -1,6 +1,6 @@
 """Reveal a single explicitly chosen ordinary enemy-drop blueprint."""
 
-from games.deadcells.runtime.fields import DISCOVERABLE_BLUEPRINTS, DISCOVERABLE_OUTFIT_BLUEPRINTS, DISCOVER_BLUEPRINT
+from overlay_fields import DISCOVERABLE_BLUEPRINTS, DISCOVERABLE_OUTFIT_BLUEPRINTS, DISCOVER_BLUEPRINT
 
 
 def discover_blueprint(b, operation, ordinal, expected, generation, game, user, profile, hero, outcome, detail):

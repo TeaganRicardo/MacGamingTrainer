@@ -61,9 +61,8 @@ from live_appearance import appearance
 from traversal import activate_teleporters, install_door_conditions, move_to_exit
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
 
-from games.deadcells.runtime.fields import (  # noqa: E402
+from overlay_fields import (  # noqa: E402
     ACTIVATE_TELEPORTERS, ADD_AFFIX, ADD_MUTATION, ADD_SCROLL, APPLY_PREFERENCES, CLEAR_ROOM, DECIMAL_SCALE, DISABLE_EFFECTS, DLC_IDS, EDITABLE,
     EQUIPMENT_SLOTS, SET_AMMO, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
