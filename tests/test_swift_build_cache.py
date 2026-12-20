@@ -10,6 +10,8 @@ import platform
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -18,7 +20,7 @@ sys.path.insert(0, str(ROOT / "Tools"))
 
 import build_swift_worker
 import swift_test_compiler
-from swift_build_cache import CACHE_DIR_ENV, KEY_FILE, compile_executable, toolchain_identity
+from swift_build_cache import CACHE_DIR_ENV, KEY_FILE, compile_executable, restore_or_compile, toolchain_identity
 
 HELPER = ROOT / "Tools/swift_build_cache.py"
 FAKE_COMPILER = """
@@ -166,6 +168,42 @@ class SwiftBuildCacheTests(unittest.TestCase):
         self.assertEqual(sum(" miss " in line for line in results), 1)
         self.assertEqual(sum(" hit " in line for line in results), 1)
         self.assertEqual(self.journal.read_text().splitlines(), ["Core", "Core"])
+
+    def test_worker_threads_emit_complete_cache_status_lines(self):
+        class CollisionDetectingLog(io.StringIO):
+            def __init__(self):
+                super().__init__()
+                self.active = threading.Lock()
+
+            def write(self, value):
+                if not self.active.acquire(blocking=False):
+                    raise AssertionError("simultaneous write to the cache-status log")
+                try:
+                    time.sleep(0.02)
+                    return super().write(value)
+                finally:
+                    self.active.release()
+
+        ready = threading.Barrier(2, timeout=5)
+
+        def compile_one(label):
+            output = self.root / label
+            output.mkdir()
+
+            def fake_compile():
+                (output / "executable").write_bytes(label.encode())
+                ready.wait()
+
+            restore_or_compile(self.cache, output, "executable", "executable", lambda: label,
+                               fake_compile, log_name=label)
+
+        log = CollisionDetectingLog()
+        with contextlib.redirect_stdout(log), concurrent.futures.ThreadPoolExecutor(2) as executor:
+            list(executor.map(compile_one, ("first", "second")))
+        self.assertEqual(sorted(log.getvalue().splitlines()), [
+            "MGT_SWIFT_BUILD_CACHE miss mode=executable module=first",
+            "MGT_SWIFT_BUILD_CACHE miss mode=executable module=second",
+        ])
 
     def test_diagnostic_executable_promotion_requires_exact_verified_bytes(self):
         linker = self.root / "linker.py"

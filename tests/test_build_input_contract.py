@@ -8,13 +8,14 @@ import shutil
 import sys
 import subprocess
 from tempfile import TemporaryDirectory
+import threading
 from unittest.mock import patch
 
 from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
-from package_app import app_build_identity, build_swiftpm_products
+from package_app import app_build_identity, build_swift_workers, build_swiftpm_products
 
 
 def test_swiftpm_selected_products():
@@ -128,6 +129,63 @@ def test_swiftpm_manifest_standalone_and_deployment():
         defaults, minimum = plan()
         assert {p for p in defaults if p.endswith("-worker")} == {"bundled-worker", "reference_fixture-worker"}
         assert minimum == "27.0", minimum
+
+
+def test_packaged_worker_build_slots():
+    selection = {
+        "swiftWorkerIDs": ["first", "second"],
+        "frontend": {"architectures": ["arm64"], "minimumMacOS": "26.0"},
+    }
+    with TemporaryDirectory(prefix="mgt-worker-slots-") as temporary:
+        root = Path(temporary)
+
+        def check(label, *, enabled, typecheck=False, workers=None, fail=False):
+            selected = {**selection, "swiftWorkerIDs": workers or selection["swiftWorkerIDs"]}
+            contents = root / label
+            (contents / "Helpers").mkdir(parents=True)
+            expected_parallel = enabled and not typecheck and len(selected["swiftWorkerIDs"]) > 1
+            barrier = threading.Barrier(2, timeout=5) if expected_parallel else None
+            calls = []
+            lock = threading.Lock()
+            main_thread = threading.get_ident()
+
+            def fake_worker(game_id, output, *, target, typecheck, compiler, cache):
+                assert target == "arm64-apple-macosx26.0" and compiler == "fixture-swiftc"
+                assert output.name == f"{game_id}-worker.arm64"
+                with lock:
+                    calls.append((game_id, output.parent, threading.get_ident()))
+                if barrier:
+                    barrier.wait()
+                if fail and game_id == "first":
+                    raise subprocess.CalledProcessError(23, compiler)
+                if not typecheck:
+                    output.write_bytes(game_id.encode())
+
+            with patch.dict(os.environ, {"MGT_PARALLEL_SWIFT_WORKERS": "1" if enabled else "0"}), patch(
+                "build_swift_worker.build_worker", fake_worker,
+            ):
+                try:
+                    build_swift_workers(selected, contents, "fixture-swiftc", typecheck=typecheck)
+                except subprocess.CalledProcessError as error:
+                    assert fail and error.returncode == 23
+                else:
+                    assert not fail, "unexpectedly swallowed a failed worker compile"
+
+            assert sorted(game for game, _, _ in calls) == sorted(selected["swiftWorkerIDs"])
+            assert len({folder for _, folder, _ in calls}) == len(calls)
+            if expected_parallel:
+                assert len({thread for _, _, thread in calls}) == 2
+            else:
+                assert [game for game, _, _ in calls] == selected["swiftWorkerIDs"]
+                assert all(thread == main_thread for _, _, thread in calls)
+            return {p.name: p.read_bytes() for p in (contents / "Helpers").iterdir()}
+
+        serial = check("serial", enabled=False)
+        assert serial == {"first-worker": b"first", "second-worker": b"second"}
+        assert check("parallel", enabled=True) == serial
+        assert check("typecheck", enabled=True, typecheck=True) == {}
+        assert check("single", enabled=True, workers=["first"]) == {"first-worker": b"first"}
+        assert check("failure", enabled=True, fail=True) == {"second-worker": b"second"}
 
 
 def test_app_asset_catalog_reuse():
@@ -421,6 +479,7 @@ def test_command_codegen_without_legacy_backend() -> None:
 if __name__ == "__main__":
     test_swiftpm_selected_products()
     test_swiftpm_manifest_standalone_and_deployment()
+    test_packaged_worker_build_slots()
     test_app_asset_catalog_reuse()
     test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
