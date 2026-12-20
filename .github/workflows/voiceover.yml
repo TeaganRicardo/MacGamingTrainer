@@ -1,0 +1,35 @@
+name: Native VoiceOver speech
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/voiceover.yml'
+      - 'tests/voiceover/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  speech:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: xcode-27
+    timeout-minutes: 22
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Read VoiceOver's actual utterance
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sw_vers
+          xcodebuild -version
+          python3 tests/voiceover/generate_project.py "$RUNNER_TEMP/mgt-voiceover"
+          xcodebuild -project "$RUNNER_TEMP/mgt-voiceover/VoiceOver.xcodeproj" -scheme VoiceOver \
+            -destination 'platform=macOS' -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/mgt-voiceover-derived" \
+            -resultBundlePath "$RUNNER_TEMP/mgt-voiceover.xcresult" test
