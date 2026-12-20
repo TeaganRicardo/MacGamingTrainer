@@ -73,13 +73,17 @@ struct BackendRequest<Parameters: Codable>: Codable {
 /// Unknown members still count toward the request's replay identity.
 struct BackendInboundRequest: Codable {
     let fields: BackendFields
+    let saveIntegerWitness: BackendSaveIntegerWitness?
 
     private enum Key: String { case id, command, params }
 
-    init(fields: BackendFields) { self.fields = fields }
+    init(fields: BackendFields, saveIntegerWitness: BackendSaveIntegerWitness? = nil) {
+        self.fields = fields
+        self.saveIntegerWitness = saveIntegerWitness
+    }
 
     init(from decoder: Decoder) throws {
-        fields = try decoder.singleValueContainer().decode(BackendFields.self)
+        self.init(fields: try decoder.singleValueContainer().decode(BackendFields.self))
     }
 
     func encode(to encoder: Encoder) throws {
@@ -104,12 +108,82 @@ struct BackendInboundRequest: Codable {
         return value
     }
 
-    static func parse(_ data: Data) throws -> BackendFields? {
-        // JSONDecoder alone would accept 1.0 as Int. Keep the token-aware
-        // numeric distinctions at the transport boundary.
-        let value = try TrainerJSON.request(with: data)
+    static func parse(_ data: Data) throws -> BackendInboundRequest? {
+        // JSONDecoder alone would accept 1.0 as Int. Keep token kinds and the
+        // narrow Save Editor witness in the same authoritative parse.
+        let value = try TrainerJSON.requestPreservingWideNumbers(with: data)
         guard let object = value as? [String: Any] else { return nil }
-        return try object.mapValues(BackendValue.init)
+        let witness = BackendSaveIntegerWitness(command: object[Key.command.rawValue] as? String,
+                                                params: object[Key.params.rawValue] as? [String: Any])
+        return BackendInboundRequest(fields: try object.mapValues(BackendValue.init), saveIntegerWitness: witness)
+    }
+}
+
+/// Advanced Save Editor commands still hand an IEEE value to the Lua codec.
+/// Track exact integer spellings at the request boundary so an inexact value
+/// cannot become a different writable key, nor share a rounded replay stamp.
+struct BackendSaveIntegerWitness {
+    let replayKey: String
+    let exact: Bool
+    let query: Bool
+
+    init?(command: String?, params: [String: Any]?) {
+        query = command == "save_editor_query" && params?["domain"] as? String == "advanced"
+        guard query || command == "save_editor_stage" else { return nil }
+        var position = 0
+        var integers = [String]()
+        var valid = true
+
+        func number(_ value: Any?) -> Bool {
+            if let literal = value as? TrainerJSON.WideIntegerLiteral {
+                integers.append("\(position):\(literal.text)")
+                if TrainerJSON.exactIntegerDecimal(literal.rounded) != literal.text { valid = false }
+            } else if !(value is NSNumber) {
+                return false
+            }
+            position += 1
+            return true
+        }
+
+        func visit(_ item: Any?) {
+            if let node = item as? [String: Any] {
+                _ = number(node["value"])
+                if let entries = node["entries"] as? [[String: Any]] {
+                    for entry in entries {
+                        visit(entry["key"])
+                        visit(entry["value"])
+                    }
+                }
+            } else {
+                _ = number(item)
+            }
+        }
+
+        if query {
+            // A path key may be a bare number or a typed Lua scalar.
+            for item in params?["path"] as? [Any] ?? [] {
+                if !number(item) { _ = number((item as? [String: Any])?["value"]) }
+            }
+        } else {
+            visit(params?["value"])
+        }
+        guard !integers.isEmpty else { return nil }
+        replayKey = integers.joined(separator: ",")
+        exact = valid
+    }
+
+    // Keep the legacy codec's local error code and atomicity for rejected
+    // paths/tables. The sentinel is intentionally not a numeric value.
+    func restoreIfInexact(in params: inout [String: Any]) {
+        guard !exact else { return }
+        if query {
+            params["path"] = self
+        } else if var typed = params["value"] as? [String: Any], typed["entries"] == nil {
+            typed["value"] = self
+            params["value"] = typed
+        } else {
+            params["value"] = self
+        }
     }
 }
 
@@ -198,6 +272,7 @@ enum BackendValue: Codable, Equatable {
     init(_ field: Any) throws {
         switch field {
         case is NSNull: self = .null
+        case let literal as TrainerJSON.WideIntegerLiteral: self = .real(literal.rounded)
         case let decimal as NSDecimalNumber:
             let token = decimal.stringValue
             if let value = Int64(token) { self = .integer(value) }

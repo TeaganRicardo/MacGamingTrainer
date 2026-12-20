@@ -38,10 +38,36 @@ package enum TrainerJSON {
         }
     }
 
+    /// Request-only witness for integer spellings that cannot use Int64 or
+    /// UInt64. The save codec still owns whether its Lua Double may represent
+    /// that integer; unrelated commands see the original finite Double.
+    package struct WideIntegerLiteral {
+        package let text: String
+        package let rounded: Double
+    }
+
+    package static func requestPreservingWideNumbers(with data: Data) throws -> Any {
+        try materialize(data, rejectTrailingCommas: true, uniqueKeys: false, numberRange: nil) { token in
+            if token == "-0" { return NSNumber(value: 0) }
+            if let value = Int64(token) { return NSNumber(value: value) }
+            if let value = UInt64(token) { return NSNumber(value: value) }
+            guard let rounded = Double(token), rounded.isFinite else { return nil }
+            if token.contains(where: { ".eE".contains($0) }) { return NSNumber(value: rounded) }
+            return WideIntegerLiteral(text: token, rounded: rounded)
+        }
+    }
+
     package static func object(with data: Data, rejectTrailingCommas: Bool = false,
                        numberRange: ((Range<Int>) -> Void)? = nil, uniqueKeys: Bool = false,
                        number: (String) -> NSNumber?) throws -> Any {
-        var numbers = [NSNumber]()
+        try materialize(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: uniqueKeys,
+                        numberRange: numberRange) { number($0) }
+    }
+
+    private static func materialize(_ data: Data, rejectTrailingCommas: Bool, uniqueKeys: Bool,
+                                    numberRange: ((Range<Int>) -> Void)?,
+                                    number: (String) -> Any?) throws -> Any {
+        var numbers = [Any]()
         let rewritten = try rewriteNumbers(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: uniqueKeys) { token, range in
             guard let value = number(token) else {
                 throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
