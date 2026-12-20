@@ -1047,7 +1047,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
     assert not stage_project(project, resources).exists()
     packaged_manifest = resources / "Modules" / MODULE_ID / "module.json"
     worker = temp / "SwiftWorker"
-    tool(project, "build_swift_worker.py", MODULE_ID, "--output", worker)
+    # This worker uses the patched Host probe, not the shipped adapter.
+    # Keep the shipping-style optimized build in the separate Worker gate.
+    tool(project, "build_swift_worker.py", MODULE_ID, "--development", "--output", worker)
 
     # Catch even a transient stale write before a refresh restores the state.
     # Observation invalidates before the write and can coalesce multiple writes.
