@@ -1,7 +1,7 @@
 import Foundation
 import TrainerCore
 
-extension HadesTrainerModel {
+extension HadesModel {
     /// Current owner state only. Rejected input and stale-target refusals are
     /// one-shot feedback and never appear here; Core appends active backend errors.
     var hostCurrentIssues: [TrainerCurrentIssue] {

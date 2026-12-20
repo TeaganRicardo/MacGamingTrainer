@@ -620,8 +620,8 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             try handle.write(contentsOf: Data((line + "\n").utf8))
             try handle.close()
         }
-        func makeModel(_ services: TrainerModuleServices) -> HadesTrainerModel {
-            HadesTrainerModel(services: services, defaults: defaults as InMemoryDefaults, runLogDirectoryURL: runLogFolder,
+        func makeModel(_ services: TrainerModuleServices) -> HadesModel {
+            HadesModel(services: services, defaults: defaults as InMemoryDefaults, runLogDirectoryURL: runLogFolder,
                               hotkeyFeedback: { resetFeedback.append($0) })
         }
         // The reset journey drives the production Context's freshness gate,
@@ -646,7 +646,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             fixtureTarget = .init(isRunning: false, launchGeneration: 0)
             try stageDetachedTarget(nil)
         }
-        let model: HadesTrainerModel
+        let model: HadesModel
         if ["automatic_connect", "model_controls", "model_workbench", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) {
             context = TrainerGameContext(
                 session: session, backendScriptURL: script, logSink: logSink,
@@ -1161,7 +1161,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3200),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            let host = NSHostingView(rootView: HadesTrainerView(model: model)
+            let host = NSHostingView(rootView: HadesView(model: model)
                 .environmentObject(localization).trainerTheme(.standard))
             window.contentView = host
 
@@ -1374,7 +1374,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 let controlStart = commands().count
                 let moneyField = field("hades.money")
                 let newMoney = (model.values.money ?? 25) + 1
-                type(HadesTrainerModel.displayText(newMoney), into: moneyField)
+                type(HadesModel.displayText(newMoney), into: moneyField)
                 finish(moneyField)
                 wait("valid Money completion before " + transition) {
                     !model.busy && model.values.money == newMoney
@@ -1422,8 +1422,8 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 }
 
                 for (setting, keyPath, profileValue) in [
-                    ("hades.fishing", \HadesTrainerModel.rooms.fishingChance, 30.0),
-                    ("hades.chaosGate", \HadesTrainerModel.rooms.chaosGateChance, 25.0),
+                    ("hades.fishing", \HadesModel.rooms.fishingChance, 30.0),
+                    ("hades.chaosGate", \HadesModel.rooms.chaosGateChance, 25.0),
                 ] {
                     let heldChance = field(setting + ".title", setting + ".probability")
                     let chanceStart = commands().count
@@ -1813,11 +1813,11 @@ private func pump(_ seconds: TimeInterval = 0.05) {
 
             // Search and the management button must agree with command admission.
             let ownershipLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
-            func disableAllSearch(for model: HadesTrainerModel) -> TrainerWorkbenchSearchCatalog.Result? {
+            func disableAllSearch(for model: HadesModel) -> TrainerWorkbenchSearchCatalog.Result? {
                 HadesGameModule.workbenchSearch(model: model)?
                     .search("disable", ownershipLocalization).first { $0.id == "shortcut.disableAll" }
             }
-            func disableAllAction(for model: HadesTrainerModel) -> TrainerManagementAction? {
+            func disableAllAction(for model: HadesModel) -> TrainerManagementAction? {
                 HadesManagementCatalog.make(model: model, localization: ownershipLocalization).disableAll
             }
             check(model.canDisableAll && disableAllAction(for: model)?.isEnabled == true
@@ -1831,7 +1831,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             let occupied = makeFixtureModel(HadesGameModule.self, session: occupiedSession,
                 logSink: TrainerLogSink(url: folder.appendingPathComponent("occupied.log")),
                 backendScriptURL: folder.appendingPathComponent("worker.py")) {
-                HadesTrainerModel(services: $0, defaults: InMemoryDefaults(), hotkeyFeedback: { occupiedFeedback.append($0) })
+                HadesModel(services: $0, defaults: InMemoryDefaults(), hotkeyFeedback: { occupiedFeedback.append($0) })
             }
             wait("non-owner backend idle") { occupied.backendAvailable && !occupied.busy && occupied.hostActionsEnabled }
             let disableAllSent = { commands().filter { $0["command"] as? String == "disable_all" }.count }
@@ -2051,7 +2051,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                                        styleMask: [.titled], backing: .buffered, defer: false)
             draftWindow.isReleasedWhenClosed = false
             draftWindow.appearance = NSAppearance(named: .darkAqua)
-            let draftHost = NSHostingView(rootView: HadesTrainerView(model: model)
+            let draftHost = NSHostingView(rootView: HadesView(model: model)
                 .environmentObject(localization).trainerTheme(.standard))
             draftWindow.contentView = draftHost
             // The native switch is dimmed in a background window. Check its
@@ -2398,7 +2398,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                         && FileManager.default.fileExists(atPath: statusCaptured.path)
                 }
                 check(resourceField.stringValue == "456", "busy editor discarded its amount")
-                check(resourceField.accessibilityHelp() == localization.string(HadesTrainerModel.workbenchUnavailable),
+                check(resourceField.accessibilityHelp() == localization.string(HadesModel.workbenchUnavailable),
                       "paused resource draft lost its localized unavailability help")
                 try Data().write(to: releaseStatus)
                 wait("unrelated \(command) settled") {
@@ -2746,7 +2746,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 logSink: TrainerLogSink(url: folder.appendingPathComponent("menu.log")),
                 targetMonitor: TrainerTargetProcessMonitor(snapshot: { .init(isRunning: false, launchGeneration: 0) })
             ) {
-                HadesTrainerModel(services: $0, defaults: InMemoryDefaults())
+                HadesModel(services: $0, defaults: InMemoryDefaults())
             }
             let menuModel = menuContext.model
             wait("menu context backend startup") { menuModel.backendAvailable && !menuModel.busy && !menuContext.saveManager.busy }
@@ -3159,7 +3159,7 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                 logSink: termLog,
                 targetObservation: TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 42)
             )
-            let termModel = HadesTrainerModel(services: termServices, defaults: InMemoryDefaults(), hotkeyFeedback: { _ in })
+            let termModel = HadesModel(services: termServices, defaults: InMemoryDefaults(), hotkeyFeedback: { _ in })
             try termSession.start(
                 descriptor: HadesGameModule.descriptor,
                 backendScriptURL: folder.appendingPathComponent("worker.py"),

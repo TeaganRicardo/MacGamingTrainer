@@ -24,7 +24,7 @@ final class HadesRoomActions {
     fileprivate struct PendingOccurrenceEdit {
         let id: UUID
         let action: HadesShortcutAction
-        let owner: HadesTrainerModel.OccurrenceActionOwner
+        let owner: HadesModel.OccurrenceActionOwner
         var followup: ((Bool) -> Void)?
     }
     fileprivate var pendingOccurrenceEdit: PendingOccurrenceEdit?
@@ -119,7 +119,7 @@ final class HadesRoomActions {
     }
 }
 
-extension HadesTrainerModel {
+extension HadesModel {
     struct OccurrenceActionOwner: Equatable {
         let launch: TrainerTargetObservation
         let hero: HadesHeroTarget
