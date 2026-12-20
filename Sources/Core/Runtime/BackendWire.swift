@@ -532,10 +532,16 @@ final class BackendFileChannel: Sendable {
         try frame(request.encoded(), id: request.id)
     }
 
-    /// V1 descriptor used in both directions. Validate the existing parsed
-    /// tokens so type coercion cannot make a floating length an integer.
-    private struct FileControl: Codable {
-        static let kind = "mgt.file"
+    static let controlType = "mgt.file"
+
+    struct ControlLine {
+        let id: String?
+        var payloadBytes: Int? { descriptor?.bytes }
+        fileprivate let descriptor: FileControl?
+    }
+
+    /// An exact v1 descriptor travels through Codable on both endpoints.
+    fileprivate struct FileControl: Codable {
         enum CodingKeys: String, CodingKey, CaseIterable { case id, type, file, bytes }
 
         let id: String
@@ -545,28 +551,53 @@ final class BackendFileChannel: Sendable {
 
         init(id: String, file: String, bytes: Int) {
             self.id = id
-            type = Self.kind
+            type = BackendFileChannel.controlType
             self.file = file
             self.bytes = bytes
         }
+    }
 
-        init(validating fields: BackendFields, inlineBytes: Int) throws {
-            func value(_ key: CodingKeys) -> BackendValue? { fields[key.rawValue] }
-            let count: Int?
-            switch value(.bytes) {
-            case .integer(let number): count = Int(exactly: number)
-            case .unsigned(let number): count = Int(exactly: number)
-            default: count = nil
-            }
-            guard Set(fields.keys) == Set(CodingKeys.allCases.map(\.rawValue)), value(.type) == .string(Self.kind),
-                  case .string(let id) = value(.id), (1...128).contains(id.unicodeScalars.count),
-                  case .string(let file) = value(.file),
-                  file.range(of: #"^payload-[0-9a-f]{32}\.json\z"#, options: .regularExpression) != nil,
-                  let count, count >= inlineBytes else {
-                throw BackendFileChannel.failure("Invalid private message descriptor.")
-            }
-            self.init(id: id, file: file, bytes: count)
+    private struct ControlHeader: Decodable {
+        struct Key: CodingKey {
+            let stringValue: String
+            let intValue: Int? = nil
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { return nil }
         }
+
+        let type: String?
+        let id: String?
+        let keys: Set<String>
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: Key.self)
+            type = try? fields.decode(String.self, forKey: Key(stringValue: FileControl.CodingKeys.type.rawValue))
+            if type == BackendFileChannel.controlType {
+                id = try? fields.decode(String.self, forKey: Key(stringValue: FileControl.CodingKeys.id.rawValue))
+                keys = Set(fields.allKeys.map(\.stringValue))
+            } else {
+                id = nil
+                keys = []
+            }
+        }
+    }
+
+    func inspectControl(_ line: Data, request: Bool) throws -> ControlLine? {
+        let decoder = JSONDecoder()
+        guard let header = try? decoder.decode(ControlHeader.self, from: line), header.type == Self.controlType else { return nil }
+        // No Foundation object bridge for a control line. JSONDecoder allows
+        // integral floating literals to decode as Int, so check the sole JSON
+        // number token before installing the typed descriptor.
+        let tokens = try TrainerJSON.numberTokens(with: line, rejectTrailingCommas: request)
+        let id = BackendInboundRequest.validatedName(header.id)
+        guard header.keys == Set(FileControl.CodingKeys.allCases.map(\.rawValue)), let id,
+              let control = try? decoder.decode(FileControl.self, from: line),
+              control.id.utf8.elementsEqual(id.utf8),
+              control.file.range(of: #"^payload-[0-9a-f]{32}\.json\z"#, options: .regularExpression) != nil,
+              tokens.count == 1, let length = Int(tokens[0]), length == control.bytes, length >= inlineBytes else {
+            return ControlLine(id: id, descriptor: nil)
+        }
+        return ControlLine(id: id, descriptor: control)
     }
 
     /// Duplicate replies reuse their frozen JSON, never a consumed payload file.
@@ -611,22 +642,8 @@ final class BackendFileChannel: Sendable {
         return payload
     }
 
-    func decode(_ envelope: [String: Any], using parse: (Data) throws -> Any = TrainerJSON.object(with:)) throws -> [String: Any] {
-        guard envelope["type"] as? String == FileControl.kind else { return envelope }
-        let control = try FileControl(validating: envelope.mapValues(BackendValue.init), inlineBytes: inlineBytes)
-        return try consume(control, parse: { try parse($0) as? [String: Any] }, id: { $0["id"] as? String })
-    }
-
-    func decode(_ envelope: BackendFields, using parse: (Data) throws -> BackendFields?) throws -> BackendFields {
-        guard envelope[FileControl.CodingKeys.type.rawValue] == .string(FileControl.kind) else { return envelope }
-        let control = try FileControl(validating: envelope, inlineBytes: inlineBytes)
-        return try consume(control, parse: parse, id: {
-            guard case .string(let id) = $0[FileControl.CodingKeys.id.rawValue] else { return nil }
-            return id
-        })
-    }
-
-    private func consume<T>(_ control: FileControl, parse: (Data) throws -> T?, id: (T) -> String?) throws -> T {
+    func readControl<T>(_ line: ControlLine, parse: (Data) throws -> T?, id: (T) -> String?) throws -> T {
+        guard let control = line.descriptor else { throw Self.failure("Invalid private message descriptor.") }
         let name = control.file, bytes = control.bytes
         let file = openat(descriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard file >= 0 else { throw Self.posixError() }

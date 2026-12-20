@@ -72,12 +72,20 @@ enum WorkerMain {
             let response: Data
             do {
                 guard !oversized else { throw WorkerFailure.invalid("Request is too long.") }
-                let envelope = try BackendInboundRequest.parse(line) ?? [:]
-                id = BackendInboundRequest(fields: envelope).id
                 var payload = line
-                let request = try channel.decode(envelope) { data in
-                    payload = data
-                    return try BackendInboundRequest.parse(data)
+                let request: BackendFields
+                if let control = try channel.inspectControl(line, request: true) {
+                    id = control.id
+                    request = try channel.readControl(control, parse: { data in
+                        payload = data
+                        return try BackendInboundRequest.parse(data)
+                    }, id: { BackendInboundRequest(fields: $0).id })
+                } else {
+                    request = try BackendInboundRequest.parse(line) ?? [:]
+                    id = BackendInboundRequest(fields: request).id
+                    guard request["type"] != .string(BackendFileChannel.controlType) else {
+                        throw BackendFileChannel.failure("Invalid private message descriptor.")
+                    }
                 }
                 response = try router.route(BackendInboundRequest(fields: request), payload: payload)
             } catch let failure as WorkerFailure {
