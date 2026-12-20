@@ -47,7 +47,10 @@ def platform_for_test(path):
 
 
 def platform_for_source(source, filename):
-    tree = ast.parse(source, filename=filename)
+    return _platform_for_tree(ast.parse(source, filename=filename), filename)
+
+
+def _platform_for_tree(tree, filename):
     platforms = []
     for node in tree.body:
         if isinstance(node, ast.AnnAssign):
@@ -110,13 +113,17 @@ def tracked_tests(root=ROOT, scope='all'):
     return [path for path in paths.split('\0') if path]
 
 
+def _selected_test_trees(platform, root, scope):
+    for relative in tracked_tests(root, scope=scope):
+        path = Path(root) / relative
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        if _platform_for_tree(tree, str(path)) in (platform, 'both'):
+            yield relative, tree
+
+
 def select_tests(platform, root=ROOT, scope='all'):
     """Discover one lane before sharding; a rename preserves its declarations."""
-    selected = []
-    for path in tracked_tests(root, scope=scope):
-        if platform_for_test(Path(root) / path) in (platform, 'both'):
-            selected.append(path)
-    return selected
+    return [relative for relative, _ in _selected_test_trees(platform, root, scope)]
 
 
 def native_numeric_coverage(root=ROOT, scope='all'):
@@ -129,11 +136,11 @@ def native_numeric_coverage(root=ROOT, scope='all'):
     contracts = []
     for owner in scopes:
         start = len(contracts)
-        for relative in select_tests('macos', root, scope=owner):
-            path = Path(root) / relative
+        selected = list(_selected_test_trees('macos', root, owner))
+        for relative, tree in selected:
             declared = [
                 node.value
-                for node in ast.parse(path.read_text(encoding='utf-8'), filename=relative).body
+                for node in tree.body
                 if isinstance(node, ast.Assign)
                 and any(isinstance(target, ast.Name) and target.id == "MGT_NATIVE_NUMERIC_COVERAGE"
                         for target in node.targets)
