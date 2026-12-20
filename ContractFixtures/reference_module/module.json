@@ -5,6 +5,7 @@
   "protocolVersion": 1,
   "commandContract": {
     "metadata": "commands.json",
+    "portableNumericTest": "test_reference_swift_worker.py",
     "enumName": "ReferenceFixtureCommand",
     "defaultTimeoutSeconds": 6.0
   },

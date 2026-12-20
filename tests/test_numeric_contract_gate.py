@@ -70,17 +70,23 @@ def toggle(identity):
     return dict(value(identity, default=False, bounds=None, numeric=None), kind="toggle")
 
 
-def manifest(identity):
-    return {
+def manifest(identity, *, portable_test=None):
+    data = {
         "id": identity,
         "appResources": [],
         "frontend": {"swiftModule": "Fixture", "sourceDirectory": "frontend"},
         "commandContract": {"metadata": "commands.json"},
     }
+    if portable_test is not None:
+        data["commandContract"]["portableNumericTest"] = portable_test
+    return data
 
 
 def check_schema():
     spec = parse_command_contract(manifest("fixture"))
+    for path in ("../test_other.py", "test_*.py"):
+        with CASE.assertRaisesRegex(CommandMetadataError, "portableNumericTest must name"):
+            parse_command_contract(manifest("fixture", portable_test=path))
 
     def probe(item, message):
         for worker in (False, True):
@@ -193,11 +199,11 @@ def check_scopes(root, rows):
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture")
         return git("rev-parse", "HEAD")
 
-    def declare(path, identity, commands, *, generate=True):
-        module = write(f"{path}/module.json", json.dumps(manifest(identity)))
+    def declare(path, identity, commands, *, generate=True, portable_test=None):
+        raw = manifest(identity, portable_test=portable_test)
+        module = write(f"{path}/module.json", json.dumps(raw))
         write(f"{path}/commands.json", json.dumps(commands))
         if generate:
-            raw = manifest(identity)
             expected = render_manifest_commands(module, raw, parse_command_contract(raw))
             return write(f"{path}/frontend/Generated/FixtureCommand.generated.swift", expected)
         return None
@@ -208,6 +214,10 @@ def check_scopes(root, rows):
             assert plan["scopes"] == [scope], plan
             assert [lane["scopes"] for lane in plan["macos_jobs"]] == [[scope]], plan
 
+    def linux_runner(scope):
+        return subprocess.run(["bash", "Tools/run_linux_checks.sh", "--scope", scope], cwd=root,
+                              text=True, capture_output=True, check=False)
+
     def cli(scope):
         return subprocess.run(
             [sys.executable, "-B", root / "Tools/generate_module_commands.py", "--check", "--scope", scope],
@@ -215,14 +225,22 @@ def check_scopes(root, rows):
         )
 
     git("init", "-q", "--template=")
+    # Like the real checkout, keep Python import caches out of the scoped commits.
+    write(".git/info/exclude", "__pycache__/\n")
     (root / "Tools").mkdir()
-    for name in ("generate_module_commands.py", "command_metadata.py", "module_inventory.py", "numeric_control.py"):
+    for name in ("generate_module_commands.py", "command_metadata.py", "module_inventory.py", "numeric_control.py",
+                 "test_platform.py", "run_linux_checks.sh"):
         shutil.copyfile(ROOT / "Tools" / name, root / "Tools" / name)
+    write("Tools/python_static_checks.py", """print('{"sources": []}')""")
+    write("Tools/validate_game_module.py", "pass")
     write("app.json", '{"modules":["product"]}')
-    write("tests/test_core_model.py", 'MGT_PLATFORM = "macos"')
-    write("Modules/product/tests/test_product_model.py", 'MGT_PLATFORM = "macos"')
-    declare("Modules/product", "product", rows)
-    reference = declare("ContractFixtures/reference_module", "reference_fixture", rows)
+    write("tests/test_core_model.py", 'MGT_PLATFORM = "macos"\nMGT_NATIVE_NUMERIC_COVERAGE = ("core.model", "ok")')
+    write("Modules/product/tests/test_product_model.py",
+          'MGT_PLATFORM = "macos"\nMGT_NATIVE_NUMERIC_COVERAGE = ("product.model", "ok")')
+    write("tests/test_core_numeric.py", "print('fixture Core numeric ok')")
+    write("Modules/product/tests/test_product_numeric.py", "print('fixture product numeric ok')")
+    declare("Modules/product", "product", rows, portable_test="test_product_numeric.py")
+    reference = declare("ContractFixtures/reference_module", "reference_fixture", rows, portable_test="test_core_numeric.py")
     base = commit()
 
     # These unrelated symbols appear in a module-only diff; do not lint arbitrary
@@ -238,6 +256,8 @@ let title = "6 × 4"
     check_plan(base, "product")
     assert check_scoped_bindings(root, "product") == ["product"]
     assert cli("product").returncode == 0
+    result = linux_runner("product")
+    assert result.returncode == 0 and "PASS: Modules/product/tests/test_product_numeric.py" in result.stdout, result
     assert select_tests("macos", root=root, scope="product") == ["Modules/product/tests/test_product_model.py"]
 
     # Scope selection must not hide a newly added editor in a shipped module.
@@ -246,18 +266,18 @@ let title = "6 × 4"
     rejected = cli("product")
     assert rejected.returncode == 2 and "product: extraCount: explicit numeric declaration" in rejected.stderr, rejected
     assert cli("core").returncode == 0
-    declare("Modules/product", "product", rows)
+    declare("Modules/product", "product", rows, portable_test="test_product_numeric.py")
 
-    write("Modules/unbundled/tests/test_unbundled_model.py", 'MGT_PLATFORM = "macos"')
-    write("Modules/unbundled/tests/test_unbundled_numeric.py", 'MGT_PLATFORM = "both"')
+    write("Modules/unbundled/tests/test_unbundled_model.py",
+          'MGT_PLATFORM = "macos"\nMGT_NATIVE_NUMERIC_COVERAGE = ("unbundled.model", "ok")')
     declare("Modules/unbundled", "unbundled", bad, generate=False)
     new_pr = commit()
     check_plan(current, "unbundled")
     assert set(discover_module_ids(root)) == {"product", "unbundled"}
     portable = "Modules/unbundled/tests/test_unbundled_numeric.py"
     native = "Modules/unbundled/tests/test_unbundled_model.py"
-    assert select_tests("linux", root=root, scope="unbundled") == [portable]
-    assert select_tests("macos", root=root, scope="unbundled") == [native, portable]
+    assert select_tests("linux", root=root, scope="unbundled") == []
+    assert select_tests("macos", root=root, scope="unbundled") == [native]
     rejected = cli("unbundled")
     assert rejected.returncode == 2 and "unbundled: extraCount: explicit numeric declaration" in rejected.stderr, rejected
     with CASE.assertRaisesRegex(CommandMetadataError, "unbundled: extraCount: explicit numeric declaration"):
@@ -281,7 +301,34 @@ let title = "6 × 4"
             "toggleId": None,
         },
     )
+    # A toggle-only module does not need a numeric fixture. A custom catalog
+    # can register one without generated values and cannot point at a missing test.
+    non_numeric = [row("enable_preview", toggle("preview"))]
+    fixture = Path(portable).name
+    declare("Modules/unbundled", "unbundled", non_numeric)
+    result = linux_runner("unbundled")
+    assert result.returncode == 0 and "executed 0 of 0 scheduled" in result.stdout, result
+    declare("Modules/unbundled", "unbundled", non_numeric, portable_test=fixture)
+    result = linux_runner("unbundled")
+    assert result.returncode == 1 and f"{portable}: expected a tracked portable numeric test" in result.stderr, result
+
+    # Correct declarations and a native-only test are not portable evidence.
     declare("Modules/unbundled", "unbundled", fixed)
+    result = linux_runner("unbundled")
+    assert result.returncode == 1 and "extraCount: expected commandContract.portableNumericTest" in result.stderr, result
+    declare("Modules/unbundled", "unbundled", fixed, portable_test=fixture)
+    write(portable, 'MGT_PLATFORM = "both"')
+    result = linux_runner("unbundled")
+    assert result.returncode == 1 and f"{portable}: expected a tracked portable numeric test" in result.stderr, result
+    git("add", portable)
+    write(portable, 'MGT_PLATFORM = "macos"')
+    result = linux_runner("unbundled")
+    assert result.returncode == 1 and "got platform 'macos'" in result.stderr, result
+    write(portable, 'MGT_PLATFORM = "both"')
+    result = linux_runner("unbundled")
+    assert result.returncode == 0 and f"PASS: {portable}" in result.stdout, result
+    assert select_tests("linux", root=root, scope="unbundled") == [portable]
+    assert select_tests("macos", root=root, scope="unbundled") == [native, portable]
     assert check_scoped_bindings(root, "unbundled") == ["unbundled"]
     accepted = cli("unbundled")
     assert accepted.returncode == 0 and accepted.stdout.strip() == "Checked command and numeric declarations: unbundled", accepted
@@ -292,11 +339,12 @@ let title = "6 × 4"
     wrong = write("Modules/unbundled/module.json", json.dumps(manifest("mistyped")))
     rejected = cli("unbundled")
     assert rejected.returncode == 2 and "must match directory 'unbundled'" in rejected.stderr, rejected
-    wrong.write_text(json.dumps(manifest("unbundled")))
+    wrong.write_text(json.dumps(manifest("unbundled", portable_test=fixture)))
 
     write(
         "tests/test_core_model.py",
         """MGT_PLATFORM = "macos"
+MGT_NATIVE_NUMERIC_COVERAGE = ("core.model", "ok")
 # changed Core model fixture
 """,
     )
@@ -304,6 +352,8 @@ let title = "6 × 4"
     check_plan(fixed_pr, "core")
     assert check_scoped_bindings(root, "core") == ["reference_fixture"]
     assert select_tests("macos", root=root, scope="core") == ["tests/test_core_model.py"]
+    result = linux_runner("core")
+    assert result.returncode == 0 and "PASS: tests/test_core_numeric.py" in result.stdout, result
     accepted = cli("core")
     assert accepted.returncode == 0 and accepted.stdout.strip() == "Checked command and numeric declarations: reference_fixture", accepted
     reference.write_text(reference.read_text().replace("percent: 0 ... 10000", "percent: 0 ... 100"))

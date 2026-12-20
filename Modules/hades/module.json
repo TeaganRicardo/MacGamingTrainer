@@ -5,6 +5,7 @@
   "protocolVersion": 10,
   "commandContract": {
     "metadata": "commands.json",
+    "portableNumericTest": "test_hades_workbench_percent.py",
     "enumName": "HadesCommand",
     "defaultTimeoutSeconds": 30
   },

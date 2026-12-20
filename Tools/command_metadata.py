@@ -18,6 +18,7 @@ class CommandContractSpec:
     metadata: str
     enum_name: str
     default_timeout_seconds: float
+    portable_numeric_test: str | None = None
 
 
 def _positive_seconds(value):
@@ -30,7 +31,7 @@ def parse_command_contract(manifest: dict) -> CommandContractSpec | None:
     raw = manifest["commandContract"]
     if not isinstance(raw, dict):
         raise CommandMetadataError("commandContract must be an object.")
-    extra = set(raw) - {"metadata", "enumName", "defaultTimeoutSeconds"}
+    extra = set(raw) - {"metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest"}
     if extra:
         raise CommandMetadataError(f'commandContract contains unknown keys: {", ".join(sorted(extra))}.')
     metadata = raw.get("metadata")
@@ -46,7 +47,12 @@ def parse_command_contract(manifest: dict) -> CommandContractSpec | None:
     timeout = raw.get("defaultTimeoutSeconds", 6.0)
     if not _positive_seconds(timeout):
         raise CommandMetadataError("commandContract.defaultTimeoutSeconds must be a finite positive number.")
-    return CommandContractSpec(metadata, enum_name, float(timeout))
+    portable_test = raw.get("portableNumericTest")
+    if "portableNumericTest" in raw and (
+        not isinstance(portable_test, str) or not re.fullmatch(r"test_[A-Za-z0-9_]+\.py", portable_test)
+    ):
+        raise CommandMetadataError("commandContract.portableNumericTest must name a test_*.py entry point in its own scope.")
+    return CommandContractSpec(metadata, enum_name, float(timeout), portable_test)
 
 
 def read_json(path: Path):

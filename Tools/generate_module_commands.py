@@ -250,7 +250,32 @@ def generated_output_path(path: Path, manifest: dict, spec: CommandContractSpec)
     return frontend / "Generated" / f"{spec.enum_name}.generated.swift"
 
 
-def check_scoped_bindings(root: Path, scope: str) -> list[str]:
+def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec: CommandContractSpec) -> None:
+    # Generated value rows cannot opt out. Hand-built catalogs register the
+    # existing fixture that enumerates their own declarations.
+    if spec.portable_numeric_test is None:
+        values = [
+            control["id"]
+            for row in load_command_rows(manifest)
+            for control in row.get("controls", ())
+            if control["kind"] == "value"
+        ]
+        if values:
+            raise CommandMetadataError(
+                f"{', '.join(values)}: expected commandContract.portableNumericTest, got no portable numeric fixture."
+            )
+        return
+    from test_platform import platform_for_test, tracked_tests
+    parent = "tests" if scope == "core" else f"Modules/{scope}/tests"
+    test = f"{parent}/{spec.portable_numeric_test}"
+    if test not in tracked_tests(root, scope):
+        raise CommandMetadataError(f"{test}: expected a tracked portable numeric test in {scope}, got no tracked entry point.")
+    platform = platform_for_test(root / test)
+    if platform not in ("linux", "both"):
+        raise CommandMetadataError(f"{test}: expected a portable numeric test, got platform {platform!r}.")
+
+
+def check_scoped_bindings(root: Path, scope: str, *, require_portable_numeric: bool = False) -> list[str]:
     """Run in every selected portable scope; Reference belongs to Core, not app.json."""
     targets = []
     if scope in ("core", "all"):
@@ -283,6 +308,9 @@ def check_scoped_bindings(root: Path, scope: str) -> list[str]:
                     f"{target.relative_to(root)}:{number}: generated binding mismatch; "
                     f"expected {want!r}, got {found!r}."
                 )
+            if require_portable_numeric:
+                owner = "core" if path == root / "ContractFixtures/reference_module/module.json" else identity
+                check_portable_numeric_fixture(root, owner, path, spec)
         except (OSError, CommandMetadataError) as error:
             raise CommandMetadataError(f"{identity}: {error}") from error
     return [identity for identity, _ in targets]
@@ -297,13 +325,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--check", action="store_true", help="Verify checked-in files match rendered output.")
     parser.add_argument("--scope", help="when checking, select core (Reference), all, or one discovered module.")
+    parser.add_argument("--require-portable-numeric", action="store_true",
+                        help="also verify registered portable numeric tests in the selected scope")
     args = parser.parse_args(argv)
+    if args.require_portable_numeric and args.scope is None:
+        parser.error("--require-portable-numeric requires --check --scope")
 
     try:
         if args.scope is not None:
             if not args.check or args.all or args.game_id or args.output:
                 parser.error("--scope requires --check without other arguments.")
-            selected = check_scoped_bindings(ROOT, args.scope)
+            selected = check_scoped_bindings(ROOT, args.scope, require_portable_numeric=args.require_portable_numeric)
             print(f"Checked command and numeric declarations: {', '.join(selected)}")
             return 0
         if args.all or args.check:

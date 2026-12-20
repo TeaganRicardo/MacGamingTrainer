@@ -5,6 +5,7 @@
   "protocolVersion": 3,
   "commandContract": {
     "metadata": "commands.json",
+    "portableNumericTest": "test_deadcells_workbench_percent.py",
     "enumName": "DeadCellsCommand",
     "defaultTimeoutSeconds": 6.0
   },
