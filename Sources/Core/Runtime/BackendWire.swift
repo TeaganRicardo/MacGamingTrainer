@@ -566,29 +566,35 @@ final class BackendFileChannel: Sendable {
 }
 
 
+package enum BackendManagementCommand: String {
+    case listProfiles = "list_profiles", saveProfile = "save_profile"
+    case loadProfile = "load_profile", deleteProfile = "delete_profile"
+    case diagnostics
+}
+
 /// Game-neutral metadata. The shortcut layout belongs to its own versioned
 /// contract; transporting it must not discard a future layout's fields.
-struct BackendProfileEntry: Codable {
-    let id: String
-    let name: String
-    let updatedAt: String
-    let newerSchemaVersion: String?
-    let newerPayloadVersion: String?
+package struct BackendProfileEntry: Codable {
+    package let id: String
+    package let name: String
+    package let updatedAt: String
+    package let newerSchemaVersion: String?
+    package let newerPayloadVersion: String?
     let shortcuts: BackendFields?
 }
 
-struct BackendProfileInventory: Codable {
-    let profiles: [BackendProfileEntry]
+package struct BackendProfileInventory: Codable {
+    package let profiles: [BackendProfileEntry]
 }
 
-struct BackendDiagnosticCheck: Codable {
-    let id: String
-    let name: String
-    let nameArguments: [String]?
-    let ok: Bool
-    let detail: String
-    let detailArguments: [String]?
-    let status: String?
+package struct BackendDiagnosticCheck: Codable {
+    package let id: String
+    package let name: String
+    package let nameArguments: [String]?
+    package let ok: Bool
+    package let detail: String
+    package let detailArguments: [String]?
+    package let status: String?
 }
 
 struct BackendDiagnosticReport<State: Codable>: Codable {
