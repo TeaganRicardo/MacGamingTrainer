@@ -31,7 +31,9 @@ def parse_command_contract(manifest: dict) -> CommandContractSpec | None:
     raw = manifest["commandContract"]
     if not isinstance(raw, dict):
         raise CommandMetadataError("commandContract must be an object.")
-    extra = set(raw) - {"metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest"}
+    extra = set(raw) - {
+        "metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest", "sharedNumericEditorInventory",
+    }
     if extra:
         raise CommandMetadataError(f'commandContract contains unknown keys: {", ".join(sorted(extra))}.')
     metadata = raw.get("metadata")

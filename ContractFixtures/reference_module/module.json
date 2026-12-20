@@ -6,6 +6,10 @@
   "commandContract": {
     "metadata": "commands.json",
     "portableNumericTest": "test_reference_swift_worker.py",
+    "sharedNumericEditorInventory": {
+      "ReferenceFixtureTypes.swift": {"TrainerPercentField": 1},
+      "Views/ReferenceFixtureValuesSection.swift": {"TrainerCounterMetricCard": 2}
+    },
     "enumName": "ReferenceFixtureCommand",
     "defaultTimeoutSeconds": 6.0
   },
