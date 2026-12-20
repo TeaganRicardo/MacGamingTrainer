@@ -95,7 +95,8 @@ if buildApp {
     let portable = ["Runtime/TrainerJSON.swift", "Runtime/BackendWire.swift",
                     "Runtime/BackendProcess.swift", "Runtime/TrainerTargetExecutable.swift",
                     "Runtime/TrainerDeferredReadinessGate.swift", "Runtime/TrainerDesiredIntents.swift",
-                    "Input/TrainerJSONNumericInput.swift"]
+                    "Input/TrainerJSONNumericInput.swift", "Host/TrainerModuleResources.swift",
+                    "Host/TrainerPresentationLanguage.swift"]
     func entries(in directory: String) throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(directory).path)
     }
