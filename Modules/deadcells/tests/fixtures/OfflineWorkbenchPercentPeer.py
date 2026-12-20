@@ -5,8 +5,8 @@ import os
 from pathlib import Path
 import sys
 
-initial = {"movementSpeed": 1.125, "damageMultiplier": 2.675, "cellsMultiplier": 1}
-profile = {"movementSpeed": 1.12, "damageMultiplier": 2.67, "cellsMultiplier": 1}
+initial = {"gameSpeed": 1.0, "movementSpeed": 1.125, "damageMultiplier": 2.675, "cellsMultiplier": 1}
+profile = {"gameSpeed": 2.0, "movementSpeed": 1.12, "damageMultiplier": 2.67, "cellsMultiplier": 1}
 desired = dict(initial)
 requests = Path(__file__).with_name("numeric-requests.jsonl")
 assert sys.argv[1:] == ['--game', 'deadcells']
