@@ -295,6 +295,16 @@ final class Hades2Worker: WorkerAdapter {
         }
     }
 
+    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+        if request.command.hasPrefix("core.save."), let saves {
+            errorState = nil
+            replyReplayed()
+            defer { saves.codec.finishRequest() }
+            return try saves.worker.service.managementReply(request.command, fields: request.params)
+        }
+        return try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+    }
+
     func dispatch(_ command: String, params: Object, requestID: String) throws -> WorkerReply {
         errorState = nil
         if let saves, command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {

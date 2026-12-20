@@ -360,6 +360,36 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     assert conflict["error"]["code"] == explicit["error"]["code"] == "duplicate_conflict"
     assert missing["ok"] and rejected["error"]["code"] == "invalid_request"
 
+    # A Host-style flat Save request must retain its command-specific null,
+    # integer-token and unknown-field rules through the real worker process.
+    invalid_saves = [
+        ("list", {"extra": None}), ("backup", {"name": False}),
+        ("rename", {"snapshotId": "id", "name": "bad/name"}),
+        ("set_retention", {"maxCount": 1.0, "maxBytes": 4000}),
+        ("set_retention", {"maxCount": True, "maxBytes": 4000}),
+        ("set_retention", {"maxCount": 1, "maxBytes": 2**64-1}),
+        ("protect", {"snapshotId": "id", "protected": 1}),
+        ("delete", {"snapshotId": ""}), ("open_folder", {"snapshotId": 1}),
+        ("restore", {"snapshotId": "id", "preserveCurrent": None}),
+        ("cancel_staged", {"snapshotId": None}), ("apply_staged", {"snapshotId": None}),
+    ]
+    saves = [{"id": f"bad-{i}", "command": "core.save." + command, "params": params}
+             for i, (command, params) in enumerate(invalid_saves)]
+    saves += [
+        {"id": "root", "command": "core.save.open_folder", "params": {"snapshotId": None}},
+        {"id": "absent", "command": "core.save.open_folder"},
+        {"id": "policy", "command": "core.save.set_retention",
+         "params": {"maxCount": 3, "maxBytes": 2**53 - 1, "ignored": None}},
+        {"id": "list", "command": "core.save.list"},
+    ]
+    results = worker_exchange(worker, manifest, root / "save-wire", saves)
+    for reply in results[:len(invalid_saves)]:
+        assert not reply["ok"] and reply["error"]["code"] == "invalid_request", reply
+    folder, absent, policy, listing = results[len(invalid_saves):]
+    assert folder["result"]["folder"] == absent["result"]["folder"]
+    assert policy["result"]["operation"]["maxBytes"] == listing["result"]["retention"]["maxBytes"] == 2**53 - 1
+    print("reference_typed_save_requests_ok")
+
     # The adapter applies the command but returns a result the router cannot encode.
     # Reusing the request ID must settle from the receipt, not reset a later edit.
     unencodable = {"id": "unencodable", "command": "set_gold", "params": {"value": 72, "probe": "unencodable"}}
