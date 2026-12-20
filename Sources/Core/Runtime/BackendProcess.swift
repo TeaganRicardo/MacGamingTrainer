@@ -170,12 +170,13 @@ final class BackendProcess {
         }, completion: completion)
     }
 
-    func send(id: String, command: String, params: [String: Any], typedParameters: BackendTypedParameters?,
+    func send(id: String, command: String, body: BackendRequestBody,
               completion: @escaping @MainActor @Sendable (SendFailure?) -> Void) {
-        if let typedParameters {
-            send(preparingFrame: { { try $0.frame(typedParameters.encode(id, command), id: id) } }, completion: completion)
-        } else {
-            send(["id": id, "command": command, "params": params], completion: completion)
+        switch body {
+        case .typed(let parameters):
+            send(preparingFrame: { { try $0.frame(parameters.encode(id, command), id: id) } }, completion: completion)
+        case .legacy(let parameters):
+            send(["id": id, "command": command, "params": parameters], completion: completion)
         }
     }
 

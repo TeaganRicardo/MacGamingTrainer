@@ -419,8 +419,7 @@ package final class TrainerBackendSession {
         var dispatchedID: String?
         client.send(
             command,
-            params: params,
-            typedParameters: typedParameters,
+            body: typedParameters.map(BackendRequestBody.typed) ?? .legacy(params),
             operation: operation,
             operationArguments: operationArguments,
             coalesceKey: coalesceKey,

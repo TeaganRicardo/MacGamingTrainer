@@ -57,7 +57,7 @@ assert 4096 <= inline_bytes <= 1_048_576
 def read_request(line):
     envelope = json.loads(line)
     if envelope.get("type") != "mgt.file":
-        return envelope
+        return envelope, False
     assert set(envelope) == {"type", "id", "file", "bytes"}
     assert re.fullmatch(r"payload-[0-9a-f]{32}\.json", envelope["file"])
     path = directory / envelope["file"]
@@ -66,7 +66,7 @@ def read_request(line):
     path.unlink()
     request = json.loads(payload)
     assert request["id"] == envelope["id"]
-    return request
+    return request, True
 
 
 def send_payload(payload, request_id):
@@ -92,7 +92,7 @@ def send_reply(reply):
 
 mode = Path(__file__).name
 if mode in {"invalid-duplicate-inline.py", "invalid-duplicate-file.py", "invalid-file-length.py"}:
-    request_id = read_request(sys.stdin.buffer.readline())["id"]
+    request_id = read_request(sys.stdin.buffer.readline())[0]["id"]
     prefix = json.dumps({"type": "result", "id": request_id, "protocolVersion": 6,
                          "moduleProtocolVersion": 1, "gameID": "fixture", "ok": True})[:-1].encode()
     if mode == "invalid-duplicate-inline.py":
@@ -112,9 +112,12 @@ if mode in {"invalid-duplicate-inline.py", "invalid-duplicate-file.py", "invalid
 
 
 for calls, line in enumerate(sys.stdin.buffer, start=1):
-    request = read_request(line)
+    request, file_backed = read_request(line)
     params = request["params"]
     result = {"payload": params.get("payload"), "calls": calls}
+    if request["command"].startswith("core.save."):
+        result["received"] = params
+        result["fileBacked"] = file_backed
     if "numbers" in params:
         result["numbers"] = params["numbers"]
         result["numberBits"] = [format(struct.unpack(">Q", struct.pack(">d", value))[0], "x")
