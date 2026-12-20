@@ -1,14 +1,34 @@
 import SwiftUI
+import Observation
+
+/// Presentation only: identify the exact button awaiting its own reply.
+@MainActor @Observable
+package final class TrainerMetricLockRequests<Key: Hashable> {
+    private var requests: [Key: (owner: UInt64, id: UUID)] = [:]
+
+    package init() {}
+
+    package func contains(_ key: Key, owner: UInt64) -> Bool { requests[key]?.owner == owner }
+
+    package func begin(_ key: Key, owner: UInt64) -> () -> Void {
+        let id = UUID()
+        requests[key] = (owner, id)
+        return { [weak self] in
+            guard self?.requests[key]?.id == id else { return }
+            self?.requests.removeValue(forKey: key)
+        }
+    }
+}
 
 /// A named feature can share the header with a numeric value without implying a fixed target.
 package struct TrainerMetricFeatureLock: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let title: String
-    let state: TrainerFeatureControlState
+    let state: TrainerFeaturePresentation
     let help: String
     let action: () -> Void
 
-    package init(title: String, state: TrainerFeatureControlState, help: String, action: @escaping () -> Void) {
+    package init(title: String, state: TrainerFeaturePresentation, help: String, action: @escaping () -> Void) {
         self.title = title
         self.state = state
         self.help = help
@@ -16,10 +36,11 @@ package struct TrainerMetricFeatureLock: View {
     }
 
     package var body: some View {
-        let hint = [title, help, state.helpText].filter { !$0.isEmpty }.joined(separator: "\n")
-        TrainerLockButton(title: title, locked: state.isOn, enabled: state.isInteractive, action: action)
+        let hint = [title, help, state.helpText(using: localization)].filter { !$0.isEmpty }.joined(separator: "\n")
+        TrainerLockButton(title: title, locked: state.enabled, enabled: state.isInteractive, action: action)
+            .environment(\.trainerLockAwaitingEffect, state.supported && state.enabled && state.phase != .active)
             .accessibilityLabel(Text(verbatim: title))
-            .accessibilityValue(Text(verbatim: localization.string(state.isOn ? "host.metricLock.selected" : "host.metricLock.notSelected")))
+            .accessibilityValue(Text(verbatim: localization.string(state.enabled ? "host.metricLock.selected" : "host.metricLock.notSelected")))
             .accessibilityHint(Text(verbatim: hint))
             .help(hint)
     }

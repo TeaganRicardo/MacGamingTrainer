@@ -41,6 +41,8 @@ struct HadesValuesSection: View {
                         locked: observesHero && model.values.healthLocked, editable: model.canMutate,
                         onLock: { model.lockHealth(!model.values.healthLocked) }
                     )
+                    .environment(\.trainerLockAwaitingEffect, (!observesHero && model.values.healthLocked)
+                        || (!model.values.healthLocked && model.values.lockRequests.contains(.health, owner: model.runtimeOwnerGeneration)))
                     TrainerAmountMetricCard(
                         title: text("hades.money"), icon: HadesCheatCatalog.definition(id: "money")!.icon, tint: .yellow,
                         text: draft(.value(.money)), focus: $focusedField, focusValue: .value(.money),
@@ -49,6 +51,8 @@ struct HadesValuesSection: View {
                         onLock: { model.lockMoney(!model.values.moneyLocked) },
                         onCommit: model.workbenchCompletion(.value(.money), localization: localization)
                     )
+                    .environment(\.trainerLockAwaitingEffect, (!observesHero && model.values.moneyLocked)
+                        || (!model.values.moneyLocked && model.values.lockRequests.contains(.money, owner: model.runtimeOwnerGeneration)))
                     TrainerAmountMetricCard(
                         title: text("hades.rerolls"), icon: HadesCheatCatalog.definition(id: "rerolls")!.icon, tint: theme.accent,
                         text: draft(.value(.rerolls)), focus: $focusedField, focusValue: .value(.rerolls),
@@ -57,6 +61,8 @@ struct HadesValuesSection: View {
                         onLock: { model.lockRerolls(!model.values.rerollsLocked) },
                         onCommit: model.workbenchCompletion(.value(.rerolls), localization: localization)
                     )
+                    .environment(\.trainerLockAwaitingEffect, (!observesHero && model.values.rerollsLocked)
+                        || (!model.values.rerollsLocked && model.values.lockRequests.contains(.rerolls, owner: model.runtimeOwnerGeneration)))
                     let gaugeFeature = HadesFeature.fullGodGauge
                     TrainerCounterMetricCard(
                         title: text("hades.godGauge"), icon: HadesCheatCatalog.definition(id: "godGauge")!.icon, tint: theme.accent,
@@ -64,7 +70,7 @@ struct HadesValuesSection: View {
                         detail: nil,
                         feature: TrainerMetricFeatureLock(
                             title: text(gaugeFeature.key),
-                            state: model.featurePresentation(gaugeFeature).trainerControlState(using: theme, localization: localization),
+                            state: model.featurePresentation(gaugeFeature),
                             help: text(gaugeFeature.helpKey)
                         ) {
                             model.setFeature(gaugeFeature, value: !model.settings.isEnabled(gaugeFeature))
@@ -88,7 +94,6 @@ struct HadesValuesSection: View {
                 }
             }
         }
-        .environment(\.trainerOpenLockTint, theme.accent)
         .trainerSectionTarget(HadesWorkbenchSection.values.id)
         .trainerObservedDrafts($drafts, observed: observedRuntimeDrafts, focused: model.connected && model.heroReady ? focusedField : nil)
         .trainerObservedDrafts($drafts, observed: observedFeatureDrafts, focused: focusedField)

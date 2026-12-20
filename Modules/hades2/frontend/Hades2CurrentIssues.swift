@@ -47,6 +47,39 @@ extension Hades2TrainerModel {
         return issues
     }
 
+    // Current Issues and Values must agree on whether the requested target is live.
+    func statLockAwaitingEffect(_ id: String) -> Bool {
+        guard let target = values.desiredLocks.stats[id] else { return false }
+        let hasReading = !Self.relativeStats.contains(id) || values.observedStatPercents[id] != nil
+        return !connected || !hasReading || !isStatLocked(id) || values.observedStatTargets[id] != target
+    }
+
+    func vitalLockAwaitingEffect(_ id: String) -> Bool {
+        guard let target = values.desiredLocks.vitals[id], let current = target["current"] else { return false }
+        let actual: (Bool, Double?, Double?)
+        switch id {
+        case "health": actual = (values.healthLocked, values.health, values.maxHealth)
+        case "mana": actual = (values.manaLocked, values.mana, values.maxMana)
+        case "armor": actual = (values.armorLocked, values.armor, nil)
+        default: return true
+        }
+        return !connected || !actual.0 || actual.1 != current || actual.2 != target["max"]
+    }
+
+    var moneyLockAwaitingEffect: Bool {
+        guard let target = values.desiredLocks.resources["Money"] else { return false }
+        return !connected || !values.moneyLocked || values.money != target
+    }
+
+    var rerollLockAwaitingEffect: Bool {
+        guard let target = values.desiredLocks.rerolls else { return false }
+        return !connected || !values.rerollsLocked || values.rerolls != target
+    }
+
+    var biomeLockAwaitingEffect: Bool {
+        values.desiredLocks.biomeTime && (!connected || !values.biomeTimeLocked)
+    }
+
     private var pendingLockIssues: [TrainerCurrentIssue] {
         var issues: [TrainerCurrentIssue] = []
         func number(_ value: Double) -> String { String(format: "%g", value) }
@@ -59,8 +92,7 @@ extension Hades2TrainerModel {
         }
         for (id, target) in values.desiredLocks.stats.sorted(by: { $0.key < $1.key }) {
             let stat = Hades2BoonStat(rawValue: id)
-            let hasReading = !Self.relativeStats.contains(id) || values.observedStatPercents[id] != nil
-            if connected && hasReading && isStatLocked(id) && values.observedStatTargets[id] == target { continue }
+            guard statLockAwaitingEffect(id) else { continue }
             let title = TrainerTextToken(key: "hades2.stat.\(id)")
             if stat?.usesSeconds == true {
                 append("stat.\(id)", title: title, value: number(target), key: "hades2.lock.pendingSeconds")
@@ -70,22 +102,17 @@ extension Hades2TrainerModel {
                 append("stat.\(id)", title: title, value: number(target) + (id == "manaRegen" ? "/s" : ""))
             }
         }
-        let vitals: [String: (Bool, Double?, Double?)] = [
-            "health": (values.healthLocked, values.health, values.maxHealth), "mana": (values.manaLocked, values.mana, values.maxMana),
-            "armor": (values.armorLocked, values.armor, nil),
-        ]
         for (id, target) in values.desiredLocks.vitals.sorted(by: { $0.key < $1.key }) {
             guard let current = target["current"] else { continue }
-            let actual = vitals[id]
-            if connected && actual?.0 == true && actual?.1 == current && actual?.2 == target["max"] { continue }
+            guard vitalLockAwaitingEffect(id) else { continue }
             let value = target["max"].map { number(current) + " / " + number($0) } ?? number(current)
             append("vital.\(id)", title: TrainerTextToken(key: "hades2.vital.\(id)"), value: value)
         }
         for (id, target) in values.desiredLocks.resources.sorted(by: { $0.key < $1.key }) {
             let actual = materials.resources.first { $0.id == id }
-            let active = id == "Money" ? values.moneyLocked : actual?.locked == true
-            let count = id == "Money" ? values.money : actual?.count
-            if connected && active && count == target { continue }
+            if id == "Money" {
+                guard moneyLockAwaitingEffect else { continue }
+            } else if connected && actual?.locked == true && actual?.count == target { continue }
             let title: TrainerTextToken
             if id == "Money" {
                 title = TrainerTextToken(key: "hades2.vital.runGold")
@@ -102,10 +129,10 @@ extension Hades2TrainerModel {
             if connected && actual?.locked == true && actual?.count == target { continue }
             append("element.\(id)", title: TrainerTextToken(key: "hades2.element.\(id)"), value: number(target))
         }
-        if let target = values.desiredLocks.rerolls, !connected || !values.rerollsLocked || values.rerolls != target {
+        if let target = values.desiredLocks.rerolls, rerollLockAwaitingEffect {
             append("rerolls", title: TrainerTextToken(key: "hades2.metric.rerolls"), value: number(target))
         }
-        if values.desiredLocks.biomeTime && (!connected || !values.biomeTimeLocked) {
+        if biomeLockAwaitingEffect {
             issues.append(TrainerCurrentIssue(id: "pendingLock.biomeTime",
                 text: TrainerTextToken(key: "hades2.lock.pendingFreeze"),
                 title: TrainerTextToken(key: "hades2.metric.biomeTime")))

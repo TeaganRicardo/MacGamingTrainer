@@ -28,7 +28,6 @@ struct Hades2ValuesSection: View {
         } content: {
             sessionStatsPanel
         }
-        .environment(\.trainerOpenLockTint, theme.accent)
         .trainerSectionTarget(Hades2WorkbenchSection.values.id)
         .environment(\.trainerDraftGeneration, model.editGeneration)
         .onChange(of: connectionSnapshot, initial: true) { _, snapshot in
@@ -177,6 +176,8 @@ struct Hades2ValuesSection: View {
         ) {
             model.lockVital("armor", locked: !model.values.armorLocked)
         }
+        .environment(\.trainerLockAwaitingEffect, model.vitalLockAwaitingEffect("armor")
+            || (!model.values.armorLocked && model.values.lockRequests.contains(.vital("armor"), owner: model.editGeneration)))
         editableAmountMetric(
             text("hades2.vital.runGold"), icon: Hades2CheatCatalog.definition(id: "runGold")!.icon, text: draft(.coins), focus: .coins,
             color: theme.metricTint(.currency), locked: model.values.moneyLocked, enabled: model.canEditRunGold,
@@ -185,6 +186,8 @@ struct Hades2ValuesSection: View {
         ) {
             model.lockResource("Money", locked: !model.values.moneyLocked)
         }
+        .environment(\.trainerLockAwaitingEffect, model.moneyLockAwaitingEffect
+            || (!model.values.moneyLocked && model.values.lockRequests.contains(.money, owner: model.editGeneration)))
         .environment(
             \.trainerUnavailableFieldHelp,
             model.resourceEditUnavailableReason.map { localization.string($0) }
@@ -212,6 +215,8 @@ struct Hades2ValuesSection: View {
             ) {
                 model.lockRerolls(!model.values.rerollsLocked)
             }
+            .environment(\.trainerLockAwaitingEffect, model.rerollLockAwaitingEffect
+            || (!model.values.rerollsLocked && model.values.lockRequests.contains(.rerolls, owner: model.editGeneration)))
         case .spellCharge:
             editableCounterMetric(
                 text(metric.titleKey), icon: metric.icon, text: draft(.spellCharge),
@@ -232,6 +237,8 @@ struct Hades2ValuesSection: View {
             ) {
                 model.lockBiomeTime(!model.values.biomeTimeLocked)
             }
+            .environment(\.trainerLockAwaitingEffect, model.biomeLockAwaitingEffect
+            || (!model.values.biomeTimeLocked && model.values.lockRequests.contains(.biomeTime, owner: model.editGeneration)))
         case let .stat(stat):
             editableStatMetric(
                 stat: stat, text: draft(.stat(stat)), focus: .stat(stat), locked: model.isStatLocked(stat)
@@ -302,6 +309,8 @@ struct Hades2ValuesSection: View {
             maximumObserved: model.vitalValue(vital, field: "max") != nil,
             onLock: { model.lockVital(vital, locked: !locked) }
         )
+        .environment(\.trainerLockAwaitingEffect, model.vitalLockAwaitingEffect(vital)
+            || (!locked && model.values.lockRequests.contains(.vital(vital), owner: model.editGeneration)))
         .environment(\.trainerUnavailableFieldHelp, text("hades2.workbench.unavailable"))
     }
 
@@ -380,6 +389,8 @@ struct Hades2ValuesSection: View {
             onLock: { model.lockStat(stat, locked: !locked) },
             onCommit: model.textCompletion(.stat(stat), localization: localization)
         )
+        .environment(\.trainerLockAwaitingEffect, model.statLockAwaitingEffect(stat)
+            || (!locked && model.values.lockRequests.contains(.stat(stat), owner: model.editGeneration)))
         .environment(\.trainerUnavailableFieldHelp, statUnavailableHelp(stat))
         if Hades2TrainerModel.relativeStats.contains(stat) {
             let detail = localization.string("hades2.stat.measurement", arguments: [reading ?? "—"])

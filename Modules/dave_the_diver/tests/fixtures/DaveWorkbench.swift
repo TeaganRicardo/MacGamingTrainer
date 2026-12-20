@@ -50,6 +50,14 @@ struct DaveWorkbenchFixture {
 
     static func main() throws {
         try percentFields()
+        let requests = TrainerMetricLockRequests<DaveValue>()
+        let old = requests.begin(.gold, owner: 1)
+        precondition(requests.contains(.gold, owner: 1) && !requests.contains(.bei, owner: 1))
+        let current = requests.begin(.gold, owner: 2)
+        old()
+        precondition(!requests.contains(.gold, owner: 1) && requests.contains(.gold, owner: 2))
+        current()
+        precondition(!requests.contains(.gold, owner: 2))
         NSApplication.shared.setActivationPolicy(.prohibited)
         enableNativeAccessibility()
         let home = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -345,11 +353,42 @@ struct DaveWorkbenchFixture {
             }
         }
         precondition(!model.connected && model.valueReason(.oxygenLevel) != nil)
+        verifyPaint(in: section, name: strings.string("daveTheDiver.feature.oxygen"), expected: .neutral)
         precondition(featureLock("oxygen")?.press() == true)
         let feature = DaveTheDiverCheats.catalog.definition(id: "oxygen")!
         wait("Offline selection acknowledged") { model.switches["oxygen"]?.desired == true }
         wait("Selected oxygen lock") { featureLock("oxygen")?.valueText == strings.string("host.metricLock.selected") }
         precondition(model.featurePresentation(feature).tint(using: .standard) == TrainerTheme.standard.warning)
+        verifyPaint(in: section, name: strings.string("daveTheDiver.feature.oxygen"), expected: .orange)
+    }
+
+    enum LockPaint { case neutral, orange, purple }
+
+    // Sample only the production padlock's AX frame, not the metric's colorful icon.
+    static func verifyPaint(in host: NSView, name: String, expected: LockPaint) {
+        wait("Incorrect rendered lock color: \(name), expected \(expected)") {
+            host.layoutSubtreeIfNeeded()
+            guard let window = host.window, let control = namedNativeControl(host, role: "AXButton", name: name) else { return false }
+            let rect = host.convert(window.convertFromScreen(control.frame), from: nil).integral
+            guard !rect.isEmpty, host.bounds.contains(rect),
+                  let bitmap = host.bitmapImageRepForCachingDisplay(in: rect) else { return false }
+            host.cacheDisplay(in: rect, to: bitmap)
+            var purple = 0, orange = 0, neutral = 0
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide {
+                    guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), pixel.alphaComponent > 0.4 else { continue }
+                    let r = pixel.redComponent, g = pixel.greenComponent, b = pixel.blueComponent
+                    if b - r > 0.10 && r - g > 0.04 { purple += 1 }
+                    if r - g > 0.15 && g - b > 0.14 { orange += 1 }
+                    if max(r, max(g, b)) - min(r, min(g, b)) < 0.06 { neutral += 1 }
+                }
+            }
+            switch expected {
+            case .neutral: return neutral >= 4 && purple < 4 && orange < 4
+            case .orange: return orange >= 4 && purple < 4
+            case .purple: return purple >= 4 && orange < 4
+            }
+        }
     }
 
     static func verifySections(_ model: DaveTheDiverModel, _ strings: TrainerLocalizationStore,
@@ -394,6 +433,8 @@ struct DaveWorkbenchFixture {
             window.close()
         }
         expanded.layoutSubtreeIfNeeded()
+        verifyPaint(in: expanded, name: strings.string("daveTheDiver.feature.oxygen"), expected: .purple)
+        verifyPaint(in: expanded, name: strings.string("host.unlockValue", arguments: [DaveValue.gold.definition.label.resolve(using: strings)]), expected: .purple)
         let fields = inputs(expanded)
         let centers = fields.map { $0.convert($0.bounds, to: expanded).midY }.sorted()
         precondition(centers.count == 29)

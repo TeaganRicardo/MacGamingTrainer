@@ -37,6 +37,12 @@ extension Hades2TrainerModel {
     func lockResource(_ resource: String, locked: Bool) {
         guard resource == "Money" ? canSetResource && !(locked && settings.infiniteMoney) : canUseMaterialEditor else { return }
         guard resource == "Money" || materials.resources.contains(where: { $0.id == resource }) else { return }
-        send(.lockResource(resource: resource, locked: locked), title: locked ? "hades2.op.lockResource" : "hades2.op.unlockResource")
+        let request = Hades2Request.lockResource(resource: resource, locked: locked)
+        let title = locked ? "hades2.op.lockResource" : "hades2.op.unlockResource"
+        if resource == "Money" {
+            sendMetricLock(request, .money, selecting: locked, title: title)
+        } else {
+            send(request, title: title)
+        }
     }
 }

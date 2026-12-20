@@ -6,6 +6,7 @@ import TrainerCore
 @Observable
 final class HadesHeroValues {
     var numericControlsExpanded = false
+    let lockRequests = TrainerMetricLockRequests<HadesHeroValue>()
 
     private(set) var invincible = false
     /// Last observed Hero values; live readiness is tracked separately. Nil means no observation.
@@ -180,27 +181,21 @@ extension HadesModel {
         )
     }
 
+    private func sendMetricLock(_ request: HadesRequest, field: HadesHeroValue, selecting: Bool) {
+        let finish = selecting ? values.lockRequests.begin(field, owner: runtimeOwnerGeneration) : nil
+        let sent = sendToHero(request, target: target, operation: "hades.values", completion: { _ in finish?() })
+        if !sent { finish?() }
+    }
+
     func lockHealth(_ locked: Bool) {
-        sendToHero(
-            .lockVital(vital: "health", locked: locked),
-            target: target,
-            operation: "hades.values"
-        )
+        sendMetricLock(.lockVital(vital: "health", locked: locked), field: .health, selecting: locked)
     }
     func lockMoney(_ locked: Bool) {
         guard !(locked && settings.isEnabled(.infiniteMoney)) else { return }
-        sendToHero(
-            .lockResource(resource: "Money", locked: locked),
-            target: target,
-            operation: "hades.values"
-        )
+        sendMetricLock(.lockResource(resource: "Money", locked: locked), field: .money, selecting: locked)
     }
     func lockRerolls(_ locked: Bool) {
         guard !(locked && settings.isEnabled(.infiniteRerolls)) else { return }
-        sendToHero(
-            .lockRerolls(locked: locked),
-            target: target,
-            operation: "hades.values"
-        )
+        sendMetricLock(.lockRerolls(locked: locked), field: .rerolls, selecting: locked)
     }
 }

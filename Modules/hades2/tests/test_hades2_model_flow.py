@@ -1792,6 +1792,8 @@ struct Main {
         check(!model.feedbackDetailsPresented, "stale notice opened details after collapse")
 
         model.applyBackendPayload(["desiredLocks": ["rerolls": 20]])
+        check(model.rerollLockAwaitingEffect && !model.moneyLockAwaitingEffect,
+              "a pending fixed reroll target must not recolor unrelated numeric locks")
         _ = nextNotice("hades2.receipt.completed")
         check(model.errorText.key.isEmpty && !model.currentIssues.contains { $0.id == "operation" },
               "successful action retained a previous known refusal in Current Issues")
