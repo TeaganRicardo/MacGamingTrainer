@@ -1,0 +1,282 @@
+import Foundation
+import XCTest
+@testable import TrainerCore
+
+private let transportRequestTimeout: TimeInterval = 6.0
+private let transportWaitBudget: TimeInterval = 4.0
+
+@MainActor
+private func transportWait(_ seconds: TimeInterval, _ predicate: () -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if predicate() { return true }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    return predicate()
+}
+
+@MainActor
+private final class Probe {
+    let client: BackendClient
+    var replies: [String] = []
+    var failures: [BackendFailure] = []
+    var mismatches: [BackendFailure] = []
+    var terminations: [Int32] = []
+    var completions: [String: [Bool]] = [:]
+
+    init(worker: URL, game: String, maxBuffer: Int = 1_048_576, queueDepth: Int = 64) throws {
+        let process = BackendProcess(
+            executableURL: URL(fileURLWithPath: "/usr/bin/env"),
+            argumentsPrefix: ["python3", "-u"],
+            maxStdoutBufferBytes: maxBuffer,
+            forceKillDelay: 0.10
+        )
+        client = BackendClient(process: process, maxQueueDepth: queueDepth)
+        try client.start(
+            scriptURL: worker,
+            expectation: BackendProtocolExpectation(gameID: game, hostProtocolVersion: 6, moduleProtocolVersion: 1),
+            onRequestStarted: { _, _ in },
+            onReply: { [weak self] reply in self?.replies.append(reply.command) },
+            onProtocolMismatch: { [weak self] failure in self?.mismatches.append(failure) },
+            onStderr: { _ in },
+            onLog: { _ in },
+            onTermination: { [weak self] status, _ in self?.terminations.append(status) },
+            onClientError: { [weak self] failure, _ in self?.failures.append(failure) }
+        )
+    }
+
+    func send(_ command: String, timeout: TimeInterval = transportRequestTimeout, completion: ((Bool) -> Void)? = nil) {
+        client.send(command, operation: command, timeout: timeout, completion: completion)
+    }
+
+    func stopAndWait() async {
+        client.stop()
+        _ = await transportWait(transportWaitBudget) { !self.client.isStarted }
+    }
+}
+
+final class BackendTransportTests: XCTestCase {
+    @MainActor
+    func testTimeoutStopsAnUnresponsivePeer() async throws {
+        // A hung worker must time out, fail the request, stop, and eventually be killed
+        // even though the child explicitly ignores SIGTERM.
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        let p = try Probe(worker: worker, game: "timeout")
+        defer { p.client.stop() }
+        var result: Bool? = nil
+        p.send("hang", timeout: 0.15) { result = $0 }
+        if !(await transportWait(transportWaitBudget, { result != nil && !p.terminations.isEmpty })) { XCTFail("timeout did not resolve/terminate"); return }
+        if result != false { XCTFail("timeout completion must be false"); return }
+        if !p.failures.contains(where: { $0.code == "backend_timeout" }) { XCTFail("timeout failure identity missing"); return }
+        if p.client.isStarted { XCTFail("timed-out backend still marked started"); return }
+    }
+
+    @MainActor
+    func testStopSettlesActiveAndQueuedRequestsExactlyOnce() async throws {
+        // Stop before the deadline task has a turn. The active write has an
+        // unknown outcome, the queued write was never sent, and neither callback
+        // can fire a second time when the former deadline passes.
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        let p = try Probe(worker: worker, game: "timeout")
+        defer { p.client.stop() }
+        var events: [String] = []
+        for command in ["active", "queued"] {
+            p.client.send(command, operation: command, timeout: 0.10,
+                failed: { events.append($0.outcomeUnknown ? "unknown" : $0.code) },
+                completion: { events.append($0 ? "unexpected-success" : command) })
+        }
+        await p.stopAndWait()
+        _ = await transportWait(0.15) { p.failures.count > 1 }
+        if events != ["unknown", "active", "backend_cancelled", "queued"]
+            || p.failures.map({ $0.code }) != ["backend_interrupted"] || p.terminations.count != 1 {
+            XCTFail("stop lost request ownership or a deadline fired after cancellation"); return
+        }
+    }
+
+    @MainActor
+    func testMalformedStdoutFailsWithoutWaitingForTheRequestDeadline() async throws {
+        // Malformed stdout must fail immediately instead of leaving current busy until timeout.
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        let p = try Probe(worker: worker, game: "malformed")
+        defer { p.client.stop() }
+        var result: Bool? = nil
+        p.send("bad", timeout: transportRequestTimeout) { result = $0 }
+        if !(await transportWait(transportWaitBudget, { result != nil && !p.terminations.isEmpty })) { XCTFail("malformed stdout did not fail"); return }
+        if result != false || !p.failures.contains(where: { $0.code == "backend_protocol_error" }) { XCTFail("malformed stdout semantics wrong"); return }
+    }
+
+    @MainActor
+    func testProtocolMismatchKeepsVersionDetailDiagnosticOnly() async throws {
+        // Protocol mismatch has a stable identity and keeps version detail diagnostic-only.
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        let p = try Probe(worker: worker, game: "mismatch")
+        defer { p.client.stop() }
+        var result: Bool? = nil
+        p.send("probe", timeout: transportRequestTimeout) { result = $0 }
+        if !(await transportWait(transportWaitBudget, { result != nil && !p.mismatches.isEmpty })) { XCTFail("protocol mismatch did not resolve"); return }
+        if result != false { XCTFail("protocol mismatch completion must fail"); return }
+        guard let mismatch = p.mismatches.first else { XCTFail("protocol mismatch failure missing"); return }
+        if mismatch.code != "protocol_mismatch" { XCTFail("protocol mismatch identity changed"); return }
+        if mismatch.presentation.contains("99") || mismatch.presentation.contains("v6") {
+            XCTFail("protocol version detail leaked into user presentation"); return
+        }
+        if !(mismatch.diagnostic?.contains("99") ?? false) || !(mismatch.diagnostic?.contains("v6") ?? false) {
+            XCTFail("protocol mismatch diagnostic detail missing"); return
+        }
+    }
+
+    @MainActor
+    func testDevelopmentGreetingChecksLegacyVersionOneBody() async throws {
+        // A valid envelope alone cannot establish compatibility.
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        for (game, succeeds) in [("hello-v1", true), ("hello-empty", false), ("hello-invalid-version", false),
+                                 ("hello-body-mismatch", false), ("hello-wrong-module", false),
+                                 ("hello-null-game", false), ("hello-blank-version", false)] {
+            let probe = try Probe(worker: worker, game: game)
+            var accepted: Bool?
+            probe.client.sendHello { accepted = $0 }
+            let completed = await transportWait(transportWaitBudget) { accepted != nil }
+            await probe.stopAndWait()
+            XCTAssertTrue(completed, "\(game) did not complete")
+            XCTAssertEqual(accepted, succeeds, "\(game) greeting compatibility changed")
+        }
+    }
+
+    @MainActor
+    func testWrongReplyIDDoesNotReplaceOutstandingRequest() async throws {
+        // A wrong request ID is ignored; the correct reply can still complete the request.
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        let p = try Probe(worker: worker, game: "wrong_then_right")
+        defer { p.client.stop() }
+        var result: Bool? = nil
+        p.send("probe", timeout: transportRequestTimeout) { result = $0 }
+        if !(await transportWait(transportWaitBudget, { result != nil })) { XCTFail("correct reply after wrong id not accepted"); return }
+        if result != true || p.replies != ["probe"] { XCTFail("wrong-id handling corrupted active request"); return }
+        await p.stopAndWait()
+    }
+
+    @MainActor
+    func testCompletionCannotJumpTheQueue() async throws {
+        // Completion callbacks may enqueue follow-up work, but cannot cut in front of
+        // requests that were already queued before the first reply.
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        let p = try Probe(worker: worker, game: "ordering")
+        defer { p.client.stop() }
+        var done = 0
+        p.send("first") { ok in
+            if !ok { XCTFail("first failed"); return }
+            p.send("third") { if $0 { done += 1 } }
+            done += 1
+        }
+        p.send("second") { if $0 { done += 1 } }
+        if !(await transportWait(transportWaitBudget, { done == 3 })) { XCTFail("ordered requests did not finish"); return }
+        if p.replies != ["first", "second", "third"] { XCTFail("completion jumped queue: \(p.replies)"); return }
+        await p.stopAndWait()
+    }
+
+    @MainActor
+    func testQueueOverflowKeepsAcceptedWork() async throws {
+        // Queue overflow rejects only the new request and leaves accepted work ordered.
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        let p = try Probe(worker: worker, game: "queue", queueDepth: 2)
+        defer { p.client.stop() }
+        var accepted = 0
+        var rejected: Bool? = nil
+        p.send("hold") { if $0 { accepted += 1 } }
+        p.send("q1") { if $0 { accepted += 1 } }
+        p.send("q2") { if $0 { accepted += 1 } }
+        p.send("q3") { rejected = $0 }
+        if !(await transportWait(0.5, { rejected != nil })) || rejected != false { XCTFail("queue overflow not rejected"); return }
+        if !p.failures.contains(where: { $0.code == "backend_queue_full" }) { XCTFail("queue overflow failure identity missing"); return }
+        if !(await transportWait(transportWaitBudget, { accepted == 3 })) { XCTFail("accepted queue work did not finish"); return }
+        await p.stopAndWait()
+    }
+
+    @MainActor
+    func testProcessExitFailsTheActiveRequest() async throws {
+        // Child exit while a request is active fails the request and reports termination.
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        let p = try Probe(worker: worker, game: "exit")
+        defer { p.client.stop() }
+        var result: Bool? = nil
+        p.send("exit") { result = $0 }
+        if !(await transportWait(transportWaitBudget, { result != nil && !p.terminations.isEmpty })) { XCTFail("process exit did not resolve request"); return }
+        if result != false { XCTFail("process-exit completion must fail"); return }
+    }
+
+    @MainActor
+    func testOversizedStdoutCannotExceedBuffer() async throws {
+        // A runaway stdout line is bounded and treated as protocol corruption.
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        let p = try Probe(worker: worker, game: "huge", maxBuffer: 4096)
+        defer { p.client.stop() }
+        var result: Bool? = nil
+        p.send("huge", timeout: transportRequestTimeout) { result = $0 }
+        if !(await transportWait(transportWaitBudget, { result != nil && !p.terminations.isEmpty })) { XCTFail("stdout overflow did not fail"); return }
+        if result != false || !p.failures.contains(where: {
+            $0.code == "backend_protocol_error" && ($0.diagnostic?.contains("stdout") ?? false)
+        }) { XCTFail("stdout overflow semantics wrong"); return }
+    }
+
+    @MainActor
+    func testStderrFlushBoundsBackpressure() async throws {
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_stderr_peer", withExtension: "py", subdirectory: "Fixtures"))
+        let process = BackendProcess(
+            executableURL: URL(fileURLWithPath: "/usr/bin/env"),
+            argumentsPrefix: ["python3", "-u"],
+            maxStdoutBufferBytes: 1_048_576,
+            maxStderrBufferBytes: 65_536,
+            forceKillDelay: 0.10
+        )
+
+        defer { process.stop() }
+
+        var deliveredBytes = 0
+        var callbackCount = 0
+        var sawOverflowMarker = false
+        var terminated = false
+
+        try process.start(
+            scriptURL: worker,
+            gameID: "stderr-fixture",
+            onMessage: { _ in },
+            onProtocolError: { _ in },
+            onStderr: { message in
+                callbackCount += 1
+                deliveredBytes += message.utf8.count
+                if message.contains("stderr overflow droppedBytes=") {
+                    sawOverflowMarker = true
+                }
+            },
+            onTermination: { _ in terminated = true }
+        )
+
+        // Intentionally block the main queue while the child emits a multi-megabyte
+        // burst. BackendProcess must coalesce and bound pending stderr rather than
+        // enqueueing one unbounded main-thread closure per pipe read.
+        func blockMainThread() { Thread.sleep(forTimeInterval: 1.0) }
+        blockMainThread()
+
+        // Diagnostics export runs on the main thread. An explicit flush must be able
+        // to drain the stderr queue before the normal scheduled main-thread delivery.
+        process.flushStderr { message in
+            callbackCount += 1
+            deliveredBytes += message.utf8.count
+            if message.contains("stderr overflow droppedBytes=") {
+                sawOverflowMarker = true
+            }
+        }
+        if callbackCount != 1 { XCTFail("explicit stderr flush did not deliver exactly once"); return }
+
+        if !(await transportWait(3.0, { terminated })) { XCTFail("stderr fixture did not terminate"); return }
+        if deliveredBytes > 70_000 {
+            XCTFail("pending stderr exceeded configured bound: \(deliveredBytes)"); return
+        }
+        if callbackCount > 2 {
+            XCTFail("stderr burst was not coalesced: callbacks=\(callbackCount)"); return
+        }
+        if !sawOverflowMarker {
+            XCTFail("stderr truncation was not made explicit"); return
+        }
+    }
+}

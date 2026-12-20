@@ -15,68 +15,6 @@ from swift_test_compiler import compile_swift_test, portable_runtime_core_module
 
 ROOT = Path(__file__).resolve().parents[1]
 
-CLIENT_WORKER = r'''
-import argparse, json, signal, sys, time
-p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.parse_args()
-game=args.game
-if game == 'timeout':
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-for raw in sys.stdin:
-    req=json.loads(raw)
-    rid=req.get('id','')
-    cmd=req.get('command','')
-    if game == 'timeout':
-        time.sleep(5)
-        continue
-    if game == 'malformed':
-        print('not-json-at-all', flush=True)
-        time.sleep(1)
-        continue
-    if game == 'huge':
-        sys.stdout.write('x' * 10000)
-        sys.stdout.flush()
-        time.sleep(1)
-        continue
-    if game == 'exit':
-        sys.exit(7)
-    if game.startswith('hello-'):
-        assert cmd == 'hello' and req['params'] == {}
-        greeting = {'backendVersion':'1.0', 'hostProtocolVersion':6,
-                    'game':{'id':game, 'displayName':'Legacy peer'}, 'futureField':{'ignored':True}}
-        if game == 'hello-empty':
-            greeting = {}
-        elif game == 'hello-invalid-version':
-            greeting['hostProtocolVersion'] = '6'
-        elif game == 'hello-body-mismatch':
-            greeting['hostProtocolVersion'] = 7
-        elif game == 'hello-wrong-module':
-            greeting['game']['id'] = 'other'
-        elif game == 'hello-null-game':
-            greeting['game'] = None
-        elif game == 'hello-blank-version':
-            greeting['backendVersion'] = ''
-        print(json.dumps({'type':'result', 'id':rid, 'protocolVersion':6, 'moduleProtocolVersion':1,
-                          'gameID':game, 'ok':True, 'result':greeting}), flush=True)
-        continue
-    def reply(reply_id):
-        print(json.dumps({
-            'type':'result', 'id':reply_id, 'protocolVersion':99 if game == 'mismatch' else 6,
-            'moduleProtocolVersion':1, 'gameID':game, 'ok':True,
-            'result':{'command':cmd}
-        }), flush=True)
-    if game == 'wrong_then_right':
-        reply('wrong-id')
-        time.sleep(0.05)
-        reply(rid)
-        continue
-    if cmd == 'hold':
-        time.sleep(0.20)
-    elif cmd == 'first':
-        time.sleep(0.05)
-    reply(rid)
-'''
-
-
 REPLY_WORKER = r'''
 import argparse, json, sys
 p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.parse_args()
@@ -234,19 +172,6 @@ os.write(1, b'\n'.join(lines) + b'\n')
 '''
 
 
-STDERR_WORKER = r'''
-import argparse
-import sys
-
-p = argparse.ArgumentParser()
-p.add_argument("--game", required=True)
-p.parse_args()
-
-sys.stderr.write("X" * 4_000_000)
-sys.stderr.flush()
-'''
-
-
 class BackendHostLifecycle(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -304,12 +229,6 @@ class BackendHostLifecycle(unittest.TestCase):
 
     def test_request_interaction(self):
         self.run_case(["interaction"], "backend_request_interaction_ok")
-
-    def test_client_reliability(self):
-        with tempfile.TemporaryDirectory(prefix="mgt-async-client-") as root:
-            worker = Path(root) / "worker.py"
-            worker.write_text(CLIENT_WORKER, encoding="utf-8")
-            self.run_case(["client", self.python, worker], "backend_client_reliability_ok")
 
     def test_reply_callbacks(self):
         with tempfile.TemporaryDirectory(prefix="mgt-reply-callbacks-") as root:
@@ -400,12 +319,6 @@ class BackendHostLifecycle(unittest.TestCase):
                     self.assertTrue(expected[-1][0] > 16_000_000 > expected[-1][1])
                     decoded = [row for row in rows if row["phase"] == "host.payload_decode"]
                     self.assertEqual([(row["payload_bytes"], row["reply_bytes"]) for row in decoded], expected)
-
-    def test_stderr_backpressure(self):
-        with tempfile.TemporaryDirectory(prefix="mgt-backend-stderr-") as directory:
-            worker = Path(directory) / "worker.py"
-            worker.write_text(STDERR_WORKER, encoding="utf-8")
-            self.run_case(["stderr", self.python, worker], "backend_stderr_backpressure_ok", timeout=10)
 
     def test_large_message_lifecycle(self):
         with tempfile.TemporaryDirectory(prefix="mgt-large-message-lifecycle-") as directory:
