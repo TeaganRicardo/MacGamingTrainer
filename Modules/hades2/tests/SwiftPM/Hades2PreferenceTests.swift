@@ -1,9 +1,10 @@
 import Foundation
+import XCTest
 
-@main struct Hades2PreferenceRules {
+final class Hades2PreferenceTests: XCTestCase {
     typealias Fields = [String: Any]
 
-    static func main() throws {
+    func testDurablePreferenceNormalization() throws {
         let raw: Fields = [
             "statLocks": ["grasp": 30.0, "enemyHealth": 175.5, "dodge": 101, "unknown": 5, "crit": Double.nan],
             "vitalLocks": ["health": ["current": 120, "max": 160, "ignored": 1], "mana": ["current": 0, "max": 90],
@@ -15,19 +16,19 @@ import Foundation
         ]
         let clean = Hades2Preferences.normalize(raw, 14)
         let stats = clean["statLocks"] as! Fields
-        precondition(Set(stats.keys) == ["grasp", "enemyHealth"] && stats["grasp"] as? Int == 30
+        XCTAssertTrue(Set(stats.keys) == ["grasp", "enemyHealth"] && stats["grasp"] as? Int == 30
                      && stats["enemyHealth"] as? Double == 175.5, "\(stats)")
-        precondition(clean["vitalLocks"] as? [String: [String: Double]] == [
+        XCTAssertTrue(clean["vitalLocks"] as? [String: [String: Double]] == [
             "health": ["current": 120, "max": 160], "mana": ["current": 0, "max": 90], "armor": ["current": 25],
         ])
-        precondition(clean["resourceLocks"] as? [String: Int] == ["Money": 999, "MetaCurrency": 12])
-        precondition(clean["rerollsLock"] as? Int == 7)
-        precondition(clean["elementLocks"] as? [String: Int] == ["Fire": 8, "Aether": 3])
-        precondition(clean["nextRoomReward"] == nil && clean["nextRoomRewardToken"] == nil)
+        XCTAssertTrue(clean["resourceLocks"] as? [String: Int] == ["Money": 999, "MetaCurrency": 12])
+        XCTAssertTrue(clean["rerollsLock"] as? Int == 7)
+        XCTAssertTrue(clean["elementLocks"] as? [String: Int] == ["Fire": 8, "Aether": 3])
+        XCTAssertTrue(clean["nextRoomReward"] == nil && clean["nextRoomRewardToken"] == nil)
 
         let partial = Hades2Preferences.normalize(["vitalLocks": ["health": ["current": 50],
             "mana": ["current": 10], "armor": ["current": 5]]], 14)
-        precondition(partial["vitalLocks"] as? [String: [String: Double]] == ["armor": ["current": 5]])
+        XCTAssertTrue(partial["vitalLocks"] as? [String: [String: Double]] == ["armor": ["current": 5]])
         let invalid = Hades2Preferences.normalize([
             "statLocks": ["grasp": 30.5, "enemyHealth": 9],
             "vitalLocks": ["health": ["current": 0, "max": 100], "mana": ["current": 20, "max": Double.infinity],
@@ -35,31 +36,46 @@ import Foundation
             "resourceLocks": ["Money": 1_000_000], "rerollsLock": 2.9, "elementLocks": ["Earth": 1_000_000],
         ], 14)
         for key in ["statLocks", "vitalLocks", "resourceLocks", "elementLocks"] {
-            precondition((invalid[key] as? Fields)?.isEmpty == true, key)
+            XCTAssertTrue((invalid[key] as? Fields)?.isEmpty == true, key)
         }
-        precondition(invalid["rerollsLock"] is NSNull)
+        XCTAssertTrue(invalid["rerollsLock"] is NSNull)
 
         let toggles: Fields = ["gardenQoL": true, "infiniteMoney": true, "infiniteRerolls": true,
                                "resourceLocks": ["Money": 25, "Ore": 7], "rerollsLock": 3]
         let old = Hades2Preferences.normalize(toggles, 9)
-        precondition(old["gardenQoL"] == nil && old["mature_garden"] == nil)
-        precondition(old["infiniteMoney"] as? Bool == false && old["infiniteRerolls"] as? Bool == false)
-        precondition(old["resourceLocks"] as? [String: Int] == ["Money": 25, "Ore": 7] && old["rerollsLock"] as? Int == 3)
+        XCTAssertTrue(old["gardenQoL"] == nil && old["mature_garden"] == nil)
+        XCTAssertTrue(old["infiniteMoney"] as? Bool == false && old["infiniteRerolls"] as? Bool == false)
+        XCTAssertTrue(old["resourceLocks"] as? [String: Int] == ["Money": 25, "Ore": 7] && old["rerollsLock"] as? Int == 3)
         let current = Hades2Preferences.normalize(toggles, 14)
-        precondition(current["resourceLocks"] as? [String: Int] == ["Ore": 7] && current["rerollsLock"] is NSNull)
+        XCTAssertTrue(current["resourceLocks"] as? [String: Int] == ["Ore": 7] && current["rerollsLock"] is NSNull)
         let enabled = try Hades2Preferences.applying(.setDesired, ["feature": "infiniteMoney", "value": true], to: old)
         let rerolls = try Hades2Preferences.applying(.setDesired, ["feature": "infiniteRerolls", "value": true], to: enabled)
         let actual = try JSONSerialization.data(withJSONObject: rerolls, options: [.sortedKeys])
         let expected = try JSONSerialization.data(withJSONObject: current, options: [.sortedKeys])
-        precondition(actual == expected)
-
-        let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-        try checkRetiredWorldFields(directory)
-        try checkCompatibleReplay(directory)
-        try checkPercentageCompatibility(directory)
+        XCTAssertTrue(actual == expected)
     }
 
-    static func checkPercentageCompatibility(_ directory: URL) throws {
+    func testHistoricalPercentagesAndCurrentBounds() throws {
+        try withScratch(checkPercentageCompatibility)
+    }
+
+    func testCompatibleReplayKeepsLegacyBytes() throws {
+        try withScratch(checkCompatibleReplay)
+    }
+
+    func testRetiredWorldFieldsDoNotReappear() throws {
+        try withScratch(checkRetiredWorldFields)
+    }
+
+    private func withScratch(_ body: (URL) throws -> Void) throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("h2-durable-rules-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try body(directory)
+    }
+
+    private func checkPercentageCompatibility(_ directory: URL) throws {
         let range = Hades2Preferences.versions
         let seed: Fields = [
             "damageMultiplier": 3.75, "moneyMultiplier": 2, "resourceMultiplier": 100, "damageEnabled": true,
@@ -68,13 +84,13 @@ import Foundation
         for version in [0, 6, 12, 13, range.upperBound] {
             let enabled = Hades2Preferences.normalize(seed, version)
             let disabled = Hades2Preferences.normalize(seed.merging(["damageEnabled": false]) { _, new in new }, version)
-            precondition(enabled["damageMultiplier"] as? Double == 3.75)
-            precondition(disabled["damageMultiplier"] as? Double == (version < 13 ? 1.0 : 3.75))
-            precondition(enabled["moneyMultiplier"] as? Double == 2 && enabled["resourceMultiplier"] as? Double == 100)
+            XCTAssertTrue(enabled["damageMultiplier"] as? Double == 3.75)
+            XCTAssertTrue(disabled["damageMultiplier"] as? Double == (version < 13 ? 1.0 : 3.75))
+            XCTAssertTrue(enabled["moneyMultiplier"] as? Double == 2 && enabled["resourceMultiplier"] as? Double == 100)
             let locks = enabled["statLocks"] as! Fields
-            precondition(locks["enemyDamage"] as? Double == 150.0 && locks["attackSpeed"] as? Double == 200)
-            precondition(locks["manaCost"] as? Double == (version < 14 ? nil : 80.1234))
-            precondition((enabled["boonRarity"] as? Fields)?["multiplier"] as? Double == 100)
+            XCTAssertTrue(locks["enemyDamage"] as? Double == 150.0 && locks["attackSpeed"] as? Double == 200)
+            XCTAssertTrue(locks["manaCost"] as? Double == (version < 14 ? nil : 80.1234))
+            XCTAssertTrue((enabled["boonRarity"] as? Fields)?["multiplier"] as? Double == 100)
         }
         let profiles = ProfileStore(root: directory.appendingPathComponent("percent-profiles"),
             versions: 3...7, payloadKey: "desired", slugLength: 24,
@@ -86,29 +102,29 @@ import Foundation
         let originalBytes = try JSONSerialization.data(withJSONObject: old, options: [.sortedKeys]) + Data("\r\n".utf8)
         try originalBytes.write(to: legacyPath)
         let legacy = try profiles.load("old-factor")["desired"] as! Fields
-        precondition(legacy["damageMultiplier"] as? Double == 3.75)
+        XCTAssertTrue(legacy["damageMultiplier"] as? Double == 3.75)
         let unchanged = try Data(contentsOf: legacyPath)
-        precondition(unchanged == originalBytes)
+        XCTAssertTrue(unchanged == originalBytes)
 
         _ = try profiles.save("current-factor", payload: seed)
         let persisted = try BackendFiles.json(Data(contentsOf: profiles.path("current-factor")))
         let current = try profiles.load("current-factor")["desired"] as! Fields
         for desired in [current, persisted["desired"] as! Fields] {
-            precondition(desired["damageMultiplier"] as? Double == 3.75)
-            precondition((desired["statLocks"] as? Fields)?["manaCost"] as? Double == 80.1234)
+            XCTAssertTrue(desired["damageMultiplier"] as? Double == 3.75)
+            XCTAssertTrue((desired["statLocks"] as? Fields)?["manaCost"] as? Double == 80.1234)
         }
-        precondition(persisted["schemaVersion"] as? Int == 7 && persisted["desiredSchemaVersion"] as? Int == range.upperBound)
+        XCTAssertTrue(persisted["schemaVersion"] as? Int == 7 && persisted["desiredSchemaVersion"] as? Int == range.upperBound)
 
         for id in ["damageMultiplier", "moneyMultiplier", "resourceMultiplier"] {
             for factor in [1.0, 1.5, 100.0] {
                 let desired = try Hades2Preferences.applying(.setDesired, ["feature": id, "value": factor], to: current)
-                precondition(desired[id] as? Double == factor)
+                XCTAssertTrue(desired[id] as? Double == factor)
             }
             for invalid in [0.99, 100.0001] {
                 do {
                     _ = try Hades2Preferences.applying(.setDesired, ["feature": id, "value": invalid], to: current)
-                    fatalError("\(id) accepted \(invalid)")
-                } catch let error as WorkerFailure { precondition(error.presentation == "hades2.error.multiplierRange") }
+                    XCTFail("\(id) accepted \(invalid)")
+                } catch let error as WorkerFailure { XCTAssertTrue(error.presentation == "hades2.error.multiplierRange") }
             }
         }
         let stats: [String: Double] = [
@@ -119,19 +135,19 @@ import Foundation
         for (id, min) in stats {
             for percent in [min, 80.1234, 1000] {
                 let params = try Hades2CommandValidation.validateSetStat(["stat": id, "value": percent])
-                precondition(params["value"] as? Double == percent && params["locked"] == nil)
+                XCTAssertTrue(params["value"] as? Double == percent && params["locked"] == nil)
             }
             for invalid in [min - 0.01, 1000.0001] {
                 do {
                     _ = try Hades2CommandValidation.validateSetStat(["stat": id, "value": invalid])
-                    fatalError("\(id) accepted \(invalid)")
+                    XCTFail("\(id) accepted \(invalid)")
                 } catch is WorkerFailure {}
             }
         }
         print("Hades II offline percentage compatibility: profile bytes, desired versions, migration, and worker bounds")
     }
 
-    static func checkCompatibleReplay(_ directory: URL) throws {
+    private func checkCompatibleReplay(_ directory: URL) throws {
         // The malformed pre-versioned document used by the old fake connection.
         let original = Data("""
             {"gardenQoL":true,"resourceLocks":{"Money":"oops"},"elementLocks":{"Fire":"oops"},
@@ -141,13 +157,13 @@ import Foundation
                                            versions: Hades2Preferences.versions)
         try original.write(to: store.path)
         let opened = try store.load()!
-        precondition(opened.version == 0)
+        XCTAssertTrue(opened.version == 0)
         let desired = Hades2Preferences.normalize(opened.document, opened.version)
-        precondition(desired["gardenQoL"] == nil)
+        XCTAssertTrue(desired["gardenQoL"] == nil)
         for key in ["resourceLocks", "elementLocks", "statLocks"] {
-            precondition((desired[key] as! Fields).isEmpty, key)
+            XCTAssertTrue((desired[key] as! Fields).isEmpty, key)
         }
-        precondition(desired["rerollsLock"] is NSNull)
+        XCTAssertTrue(desired["rerollsLock"] is NSNull)
 
         let disabled = Dictionary(uniqueKeysWithValues: Hades2Preferences.toggles.map { ($0, false) })
         var observed: Fields = [
@@ -162,23 +178,23 @@ import Foundation
             "boonRarity": ["target": "Heroic", "multiplier": 100, "forceLegendary": false, "forceDuo": false] as Fields,
         ]
         let forced = Hades2DesiredReconciler.executableCalls(desired: desired, observed: observed, forceFull: true)
-        precondition(Set(forced.map(\.command)) == [
+        XCTAssertTrue(Set(forced.map(\.command)) == [
             "set_feature", "set_boon_rarity", "set_gathering_probabilities", "set_chaos_gate_probability",
         ], "\(forced)")
-        precondition(Hades2DesiredReconciler.executableCalls(desired: desired, observed: observed, forceFull: false).isEmpty)
+        XCTAssertTrue(Hades2DesiredReconciler.executableCalls(desired: desired, observed: observed, forceFull: false).isEmpty)
 
         var compatible = opened.document
         compatible["godMode"] = true
         let wanted = Hades2Preferences.normalize(compatible, opened.version)
         let calls = Hades2DesiredReconciler.executableCalls(desired: wanted, observed: observed, forceFull: false)
-        precondition(calls.count == 1 && calls[0].command == "set_feature", "\(calls)")
-        precondition(Hades2DesiredReconciler.objectsEqual(calls[0].params, ["feature": "invincibility", "value": true]))
+        XCTAssertTrue(calls.count == 1 && calls[0].command == "set_feature", "\(calls)")
+        XCTAssertTrue(Hades2DesiredReconciler.objectsEqual(calls[0].params, ["feature": "invincibility", "value": true]))
         let notApplied = Hades2DesiredReconciler.evaluate(desired: wanted, after: observed, executedBatch: true)
-        precondition(!notApplied.confirmed && notApplied.mismatches == ["feature:invincibility"])
+        XCTAssertTrue(!notApplied.confirmed && notApplied.mismatches == ["feature:invincibility"])
         observed["desiredFeatures"] = disabled.merging(["invincibility": true]) { _, current in current }
         let accepted = Hades2DesiredReconciler.evaluate(desired: wanted, after: observed, executedBatch: true)
-        precondition(accepted.confirmed && accepted.mismatches.isEmpty)
-        precondition(Hades2DesiredReconciler.executableCalls(desired: wanted, observed: observed, forceFull: false).isEmpty)
+        XCTAssertTrue(accepted.confirmed && accepted.mismatches.isEmpty)
+        XCTAssertTrue(Hades2DesiredReconciler.executableCalls(desired: wanted, observed: observed, forceFull: false).isEmpty)
         // Reconnect compares a stored lock with the Trainer target, even when
         // the effective movement includes a native 30% bonus.
         var withLock = wanted
@@ -186,17 +202,17 @@ import Foundation
         observed["statAvailable"] = ["moveSpeed": true]
         observed["stats"] = ["moveSpeed": ["value": 100, "locked": false, "observedPercent": 130] as Fields]
         let replay = Hades2DesiredReconciler.executableCalls(desired: withLock, observed: observed, forceFull: false)
-        precondition(replay.count == 1 && replay[0].command == "set_stat")
-        precondition(Hades2DesiredReconciler.objectsEqual(replay[0].params, ["stat": "moveSpeed", "locked": true, "value": 150]))
+        XCTAssertTrue(replay.count == 1 && replay[0].command == "set_stat")
+        XCTAssertTrue(Hades2DesiredReconciler.objectsEqual(replay[0].params, ["stat": "moveSpeed", "locked": true, "value": 150]))
         observed["stats"] = ["moveSpeed": ["value": 150, "target": 150, "locked": true, "observedPercent": 195] as Fields]
-        precondition(Hades2DesiredReconciler.executableCalls(desired: withLock, observed: observed, forceFull: false).isEmpty)
-        precondition(Hades2DesiredReconciler.evaluate(desired: withLock, after: observed, executedBatch: true).confirmed)
+        XCTAssertTrue(Hades2DesiredReconciler.executableCalls(desired: withLock, observed: observed, forceFull: false).isEmpty)
+        XCTAssertTrue(Hades2DesiredReconciler.evaluate(desired: withLock, after: observed, executedBatch: true).confirmed)
         let unchanged = try Data(contentsOf: store.path)
-        precondition(unchanged == original)
+        XCTAssertTrue(unchanged == original)
         print("Hades II compatible input: invalid locks excluded from forced replay, alias plan and fake readback verified")
     }
 
-    static func checkRetiredWorldFields(_ directory: URL) throws {
+    private func checkRetiredWorldFields(_ directory: URL) throws {
         let retired = [
             "nextRoomReward": "WeaponUpgrade", "nextRoomRewardToken": "reward-token",
             "nextOccurrenceTarget": "npc:Nemesis", "nextOccurrenceToken": "occurrence-token",
@@ -206,7 +222,7 @@ import Foundation
         }
         let versions = Hades2Preferences.versions
         let defaults = Hades2Preferences.normalize([:], versions.upperBound)
-        precondition(Set(defaults.keys).isDisjoint(with: retired.keys))
+        XCTAssertTrue(Set(defaults.keys).isDisjoint(with: retired.keys))
 
         var payload: Fields = retired
         payload["gameSpeed"] = 1.75
@@ -218,12 +234,12 @@ import Foundation
             try bytes.write(to: desired.path)
             let opened = try desired.load()!
             let unchanged = try Data(contentsOf: desired.path)
-            precondition(opened.version == version && unchanged == bytes)
+            XCTAssertTrue(opened.version == version && unchanged == bytes)
             let normalized = Hades2Preferences.normalize(opened.document, opened.version)
-            precondition(clean(normalized), "Desired schema \(version) kept obsolete world intent or lost game speed")
+            XCTAssertTrue(clean(normalized), "Desired schema \(version) kept obsolete world intent or lost game speed")
             try desired.save(normalized)
             let saved = try desired.load()!
-            precondition(saved.version == versions.upperBound && clean(saved.document))
+            XCTAssertTrue(saved.version == versions.upperBound && clean(saved.document))
         }
 
         let profiles = ProfileStore(root: directory.appendingPathComponent("profiles"),
@@ -232,12 +248,12 @@ import Foundation
         payload["statLocks"] = ["moveSpeed": 130, "castRadius": 120]
         _ = try profiles.save("current", payload: payload)
         let written = try BackendFiles.json(Data(contentsOf: profiles.path("current")))
-        precondition(written["schemaVersion"] as? Int == 7 && written["desiredSchemaVersion"] as? Int == versions.upperBound)
+        XCTAssertTrue(written["schemaVersion"] as? Int == 7 && written["desiredSchemaVersion"] as? Int == versions.upperBound)
         let current = try profiles.load("current")
-        precondition(clean(written["desired"] as! Fields) && clean(current["desired"] as! Fields))
+        XCTAssertTrue(clean(written["desired"] as! Fields) && clean(current["desired"] as! Fields))
 
         let currentLocks = (current["desired"] as! Fields)["statLocks"]
-        precondition(Hades2DesiredReconciler.objectsEqual(currentLocks, ["moveSpeed": 130, "castRadius": 120]))
+        XCTAssertTrue(Hades2DesiredReconciler.objectsEqual(currentLocks, ["moveSpeed": 130, "castRadius": 120]))
 
         let path = profiles.path("legacy")
         // Desired schema 11 predates castRadius (introduced in schema 14).
@@ -247,9 +263,9 @@ import Foundation
         try bytes.write(to: path)
         let loaded = try profiles.load("legacy")
         let unchanged = try Data(contentsOf: path)
-        precondition(clean(loaded["desired"] as! Fields) && unchanged == bytes)
+        XCTAssertTrue(clean(loaded["desired"] as! Fields) && unchanged == bytes)
         let oldLocks = (loaded["desired"] as! Fields)["statLocks"]
-        precondition(Hades2DesiredReconciler.objectsEqual(oldLocks, ["moveSpeed": 130]))
+        XCTAssertTrue(Hades2DesiredReconciler.objectsEqual(oldLocks, ["moveSpeed": 130]))
         print("Hades II offline world fields: defaults, eight desired versions, current profile and unchanged legacy profile")
     }
 }
