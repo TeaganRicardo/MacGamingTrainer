@@ -40,6 +40,9 @@ final class ReferenceWorker: WorkerAdapter {
     }
 
     func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+        if request.command.hasPrefix("core.save.") {
+            return try saves.service.managementReply(request.command, fields: request.params)
+        }
         let reply = try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
         guard request.command == SelectedWorkerCommand.Gold.command.rawValue,
               let connected = reply.payload["connected"] as? Bool, let enabled = reply.payload["enabled"] as? Bool,

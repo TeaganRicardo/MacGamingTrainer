@@ -21,6 +21,12 @@ enum TrainerSaveRequest: Equatable {
     }
 
     struct Parameters: Codable, Equatable {
+        // The Host's synthesized encoder and the worker's token-aware decoder
+        // use the same keys; decoding Int with JSONDecoder would also admit 1.0.
+        enum CodingKeys: String, CodingKey {
+            case snapshotId, name, maxCount, maxBytes, protected, preserveCurrent
+        }
+
         var snapshotId: String?
         var name: String?
         var maxCount: Int?

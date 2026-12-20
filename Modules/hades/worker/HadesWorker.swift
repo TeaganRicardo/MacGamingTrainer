@@ -44,6 +44,13 @@ final class HadesWorker: WorkerAdapter {
         }
     }
 
+    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+        if request.command.hasPrefix("core.save.") {
+            return try saves.service.managementReply(request.command, fields: request.params)
+        }
+        return try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+    }
+
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
             return WorkerReply(try saves.hades(command, params: params))
