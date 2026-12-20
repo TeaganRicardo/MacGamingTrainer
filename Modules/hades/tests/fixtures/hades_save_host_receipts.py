@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import traceback
 
 # -I -S leaves only this explicit fixture directory on the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -77,10 +78,11 @@ def main(host, worker, module):
             try:
                 future.result()
             except Exception as error:
-                error.add_note(f"Hades Save receipt fixture: {case.__name__}")
-                failures.append(error)
+                print(f"Hades Save receipt fixture failed: {case.__name__}", file=sys.stderr)
+                traceback.print_exception(type(error), error, error.__traceback__)
+                failures.append(case.__name__)
     if failures:
-        raise ExceptionGroup("Hades Save receipt fixtures failed", failures)
+        raise RuntimeError("Hades Save receipt fixtures failed: " + ", ".join(failures))
     assert not any(name.partition(".")[0] in {"core", "games", "debugger"} for name in sys.modules)
 
 
