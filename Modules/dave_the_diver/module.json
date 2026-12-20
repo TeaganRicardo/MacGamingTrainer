@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "dave_the_diver",
   "displayName": "DAVE THE DIVER",
-  "protocolVersion": 3,
+  "protocolVersion": 4,
   "commandContract": {
     "metadata": "commands.json",
     "enumName": "DaveTheDiverCommand",

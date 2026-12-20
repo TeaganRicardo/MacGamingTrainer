@@ -50,7 +50,7 @@ struct DaveWorkbenchFixture {
 
     static func main() throws {
         try percentFields()
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
         enableNativeAccessibility()
         let home = URL(fileURLWithPath: CommandLine.arguments[1])
         // Only the in-memory observation and the scratch command recorder
@@ -124,9 +124,11 @@ struct DaveWorkbenchFixture {
         commit(.gold, "598.5", invalid: true)
         commit(.gold, "150%", invalid: true)
         commit(.gold, "777", changed: false)
-        commit(.damageMultiplier, "175%")
-        commit(.stamina, "50")
-        commit(.battery, "50%")
+        mountedValues(model, strings) { window, field in
+            for (name, text) in [("damageMultiplier", "175%"), ("stamina", "50"), ("battery", "50%")] {
+                type(text, in: field(name), window: window).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            }
+        }
         commit(.gold, "598")
         commit(.gameSpeed, "112.5%")
         wait("Speed acknowledgement") { model.desiredSpeed == 1.125 && !session.currentStatus.busy }
@@ -149,7 +151,139 @@ struct DaveWorkbenchFixture {
         precondition(model.values.isEmpty && model.locked.isEmpty && model.observedText(.battery).isEmpty)
         precondition(model.featurePresentation(oxygen).tint(using: .standard) == TrainerTheme.standard.warning)
         precondition(model.observedText(.gameSpeed) == "100" && !model.switches["ammo"]!.active)
+        try sceneJourney(home, model, session, strings)
         print("dave_workbench_ok")
+    }
+
+    static func inputs(_ view: NSView) -> [NSTextField] {
+        if let field = view as? NSTextField { return [field] }
+        return view.subviews.flatMap { inputs($0) }
+    }
+
+    static func mountedValues(_ model: DaveTheDiverModel, _ strings: TrainerLocalizationStore,
+                              _ body: (NSWindow, (String) -> NSTextField) throws -> Void) rethrows {
+        model.numericControlsExpanded = true
+        let view = NSHostingView(rootView: DaveTheDiverValuesSection(model: model)
+            .frame(width: 704).trainerTheme(.standard).environmentObject(strings))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer {
+            window.contentView = nil
+            window.close()
+            model.numericControlsExpanded = false
+        }
+        try body(window) { name in
+            view.layoutSubtreeIfNeeded()
+            return inputs(view).first { $0.accessibilityIdentifier() == "daveTheDiver.metric." + name }!
+        }
+    }
+
+    static func type(_ text: String, in field: NSTextField, window: NSWindow) -> NSTextView {
+        precondition(window.makeFirstResponder(field))
+        let editor = field.currentEditor() as! NSTextView
+        editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+        return editor
+    }
+
+    static func sceneJourney(_ home: URL, _ model: DaveTheDiverModel, _ session: TrainerBackendSession,
+                             _ strings: TrainerLocalizationStore) throws {
+        let file = home.appendingPathComponent("scene")
+        let hold = home.appendingPathComponent("hold")
+        func count() -> Int {
+            (try? String(contentsOf: home.appendingPathComponent("observations"), encoding: .utf8)
+                .split(separator: "\n").count) ?? 0
+        }
+        func show(_ scene: [String: Any]) throws {
+            try JSONSerialization.data(withJSONObject: scene).write(to: file, options: .atomic)
+        }
+        let oxygen = DaveTheDiverCheats.catalog.definition(id: "oxygen")!
+        let theme = TrainerTheme.standard
+        let base: [String: Any] = [
+            "pid": 901, "connected": true, "liveAvailable": true,
+            "desired": ["oxygen", "infiniteStamina", "freezeFish"], "desiredSpeed": 1.5,
+        ]
+        var dive = base
+        dive["generation"] = 7
+        dive["region"] = 1
+        dive["available"] = ["oxygen", "freezeFish"]
+        dive["active"] = ["oxygen", "freezeFish"]
+        dive["values"] = ["swimSpeed": 1.1, "gold": 98, "oxygenLevel": 64, "oxygenCapacity": 100]
+        dive["locks"] = ["gold"]
+        dive["baseRounds"] = 6
+        try Data().write(to: hold)
+        let before = count()
+        model.applyBackendPayload(dive)
+        let generation = model.editGeneration
+        try mountedValues(model, strings) { window, field in
+            wait("Swim speed did not mount") { field("swimSpeed").stringValue == "110" }
+            let editor = type("225%", in: field("swimSpeed"), window: window)
+            wait("Missing passive read") { count() > before }
+            precondition(session.currentStatus.busy && model.hostActionsEnabled && model.featureReason("oxygen") == nil)
+            precondition(model.hostActionPause?.preservesStatusColor == true)
+            dive["values"] = ["swimSpeed": 1.2, "gold": 99, "oxygenLevel": 63, "oxygenCapacity": 100]
+            try show(dive)
+            try FileManager.default.removeItem(at: hold)
+            wait("Passive read was lost") { model.values[.gold] == 99 }
+            precondition(model.editGeneration == generation && editor.string == "225%")
+            precondition(model.locked == [.gold] && model.active.contains("freezeFish"))
+            // An unavailable frame invalidates drafts even with a reused
+            // generation. Ignore stray old capabilities and readings.
+            var loading = dive
+            loading["region"] = 0
+            try show(loading)
+            wait("Loading kept the old editor") {
+                model.editGeneration != generation && model.values.isEmpty && field("swimSpeed").stringValue.isEmpty
+            }
+            precondition(model.locked.isEmpty && model.baseRounds == 0 && model.active.isEmpty)
+            precondition(model.featurePresentation(oxygen).tint(using: theme) == theme.warning)
+            precondition(model.desiredSpeed == 1.5 && model.switches["freezeFish"]?.enabled == true)
+        }
+        var boat = base
+        boat["region"] = 3
+        boat["generation"] = 8
+        boat["values"] = ["gold": 0]
+        try show(boat)
+        wait("Boat balance did not replace loading") { model.observedText(.gold) == "0" }
+        let old = TrainerTextField.Completion(text: "500", changed: true)
+        let balance = model.finishEdit(.gold, generation: generation, input: old, localization: strings)
+        precondition(balance == "0" && model.observedText(.oxygenLevel).isEmpty)
+        dive["generation"] = 9
+        dive["locks"] = []
+        dive["active"] = []
+        try show(dive)
+        wait("Missing dive readiness") { model.available.contains("oxygen") }
+        precondition(model.featurePresentation(oxygen).tint(using: theme) == theme.warning)
+        dive["active"] = ["oxygen", "freezeFish"]
+        try show(dive)
+        wait("Oxygen was not confirmed") { model.featurePresentation(oxygen).tint(using: theme) == theme.accent }
+        var service = base
+        service["generation"] = 10
+        service["region"] = 2
+        service["values"] = ["stamina": 0.5, "wasabi": 3]
+        service["maxWasabi"] = 10
+        service["active"] = ["infiniteStamina"]
+        service["available"] = ["infiniteStamina"]
+        try show(service)
+        wait("Restaurant did not replace dive controls") { model.active == ["infiniteStamina"] }
+        precondition(model.observedText(.stamina) == "50" && model.maxWasabi == 10 && model.values[.gold] == nil)
+        precondition(model.switches["oxygen"]!.enabled && !model.switches["oxygen"]!.active)
+        dive["generation"] = 11
+        try show(dive)
+        wait("Missing second dive") { model.active.contains("freezeFish") }
+        precondition(model.maxWasabi == 0 && model.values[.stamina] == nil && model.locked.isEmpty)
+        precondition(model.sources.count == 2 && model.desiredSpeed == 1.5)
+        model.disconnectFromHost()
+        wait("Disconnect did not settle") { !model.connected && !session.currentStatus.busy }
+        let settled = count()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        precondition(count() == settled && model.values.isEmpty && !model.connected)
+        model.applyBackendPayload(dive)
+        model.beginTerminationFromHost()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        precondition(count() == settled)
+        print("dave_scene_journey_ok")
     }
 
     static func wait(_ message: String, until done: () -> Bool) {
@@ -210,10 +344,6 @@ struct DaveWorkbenchFixture {
             window.close()
         }
         expanded.layoutSubtreeIfNeeded()
-        func inputs(_ view: NSView) -> [NSTextField] {
-            if let field = view as? NSTextField { return [field] }
-            return view.subviews.flatMap { inputs($0) }
-        }
         let fields = inputs(expanded)
         let centers = fields.map { $0.convert($0.bounds, to: expanded).midY }.sorted()
         precondition(centers.count == 29)

@@ -8,6 +8,22 @@ extension DaveTheDiverModel {
     }
 }
 
+/// Unity can replace the room, player, equipment or service report while
+/// the host is in the background and the process lifetime stays the same.
+struct DaveScene: Equatable {
+    let generation: UInt32
+    let region: Int
+
+    init?(_ payload: [String: Any]) {
+        guard let raw = payload["generation"] as? Int, let generation = UInt32(exactly: raw),
+              let region = payload["region"] as? Int, (0...3).contains(region) else { return nil }
+        self.generation = generation
+        self.region = region
+    }
+
+    var ready: Bool { region != 0 }
+}
+
 /// Per-row observation keeps an in-flight switch from disabling or repainting
 /// the rest of the workbench. Only a verified snapshot can mark it active.
 @MainActor @Observable
@@ -34,6 +50,8 @@ final class DaveSwitch {
     func settle(_ id: UUID) {
         TrainerDesiredIntents.settle(id, in: &pending)
     }
+
+    func discardPending() { pending = nil }
 
     func presentation(connected: Bool, issue: TrainerTextToken?) -> TrainerFeaturePresentation {
         TrainerFeaturePresentation(

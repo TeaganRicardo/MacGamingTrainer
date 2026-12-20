@@ -77,6 +77,13 @@ final class DaveLive {
         return WorkerReply(payload, target: ["kind": "process", "pid": Int(pid)])
     }
 
+    // Revalidate the existing connection through the same status path.
+    // Never connect, reapply settings, or enumerate saves on a scene read.
+    func observeScene() -> WorkerReply {
+        guard session.binding != nil else { return reply() }
+        return status()
+    }
+
     /// Keep save inventory available even on Linux, on an unsupported build,
     /// or while the native runtime is unavailable. A scan never opens a new connection.
     func status() -> WorkerReply {
@@ -246,7 +253,7 @@ final class DaveLive {
         }
         let packet: Packet
         if let settings, command != .disableAll { packet = Self.settingsPacket(settings) }
-        else { packet = try Self.packet(command, params) }
+        else { packet = try Self.packet(command, params, observed: session.observed) }
         guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
               target.lifetime.same(owner.lifetime) else { close(); throw Self.unavailable }
         guard session.ready else { throw Self.unknown }

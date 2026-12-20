@@ -181,7 +181,20 @@ extension DaveLive {
         }
     }
 
-    static func packet(_ command: SelectedWorkerCommand, _ params: [String: Any]) throws -> Packet {
+    static func packet(_ command: SelectedWorkerCommand, _ params: [String: Any], observed: Snapshot?) throws -> Packet {
+        // A scene read already in the FIFO may have replaced the worker's
+        // last snapshot by the time an edit from the old UI reaches us.
+        // Reject it before creating a journal entry or sending any write.
+        var params = params
+        if command == .setValue || command == .setLock {
+            guard let observed else { throw Self.unavailable }
+            guard let raw = params.removeValue(forKey: "generation") as? NSNumber,
+                  CFGetTypeID(raw) != CFBooleanGetTypeID(), let generation = UInt32(exactly: raw.doubleValue)
+            else { throw WorkerFailure.invalid("Invalid Dave scene generation.") }
+            guard generation == observed.generation, observed.region != 0 else {
+                throw WorkerFailure("not_ready", "daveTheDiver.status.waiting")
+            }
+        }
         switch command {
         case .disableAll, .disconnect:
             if params.isEmpty { return Packet(action: Self.reset) }

@@ -307,7 +307,12 @@ static bool maintain(void) {
     }
     if ((active || locked) && (f.region != region || f.actor != actor || !ready(f) || f.profile != ownerProfile)) {
         releases |= !ready(f) || f.region != region ? LOST_SCENE : LOST_OWNER;
-        return releaseCurrent();
+        if (!releaseCurrent()) return false;
+        // Two valid owners can follow each other without an empty frame.
+        // Re-read after release: the old guards, clock and supply floors no
+        // longer describe this scene. applyPlan still checks entry protection.
+        if (!requested && requestedRate == 1) return true;
+        return applyPlan(runtime.read(0));
     }
     if (!ready(f)) return true;
     if ((active & DAVE_SPEED) && f.value[SPEED] != ownedRate) {
@@ -404,6 +409,19 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         ok = applyPlan(frame);
     }
     DaveFrame next = action ? runtime.read(0) : frame;
+    // A refill from zero can make an armed supply eligible. Start it only
+    // after the new amount has been verified on the original stack. This
+    // changes the floor, not the amount, and never replays the edit.
+    if (ok && numeric && accepted && value > 0 && frame.value[key] == 0 &&
+        sameScene(next, frame) && sameSource(key, next, frame) && matches(key, next.value[key], value)) {
+        for (size_t i = 0; i < SUPPLY_COUNT; ++i) {
+            DaveFlags bit = supplies[i].bit;
+            if (key == supplies[i].field && key != ITEMS && (requested & ~active & bit & available(next))) {
+                ok = toggle(bit, true, next);
+                break;
+            }
+        }
+    }
     if (!sameScene(next, observed) || next.weapon != observed.weapon ||
         next.accessory != observed.accessory || next.report != observed.report || next.buffs != observed.buffs) ++generation;
     observed = next;
@@ -437,7 +455,7 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
                        (active & DAVE_CATCH) ? observed.promotedFish : 0,
                        (active & DAVE_CATCH) ? observed.skippedFish : 0,
                        (active & DAVE_CATCH) ? observed.directThreeStarFish : 0,
-                       observed.region == DIVING ? observed.removedStops : 0);
+                       fields && observed.region == DIVING ? observed.removedStops : 0);
     releases = 0;
     for (unsigned i = 0; i < METRIC_COUNT; i++)
         length += snprintf(reply + length, DAVE_REPLY_BYTES - (size_t)length, ",%u",

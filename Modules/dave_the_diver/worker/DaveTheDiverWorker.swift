@@ -24,6 +24,7 @@ final class DaveTheDiverWorker: WorkerAdapter {
             case .prepare, .restore: return try live.prepare(restore: action == .restore)
             case .launch: return try live.launch()
             case .connect: return try live.connect()
+            case .observeScene: return live.observeScene()
             case .resetDesired: return try live.resetDesired()
             case .disconnect, .disableAll, .setFeature, .setValue, .setLock, .setGameSpeed:
                 return try live.change(action, params: params, requestID: requestID)

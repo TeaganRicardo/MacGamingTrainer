@@ -4,6 +4,7 @@ import TrainerCore
 
 enum DaveTheDiverCommand: String, TrainerCommandContract {
     case status = "status"
+    case observeScene = "observe_scene"
     case diagnostics = "diagnostics"
     case prepare = "prepare"
     case restore = "restore"
@@ -43,7 +44,7 @@ enum DaveTheDiverCommand: String, TrainerCommandContract {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .status, .diagnostics, .launch: return false
+        case .status, .observeScene, .diagnostics, .launch: return false
         default: return true
         }
     }

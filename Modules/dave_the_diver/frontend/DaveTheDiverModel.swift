@@ -21,7 +21,8 @@ final class DaveTheDiverModel: TrainerHostModel {
     private(set) var maxWasabi = 0.0
     private(set) var baseRounds: Double = 0
     private(set) var editGeneration: UInt64 = 0
-    @ObservationIgnored private var sceneGeneration: Int?
+    @ObservationIgnored private var scene: DaveScene?
+    @ObservationIgnored private var sceneProbe: Task<Void, Never>?
     var showShortcuts = false
     var showDiagnostics = false
     private(set) var diagnosticsBusy = false
@@ -90,6 +91,8 @@ final class DaveTheDiverModel: TrainerHostModel {
     @ObservationIgnored private(set) var backendStatus: TrainerBackendStatus
     private(set) var admission: TrainerBackendAdmission
     private var barrier = false
+    private let actionPause = TrainerActionPause()
+    var hostActionPause: TrainerActionPause? { actionPause }
 
     private let services: TrainerModuleServices
     @ObservationIgnored private var statusObserver: UUID?
@@ -111,6 +114,7 @@ final class DaveTheDiverModel: TrainerHostModel {
                 (key == "host.refreshStatus" ? .observation : .barrier)
             let blocked = !TrainerRequestInteraction.permitsFollowingAction(
                 busy: current.busy, blockingRequests: 0, active: current.busy ? interaction : nil)
+            actionPause.update(settingsOnly: current.busy && !interaction.blocksFollowingAction, blocked: blocked)
             if barrier != blocked { barrier = blocked }
             // Core owns restore replies. Refresh only after the receipt has settled,
             // without sending from inside the session's status notification.
@@ -126,12 +130,14 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     isolated deinit {
+        sceneProbe?.cancel()
         startupProbe?.cancel()
         launchTimeout?.cancel()
         if let statusObserver { services.session.removeStatusObserver(statusObserver) }
     }
 
     private func clearLive() {
+        stopSceneProbe()
         connected = false
         liveAvailable = false
         directState = "absent"
@@ -144,7 +150,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         runtimeLog = DaveRuntimeLog()
         maxWasabi = 0
         baseRounds = 0
-        sceneGeneration = nil
+        scene = nil
         editGeneration &+= 1
     }
 
@@ -179,7 +185,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     // Steam can announce the process before Unity loads its plug-ins.
-    // Poll only for that startup window. Core owns automatic connection.
+    // This initial discovery window is separate from connected scene reads.
     private func observeStartup() {
         guard startupProbe == nil else { return }
         let target = services.targetObservation
@@ -193,6 +199,39 @@ final class DaveTheDiverModel: TrainerHostModel {
         }
     }
 
+    // The game stays foreground during travel. Use the existing request
+    // queue for read-only snapshots, briefly speeding up after a transition.
+    // A slow response or a user action never builds up a backlog of polls.
+    private func observeScenes(changed: Bool) {
+        guard connected, !restartRequired, !admission.requiresTargetRestart, terminationTarget == nil else {
+            stopSceneProbe()
+            return
+        }
+        guard changed || sceneProbe == nil else { return }
+        stopSceneProbe()
+        let target = services.targetObservation
+        let quickUntil = ContinuousClock.now.advanced(by: .seconds(5))
+        sceneProbe = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                let interval: Duration = ContinuousClock.now < quickUntil ? .milliseconds(400) : .milliseconds(1500)
+                do { try await Task.sleep(for: interval) } catch { return }
+                guard !Task.isCancelled, let self, target == services.targetObservation,
+                      connected, gameRunning, terminationTarget == nil else { return }
+                guard !backendStatus.busy, backendStatus.error.isEmpty, refreshing == nil,
+                      !restartRequired, !admission.requiresTargetRestart, admission.targetOwnershipIssue == nil,
+                      unavailableReason(.observeScene) == nil else { continue }
+                services.session.send(
+                    DaveTheDiverCommand.observeScene, connected: true, operation: "host.refreshStatus",
+                    coalesceKey: DaveTheDiverCommand.observeScene.rawValue, announceSuccess: false)
+            }
+        }
+    }
+
+    private func stopSceneProbe() {
+        sceneProbe?.cancel()
+        sceneProbe = nil
+    }
+
     func connectFromHost(reason: TrainerHostConnectReason) {
         guard gameRunning, liveAvailable, !connected, unavailableReason(.connect) == nil else { return }
         send(.connect, operation: "host.connectGame")
@@ -200,11 +239,13 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     func disconnectFromHost() {
         guard connected, unavailableReason(.disconnect) == nil else { return }
+        stopSceneProbe()
         send(.disconnect, operation: "host.disconnectGame")
     }
 
     func beginTerminationFromHost() {
         terminationTarget = services.targetObservation
+        stopSceneProbe()
         stopWaiting()
     }
 
@@ -236,6 +277,8 @@ final class DaveTheDiverModel: TrainerHostModel {
         refreshing = nil
         sources = []
         canLaunch = false
+        pendingSpeed = nil
+        for control in switches.values { control.discardPending() }
         clearLive()
     }
 
@@ -278,9 +321,9 @@ final class DaveTheDiverModel: TrainerHostModel {
     var disableAllReason: TrainerTextToken? { unavailableReason(.disableAll) }
 
     func toggleLock(_ key: DaveValue) {
-        guard connected, valueReason(key) == nil, unavailableReason(.setLock) == nil else { return }
+        guard connected, let scene, scene.ready, valueReason(key) == nil, unavailableReason(.setLock) == nil else { return }
         send(.setLock, operation: key.definition.label.rawKey,
-             params: ["field": key.rawValue, "locked": !locked.contains(key)])
+             params: ["field": key.rawValue, "locked": !locked.contains(key), "generation": scene.generation])
     }
 
     func disableAll() {
@@ -298,8 +341,9 @@ final class DaveTheDiverModel: TrainerHostModel {
                 guard let self else { return }
                 TrainerDesiredIntents.settle(id, in: &pendingSpeed)
             }
-        } else if let observed = values[key], Float(observed) != Float(value) {
-            send(.setValue, operation: key.definition.label.rawKey, params: ["field": key.rawValue, "value": value])
+        } else if let scene, scene.ready, let observed = values[key], Float(observed) != Float(value) {
+            send(.setValue, operation: key.definition.label.rawKey,
+                 params: ["field": key.rawValue, "value": value, "generation": scene.generation])
         }
     }
 
@@ -346,9 +390,7 @@ final class DaveTheDiverModel: TrainerHostModel {
             ?? (barrier ? TrainerTextToken(key: "daveTheDiver.action.busy") : nil)
     }
 
-    func refreshFromHost() { refreshStatus() }
-
-    func refreshStatus(then action: (@MainActor () -> Void)? = nil) {
+    func refreshFromHost() {
         // Startup, activation and process discovery may arrive in one turn.
         // A replacement launch still needs its own observation.
         let target = services.targetObservation
@@ -362,9 +404,7 @@ final class DaveTheDiverModel: TrainerHostModel {
                 guard let self, refreshing?.id == id else { return }
                 refreshing = nil
                 guard services.targetObservation == target else { return }
-                guard success else { sources = []; return }
-                guard terminationTarget == nil, connected else { return }
-                action?()
+                if !success { sources = [] }
             }
         )
     }
@@ -413,7 +453,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     func applyBackendPayload(_ payload: [String: Any]) {
         if let pid = payload["pid"] as? Int, pid != services.targetObservation.processIdentifier.map(Int.init) { return }
         let desired = (payload["desired"] as? [String]).map(Set.init)
-        if let enabled = payload["settingsAvailable"] as? Bool { settingsAvailable = enabled }
+        if let enabled = payload["settingsAvailable"] as? Bool, settingsAvailable != enabled { settingsAvailable = enabled }
         if let raw = payload["desiredSpeed"] as? NSNumber, let rate = DaveWorkbenchPercent.reading(raw),
            bounds(.gameSpeed).contains(rate), rate != acknowledgedSpeed {
             acknowledgedSpeed = rate
@@ -426,42 +466,54 @@ final class DaveTheDiverModel: TrainerHostModel {
                       let observed = services.targetObservation.processIdentifier,
                       pid == Int(observed) else { return }
             }
-            restartRequired = payload["liveRestartRequired"] as? Bool == true
-            directState = payload["directState"] as? String ?? "absent"
-            if let setup = payload["preparation"] as? String { preparation = setup }
-            canLaunch = !gameRunning && payload["canLaunch"] as? Bool == true
-            liveAvailable = present
-            if gameRunning && directState == "verified" && preparation == "prepared" { observeStartup() }
-            if present { stopWaiting() }
-            connected = present && attached
-            let capabilities = connected ? Set(payload["available"] as? [String] ?? []) : []
-            let running = connected ? Set(payload["active"] as? [String] ?? []).intersection(capabilities) : []
+            let restart = payload["liveRestartRequired"] as? Bool == true
+            let state = payload["directState"] as? String ?? "absent"
+            let launchable = !gameRunning && payload["canLaunch"] as? Bool == true
+            if restartRequired != restart { restartRequired = restart }
+            if directState != state { directState = state }
+            if let setup = payload["preparation"] as? String, preparation != setup { preparation = setup }
+            if canLaunch != launchable { canLaunch = launchable }
+            if liveAvailable != present { liveAvailable = present }
+            if !present && gameRunning && directState == "verified" && preparation == "prepared" { observeStartup() }
+            if present && (launching || startupProbe != nil || launchTimeout != nil) { stopWaiting() }
+            if connected != (present && attached) { connected = present && attached }
+            let nextScene = connected ? DaveScene(payload) : nil
+            let changed = scene != nextScene
+            if changed {
+                scene = nextScene
+                editGeneration &+= 1
+            }
+            let ready = nextScene?.ready == true
+            let capabilities = ready ? Set(payload["available"] as? [String] ?? []) : []
+            let running = Set(payload["active"] as? [String] ?? []).intersection(capabilities)
+            let controlsChanged = capabilities != available || running != active
             if capabilities != available { available = capabilities }
             if running != active { active = running }
-            let locks = Set((payload["locks"] as? [String] ?? []).compactMap(DaveValue.init(rawValue:)))
-            let protected = Set((payload["readOnly"] as? [String] ?? []).compactMap(DaveValue.init(rawValue:)))
-            if locked != locks { locked = locks }
-            if readOnly != protected { readOnly = protected }
             if let line = runtimeLog.observation(payload) {
                 services.logSink.updateCurrentSessionRuntimeIdentity(
                     gameVersion: nil, runtimeRevision: (payload["runtimeRevision"] as? Int).map(String.init))
                 services.logSink.append(line, source: "RUNTIME")
             }
-            let generation = connected ? payload["generation"] as? Int : nil
-            if generation != sceneGeneration {
-                sceneGeneration = generation
-                editGeneration &+= 1
-            }
-            maxWasabi = (payload["maxWasabi"] as? NSNumber)?.doubleValue ?? 0
-            baseRounds = (payload["baseRounds"] as? NSNumber)?.doubleValue ?? 0
+            let wasabi = ready ? (payload["maxWasabi"] as? NSNumber)?.doubleValue ?? 0 : 0
+            let rounds = ready ? (payload["baseRounds"] as? NSNumber)?.doubleValue ?? 0 : 0
+            if maxWasabi != wasabi { maxWasabi = wasabi }
+            if baseRounds != rounds { baseRounds = rounds }
             var next = [DaveValue: Double]()
-            if connected, let readings = payload["values"] as? [String: NSNumber] {
+            if ready, let readings = payload["values"] as? [String: NSNumber] {
                 for (name, raw) in readings {
                     guard let key = DaveValue(rawValue: name), raw.doubleValue.isFinite else { continue }
                     next[key] = key.usesIntegers ? raw.doubleValue : DaveWorkbenchPercent.reading(raw)
                 }
             }
             if values != next { values = next }
+            func fields(_ key: String) -> Set<DaveValue> {
+                Set((payload[key] as? [String] ?? []).compactMap(DaveValue.init(rawValue:))).intersection(next.keys)
+            }
+            let protected = fields("readOnly")
+            let locks = fields("locks").subtracting(protected)
+            if locked != locks { locked = locks }
+            if readOnly != protected { readOnly = protected }
+            observeScenes(changed: changed || controlsChanged)
         }
         if desired != nil || payload["connected"] != nil {
             for (id, control) in switches {

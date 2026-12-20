@@ -1,6 +1,8 @@
 """Run the Dave preference and snapshot contracts without launching a worker or a game."""
 
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -15,7 +17,11 @@ HARNESS = r'''
 import Foundation
 
 enum SelectedWorkerCommand { case disableAll, disconnect, setFeature, setGameSpeed, setLock, setValue, status }
-enum WorkerFailure: Error { case invalid(String) }
+struct WorkerFailure: Error {
+    let code: String
+    init(_ code: String, _ presentation: String) { self.code = code }
+    static func invalid(_ detail: String) -> Self { Self("invalid_request", detail) }
+}
 enum DaveLive { static let unavailable = WorkerFailure.invalid("unavailable") }
 
 ''' + main_actor_entrypoint(r'''
@@ -69,6 +75,24 @@ let snap = try DaveLive.Snapshot(observation, request: read)
 precondition(snap.frozenFish == 2 && snap.promotedFish == 3 && snap.skippedFish == 1)
 precondition(snap.directThreeStarFish == 4 && snap.removedStops == 6)
 precondition(snap.values["gold"] == 4305 && snap.values["oxygenLevel"] == 54)
+let current = try DaveLive.packet(.setValue, ["field": "gold", "value": 538, "generation": 1], observed: snap)
+precondition(current.value == 538)
+let currentLock = try DaveLive.packet(.setLock, ["field": "gold", "locked": true, "generation": 1], observed: snap)
+precondition(currentLock.enabled)
+for generation: Any in [0, 2, -1, 1.25, true, "1", NSNull(), UInt64(UInt32.max) + 1] {
+    for command in [SelectedWorkerCommand.setValue, .setLock] {
+        var params: [String: Any] = ["field": "gold", "generation": generation]
+        if command == .setLock { params["locked"] = true } else { params["value"] = 538 }
+        do {
+            _ = try DaveLive.packet(command, params, observed: snap)
+            fatalError("accepted a stale or malformed scene edit")
+        } catch let error as WorkerFailure {
+            let stale = (generation as? Int).map { $0 == 0 || $0 == 2 } ?? false
+            precondition(error.code == (stale ? "not_ready" : "invalid_request"))
+        }
+    }
+}
+precondition((try? DaveLive.packet(.setValue, ["field": "gold", "value": 538], observed: snap)) == nil)
 // A story lock defers only the new speed. The previous rate cannot serve
 // as confirmation of the plan, even if it had been active before the lock.
 let plan = DaveLive.settingsPacket(speed)
@@ -97,10 +121,43 @@ thawed[6] = 0
 thawed[18] = 0
 thawed[19] = 0
 precondition((try? DaveLive.Snapshot(thawed, request: read)) == nil)
+
+// Verify the actual C policy receipts through the production Swift decoder.
+// These values come from the in-memory scene, including a stale refusal.
+let stream = try String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8)
+let frames = try stream.split(separator: "\n").map { line -> DaveLive.Snapshot in
+    let words = try JSONDecoder().decode([UInt32].self, from: Data(line.utf8))
+    let request = DaveLive.Packet(action: words[1], enabled: words[2] == 1, value: Float(bitPattern: words[3]))
+    return try DaveLive.Snapshot(words, request: request)
+}
+precondition(Set(frames.map(\.region)) == [0, 1, 2, 3])
+precondition(frames.filter { !$0.accepted }.map { $0.values["gold"] } == [3])
+precondition(frames.filter { $0.region == 0 }.allSatisfy { $0.active == 0 && $0.values.isEmpty && $0.locked.isEmpty })
+let refilled = frames.first { $0.values["drones"] == 3 }!
+precondition(refilled.active & DaveLive.features["infiniteDrones"]! != 0)
+let service = frames.first { $0.region == 2 }!
+precondition(service.active & DaveLive.features["patientCustomers"]! != 0)
+precondition(service.values["stamina"] == 0.5 && service.values["oxygenLevel"] == nil)
+precondition(service.generation != refilled.generation && service.locked.isEmpty)
+let loading = frames.first { $0.region == 0 }!
+precondition((try? DaveLive.packet(.setLock, ["field": "gold", "locked": true,
+    "generation": loading.generation], observed: loading)) == nil)
+print("dave_scene_receipts_ok", frames.count)
 ''')
 
 with tempfile.TemporaryDirectory(prefix="mgt-dave-settings-") as scratch:
     directory = Path(scratch)
+    scenes = directory / "DaveScenes"
+    subprocess.run([
+        shutil.which("clang") or "cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+        str(MODULE / "tests/fixtures/DaveScenes.c"), "-lm", "-o", str(scenes),
+    ], check=True)
+    receipts = directory / "observations.jsonl"
+    result = launch_fixture(
+        [scenes], check=True, journey="dave_the_diver.scenes", budgets={"dave_the_diver.scenes": 5.0},
+        capture_output=True, text=True,
+    )
+    receipts.write_text(result.stdout)
     harness = directory / "main.swift"
     harness.write_text(HARNESS)
     binary = directory / "DaveSettings"
@@ -117,7 +174,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-settings-") as scratch:
         ],
     )
     launch_fixture(
-        [binary, directory / "settings.json"],
+        [binary, directory / "settings.json", receipts],
         check=True,
         journey="dave_the_diver.settings",
         budgets={"dave_the_diver.settings": 10.0},
