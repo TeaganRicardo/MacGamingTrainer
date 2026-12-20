@@ -83,7 +83,7 @@ func checkLargeMessageLifecycle(args: [String]) throws {
     }
     let large = String(repeating: "完整 value\u{0}\n", count: 160_000)
     var largeDone: Bool?
-    client.send("echo", params: ["payload": large, "numbers": numbers, "integerMetadata": integerMetadata], operation: "large", timeout: 15,
+    client.send("echo", body: .legacy(["payload": large, "numbers": numbers, "integerMetadata": integerMetadata]), operation: "large", timeout: 15,
                 reply: { reply in
                     check(reply.result?["payload"] as? String == large, "large request/reply lost bytes")
                     check(reply.result?["calls"] as? Int == 1, "large request executed more than once")
@@ -98,14 +98,49 @@ func checkLargeMessageLifecycle(args: [String]) throws {
 
     var invalidDone: Bool?
     var followingDone: Bool?
-    client.send("invalid", params: ["value": Double.nan], operation: "invalid", completion: { invalidDone = $0 })
-    client.send("after-invalid", params: ["numbers": numbers, "integerMetadata": integerMetadata], operation: "after-invalid", reply: { reply in
+    client.send("invalid", body: .legacy(["value": Double.nan]), operation: "invalid", completion: { invalidDone = $0 })
+    client.send("after-invalid", body: .legacy(["numbers": numbers, "integerMetadata": integerMetadata]), operation: "after-invalid", reply: { reply in
         check(reply.result?["calls"] as? Int == 2, "invalid encoding crossed the request boundary or worker restarted")
         checkNumbers(reply.result, "inline payload")
     }, completion: { followingDone = $0 })
     wait("known admission failure did not release the queue") { invalidDone != nil && followingDone != nil }
     check(invalidDone == false && followingDone == true && admissionErrors == 1 && terminalErrors == 0,
           "known encoding failure destroyed the worker or lost a queued request")
+    // Real Core Save DTOs use the same FIFO in both framing modes without a
+    // compatibility dictionary. A typed encode failure must remain unsent.
+    let limits = TrainerSaveRequest.retention(maxCount: 3, maxBytes: 9_007_199_254_740_991).wire
+    let backup = TrainerSaveRequest.backup(name: large).wire
+    struct InvalidTypedParameters: Codable, Sendable { let number: Double }
+    var typedEvents: [String] = []
+    client.send(limits.command.rawValue, body: .typed(BackendTypedParameters(limits.params)), operation: "typed-inline",
+        reply: { reply in
+            let received = reply.result?["received"] as? [String: Any]
+            check(reply.result?["fileBacked"] as? Bool == false && reply.result?["calls"] as? Int == 3
+                && Set(received?.keys.map { $0 } ?? []) == ["maxCount", "maxBytes"]
+                && received?["maxCount"] as? Int == 3
+                && (received?["maxBytes"] as? NSNumber)?.stringValue == "9007199254740991",
+                "inline typed Save request changed its flat body, exact count, omitted fields or order")
+        }, completion: { typedEvents.append($0 ? "inline" : "inline-failed") })
+    client.send("typed-invalid", body: .typed(BackendTypedParameters(InvalidTypedParameters(number: .nan))),
+        operation: "typed-invalid", reply: { _ in check(false, "invalid typed request reached the peer") },
+        failed: { failure in
+            check(failure.code == "backend_send_failed" && !failure.outcomeUnknown,
+                  "a known typed encode failure was reported as outcome unknown")
+        }, completion: { typedEvents.append($0 ? "invalid-sent" : "invalid") })
+    client.send(backup.command.rawValue, body: .typed(BackendTypedParameters(backup.params)), operation: "typed-file", timeout: 15,
+        reply: { reply in
+            let received = reply.result?["received"] as? [String: Any]
+            check(reply.result?["fileBacked"] as? Bool == true && reply.result?["calls"] as? Int == 4
+                && received?.keys.count == 1 && received?["name"] as? String == large,
+                "typed file-frame request lost its exact UTF-8 body, omission or queue order")
+        }, completion: { typedEvents.append($0 ? "file" : "file-failed") })
+    check(client.queuedRequestCount == 2, "typed writes did not wait behind the same FIFO")
+    wait("typed requests did not settle", seconds: 18) { typedEvents.count == 3 }
+    check(typedEvents == ["inline", "invalid", "file"] && admissionErrors == 2 && terminalErrors == 0,
+          "typed encode rejection changed the queue or restarted its worker")
+    wait("typed payload file was not consumed") {
+        ((try? FileManager.default.contentsOfDirectory(atPath: firstSession)) ?? []).allSatisfy { !$0.hasPrefix("payload-") }
+    }
     client.stop()
     wait("first worker did not stop") { !client.isStarted }
     wait("first worker session directory was not reclaimed") { !FileManager.default.fileExists(atPath: firstSession) }
@@ -119,7 +154,7 @@ func checkLargeMessageLifecycle(args: [String]) throws {
     var mainStayedResponsive = false
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { mainStayedResponsive = true }
     // Below the inline threshold, but larger than the unconsumed pipe.
-    client.send("blocked", params: ["payload": String(repeating: "x", count: 60_000)],
+    client.send("blocked", body: .legacy(["payload": String(repeating: "x", count: 60_000)]),
                 operation: "blocked", timeout: 0.2, completion: { timeoutDone = $0 })
     client.send("cancelled", operation: "cancelled", completion: { cancelledDone = $0 })
     wait("request deadline did not cover the blocked pipe write", seconds: 4) { !client.isStarted }
@@ -128,7 +163,7 @@ func checkLargeMessageLifecycle(args: [String]) throws {
 
     try start("worker.py")
     var finalDone: Bool?
-    client.send("new-worker", params: ["payload": large], operation: "new-worker", timeout: 15,
+    client.send("new-worker", body: .legacy(["payload": large]), operation: "new-worker", timeout: 15,
                 reply: { reply in
                     check(reply.result?["payload"] as? String == large && reply.result?["calls"] as? Int == 1,
                           "old writer or callback crossed into the replacement worker")
