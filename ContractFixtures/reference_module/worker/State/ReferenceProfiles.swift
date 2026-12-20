@@ -30,7 +30,31 @@ struct ReferenceProfiles {
 
     func count() throws -> Int { try store.list().count }
 
-    func dispatch(_ command: String, params: [String: Any], enabled: inout Bool, scale: inout Double, chance: inout Double) throws -> [String: Any] {
+    struct Result {
+        let rows: [[String: Any]]
+        var shortcuts: [String: Any]? = nil
+
+        var fields: [String: Any] {
+            var fields: [String: Any] = ["profiles": rows]
+            fields["shortcuts"] = shortcuts
+            return fields
+        }
+
+        func typedRows() throws -> [BackendProfileEntry] {
+            try rows.map { row in
+                guard let id = row["id"] as? String, let name = row["name"] as? String,
+                      let updatedAt = row["updatedAt"] as? String else {
+                    throw BackendStorageError.malformed
+                }
+                return BackendProfileEntry(id: id, name: name, updatedAt: updatedAt,
+                    newerSchemaVersion: row["newerSchemaVersion"] as? String,
+                    newerPayloadVersion: row["newerPayloadVersion"] as? String,
+                    shortcuts: try (row["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init))
+            }
+        }
+    }
+
+    func dispatch(_ command: String, params: [String: Any], enabled: inout Bool, scale: inout Double, chance: inout Double) throws -> Result {
         do {
             let name = params["name"]
             switch SelectedWorkerCommand(rawValue: command) {
@@ -38,18 +62,18 @@ struct ReferenceProfiles {
                 var features: [String: Any] = ["enabled": enabled]
                 if scale != SelectedWorkerCommand.SampleScale.defaultValue { features["sampleScale"] = scale }
                 if chance != SelectedWorkerCommand.SampleChance.defaultValue { features["sampleChance"] = chance }
-                return ["profiles": try store.save(name, payload: features, shortcuts: params["shortcuts"])]
+                return Result(rows: try store.save(name, payload: features, shortcuts: params["shortcuts"]))
             case .deleteProfile:
-                return ["profiles": try store.delete(name)]
+                return Result(rows: try store.delete(name))
             case .loadProfile:
                 let record = try store.load(name)
                 let features = record["features"] as! [String: Any]
                 enabled = features["enabled"] as! Bool
                 scale = Self.number(features["sampleScale"]) ?? SelectedWorkerCommand.SampleScale.defaultValue
                 chance = Self.number(features["sampleChance"]) ?? SelectedWorkerCommand.SampleChance.defaultValue
-                return ["profiles": try store.list(), "shortcuts": record["shortcuts"]!]
+                return Result(rows: try store.list(), shortcuts: record["shortcuts"] as? [String: Any])
             default:
-                return ["profiles": try store.list()]
+                return Result(rows: try store.list())
             }
         } catch ProfileFailure.invalidName {
             throw WorkerFailure("profile_invalid", "referenceFixture.error.profileInvalid")

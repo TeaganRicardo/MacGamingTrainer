@@ -1,5 +1,8 @@
-    func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
-        let response = try fixtureDispatch(command, params: params, requestID: requestID)
+    // This disposable adapter wraps the real router entry point so the same
+    // gates exercise both the typed replies and the remaining legacy replies.
+    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+        let command = request.command
+        let response = try fixtureResponse(request)
         let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!)
         let files = FileManager.default
         func path(_ name: String) -> URL { home.appendingPathComponent(name) }
@@ -23,7 +26,7 @@
         if command == "status" || command == "set_gold" {
             let gate = path(command == "status" ? "hold-gold-refresh" : "hold-gold-write")
             if command == "set_gold" {
-                try append(String(describing: params["value"]!), to: path("gold-writes"))
+                try append(String(describing: request.params["value"]!.foundation), to: path("gold-writes"))
             } else if files.fileExists(atPath: gate.path) {
                 try Data().write(to: path("gold-refresh-started"))
             }
@@ -35,8 +38,7 @@
             if files.fileExists(atPath: gate.path) {
                 try Data("ready".utf8).write(to: path("reference-profile-ready"))
                 wait(gate, seconds: 3)
-                let stale = response.payload.merging(["connected": false, "enabled": false]) { _, replacement in replacement }
-                return WorkerReply(stale, target: response.target)
+                return StaleProfileReceipt(original: response)
             }
         }
         if command == "diagnostics" {
@@ -54,4 +56,20 @@
             }
         }
         return response
+    }
+
+
+    private struct StaleProfileReceipt: WorkerResponse {
+        let original: any WorkerResponse
+        func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
+            let bytes = try original.encode(id: id, identity: identity)
+            var envelope = try JSONDecoder().decode(BackendFields.self, from: bytes)
+            guard case .object(var result) = envelope["result"] else {
+                throw WorkerFailure.invalid("Fixture expected a successful Profile reply.")
+            }
+            result["connected"] = .bool(false)
+            result["enabled"] = .bool(false)
+            envelope["result"] = .object(result)
+            return try JSONEncoder().encode(envelope)
+        }
     }

@@ -1034,10 +1034,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
 ''')
     adapter_path = module / "worker/ReferenceWorker.swift"
     adapter = adapter_path.read_text()
-    signature = "    func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {"
+    signature = "    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {"
     assert adapter.count(signature) == 1
     probes = (ROOT / "tests/fixtures/reference_fixture/HostProbe.swift").read_text()
-    adapter_path.write_text(adapter.replace(signature, probes + "\n" + signature.replace("func dispatch", "private func fixtureDispatch")))
+    adapter_path.write_text(adapter.replace(signature, probes + "\n" + signature.replace("func response", "private func fixtureResponse")))
     variant_path = module / "module.json"
     variant = json.loads(variant_path.read_text())
     variant["targetApplication"] = {"processName": "ReferenceTarget",
