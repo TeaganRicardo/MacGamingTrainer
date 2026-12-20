@@ -1,23 +1,118 @@
 """Real macOS universal (arm64 + x86_64) build & Rosetta 2 cross-arch mailbox test."""
-MGT_PLATFORM = "macos"
-
+import ctypes
 import json
+import mmap
+import os
 from pathlib import Path
+import re
+import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
+MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
 sys.path.insert(0, str(ROOT / "Tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from build_module_native import build_libraries
-from games.hades.mailbox import HadesCommandMailbox
-from games.hades.native_mailbox import CPU_TYPE_ARM64, CPU_TYPE_X86_64, slice_uuid
-from macos_fixture_policy import read_fixture_line
+from build_module_native import build_libraries  # noqa: E402
+from macho_uuid import CPU_TYPE_ARM64, CPU_TYPE_X86_64, macho_slice_uuid  # noqa: E402
+from macos_fixture_policy import read_fixture_line  # noqa: E402
+
+_PROTOCOL = (ROOT / "Native/CommandMailbox/MailboxProtocol.h").read_text(encoding="utf-8")
+_MAILBOX_VALUES = {name: int(value) for name, value in re.findall(r"\bMGT_MAILBOX_(\w+) = (-?\d+)\b", _PROTOCOL)}
+_MAILBOX_ABI = int(re.search(r"#define MGT_MAILBOX_ABI (\d+)u", _PROTOCOL).group(1))
+_RESULT_CAPACITY = int(re.search(r"#define MGT_MAILBOX_RESULT_CAPACITY UINT32_C\((\d+)\)", _PROTOCOL).group(1))
+
+
+class _Receipt(ctypes.Structure):
+    _fields_ = [
+        ("generation_hi", ctypes.c_uint64),
+        ("generation_lo", ctypes.c_uint64),
+        ("sequence", ctypes.c_uint64),
+        ("outcome", ctypes.c_uint32),
+        ("status", ctypes.c_int32),
+        ("length", ctypes.c_size_t),
+        ("execution_ns", ctypes.c_uint64),
+        ("queue_ns", ctypes.c_uint64),
+    ]
+
+
+class _RosettaMailbox:
+    def __init__(self, library_path: Path, target_pid: int, *, alive):
+        self._alive = alive
+        self._lib = ctypes.CDLL(str(library_path))
+        ptr, u64, u32, size = ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_size_t
+        for name, argtypes, restype in (
+            ("MGTMailboxABI", [], u32),
+            ("MGTMailboxSize", [], size),
+            ("MGTMailboxInit", [ptr, size, u64, u64, u32, u32], ctypes.c_int),
+            ("MGTMailboxSubmit", [ptr, u64, u64, u64, ptr, size], ctypes.c_int),
+            ("MGTMailboxRead", [ptr, u64, u64, u64, ctypes.POINTER(_Receipt), ptr, size], ctypes.c_int),
+            ("MGTMailboxAck", [ptr, u64, u64, u64], ctypes.c_int),
+            ("MGTMailboxClose", [ptr, u64, u64], ctypes.c_int),
+        ):
+            fn = getattr(self._lib, name)
+            fn.argtypes, fn.restype = argtypes, restype
+        assert self._lib.MGTMailboxABI() == _MAILBOX_ABI
+        slot_size = self._lib.MGTMailboxSize()
+        fd, raw_path = tempfile.mkstemp(prefix="mgt-h1-rmb-", dir="/tmp")
+        self.path = Path(raw_path)
+        os.ftruncate(fd, slot_size)
+        self._mapping = mmap.mmap(fd, slot_size, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+        os.close(fd)
+        self._view = ctypes.c_char.from_buffer(self._mapping)
+        self._base = ctypes.addressof(self._view)
+        self.generation_hi = secrets.randbits(64) or 1
+        self.generation_lo = secrets.randbits(64) or 1
+        status = self._lib.MGTMailboxInit(
+            self._base, slot_size, self.generation_hi, self.generation_lo, os.getpid(), target_pid
+        )
+        assert status == _MAILBOX_VALUES["OK"], status
+        self._sequence = 0
+
+    def execute(self, source: str, *, timeout_seconds: float = 5.0) -> str:
+        self._sequence += 1
+        payload = source.encode("utf-8")
+        src_buf = ctypes.create_string_buffer(payload, len(payload))
+        status = self._lib.MGTMailboxSubmit(
+            self._base, self.generation_hi, self.generation_lo, self._sequence, src_buf, len(payload)
+        )
+        assert status == _MAILBOX_VALUES["OK"], status
+        receipt = _Receipt()
+        out_buf = ctypes.create_string_buffer(_RESULT_CAPACITY)
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            status = self._lib.MGTMailboxRead(
+                self._base, self.generation_hi, self.generation_lo, self._sequence,
+                ctypes.byref(receipt), out_buf, len(out_buf),
+            )
+            if status == _MAILBOX_VALUES["OK"]:
+                assert receipt.outcome == _MAILBOX_VALUES["SUCCESS"], receipt.outcome
+                return out_buf.raw[: receipt.length].decode("utf-8")
+            assert status in (_MAILBOX_VALUES["EMPTY"], _MAILBOX_VALUES["BUSY"]), status
+            assert self._alive(), "Rosetta host exited before completing mailbox request"
+            assert time.monotonic() < deadline, "Timed out waiting for Rosetta mailbox response"
+            time.sleep(0.001)
+
+    def acknowledge(self) -> None:
+        status = self._lib.MGTMailboxAck(self._base, self.generation_hi, self.generation_lo, self._sequence)
+        assert status == _MAILBOX_VALUES["OK"], status
+
+    def diagnostics(self) -> dict[str, int]:
+        return {
+            "heartbeatCount": ctypes.c_uint64.from_address(self._base + 56).value,
+            "completedCount": ctypes.c_uint64.from_address(self._base + 80).value,
+        }
+
+    def close(self) -> None:
+        status = self._lib.MGTMailboxClose(self._base, self.generation_hi, self.generation_lo)
+        assert status == _MAILBOX_VALUES["OK"], status
+        del self._view
+        self._mapping.close()
+        self.path.unlink(missing_ok=True)
 
 clang = shutil.which("clang") or subprocess.check_output(["xcrun", "--find", "clang"], text=True).strip()
 clangxx = shutil.which("clang++") or subprocess.check_output(["xcrun", "--find", "clang++"], text=True).strip()
@@ -55,8 +150,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-rosetta-mailbox-") as tempora
         elif "(arm64)" in line:
             expected_arm_uuid = line.split()[1].replace("-", "").upper()
     assert expected_x86_uuid and expected_arm_uuid and expected_x86_uuid != expected_arm_uuid
-    assert slice_uuid(dylib_path, target_cputype=CPU_TYPE_X86_64) == expected_x86_uuid
-    assert slice_uuid(dylib_path, target_cputype=CPU_TYPE_ARM64) == expected_arm_uuid
+    assert macho_slice_uuid(dylib_path, target_cputype=CPU_TYPE_X86_64, dashed=False) == expected_x86_uuid
+    assert macho_slice_uuid(dylib_path, target_cputype=CPU_TYPE_ARM64, dashed=False) == expected_arm_uuid
 
     # Build an x86_64 host binary simulating Hades's writable __DATA C++ vtable +
     # background allocation thread, dlopen'ing the real universal dylib under Rosetta 2.
@@ -171,17 +266,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-rosetta-mailbox-") as tempora
         text=True,
     )
     try:
-        mb = HadesCommandMailbox(dylib_path, proc.pid, alive=lambda: proc.poll() is None)
+        mb = _RosettaMailbox(dylib_path, proc.pid, alive=lambda: proc.poll() is None)
         with proc.stdin as arguments:
             arguments.write(f"{dylib_path}\n{mb.path}\n{mb.generation_hi:x}\n{mb.generation_lo:x}\n")
         ready_line = read_fixture_line(
             proc.stdout, deadline=time.monotonic() + 5.0, description="Rosetta mailbox readiness",
         ).strip()
         assert ready_line == "READY", f"Unexpected Rosetta mailbox readiness: {ready_line!r}"
-        mb.installed_in_target()
-
         for index in range(1, 201):
-            reply = json.loads(mb.execute(f"return {index}", timeout_seconds=5.0, mutating=True))
+            reply = json.loads(mb.execute(f"return {index}", timeout_seconds=5.0))
             mb.acknowledge()
             assert reply["seq"] == index, reply
         snap = mb.diagnostics()
