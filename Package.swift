@@ -97,7 +97,8 @@ if buildApp {
                     "Runtime/TrainerDeferredReadinessGate.swift", "Runtime/TrainerDesiredIntents.swift",
                     "Input/TrainerJSONNumericInput.swift", "Host/TrainerModuleResources.swift",
                     "Host/TrainerPresentationLanguage.swift", "Cheats/TrainerCheatDefinition.swift",
-                    "Input/HotkeyChord.swift", "Input/TrainerShortcutStore.swift", "UI/TrainerSemanticIcon.swift"]
+                    "Input/HotkeyChord.swift", "Input/TrainerShortcutStore.swift", "UI/TrainerSemanticIcon.swift",
+                    "Runtime/BackendClient.swift", "Save/TrainerSaveRequest.swift"]
     func entries(in directory: String) throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(directory).path)
     }
@@ -135,7 +136,7 @@ if includeReference {
     products.append(product)
     targets.append(target)
     targets.append(.testTarget(name: "ReferenceTests", dependencies: ["TrainerCore", "TrainerBackendCore", .target(name: target.name)],
-                               path: "tests/SwiftPM"))
+                               path: "tests/SwiftPM", resources: [.copy("Fixtures")]))
 }
 
 let package = Package(name: "MacGamingTrainer", platforms: [.macOS(minimum)],
