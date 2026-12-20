@@ -97,7 +97,7 @@ package enum TrainerJSON {
 
     /// Expose exact token spelling to a typed decoder without constructing a
     /// Foundation JSON object. The decoder independently checks the structure.
-    static func numberTokens(with data: Data, rejectTrailingCommas: Bool) throws -> [String] {
+    package static func numberTokens(with data: Data, rejectTrailingCommas: Bool) throws -> [String] {
         var tokens = [String]()
         _ = try rewriteNumbers(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: true) { token, _ in
             let slot = tokens.count
