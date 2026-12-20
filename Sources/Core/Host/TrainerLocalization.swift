@@ -2,13 +2,6 @@ import Foundation
 import Combine
 import SwiftUI
 
-public enum TrainerPresentationLanguage: String, CaseIterable, Identifiable {
-    case zhCN = "zh-CN"
-    case en = "en"
-
-    public var id: String { rawValue }
-}
-
 public struct TrainerLocalizedText: Hashable {
     public let zhCN: String
     public let en: String

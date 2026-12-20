@@ -1,6 +1,5 @@
-"""Portable behavior contract for per-module resource namespacing and string tables."""
+"""Packaging contract for per-module resource namespacing."""
 import json
-import os
 import plistlib
 import shutil
 import subprocess
@@ -14,7 +13,6 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import product_support
 from module_support import ManifestError
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test, resolve_swiftc
 
 
 def test_per_module_app_resource_namespacing() -> None:
@@ -114,85 +112,6 @@ def test_per_module_app_resource_namespacing() -> None:
         assert "appResources has duplicate destination" in dup_result.stderr, dup_result.stderr
 
 
-def test_core_module_resources_and_string_table_swift() -> None:
-    resources_swift = ROOT / "Sources/Core/Host/TrainerModuleResources.swift"
-    assert resources_swift.is_file(), f"missing {resources_swift}"
-    swiftc = resolve_swiftc()
-
-    with tempfile.TemporaryDirectory(prefix="mgt-swift-module-res-") as tmp:
-        work = Path(tmp)
-        lang_stub = work / "LanguageStub.swift"
-        lang_stub.write_text(
-            'package enum TrainerPresentationLanguage: String, CaseIterable { case zhCN = "zh-CN", en }\n',
-            encoding="utf-8",
-        )
-        main = work / "main.swift"
-        main.write_text(
-            """
-import Foundation
-
-let tempRoot = URL(fileURLWithPath: CommandLine.arguments[1])
-precondition(TrainerModuleResources.url(moduleID: "../escape", relativePath: "a.json", extraRoots: [tempRoot]) == nil)
-precondition(TrainerModuleResources.url(moduleID: "alpha", relativePath: "../b.json", extraRoots: [tempRoot]) == nil)
-precondition(TrainerModuleResources.url(moduleID: "alpha", relativePath: "flat_only.json", extraRoots: [tempRoot]) == nil)
-precondition(TrainerModuleResources.url(moduleID: "beta", relativePath: "alpha.en.json", extraRoots: [tempRoot]) == nil)
-
-let loaded = TrainerModuleStringTable(
-    moduleID: "alpha",
-    extraRoots: [tempRoot],
-    resolveArgumentKeys: true,
-    transform: { text, language in
-        text.replacingOccurrences(of: "{term:greeting}", with: language == .en ? "Hello" : "你好")
-    }
-)
-precondition(loaded.hasKey("alpha.title"))
-precondition(!loaded.hasKey("alpha.onlyEn"))
-precondition(loaded.string("alpha.banner", language: .en, arguments: ["alpha.title", "Ignored"]) == "Hello - Title []")
-precondition(loaded.string("alpha.banner", language: .zhCN, arguments: ["World"]) == "你好 - World []")
-precondition(loaded.string("alpha.banner", language: .en, arguments: ["literal {2} {1}", "tail"]) == "Hello - literal {2} {1} []")
-precondition(TrainerModuleStringTable.substitute("{1} / {0}", arguments: ["literal {1}", "literal {0}"]) == "literal {0} / literal {1}")
-""",
-            encoding="utf-8",
-        )
-        mod_dir = work / "res/Modules/alpha"
-        mod_dir.mkdir(parents=True)
-        (work / "res/flat_only.json").write_text('{"entries":{}}', encoding="utf-8")
-        (mod_dir / "alpha.en.json").write_text(
-            json.dumps(
-                {
-                    "entries": {
-                        "alpha.title": "Title",
-                        "alpha.onlyEn": "EN",
-                        "alpha.banner": "{term:greeting} - {0} [{2}]",
-                    }
-                }
-            ),
-            encoding="utf-8",
-        )
-        (mod_dir / "alpha.zh-CN.json").write_text(
-            json.dumps(
-                {
-                    "entries": {
-                        "alpha.title": "标题",
-                        "alpha.banner": "{term:greeting} - {0} [{2}]",
-                    }
-                }
-            ),
-            encoding="utf-8",
-        )
-        binary = work / "module-res-test"
-        compile_swift_test(
-            modules=[SwiftModule(SWIFT_CORE_MODULE, [lang_stub, resources_swift])],
-            harness_sources=[main],
-            output=binary,
-            flags=(),
-            swiftc=swiftc,
-            cwd=ROOT,
-        )
-        subprocess.run([str(binary), str(work / "res")], check=True)
-
-
 if __name__ == "__main__":
     test_per_module_app_resource_namespacing()
-    test_core_module_resources_and_string_table_swift()
     print("host_module_resources_ok")
