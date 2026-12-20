@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "id": "dave_the_diver",
+  "displayName": "DAVE THE DIVER",
+  "protocolVersion": 3,
+  "commandContract": {
+    "metadata": "commands.json",
+    "enumName": "DaveTheDiverCommand",
+    "defaultTimeoutSeconds": 6.0
+  },
+  "frontend": {
+    "sourceDirectory": "frontend",
+    "swiftModule": "DaveTheDiver",
+    "moduleType": "DaveTheDiverGameModule",
+    "minimumMacOS": "26.0"
+  },
+  "steamAppId": "1868140",
+  "buildRequirements": {
+    "swiftWorker": true
+  },
+  "targetApplication": {
+    "processName": "DAVE THE DIVER",
+    "bundleIdentifier": "com.nexon.dave"
+  },
+  "saveManagement": {
+    "roots": [
+      {
+        "id": "local",
+        "path": "~/Library/Application Support/com.nexon.dave/SteamSData",
+        "include": [
+          "[0-9]*/GameSave_*.sav"
+        ]
+      },
+      {
+        "id": "steam",
+        "path": "~/Library/Application Support/Steam/userdata",
+        "include": [
+          "[0-9]*/1868140/remote/GameSave_*.sav"
+        ]
+      }
+    ],
+    "hotBackup": false,
+    "restorePolicy": "stoppedOnly",
+    "stagedRestore": false
+  },
+  "nativeLibraries": [
+    {
+      "source": "native/CommandMailbox.c",
+      "filename": "libMGTCommandMailbox.dylib",
+      "architectures": ["arm64"]
+    }
+  ],
+  "appResources": [
+    {
+      "source": "@supportedBuild/unity_plugin.json",
+      "destination": "dave_the_diver.unity_plugin.json"
+    },
+    {
+      "source": "@supportedBuild/installed_source_hashes.json",
+      "destination": "dave_the_diver.installed_source_hashes.json"
+    },
+    {
+      "source": "frontend/Presentation/Localization/dave_the_diver.en.json",
+      "destination": "dave_the_diver.en.json"
+    },
+    {
+      "source": "frontend/Presentation/Localization/dave_the_diver.zh-CN.json",
+      "destination": "dave_the_diver.zh-CN.json"
+    },
+    {
+      "source": "frontend/Presentation/SidebarIcon.icns",
+      "destination": "SidebarIcon.icns"
+    }
+  ],
+  "supportedBuild": {
+    "architecture": "arm64",
+    "buildVersion": "v1.0.6.790.mac",
+    "steamBuildID": "27054572",
+    "uuid": "6C0464A1-7BC1-3804-A76B-1493D9845F54",
+    "originalExecutableSHA256": "255d5581c4d74fa3e8eb51c3d1eae3ffee684c5ad455086294967e23cbb32a81",
+    "nativeUUIDHeader": "native/SupportedBuildIdentity.h",
+    "referenceDirectory": "evidence/v1.0.6.790.mac-27054572"
+  }
+}

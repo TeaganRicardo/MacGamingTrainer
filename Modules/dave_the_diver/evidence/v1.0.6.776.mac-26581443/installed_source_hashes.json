@@ -1,0 +1,11 @@
+{
+  "target": {
+    "gameVersion": "v1.0.6.776.mac",
+    "steamBuild": "26581443"
+  },
+  "files": {
+    "Frameworks/GameAssembly.dylib": "fea83963d0a77470627a99af6b1f3d5daf562a341dd8794d7fbb6a31e4328bdb",
+    "Frameworks/UnityPlayer.dylib": "fe0b5a928f38ac28439b667275e116ba24eee5f1c66a0a1620fa078ab72a9040",
+    "Resources/Data/il2cpp_data/Metadata/global-metadata.dat": "eab772a6287b3ca12e1707d8e7b4ee511a23c3aa459c65b3f02b6f0ccfaf0e1f"
+  }
+}

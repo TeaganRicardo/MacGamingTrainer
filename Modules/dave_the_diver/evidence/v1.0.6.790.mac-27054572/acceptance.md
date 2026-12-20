@@ -1,0 +1,192 @@
+# Steam v1.0.6.790.mac, build 27054572, Apple Silicon
+
+The [source hashes](installed_source_hashes.json) and [registration recipe](unity_plugin.json)
+identify the tested installation. These notes separate observations from the
+earlier game trials and verification of the expanded standalone module.
+
+## Observations from earlier ARM64 game trials
+
+- The original Steam installation matched the source hashes. Deep signature
+  verification already reported missing DevQuickSaves resources on the stock
+  installation and a copy. A matching hash set makes no claim about the
+  signature of the entire game bundle.
+- With the game stopped, the earlier trainer prepared the installed game.
+  Launching the installed app externally connected to the open trainer.
+  Restarting MGT with the game running offered Direct and manual connection
+  succeeded. Launching via MGT's Steam URL also connected. The Steam library
+  Play button was not separately exercised.
+- After delaying breath access until the diver and initial items were ready,
+  a dive started alive and oxygen decreased normally. This observation does
+  not establish a single cause for the earlier deaths on entry.
+- After swimming, the oxygen switch held 478/480 without refilling to 480.
+  The damage and ammo switches reported enabled. Speed changed from 0.5×
+  to 1.5×. After Disable All, oxygen dropped to 476. After locking again at
+  475, disconnecting, swimming and reconnecting, the observation was 472
+  and the switches were off. A separate test of ammo consumption on a
+  copy showed 8 → 7 → 8. No actual damaging encounter was established.
+- A separate, temporary game-side experiment changed the readings below,
+  sampled them again and restored the inputs. In-game swim speed calculation
+  went from 2.3 to 2.875 at 1.25×. Pressure tolerance, actual invulnerability
+  duration, breathing cadence and use of story-locked items remain unverified.
+
+| Parameter | Original | Edited |
+| --- | --- | --- |
+| Oxygen / capacity | 477 / 480 | 372 / 502 |
+| Rounds / magazine | 8 / 8 | 6 / 12 |
+| Salvage drone calls / crab traps | 0 / 0 | 3 / 2 |
+| Swimming multiplier | 1 | 1.25 |
+| Dive depth parameter | 0 | 220 |
+| Hit protection duration | 2 | 3 |
+| Breath interval multiplier | 1 | 1.2 |
+
+Game file restoration was checked by comparing the original Unity settings
+byte for byte and checking that the module plug-in was absent. Normal game
+autosaves and Steam cache changes were retained. No user save was restored.
+
+## Expanded module verification
+
+The earlier 28-value, 12-switch version had code-level checks of the slider,
+layout, search and shortcut changes. The macOS fixture runs the Host, Swift
+worker and native mailbox with synthetic game callbacks. It covers setup and
+rollback on temporary files, guarded entry, weapon changes,
+pause, external time changes, disconnect and loss of a write acknowledgment.
+The fixture exercises a boat, a dive and a main restaurant service, including
+a shortcut without focusing MGT and stale edits after replacing a profile,
+tool or daily report. The portable contract checks worker behavior and
+localized resources.
+
+[DaveActivities.c](../../tests/fixtures/DaveActivities.c) runs the production
+adapter against small in-memory objects. It checks the capacity offset and
+threshold, camouflage signal, battery conversion, wallet, service deltas,
+guest wait rates and catch stacks. Cases include an unchanged overload
+threshold, a rejected inventory replacement, mismatched timestamps and a
+second service or equipment owner. These checks do not load Unity. Class
+resolution against Unity, game notifications and visible effects still need
+manual checks.
+
+### Fishing and launch-state regression checks
+
+R2 requested Perfect Catches and Freeze Fish during a dive. Neither appeared
+in the supported mask. The installed metadata gives the following contracts.
+
+| Control | Required binding | Check |
+| --- | --- | --- |
+| Perfect Catches | `LootBox.AutoLiftedType` and `SaveData.LootBoxType` | Validate the owning class for each enum before considering a cargo correction. The harpoon rule works before a slot list is ready. |
+| Freeze Fish | `SABaseFishSystem.get_OverlappedFlags()` returns `OverlappedFlag<FlagState>` | Call `GetCount(FlagState)` for `DisableMove`. A parameterless collection count cannot confirm this change. |
+| Restaurant | `SushiBarContext.OperationData` and `SushiBarContext.WasabiGratersData` | Resolve both inside the context before reading the service and wasabi count. |
+
+[DaveFishing.h](../../tests/fixtures/DaveFishing.h) covers these bindings with
+synthetic metadata. The checks include repeated updates, a hooked fish and a
+second movement stop added by the game. [The settings fixture](../../tests/test_dave_the_diver_settings.py)
+checks legacy settings, worker restart, a new trainer launch, unknown future
+versions and the boundary between fishing counters and numeric values.
+
+The R3 session first reported a connection and later reported a disconnect
+on a successful status request. It supplied no dive readback. That evidence
+does not identify a failing control. R4 logs the stage of a lost status and
+starts a new trainer launch with neutral settings. During a dive, compare
+`desired`, `available` and `active` with `frozen`, `promoted` and `skipped`.
+The first counter is current. The other two count recognized new fish since
+activation. A switch can be active while no fish qualify.
+
+### R5 gameplay and release checks
+
+The R4 dive first reported 18 frozen fish, then reported zero while Freeze
+Fish was still on. The user saw some fish remain stationary after switching
+it off. The active object list cannot distinguish a hidden fish from a
+destroyed one. The current adapter resolves every previously held instance
+by Unity ID. It checks the flag collection identity, releases one movement
+stop, and refreshes the current swim path only for an eligible free swimmer.
+An off-screen guest's wait rate has the same independent release path.
+
+The user also saw a two-star harpoon popup and a later three-star inventory
+entry. R4 promoted 17 fish by the end of that dive. Its observations did
+not identify the first fish. During a later entry Perfect Catches was
+requested before the item list was available. The supported game's
+`FishAISystem.OnLoseFromProjectile` reads the low bonus once before
+`AddDropItem_Impl` passes it to both the loot box and the popup. R5 uses
+the net bonus at that point and verifies it before reporting active.
+It leaves the shared no-bonus value alone because materials use it too.
+
+Packet 0xd8 adds two observations. `directThreeStar` counts recognized new
+whole fish first seen at three stars, including natural perfect catches.
+`promoted` counts confirmed cargo corrections. `skipped` counts ambiguous
+increments. A missing list starts a new baseline. `removedStops` counts
+verified decrements since the last activation in this dive. It can remain
+positive after switching off and cannot prove a fish has moved on screen.
+
+[The protection fixture](../../tests/fixtures/DaveGuards.h) covers the
+player's two caller sets and an overlapping game reason. [The clock
+fixture](../../tests/fixtures/DaveClock.h) checks the named time controller
+during a pause, a scripted multiplier, expiry renewal and ownership loss.
+It also covers edits and resets while a story lock owns the clock. The
+worker receives no speed until the latest edit takes effect. Reset defers
+removal until the lock clears and skips a replacement controller.
+The new gameplay checks use in-memory objects and static game metadata.
+The R5 popup, visible movement and effective speed still need game testing.
+
+The sidebar test measures the production SwiftUI card with the official
+uppercase name, icon and status dot. Before the spacing change the card took
+60 points at the standard width and 58 with extra space. The test now
+requires the same height at both widths. The launch tests distinguish a
+stock installation, a detected game with no live session and an external
+compatible session. The last case must connect without a manual test action.
+
+This is not a full real-game run of the final artifact. In particular, the
+system-wide key chord did not produce a visible effect in the earlier
+automated UI trial. Check physical shortcuts and the final sidebar layout
+separately if doing manual acceptance.
+
+## Feature selection
+
+The [FLiNG trainer](https://flingtrainer.com/trainer/dave-the-diver-trainer/),
+[WeMod feature list](https://community.wemod.com/t/dave-the-diver-cheats-and-trainer-for-steam/235998),
+[public CT listing](https://vgtimes.com/games/dave-the-diver/files/82648-table-for-cheat-engine-upd-23-04-2025.html)
+and [Super Dave diving mod](https://github.com/devopsdinosaur/dave-the-diver-mods/blob/7ed1a8c68f98003dc41137185749371027602ce6/super_dave/Diving.cs)
+were used to compare features. Only public listings were used for the CT
+comparison. No Windows table or third-party loader ships with this build.
+
+The [trainer listing in Chinese](https://dl.3dmgame.com/patch/404757.html)
+separates catch quality from harpoon QTEs. The [restaurant mod](https://github.com/devopsdinosaur/dave-the-diver-mods/blob/7ed1a8c68f98003dc41137185749371027602ce6/super_dave/SuperDavePlugin.cs#L131-L204)
+and [console mod](https://github.com/starpoem17/DaveTheDiver_Console/blob/c8a99f9bf31fd36e2f1a8b8465f7cff2c0519ca0/ConsolePlugin.cs#L393-L510)
+helped identify waiting states, wasabi and wallet properties. The adapter
+resolves the installed ARM64 build’s own method and field types. All new
+effects below have code-level evidence only.
+
+| Owner | Observed inputs and edit behavior |
+| --- | --- |
+| Current save | Use the zone gold display when present. A mismatch with the wallet makes gold read-only. Bei, chef flames, research points and trust use player properties. Followers belong to SNS. The game decides when to save. |
+| Live dive | Oxygen and damage register separate player protection reasons. Removing one keeps other game reasons intact. Ammo, drones, traps, consumable uses and battery keep a positive floor. A different weapon or tool must establish its own floor. The selected battery uses a percentage of its own duration. |
+| Combat | The attack multiplier applies to the player's weapon categories. A harpoon fight can finish through its own QTE handler. Scripted losses stay unchanged. Freeze Fish excludes bosses, special fish and hooked fish. |
+| Loot box | A previous experiment changed only the weight offset and left capacity at 185. This version also sets base capacity, refreshes overload and checks both capacity and threshold. Ignore Weight temporarily sets 9,999 kg. The two price parameters still need a payout comparison. |
+| Camouflage | Send the player camouflage signal with a sender and check its observed value. Release only that sender. A pre-existing disguise blocks activation. |
+| New whole fish | Ordinary harpoon catches use the high bonus before the game records the catch. The game decides card and mission progress. Other low-grade whole fish use the guarded stack fallback with matching transport and timestamps. That fallback can miss a pickup removed between samples and cannot update an animation already shown. Existing stock is excluded. |
+| Main restaurant during service | Wasabi uses the current rank limit and a delta. Stamina is a fraction of Dave’s maximum. Both support floors. Serving and charm are Dave’s base stats. Session likes and followers are independent edits. Staff tips and other sales change separate daily report totals by delta. They do not directly credit gold. |
+| Main dining room | Pause individual wait rates for food and drink orders. Restore a rate when the wait ends or the switch goes off, unless the game has changed it. Branch and DLC services are outside this path. |
+| Game clock | TimeManager combines the owned Cheat controller with QTE and story rates. A game lock defers edits. Only the owned controller is renewed or removed. |
+
+## Single-session manual checks
+
+1. Quit the game and install or update the Unity plug-in from this build.
+   Start the supported ARM64 game externally. Check discovery and enter a
+   backed-up profile. Change gold and Bei by small amounts, reopen the shop
+   and check both balances independently.
+2. Dive and wait for entry protection to end. Edit capacity, turn Ignore
+   Weight on and off, then compare the inventory and the actual overload
+   behavior. Switch tools and verify that the old charge never transfers.
+3. Check detection by ordinary aggressive fish with stealth on and off.
+   Arm Perfect Catches before diving. Compare the first harpoon popup,
+   a second catch of the same species, inventory and dive results. Turn
+   it off and check the next ordinary catch. Preserve pre-existing fish.
+   Freeze ordinary fish, move out of view, then disable the switch and
+   return. Check free swimming and independent net, sleep and hook states.
+   Compare weapon damage at 1× and 2×.
+   Test an ordinary harpoon fight separately from a scripted loss.
+4. During main restaurant service, adjust wasabi, stamina, tips and other
+   sales. Check food and drink waits before and after Disable All. Compare
+   the report with the wallet at settlement. Check that disconnect releases
+   the live effects. Quit the trainer and confirm a fresh launch is neutral.
+
+Completed catches and one-time edits may persist in later game saves. The
+trainer does not edit save files through these controls. DLC-specific
+controls remain outside this build.
