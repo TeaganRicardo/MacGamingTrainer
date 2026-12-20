@@ -750,6 +750,8 @@ if model.setShortcut(.toggleFeature, chord: customChord) != .applied
     fail("reference fixture shortcut store integration failed")
 }
 
+var decodedManagement: [String] = []
+model.testDecodedManagementDidApply = { command, current in decodedManagement.append("\(command):\(current)") }
 var savedProfileOK: Bool? = nil
 model.saveProfile("fixture-preset") { savedProfileOK = $0 }
 guard waitUntil(2.0, { savedProfileOK == true && model.profiles.map(\.name) == ["fixture-preset"] }) else {
@@ -797,6 +799,9 @@ if staleConnectionApplied || !model.connected || !model.enabled {
 model.deleteProfile("fixture-preset")
 guard waitUntil(2.0, { !model.busy && model.profiles.isEmpty }) else {
     fail("reference fixture profile delete failed")
+}
+guard decodedManagement == ["save_profile:true", "load_profile:true", "load_profile:false", "delete_profile:true"] else {
+    fail("Profile replies did not use typed decoding with current/stale classifications: \(decodedManagement)")
 }
 
 var exportedBundleData: Data? = nil
@@ -977,6 +982,9 @@ guard waitUntil(2, { !model.busy && model.diagnostics.map(\.id) == ["backend_ses
       model.backendStatus.requiresTargetRestart, model.backendStatus.errorCode == "outcome_unknown",
       model.gold == changedGold, model.goldUnavailableReason != nil
 else { fail("diagnostics failed or cleared the unknown outcome") }
+guard decodedManagement.contains("diagnostics:true") && decodedManagement.contains("diagnostics:false") else {
+    fail("Diagnostics replies did not use typed decoding for current and stale receipts")
+}
 
 // A new worker can answer reads but cannot vouch for the affected process.
 let previousWorker = session.lifecycleID
@@ -1057,7 +1065,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
     model_source = model_path.read_text()
     connected = "    private(set) var connected = false"
     assert model_source.count(connected) == 1
-    model_path.write_text(model_source.replace(connected, '''    @ObservationIgnored var testConnectionDidSet: ((Bool) -> Void)?
+    typed = "        if reply.isForCurrentTarget { applyBackendObservation(payload) }"
+    assert model_source.count(typed) == 1
+    model_source = model_source.replace(typed, (
+        "        testDecodedManagementDidApply?(reply.command, reply.isForCurrentTarget)\n" + typed))
+    model_path.write_text(model_source.replace(connected, '''    @ObservationIgnored var testDecodedManagementDidApply: ((String, Bool) -> Void)?
+    @ObservationIgnored var testConnectionDidSet: ((Bool) -> Void)?
     private(set) var connected = false {
         didSet { testConnectionDidSet?(connected) }
     }'''))

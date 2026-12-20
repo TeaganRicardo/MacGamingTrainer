@@ -235,6 +235,13 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
                 applyStalePayload: { [weak self] payload, isProcess in
                     if isProcess { self?.connectionPolicy.retainTargetExitRefresh() }
                     self?.model.applyStaleBackendPayload(payload)
+                },
+                applyDecodedReply: { [weak self] reply in
+                    guard let self, self.model.applyDecodedBackendReply(reply) else { return false }
+                    if !reply.isForCurrentTarget, reply.targetScope.isProcess {
+                        self.connectionPolicy.retainTargetExitRefresh()
+                    }
+                    return true
                 }
             )
             return true

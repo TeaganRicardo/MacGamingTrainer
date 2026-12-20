@@ -380,6 +380,42 @@ final class ReferenceFixtureModel: TrainerHostModel {
         refreshFromHost()
     }
 
+    private struct DiagnosticsBody: Decodable {
+        struct Report: Decodable { let checks: [BackendDiagnosticCheck] }
+        let diagnostics: Report
+    }
+
+    func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
+        guard let command = BackendManagementCommand(rawValue: reply.command), let payload = reply.result else { return false }
+        switch command {
+        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
+            guard let profile = reply.decodeManagementResult(BackendProfileInventory.self) else { return false }
+            // Inventory/shortcuts survive a stale target observation.
+            profiles = profile.profiles.map {
+                TrainerProfileEntry(id: $0.id.isEmpty ? $0.name : $0.id, name: $0.name, updatedAt: $0.updatedAt,
+                                    newerSchemaVersion: $0.newerSchemaVersion, newerPayloadVersion: $0.newerPayloadVersion)
+            }
+            applyProfileShortcuts(payload)
+        case .diagnostics:
+            guard let report = reply.decodeManagementResult(DiagnosticsBody.self) else { return false }
+            if reply.isForCurrentTarget {
+                diagnostics = report.diagnostics.checks.compactMap { row in
+                    guard !row.name.isEmpty else { return nil }
+                    let args = row.nameArguments ?? []
+                    return TrainerDiagnosticCheck(
+                        id: row.id.isEmpty ? ([row.name] + args).joined(separator: ":") : row.id,
+                        name: TrainerTextToken(key: row.name, arguments: args), ok: row.ok,
+                        detail: TrainerTextToken(key: row.detail, arguments: row.detailArguments ?? []),
+                        status: row.status.flatMap(TrainerDiagnosticStatus.init(rawValue:))
+                    )
+                }
+            }
+        }
+        if reply.isForCurrentTarget { applyBackendObservation(payload) }
+        else { refreshFromHost() }
+        return true
+    }
+
     private func applyProfileMetadata(_ payload: [String: Any]) {
         if let rows = payload["profiles"],
            let data = try? JSONSerialization.data(withJSONObject: rows),
@@ -387,6 +423,10 @@ final class ReferenceFixtureModel: TrainerHostModel {
         {
             profiles = decoded
         }
+        applyProfileShortcuts(payload)
+    }
+
+    private func applyProfileShortcuts(_ payload: [String: Any]) {
         if let profileShortcuts = payload["shortcuts"] as? [String: Any] {
             switch shortcuts.applyProfile(profileShortcuts) {
             case .applied:
@@ -412,6 +452,10 @@ final class ReferenceFixtureModel: TrainerHostModel {
         {
             diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
         }
+        applyBackendObservation(payload)
+    }
+
+    private func applyBackendObservation(_ payload: [String: Any]) {
         if let connected = payload["connected"] as? Bool {
             if connected != self.connected {
                 percentObservations.removeAll()

@@ -255,6 +255,7 @@ package protocol TrainerHostModel: ObservableObject {
     func backendWillRestart()
     func backendDidStop()
     func applyBackendPayload(_ payload: [String: Any])
+    func applyDecodedBackendReply(_ reply: BackendReply) -> Bool
     func applyStaleBackendPayload(_ payload: [String: Any])
     func beginTerminationFromHost()
     func prepareForTermination(completion: @escaping () -> Void)
@@ -275,6 +276,8 @@ extension TrainerHostModel {
     package func backendWillRestart() {}
     package func backendDidStop() {}
     package func applyBackendPayload(_ payload: [String: Any]) {}
+    /// Returns true only when the module consumed the complete success payload.
+    package func applyDecodedBackendReply(_ reply: BackendReply) -> Bool { false }
     /// A late reply may still carry an action receipt or durable metadata.
     package func applyStaleBackendPayload(_ payload: [String: Any]) {}
 
