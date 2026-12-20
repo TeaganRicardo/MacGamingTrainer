@@ -122,6 +122,9 @@ struct WorkbenchSpeechHost {
     @MainActor
     private static func findField(in view: NSView, matches: (NSTextField) -> Bool) -> NSTextField? {
         if let field = view as? NSTextField, matches(field) { return field }
-        return view.subviews.lazy.compactMap { findField(in: $0, matches: matches) }.first
+        for subview in view.subviews {
+            if let field = findField(in: subview, matches: matches) { return field }
+        }
+        return nil
     }
 }

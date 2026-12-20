@@ -64,7 +64,7 @@ final class VoiceOverSpeechTests: XCTestCase {
                     app.typeKey(XCUIKeyboardKey.F4, modifierFlags: [.control, .option, .shift, .function])
                     let utterance: String
                     do {
-                        utterance = try focusedSpeech(speech, advance: !isEdit) { text in
+                        utterance = try focusedSpeech(speech, advanceFrom: isEdit ? nil : label) { text in
                             let primary = Self.withoutHint(text)
                             return primary.localizedCaseInsensitiveContains(label)
                                 && roles.contains { primary.localizedCaseInsensitiveContains($0) }
@@ -117,7 +117,7 @@ final class VoiceOverSpeechTests: XCTestCase {
     }
 
     @MainActor
-    private func focusedSpeech(_ speech: XCUIVoiceOverService, advance: Bool,
+    private func focusedSpeech(_ speech: XCUIVoiceOverService, advanceFrom anchor: String?,
                                matches: (String) -> Bool) throws -> String {
         var heard = [String]()
         func observe(_ result: XCUIVoiceOverService.Output) -> String? {
@@ -128,10 +128,10 @@ final class VoiceOverSpeechTests: XCTestCase {
         let deadline = Date().addingTimeInterval(5)
         repeat {
             if let output = try? speech.currentSpeech(), let phrase = observe(output) { return phrase }
-            if advance && !heard.isEmpty { break }
+            if let anchor, let last = heard.last, last.localizedCaseInsensitiveContains(anchor) { break }
             RunLoop.main.run(until: Date().addingTimeInterval(0.15))
         } while Date() < deadline
-        if advance {
+        if let anchor, let last = heard.last, last.localizedCaseInsensitiveContains(anchor) {
             var leftText = false
             let end = Date().addingTimeInterval(20)
             for _ in 0..<18 where Date() < end {
