@@ -1,19 +1,31 @@
 """Supervisor for the opt-in, same-process LLDB interruption check."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import time
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [sys.argv[1], str(HERE), str(HERE.parents[2] / "Backend")]
+sys.path[:0] = [sys.argv[1], str(HERE)]
 import lldb  # noqa: E402
-from core.runtime_recovery import process_identity  # noqa: E402
 from measure import beats, read, wait_for_beats  # noqa: E402
 
 worker, arch, expected = sys.argv[2:]
 ticks = Path("ticks")
+
+
+def process_identity(pid):
+    # The supervisor compares one child's UTC start time before and after the
+    # interruption; a changed or missing start means the PID was not survived.
+    result = subprocess.run(
+        ["/bin/ps", "-p", str(pid), "-o", "lstart="],
+        capture_output=True, text=True, timeout=2, check=False,
+        env={**os.environ, "TZ": "UTC", "LC_ALL": "C"},
+    )
+    start = " ".join(result.stdout.split())
+    return f"ps-utc-v1:{start}" if result.returncode == 0 and start else None
 
 
 def interrupt(child, phase):
@@ -67,7 +79,7 @@ def journey(phase):
     with subprocess.Popen(["./heartbeat"]) as child:
         try:
             wait_for_beats(ticks, 6)
-            identity = process_identity(child.pid, 2)
+            identity = process_identity(child.pid)
             assert identity
             interrupt(child, phase)
             row = dict(arch=arch, interruptedAt=phase, pid=child.pid, start=identity)
@@ -77,10 +89,10 @@ def journey(phase):
                 row["heartbeat"] = "missing"
             else:
                 row["heartbeat"] = "resumed"
-            assert child.poll() is None and process_identity(child.pid, 2) == identity, row
+            assert child.poll() is None and process_identity(child.pid) == identity, row
             observe(child)
             wait_for_beats(ticks, len(beats(ticks)) + 6)
-            assert child.poll() is None and process_identity(child.pid, 2) == identity, row
+            assert child.poll() is None and process_identity(child.pid) == identity, row
             print(json.dumps(dict(row, pythonObserver="released")), flush=True)
             return row["heartbeat"] == "resumed"
         finally:
