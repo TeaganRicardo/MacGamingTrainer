@@ -29,21 +29,26 @@ func read<T: Decodable>(_ path: String) throws -> T {
     try JSONDecoder().decode(T.self, from: Data(contentsOf: root.appendingPathComponent(path)))
 }
 let config: ProductConfig = try read("app.json")
-let selection = ProcessInfo.processInfo.environment["MGT_SWIFTPM_MODULES"]?.components(separatedBy: ",")
+let environment = ProcessInfo.processInfo.environment
+let selection = environment["MGT_SWIFTPM_MODULES"]?.components(separatedBy: ",")
 let includeReference = selection == nil || selection == ["reference_fixture"]
 let ids = selection == ["reference_fixture"] ? [] : (selection ?? config.modules)
 let games: [Game] = try ids.map { id in
-    precondition(config.modules.contains(id), "Unknown product module \(id)")
+    // The packaging wrapper can build any valid standalone module, not only the unified selection.
+    precondition(id.range(of: #"\A[a-z][a-z0-9_]{0,63}\z"#, options: .regularExpression) != nil,
+                 "Invalid module identifier \(id)")
     let game: Game = try read("Modules/\(id)/module.json")
     precondition(game.id == id)
     return game
 }
 // The packaging wrapper supplies indexed source paths. Xcode and standalone
 // development builds use SwiftPM's normal source discovery.
-let inputs = try ProcessInfo.processInfo.environment["MGT_SWIFTPM_SOURCES"].map {
+let inputs = try environment["MGT_SWIFTPM_SOURCES"].map {
     try JSONDecoder().decode([String: [String]].self, from: Data($0.utf8))
 }
-let deployment = games.count == 1 ? games[0].frontend.minimumMacOS : config.minimumMacOS
+// The wrapper owns deployment selection, including a unified App with only one module.
+let deployment = environment["MGT_SWIFTPM_MINIMUM_MACOS"]
+    ?? (selection?.count == 1 && games.count == 1 ? games[0].frontend.minimumMacOS : config.minimumMacOS)
 let minimum = games.map(\.frontend.minimumMacOS).reduce(deployment) {
     $0.compare($1, options: .numeric) == .orderedAscending ? $1 : $0
 }

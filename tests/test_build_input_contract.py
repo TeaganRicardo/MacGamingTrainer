@@ -44,6 +44,7 @@ else:
     assert sys.argv[1:3] == ["swift", "build"] and option("--configuration") == "release"
     assert Path(option("--package-path")) == Path(__file__).parent
     assert option("--manifest-cache") == "none"
+    assert os.environ["MGT_SWIFTPM_MINIMUM_MACOS"] == "27.0"
     assert Path(option("--sdk")) == Path(__file__).parent / "Mac OS.sdk"
     assert sys.argv[sys.argv.index("-Xswiftc"):][:4] == [
         "-Xswiftc", "-Xclang-linker", "-Xswiftc", "-isysroot" + option("--sdk")]
@@ -66,11 +67,12 @@ else:
             targets.append({"role": "app", "sources": ["Sources/App.swift"]})
             selection = {"moduleIDs": ids, "swiftWorkerIDs": ids,
                          "modules": [{"moduleDirectory": f"Modules/{game}"} for game in ids],
-                         "frontend": {"architectures": arches, "swift": {"modules": targets}},
+                         "frontend": {"architectures": arches, "minimumMacOS": "27.0",
+                                     "swift": {"modules": targets}},
                          "app": {"executable": "Selected App"}}
             contents = root / ",".join(ids) / "Contents"
             with patch.dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
-                            MGT_SWIFTPM_MODULES="unrelated"):
+                            MGT_SWIFTPM_MODULES="unrelated", MGT_SWIFTPM_MINIMUM_MACOS="99.0"):
                 build_swiftpm_products(selection, contents, root, str(root / "Mac OS.sdk"))
             helpers = contents / "Helpers"
             assert {p.name for p in helpers.iterdir()} == {f"{game}-worker" for game in ids}
@@ -79,6 +81,51 @@ else:
                 product = "TrainerApp" if path == host else path.name
                 assert path.read_text() == "".join(f"{','.join(ids)}/{arch}/{product}\n" for arch in arches)
                 assert os.access(path, os.X_OK)
+
+
+def test_swiftpm_manifest_standalone_and_deployment():
+    # Evaluate the real Package.swift with synthetic module declarations. No
+    # game/worker code needs to run to check the build graph and deployment floor.
+    with TemporaryDirectory(prefix="mgt-swiftpm-plans-") as temporary:
+        root = Path(temporary)
+        shutil.copy2(ROOT / "Package.swift", root)
+        (root / "app.json").write_text(json.dumps({"modules": ["bundled"], "minimumMacOS": "27.0"}))
+        (root / "Sources/Backend/State").mkdir(parents=True)
+        for module_id, name, folder in (
+            ("standalone_fixture", "StandaloneFixture", "Modules/standalone_fixture"),
+            ("bundled", "Bundled", "Modules/bundled"),
+            (MODULE_ID, "ReferenceFixture", "ContractFixtures/reference_module"),
+        ):
+            module = root / folder
+            module.mkdir(parents=True)
+            (module / "module.json").write_text(json.dumps({
+                "id": module_id, "appResources": [],
+                "frontend": {"swiftModule": name, "sourceDirectory": "frontend", "minimumMacOS": "26.0"},
+            }))
+
+        def plan(selection=None, minimum=None):
+            env = {k: v for k, v in os.environ.items() if not k.startswith("MGT_SWIFTPM_")}
+            if selection is not None:
+                env["MGT_SWIFTPM_MODULES"] = selection
+            if minimum is not None:
+                env["MGT_SWIFTPM_MINIMUM_MACOS"] = minimum
+            run = subprocess.run(
+                ["swift", "package", "--package-path", str(root), "--manifest-cache", "none", "dump-package"],
+                env=env, capture_output=True, text=True,
+            )
+            assert run.returncode == 0, run.stderr
+            package = json.loads(run.stdout)
+            return {p["name"] for p in package["products"]}, package["platforms"][0]["version"]
+
+        diagnostic, minimum = plan("standalone_fixture")
+        assert {p for p in diagnostic if p.endswith("-worker")} == {"standalone_fixture-worker"}
+        assert minimum == "26.0", minimum
+        selected, minimum = plan("bundled", "27.0")
+        assert {p for p in selected if p.endswith("-worker")} == {"bundled-worker"}
+        assert minimum == "27.0", minimum
+        defaults, minimum = plan()
+        assert {p for p in defaults if p.endswith("-worker")} == {"bundled-worker", "reference_fixture-worker"}
+        assert minimum == "27.0", minimum
 
 
 def test_app_asset_catalog_reuse():
@@ -371,6 +418,7 @@ def test_command_codegen_without_legacy_backend() -> None:
 
 if __name__ == "__main__":
     test_swiftpm_selected_products()
+    test_swiftpm_manifest_standalone_and_deployment()
     test_app_asset_catalog_reuse()
     test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
