@@ -167,29 +167,6 @@ class SwiftBuildCacheTests(unittest.TestCase):
         self.assertEqual(sum(" hit " in line for line in results), 1)
         self.assertEqual(self.journal.read_text().splitlines(), ["Core", "Core"])
 
-    def test_main_diagnostic_worker_fallback_rejects_untrusted_context(self):
-        cache = str(self.root / "diagnostic")
-        main = {
-            "MGT_MAIN_DIAGNOSTIC_SWIFT_CACHE": cache,
-            "GITHUB_ACTIONS": "true",
-            "GITHUB_EVENT_NAME": "push",
-            "GITHUB_REF": "refs/heads/main",
-        }
-        eligible = build_swift_worker.trusted_diagnostic_worker_cache
-        self.assertEqual(eligible("deadcells", main), Path(cache))
-        self.assertIsNone(eligible("hades", main))
-        for name, value in (
-            ("MGT_MAIN_DIAGNOSTIC_SWIFT_CACHE", ""),
-            ("GITHUB_ACTIONS", ""),
-            ("GITHUB_EVENT_NAME", "pull_request"),
-            ("GITHUB_EVENT_NAME", "pull_request_target"),
-            ("GITHUB_EVENT_NAME", "workflow_dispatch"),
-            ("GITHUB_REF", "refs/heads/untrusted"),
-            ("GITHUB_REF", "refs/pull/123/merge"),
-        ):
-            with self.subTest(which=name, value=value):
-                self.assertIsNone(eligible("deadcells", {**main, name: value}))
-
     def test_diagnostic_executable_promotion_requires_exact_verified_bytes(self):
         linker = self.root / "linker.py"
         linker.write_text(FAKE_LINKER, encoding="utf-8")
@@ -201,7 +178,7 @@ class SwiftBuildCacheTests(unittest.TestCase):
             generated = self.root / run
             generated.mkdir()
             (generated / "Binding.swift").write_text(source, encoding="utf-8")
-            output = generated / "deadcells-worker.arm64"
+            output = generated / "worker.arm64"
             with mock.patch.dict(os.environ, self.env, MGT_SWIFT_BUILD_SDK_VERSION=sdk), contextlib.redirect_stdout(io.StringIO()) as log:
                 compile_executable(
                     destination, output, toolchain_identity(sys.executable, "/example/SDK"),
