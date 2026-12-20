@@ -313,6 +313,7 @@ def save_command(command, params, state):
         }
     raise ValueError("unknown save command")
 
+speed_repeat_receipt = 0
 for line in sys.stdin:
     request = json.loads(line)
     request["fixtureGame"] = args.game
@@ -321,8 +322,13 @@ for line in sys.stdin:
     state = json.loads((folder / "state.json").read_text())
     command = request["command"]
     params = request.get("params") or {}
+    prefix = None
     if command == state.get("holdRuntimeReply"):
         prefix = "post-load" if state.get("holdPostLoad") else "pre-reset"
+    if command == "set_feature" and params.get("feature") == "gameSpeed" and state.get("holdSpeedShortcutReceipts"):
+        speed_repeat_receipt += 1
+        prefix = f"speed-repeat-{speed_repeat_receipt}"
+    if prefix:
         (folder / f"{prefix}-receipt-captured").touch()
         deadline = time.monotonic() + 5
         while not (folder / f"release-{prefix}-receipt").exists():
@@ -548,6 +554,20 @@ private func check(_ condition: @autoclosure () -> Bool, _ message: String, file
 }
 private func pump(_ seconds: TimeInterval = 0.05) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+}
+
+/// Native layout witnesses are mounted as backgrounds, so they do not
+/// propose an extra size to any of the production workbench sections.
+private struct HadesSpeedLayoutProbe: NSViewRepresentable {
+    let record: (NSView) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        record(view)
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
 }
 
 @main struct Main {
@@ -1588,12 +1608,29 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             let locale = TrainerLocalizationStore(defaults: InMemoryDefaults())
             locale.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix,
                                                resolver: HadesGameModule.presentationText)
-            let host = NSHostingView(rootView: HadesCommonControlsSection(model: model)
-                .environmentObject(locale).trainerTheme(.standard))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 780),
+            let theme = TrainerTheme.standard
+            var sectionProbes: [String: NSView] = [:]
+            func probe(_ name: String) -> HadesSpeedLayoutProbe {
+                HadesSpeedLayoutProbe { sectionProbes[name] = $0 }
+            }
+            // Match the workbench's real neighbors, padding and minimum
+            // content width; extra height keeps all three sections measurable.
+            let host = NSHostingView(rootView:
+                VStack(alignment: .leading, spacing: theme.pageSpacing) {
+                    HadesValuesSection(model: model).background { probe("values") }
+                    HadesCommonControlsSection(model: model).background { probe("common") }
+                    HadesBoonsSection(model: model).background { probe("boons") }
+                }
+                .padding(.horizontal, theme.pagePadding)
+                .frame(width: theme.contentMinWidth, alignment: .leading)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+                .environmentObject(locale).trainerTheme(theme))
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: theme.contentMinWidth, height: 2200),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
+            window.orderBack(nil)
+            window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
             defer { window.contentView = nil; window.close() }
 
             func speedField() -> NSTextField? {
@@ -1625,17 +1662,62 @@ private func pump(_ seconds: TimeInterval = 0.05) {
                     return params["value"] as? Double
                 }
             }
+            // Coordinates are all in the fixture window, not on the user's screen.
+            func speedLayout() -> [NSRect]? {
+                guard let field = speedField(), let slider = speedSlider(),
+                      let values = sectionProbes["values"], let common = sectionProbes["common"],
+                      let boons = sectionProbes["boons"] else { return nil }
+                let views: [NSView] = [values, common, boons, field]
+                let rects = views.map { $0.convert($0.bounds, to: nil) }
+                let sliderRect = window.convertFromScreen(slider.frame)
+                return (rects + [sliderRect]).allSatisfy { !$0.isEmpty } ? rects + [sliderRect] : nil
+            }
+            func checkSpeedLayout(_ current: [NSRect], against reference: [NSRect], episode: String) {
+                let values = current[0], common = current[1], boons = current[2]
+                let field = current[3], slider = current[4]
+                check(abs(host.bounds.width - theme.contentMinWidth) < 0.5
+                      && abs(common.width - (theme.contentMinWidth - 2 * theme.pagePadding)) < 0.5,
+                      "speed layout did not exercise the minimum-width workbench: " + episode)
+                check(values.minY >= common.maxY && common.minY >= boons.maxY
+                      && common.insetBy(dx: -0.5, dy: -0.5).contains(field)
+                      && common.insetBy(dx: -0.5, dy: -0.5).contains(slider)
+                      && field.maxX <= slider.minX
+                      && max(field.minY, slider.minY) < min(field.maxY, slider.maxY),
+                      "speed controls overlap or escaped their row/section: " + episode + " \(current)")
+                let unchanged = zip(current, reference).allSatisfy { pair in
+                    let (a, b) = pair
+                    return [a.minX - b.minX, a.minY - b.minY, a.width - b.width, a.height - b.height]
+                        .allSatisfy { abs($0) < 0.5 }
+                }
+                check(unchanged, "editing speed shifted the neighboring workbench sections: " + episode
+                      + " expected \(reference), got \(current)")
+            }
+
             var expectedWrites = speedWrites()
-            model.loadProfile("Wide Speed")
             for (language, label) in [(TrainerPresentationLanguage.en, "Game Speed, percent"), (.zhCN, "游戏速度，百分比")] {
                 locale.language = language
+                model.loadProfile("Wide Speed")
                 wait("old 800% Profile remains readable beyond the positive slider range in " + language.rawValue) {
                     !model.busy && model.settings.number(.gameSpeed) == 8
                         && speedField()?.accessibilityLabel() == label && speedField()?.stringValue == "800"
-                        && speedDescription() == "800%"
+                        && speedDescription() == "800%" && speedLayout() != nil
+                }
+                check(speedWrites() == expectedWrites, "passive Profile/localization rewrote speed")
+                let reference = speedLayout()!
+                for (input, factor) in [("1000%", 10.0), ("0%", 0.0)] {
+                    let editor = typeSpeed(input)
+                    check(window.firstResponder === editor && speedWrites() == expectedWrites,
+                          "focus or uncommitted speed edit unexpectedly submitted")
+                    checkSpeedLayout(speedLayout()!, against: reference, episode: "\(language.rawValue) focused \(input)")
+                    editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+                    expectedWrites.append(factor)
+                    wait("minimum-width speed confirms \(input) in \(language.rawValue)") {
+                        !model.busy && speedDescription() == input && speedWrites() == expectedWrites
+                    }
+                    checkSpeedLayout(speedLayout()!, against: reference, episode: "\(language.rawValue) committed \(input)")
                 }
             }
-            check(speedWrites() == expectedWrites, "passive Profile/localization rewrote speed")
+            print("hades_speed_minimum_width_bilingual_ok")
             let inputs: [(String, Double)] = [("25%", 0.25), ("112.5%", 1.125), ("236%", 2.36),
                                               ("0%", 0), ("1000%", 10), ("100%", 1)]
             for (text, factor) in inputs {
@@ -1663,13 +1745,47 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             wait("native Hades I slider advances one ten-point step") {
                 !model.busy && speedDescription() == "110%" && speedWrites() == expectedWrites
             }
-            for desired in [1.2, 1.3] {
-                model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
-                expectedWrites.append(desired)
-                wait("repeated shortcut advances one ten-point step") {
-                    !model.busy && model.settings.number(.gameSpeed) == desired && speedWrites() == expectedWrites
+            // Model the callback stream of one held shortcut: deliver the
+            // repeat callbacks while the first acknowledgement is blocked.
+            // Deliberately do not generate system-wide keyboard events.
+            try modifyState { $0["holdSpeedShortcutReceipts"] = true }
+            let feedbackStart = resetFeedback.count
+            let repeatStart = speedWrites()
+            let increaseSpeed = HadesShortcutAction.increaseGameSpeed.rawValue
+            let repeatedFactors = [1.2, 1.3, 1.4]
+            model.performShortcut(increaseSpeed)
+            for (index, observedBeforeReceipt) in [1.1, 1.2, 1.3].enumerated() {
+                let stage = index + 1
+                let captured = folder.appendingPathComponent("speed-repeat-\(stage)-receipt-captured")
+                let release = folder.appendingPathComponent("release-speed-repeat-\(stage)-receipt")
+                wait("held shortcut stage \(stage): previous receipt settled, current one still withheld") {
+                    FileManager.default.fileExists(atPath: captured.path) && model.busy
+                        && speedWrites() == repeatStart + Array(repeatedFactors.prefix(stage))
+                        && model.settings.observedFeature(.gameSpeed)?.actualNumber == observedBeforeReceipt
+                        && resetFeedback.count == feedbackStart + index
                 }
+                if index == 0 {
+                    model.performShortcut(increaseSpeed)
+                    model.performShortcut(increaseSpeed)
+                    check(model.settings.pendingGameSpeedIntents.map(\.value) == repeatedFactors
+                          && resetFeedback.count == feedbackStart,
+                          "held shortcut lost a ten-point repeat or confirmed an unacknowledged edit")
+                }
+                try Data().write(to: release)
             }
+            expectedWrites += repeatedFactors
+            wait("held shortcut sends each factor exactly once in order") {
+                !model.busy && model.settings.pendingGameSpeedIntents.isEmpty
+                    && model.settings.observedFeature(.gameSpeed)?.actualNumber == 1.4
+                    && speedDescription() == "140%" && speedWrites() == expectedWrites
+                    && resetFeedback.count == feedbackStart + 3
+            }
+            check(resetFeedback.dropFirst(feedbackStart).allSatisfy {
+                if case .completed = $0 { return true }
+                return false
+            }, "held speed shortcut did not acknowledge each confirmed step")
+            try modifyState { $0["holdSpeedShortcutReceipts"] = nil }
+            print("hades_speed_held_shortcut_callbacks_ok")
             model.disableAll()
             wait("reset returns to 100% and does not submit another speed edit") {
                 !model.busy && model.settings.number(.gameSpeed) == 1 && speedDescription() == "100%"
