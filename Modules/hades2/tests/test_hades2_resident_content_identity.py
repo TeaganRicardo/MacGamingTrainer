@@ -14,11 +14,17 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from core.adapter import AdapterError
 from games.hades2.recovery import Hades2RecoveryJournal
 from games.hades2.resident_session import Hades2ResidentSession
-from games.hades2.runtime_error_presentation import present_runtime_error
 from hades2_lua_observation_fixture import LuaObservationTransport
 
 
 class ResidentContentIdentity(unittest.TestCase):
+    def assert_pending_refusal(self, error):
+        self.assertEqual(error.code, 'lua_error')
+        self.assertRegex(
+            str(error).strip(),
+            r'\A(?:\[string "[^"]*"\]:\d+:\s*)?Resident update is waiting for an accepted action to finish\Z',
+        )
+
     @staticmethod
     def configure_async_sell(transport, *, fails):
         transport.evaluate(
@@ -197,9 +203,7 @@ class ResidentContentIdentity(unittest.TestCase):
                 updated = session(changed_source)
                 with self.assertRaises(AdapterError) as refused:
                     updated.status()
-                self.assertEqual(refused.exception.code, 'lua_error')
-                self.assertEqual(present_runtime_error('status', refused.exception).presentation,
-                                 'hades2.error.residentActionPending')
+                self.assert_pending_refusal(refused.exception)
                 self.assertFalse(transport.tainted)
                 self.assertFalse(path.exists(), 'pending acceptance was classified as unknown')
                 state = json.loads(transport.execute(
@@ -268,8 +272,7 @@ class ResidentContentIdentity(unittest.TestCase):
         updated = Hades2ResidentSession(transport, bootstrap=source + '\n-- update during input\n')
         with self.assertRaises(AdapterError) as refused:
             updated.status()
-        self.assertEqual(present_runtime_error('status', refused.exception).presentation,
-                         'hades2.error.residentActionPending')
+        self.assert_pending_refusal(refused.exception)
         self.assertFalse(transport.tainted)
         transport.evaluate('assert(coroutine.resume(SessionState.fixtureNativeTask))')
         updated.status()
