@@ -112,10 +112,16 @@ jobs:
         id: app-asset-toolchain
         shell: bash
         run: |
-          identity="$(
-            xcodebuild -version && xcrun --sdk macosx --show-sdk-build-version
+          key="$(python3 - <<'PYCODE'
+          import hashlib, os, plistlib
+          from pathlib import Path
+          dev = Path(os.environ["DEVELOPER_DIR"]).resolve(strict=True)
+          sdk = dev / "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+          plists = (dev.parent / "version.plist", sdk / "System/Library/CoreServices/SystemVersion.plist")
+          build_ids = [plistlib.loads(p.read_bytes())["ProductBuildVersion"] for p in plists]
+          print(hashlib.sha256("\n".join(build_ids).encode()).hexdigest()[:16])
+          PYCODE
           )"
-          key="$(printf '%s\n' "$identity" | shasum -a 256 | cut -c1-16)"
           echo "id=$key" >> "$GITHUB_OUTPUT"
           echo "MGT_BUILD_APP_ASSET_TOOLCHAIN=$key" >> "$GITHUB_ENV"
           echo "MGT_BUILD_APP_ASSET_CACHE_DIR=$RUNNER_TEMP/app-asset-cache" >> "$GITHUB_ENV"
