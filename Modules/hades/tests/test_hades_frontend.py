@@ -1365,6 +1365,22 @@ private func pump(_ seconds: TimeInterval = 0.05) {
             checkAcquisitionCompletion("hades.chaosEncounters") { model.boons.acquisitionEncounters }
 
             enableNativeAccessibility()
+            let gaugeTitle = localization.string("hades.fullGodGauge")
+            for selected in [true, false] {
+                let start = commands().count
+                let initial = localization.string(selected ? "host.metricLock.notSelected" : "host.metricLock.selected")
+                guard let lock = namedNativeControl(host, role: "AXButton", name: gaugeTitle),
+                      lock.valueText == initial, lock.press() else { fatalError("missing God Gauge lock") }
+                wait("God Gauge lock shares the Common Controls setting") {
+                    !model.busy && model.settings.isEnabled(.fullGodGauge) == selected &&
+                    namedNativeControl(host, role: "AXButton", name: gaugeTitle)?.valueText ==
+                        localization.string(selected ? "host.metricLock.selected" : "host.metricLock.notSelected")
+                }
+                let params = commands().last?["params"] as? [String: Any]
+                check(tail(start) == ["set_feature"] && params?["feature"] as? String == "fullGodGauge"
+                      && params?["value"] as? Bool == selected, "gauge lock wrote a numeric value")
+            }
+            print("hades_gauge_metric_lock_ok")
             for (value, toggle, input, factor) in [
                 (HadesFeature.moneyMultiplier, HadesFeature.moneyMultiplierEnabled, "250", 2.5),
                 (.resourceMultiplier, .resourceMultiplierEnabled, "375", 3.75),
