@@ -31,6 +31,7 @@ static bool resolve(void *image) {
     BIND(runtime_invoke);
     BIND(object_unbox);
     BIND(class_get_field_from_name);
+    engine.field_get_offset = dlsym(image, "il2cpp_field_get_offset");
     BIND(field_get_type);
     BIND(field_static_get_value);
     BIND(class_get_parent);
@@ -47,6 +48,7 @@ static void bindGameRules(void);
 static void bindUnityUI(const Image *unity, Class *object, Class *type);
 static void bindGameTime(const Image *game, const Image *core, const Image *unity);
 static void bindActivities(const Image *game, const Image *core, Class *object, Class *type);
+static void bindLiveItems(const Image *game, const Image *core);
 
 static bool bindDive(char *error, size_t size) {
     Domain *domain = engine.domain_get();
@@ -136,10 +138,12 @@ static bool bindDive(char *error, size_t size) {
     bindActivities(game, core, object, type);
     bindGameTime(game, core, unity);
     bindUnityUI(unity, object, type);
+    bindLiveItems(game, core);
     return true;
 }
 
 #include "DaveActivities.h"
+#include "DaveItemsLive.h"
 
 static void bindUnityUI(const Image *unity, Class *object, Class *type) {
     Class *inactive = engine.class_from_name(unity, "UnityEngine", "FindObjectsInactive");
