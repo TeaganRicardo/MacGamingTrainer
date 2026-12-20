@@ -45,8 +45,7 @@ final class VoiceOverSpeechTests: XCTestCase {
                     let isEdit = scenario == "hades2-wide" || scenario == "hades2-limit"
                     let roles = isEdit ? ["text field", "edit tex", "文本栏", "文本框", "编辑文本"]
                                        : ["slide", "滑块", "滑桿"]
-                    let elements = isEdit ? app.textFields : app.sliders
-                    let control = elements.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+                    let control = app.textFields.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
                     XCTAssertTrue(control.waitForExistence(timeout: 10), "No native control: \(label)")
                     guard control.exists else { return }
                     let viewport = app.scrollViews.firstMatch
@@ -66,15 +65,14 @@ final class VoiceOverSpeechTests: XCTestCase {
                         XCTFail("Native control outside the viewport: \(rect), viewport: \(visible)")
                         return
                     }
-                    // Apple's cursor-to-pointer command focuses the native
-                    // accessibility element without clicking or setting a
-                    // slider value. The AX query locates it; only real
-                    // VoiceOver output is accepted as the evidence.
-                    control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
-                    app.typeKey(XCUIKeyboardKey.F5, modifierFlags: [.control, .option, .shift, .function])
+                    // Keyboard focus starts at the actual editable field,
+                    // without typing or changing it. VO-Shift-Fn-F4 moves
+                    // VoiceOver to keyboard focus; the slider is adjacent.
+                    control.click()
+                    app.typeKey(XCUIKeyboardKey.F4, modifierFlags: [.control, .option, .shift, .function])
                     let utterance: String
                     do {
-                        utterance = try focusedSpeech(speech) { text in
+                        utterance = try focusedSpeech(speech, advance: !isEdit) { text in
                             let primary = Self.withoutHint(text)
                             return primary.localizedCaseInsensitiveContains(label)
                                 && roles.contains { primary.localizedCaseInsensitiveContains($0) }
@@ -127,16 +125,31 @@ final class VoiceOverSpeechTests: XCTestCase {
     }
 
     @MainActor
-    private func focusedSpeech(_ speech: XCUIVoiceOverService, matches: (String) -> Bool) throws -> String {
+    private func focusedSpeech(_ speech: XCUIVoiceOverService, advance: Bool,
+                               matches: (String) -> Bool) throws -> String {
         var heard = [String]()
-        let deadline = Date().addingTimeInterval(9)
+        func observe(_ result: XCUIVoiceOverService.Output) -> String? {
+            let phrase = result.utterance
+            if heard.last != phrase { heard.append(phrase) }
+            return matches(phrase) ? phrase : nil
+        }
+        let deadline = Date().addingTimeInterval(5)
         repeat {
-            if let output = try? speech.currentSpeech() {
-                if matches(output.utterance) { return output.utterance }
-                if heard.last != output.utterance { heard.append(output.utterance) }
-            }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            if let output = try? speech.currentSpeech(), let phrase = observe(output) { return phrase }
+            if advance && !heard.isEmpty { break }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
         } while Date() < deadline
+        if advance {
+            var leftText = false
+            let end = Date().addingTimeInterval(20)
+            for _ in 0..<18 where Date() < end {
+                if !leftText, let utterance = heard.last, utterance.localizedCaseInsensitiveContains("in text") {
+                    leftText = true
+                    if let output = try? speech.moveOut(), let phrase = observe(output) { return phrase }
+                }
+                if let output = try? speech.moveForward(), let phrase = observe(output) { return phrase }
+            }
+        }
         throw SpeechFailure.unexpectedFocus(heard)
     }
 
