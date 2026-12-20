@@ -2,6 +2,7 @@
 // both the nested-type lookup failure and the wrong OverlappedFlag overload.
 static Class lootType, saveType, liftType, boxType, textType, fishData;
 static Class contextType, operationType, graterType, placeType;
+static Class staffType, snsType, snsSingleton, cookStar, cookStarEntity;
 static Class fishBase, fishAI, fishSize, flagType, flagBag;
 static Method fishingMethods[] = {
     {&manager, "GetFishDataByWholeItemID", &fishData, 1, {&integer}, false},
@@ -24,6 +25,13 @@ static Method fishingMethods[] = {
     {&operationType, "get_IsOpen", &boolean, 0, {}, false},
     {&operationType, "WasabiGraters", &graterType, 1, {&placeType}, false},
     {&graterType, "get_NowCount", &integer, 0, {}, false},
+    {&graterType, "UpdateWasabiCount", &boolean, 2, {&placeType, &integer}, false},
+    {&staffType, "get_PlaceTag", &placeType, 0, {}, false},
+    {&snsSingleton, "get_hasInstance", &boolean, 0, {}, true},
+    {&snsSingleton, "get_Instance", &snsType, 0, {}, true},
+    {&snsType, "get_NowCookStar", &cookStarEntity, 0, {}, false},
+    {&cookStar, "get_WasabiAmount", &integer, 0, {}, false},
+    {&cookStar, "get_MaxWasibiCount", &integer, 0, {}, false},
     {&fishAI, "get_IsInitInStartFinished", &boolean, 0, {}, false},
     {&fishAI, "get_IsFishEnable", &boolean, 0, {}, false},
     {&fishAI, "IsDead", &boolean, 0, {}, false},
@@ -59,6 +67,8 @@ static Class *fishingClass(const Image *image, const char *ns, const char *key) 
         {"", "SaveData", &saveType}, {"", "LootBoxSlot", &slotType},
         {"", "DataManager", &manager}, {"DR", "FishInfoData", &fishData},
         {"", "SushiBarContext", &contextType}, {"SushiBar", "Place", &placeType},
+        {"", "StaffDave", &staffType}, {"", "SNSInfoManager", &snsType},
+        {"DR", "CookStar", &cookStar}, {"DR", "CookStarEntity", &cookStarEntity},
         {"DR.AI", "SABaseFishSystem", &fishBase}, {"DR.AI", "FishAISystem", &fishAI},
         {"DR.AI", "EnumFishSizeType", &fishSize},
     };
@@ -84,6 +94,8 @@ static const char *nestedName(Class *type) {
 
 static Field *fishingField(Class *type, const char *key) {
     static Field field;
+    static Field mainPlace = {&placeType};
+    if (type == &placeType && !strcmp(key, "Main")) return &mainPlace;
     if (type == &lootType && !strcmp(key, "k_LowBonusGrade")) return &lowBonus;
     if (type == &lootType && !strcmp(key, "k_HighBonusGrade")) return &highBonus;
     const char *names[] = {"ingame", "Small", "Medium", "Big", "DisableMove", "InQTEState", "NoStopMove"};
@@ -98,6 +110,51 @@ static Field *fishingField(Class *type, const char *key) {
 static void enumConstant(Field *field, void *out) {
     if (field == &lowBonus || field == &highBonus) readBonus(field, out);
     else *(int32_t *)out = field->type->enumValue;
+}
+
+static Class *serviceParent(Class *type) { return type == &snsType ? &snsSingleton : parent(type); }
+
+static Method findStaff, staffActive;
+static Object *serviceDispatch(const Method *m, void *target, void **args, Exception **error) {
+    if (m == gameAPI.operation) return allocate(&operationType);
+    if (m == gameAPI.open || m == &staffActive) return number(&boolean, 1);
+    if (m == &findStaff) return number(&staffType, 1);
+    if (m == gameAPI.staffPlace) return number(&placeType, gameAPI.main);
+    if (m == gameAPI.hash) return number(&integer, 2);
+    if (m == gameAPI.grater) {
+        assert(*(int *)args[0] == gameAPI.main);
+        return allocate(&graterType);
+    }
+    if (m == gameAPI.get[WASABI]) return number(&integer, portions);
+    if (m == gameAPI.nowRank) return allocate(&cookStarEntity);
+    if (m->owner == &snsSingleton && !strcmp(m->name, "get_Instance")) return allocate(&snsType);
+    if (m->owner == &cookStar && !strcmp(m->name, "get_WasabiAmount")) return number(&integer, 3);
+    if (m->owner == &cookStar && !strcmp(m->name, "get_MaxWasibiCount")) return number(&integer, 20);
+    return dispatch(m, target, args, error);
+}
+
+static void wasabiBindings(void) {
+    Dive previous = dive;
+    int saved = portions;
+    dive.find = &findStaff;
+    dive.enabled = &staffActive;
+    engine.class_get_parent = serviceParent;
+    engine.runtime_invoke = serviceDispatch;
+    bindRestaurant(NULL, NULL, NULL);
+    // A full grater, and any stock above a single grind, must remain usable.
+    for (portions = 0; portions <= 21; ++portions) {
+        Scene scene = {.locks = DAVE_WASABI};
+        DaveFrame frame = {.region = RESTAURANT, .profile = 1};
+        readRestaurant(&scene, &frame);
+        assert(frame.actor);
+        assert(!!(frame.metrics & (1u << WASABI)) == (portions <= 20));
+        if (portions <= 20) assert(frame.max_wasabi == 20 && frame.value[WASABI] == portions);
+        if (portions > 0 && portions <= 20) assert(available(frame) & DAVE_WASABI);
+    }
+    engine.class_get_parent = parent;
+    engine.runtime_invoke = dispatch;
+    dive = previous;
+    portions = saved;
 }
 
 static Object fishList[4];
@@ -158,8 +215,7 @@ static void fishingBindings(void) {
     assert(gameAPI.catches && gameAPI.lift == &liftType && gameAPI.boxType == &boxType);
     assert(gameAPI.harpoonBonus == &lowBonus && gameAPI.netBonus == &highBonus && catchReady(false));
     assert(!nestedClass(&saveType, "AutoLiftedType"));
-    bindRestaurant(NULL, NULL, NULL);
-    assert(gameAPI.operation && gameAPI.open && gameAPI.grater && gameAPI.get[WASABI]);
+    wasabiBindings();
     gameAPI = original;
     dive.instance = &resolveFish;
     dive.enabled = &fishActive;

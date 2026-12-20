@@ -30,7 +30,8 @@ static void bindRestaurant(const Image *game, const Image *core, Class *object) 
     a->update = signature(grater, "UpdateWasabiCount", false, a->boolean, 2, (Class *[]){a->place, a->integer});
     a->rank = engine.class_from_name(game, "", "SNSInfoManager");
     a->nowRank = method(a->rank, "get_NowCookStar", false, engine.class_from_name(game, "DR", "CookStarEntity"), NULL);
-    a->portions = method(engine.class_from_name(game, "DR", "CookStar"), "get_WasabiAmount", false, a->integer, NULL);
+    // The game spells the capacity "MaxWasibiCount". WasabiAmount is one grind.
+    a->portions = method(engine.class_from_name(game, "DR", "CookStar"), "get_MaxWasibiCount", false, a->integer, NULL);
     a->dining = a->operation && a->open && a->staff && enumValue(a->place, "Main", &a->main);
     a->customer = engine.class_from_name(game, "SushiBar.Customer", "SushiBarCustomer");
     a->waitFood = method(a->customer, "get_IsOrderWait", false, a->boolean, NULL);
