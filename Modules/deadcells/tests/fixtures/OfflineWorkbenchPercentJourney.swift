@@ -1,0 +1,126 @@
+import AppKit
+import Foundation
+import SwiftUI
+@testable import DeadCells
+@testable import TrainerCore
+
+@main struct OfflineWorkbenchPercentJourney {
+    @MainActor static func main() throws {
+        let args = CommandLine.arguments
+        let python = URL(fileURLWithPath: args[1])
+        let worker = URL(fileURLWithPath: args[2])
+        let ledger = worker.deletingLastPathComponent().appendingPathComponent("numeric-requests.jsonl")
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        enableNativeAccessibility()
+        let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+            executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.1
+        )))
+        defer { session.stop(suppressTerminationError: true) }
+        let model = makeFixtureModel(DeadCellsGameModule.self, session: session,
+            logSink: TrainerLogSink(url: ledger.deletingLastPathComponent().appendingPathComponent("host.log")),
+            backendScriptURL: worker) {
+            DeadCellsModel(services: $0, defaults: InMemoryDefaults())
+        }
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        localization.registerModulePresentation(prefix: DeadCellsGameModule.presentationKeyPrefix) {
+            DeadCellsGameModule.presentationText(key: $0, arguments: $1, language: $2)
+        }
+        model.settings.numericControlsExpanded = true
+        let host = NSHostingView(rootView: DeadCellsValuesSection(model: model).frame(width: 760)
+            .environmentObject(localization).trainerTheme(.standard))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 960),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+
+        func wait(_ message: String, _ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(6)
+            repeat {
+                host.layoutSubtreeIfNeeded()
+                if condition() { return }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            } while Date() < deadline
+            fatalError(message)
+        }
+        func nativeFields(_ view: NSView) -> [NSTextField] {
+            ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(nativeFields)
+        }
+        func field(_ id: String) -> NSTextField {
+            wait("native editor missing: \(id)") { nativeFields(host).contains { $0.accessibilityIdentifier() == id } }
+            return nativeFields(host).first { $0.accessibilityIdentifier() == id }!
+        }
+        func requests(_ name: String) -> [[String: Any]] {
+            guard let text = try? String(contentsOf: ledger, encoding: .utf8) else { return [] }
+            return text.split(separator: "\n").compactMap {
+                (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+            }.filter { $0["command"] as? String == name }
+        }
+        func writes() -> [[String: Any]] { requests("set_desired") }
+        func type(_ draft: String, at id: String) -> NSTextView {
+            let control = field(id)
+            precondition(window.makeFirstResponder(control), "could not focus \(id)")
+            let editor = control.currentEditor() as! NSTextView
+            editor.insertText(draft, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+            return editor
+        }
+        func enter(_ draft: String, at id: String) {
+            type(draft, at: id).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        }
+        func refresh() {
+            wait("earlier requests did not settle before the offline status") { !model.busy }
+            let before = requests("status").count
+            model.refreshFromHost()
+            wait("offline status did not complete") { requests("status").count == before + 1 && !model.busy }
+        }
+
+        let movement = "movementSpeed", damage = "damageMultiplier", cells = "cellsMultiplier"
+        wait("legacy factor snapshot did not arrive") {
+            model.hostActionsEnabled && !model.busy && model.localMultiplier(.movementSpeed) == 1.125
+                && model.localMultiplier(.damageMultiplier) == 2.675
+        }
+        precondition(!model.connected)
+        wait("legacy readback is not lossless") {
+            field(movement).stringValue == "112.5" && field(damage).stringValue == "267.5"
+        }
+        refresh()
+        precondition(field(movement).stringValue == "112.5" && field(damage).stringValue == "267.5")
+        precondition(window.makeFirstResponder(field(movement)) && window.makeFirstResponder(nil))
+        type("180%", at: damage).doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait("cancel did not restore the raw legacy display") { field(damage).stringValue == "267.5" }
+        enter("125.5%", at: movement)
+        enter("150%", at: cells)
+        enter("100%", at: cells)
+        refresh()
+        precondition(writes().isEmpty, "passive, unchanged, canceled, rejected or neutral edit wrote: \(writes())")
+        precondition(model.localMultiplier(.movementSpeed) == 1.125 && model.localMultiplier(.damageMultiplier) == 2.675
+                     && model.cellsMultiplier == 1)
+
+        _ = type("275%", at: movement)
+        let generation = model.editGeneration
+        model.loadProfile("Normalized legacy")
+        wait("profile did not replace its cells values and retire the old editor") {
+            !model.busy && model.editGeneration != generation && field(movement).currentEditor() == nil
+                && field(movement).stringValue == "112" && field(damage).stringValue == "267"
+        }
+        precondition(requests("load_profile").count == 1 && writes().isEmpty,
+                     "profile change submitted the old draft")
+
+        for (offset, (id, input, shown, value)) in [
+            (movement, "125%", "125", 1.25), (damage, "125%", "125", 1.25), (cells, "200%", "200", 2.0),
+        ].enumerated() {
+            enter(input, at: id)
+            wait("accepted \(id) edit did not settle once") {
+                !model.busy && writes().count == offset + 1 && field(id).stringValue == shown
+            }
+            let params = writes()[offset]["params"] as! [String: Any]
+            precondition(params["feature"] as? String == id && params["value"] as? Double == value,
+                         "wrong detached wire payload: \(params)")
+            enter(input, at: id)  // Same value using different text must not write.
+            refresh()
+            precondition(writes().count == offset + 1, "no-op edit wrote again")
+        }
+        precondition(requests("restore_desired").isEmpty, "offline reads silently restored state")
+        print("deadcells_native_offline_numeric_no_write_ok")
+    }
+}

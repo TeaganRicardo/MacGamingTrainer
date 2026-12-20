@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hades II desired factors vs. stat percentages, tested without a game or Worker."""
+"""Hades II desired factors vs. stat percentages, tested with offline preference decoding."""
 import json
 from pathlib import Path
 import subprocess
@@ -9,6 +9,7 @@ import tempfile
 MGT_PLATFORM = "both"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
+from numeric_catalog_fixtures import worker_preference_sources
 from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
 
 HARNESS = r"""
@@ -26,6 +27,19 @@ import TrainerCore
         let absolute: Set<String> = ["dodge", "crit"]
         let stats = Hades2WorkbenchPercent.stats
         let factors = Hades2WorkbenchPercent.factors
+        var percent = Dictionary(uniqueKeysWithValues: factors.map { ($0.key.rawValue, $0.value) })
+        percent["gameSpeed"] = .gameSpeed
+        percent.merge(stats) { _, _ in fatalError("Hades II catalog: duplicate factor and stat") }
+        checkNumericCatalog("hades2", Hades2CheatCatalog.catalog, percent: percent, other: [
+            "health": .amount, "mana": .amount, "armor": .amount, "spellCharge": .amount,
+            "runGold": .count, "rerolls": .count, "grasp": .count, "biomeTime": .wholeSeconds,
+            "castDuration": .seconds, "dashInterval": .seconds, "manaRegen": .perSecond,
+        ])
+        precondition(Set(factors.keys).union([.gameSpeed]) == Set(Hades2MultiplierKey.allCases),
+                     "hades2: multiplier inventory differs from the generated game settings")
+        let generated = Dictionary(uniqueKeysWithValues: Hades2MultiplierKey.allCases.map { ($0.rawValue, $0.defaultValue) })
+        precondition(Hades2Preferences.multipliers == generated,
+                     "hades2: multiplier defaults; generated \(generated), Worker \(Hades2Preferences.multipliers).")
         precondition(Set(factors.keys) == [.damageMultiplier, .moneyMultiplier, .resourceMultiplier])
         precondition(Set(stats.keys) == scale.union(zero).union(absolute))
 
@@ -72,6 +86,29 @@ import TrainerCore
         }
         let damage = factors[.damageMultiplier]!
         let enemyDamage = stats["enemyDamage"]!
+        let version = Hades2Preferences.versions.upperBound
+        let goodFactor = try damage.parse("150%")
+        let goodPercent = try stats["enemyHealth"]!.parse("150%")
+        // Independently decoded Worker profile units and values; the swapped units do not survive.
+        let valid = Hades2Preferences.normalize([
+            "damageMultiplier": goodFactor, "statLocks": ["enemyHealth": goodPercent],
+        ], version)
+        precondition(valid["damageMultiplier"] as? Double == 1.5)
+        precondition((valid["statLocks"] as? [String: Double])?["enemyHealth"] == 150)
+        let swapped = Hades2Preferences.normalize([
+            "damageMultiplier": 150, "statLocks": ["enemyHealth": 1.5],
+        ], version)
+        precondition(swapped["damageMultiplier"] as? Double == 1)
+        precondition((swapped["statLocks"] as? [String: Double])?["enemyHealth"] == nil)
+        for (id, field) in stats {
+            let value = try field.parse("75.125%")
+            let profile = Hades2Preferences.normalize(["statLocks": [id: value]], version)
+            precondition((profile["statLocks"] as? [String: Double])?[id] == 75.125,
+                         "hades2: \(id): Worker lock encoding; expected 75.125 percent.")
+        }
+        let native = Hades2Preferences.normalize([:], version)
+        let explicitZero = Hades2Preferences.normalize(["chaosGateProbability": 0], version)
+        precondition(native["chaosGateProbability"] is NSNull && explicitZero["chaosGateProbability"] as? Double == 0)
         // Old identical text "100" passed factor 100 or percent 100, not identical factors.
         precondition(80 * 100 == 8000 && 80 * 100 / 100 == 80)
         for (text, factor, pct, expectation) in [("100%", 1.0, 100.0, 80.0),
@@ -100,6 +137,10 @@ import TrainerCore
         precondition(edit("enemyProjectileSpeed", 42, nil) == 42)
         precondition(edit("enemyProjectileSpeed", 100, 100) == 100)
         precondition(edit("crit", 20, 15) == 20 && edit("dodge", 20, 15) == 20)
+        var migrated = stats.filter { !absolute.contains($0.key) }
+        for (key, field) in factors { migrated[key.rawValue] = field }
+        migrated["gameSpeed"] = .gameSpeed
+        try checkWorkbenchMatrix("hades2", fields: migrated)
         print("hades2_workbench_percent_ok")
     }
 }
@@ -109,20 +150,37 @@ if __name__ == "__main__":
     module = ROOT / "Modules/hades2"
     bindings = json.loads((module / "data/feature_bindings.json").read_bytes())
     assert {"moneyMultiplierEnabled", "resourceMultiplierEnabled"} <= set(bindings["toggles"])
-    for field, default in {"damageMultiplier": 1.0, "moneyMultiplier": 2.0, "resourceMultiplier": 2.0}.items():
-        assert bindings["multipliers"][field] == {"default": default, "min": 1.0, "max": 100.0, "runtime": "resident"}
+    factors = {
+        field: {"default": default, "min": 1.0, "max": 100.0, "runtime": "resident"}
+        for field, default in {"damageMultiplier": 1.0, "moneyMultiplier": 2.0, "resourceMultiplier": 2.0}.items()
+    }
+    factors["gameSpeed"] = {"default": 1.0, "min": 0.0, "max": 10.0, "runtime": "core"}
+    assert bindings["multipliers"] == factors, (
+        f"hades2: game settings inventory; expected {factors}, got {bindings['multipliers']}"
+    )
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-workbench-percent-") as temp:
         directory = Path(temp)
         main = directory / "main.swift"
         main.write_text(HARNESS, encoding="utf-8")
+        worker = worker_preference_sources("hades2", "Hades2", directory)
+        flags = ["-parse-as-library"]
         binary = compile_swift_test(
             modules=[
-                SwiftModule(SWIFT_CORE_MODULE, (ROOT / "Sources/Core/Input/TrainerPercentField.swift",)),
+                SwiftModule(SWIFT_CORE_MODULE, (
+                    ROOT / "Sources/Core/Input/TrainerPercentField.swift",
+                    ROOT / "Sources/Core/Cheats/TrainerCheatDefinition.swift",
+                    ROOT / "Sources/Core/UI/TrainerSemanticIcon.swift",
+                )),
                 SwiftModule("Hades2PercentFixture", (
                     module / "frontend/Generated/Hades2Feature.generated.swift",
                     module / "frontend/Sections/Hades2WorkbenchPercent.swift",
+                    module / "frontend/Hades2Cheats.swift",
                 ), (SWIFT_CORE_MODULE,)),
             ],
-            harness_sources=[main], output=directory / "test", cwd=ROOT,
+            harness_sources=[
+                main, ROOT / "tests/fixtures/PercentPathExpectations.swift",
+                ROOT / "tests/fixtures/swift/NumericCatalogCoverage.swift", *worker,
+            ],
+            output=directory / "test", cwd=ROOT, flags=flags,
         )
-        subprocess.run([binary], check=True)
+        subprocess.run([binary, ROOT / "tests/fixtures/percent_migration_paths.tsv"], check=True)

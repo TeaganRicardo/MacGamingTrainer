@@ -128,6 +128,17 @@ struct DeadCellsEditor: SaveEditorCodec {
         rows(document, language: language, selected: Set(entryIDs))
     }
 
+    func receiptChanges(_ edits: [SaveEdit], in installed: Document, language: String) -> [[String: String]] {
+        guard kind == .options else { return [] }
+        let selected = rows(installed, language: language, selected: Set(edits.map(\.id)))
+        return edits.compactMap { edit in
+            guard let row = selected.first(where: { $0["id"] as? String == edit.id }),
+                  row["relativePercentBasis"] != nil else { return nil }
+            return ["id": edit.id, "name": (row["group"] as! String) + " · " + (row["name"] as! String),
+                    "displayValue": row["displayValue"] as! String]
+        }
+    }
+
     private func rows(_ document: Document, language: String, selected: Set<String>?) -> [SaveObject] {
         switch document.source {
         case .slot(let slot):

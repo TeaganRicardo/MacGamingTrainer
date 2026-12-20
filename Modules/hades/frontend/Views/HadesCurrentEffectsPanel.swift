@@ -196,6 +196,7 @@ private struct HadesCurrentTraitControls: View {
                         .lineLimit(1)
                         .frame(width: 42, alignment: .trailing)
                     TrainerNumberField(
+                        numeric: .count(basis: "boon target level"),
                         text: $level,
                         placeholder: "—",
                         accessibilityLabel: text("hades.level"),

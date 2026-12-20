@@ -244,6 +244,7 @@ private struct DeadCellsGearLevelRow: View {
             tint: editable ? theme.accent : theme.inactive, emphasized: false, helpText: help, layout: .pickerAction
         ) {
             TrainerNumberField(
+                numeric: .count(basis: "equipped item level"),
                 text: Binding(
                     get: { draft ?? observedLevel },
                     set: { draft = $0 == observedLevel ? nil : $0 }
@@ -340,6 +341,7 @@ private struct DeadCellsEquipmentSpawnPanel: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: true, vertical: false)
                     TrainerNumberField(
+                        numeric: .count(basis: "new item level"),
                         text: $levelDraft,
                         placeholder: "—",
                         accessibilityLabel: text(workbench.gearLevel.titleKey),
