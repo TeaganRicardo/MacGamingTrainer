@@ -204,8 +204,9 @@ The [workbench fixture](../../tests/test_dave_the_diver_workbench.py) uses
 the production SwiftUI sections, a command recorder and synthetic readings.
 At the 760-point minimum with both languages, it checks all 29 numeric
 inputs, row alignment, the 27 numeric-card locks, search navigation and
-the diagnostics results. Each numeric card has one purple open or closed
-padlock, never a checkbox. Eight locks share the selection and action of
+the diagnostics results. Each numeric card has one open or closed padlock,
+never a checkbox. Idle locks are neutral gray, requested locks awaiting their
+live effect are orange, and confirmed active locks use product purple. Eight locks share the selection and action of
 their feature rows; the other 19 lock exact numeric targets. A closed
 feature lock means selected, not necessarily effective in this scene.
 
