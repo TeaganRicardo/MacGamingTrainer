@@ -344,6 +344,34 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     check_reference_percent_profile(worker, manifest, root / "percentage-profile")
     exercise_host(root, worker, manifest, env)
 
+    # The independent peer checks both data and scopes, including where the
+    # observation and profile metadata sit in the existing flat result.
+    profile_name = "档案 Reply Contract"
+    saved, listed, loaded, diagnosed, deleted = worker_exchange(worker, manifest, home, [
+        {"id": "rpc-save", "command": "save_profile", "params": {"name": profile_name}},
+        {"id": "rpc-list", "command": "list_profiles"},
+        {"id": "rpc-load", "command": "load_profile", "params": {"name": profile_name}},
+        {"id": "rpc-diagnostics", "command": "diagnostics"},
+        {"id": "rpc-delete", "command": "delete_profile", "params": {"name": profile_name}},
+    ])
+    assert all(receipt["ok"] is True for receipt in (saved, listed, loaded, diagnosed, deleted))
+    assert [receipt["targetScope"]["kind"] for receipt in (saved, listed, loaded, diagnosed, deleted)] == [
+        "independent", "independent", "observation", "observation", "independent"
+    ]
+    row = saved["result"]["profiles"][0]
+    assert row["name"] == profile_name and row["id"] and row["updatedAt"]
+    assert set(row) == {"name", "id", "updatedAt", "shortcuts"}
+    assert saved["result"] == listed["result"] == {"profiles": [row]}
+    profile = loaded["result"]
+    report = diagnosed["result"]["diagnostics"]
+    assert set(report) == {"checks", "state"}
+    assert {key: value for key, value in diagnosed["result"].items() if key != "diagnostics"} == report["state"]
+    assert {key: value for key, value in profile.items() if key not in ("profiles", "shortcuts")} == report["state"]
+    assert profile["profiles"] == [row] and profile["shortcuts"] == row["shortcuts"]
+    assert all(set(row) == {"id", "name", "ok", "detail", "detailArguments"} for row in report["checks"])
+    assert report["checks"][1]["id"] == "profile_store" and report["checks"][1]["detailArguments"] == ["1"]
+    assert deleted["result"] == {"profiles": []}
+
     # Exact JSON numbers and replay identity survive the same dispatch as
     # ordinary Reference commands. Dictionary insertion order is irrelevant.
     wide = [-(2**63), 2**63 - 1, 2**64 - 1, True, False, None, {"n": "0"}]

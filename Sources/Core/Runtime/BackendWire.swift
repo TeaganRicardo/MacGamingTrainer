@@ -479,3 +479,34 @@ final class BackendFileChannel: Sendable {
         return object
     }
 }
+
+
+/// Game-neutral metadata. The shortcut layout belongs to its own versioned
+/// contract; transporting it must not discard a future layout's fields.
+struct BackendProfileEntry: Codable {
+    let id: String
+    let name: String
+    let updatedAt: String
+    let newerSchemaVersion: String?
+    let newerPayloadVersion: String?
+    let shortcuts: BackendFields?
+}
+
+struct BackendProfileInventory: Codable {
+    let profiles: [BackendProfileEntry]
+}
+
+struct BackendDiagnosticCheck: Codable {
+    let id: String
+    let name: String
+    let nameArguments: [String]?
+    let ok: Bool
+    let detail: String
+    let detailArguments: [String]?
+    let status: String?
+}
+
+struct BackendDiagnosticReport<State: Codable>: Codable {
+    let checks: [BackendDiagnosticCheck]
+    let state: State
+}
