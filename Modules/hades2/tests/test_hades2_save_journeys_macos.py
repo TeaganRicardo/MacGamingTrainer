@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import time
+
 MGT_PLATFORM = "macos"
 
 import sys
@@ -322,6 +325,27 @@ def _run_container_journey(binary: Path) -> None:
         temp.cleanup()
 
 
+def _run_group(label, cases, executable, *, parallel=False):
+    started = time.monotonic()
+
+    def run(case):
+        name, check = case
+        try:
+            check(executable)
+        except (Exception, SystemExit) as exc:
+            print(f"FAILED hades2 save journey {name}: {exc}", file=sys.stderr, flush=True)
+            return f"{name}: {exc}"
+        return None
+
+    if parallel:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(run, cases))
+    else:
+        results = [run(case) for case in cases]
+    print(f"Hades II Save group {label}: {time.monotonic() - started:.2f}s, {len(cases)} cases", flush=True)
+    return [failure for failure in results if failure is not None]
+
+
 with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_dir:
     binary = Path(build_dir) / "hades2-save-journeys"
     worker = binary.with_name("hades2-save-worker")
@@ -340,36 +364,38 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         output=binary,
         cwd=ROOT,
     )
-    failures: list[str] = []
-    for name, fn, executable in (
-        *((name, case, worker) for name, case in OFFLINE_CASES),
-        ("adoption", check_offline_adoption, worker),
-        ("dialogue_reset", check_dialogue_reset, worker),
-        ("command_contract", check_command_contract, worker),
-        ("container_contract", check_container_contract, worker),
-        ("discovery", check_discovery, worker),
-        ("entity_workspace", check_entity_workspace, worker),
-        ("field_meanings", check_field_meanings, worker),
-        ("gift_transactions", check_gift_transactions, worker),
-        ("history", check_history, worker),
-        ("history_mutations", check_history_mutations, worker),
-        ("arcana_equipment", check_arcana_equipment, worker),
-        ("narrative_edits", check_narrative_edits, worker),
-        ("native_source_refresh", check_source_refresh, worker),
-        ("permanent_progression", check_permanent_progression, worker),
-        ("quest_rewards", check_quest_rewards, worker),
-        ("quest_workflow", check_quest_workflow, worker),
-        ("resource_mutations", check_resource_mutations, worker),
-        ("editor", _run_editor_journey, binary),
-        ("advanced", _run_advanced_journey, binary),
-        ("record", _run_record_journey, binary),
-        ("container", _run_container_journey, binary),
-    ):
-        try:
-            fn(executable)
-        except (Exception, SystemExit) as exc:
-            print(f"FAILED hades2 save journey {name}: {exc}", file=sys.stderr, flush=True)
-            failures.append(f"{name}: {exc}")
+    offline_cases = (
+        *OFFLINE_CASES,
+        ("adoption", check_offline_adoption),
+        ("dialogue_reset", check_dialogue_reset),
+        ("command_contract", check_command_contract),
+        ("container_contract", check_container_contract),
+        ("discovery", check_discovery),
+        ("entity_workspace", check_entity_workspace),
+        ("field_meanings", check_field_meanings),
+        ("gift_transactions", check_gift_transactions),
+        ("history", check_history),
+        ("history_mutations", check_history_mutations),
+        ("arcana_equipment", check_arcana_equipment),
+        ("narrative_edits", check_narrative_edits),
+        ("native_source_refresh", check_source_refresh),
+        ("permanent_progression", check_permanent_progression),
+        ("quest_rewards", check_quest_rewards),
+        ("quest_workflow", check_quest_workflow),
+        ("resource_mutations", check_resource_mutations),
+    )
+    native_cases = (
+        ("editor", _run_editor_journey),
+        ("advanced", _run_advanced_journey),
+        ("record", _run_record_journey),
+        ("container", _run_container_journey),
+    )
+    started = time.monotonic()
+    # The offline cases only share a read-only binary. Wait for both slots
+    # to finish before opening any native window.
+    failures = _run_group("offline", offline_cases, worker, parallel=True)
+    failures += _run_group("native", native_cases, binary)
+    print(f"Hades II Save groups total: {time.monotonic() - started:.2f}s", flush=True)
     if failures:
         raise SystemExit(
             f"{len(failures)} hades2 save journey(s) failed: " + "; ".join(failures)
