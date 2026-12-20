@@ -16,6 +16,10 @@ from macos_fixture_policy import launch_fixture
 with tempfile.TemporaryDirectory(prefix="dave-offline-") as scratch:
     folder = Path(scratch)
     options = ["--package-path", str(ROOT), "--scratch-path", str(folder / "swiftpm"), "--manifest-cache", "none"]
+    if sys.platform == "linux":
+        # The native builder emits a directly selectable XCTest executable.
+        # SwiftBuild instead emits its own test-runner front end on Linux.
+        options.extend(["--build-system", "native"])
     build_environment = dict(os.environ, MGT_SWIFTPM_MODULES=":test-dave-offline-saves")
     subprocess.run(["swift", "build", *options, "--build-tests"], env=build_environment, check=True)
     binaries = Path(subprocess.check_output(
