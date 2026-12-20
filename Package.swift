@@ -36,8 +36,10 @@ let includeReference = selection == nil || selection == ["reference_fixture"]
 let includeHades2PreferenceTests = selection == [":test-hades2-preferences"]
 let includeHadesPreferenceTests = selection == [":test-hades-preferences"]
 let includeDeadCellsPreferenceTests = selection == [":test-deadcells-preferences"]
-let offlinePreferenceTests = includeHadesPreferenceTests || includeHades2PreferenceTests || includeDeadCellsPreferenceTests
-let ids = selection == ["reference_fixture"] || offlinePreferenceTests ? [] : (selection ?? config.modules)
+let includeDaveOfflineSaveTests = selection == [":test-dave-offline-saves"]
+let offlineModuleTests = includeHadesPreferenceTests || includeHades2PreferenceTests
+    || includeDeadCellsPreferenceTests || includeDaveOfflineSaveTests
+let ids = selection == ["reference_fixture"] || offlineModuleTests ? [] : (selection ?? config.modules)
 let games: [Game] = try ids.map { id in
     // The packaging wrapper can build any valid standalone module, not only the unified selection.
     precondition(id.range(of: #"\A[a-z][a-z0-9_]{0,63}\z"#, options: .regularExpression) != nil,
@@ -58,14 +60,14 @@ let minimum = games.map(\.frontend.minimumMacOS).reduce(deployment) {
     $0.compare($1, options: .numeric) == .orderedAscending ? $1 : $0
 }
 let bindings: [Target.PluginUsage] = [.plugin(name: "GenerateBindings")]
-var targets: [Target] = offlinePreferenceTests ? [] : [
+var targets: [Target] = offlineModuleTests ? [] : [
     .plugin(name: "GenerateBindings", capability: .buildTool()),
 ]
 var products: [Product] = []
 
 #if os(macOS)
 let native = "MGTMailboxClient"
-if !offlinePreferenceTests {
+if !offlineModuleTests {
     targets.append(.systemLibrary(name: native, path: "Native/CommandMailbox/SwiftClient"))
 }
 #else
@@ -110,7 +112,7 @@ if buildApp {
         linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI"), .linkedFramework("Carbon")],
         plugins: bindings))
     products.append(.executable(name: "TrainerApp", targets: ["TrainerApp"]))
-} else if !offlinePreferenceTests {
+} else if !offlineModuleTests {
     let core = "Sources/Core"
     let portable = ["Runtime/TrainerJSON.swift", "Runtime/BackendWire.swift",
                     "Runtime/BackendProcess.swift", "Runtime/TrainerTargetExecutable.swift",
@@ -126,7 +128,7 @@ if buildApp {
                            exclude: try exclusions(for: core, keeping: portable), sources: portable))
 }
 
-if !offlinePreferenceTests {
+if !offlineModuleTests {
     let state = "Sources/Backend/State"
     let stateFiles = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(state).path)
     targets.append(.target(name: "TrainerBackendCore", path: state, exclude: stateFiles.filter { $0 != "BackendFiles.swift" },
@@ -216,6 +218,18 @@ if includeDeadCellsPreferenceTests {
                            path: "Modules/deadcells/tests/SwiftPMPlugins/PreferenceSources", exclude: ["prepare_sources.py"]))
     targets.append(.testTarget(name: "DeadCellsPreferenceTests", dependencies: ["TrainerCore", "DeadCellsPercentFixture"],
                                path: "Modules/deadcells/tests/SwiftPM", plugins: [.plugin(name: "DeadCellsPreferenceSources")]))
+}
+
+if includeDaveOfflineSaveTests {
+    #if os(macOS)
+    let dependencies: [Target.Dependency] = []
+    #else
+    let dependencies: [Target.Dependency] = [.target(name: native)]
+    #endif
+    targets.append(.plugin(name: "DaveOfflineSaveSources", capability: .buildTool(),
+                           path: "Modules/dave_the_diver/tests/SwiftPMPlugins/OfflineSaveSources"))
+    targets.append(.testTarget(name: "DaveOfflineSaveTests", dependencies: dependencies,
+                               path: "Modules/dave_the_diver/tests/SwiftPM", plugins: [.plugin(name: "DaveOfflineSaveSources")]))
 }
 
 let package = Package(name: "MacGamingTrainer", platforms: [.macOS(minimum)],
