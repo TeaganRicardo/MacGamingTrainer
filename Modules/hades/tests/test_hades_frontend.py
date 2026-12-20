@@ -1873,7 +1873,10 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             // synthetic worker. Desired and observed factors deliberately differ.
             do {
                 let diagnosticHost = NSHostingView(rootView: HadesDiagnosticsView(model: model)
-                    .environmentObject(locale).trainerTheme(theme))
+                    .environmentObject(locale).trainerTheme(theme)
+                    // The disposable window is offscreen and has no animation
+                    // frames. Sample the settled accessibility tree directly.
+                    .transaction { $0.disablesAnimations = true; $0.animation = nil })
                 let diagnosticWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 620),
                                                 styleMask: [.titled], backing: .buffered, defer: false)
                 diagnosticWindow.isReleasedWhenClosed = false
@@ -1901,14 +1904,18 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     }
                     for (language, expected) in [(TrainerPresentationLanguage.en, test.en), (.zhCN, test.zh)] {
                         locale.language = language
+                        var lastSpeedTexts: [String] = []
                         wait("native diagnostics speed detail uses whole percent units: " + language.rawValue + " " + test.kind) {
                             diagnosticHost.layoutSubtreeIfNeeded()
                             let controls = nativeAccessibilityControls(diagnosticHost)
-                            let matches = controls.contains { $0.text == expected || $0.valueText == expected }
-                            let retainedApplied = controls.contains {
-                                $0.text?.contains("800%") == true || $0.valueText?.contains("800%") == true
+                            let visibleText = controls.flatMap { [$0.text, $0.valueText].compactMap { $0 } }
+                            let speedTexts = Array(Set(visibleText.filter { $0.contains("%") })).sorted()
+                            if speedTexts != lastSpeedTexts {
+                                print("hades_speed_diagnostic_fixture_ax \(language.rawValue) \(test.kind): \(speedTexts)")
+                                lastSpeedTexts = speedTexts
                             }
-                            return matches && (test.kind == "observed" || !retainedApplied)
+                            return visibleText.contains(expected)
+                                && (test.kind == "observed" || !speedTexts.contains { $0.contains("800%") })
                         }
                     }
                 }
