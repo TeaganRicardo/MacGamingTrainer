@@ -98,18 +98,26 @@ if buildApp {
                     "Input/TrainerJSONNumericInput.swift", "Host/TrainerModuleResources.swift",
                     "Host/TrainerPresentationLanguage.swift", "Cheats/TrainerCheatDefinition.swift",
                     "Input/HotkeyChord.swift", "Input/TrainerShortcutStore.swift", "UI/TrainerSemanticIcon.swift",
-                    "Runtime/BackendClient.swift", "Save/TrainerSaveRequest.swift"]
+                    "Runtime/BackendClient.swift", "Save/TrainerSaveRequest.swift",
+                    "Input/TrainerPercentField.swift", "UI/Primitives/TrainerSliderMapping.swift",
+                    "UI/TrainerPickerActionSizing.swift", "UI/TrainerFeedbackTiming.swift",
+                    "UI/TrainerOrderedOptionReconciler.swift"]
     func entries(in directory: String) throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(directory).path)
     }
     // SwiftPM otherwise warns about the excluded UI alongside these portable inputs.
-    let groups = Set(portable.map { String($0.prefix(while: { $0 != "/" })) })
-    var excluded = try entries(in: core).filter { !groups.contains($0) }
-    for group in groups.sorted() {
-        excluded += try entries(in: core + "/" + group).map { group + "/" + $0 }
-            .filter { !portable.contains($0) }
+    func exclusions(in subpath: String = "") throws -> [String] {
+        let paths = try entries(in: subpath.isEmpty ? core : core + "/" + subpath)
+        return try paths.sorted().flatMap { item -> [String] in
+            let relative = subpath.isEmpty ? item : subpath + "/" + item
+            if portable.contains(relative) { return [] }
+            if portable.contains(where: { $0.hasPrefix(relative + "/") }) {
+                return try exclusions(in: relative)
+            }
+            return [relative]
+        }
     }
-    targets.append(.target(name: "TrainerCore", path: core, exclude: excluded.sorted(), sources: portable))
+    targets.append(.target(name: "TrainerCore", path: core, exclude: try exclusions(), sources: portable))
 }
 
 let state = "Sources/Backend/State"

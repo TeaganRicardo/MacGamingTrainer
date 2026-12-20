@@ -1,0 +1,359 @@
+import Foundation
+import XCTest
+@testable import TrainerCore
+
+final class PortableControlTests: XCTestCase {
+    func testPercentEncodingAndValidation() throws {
+        let de = Locale(identifier: "de_DE")
+        let factor = TrainerPercentField(.relativeScale, encodedAs: .factor, basis: "sample",
+                                         percent: 0...10000, reset: 100)
+        let percent = TrainerPercentField(.relativeScale, encodedAs: .percentage, basis: "sample", percent: 0...1000)
+        let probability = TrainerPercentField(.absoluteProbability, encodedAs: .percentage, basis: "roll", percent: 0...100)
+        let wholeFactor = TrainerPercentField(.relativeScale, encodedAs: .factor, basis: "count", percent: 100...2000, step: 100)
+        func reject(_ f: TrainerPercentField, _ s: String, _ expected: TrainerPercentField.InputError,
+                    locale: Locale = Locale(identifier: "en_US")) {
+            do { _ = try f.parse(s, locale: locale); XCTFail("accepted \(s)") }
+            catch { XCTAssertTrue(error as? TrainerPercentField.InputError == expected, "\(s): \(error)") }
+        }
+        func expect(_ f: TrainerPercentField, _ input: String, _ number: Double, _ text: String, locale: Locale = Locale(identifier: "en_US")) throws {
+            let result = try f.parse(input, locale: locale)
+            XCTAssertTrue(result == number && f.display(result) == text, "\(input) -> \(result) -> \(f.display(result))")
+        }
+        try expect(factor, "150", 1.5, "150%")
+        try expect(factor, " １５０％ ", 1.5, "150%")
+        try expect(factor, "236%", 2.36, "236%")
+        try expect(factor, "0.05%", 0.0005, "0.05%")
+        try expect(factor, "125.55", 1.2555, "125.55%")
+        try expect(factor, "125,55%", 1.2555, "125.55%", locale: de)
+        try expect(factor, "  ", 1, "100%")
+        try expect(factor, "10000%", 100, "10000%")
+        try expect(percent, "80.1234%", 80.1234, "80.1234%")
+        try expect(percent, "150", 150, "150%")
+        try expect(probability, "0", 0, "0%")
+        try expect(wholeFactor, "200%", 2, "200%")
+        for (input, encoded, display) in [("25%", 0.25, "25%"), ("112.5%", 1.125, "112.5%"),
+                                          ("236%", 2.36, "236%"), ("0%", 0, "0%"), ("800%", 8, "800%")] {
+            try expect(.gameSpeed, input, encoded, display)
+        }
+        XCTAssertTrue(TrainerPercentField.gameSpeed.offset(1.125, by: 10) == 1.225)
+        XCTAssertTrue(TrainerPercentField.gameSpeed.offset(1.2, by: -10) == 1.1)
+        XCTAssertTrue(TrainerPercentField.gameSpeed.offset(8, by: 10) == 8.1)
+        XCTAssertTrue(TrainerPercentField.gameSpeed.offset(0, by: -10) == 0)
+        XCTAssertTrue(TrainerPercentField.wholeGameSpeed.offset(0.25, by: -10) == 0.25)
+        try expect(.gameSpeed, "", 1, "100%")
+        try expect(.wholeGameSpeed, "", 1, "100%")
+        try expect(.wholeGameSpeed, "25%", 0.25, "25%")
+        try expect(.wholeGameSpeed, "125%", 1.25, "125%")
+        reject(.wholeGameSpeed,"112.5%",.invalidStep)
+        reject(.wholeGameSpeed,"0%",.outsideRange)
+        reject(factor,"1.000000000000000000001%",.invalid)
+        XCTAssertTrue(TrainerPercentField.wholeGameSpeed.display(1.125)=="112.5%")
+        XCTAssertTrue(TrainerPercentField.wholeGameSpeed.display(2.675)=="267.5%")
+
+        reject(probability, "150", .outsideRange)
+        reject(wholeFactor, "150%", .invalidStep)
+        reject(wholeFactor, "99.9999999999999999%", .outsideRange)
+        for text in ["", "%", "50%%", "infinity", "nan", "1e900", "1,234.5", "10,000", "1 000", "++4", "١٢٣", "40%5"] {
+            reject(percent, text, .invalid)
+        }
+        for text in ["2×", "2x", "2X"] { reject(factor, text, .legacyFactor(percent: "200")) }
+        for input in ["100","150","200"] {
+            let first = try factor.parse(input) * 80, second = try percent.parse(input) * 80 / 100
+            XCTAssertTrue(first == second)
+        }
+    }
+
+    func testSpeedMappingAndDragCancellation() {
+        for (range, step, mapping) in [(0.1...5.0, 0.1, TrainerSliderMapping.gameSpeed),
+                                       (0.25...3.0, 0.05, .wholeGameSpeed)] {
+            XCTAssertTrue(mapping.range == range && mapping.step == step)
+            XCTAssertTrue(mapping.position(for: 0) == 0 && mapping.position(for: 8) == 1)
+            let tick = mapping.value(at: mapping.position(for: 0.3))
+            XCTAssertTrue(tick == 0.3 && TrainerPercentField.gameSpeed.display(tick) == "30%")
+            for detent in [0.5, 1, 2] {
+                let detentPosition = mapping.position(for: detent)
+                XCTAssertTrue(mapping.value(at: mapping.settledPosition(detentPosition + 0.02)) == detent)
+            }
+            XCTAssertTrue(mapping.value(at: 0) == range.lowerBound && mapping.value(at: 1) == range.upperBound)
+            let geometry = TrainerSliderGeometry(width: 200, thumbDiameter: 20)
+            var drag = TrainerSliderDrag()
+            let start = mapping.position(for: 1)
+            let pointer = geometry.x(at: start)
+            let end = geometry.x(at: mapping.position(for: 2))
+            XCTAssertTrue(drag.update(startX: pointer, pointerX: end, currentPosition: start, geometry: geometry) != nil)
+            drag.cancel()
+            XCTAssertTrue(drag.finish(pointerX: end, geometry: geometry) == nil)
+            XCTAssertTrue(drag.update(startX: pointer, pointerX: end, currentPosition: start, geometry: geometry) != nil)
+            let release = drag.finish(pointerX: end, geometry: geometry)
+            XCTAssertTrue(release.map { mapping.value(at: mapping.settledPosition($0)) } == 2)
+            XCTAssertTrue(drag.finish(pointerX: end, geometry: geometry) == nil)
+        }
+    }
+
+    func testSliderInteractionAndPickerSizing() {
+        func approx(_ a: Double, _ b: Double, _ eps: Double = 0.000001) -> Bool { abs(a - b) <= eps }
+
+        let mapping = TrainerSliderMapping.anchoredLogarithmic(
+            values: [0.1, 0.5, 1.0, 2.0, 5.0],
+            step: 0.1,
+            detents: [0.5, 1.0, 2.0],
+            magnetDistance: 0.10,
+            settleDistance: 0.04
+        )
+
+        let expectedAnchors: [(Double, Double)] = [
+            (0.1, 0.0), (0.5, 0.25), (1.0, 0.5), (2.0, 0.75), (5.0, 1.0)
+        ]
+        for (value, position) in expectedAnchors {
+            if !approx(mapping.position(for: value), position) { XCTFail("anchor \(value)"); return }
+        }
+        if mapping.marks != [0.1, 0.5, 1.0, 2.0, 5.0] { XCTFail("visible marks"); return }
+        if !approx(mapping.position(for: 20.0), 1.0) { XCTFail("visual clamp"); return }
+
+        for value in [0.1, 0.2, 0.5, 0.8, 1.0, 1.5, 2.0, 3.0, 4.4, 5.0] {
+            if !approx(mapping.rawValue(at: mapping.position(for: value)), value, 0.00001) {
+                XCTFail("roundtrip \(value)"); return
+            }
+        }
+
+        let one = mapping.position(for: 1.0)
+        let strong = one + 0.030
+        let soft = one + 0.070
+        let outside = one + 0.110
+
+        let strongMagnet = mapping.magnetizedPosition(strong)
+        if !(strongMagnet > one && strongMagnet < strong) { XCTFail("magnetic pull"); return }
+        if strongMagnet - one > 0.015 { XCTFail("magnetic pull must be perceptible"); return }
+        if strongMagnet - one < 0.003 { XCTFail("magnet must not pin pointer motion"); return }
+
+        let softMagnet = mapping.magnetizedPosition(soft)
+        if !(softMagnet > one && softMagnet < soft) { XCTFail("soft magnetic pull"); return }
+        if !approx(mapping.magnetizedPosition(outside), outside) { XCTFail("magnet range"); return }
+
+        if !approx(mapping.settledPosition(strong), one) { XCTFail("release snap core"); return }
+        if !approx(mapping.settledPosition(soft), softMagnet) { XCTFail("release keeps continuous visual position"); return }
+        if !approx(mapping.settledPosition(outside), outside) { XCTFail("release outside range"); return }
+
+        var previous = mapping.magnetizedPosition(one - 0.10)
+        for i in 1...200 {
+            let p = one - 0.10 + Double(i) * 0.001
+            let current = mapping.magnetizedPosition(p)
+            if current + 0.0000001 < previous { XCTFail("magnetic curve monotonic"); return }
+            previous = current
+        }
+        if abs(mapping.magnetizedPosition(one - 0.0001) - mapping.magnetizedPosition(one + 0.0001)) > 0.0001 {
+            XCTFail("magnetic center continuity"); return
+        }
+        if abs(mapping.magnetizedPosition(one + 0.0999) - (one + 0.0999)) > 0.0001 {
+            XCTFail("magnetic edge continuity"); return
+        }
+
+        let freePosition = 0.37
+        let approximateValue = mapping.value(at: freePosition)
+        if !approx(mapping.settledPosition(freePosition), mapping.magnetizedPosition(freePosition)) {
+            XCTFail("non-detent position must remain continuous"); return
+        }
+        if approx(mapping.position(for: approximateValue), freePosition, 0.0005) {
+            XCTFail("readout quantization must not define thumb position"); return
+        }
+
+        let a = mapping.rawValue(at: 0.61)
+        let b = mapping.rawValue(at: 0.611)
+        if approx(a, b, 0.000001) { XCTFail("continuous curve"); return }
+        if !approx(mapping.value(at: mapping.position(for: 2.36)), 2.4) { XCTFail("effect step"); return }
+
+        // Test the production gesture owner with physical points, including starts
+        // away from the thumb, grab offsets, reversals, revocation and duplicate ends.
+        let geometry = TrainerSliderGeometry(width: 220, thumbDiameter: 20)
+        var drag = TrainerSliderDrag()
+        for position in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            drag.reset()
+            let x = geometry.x(at: position)
+            let previous = position < 0.5 ? 1.0 : 0.0
+            guard let preview = drag.update(startX: x, pointerX: x,
+                currentPosition: previous, geometry: geometry) else { XCTFail("missing track preview"); return }
+            if !approx(preview, position) { XCTFail("track click retained old thumb offset"); return }
+            guard let release = drag.finish(pointerX: x, geometry: geometry) else { XCTFail("missing click commit"); return }
+            if !approx(release, position) || drag.isActive { XCTFail("click completion"); return }
+            if drag.finish(pointerX: x, geometry: geometry) != nil { XCTFail("duplicate end committed twice"); return }
+        }
+
+        let start = geometry.x(at: 0.5) + 7
+        guard let initial = drag.update(startX: start, pointerX: start,
+            currentPosition: 0.5, geometry: geometry) else { XCTFail("missing thumb press"); return }
+        if !approx(initial, 0.5) { XCTFail("thumb grab jumped"); return }
+        for offset in [1.0, 14.0, -8.0, -9.0, 32.0, 0.0] {
+            guard let position = drag.update(startX: start, pointerX: start + offset,
+                currentPosition: 0.1, geometry: geometry) else { XCTFail("missing drag update"); return }
+            if !approx(geometry.x(at: position), geometry.x(at: 0.5) + offset) {
+                XCTFail("pointer tracking lost offset, followed an observation or lagged on reversal"); return
+            }
+        }
+        drag.cancel()
+        if drag.isActive { XCTFail("cancel retained active drag"); return }
+        if drag.update(startX: start, pointerX: start + 30,
+            currentPosition: 0.1, geometry: geometry) != nil { XCTFail("cancelled gesture restarted before release"); return }
+        if drag.finish(pointerX: start + 30, geometry: geometry) != nil { XCTFail("cancelled gesture committed"); return }
+        if drag.update(startX: 10, pointerX: 10,
+            currentPosition: 0.5, geometry: geometry) == nil { XCTFail("new gesture did not recover"); return }
+        drag.reset()
+        if drag.finish(pointerX: 100, geometry: geometry) != nil { XCTFail("system-reset gesture committed"); return }
+
+        for width in [0.0, 12.0, 24.0, 80.0, 800.0] {
+            let narrow = TrainerSliderGeometry(width: width, thumbDiameter: 20)
+            for pointer in [-100.0, 0.0, 8.0, width, width + 100] {
+                let position = narrow.position(at: pointer)
+                if !position.isFinite || !(0...1).contains(position) { XCTFail("degenerate or narrow geometry"); return }
+                let x = narrow.x(at: position)
+                if !x.isFinite || x < 0 || x > max(width, 0) { XCTFail("thumb escaped control bounds"); return }
+            }
+        }
+
+        // Magnetic preview affects the value, never the pointer geometry. The release
+        // is then represented by the exact quantized value rather than a stale raw x.
+        drag.reset()
+        let raw = one + 0.03
+        guard let precise = drag.update(startX: geometry.x(at: raw), pointerX: geometry.x(at: raw),
+            currentPosition: 0, geometry: geometry) else { XCTFail("missing detent preview"); return }
+        if !approx(precise, raw) { XCTFail("detent pinned pointer geometry"); return }
+        let final = mapping.value(at: mapping.settledPosition(drag.finish(
+            pointerX: geometry.x(at: raw), geometry: geometry)!))
+        if !approx(final, 1.0) || !approx(mapping.position(for: final), one) { XCTFail("detent release"); return }
+
+
+        func pickerWidth(_ row: CGFloat, _ trailing: [CGFloat], _ label: CGFloat = 200) -> CGFloat {
+            TrainerPickerActionSizing.width(
+                rowWidth: row,
+                labelWidth: label,
+                trailingWidths: trailing,
+                minimumWidth: 216,
+                maximumWidth: 420
+            )
+        }
+        XCTAssertTrue(pickerWidth(716, [83.5, 88]) == 288.5, "minimum window width allocation")
+        XCTAssertTrue(pickerWidth(1006, [83.5, 88]) == 420, "wide window fills capped picker lane")
+        XCTAssertTrue(pickerWidth(716, [95.5, 88]) == 276.5, "localized shortcut changes allocation")
+        XCTAssertTrue(pickerWidth(716, [88]) == 388, "missing shortcut does not create a phantom gap")
+        XCTAssertTrue(pickerWidth(716, [0, 88]) == 388, "a measured zero-width shortcut must not add a gap")
+        XCTAssertTrue(pickerWidth(716, []) == 420, "picker-only rows use their available lane")
+        XCTAssertTrue(pickerWidth(716, [72, 88]) == 300, "numeric entry rows retain trailing controls")
+        XCTAssertTrue(pickerWidth(716, [83.5, 88], 230) == 258.5, "label width is accounted for")
+        XCTAssertTrue(pickerWidth(1, [83.5, 88]) == 216, "never allocate a negative width")
+        XCTAssertTrue(pickerWidth(.nan, [83.5, 88]) == 216, "non-finite proposed width fallback")
+        XCTAssertTrue(pickerWidth(716, [83.5, .nan]) == 216, "non-finite control fallback")
+        let occupied = 200 + 8 + 3 * 16 + pickerWidth(716, [83.5, 88]) + 83.5 + 88
+        XCTAssertTrue(occupied == 716, "narrow row should allocate exact remaining trailing space")
+        let spare = 1006 - (200 + 8 + 3 * 16 + pickerWidth(1006, [83.5, 88]) + 83.5 + 88)
+        XCTAssertTrue(spare >= 0, "wide layout overflowed instead of leaving leading gap")
+    }
+
+    func testNoticeTiming() {
+
+        var timing = TrainerFeedbackTiming()
+        let first = UUID()
+        let second = UUID()
+        XCTAssertTrue(timing.currentID == nil, "empty feedback should have no timer")
+        XCTAssertTrue(timing.show(first, duration: TrainerFeedbackTiming.ordinaryDuration, at: 10), "new feedback should request one announcement")
+        XCTAssertTrue(!timing.show(first, duration: TrainerFeedbackTiming.ordinaryDuration, at: 12), "same event must not restart or announce twice")
+        timing.advance(first, at: 15.99)
+        XCTAssertTrue(!timing.isFading, "feedback must remain readable for six seconds")
+        timing.advance(first, at: 16)
+        XCTAssertTrue(timing.isFading, "readable interval should begin the fade")
+        timing.advance(first, at: 16.24)
+        XCTAssertTrue(timing.currentID == first, "fade should retain its identity until complete")
+        timing.advance(first, at: 16.25)
+        XCTAssertTrue(timing.currentID == nil, "feedback should disappear after the fade")
+
+        XCTAssertTrue(timing.show(first, duration: TrainerFeedbackTiming.ordinaryDuration, at: 100), "later feedback should show")
+        XCTAssertTrue(timing.show(second, duration: TrainerFeedbackTiming.ordinaryDuration, at: 102), "new event should replace, without queueing")
+        timing.advance(first, at: 999)
+        XCTAssertTrue(timing.currentID == second && !timing.isFading, "stale timer dismissed newer feedback")
+        timing.advance(second, at: 107.99)
+        XCTAssertTrue(!timing.isFading, "replacement did not receive a full readable interval")
+        timing.advance(second, at: 108)
+        XCTAssertTrue(timing.isFading, "replacement fade did not begin")
+        timing.advance(second, at: 108.25)
+        XCTAssertTrue(timing.currentID == nil, "replacement feedback was retained indefinitely")
+
+        XCTAssertTrue(timing.show(first, duration: TrainerFeedbackTiming.errorDuration, at: 200), "error should show")
+        timing.advance(first, at: 207.99)
+        XCTAssertTrue(!timing.isFading, "error needs eight readable seconds")
+        timing.pause(first, at: 207.99)
+        timing.advance(first, at: 1000)
+        XCTAssertTrue(timing.currentID == first && !timing.isFading, "details interaction did not pause the error")
+        timing.resume(first, at: 210.99)
+        timing.advance(first, at: 210.99)
+        XCTAssertTrue(!timing.isFading, "resume lost the remaining readable interval")
+        timing.advance(first, at: 211.25)
+        XCTAssertTrue(timing.currentID == nil, "resumed error did not expire")
+        _ = timing.show(first, duration: 8, at: 300)
+        timing.pause(first, at: 302)
+        _ = timing.show(second, duration: 6, at: 303)
+        timing.resume(first, at: 500)
+        timing.advance(second, at: 309.25)
+        XCTAssertTrue(timing.currentID == nil, "old details interaction paused a replacement")
+
+        for index in 0..<1000 {
+            _ = timing.show(UUID(), duration: TrainerFeedbackTiming.ordinaryDuration, at: Double(index))
+        }
+        timing.clear()
+        XCTAssertTrue(timing.currentID == nil && !timing.isFading, "clear must discard only presentation timing")
+
+        XCTAssertTrue(timing.synchronize(noticeID: first, duration: 6, visible: true, paused: false, at: 1000),
+              "first visible event should announce")
+        XCTAssertTrue(!timing.synchronize(noticeID: first, duration: 6, visible: false, paused: false, at: 1002),
+              "hidden retained event should not announce")
+        XCTAssertTrue(timing.currentID == first && timing.remainingReadableTime(at: 2000) == 4,
+              "page switch lost the notice identity or remaining readable interval")
+        XCTAssertTrue(!timing.synchronize(noticeID: first, duration: 6, visible: true, paused: false, at: 2000),
+              "returning to a retained notice announced it twice")
+        timing.advance(first, at: 2004.25)
+        XCTAssertTrue(timing.currentID == nil, "returning page restarted the full notice lifetime")
+
+        _ = timing.synchronize(noticeID: first, duration: 6, visible: true, paused: true, at: 3000)
+        _ = timing.synchronize(noticeID: first, duration: 6, visible: false, paused: false, at: 3002)
+        XCTAssertTrue(timing.remainingReadableTime(at: 4000) == 6, "hiding an already focused notice lost its pause")
+        XCTAssertTrue(!timing.synchronize(noticeID: second, duration: 8, visible: false, paused: false, at: 4000),
+              "a new hidden event announced before it became visible")
+        XCTAssertTrue(timing.synchronize(noticeID: second, duration: 8, visible: true, paused: true, at: 5000),
+              "new hidden event should first announce on return")
+        XCTAssertTrue(timing.currentID == second && timing.remainingReadableTime(at: 6000) == 8,
+              "replacement while focused lost its full readable interval")
+        _ = timing.synchronize(noticeID: nil, duration: 6, visible: false, paused: false, at: 6000)
+        XCTAssertTrue(timing.currentID == nil, "notice removal on a hidden page retained stale timing")
+    }
+
+    func testOptionReconciliation() {
+        let order = ["Common", "Rare", "Epic", "Heroic", "Duo", "Legendary", "Perfect"]
+        typealias Adjustment = TrainerOrderedOptionResolution.Adjustment
+        func check(_ previous: String?, _ supported: [String], expected: String?, change: Adjustment) {
+            let result = TrainerOrderedOptionReconciler.resolve(
+                previous: previous, supported: supported, preferredOrder: order
+            )
+            XCTAssertTrue(result.option == expected,
+                "bad option fallback for \(String(describing: previous)) -> \(supported)")
+            XCTAssertTrue(result.adjustment == change, "bad adjustment state")
+        }
+        check("Heroic", ["Common", "Rare", "Epic"], expected: "Epic", change: .constrainedToSupported)
+        check("Heroic", ["Common", "Legendary"], expected: "Common", change: .constrainedToSupported)
+        check("Rare", ["Common", "Legendary"], expected: "Common", change: .constrainedToSupported)
+        check("Common", ["Legendary"], expected: "Legendary", change: .constrainedToSupported)
+        check("Epic", ["Epic"], expected: "Epic", change: .none)
+        check(nil, ["Perfect", "Epic"], expected: "Epic", change: .constrainedToSupported)
+        check("Heroic", [], expected: nil, change: .externallyControlled)
+        check(nil, [], expected: nil, change: .none)
+        let defined = TrainerOrderedOptionReconciler.resolve(
+            previous: "Heroic", supported: ["Common", "Legendary"],
+            preferredOrder: order, declaredDefault: "Legendary"
+        )
+        XCTAssertTrue(defined.option == "Legendary" && defined.requiresVisibleConfirmation)
+        let unknown = TrainerOrderedOptionReconciler.resolve(
+            previous: "Heroic", supported: ["NativeOnly"], preferredOrder: order
+        )
+        XCTAssertTrue(unknown.option == "NativeOnly")
+        let repeated = TrainerOrderedOptionReconciler.resolve(
+            previous: "Rare", supported: ["Common", "Rare", "Rare"], preferredOrder: order
+        )
+        XCTAssertTrue(repeated.option == "Rare" && !repeated.requiresVisibleConfirmation)
+    }
+}
