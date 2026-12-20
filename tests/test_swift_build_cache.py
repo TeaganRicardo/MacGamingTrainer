@@ -167,6 +167,56 @@ class SwiftBuildCacheTests(unittest.TestCase):
         self.assertEqual(sum(" hit " in line for line in results), 1)
         self.assertEqual(self.journal.read_text().splitlines(), ["Core", "Core"])
 
+    def test_diagnostic_executable_promotion_requires_exact_verified_bytes(self):
+        linker = self.root / "linker.py"
+        linker.write_text(FAKE_LINKER, encoding="utf-8")
+        header = self.root / "Native.h"
+        header.write_text("int native(void);\n", encoding="utf-8")
+        diagnostic = self.root / "diagnostic"
+
+        def link(run, destination, *, fallback=None, source="baseline", flags=("-O",), sdk="sdk-version-a"):
+            generated = self.root / run
+            generated.mkdir()
+            (generated / "Binding.swift").write_text(source, encoding="utf-8")
+            output = generated / "worker.arm64"
+            with mock.patch.dict(os.environ, self.env, MGT_SWIFT_BUILD_SDK_VERSION=sdk), contextlib.redirect_stdout(io.StringIO()) as log:
+                compile_executable(
+                    destination, output, toolchain_identity(sys.executable, "/example/SDK"),
+                    [sys.executable, str(linker), *flags], ["Binding.swift"], [str(header)], generated,
+                    fallback_cache=fallback,
+                )
+            self.assertEqual(output.read_text(), source)
+            return log.getvalue()
+
+        self.assertIn(" miss ", link("seed-diagnostic", diagnostic))
+        artifact, = (p for p in diagnostic.iterdir() if p.name != ".locks")
+        before = artifact.stat().st_mtime_ns
+        self.assertIn("source=main-diagnostic", link("promote", self.cache, fallback=diagnostic))
+        self.assertEqual(artifact.stat().st_mtime_ns, before)
+        self.assertEqual((self.cache / artifact.name / "executable").read_bytes(), b"baseline")
+        self.assertNotIn("source=main-diagnostic", link("subsequent", self.cache))
+        self.assertEqual(self.journal.read_text().splitlines(), ["executable"])
+
+        for name, kwargs in (
+            ("different-source", {"source": "new source"}),
+            ("different-flags", {"flags": ("-Onone",)}),
+            ("different-sdk", {"sdk": "sdk-version-b"}),
+        ):
+            self.assertIn(" miss ", link(name, self.root / (name + "-cache"), fallback=diagnostic, **kwargs))
+        manifest = artifact / "manifest.json"
+        valid = manifest.read_bytes()
+        doc = json.loads(valid)
+        doc["key"] = "0" * 64
+        manifest.write_text(json.dumps(doc), encoding="utf-8")
+        self.assertIn(" miss ", link("wrong-manifest-key", self.root / "wrong-key-cache", fallback=diagnostic))
+        manifest.write_bytes(valid)
+        (artifact / "executable").write_bytes(b"corrupted")
+        self.assertIn(" miss ", link("corrupt-bin", self.root / "corrupt-bin-cache", fallback=diagnostic))
+        (artifact / "executable").write_bytes(b"baseline")
+        symlink = self.root / "untrusted-symlink"
+        symlink.symlink_to(diagnostic, target_is_directory=True)
+        self.assertIn(" miss ", link("symlinked-cache", self.root / "symlinked-cache-output", fallback=symlink))
+
     def test_executable_is_reused_until_an_input_changes(self):
         linker = self.root / "linker.py"
         linker.write_text(FAKE_LINKER, encoding="utf-8")
