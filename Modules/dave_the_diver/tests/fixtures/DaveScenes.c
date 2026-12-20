@@ -11,7 +11,7 @@ static DaveFrame world;
 static float clockRate = 1;
 static unsigned writes, starts, stops;
 static DaveFlags running;
-static bool refuseRelease;
+static bool refuseRelease, refuseRefill;
 
 static DaveFrame sample(DaveFlags watch) {
     DaveFrame f = world;
@@ -40,6 +40,7 @@ static bool protect(uint64_t owner, DaveFlags bit, bool on) {
 static bool setField(DaveFrame before, DaveMetric key, float value) {
     CHECK(sameScene(before, world) && (world.metrics & (1u << key)));
     writes++;
+    if (key == WASABI && refuseRefill) return true;
     daveRecord(&world, key, value);
     return true;
 }
@@ -131,11 +132,11 @@ int main(void) {
     CHECK(writes == 3 && world.value[GOLD] == 3);
     observe();
     world = (DaveFrame){.region = RESTAURANT, .actor = 31, .profile = 11, .report = 1,
-                        .max_wasabi = 20, .supported = DAVE_PATIENCE};
+                        .max_wasabi = 20, .supported = DAVE_PATIENCE | DAVE_WASABI};
     daveRecord(&world, TIPS, 123);
     daveRecord(&world, WASABI, 8);
     daveRecord(&world, STAMINA, 0.5f);
-    CHECK(maintain() && active == (service | DAVE_SPEED) && running == DAVE_PATIENCE);
+    CHECK(maintain() && active == (service | DAVE_SPEED) && running == (DAVE_PATIENCE | DAVE_WASABI));
     CHECK(writes == 3 && stops == 2 && requested == preset);
     observe();
     command(DAVE_LOCK | TIPS, true, 0, true);
@@ -158,6 +159,31 @@ int main(void) {
     CHECK(maintain() && !active && !world.protected);
     observe();
 
+    // Empty at opening: refill once and verify before enabling. Subsequent
+    // reads must never write a stale floor, even after an external change.
+    world = (DaveFrame){.region = RESTAURANT, .actor = 41, .profile = 11,
+                        .max_wasabi = 20, .supported = DAVE_WASABI};
+    daveRecord(&world, WASABI, 0);
+    observe();
+    unsigned previous = writes;
+    command(DAVE_PLAN | DAVE_WASABI, false, 1, true);
+    CHECK(writes == previous + 1 && world.value[WASABI] == 20 && running == DAVE_WASABI);
+    world.value[WASABI] = 7;
+    CHECK(maintain() && writes == previous + 1 && world.value[WASABI] == 7);
+    world.value[WASABI] = 0;
+    CHECK(maintain() && !active && !running && writes == previous + 1);
+    observe();
+    CHECK(maintain() && !active && writes == previous + 1);
+    world.value[WASABI] = 3;
+    CHECK(maintain() && active == DAVE_WASABI && writes == previous + 1);
+    command(DAVE_RESET, false, 0, true);
+    CHECK(!running && !active);
+    world.value[WASABI] = 0;
+    refuseRefill = true;
+    CHECK(!toggle(DAVE_WASABI, true, world) && writes == previous + 2 && !active);
+    CHECK(!(available(world) & DAVE_WASABI));
+    CHECK(reset());
+    world = diving(36, 2);
     // A failed release is a hard stop, never permission to try a new owner.
     command(DAVE_PLAN | DAVE_OXYGEN, false, 1, true);
     refuseRelease = true;

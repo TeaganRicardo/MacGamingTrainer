@@ -65,9 +65,9 @@ localized resources.
 [DaveActivities.c](../../tests/fixtures/DaveActivities.c) runs the production
 adapter against small in-memory objects. It checks the capacity offset and
 threshold, camouflage signal, battery conversion, wallet, service deltas,
-guest wait rates and catch stacks. Cases include an unchanged overload
-threshold, a rejected inventory replacement, mismatched timestamps and a
-second service or equipment owner. These checks do not load Unity. Class
+guest wait rates and the two gameplay rules. Cases include an unchanged
+overload threshold, refusal of an unexpected rule value, partial activation
+and a second service or equipment owner. These checks do not load Unity. Class
 resolution against Unity, game notifications and visible effects still need
 manual checks.
 
@@ -78,11 +78,11 @@ in the supported mask. The installed metadata gives the following contracts.
 
 | Control | Required binding | Check |
 | --- | --- | --- |
-| Perfect Catches | `LootBox.AutoLiftedType` and `SaveData.LootBoxType` | Validate the owning class for each enum before considering a cargo correction. The harpoon rule works before a slot list is ready. |
+| Perfect Catches | Primary fish and carving drops, drone record | Check the loaded ARM64 game library and the original calculations before activation. |
 | Freeze Fish | `SABaseFishSystem.get_OverlappedFlags()` returns `OverlappedFlag<FlagState>` | Call `GetCount(FlagState)` for `DisableMove`. A parameterless collection count cannot confirm this change. |
 | Restaurant | `SushiBarContext.OperationData` and `SushiBarContext.WasabiGratersData` | Resolve both inside the context before reading the service and wasabi count. |
 
-[DaveFishing.h](../../tests/fixtures/DaveFishing.h) covers these bindings with
+[DaveFishing.h](../../tests/fixtures/DaveFishing.h) covers the freeze and restaurant bindings with
 synthetic metadata. The checks include repeated updates, a hooked fish and a
 second movement stop added by the game. [The settings fixture](../../tests/test_dave_the_diver_settings.py)
 checks legacy settings, worker restart, a new trainer launch, unknown future
@@ -91,10 +91,8 @@ versions and the boundary between fishing counters and numeric values.
 The R3 session first reported a connection and later reported a disconnect
 on a successful status request. It supplied no dive readback. That evidence
 does not identify a failing control. R4 logs the stage of a lost status and
-starts a new trainer launch with neutral settings. During a dive, compare
-`desired`, `available` and `active` with `frozen`, `promoted` and `skipped`.
-The first counter is current. The other two count recognized new fish since
-activation. A switch can be active while no fish qualify.
+starts a new trainer launch with neutral settings. R4 reported the current frozen count and
+two cumulative inventory correction counters. A switch can be active while no fish qualify.
 
 ### R5 gameplay and release checks
 
@@ -131,6 +129,43 @@ worker receives no speed until the latest edit takes effect. Reset defers
 removal until the lock clears and skips a replacement controller.
 The new gameplay checks use in-memory objects and static game metadata.
 The R5 popup, visible movement and effective speed still need game testing.
+
+### Pickup and cooking rules after R7
+
+The R6 session on 2026-12-20 recorded three whole fish first observed at
+three stars and three inventory promotions. Those observations do not
+identify a weapon or the grade shown on screen. During service Stamina
+and Patient Customers were active. Wasabi remained requested but unavailable
+even after toggling it off and on. The session did not log its count.
+
+[DaveCatch.h](../../native/DaveCatch.h) checks the loaded ARM64 GameAssembly
+UUID and original calculations for this build. The worker separately checks
+the installed files. Switches apply only to this process, on the Unity main
+queue. Each switch owns its changes until release. A mismatch blocks that
+switch. No game bundle or save file is patched.
+
+- FishAISystem and CarvingLootBody use the game's perfect net bonus for
+  the primary drop before the inventory and popup paths separate. This
+  covers ordinary dead-fish pickup, harpooning, netting and carving through
+  those methods. It applies to the primary drop, without a per-item filter.
+  The caller retains the original bonus for extra drops. The drone's
+  separate card and queued display receive the perfect grade after that roll.
+  Crab pots, dedicated boss rewards and separate DLC acquisition code are
+  outside this coverage. Check mixed carving packages in game.
+- The count limit uses `CookStar.MaxWasibiCount`. `WasabiAmount` is one
+  grind. The two cooking calls debit zero in the main kitchen and one
+  in the branch. An empty main grater can be filled once on activation
+  after the tutorial, with a same-service readback. A later reset to zero
+  suspends the switch until a refill or an explicit off and on.
+- Packet 0xd9 removes the three inventory counters. The service log
+  distinguishes missing, empty and positive readings. The timer still
+  services the mailbox, scene lifetime and unrelated controls. Neither
+  rule scans cargo or periodically rewrites a supply.
+
+The offline checks exercise the control policy and simulated rule storage.
+Static comparison confirmed all seven original calculations on this build.
+Actual in-process activation, visible popups and kitchen behavior still
+require game testing. Start with a fresh game process when changing helpers.
 
 ### Scene changes
 
@@ -210,8 +245,8 @@ effects below have code-level evidence only.
 | Combat | The attack multiplier applies to the player's weapon categories. A harpoon fight can finish through its own QTE handler. Scripted losses stay unchanged. Freeze Fish excludes bosses, special fish and hooked fish. |
 | Loot box | A previous experiment changed only the weight offset and left capacity at 185. This version also sets base capacity, refreshes overload and checks both capacity and threshold. Ignore Weight temporarily sets 9,999 kg. The two price parameters still need a payout comparison. |
 | Camouflage | Send the player camouflage signal with a sender and check its observed value. Release only that sender. A pre-existing disguise blocks activation. |
-| New whole fish | Ordinary harpoon catches use the high bonus before the game records the catch. The game decides card and mission progress. Other low-grade whole fish use the guarded stack fallback with matching transport and timestamps. That fallback can miss a pickup removed between samples and cannot update an animation already shown. Existing stock is excluded. |
-| Main restaurant during service | Wasabi uses the current rank limit and a delta. Stamina is a fraction of Dave’s maximum. Both support floors. Serving and charm are Dave’s base stats. Session likes and followers are independent edits. Staff tips and other sales change separate daily report totals by delta. They do not directly credit gold. |
+| Fish drops | Apply the net bonus to primary fish drops before the game creates slots and popup records. Leave old inventory, transfers and extra rolls alone. |
+| Main restaurant during service | Wasabi edits use a delta within the rank limit. The switch changes cooking consumption. Stamina uses a floor expressed as a fraction of Dave’s maximum. Serving and charm are Dave’s base stats. Session likes and followers are independent edits. Staff tips and other sales change separate daily report totals by delta. They do not directly credit gold. |
 | Main dining room | Pause individual wait rates for food and drink orders. Restore a rate when the wait ends or the switch goes off, unless the game has changed it. Branch and DLC services are outside this path. |
 | Game clock | TimeManager combines the owned Cheat controller with QTE and story rates. A game lock defers edits. Only the owned controller is renewed or removed. |
 
@@ -226,14 +261,17 @@ effects below have code-level evidence only.
    behavior. Switch tools and verify that the old charge never transfers.
 3. Check detection by ordinary aggressive fish with stealth on and off.
    Arm Perfect Catches before diving. Compare the first harpoon popup,
-   a second catch of the same species, inventory and dive results. Turn
+   knife kills, repeated catches, nets, both carving paths, drone pickup,
+   inventory, cards and dive results. Compare extra drops and old inventory. Turn
    it off and check the next ordinary catch. Preserve pre-existing fish.
    Freeze ordinary fish, move out of view, then disable the switch and
    return. Check free swimming and independent net, sleep and hook states.
    Compare weapon damage at 1× and 2×.
    Test an ordinary harpoon fight separately from a scripted loss.
 4. During main restaurant service, adjust wasabi, stamina, tips and other
-   sales. Check food and drink waits before and after Disable All. Compare
+   sales. Test a full, partly used and empty grater, manual grinding and
+   staff cooking. Check that the branch still consumes wasabi.
+   Check food and drink waits before and after Disable All. Compare
    the report with the wallet at settlement. Check that disconnect releases
    the live effects. Quit the trainer and confirm a fresh launch is neutral.
 

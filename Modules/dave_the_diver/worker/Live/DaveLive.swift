@@ -63,9 +63,6 @@ final class DaveLive {
             payload["locks"] = snapshot.locked
             payload["readOnly"] = snapshot.readOnly
             payload["frozenFish"] = snapshot.frozenFish
-            payload["promotedFish"] = snapshot.promotedFish
-            payload["skippedFish"] = snapshot.skippedFish
-            payload["directThreeStarFish"] = snapshot.directThreeStarFish
             payload["removedStops"] = snapshot.removedStops
             payload["region"] = snapshot.region
             payload["releases"] = snapshot.releases

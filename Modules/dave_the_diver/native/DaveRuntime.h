@@ -34,7 +34,7 @@ typedef struct {
     float value[METRIC_COUNT];
     uint32_t metrics, readOnly;
     int32_t base_rounds, max_wasabi;
-    uint32_t frozenFish, promotedFish, skippedFish, directThreeStarFish, removedStops;
+    uint32_t frozenFish, removedStops;
     DaveFlags supported, protected, blockedProtection;
 } DaveFrame;
 

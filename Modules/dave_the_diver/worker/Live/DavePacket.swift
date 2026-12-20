@@ -47,7 +47,7 @@ extension DaveLive {
         var enabled: Bool = false
         var value: Float = 0
 
-        static let tag: UInt8 = 0xd8
+        static let tag: UInt8 = 0xd9
         var frame: [UInt8] {
             var data: [UInt8] = [Self.tag, enabled ? 1 : 0, 0, 0]
             withUnsafeBytes(of: action.littleEndian) { data.append(contentsOf: $0) }
@@ -64,14 +64,14 @@ extension DaveLive {
         let accepted: Bool
         let baseRounds, generation, maxWasabi: UInt32
         let region, releases, requested: UInt32
-        let frozenFish, promotedFish, skippedFish, directThreeStarFish, removedStops: UInt32
+        let frozenFish, removedStops: UInt32
         var locked = [String]()
         var readOnly = [String]()
         var values = [String: Float]()
 
         init(_ reply: [UInt32], request: Packet) throws {
             let names = DaveLive.fields
-            let headerCount = 22
+            let headerCount = 19
             guard reply.count == headerCount + names.count, reply.starts(with: request.echo), reply[4] <= 1,
                   reply[5] & ~DaveLive.featureMask == 0, reply[6] & ~reply[5] == 0, reply[7] & ~33 == 0,
                   reply[7] & reply[5] == reply[6] & 33, reply[8] >> names.count == 0 else {
@@ -87,14 +87,9 @@ extension DaveLive {
             releases = reply[15]
             requested = reply[16]
             frozenFish = reply[17]
-            promotedFish = reply[18]
-            skippedFish = reply[19]
-            directThreeStarFish = reply[20]
-            removedStops = reply[21]
+            removedStops = reply[18]
             guard frozenFish <= 2048, frozenFish == 0 || active & DaveLive.features["freezeFish"]! != 0,
-                  removedStops == 0 || region == 1,
-                  (promotedFish == 0 && skippedFish == 0 && directThreeStarFish == 0) ||
-                    active & DaveLive.features["perfectCatch"]! != 0
+                  removedStops == 0 || region == 1
             else { throw DaveLive.unavailable }
             guard reply[13] & ~reply[8] == 0, reply[14] & ~reply[8] == 0, reply[13] & reply[14] == 0,
                   releases & ~511 == 0, requested & ~DaveLive.switches == 0,
@@ -127,9 +122,11 @@ extension DaveLive {
                 guard let size = values["magazine"], baseRounds > 0, Float(baseRounds) <= size,
                       rounds >= 0, rounds <= size else { throw DaveLive.unavailable }
             } else if baseRounds != 0 || available & 2 != 0 { throw DaveLive.unavailable }
+            let wasabi = DaveLive.features["infiniteWasabi"]!
             if let count = values["wasabi"] {
-                guard (1...999).contains(maxWasabi), count <= Float(maxWasabi) else { throw DaveLive.unavailable }
-            } else if maxWasabi != 0 { throw DaveLive.unavailable }
+                guard (1...999).contains(maxWasabi), count >= 0, count.rounded() == count,
+                      count <= Float(maxWasabi), active & wasabi == 0 || count > 0 else { throw DaveLive.unavailable }
+            } else if maxWasabi != 0 || available & wasabi != 0 { throw DaveLive.unavailable }
             if let stamina = values["stamina"], !(0...1).contains(stamina) { throw DaveLive.unavailable }
             if let battery = values["battery"], !(0...100).contains(battery) { throw DaveLive.unavailable }
             let items = DaveLive.features["infiniteItems"]!
@@ -139,7 +136,7 @@ extension DaveLive {
             }
             for (name, toggle) in [("drones", "infiniteDrones"), ("traps", "infiniteTraps"),
                                    ("battery", "infiniteBattery"), ("itemCount", "infiniteItems"),
-                                   ("wasabi", "infiniteWasabi"), ("stamina", "infiniteStamina")] {
+                                   ("stamina", "infiniteStamina")] {
                 let bit = DaveLive.features[toggle]!
                 if let count = values[name] {
                     guard count >= 0, !DaveLive.integerFields.contains(name) || count.rounded() == count,

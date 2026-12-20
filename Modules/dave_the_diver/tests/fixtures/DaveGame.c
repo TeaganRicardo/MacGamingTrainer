@@ -103,11 +103,14 @@ int fixtureStep(int step) {
             frame.actor = 7; frame.region = RESTAURANT; frame.report = 44;
             frame.metrics |= (1u << WASABI) | (1u << STAMINA) | (1u << LIKES) | (1u << SERVING);
             frame.metrics |= (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES);
-            frame.supported = DAVE_PATIENCE;
+            frame.supported = DAVE_PATIENCE | DAVE_WASABI;
             frame.value[WASABI] = 5; frame.max_wasabi = 12;
             frame.value[STAMINA] = 1; frame.value[SERVING] = 100;
             break;
-        case 16: frame.value[WASABI]--; frame.value[STAMINA] -= 0.25f; break;
+        case 16:
+            if (!(running & DAVE_WASABI)) frame.value[WASABI]--;
+            frame.value[STAMINA] -= 0.25f;
+            break;
         case 17: return (int)(frame.value[WASABI] * 1000 + frame.value[STAMINA] * 100);
         case 18: frame = dive; break;
         case 19: frame.profile++; frame.value[GOLD] = 200; break;

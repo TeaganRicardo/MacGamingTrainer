@@ -78,7 +78,7 @@ static void readCargo(Scene *s, DaveFrame *f) {
                    : value < highCapacity) f->supported |= DAVE_WEIGHT;
     }
     if (!s->locks || (s->locks & DAVE_CATCH)) {
-        if (catchReady(owned && (effects.mask & DAVE_CATCH))) f->supported |= DAVE_CATCH;
+        if (ruleReady(DAVE_CATCH)) f->supported |= DAVE_CATCH;
     }
     if (s->locks) return;
     for (DaveMetric key = LOOT_PRICE; key <= CARGO_PRICE; key++) {
@@ -184,13 +184,15 @@ static bool editActivity(Scene *s, DaveFrame f, DaveMetric key, float value) {
 
 static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     bool changedOwner = effects.actor != f.actor || effects.profile != f.profile;
-    // The grade rule belongs to the loot class, not to the outgoing diver.
-    if ((changedOwner || !(mask & DAVE_CATCH)) && !setHarpoonBonus(false)) return false;
+    // Release both scene rules before any cleanup that might fail.
+    bool released = true;
+    if (changedOwner || !(mask & DAVE_CATCH)) released &= setRule(DAVE_CATCH, false);
+    if (changedOwner || !(mask & DAVE_WASABI)) released &= setRule(DAVE_WASABI, false);
+    if (!released) return false;
     if (frozenCount && (changedOwner || !(mask & DAVE_FREEZE)) && !freezeFish(false)) return false;
     if (waitingCount && (changedOwner || !(mask & DAVE_PATIENCE)) && !patientGuests(false)) return false;
     if (changedOwner) {
         removedStops = 0;
-        priorCount = 0;
         effects.mask = 0;
         effects.actor = f.actor;
         effects.profile = f.profile;
@@ -233,12 +235,10 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
         return false;
     }
     // Completing a fight can award the first catch synchronously.
-    if (mask & DAVE_CATCH) {
-        if (!gradeCatches(s, changed & DAVE_CATCH) ||
-            ((changed & DAVE_CATCH) && !setHarpoonBonus(true))) return false;
-    }
+    if ((changed & mask & DAVE_CATCH) && !setRule(DAVE_CATCH, true)) return false;
+    if ((changed & mask & DAVE_WASABI) && !setRule(DAVE_WASABI, true)) return false;
     if ((mask & DAVE_HARPOON) && f.harpoonFight && !finishHarpoon(s->player)) {
-        if (changed & mask & DAVE_CATCH) (void)setHarpoonBonus(false);
+        if (changed & mask & DAVE_CATCH) (void)setRule(DAVE_CATCH, false);
         return false;
     }
     effects.mask = mask;
