@@ -143,9 +143,6 @@ if includeReference {
     let (product, target) = try worker(read(fixture + "/module.json"), path: fixture)
     products.append(product)
     targets.append(target)
-    let saveProbePath = "tests/fixtures/reference_fixture"
-    let saveProbeSources = ["PairedSaveDraft.swift", "SaveOwnershipJourney.swift", "SaveTransactionJourney.swift"]
-    let saveProbeEntries = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(saveProbePath).path)
     #if os(macOS)
     let saveProbeDependencies: [Target.Dependency] = []
     #else
@@ -153,8 +150,8 @@ if includeReference {
     #endif
     targets.append(.plugin(name: "SaveProbeSources", capability: .buildTool(), path: "tests/SwiftPMPlugins/SaveProbeSources"))
     targets.append(.executableTarget(name: "SaveProbe", dependencies: saveProbeDependencies,
-                                     path: saveProbePath, exclude: saveProbeEntries.filter { !saveProbeSources.contains($0) }.sorted(),
-                                     sources: saveProbeSources, swiftSettings: [.swiftLanguageMode(.v6)],
+                                     path: "tests/fixtures/reference_fixture/save_probe",
+                                     swiftSettings: [.swiftLanguageMode(.v6)],
                                      plugins: [.plugin(name: "SaveProbeSources")]))
     targets.append(.testTarget(name: "ReferenceTests",
                                dependencies: ["TrainerCore", "TrainerBackendCore", .target(name: target.name), "SaveProbe"],
