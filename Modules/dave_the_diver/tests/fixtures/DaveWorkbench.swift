@@ -365,7 +365,7 @@ struct DaveWorkbenchFixture {
             let titles = Set(expected.map { strings.string("daveTheDiver.feature." + $0) })
             wait("Missing or misplaced Dave switches: \(expected)") {
                 section.layoutSubtreeIfNeeded()
-                let switches = nativeAccessibilityControls(section).filter { $0.role == "AXCheckBox" }
+                let switches = nativeAccessibilityControls(section).filter { ["AXCheckBox", "AXSwitch"].contains($0.role ?? "") }
                 return switches.count == titles.count && Set(switches.compactMap(\.label)) == titles
             }
         }
