@@ -26,11 +26,13 @@ import SwiftUI
             Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
         }
         model.values.numericControlsExpanded = true
+        let theme = TrainerTheme.standard
+        let viewport = theme.contentMinWidth - 2 * theme.pagePadding
         let host = NSHostingView(rootView: VStack {
             Hades2ValuesSection(model: model)
             Hades2ResourcesSection(model: model)
-        }.frame(width: 760).environmentObject(localization).trainerTheme(.standard))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 900),
+        }.frame(width: viewport).environmentObject(localization).trainerTheme(theme))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: viewport, height: 900),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -117,6 +119,31 @@ import SwiftUI
                     && field("moveSpeed").accessibilityLabel() == moveLabel
             }
             let before = commands("set_desired").count
+            // Measure actual native fields in the four-column row and the row below
+            // while editing. No draft should displace a neighbor or grow the card.
+            let row = ["damageMultiplier", "crit", "attackSpeed", "chargeSpeed", "attackRange"]
+            func rowFrames() -> [NSRect] {
+                host.layoutSubtreeIfNeeded()
+                return row.map { id in let f = field(id); return f.convert(f.bounds, to: host) }
+            }
+            let resting = rowFrames()
+            for index in 1..<4 {
+                check(resting[index - 1].maxX <= resting[index].minX && resting[index].maxX <= viewport,
+                      "minimum-width grid lost a column in \(lang.rawValue)")
+            }
+            for text in ["9999.99", "10000"] {
+                let editor = type(text, at: "damageMultiplier")
+                let measured = (text as NSString).size(withAttributes: [.font: editor.font!]).width
+                check(editor.string == text && ceil(measured) <= editor.visibleRect.width
+                      && resting[0].minX >= 0, "\(text)% clipped during editing in \(lang.rawValue)")
+                for (idle, editing) in zip(resting, rowFrames()) {
+                    check(abs(idle.minY - editing.minY) <= 1 && abs(idle.height - editing.height) <= 1,
+                          "wide draft displaced the four-column grid in \(lang.rawValue)")
+                }
+                editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+                wait("wide draft cancellation did not restore 375%") { field("damageMultiplier").stringValue == "375" }
+            }
+            check(commands("set_desired").count == before, "previewing long input sent an edit")
             enter("1.5×", at: "damageMultiplier")
             wait("native validator did not expose its correction in \(lang.rawValue)") {
                 field("damageMultiplier").accessibilityHelp() == correction
