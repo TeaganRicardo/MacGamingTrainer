@@ -278,7 +278,12 @@ def frontend_numeric_reference(root: Path, frontend: Path) -> str | None:
                                 cwd=root, capture_output=True, text=True)
         if parsed.returncode:
             raise CommandMetadataError(f"{name}: cannot parse numeric editor uses: {parsed.stderr.strip()}")
-        for ref in re.finditer(r'^\s*\((?:unresolved_decl_ref_expr|unresolved_dot_expr|unresolved_member_expr) [^\n]*?\b(?:name|field)="([^"]+)"', parsed.stdout, flags=re.MULTILINE):
+        # The compiler emits named prefixes for nodes such as result types
+        # and initializers. Match node lines, never a printed literal's value.
+        for ref in re.finditer(
+            r'^\s*\((?:[a-z_]+=)?(?:unresolved_(?:decl_ref|dot|member)_expr|type_(?:un)?qualified_ident)'
+            r' [^\n]*?\b(?:name|field|id)="([^"]+)"', parsed.stdout, flags=re.MULTILINE,
+        ):
             if ref[1] in _NUMERIC_CORE_REFERENCES:
                 return f"{name}: {ref[1]}"
     return None

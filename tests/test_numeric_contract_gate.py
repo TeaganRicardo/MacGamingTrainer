@@ -314,9 +314,11 @@ let title = "6 × 4"
                    '// TrainerNumberField()\nlet note = "TrainerPercentField, 150%, 1.5×"\nlet scale = 2 * 3\n')
     git("add", str(custom))
     assert linux_runner("unbundled").returncode == 0
-    custom.write_text('let amount = TrainerCore.TrainerNumberField()\n')
-    result = linux_runner("unbundled")
-    assert result.returncode == 1 and "Custom.swift: TrainerNumberField: expected" in result.stderr, result
+    for source in ("let amount = TrainerCore.TrainerNumberField()", "typealias CountEditor = TrainerNumberField",
+                   "func make() -> TrainerNumberField { .init() }"):
+        custom.write_text(source + "\n")
+        result = linux_runner("unbundled")
+        assert result.returncode == 1 and "Custom.swift: TrainerNumberField: expected" in result.stderr, result
     declare("Modules/unbundled", "unbundled", non_numeric, portable_test=fixture)
     result = linux_runner("unbundled")
     assert result.returncode == 1 and f"{portable}: expected a tracked portable numeric test" in result.stderr, result
