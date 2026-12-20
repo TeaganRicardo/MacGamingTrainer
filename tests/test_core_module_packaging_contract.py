@@ -9,10 +9,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "Tools"), str(ROOT / "tests")]
 
+from reference_module_layout import verify_module_layout  # noqa: E402
 from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool  # noqa: E402
 
 
@@ -272,23 +274,18 @@ with patch.object(product, 'load_manifest', side_effect=frontends), patch.object
     assert not checkout_module.exists()
 
 
-def test_host_copy_uses_the_explicit_runtime_layout() -> None:
-    with tempfile.TemporaryDirectory(prefix="mgt-host-copy-") as temporary:
-        base = Path(temporary)
-        project = base / "project"
-        create_swift_project(project)
-        # Both shapes can physically exist; use the active layout rather than trying paths by presence.
-        for language in ("en", "zh-CN"):
-            relative = Path(f"{language}.lproj/Host.strings")
-            (project / "Resources/Localization" / relative).write_text(
-                f'"host.fixture.label" = "{language} source";\n', encoding="utf-8"
-            )
-        resources = base / "Reference.app/Contents/Resources"
-        assert not stage_project(project, resources).exists()
-        for language in ("en", "zh-CN"):
-            relative = Path(f"{language}.lproj/Host.strings")
-            assert (resources / relative).read_text(encoding="utf-8") == f'"host.fixture.label" = "{language} source";\n'
-            assert not (resources / "Resources/Localization" / relative).exists()
+def verify_host_copy(project: Path, resources: Path) -> None:
+    # Both shapes can physically exist; use the active layout rather than trying paths by presence.
+    for language in ("en", "zh-CN"):
+        relative = Path(f"{language}.lproj/Host.strings")
+        (project / "Resources/Localization" / relative).write_text(
+            f'"host.fixture.label" = "{language} source";\n', encoding="utf-8"
+        )
+    assert not stage_project(project, resources).exists()
+    for language in ("en", "zh-CN"):
+        relative = Path(f"{language}.lproj/Host.strings")
+        assert (resources / relative).read_text(encoding="utf-8") == f'"host.fixture.label" = "{language} source";\n'
+        assert not (resources / "Resources/Localization" / relative).exists()
 
 
 def test_packaged_module_runtime_staging() -> None:
@@ -385,8 +382,24 @@ def test_packaged_module_runtime_staging() -> None:
             assert status["ok"] is True
             assert status["result"] == {"connected": True, "enabled": False, "gold": 100, "sampleScale": 1, "sampleChance": 25, "sampleOutput": 80}
 
+
+class ReferencePackagingContracts(unittest.TestCase):
+    test_manifest_bindings_and_purity = staticmethod(test_reference_module_manifest_bindings_and_purity)
+    test_relocated_worker = staticmethod(test_packaged_module_runtime_staging)
+
+    def test_reference_project_layout(self):
+        with tempfile.TemporaryDirectory(prefix="mgt-reference-layout-") as temporary:
+            base = Path(temporary).resolve()
+            project = base / "project"
+            module = create_swift_project(project)
+            with self.subTest("stage Host resources"):
+                verify_host_copy(project, base / "Reference.app/Contents/Resources")
+            # Discovery removes the fixture manifests. Run it last on the same checkout.
+            with self.subTest("discover current module layout only"):
+                verify_module_layout(project, module)
+
+
 if __name__ == "__main__":
-    test_reference_module_manifest_bindings_and_purity()
-    test_packaged_module_runtime_staging()
-    test_host_copy_uses_the_explicit_runtime_layout()
+    if not unittest.main(exit=False).result.wasSuccessful():
+        raise SystemExit(1)
     print("core_module_packaging_contract_ok")
