@@ -8,11 +8,12 @@ enum HostHotkeyHoldJourney {
         var observed = 100
         var generation: UInt64 = 1
         var enabled = true
+        var occupied = false
         var writes: [Int] = []
         var pending: ((Bool) -> Void)?
 
         func receive(_ step: Int, receipt: @escaping (Bool) -> Void) {
-            precondition(pending == nil, "a held speed step ran before its previous receipt")
+            precondition(pending == nil && !occupied, "a held speed step ran before its receipt or while transport was occupied")
             writes.append(observed + step)
             pending = receipt
         }
@@ -35,6 +36,7 @@ enum HostHotkeyHoldJourney {
         let peer = Peer()
         func binding(_ step: Int) -> TrainerHeldHotkey {
             TrainerHeldHotkey(owner: { peer.enabled ? peer.generation : nil },
+                              ready: { peer.pending == nil && !peer.occupied },
                               step: { peer.receive(step, receipt: $0) })
         }
         var ordinaryPresses = 0
@@ -75,8 +77,12 @@ enum HostHotkeyHoldJourney {
         precondition(edge(down, 1) == noErr && edge(up, 2) == noErr)
         pump()
         precondition(peer.writes == [110] && ordinaryPresses == 1)
+        peer.occupied = true
         peer.acknowledge()
-        waitFor("first receipt did not admit exactly one repeat") { peer.writes == [110, 120] }
+        pump()
+        precondition(peer.writes == [110], "temporary transport occupation cancelled or admitted a step")
+        peer.occupied = false
+        waitFor("first receipt did not admit exactly one repeat after transport cleared") { peer.writes == [110, 120] }
         pump()
         precondition(peer.writes == [110, 120])
         peer.acknowledge()
@@ -110,6 +116,13 @@ enum HostHotkeyHoldJourney {
         pump()
         precondition(peer.writes.count == 6, "old hold resumed after disablement")
         precondition(edge(up, 2) == noErr)
+
+        peer.enabled = false
+        precondition(edge(down, 1) == noErr)
+        peer.enabled = true
+        pump()
+        precondition(peer.writes.count == 6, "a press made while disabled reached a newly enabled owner")
+        precondition(edge(up, 1) == noErr)
 
         precondition(edge(down, 1) == noErr)
         waitFor("refusal episode did not start") { peer.writes.count == 7 }

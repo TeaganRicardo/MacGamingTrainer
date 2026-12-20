@@ -32,11 +32,14 @@ extension HotkeyChord {
 /// The owner becomes nil when the action is no longer eligible to repeat.
 package struct TrainerHeldHotkey {
     let owner: @MainActor () -> UInt64?
+    let ready: @MainActor () -> Bool
     let step: @MainActor (@escaping (Bool) -> Void) -> Void
 
     package init(owner: @escaping @MainActor () -> UInt64?,
+                 ready: @escaping @MainActor () -> Bool = { true },
                  step: @escaping @MainActor (@escaping (Bool) -> Void) -> Void) {
         self.owner = owner
+        self.ready = ready
         self.step = step
     }
 }
@@ -149,8 +152,7 @@ final class TrainerHotkeyDelivery {
         DispatchQueue.main.async { [weak self] in
             // Even a quick down/up is one tap. If the binding/owner changed
             // before dispatch, do not hand that old press to its replacement.
-            guard let self, self.bindings[id] != nil else { return }
-            if let generation, hold.owner() != generation { return }
+            guard let self, self.bindings[id] != nil, hold.owner() == generation else { return }
             self.send(hold, for: press)
             guard self.presses[id] === press, let generation,
                   let timing = self.timing(), press.accepted else { return }
@@ -158,7 +160,7 @@ final class TrainerHotkeyDelivery {
                 do {
                     try await Task.sleep(for: timing.delay)
                     while let press, !Task.isCancelled, press.accepted, hold.owner() == generation {
-                        if !press.waiting { self?.send(hold, for: press) }
+                        if !press.waiting && hold.ready() { self?.send(hold, for: press) }
                         try await Task.sleep(for: timing.interval)
                     }
                 } catch {

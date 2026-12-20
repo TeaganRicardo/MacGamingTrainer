@@ -128,9 +128,16 @@ extension DeadCellsModel {
     private func heldSpeedShortcut(_ action: DeadCellsShortcutAction) -> TrainerHeldHotkey? {
         guard action == .decreaseGameSpeed || action == .increaseGameSpeed else { return nil }
         return TrainerHeldHotkey(owner: { [weak self] in
-            guard let self, !self.management.shortcutSettingsPresented, self.desiredUnavailableReason == nil,
+            guard let self, !self.management.shortcutSettingsPresented,
                   self.speedShortcutTarget(action) != self.gameSpeed else { return nil }
+            // A live speed request makes the editor temporarily busy. It has
+            // not lost its owner or admission; wait for the receipt instead.
+            let command: DeadCellsCommand = self.liveReady ? .liveSet : .setDesired
+            guard self.admission.issue(for: command, connected: self.liveReady) == nil else { return nil }
             return self.editGeneration
+        }, ready: { [weak self] in
+            guard let self else { return false }
+            return self.desiredUnavailableReason == nil
         }, step: { [weak self] receipt in
             guard let self else { receipt(false); return }
             self.performShortcut(action.rawValue, speedReceipt: receipt)
