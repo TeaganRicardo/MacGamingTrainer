@@ -90,7 +90,8 @@ def test_swiftpm_manifest_standalone_and_deployment():
         root = Path(temporary)
         shutil.copy2(ROOT / "Package.swift", root)
         (root / "app.json").write_text(json.dumps({"modules": ["bundled"], "minimumMacOS": "27.0"}))
-        for directory in ("Sources/Backend/State", "Sources/Core/Runtime", "Sources/Core/Input", "Sources/Core/Host"):
+        for directory in ("Sources/Backend/State", "Sources/Core/Runtime", "Sources/Core/Input", "Sources/Core/Host",
+                          "Sources/Core/Cheats", "Sources/Core/UI"):
             (root / directory).mkdir(parents=True)
         for module_id, name, folder in (
             ("standalone_fixture", "StandaloneFixture", "Modules/standalone_fixture"),
