@@ -161,6 +161,9 @@ for line in sys.stdin:
         out = reply(req_id, result={"itemDescriptions": {}})
     elif command == "set_desired":
         field, value = params["feature"], params["value"]
+        if field == "gameSpeed":
+            with (home / "speed-desired-requests.log").open("a", encoding="ascii") as trace:
+                trace.write(json.dumps(value) + "\n")
         desired[field] = value
         if value == 2.75:
             with (home / "lost.log").open("a", encoding="ascii") as trace:
@@ -1054,6 +1057,18 @@ if mode == "clean" {
 }
 
 if mode == "clean" || mode == "unknown" {
+    // Keep the original row's write binding and drive its production drag
+    // reducer. The replacement run may be ready by the time pointer-up arrives.
+    let dragGeneration = model.editGeneration
+    let speedBinding = DeadCellsGameSpeedRow(model: model).sliderValue(generation: dragGeneration)
+    let mapping = TrainerSliderMapping.wholeGameSpeed
+    let geometry = TrainerSliderGeometry(width: 200, thumbDiameter: 20)
+    let pointer = geometry.x(at: 1)
+    let current = mapping.position(for: speedBinding.wrappedValue)
+    var drag = TrainerSliderDrag()
+    let preview = drag.update(startX: geometry.x(at: current), pointerX: pointer,
+                              currentPosition: current, geometry: geometry)
+    precondition(drag.isActive && preview == 1, "fixture did not hold a valid drag")
     model.disconnectFromHost()
     if mode == "unknown" {
         wait("an unknown reset must close the target trust gate") {
@@ -1073,6 +1088,23 @@ if mode == "clean" || mode == "unknown" {
         model.connectFromHost(reason: .manual)
         wait("manual reconnect should observe, not reapply, effects") { model.liveReady && !model.busy }
         precondition(model.live?.effectsCleared == true && requests().last == "live_state")
+
+        precondition(model.editGeneration != dragGeneration, "reconnect reused the old edit generation")
+        let beforeRelease = requests()
+        let desiredSpeedLog = home.appendingPathComponent("speed-desired-requests.log")
+        let desiredBeforeRelease = try? Data(contentsOf: desiredSpeedLog)
+        let reconnectedSpeed = model.gameSpeed
+        let released = drag.finish(pointerX: pointer, geometry: geometry)!
+        let nextSpeed = mapping.value(at: mapping.settledPosition(released))
+        precondition(nextSpeed != reconnectedSpeed, "stale write would be an uninformative no-op")
+        speedBinding.wrappedValue = nextSpeed
+        model.refreshFromHost()
+        wait("post-release read must finish") { !model.busy && requests().count > beforeRelease.count }
+        precondition(requests().dropFirst(beforeRelease.count).allSatisfy { $0.hasPrefix("live_state") }
+                         && (try? Data(contentsOf: desiredSpeedLog)) == desiredBeforeRelease
+                         && model.gameSpeed == reconnectedSpeed,
+                     "old speed pointer release wrote into the replacement session")
+        print("deadcells_speed_reconnect_stale_drag_no_write_ok")
 
         // Read the real fixture receipt, then turn on the three live-only controls.
         for (feature, field) in liveToggles {
