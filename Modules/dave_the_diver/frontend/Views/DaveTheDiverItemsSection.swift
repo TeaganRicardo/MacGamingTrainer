@@ -64,117 +64,149 @@ struct DaveLiveItem: Identifiable, Equatable {
 }
 
 struct DaveTheDiverItemsSection: View {
+    private enum EditField: Hashable {
+        case item
+    }
+
+    private struct ItemSnapshot: Equatable {
+        let id: String?
+        let count: Int?
+        let filteredIDs: [String]
+    }
+
     let model: DaveTheDiverModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @Environment(\.trainerTheme) private var theme
-    @State private var drafts: [String: String] = [:]
+    @State private var focusedField: EditField?
+    @State private var drafts = TrainerObservedDrafts<EditField>()
+    @State private var selectedItemID = ""
 
     var body: some View {
         let section = DaveTheDiverGameModule.items
+        let editorEnabled = model.itemsUnavailableReason == nil && selectedItem != nil
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
-            TrainerDisclosureButton(
-                isExpanded: Bindable(model).itemsExpanded,
-                expandTitle: localization.string("daveTheDiver.section.expand"),
-                collapseTitle: localization.string("daveTheDiver.section.collapse"))
-                .accessibilityIdentifier("daveTheDiver.itemsDisclosure")
-        } content: {
-            TrainerDisclosure(isExpanded: model.itemsExpanded) {
-                VStack(alignment: .leading, spacing: 10) {
-                    controlsBar
-                    itemListContent
-                }
-                .padding(.top, 8)
-            }
-        }
-        .trainerSectionTarget(section.id)
-        .onChange(of: model.liveItems) { _, updated in
-            let validIDs = Set(updated.map(\.id))
-            drafts = drafts.filter { validIDs.contains($0.key) }
-            for item in updated {
-                drafts.removeValue(forKey: item.id)
-            }
-        }
-    }
-
-    private var controlsBar: some View {
-        HStack(spacing: 8) {
-            Picker(localization.string("daveTheDiver.items.filterGroup"), selection: Bindable(model).selectedItemGroup) {
-                Text(localization.string("daveTheDiver.items.group.all")).tag("")
-                ForEach(DaveItemGroup.allCases) { group in
-                    Text(localization.string(group.localizationKey)).tag(group.rawValue)
-                }
-            }
-            .pickerStyle(.menu)
-            .frame(maxWidth: 220)
-
-            TextField(localization.string("daveTheDiver.items.searchPlaceholder"), text: Bindable(model).itemSearchQuery)
-                .textFieldStyle(.roundedBorder)
-
-            Button(localization.string("daveTheDiver.items.refresh")) {
+            TrainerSecondaryActionButton(
+                title: localization.string("daveTheDiver.items.refresh"),
+                enabled: model.itemsUnavailableReason == nil && !model.itemsLoading
+            ) {
                 model.loadItems()
             }
-            .disabled(model.itemsUnavailableReason != nil || model.itemsLoading)
+            .accessibilityIdentifier("daveTheDiver.items.refresh")
+        } content: {
+            TrainerResourceEditor(
+                title: localization.string(section.titleKey),
+                icon: section.icon,
+                search: Bindable(model).itemSearchQuery,
+                selection: $selectedItemID,
+                amount: $drafts.binding(.item),
+                sections: itemSections,
+                enabled: editorEnabled,
+                preserveDisabledDraft: model.itemsLoading,
+                lock: nil,
+                searchPlaceholder: "host.resource.searchPlaceholder",
+                emptyLabel: "host.resource.noMatches",
+                itemLabel: { popupLabel($0).plainText },
+                popupItemLabel: popupLabel,
+                itemDescription: itemDescription,
+                onEditingChanged: TrainerTextField.editingTracker($focusedField, equals: .item),
+                onCommit: commit
+            )
+            .environment(\.trainerActionPause, model.hostActionPause)
+            .environment(\.trainerDraftGeneration, model.editGeneration)
+            .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
+            .trainerPanel()
+        }
+        .trainerSectionTarget(section.id)
+        .onChange(of: itemSnapshot, initial: true) { previous, current in
+            applyItemChanges(from: previous, to: current)
+        }
+        .onChange(of: model.itemsUnavailableReason == nil, initial: true) { _, canLoad in
+            if canLoad && model.liveItems.isEmpty && !model.itemsLoading {
+                model.loadItems()
+            }
+        }
+        .onChange(of: model.editGeneration) { _, _ in
+            focusedField = nil
+            var restored = TrainerObservedDrafts<EditField>()
+            if model.connected {
+                restored[.item] = selectedItem.map { String($0.count) } ?? ""
+            }
+            if drafts != restored { drafts = restored }
         }
     }
 
-    @ViewBuilder
-    private var itemListContent: some View {
+    private var filtered: [DaveLiveItem] {
+        model.filteredLiveItems
+    }
+
+    private var selectedItem: DaveLiveItem? {
+        guard model.connected, filtered.contains(where: { $0.id == selectedItemID }) else { return nil }
+        return model.liveItems.first { $0.id == selectedItemID }
+    }
+
+    private var itemSections: [TrainerPickerSection<DaveLiveItem>] {
+        guard model.connected else { return [] }
+        var grouped: [DaveItemGroup: [DaveLiveItem]] = [:]
+        for item in filtered {
+            let group = DaveItemGroup(rawValue: item.group) ?? .uncategorized
+            grouped[group, default: []].append(item)
+        }
+        return DaveItemGroup.allCases.enumerated().compactMap { index, group in
+            guard let items = grouped[group], !items.isEmpty else { return nil }
+            return TrainerPickerSection(
+                id: index,
+                title: localization.string(group.localizationKey),
+                items: items
+            )
+        }
+    }
+
+    private var itemSnapshot: ItemSnapshot {
+        ItemSnapshot(id: selectedItem?.id, count: selectedItem?.count, filteredIDs: filtered.map(\.id))
+    }
+
+    private var unavailableHelp: String? {
         if let reason = model.itemsUnavailableReason {
-            Text(localization.string(reason.key))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        } else if model.itemsLoading && model.liveItems.isEmpty {
-            ProgressView()
-                .controlSize(.small)
-        } else if model.filteredLiveItems.isEmpty {
-            Text(localization.string("daveTheDiver.items.empty"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        } else {
-            LazyVStack(spacing: 4) {
-                ForEach(model.filteredLiveItems) { item in
-                    itemRow(item)
-                }
-            }
+            return localization.string(reason.key)
+        }
+        if let reason = model.unavailableReason(.setItemCount) {
+            return localization.string(reason.key)
+        }
+        return nil
+    }
+
+    private func applyItemChanges(from previous: ItemSnapshot, to current: ItemSnapshot) {
+        if previous.id != current.id {
+            drafts[.item] = current.count.map(String.init) ?? ""
+        } else if previous.count != current.count {
+            drafts.observe(.item, value: current.count.map(String.init) ?? "", focused: focusedField)
+        }
+        if !current.filteredIDs.contains(selectedItemID) {
+            selectedItemID = current.filteredIDs.first ?? ""
         }
     }
 
-    private func itemRow(_ item: DaveLiveItem) -> some View {
-        let binding = Binding<String>(
-            get: { drafts[item.id] ?? String(item.count) },
-            set: { drafts[item.id] = $0 }
-        )
-        return HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.textID.isEmpty ? "#\(item.itemID)" : item.textID)
-                    .font(.callout)
-                    .lineLimit(1)
-                Text("\(localization.string(item.groupTitleKey)) · #\(item.itemID)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Text("/ \(item.maxCount)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            TextField("", text: binding)
-                .textFieldStyle(.roundedBorder)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 72)
-                .onSubmit { apply(item, raw: binding.wrappedValue) }
-            Button(localization.string("daveTheDiver.items.apply")) {
-                apply(item, raw: binding.wrappedValue)
-            }
-            .disabled(model.itemsUnavailableReason != nil)
-        }
-        .padding(.vertical, 3)
-        .padding(.horizontal, 6)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+    private func popupLabel(_ item: DaveLiveItem) -> TrainerPopupLabel {
+        let primary = item.textID.isEmpty ? "#\(item.itemID)" : item.textID
+        return TrainerPopupLabel(primary: primary, mutedSuffixes: [" · \(item.count)"])
     }
 
-    private func apply(_ item: DaveLiveItem, raw: String) {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let count = Int(trimmed), (0...999999).contains(count) else { return }
-        model.setItemCount(item, count: count)
+    private func itemDescription(_ item: DaveLiveItem) -> String? {
+        "\(localization.string(item.groupTitleKey)) · #\(item.itemID) / \(item.maxCount)"
+    }
+
+    private func commit(_ completion: TrainerTextField.Completion) -> String {
+        let generation = model.editGeneration
+        guard let item = selectedItem else { return "" }
+        let fallback = String(item.count)
+        let trimmed = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard completion.changed, generation == model.editGeneration,
+              model.itemsUnavailableReason == nil, model.unavailableReason(.setItemCount) == nil,
+              let count = Int(trimmed), (0...999999).contains(count) else {
+            return fallback
+        }
+        if count != item.count {
+            model.setItemCount(item, count: count)
+        }
+        return String(count)
     }
 }
