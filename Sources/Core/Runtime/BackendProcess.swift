@@ -62,10 +62,29 @@ final class BackendProcess {
     var isRunning: Bool { worker?.process.isRunning == true }
     var isStarted: Bool { worker != nil }
 
+    struct Received {
+        let fields: [String: Any]
+        let envelope: BackendReceiptEnvelope?
+        let payload: Data
+    }
+
     func start(
         scriptURL: URL,
         gameID: String,
         onMessage: @escaping @MainActor @Sendable ([String: Any]) -> Void,
+        onProtocolError: @escaping @MainActor @Sendable (String) -> Void,
+        onStderr: @escaping @MainActor @Sendable (String) -> Void,
+        onTermination: @escaping @MainActor @Sendable (Int32) -> Void,
+        onProfile: (@MainActor @Sendable (String) -> Void)? = nil
+    ) throws {
+        try start(scriptURL: scriptURL, gameID: gameID, onReceipt: { onMessage($0.fields) },
+                  onProtocolError: onProtocolError, onStderr: onStderr, onTermination: onTermination, onProfile: onProfile)
+    }
+
+    func start(
+        scriptURL: URL,
+        gameID: String,
+        onReceipt: @escaping @MainActor @Sendable (Received) -> Void,
         onProtocolError: @escaping @MainActor @Sendable (String) -> Void,
         onStderr: @escaping @MainActor @Sendable (String) -> Void,
         onTermination: @escaping @MainActor @Sendable (Int32) -> Void,
@@ -87,7 +106,7 @@ final class BackendProcess {
 
         let pipes = BackendPipes(output: stdout.fileHandleForReading, errorOutput: stderr.fileHandleForReading,
             session: session, maxStdoutBufferBytes: maxStdoutBufferBytes, maxStderrBufferBytes: maxStderrBufferBytes,
-            onMessage: onMessage, onProtocolError: onProtocolError, onStderr: onStderr, onProfile: onProfile)
+            onReceipt: onReceipt, onProtocolError: onProtocolError, onStderr: onStderr, onProfile: onProfile)
         let writer = writeQueue
         task.terminationHandler = { [weak self] child in
             let status = child.terminationStatus
@@ -248,7 +267,7 @@ private final class BackendPipes: Sendable {
     let session: BackendFileSession
     private let maxStdoutBufferBytes: Int
     private let maxStderrBufferBytes: Int
-    private let onMessage: @MainActor @Sendable ([String: Any]) -> Void
+    private let onReceipt: @MainActor @Sendable (BackendProcess.Received) -> Void
     private let onProtocolError: @MainActor @Sendable (String) -> Void
     private let onStderr: @MainActor @Sendable (String) -> Void
     private let onProfile: (@MainActor @Sendable (String) -> Void)?
@@ -259,7 +278,7 @@ private final class BackendPipes: Sendable {
 
     init(output: FileHandle, errorOutput: FileHandle, session: BackendFileSession,
          maxStdoutBufferBytes: Int, maxStderrBufferBytes: Int,
-         onMessage: @escaping @MainActor @Sendable ([String: Any]) -> Void,
+         onReceipt: @escaping @MainActor @Sendable (BackendProcess.Received) -> Void,
          onProtocolError: @escaping @MainActor @Sendable (String) -> Void,
          onStderr: @escaping @MainActor @Sendable (String) -> Void,
          onProfile: (@MainActor @Sendable (String) -> Void)?) {
@@ -268,7 +287,7 @@ private final class BackendPipes: Sendable {
         self.session = session
         self.maxStdoutBufferBytes = maxStdoutBufferBytes
         self.maxStderrBufferBytes = maxStderrBufferBytes
-        self.onMessage = onMessage
+        self.onReceipt = onReceipt
         self.onProtocolError = onProtocolError
         self.onStderr = onStderr
         self.onProfile = onProfile
@@ -513,16 +532,29 @@ private final class BackendPipes: Sendable {
 
     private func decode(_ line: Data, started: TimeInterval) {
         do {
-            guard let envelope = try TrainerJSON.object(with: line) as? [String: Any] else {
+            guard let envelope = try TrainerJSON.receipt(with: line) as? [String: Any] else {
                 deliverError("Backend stdout contains a non-object JSON value.")
                 return
             }
             do {
-                let object = try session.channel.decode(envelope)
+                var payload = line
+                let object = try session.channel.decode(envelope) { data in
+                    payload = data
+                    return try TrainerJSON.receipt(with: data)
+                }
+                let typed = try? JSONDecoder().decode(BackendReceiptEnvelope.self, from: payload)
+                // The framing parser and receipt decoder must agree on the
+                // exact ID before this receipt can settle a queued write.
+                let admitted = typed.flatMap { receipt -> BackendReceiptEnvelope? in
+                    guard let decodedID = receipt.id, let framedID = object["id"] as? String,
+                          framedID.utf8.elementsEqual(decodedID.utf8) else { return nil }
+                    return receipt
+                }
+                let receipt = BackendProcess.Received(fields: object, envelope: admitted, payload: payload)
                 let decodedAt = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
                 let fileBytes = BackendOperationProfile.enabled && envelope["type"] as? String == "mgt.file"
                     ? envelope["bytes"] as? Int : nil
-                deliver(object, started: started, decodedAt: decodedAt, bytes: (line.count + 1, fileBytes ?? line.count))
+                deliver(receipt, started: started, decodedAt: decodedAt, bytes: (line.count + 1, fileBytes ?? line.count))
             } catch {
                 deliverError("Invalid private backend message: \(BackendDiagnostic.detail(for: error))")
             }
@@ -531,16 +563,16 @@ private final class BackendPipes: Sendable {
         }
     }
 
-    private func deliver(_ object: sending [String: Any], started: TimeInterval, decodedAt: TimeInterval,
+    private func deliver(_ receipt: sending BackendProcess.Received, started: TimeInterval, decodedAt: TimeInterval,
                          bytes: (reply: Int, payload: Int)) {
         DispatchQueue.main.async { [self] in
-            if BackendOperationProfile.enabled, let id = object["id"] as? String, let onProfile {
+            if BackendOperationProfile.enabled, let id = receipt.envelope?.id, let onProfile {
                 BackendOperationProfile.emit("host.payload_decode", id: id,
                     seconds: decodedAt - started, bytes: bytes, log: { onProfile($0) })
                 BackendOperationProfile.emit("host.reply_delivery_queue", id: id,
                     seconds: BackendOperationProfile.now() - decodedAt, log: { onProfile($0) })
             }
-            onMessage(object)
+            onReceipt(receipt)
         }
     }
 

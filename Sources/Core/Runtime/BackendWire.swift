@@ -280,7 +280,7 @@ extension BackendTargetScope: Codable {
         let fields = try decoder.container(keyedBy: Keys.self)
         switch try fields.decode(String.self, forKey: .kind) {
         case "independent": self = .independent
-        case "process": self = .process(try fields.decodeIfPresent(Int.self, forKey: .pid))
+        case "process": self = .process(try? fields.decode(Int.self, forKey: .pid))
         default: self = .observation
         }
     }
@@ -297,6 +297,51 @@ extension BackendTargetScope: Codable {
     }
 }
 
+/// Metadata validated from the worker's original receipt bytes. Module-owned
+/// result/state objects retain the numeric kinds read by TrainerJSON.
+struct BackendReceiptEnvelope: Decodable {
+    let id: String?
+    let type: String?
+    let gameID: String?
+    let protocolVersion: Int?
+    let moduleProtocolVersion: Int?
+    let targetScope: BackendTargetScope
+    let outcome: Outcome?
+
+    enum Outcome {
+        case success
+        case failure(BackendFailure)
+    }
+
+    private struct Object: Decodable {
+        init(from decoder: Decoder) throws {
+            _ = try decoder.container(keyedBy: BackendResultKey.self)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: BackendResultKey.self)
+        id = try? fields.decode(String.self, forKey: .id)
+        type = try? fields.decode(String.self, forKey: .type)
+        gameID = try? fields.decode(String.self, forKey: .gameID)
+        protocolVersion = try? fields.decode(Int.self, forKey: .protocolVersion)
+        moduleProtocolVersion = try? fields.decode(Int.self, forKey: .moduleProtocolVersion)
+        targetScope = (try? fields.decode(BackendTargetScope.self, forKey: .targetScope)) ?? .observation
+        guard let ok = try? fields.decode(Bool.self, forKey: .ok),
+              fields.contains(.result) == ok, fields.contains(.error) != ok,
+              !fields.contains(.state) || (try? fields.decode(Object.self, forKey: .state)) != nil else {
+            outcome = nil
+            return
+        }
+        if ok { outcome = (try? fields.decode(Object.self, forKey: .result)).map { _ in .success } }
+        else { outcome = (try? fields.decode(BackendFailure.self, forKey: .error)).map(Outcome.failure) }
+    }
+}
+
+private enum BackendResultKey: String, CodingKey {
+    case type, id, ok, gameID, protocolVersion, moduleProtocolVersion, targetScope, result, state, error
+}
+
 struct BackendResult<Body: Codable>: Codable {
     let id: String?
     let identity: BackendProtocolExpectation
@@ -309,9 +354,7 @@ struct BackendResult<Body: Codable>: Codable {
         case failure(BackendFailure)
     }
 
-    private enum Keys: String, CodingKey {
-        case type, id, ok, gameID, protocolVersion, moduleProtocolVersion, targetScope, result, state, error
-    }
+    private typealias Keys = BackendResultKey
 
     init(id: String?, identity: BackendProtocolExpectation, targetScope: BackendTargetScope?,
          state: BackendFields? = nil, outcome: Outcome) {
@@ -358,6 +401,48 @@ struct BackendResult<Body: Codable>: Codable {
             try fields.encode(false, forKey: .ok)
             try fields.encode(error, forKey: .error)
         }
+    }
+}
+
+/// Shared Core Save reply shape. Snapshot rows and operation details can
+/// contain older storage metadata and provider-owned fields; keep them opaque.
+struct BackendSaveReply: Codable {
+    enum CodingKeys: String, CodingKey {
+        case snapshots, retention, storageUsage, pendingRestore, pendingRestoreSnapshotIds
+        case recoveryPaths, namingWarning, stateRefreshFailed, folder, operation
+    }
+
+    var snapshots: [BackendFields]?
+    var retention: BackendFields?
+    var storageUsage: BackendFields?
+    var pendingRestore: BackendValue?
+    var pendingRestoreSnapshotIds: [String]?
+    var recoveryPaths: [String]?
+    var namingWarning: String?
+    var stateRefreshFailed: Bool?
+    var folder: String?
+    var operation: BackendFields?
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        // An invalid optional observation field must not erase other valid
+        // fields in the receipt or change a confirmed write into a failure.
+        snapshots = try? fields.decode([BackendFields].self, forKey: .snapshots)
+        retention = try? fields.decode(BackendFields.self, forKey: .retention)
+        storageUsage = try? fields.decode(BackendFields.self, forKey: .storageUsage)
+        pendingRestore = try? fields.decode(BackendValue.self, forKey: .pendingRestore)
+        pendingRestoreSnapshotIds = try? fields.decode([String].self, forKey: .pendingRestoreSnapshotIds)
+        recoveryPaths = try? fields.decode([String].self, forKey: .recoveryPaths)
+        namingWarning = try? fields.decode(String.self, forKey: .namingWarning)
+        stateRefreshFailed = try? fields.decode(Bool.self, forKey: .stateRefreshFailed)
+        folder = try? fields.decode(String.self, forKey: .folder)
+        operation = try? fields.decode(BackendFields.self, forKey: .operation)
+    }
+
+    struct Read: Decodable {
+        let result: BackendSaveReply
     }
 }
 

@@ -142,16 +142,24 @@ func checkLargeMessageLifecycle(args: [String]) throws {
     wait("replacement worker did not stop") { !client.isStarted }
     wait("replacement directory was not reclaimed") { !FileManager.default.fileExists(atPath: finalSession) }
     check(terminated == 3, "worker termination callback identity changed")
-    for invalid in ["overflow", "nan", "infinity", "key", "utf8", "string"] {
+    for invalid in ["overflow", "nan", "infinity", "key", "utf8", "string", "duplicate-inline", "duplicate-file"] {
         try start("invalid-\(invalid).py")
         let priorErrors = terminalErrors
         var invalidReplyDone: Bool?
+        var activeFailure: BackendFailure?
+        var queuedFailure: BackendFailure?
         client.send("invalid-reply", operation: "invalid-reply", reply: { _ in
             check(false, "invalid \(invalid) JSON reached the reply callback")
-        }, completion: { invalidReplyDone = $0 })
+        }, failed: { activeFailure = $0 }, completion: { invalidReplyDone = $0 })
+        client.send("not-sent", operation: "not-sent",
+                    started: { check(false, "queued write crossed the malformed receipt") },
+                    failed: { queuedFailure = $0 })
         wait("invalid \(invalid) JSON did not terminate its original worker") { !client.isStarted }
         check(invalidReplyDone == false && terminalErrors == priorErrors + 1,
               "invalid \(invalid) JSON lost its visible terminal error")
+        check(activeFailure?.code == "backend_protocol_error" && activeFailure?.outcomeUnknown == true
+              && queuedFailure?.code == "backend_cancelled" && queuedFailure?.outcomeUnknown == false,
+              "invalid \(invalid) JSON did not distinguish the active write from unsent work")
     }
     print("backend_large_message_lifecycle_ok")
 }

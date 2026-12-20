@@ -114,7 +114,7 @@ final class TrainerSaveManagerModel: ObservableObject {
         ) { [weak self] reply in
             guard let self else { return }
             guard reply.success else { return }
-            guard let path = reply.result?["folder"] as? String,
+            guard let path = reply.save?.folder,
                   let url = TrainerSavePathValidator.validatedDirectoryURL(for: path) else {
                 self.setError("host.save.error.invalidFolder")
                 return
@@ -141,10 +141,10 @@ final class TrainerSaveManagerModel: ObservableObject {
                 }
                 return
             }
-            guard let operation = reply.result?["operation"] as? [String: Any] else { return }
-            if operation["restored"] as? Bool == true {
+            guard let operation = reply.save?.operation else { return }
+            if operation["restored"] == .bool(true) {
                 self.setNotice("host.save.notice.restored")
-            } else if operation["staged"] as? Bool == true {
+            } else if operation["staged"] == .bool(true) {
                 self.setNotice("host.save.notice.restoreStaged")
             }
         }
@@ -171,8 +171,8 @@ final class TrainerSaveManagerModel: ObservableObject {
                 ])
                 return
             }
-            guard let operation = reply.result?["operation"] as? [String: Any],
-                  operation["applied"] as? Bool == true else { return }
+            guard let operation = reply.save?.operation,
+                  operation["applied"] == .bool(true) else { return }
             self.setNotice("host.save.notice.pendingApplied")
         }
     }
@@ -289,30 +289,31 @@ final class TrainerSaveManagerModel: ObservableObject {
             )
             return
         }
-        guard let result = reply.result else { return }
-        if result["stateRefreshFailed"] as? Bool == true {
+        guard let result = reply.save else { return }
+        if result.stateRefreshFailed == true {
             observationWarning = "host.save.warning.refreshFailed"
         }
-        if let rows = result["snapshots"] as? [[String: Any]] {
-            snapshots = rows.compactMap(TrainerSaveSnapshot.init(row:))
-            if result["stateRefreshFailed"] as? Bool != true {
-                observationWarning = result["namingWarning"] as? String == "provider_invalid"
+        if let rows = result.snapshots {
+            snapshots = rows.compactMap { TrainerSaveSnapshot(row: $0.mapValues(\.foundation)) }
+            if result.stateRefreshFailed != true {
+                observationWarning = result.namingWarning == "provider_invalid"
                     ? "host.save.warning.providerName" : ""
             }
         }
-        if let row = result["retention"] as? [String: Any] {
-            retention = TrainerSaveRetention(row: row)
+        if let row = result.retention {
+            retention = TrainerSaveRetention(row: row.mapValues(\.foundation))
         }
-        if let row = result["storageUsage"] as? [String: Any] {
-            storageUsage = TrainerSaveStorageUsage(row: row)
+        if let row = result.storageUsage {
+            storageUsage = TrainerSaveStorageUsage(row: row.mapValues(\.foundation))
         }
-        if let paths = result["recoveryPaths"] as? [String] {
+        if let paths = result.recoveryPaths {
             recoveryPaths = paths.compactMap { TrainerSavePathValidator.validatedLocalURL(for: $0)?.path }
         }
-        if let pending = result["pendingRestore"] {
-            pendingRestore = (pending as? [String: Any]).flatMap(TrainerPendingRestore.init(row:))
+        if let pending = result.pendingRestore {
+            if case .object(let fields) = pending { pendingRestore = TrainerPendingRestore(row: fields.mapValues(\.foundation)) }
+            else { pendingRestore = nil }
         }
-        if let ids = result["pendingRestoreSnapshotIds"] as? [String] {
+        if let ids = result.pendingRestoreSnapshotIds {
             pendingRestoreSnapshotIDs = Set(ids)
         }
     }
