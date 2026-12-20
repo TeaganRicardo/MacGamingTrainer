@@ -1,7 +1,7 @@
 import Foundation
 
 enum TrainerSavePathValidator {
-    /// Mirrors Backend/core/protocol.py's default Core data root.
+    /// Default Core data root for Trainer application support files.
     static var trainerDataRoot: URL {
         let home = ProcessInfo.processInfo.environment["HOME"]
             .flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }

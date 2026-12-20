@@ -254,7 +254,7 @@ comparisons; the native transaction tests do not replace their visual coverage.
 The active legacy helper consumers include Hades I’s interrupted Apply and
 transaction cases and Hades II’s edit transaction, which use
 `save_transaction_fixture`. Hades II’s runtime recovery contract still uses
-`lua_recovery_contract_helper`. The current module contract tests use
+`lua_recovery_contract_helper` (removed in #1946). The current module contract tests use
 `module_contract_helpers` directly; their generated command checks use
 `commands.json`. The old standalone helper test is retired.
 [Cross-game isolation](../../../tests/test_cross_game_isolation.py) retains the

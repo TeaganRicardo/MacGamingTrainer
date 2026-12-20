@@ -1,5 +1,7 @@
 # Isolated LLDB worker: attach-only pilot (#1369)
 
+> **Historical record:** The Python/LLDB worker pilot scripts referenced below (`Tools/bundled_lldb_runtime.py`, `Tools/native_lldb_candidate.py`, `tests/fixtures/lldb_worker/{baseline,measure,survival}.py`, and `Modules/hades2/tests/fixtures/speed_worker.py`) have been retired and removed (#1728 / #1944 / #1946).
+
 **Decision:** use a separate Python-disabled build of the optimized LLDB for
 native debugger work. Keep both shipping bindings until consumer parity.
 Removing the plugin alone failed: the original C++ control mapped
