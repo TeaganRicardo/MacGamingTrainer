@@ -49,11 +49,28 @@ final class VoiceOverSpeechTests: XCTestCase {
                     let control = elements.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
                     XCTAssertTrue(control.waitForExistence(timeout: 10), "No native control: \(label)")
                     guard control.exists else { return }
+                    let viewport = app.scrollViews.firstMatch
+                    if viewport.exists {
+                        for _ in 0..<4 {
+                            let bounds = viewport.frame
+                            let rect = control.frame
+                            if bounds.contains(CGPoint(x: rect.midX, y: rect.midY)) { break }
+                            let delta: CGFloat = rect.midY > bounds.midY ? -300 : 300
+                            viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                                .scroll(byDeltaX: 0, deltaY: delta)
+                        }
+                    }
+                    let visible = viewport.exists ? viewport.frame : app.windows["Workbench Speech"].frame
+                    let rect = control.frame
+                    guard visible.contains(CGPoint(x: rect.midX, y: rect.midY)) else {
+                        XCTFail("Native control outside the viewport: \(rect), viewport: \(visible)")
+                        return
+                    }
                     // Apple's cursor-to-pointer command focuses the native
                     // accessibility element without clicking or setting a
                     // slider value. The AX query locates it; only real
                     // VoiceOver output is accepted as the evidence.
-                    control.hover()
+                    control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
                     app.typeKey(XCUIKeyboardKey.F5, modifierFlags: [.control, .option, .shift, .function])
                     let utterance: String
                     do {

@@ -71,7 +71,11 @@ struct WorkbenchSpeechHost {
         }
         let theme = TrainerTheme.standard
         let width = theme.contentMinWidth - 2 * theme.pagePadding
+        // Speed sits at the bottom of the full Common Controls section.
+        // Keep the real 704-point content width without clipping that row.
+        let isWideValueCase = scenario == "hades2-wide" || scenario == "hades2-limit"
         let view = ScrollView { content.frame(width: width) }
+            .defaultScrollAnchor(isWideValueCase ? .top : .bottom)
             .environmentObject(localization).trainerTheme(theme)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 704),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
