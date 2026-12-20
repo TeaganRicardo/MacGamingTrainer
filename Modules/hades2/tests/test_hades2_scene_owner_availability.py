@@ -585,6 +585,47 @@ do
   eq(Damage(hero, { AttackerId = enemy.ObjectId, DamageAmount = 80 }), 80, "incoming scale did not reset")
 end
 print("hades2_damage_percent_effects_ok")
+
+-- The trainer must pass fractional eligible gains through exactly once: the
+-- original game callback, not the percent editor, owns the rounding policy.
+do
+  ResourceData = { Money={}, PlantFMoly={} }
+  ResourceDisplayOrderData = { "Money", "PlantFMoly" }
+  local calls = 0
+  AddResource = function(id, amount, source, args)
+    calls = calls + 1
+    return {id=id, amount=amount, source=source, args=args}
+  end
+  local function gain(id, amount, source, expected)
+    local before, context = calls, {}
+    local result = AddResource(id, amount, source, context)
+    eq(calls, before + 1, "single original gain callback")
+    eq(result.id, id, "gain resource identity")
+    eq(result.amount, expected, "unrounded gain passed to original callback")
+    eq(result.source, source, "gain source")
+    eq(result.args, context, "unchanged gain context")
+  end
+  setFeature("moneyMultiplier", 1.5)
+  setFeature("resourceMultiplier", 1.5)
+  for _, id in ipairs({"Money", "PlantFMoly"}) do gain(id, 3, "Reward", 3) end
+  setFeature("moneyMultiplierEnabled", true)
+  gain("Money", 3, "Reward", 4.5)
+  gain("PlantFMoly", 3, "Reward", 3)
+  setFeature("resourceMultiplierEnabled", true)
+  for _, id in ipairs({"Money", "PlantFMoly"}) do
+    gain(id, 3, "Reward", 4.5)
+    gain(id, 0, "Reward", 0)
+    gain(id, -3, "Reward", -3)
+    gain(id, 3, "MacGamingTrainer", 3)
+  end
+  gain("UnknownResource", 3, "Reward", 3)
+  setFeature("moneyMultiplierEnabled", false)
+  gain("Money", 3, "Reward", 3)
+  gain("PlantFMoly", 3, "Reward", 4.5)
+  setFeature("resourceMultiplierEnabled", false)
+  gain("PlantFMoly", 3, "Reward", 3)
+end
+print("hades2_gain_percent_dispatch_ok")
 print("hades2_scene_owner_availability_ok")
 '''
 
