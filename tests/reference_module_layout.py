@@ -5,19 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import shutil
-import sys
-import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
+from manifest_contract import GameModuleManifest
+from module_inventory import ModuleInventoryError, discover_module_ids, discover_module_manifests, find_module_manifest
+from reference_module_project import MODULE_ID, tool
 
-from manifest_contract import GameModuleManifest  # noqa: E402
-from module_inventory import ModuleInventoryError, discover_module_ids, discover_module_manifests, find_module_manifest  # noqa: E402
-from reference_module_project import MODULE_ID, create_swift_project, tool  # noqa: E402
 
-with tempfile.TemporaryDirectory(prefix="mgt-module-layout-") as temp:
-    checkout = Path(temp).resolve()
-    source_module = create_swift_project(checkout)
+def verify_module_layout(checkout: Path, source_module: Path) -> None:
     second_module = checkout / "Modules/sample_two"
     shutil.copytree(source_module, second_module)
     for path in sorted(second_module.rglob("*")):
@@ -85,5 +79,3 @@ with tempfile.TemporaryDirectory(prefix="mgt-module-layout-") as temp:
         pass
     else:
         raise AssertionError("discover_module_ids fell back to retired Backend/games/")
-
-print("core_module_layout_ok")
