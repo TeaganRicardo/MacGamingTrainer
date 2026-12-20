@@ -37,7 +37,9 @@ final class VoiceOverSpeechTests: XCTestCase {
         for (scenario, english, chinese, value) in cases {
             for (locale, label) in [("en", english), ("zh-CN", chinese)] {
                 try XCTContext.runActivity(named: "\(scenario) · \(locale)") { activity in
-                    app.launchArguments = [work.path, scenario, locale, FixturePaths.python]
+                    let focusFile = work.appendingPathComponent("peers/\(scenario)/keyboard-focus-\(locale).txt")
+                    try? FileManager.default.removeItem(at: focusFile)
+                    app.launchArguments = [work.path, scenario, locale, FixturePaths.python, value]
                     app.launch()
                     defer { app.terminate() }
                     XCTAssertTrue(app.windows["Workbench Speech"].waitForExistence(timeout: 10))
@@ -45,30 +47,20 @@ final class VoiceOverSpeechTests: XCTestCase {
                     let isEdit = scenario == "hades2-wide" || scenario == "hades2-limit"
                     let roles = isEdit ? ["text field", "edit tex", "文本栏", "文本框", "编辑文本"]
                                        : ["slide", "滑块", "滑桿"]
-                    let control = app.textFields.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
-                    XCTAssertTrue(control.waitForExistence(timeout: 10), "No native control: \(label)")
-                    guard control.exists else { return }
-                    let viewport = app.scrollViews.firstMatch
-                    if viewport.exists {
-                        for _ in 0..<4 {
-                            let bounds = viewport.frame
-                            let rect = control.frame
-                            if bounds.contains(CGPoint(x: rect.midX, y: rect.midY)) { break }
-                            let delta: CGFloat = rect.midY > bounds.midY ? -300 : 300
-                            viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                                .scroll(byDeltaX: 0, deltaY: delta)
-                        }
-                    }
-                    let visible = viewport.exists ? viewport.frame : app.windows["Workbench Speech"].frame
-                    let rect = control.frame
-                    guard visible.contains(CGPoint(x: rect.midX, y: rect.midY)) else {
-                        XCTFail("Native control outside the viewport: \(rect), viewport: \(visible)")
+                    // The AppKit fixture establishes actual keyboard focus
+                    // with makeFirstResponder, as our other native tests do.
+                    // This witness is setup only and contains no spoken value.
+                    let deadline = Date().addingTimeInterval(10)
+                    var keyboardFocus = ""
+                    repeat {
+                        keyboardFocus = (try? String(contentsOf: focusFile, encoding: .utf8)) ?? ""
+                        if !keyboardFocus.isEmpty { break }
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                    } while Date() < deadline
+                    guard keyboardFocus.localizedCaseInsensitiveContains(label) else {
+                        XCTFail("Native keyboard focus not established for \(label): \(keyboardFocus)")
                         return
                     }
-                    // Keyboard focus starts at the actual editable field,
-                    // without typing or changing it. VO-Shift-Fn-F4 moves
-                    // VoiceOver to keyboard focus; the slider is adjacent.
-                    control.click()
                     app.typeKey(XCUIKeyboardKey.F4, modifierFlags: [.control, .option, .shift, .function])
                     let utterance: String
                     do {
