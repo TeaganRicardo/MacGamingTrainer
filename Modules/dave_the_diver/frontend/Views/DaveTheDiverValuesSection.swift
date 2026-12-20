@@ -128,8 +128,6 @@ struct DaveTheDiverValuesSection: View {
                     onLock: onLock, onCommit: completion(key))
             }
         }
-        .environment(\.trainerLockAwaitingEffect,
-                     !model.locked.contains(key) && model.metricLockRequests.contains(key, owner: model.editGeneration))
         .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
         .help(key.definition.help?.resolve(using: localization) ?? "")
     }

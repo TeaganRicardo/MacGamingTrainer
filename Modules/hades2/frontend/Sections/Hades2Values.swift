@@ -6,8 +6,6 @@ import TrainerCore
 @Observable
 final class Hades2Values {
     var numericControlsExpanded = false
-    enum MetricLock: Hashable { case vital(String), stat(String), money, rerolls, biomeTime }
-    let lockRequests = TrainerMetricLockRequests<MetricLock>()
     var health: Double?
     var maxHealth: Double?
     var healthLocked = false
@@ -446,20 +444,15 @@ extension Hades2TrainerModel {
         )
     }
 
-    func sendMetricLock(_ request: Hades2Request, _ key: Hades2Values.MetricLock, selecting: Bool, title: String) {
-        let finish = selecting ? values.lockRequests.begin(key, owner: editGeneration) : nil
-        send(request, title: title, completion: { _ in finish?() })
-    }
-
     func lockBiomeTime(_ locked: Bool) {
         guard canChangeBiomeTimeLock(locked) else { return }
-        sendMetricLock(.lockBiomeTime(locked: locked), .biomeTime, selecting: locked,
+        send(.lockBiomeTime(locked: locked),
              title: locked ? "hades2.op.lockBiomeTime" : "hades2.op.unlockBiomeTime")
     }
 
     func lockVital(_ vital: String, locked: Bool) {
         guard canSetVital(vital) else { return }
-        sendMetricLock(.lockVital(vital: vital, locked: locked), .vital(vital), selecting: locked, title: locked ? "hades2.op.lockVital" : "hades2.op.unlockVital")
+        send(.lockVital(vital: vital, locked: locked), title: locked ? "hades2.op.lockVital" : "hades2.op.unlockVital")
     }
 
     func setRerolls(_ amount: String) {
@@ -470,7 +463,7 @@ extension Hades2TrainerModel {
 
     func lockRerolls(_ locked: Bool) {
         guard canSetRerolls, !(locked && settings.infiniteRerolls) else { return }
-        sendMetricLock(.lockRerolls(locked: locked), .rerolls, selecting: locked, title: locked ? "hades2.op.lockRerolls" : "hades2.op.unlockRerolls")
+        send(.lockRerolls(locked: locked), title: locked ? "hades2.op.lockRerolls" : "hades2.op.unlockRerolls")
     }
 
     func setStat(_ stat: String, text: String) {
@@ -485,7 +478,7 @@ extension Hades2TrainerModel {
     func lockStat(_ stat: String, locked: Bool) {
         guard canEditStat(stat), Self.statRules[stat] != nil,
               (!locked || statValue(stat) != nil) else { return }
-        sendMetricLock(.setStat(stat: stat, locked: locked, value: nil, preserveValue: !locked), .stat(stat), selecting: locked,
+        send(.setStat(stat: stat, locked: locked, value: nil, preserveValue: !locked),
              title: locked ? "hades2.op.updateStatLock" : "hades2.op.unlockStat")
     }
 

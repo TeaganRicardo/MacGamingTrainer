@@ -1,24 +1,4 @@
 import SwiftUI
-import Observation
-
-/// Presentation only: identify the exact button awaiting its own reply.
-@MainActor @Observable
-package final class TrainerMetricLockRequests<Key: Hashable> {
-    private var requests: [Key: (owner: UInt64, id: UUID)] = [:]
-
-    package init() {}
-
-    package func contains(_ key: Key, owner: UInt64) -> Bool { requests[key]?.owner == owner }
-
-    package func begin(_ key: Key, owner: UInt64) -> () -> Void {
-        let id = UUID()
-        requests[key] = (owner, id)
-        return { [weak self] in
-            guard self?.requests[key]?.id == id else { return }
-            self?.requests.removeValue(forKey: key)
-        }
-    }
-}
 
 /// A named feature can share the header with a numeric value without implying a fixed target.
 package struct TrainerMetricFeatureLock: View {

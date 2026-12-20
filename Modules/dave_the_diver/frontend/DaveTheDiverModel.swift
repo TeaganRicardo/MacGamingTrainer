@@ -10,7 +10,6 @@ final class DaveTheDiverModel: TrainerHostModel {
     private(set) var available: Set<String> = []
     let switches = Dictionary(uniqueKeysWithValues: DaveTheDiverCheats.toggles.map { ($0.id, DaveSwitch()) })
     private(set) var locked: Set<DaveValue> = []
-    let metricLockRequests = TrainerMetricLockRequests<DaveValue>()
     private(set) var readOnly: Set<DaveValue> = []
     private var acknowledgedSpeed: Double = 1
     private var pendingSpeed: TrainerDesiredIntents<Double>?
@@ -323,10 +322,8 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     func toggleLock(_ key: DaveValue) {
         guard connected, let scene, scene.ready, valueReason(key) == nil, unavailableReason(.setLock) == nil else { return }
-        let selecting = !locked.contains(key)
-        let finish = selecting ? metricLockRequests.begin(key, owner: editGeneration) : nil
         send(.setLock, operation: key.definition.label.rawKey,
-             params: ["field": key.rawValue, "locked": selecting, "generation": scene.generation], completion: finish)
+             params: ["field": key.rawValue, "locked": !locked.contains(key), "generation": scene.generation])
     }
 
     func disableAll() {

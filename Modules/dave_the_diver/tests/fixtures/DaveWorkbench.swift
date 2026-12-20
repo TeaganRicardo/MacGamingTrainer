@@ -50,14 +50,6 @@ struct DaveWorkbenchFixture {
 
     static func main() throws {
         try percentFields()
-        let requests = TrainerMetricLockRequests<DaveValue>()
-        let old = requests.begin(.gold, owner: 1)
-        precondition(requests.contains(.gold, owner: 1) && !requests.contains(.bei, owner: 1))
-        let current = requests.begin(.gold, owner: 2)
-        old()
-        precondition(!requests.contains(.gold, owner: 1) && requests.contains(.gold, owner: 2))
-        current()
-        precondition(!requests.contains(.gold, owner: 2))
         NSApplication.shared.setActivationPolicy(.prohibited)
         enableNativeAccessibility()
         let home = URL(fileURLWithPath: CommandLine.arguments[1])
