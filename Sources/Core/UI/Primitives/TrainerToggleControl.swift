@@ -71,11 +71,13 @@ package struct TrainerCheckboxControl: View {
     let title: String
     let isOn: Bool
     let enabled: Bool
+    let tint: Color?
     private let onChange: (Bool) -> Void
 
-    package init(title: String, isOn: Bool, enabled: Bool = true, onChange: @escaping (Bool) -> Void) {
+    package init(title: String, isOn: Bool, enabled: Bool = true, tint: Color? = nil, onChange: @escaping (Bool) -> Void) {
         self.title = title
         self.isOn = isOn
+        self.tint = tint
         self.enabled = enabled
         self.onChange = onChange
     }
@@ -83,7 +85,7 @@ package struct TrainerCheckboxControl: View {
     package var body: some View {
         Toggle(title, isOn: Binding(get: { isOn }, set: onChange))
             .toggleStyle(.checkbox)
-            .tint(theme.accent)
+            .tint(tint ?? theme.accent)
             .disabled(!enabled)
             .transaction { transaction in
                 TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)

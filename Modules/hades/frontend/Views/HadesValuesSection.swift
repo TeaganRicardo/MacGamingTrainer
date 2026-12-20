@@ -45,7 +45,7 @@ struct HadesValuesSection: View {
                         title: text("hades.money"), icon: HadesCheatCatalog.definition(id: "money")!.icon, tint: .yellow,
                         text: draft(.value(.money)), focus: $focusedField, focusValue: .value(.money),
                         locked: observesHero && model.values.moneyLocked, editable: model.canMutate,
-                        lockEnabled: !model.settings.isEnabled(.infiniteMoney),
+                        lockEnabled: !model.settings.isEnabled(.infiniteMoney) || (observesHero && model.values.moneyLocked),
                         onLock: { model.lockMoney(!model.values.moneyLocked) },
                         onCommit: model.workbenchCompletion(.value(.money), localization: localization)
                     )
@@ -53,7 +53,7 @@ struct HadesValuesSection: View {
                         title: text("hades.rerolls"), icon: HadesCheatCatalog.definition(id: "rerolls")!.icon, tint: theme.accent,
                         text: draft(.value(.rerolls)), focus: $focusedField, focusValue: .value(.rerolls),
                         locked: observesHero && model.values.rerollsLocked, editable: model.canMutate,
-                        lockEnabled: !model.settings.isEnabled(.infiniteRerolls),
+                        lockEnabled: !model.settings.isEnabled(.infiniteRerolls) || (observesHero && model.values.rerollsLocked),
                         onLock: { model.lockRerolls(!model.values.rerollsLocked) },
                         onCommit: model.workbenchCompletion(.value(.rerolls), localization: localization)
                     )

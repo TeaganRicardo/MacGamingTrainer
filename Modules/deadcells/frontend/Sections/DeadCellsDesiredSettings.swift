@@ -386,7 +386,8 @@ extension DeadCellsModel {
             connected: connected,
             observedActive: observed,
             canActivate: connected,
-            unavailableReason: desiredUnavailableReason
+            unavailableReason: liveReady && live?.flag("lifeLock") == nil
+                ? liveValueUnavailableReason : desiredUnavailableReason
         )
     }
 
