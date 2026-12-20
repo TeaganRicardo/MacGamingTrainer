@@ -83,6 +83,7 @@ python3 tests/test_numeric_contract_gate.py
 python3 Tools/generate_module_commands.py --check --scope all --require-portable-numeric
 python3 tests/test_reference_swift_worker.py
 python3 tests/test_backend_host_lifecycle.py
+MGT_SWIFTPM_MODULES=reference_fixture swift test --filter BackendProcessTests
 python3 tests/test_reference_recovery_replay.py
 python3 tests/test_core_module_packaging_contract.py
 python3 tests/test_reference_save_percent.py

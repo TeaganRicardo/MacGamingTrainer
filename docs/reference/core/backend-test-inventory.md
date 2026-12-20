@@ -226,8 +226,8 @@ Core and game comparisons remain until their own coverage is migrated.
 
 | Behavior retained | Independent check |
 | --- | --- |
-| Startup, malformed replies, late and mismatched IDs, missing or incomplete receipts | Run `test_backend_host_lifecycle.py` (client reliability, reply callbacks and session recovery) with just Swift Host sources, descriptor stub, receipt vectors, Reference command binding, compiler helper and `Tools/swift_module_layout.py`. Named cases share one build from `portable_runtime_core_module`, not the product layout subprocess, and launch separate processes with independent temporary roots. A worker exit after a disposable local write leaves an unknown result and does not replay the write or interrupt a held sibling read. |
-| Large data, malformed JSONL, numeric types, duplicate request correlation | `test_reference_swift_worker.py` now hands the original raw controls to `worker_framing.py`. Two equal requests must yield separate file frames with identical reply bytes. This retains the transport assertions of `test_backend_file_framing.py` and the large-message case in `test_backend_host_lifecycle.py` independently of Python's file session. |
+| Startup, malformed replies, late and mismatched IDs, missing or incomplete receipts | Run `test_backend_host_lifecycle.py` (reply callbacks and session recovery) with just Swift Host sources, descriptor stub, receipt vectors, Reference command binding, compiler helper and `Tools/swift_module_layout.py`. Named cases share one build from `portable_runtime_core_module`, not the product layout subprocess, and launch separate processes with independent temporary roots. A worker exit after a disposable local write leaves an unknown result and does not replay the write or interrupt a held sibling read. |
+| Large data, malformed JSONL, numeric types, duplicate request correlation | `test_reference_swift_worker.py` now hands the original raw controls to `worker_framing.py`. Two equal requests must yield separate file frames with identical reply bytes. This retains the transport assertions of `test_backend_file_framing.py` independently of Python's file session. The native `BackendProcessTests` retain the separate large-message lifecycle, pipe lifetime, and stdout ordering/profiling checks. |
 | Explicit null vs omission, unresolved receipt after replacement, one restore per new owner, no duplicate effect | [`test_reference_swift_worker.py`](../../../tests/test_reference_swift_worker.py) covers null vs omission. Linux Core runs [`test_reference_recovery_replay.py`](../../../tests/test_reference_recovery_replay.py), which reuses the [16-step Reference replay](../../development/headless-backend.md#synthetic-transition-replay) with a real Swift Reference worker and a synthetic target. It checks the lost receipt, unchanged journal and target bytes after a late reply and worker restart, independent peer state, one restore on target replacement and no second write on duplicate delivery. The retired restart test is no longer scheduled. |
 | Versioned preferences, interrupted Save, refusal to overwrite unresolved data | [The portable Save test](../../../tests/test_swift_backend_save.py) runs `worker_storage.py` against a Swift probe. It seeds independent v1/v3 documents and checks both previous/future versions, recovery markers, originals and untouched siblings. It also consumes [the frozen Reference Save inputs](../../../tests/fixtures/reference_fixture/historical_reference_save/README.md); no old worker is launched. |
 | Automatic backup retention | The same portable Save probe checks future-policy refusal and unchanged policy bytes, the verified floor with a staged restore pin, and a failed edit that must not evict older backups. The next verified edit prunes only the eligible older copy. The row describes the active Swift probe, not the former Python fault-injection harness. |
@@ -273,9 +273,11 @@ checkout is removed. The stage holds neither a Python adapter nor a copy of
 
 **Core/Reference (#1528).** The Reference adapter and its direct headless
 scenarios no longer depend on the Python backend.
-`test_backend_host_lifecycle.py` runs without Backend: the independent stdlib
-peer emits the numbered, file-framed or malformed replies, while the Swift
-Host owns request timeouts, cancellation, restart isolation and cleanup.
+`test_backend_host_lifecycle.py` and the SwiftPM `BackendProcessTests` run without
+Backend. Independent stdlib peers emit numbered, file-framed or malformed
+replies, while the Swift Host owns request timeouts, cancellation, restart
+isolation and cleanup. The native tests launch isolated copies of the already
+built test bundle, retaining the hard subprocess timeouts and child cleanup.
 `test_swift_backend_save.py` keeps literal expected results for all 24 paired
 draft/review operations. It independently writes a staged restore intent, then
 uses the actual Swift worker to claim or cancel it. Recovery tests assert the

@@ -1,0 +1,69 @@
+import Foundation
+import XCTest
+
+final class BackendProcessTests: XCTestCase {
+    func testPipeLifetime() throws {
+        try runChecks("test_pipe_lifetime")
+    }
+
+    func testStdoutOrderingAndProfiling() throws {
+        try runChecks("test_stdout_ordering")
+    }
+
+    func testLargeMessageLifecycle() throws {
+        try runChecks("test_large_message_lifecycle")
+    }
+
+    private func runChecks(_ method: String) throws {
+        let script = try XCTUnwrap(Bundle.module.url(forResource: "backend_process_checks", withExtension: "py", subdirectory: "Fixtures"))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let selector = "ReferenceTests.BackendProcessProbe/testProbe"
+        let executable = URL(fileURLWithPath: CommandLine.arguments[0]).path
+        #if os(macOS)
+        let runner = [executable, "-XCTest", selector, Bundle(for: Self.self).bundlePath]
+        #else
+        let runner = [executable, selector]
+        #endif
+        let command = Process()
+        command.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        command.arguments = ["python3", script.path, method, root.path] + runner
+        let output = Pipe()
+        command.standardOutput = output
+        command.standardError = output
+        try command.run()
+        let transcript = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        command.waitUntilExit()
+        XCTAssertEqual(command.terminationStatus, 0, transcript)
+    }
+}
+
+/// An isolated invocation of this same built test bundle, watched by the
+/// Python driver. No extra compilation or inherited process-global settings.
+final class BackendProcessProbe: XCTestCase {
+    func testProbe() throws {
+        guard let encoded = ProcessInfo.processInfo.environment["MGT_HOST_PROCESS_PROBE_ARGS"] else {
+            throw XCTSkip("Subprocess entry point; driven by BackendProcessTests")
+        }
+        // The standalone XCTest driver calls this synchronous test on the main
+        // thread. Preserve the original main run-loop pumping and callback order.
+        try MainActor.assumeIsolated { try runProbe(encoded) }
+    }
+
+    @MainActor
+    private func runProbe(_ encoded: String) throws {
+        let arguments = try JSONDecoder().decode([String].self, from: Data(encoded.utf8))
+        XCTAssertEqual(arguments.count, 3)
+        guard arguments.count == 3 else { return }
+        switch arguments[0] {
+        case "pipe":
+            try checkPipeLifetime(python: arguments[1], worker: arguments[2])
+        case "stdout":
+            try checkStdoutOrdering(python: arguments[1], worker: arguments[2])
+        case "large":
+            try checkLargeMessageLifecycle(args: arguments)
+        default:
+            XCTFail("Unknown Host process probe: \(arguments[0])")
+        }
+    }
+}

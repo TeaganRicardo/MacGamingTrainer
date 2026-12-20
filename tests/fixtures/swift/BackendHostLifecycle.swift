@@ -847,12 +847,6 @@ struct BackendHostLifecycle {
             checkRequestInteraction()
         case "session":
             try checkSessionRecovery(args: args)
-        case "pipe":
-            try checkPipeLifetime(python: args[1], worker: args[2])
-        case "stdout":
-            try checkStdoutOrdering(python: args[1], worker: args[2])
-        case "large":
-            try checkLargeMessageLifecycle(args: args)
         default:
             fail("unknown Host lifecycle case")
         }
