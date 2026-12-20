@@ -20,13 +20,13 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "Backend"))
+sys.path[:0] = [str(ROOT / "Modules/deadcells/tools"), str(Path(__file__).with_name("fixtures"))]
 
-from core.command_mailbox import (  # noqa: E402
-    ERROR, INSTALL_FAILURE, INSTALL_RESTART_REQUIRED, INSTALL_SUCCESS, OK, POISONED, SUCCESS, UNKNOWN, _Receipt,
-    _bind_library,
+from mailbox_abi import (  # noqa: E402
+    ERROR, INSTALL_FAILURE, INSTALL_RESTART_REQUIRED, INSTALL_SUCCESS, OK, POISONED, SUCCESS, UNKNOWN, Receipt,
+    bind_library,
 )
-from games.deadcells.runtime.fields import (  # noqa: E402
+from overlay_fields import (  # noqa: E402
     DECIMAL_SCALE, EDITABLE, EQUIPMENT_SLOTS, FIELDS, REQUEST_HEADER, REVEAL_MAP,
 )
 
@@ -63,7 +63,7 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
     def setUp(self, library=None):
         image = self.library.with_name(f"{self._testMethodName}-{next(self.processes)}.so")
         shutil.copyfile(library or self.library, image)
-        self.api = _bind_library(image, "Dead Cells fixture")
+        self.api = bind_library(image, "Dead Cells fixture")
         api = self.api
         api.fixtureBootstrap.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
         api.fixtureReapply.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
@@ -118,7 +118,7 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
 
     def read(self, sequence, *, acknowledge=True):
         output = ctypes.create_string_buffer(8192)
-        receipt = _Receipt()
+        receipt = Receipt()
         self.assertEqual(self.api.MGTMailboxRead(*self.lease, sequence, ctypes.byref(receipt), output, len(output)), OK)
         if acknowledge:
             self.assertEqual(self.api.MGTMailboxAck(*self.lease, sequence), OK)
