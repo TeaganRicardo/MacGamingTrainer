@@ -177,6 +177,9 @@ import SwiftUI
             let mapping = TrainerSliderMapping.wholeGameSpeed
             previewNativeSpeedDrag(in: window, sliderFrame: { speedSlider()?.frame ?? .zero },
                 from: mapping.position(for: 0.25), to: mapping.position(for: 0.5),
+                describe: {
+                    "locale=\(language.rawValue) input=\(speedField()?.stringValue ?? "nil") AX=\(speedDescription() ?? "nil") observed=\(model.settings.acknowledgedGameSpeed) wire=\(speedWrites())"
+                },
                 verifyAway: {
                     wait("native 50% speed preview missing in \(language.rawValue)") {
                         speedField()?.stringValue == "50" && speedDescription() == "50%"

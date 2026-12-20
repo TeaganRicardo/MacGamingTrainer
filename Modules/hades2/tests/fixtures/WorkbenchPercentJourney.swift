@@ -449,6 +449,9 @@ import SwiftUI
             let mapping = TrainerTimeWarpRow.defaultMapping
             previewNativeSpeedDrag(in: speedWindow, sliderFrame: { speedSlider()?.frame ?? .zero },
                 from: mapping.position(for: 2), to: mapping.position(for: 1),
+                describe: {
+                    "locale=\(language.rawValue) input=\(speedField()?.stringValue ?? "nil") AX=\(speedDescription() ?? "nil") observed=\(model.settings.gameSpeed) wire=\(speedWrites())"
+                },
                 verifyAway: {
                     wait("native 100% speed preview missing in \(language.rawValue)") {
                         speedField()?.stringValue == "100" && speedDescription() == "100%"
