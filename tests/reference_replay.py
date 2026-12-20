@@ -30,7 +30,7 @@ def receipt(reply):
     return fields
 
 
-def run(base):
+def run(base, *, development=False):
     project = base / "checkout"
     module = create_swift_project(project)
     adapter = module / "worker/ReferenceWorker.swift"
@@ -43,7 +43,8 @@ def run(base):
         source.replace(alias, "typealias SelectedWorkerAdapter = ReplayAdapter") + "\n" + fixture.read_text()
     )
     worker = base / "worker"
-    tool(project, "build_swift_worker.py", MODULE_ID, "--output", worker)
+    mode = ("--development",) if development else ()
+    tool(project, "build_swift_worker.py", MODULE_ID, *mode, "--output", worker)
     manifest = module / "module.json"
 
     def session_for(home):
