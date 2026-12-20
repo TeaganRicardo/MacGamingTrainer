@@ -416,6 +416,16 @@ for line in sys.stdin:
         result = state.copy()
         if command == "diagnostics" or params.get("diagnostics"):
             checks = [{"name": "hades.diagnostics.connection", "ok": state["connected"], "detail": "42"}]
+            speed_diagnostics = state.get("speedDiagnosticFixture")
+            if speed_diagnostics is not None:
+                observed = speed_diagnostics == "observed"
+                check = {"id": "speed", "name": "hades.diagnostics.speed", "ok": observed,
+                         "detail": "hades.diagnostics.detail.speedObserved" if observed
+                         else "hades.diagnostics.detail.speedDesired",
+                         "detailArguments": ["1.125", "8"] if observed else ["1.125"]}
+                if not observed:
+                    check["status"] = "unknown"
+                checks.append(check)
             result["diagnostics"] = {"gameID": "hades", "checks": checks, "state": state}
     else:
         if command in ("spawn_reward", "add_trait") and state.get("slowSpawn"):
@@ -1858,6 +1868,53 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 staleWrites.append("replacement target: \(tail(replacementStart)), speed=\(model.settings.number(.gameSpeed))")
             }
             check(staleWrites.isEmpty, "Old speed drag crossed transitions: " + staleWrites.joined(separator: "; "))
+
+            // Mount the real diagnostics view with tokens delivered by the
+            // synthetic worker. Desired and observed factors deliberately differ.
+            do {
+                let diagnosticHost = NSHostingView(rootView: HadesDiagnosticsView(model: model)
+                    .environmentObject(locale).trainerTheme(theme))
+                let diagnosticWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 620),
+                                                styleMask: [.titled], backing: .buffered, defer: false)
+                diagnosticWindow.isReleasedWhenClosed = false
+                diagnosticWindow.contentView = diagnosticHost
+                diagnosticWindow.orderBack(nil)
+                diagnosticWindow.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+                defer { diagnosticWindow.contentView = nil; diagnosticWindow.close() }
+
+                let readStart = commands().count
+                let speedBefore = speedWrites()
+                let cases: [(kind: String, key: String, values: [String], en: String, zh: String)] = [
+                    ("observed", "hades.diagnostics.detail.speedObserved", ["1.125", "8"],
+                     "Desired 112.5% · Applied 800%", "目标 112.5% · 实测 800%"),
+                    ("desired", "hades.diagnostics.detail.speedDesired", ["1.125"],
+                     "Desired 112.5% (not attached)", "目标 112.5%（未附加）"),
+                ]
+                for test in cases {
+                    try modifyState { $0["speedDiagnosticFixture"] = test.kind }
+                    model.runDiagnostics()
+                    wait("diagnostic reply retained its distinct raw factors: " + test.kind) {
+                        !model.busy && model.management.diagnostics.contains {
+                            $0.id == "speed" && $0.detail.key == test.key && $0.detail.arguments == test.values
+                                && $0.status == (test.kind == "observed" ? .passed : .unknown)
+                        }
+                    }
+                    for (language, expected) in [(TrainerPresentationLanguage.en, test.en), (.zhCN, test.zh)] {
+                        locale.language = language
+                        wait("native diagnostics speed detail uses whole percent units: " + language.rawValue + " " + test.kind) {
+                            diagnosticHost.layoutSubtreeIfNeeded()
+                            return nativeAccessibilityControls(diagnosticHost).contains {
+                                $0.text == expected || $0.valueText == expected
+                            }
+                        }
+                    }
+                }
+                check(tail(readStart) == ["diagnostics", "diagnostics"] && speedWrites() == speedBefore,
+                      "displaying or relocalizing speed diagnostics sent a write or an extra command")
+                try modifyState { $0["speedDiagnosticFixture"] = nil }
+                print("hades_speed_diagnostics_bilingual_no_write_ok")
+            }
+
             // Begin the profile request after the monitor has found PID 44.
             // The worker still holds a detached error snapshot about PID 43.
             try modifyState {
