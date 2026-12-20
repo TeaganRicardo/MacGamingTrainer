@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 initial = {"gameSpeed": 1.0, "movementSpeed": 1.125, "damageMultiplier": 2.675, "cellsMultiplier": 1}
 profile = {"gameSpeed": 2.0, "movementSpeed": 1.12, "damageMultiplier": 2.67, "cellsMultiplier": 1}
@@ -23,6 +24,12 @@ for line in sys.stdin:
         feature, value = params["feature"], params["value"]
         assert set(params) == {"feature", "value"} and feature in desired, params
         assert type(value) is (int if feature == "cellsMultiplier" else float), params
+        if feature == "gameSpeed":
+            hold_speed = Path(__file__).with_name("hold-speed")
+            deadline = time.monotonic() + 3
+            while hold_speed.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not hold_speed.exists(), "speed fixture timed out waiting for acknowledgment"
         desired[feature] = value
         result = {"desired": desired}
     elif command == "load_profile":
