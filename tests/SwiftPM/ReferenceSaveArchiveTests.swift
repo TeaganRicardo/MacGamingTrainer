@@ -67,6 +67,41 @@ final class ReferenceSaveArchiveTests: XCTestCase {
         }
     }
 
+    func testMixedManagementReceiptsKeepCompleteWireBodiesAndScope() throws {
+        let wide = UInt64.max
+        let empty = NSNull()
+        let checks: [SaveObject] = [["id": "check", "name": "fixture.check", "ok": true,
+            "detail": "fixture.detail", "detailArguments": ["one"], "opaqueCount": wide]]
+        let profile: SaveObject = ["profiles": [["id": "p", "name": "Fixture", "updatedAt": "now",
+            "future": ["n": wide, "optional": empty]]], "loadedProfile": "Fixture",
+            "shortcuts": ["layoutVersion": 1, "future": [wide, empty]],
+            "connected": true, "dynamic": ["value": 9_007_199_254_740_993 as Int64]]
+        let diagnostic: SaveObject = ["checks": checks, "state": ["wide": wide, "empty": empty],
+            "reportExtension": [wide, empty]]
+        let malformedOptional: SaveObject = ["profiles": [false, empty], "loadedProfile": empty, "shortcuts": "legacy"]
+        let identity = BackendProtocolExpectation(gameID: "reference_fixture", hostProtocolVersion: 1, moduleProtocolVersion: 1)
+        let cases: [(MixedWorkerManagementResponse.Layout, SaveObject)] = [
+            (.profileLoad, profile), (.profileLoad, malformedOptional), (.flatDiagnostics, diagnostic),
+            (.nestedDiagnostics, ["diagnostics": diagnostic, "connected": false, "outside": wide]),
+            (.nestedDiagnostics, ["diagnostics": empty]),
+        ]
+        for (layout, original) in cases {
+            let reply = WorkerReply(original, target: ["kind": "process", "pid": 42])
+            let legacy = try reply.wireResponse.encode(id: "fixture", identity: identity)
+            let typed = try MixedWorkerManagementResponse(reply: reply, layout: layout).encode(id: "fixture", identity: identity)
+            let oldBody = try BackendFiles.json(legacy), newBody = try BackendFiles.json(typed)
+            XCTAssertEqual(try JSONSerialization.data(withJSONObject: oldBody, options: .sortedKeys),
+                           try JSONSerialization.data(withJSONObject: newBody, options: .sortedKeys))
+        }
+        let state = try XCTUnwrap(WorkerReply(["v": wide], target: ["kind": "process", "pid": 42]).errorObservation)
+        XCTAssertEqual(state.fields["v"], .unsigned(wide))
+        guard case .process(42) = state.target else { return XCTFail("Error state lost the process scope.") }
+        let invalid = WorkerReply(["nonfinite": Double.nan])
+        XCTAssertNil(invalid.errorObservation)
+        let deferred = invalid.wireResponse
+        XCTAssertThrowsError(try deferred.encode(id: "fixture", identity: identity))
+    }
+
     func testManagementReceiptKeepsOpaqueRowsAndCommittedWarning() throws {
         try withHome { home in
             let f = try RetentionFixture(home, "typed-management", hot: true, provider: LocalizedBackupName())

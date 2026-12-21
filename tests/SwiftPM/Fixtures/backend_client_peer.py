@@ -21,6 +21,18 @@ for raw in sys.stdin:
         continue
     if game == 'exit':
         sys.exit(7)
+    if game.startswith('mixed-profile-'):
+        assert cmd == 'load_profile'
+        shortcuts = {'layoutVersion': 1, 'future': [18446744073709551615, None, -0.0]}
+        result = {'profiles': [{'id': '', 'name': 'Legacy empty ID', 'updatedAt': ''},
+                               {'id': 'fixture', 'name': 'Fixture', 'updatedAt': 'now'}],
+                  'shortcuts': shortcuts, 'connected': True, 'opaque': {'value': 9007199254740993}}
+        if game.endswith('legacy'):
+            result['shortcuts'] = 'older uninterpreted shortcut value'
+        print(json.dumps({'type':'result', 'id':rid, 'protocolVersion':6, 'moduleProtocolVersion':1,
+                          'gameID':game, 'ok':True, 'targetScope':{'kind':'process','pid':42},
+                          'result':result}), flush=True)
+        continue
     if game.startswith('offline-diagnostics-'):
         assert cmd == 'diagnostics'
         check = {'id':'profile_store', 'name':'profile.label', 'ok':False,

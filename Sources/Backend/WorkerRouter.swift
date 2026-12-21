@@ -16,20 +16,15 @@ final class WorkerRouter {
             hostProtocolVersion: identity.hostProtocolVersion, game: game), target: .independent)
     }
 
-    func errorReply(_ id: String?, _ failure: WorkerFailure, state: WorkerReply? = nil,
+    func errorReply(_ id: String?, _ failure: WorkerFailure, state: WorkerErrorObservation? = nil,
                     terminal: Bool = false) throws -> Data {
         var detail = failure
         if terminal {
             detail.outcomeUnknown = true
             detail.terminal = true
         }
-        var evidence: BackendFields?
-        if let state, JSONSerialization.isValidJSONObject(state.payload) {
-            evidence = try state.payload.mapValues(BackendValue.init)
-        }
-        let target = evidence == nil ? nil : state.map { BackendTargetScope(evidence: $0.target) }
         return try JSONEncoder().encode(BackendResult<BackendFields>(
-            id: id, identity: identity, targetScope: target, state: evidence, outcome: .failure(detail)))
+            id: id, identity: identity, targetScope: state?.target, state: state?.fields, outcome: .failure(detail)))
     }
 
     // Modules also validate IDs for their own adapter receipts.
@@ -56,12 +51,6 @@ final class WorkerRouter {
         }
         numbers(.object(request))
         return data
-    }
-
-    // In-process fixture adapters can still supply their locally constructed
-    // dictionaries. WorkerMain sends only token-aware typed ingress.
-    func route(_ fields: [String: Any]) throws -> Data {
-        try route(BackendInboundRequest(fields: fields.mapValues(BackendValue.init)))
     }
 
     func route(_ request: BackendInboundRequest) throws -> Data {
@@ -96,13 +85,9 @@ final class WorkerRouter {
         do {
             let result: any WorkerResponse
             if command == "hello" { result = hello }
-            else if let wideIntegers, !wideIntegers.exact {
-                // Out-of-range Save edits still need the owning codec's error.
-                var invalid = params.mapValues(\.foundation)
-                wideIntegers.restoreIfInexact(in: &invalid)
-                result = try adapter.dispatch(command, params: invalid, requestID: id)
-            } else {
-                result = try adapter.response(BackendRequest(id: id, command: command, params: params))
+            else {
+                result = try adapter.response(WorkerInvocation(id: id, command: command, params: params,
+                                                              saveIntegerWitness: wideIntegers))
             }
             dispatched = true
             reply = try result.encode(id: id, identity: identity)

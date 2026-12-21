@@ -67,6 +67,7 @@ final class BackendProcess {
         let payload: Data
         let result: [String: Any]?
         let state: [String: Any]?
+        let deferredBody: TrainerJSON.Receipt?
         // Only the raw-message fixture adapter receives the full projection.
         let legacyFields: [String: Any]
     }
@@ -180,9 +181,21 @@ final class BackendProcess {
               completion: @escaping @MainActor @Sendable (SendFailure?) -> Void) {
         switch body {
         case .typed(let parameters):
+            let coreReply = command == "hello" || command.hasPrefix("core.save.")
+            worker?.pipes.preferTypedReceipt(for: coreReply ? id : nil)
             send(preparingFrame: { { try $0.frame(parameters.encode(id, command), id: id) } }, completion: completion)
         case .legacy(let parameters):
-            send(["id": id, "command": command, "params": parameters], completion: completion)
+            worker?.pipes.preferTypedReceipt(for: nil)
+            send(preparingFrame: {
+                // Freeze only the module's opaque fields; the wire envelope
+                // stays typed even for callers that still own object models.
+                let fields = try parameters.mapValues(Self.snapshot)
+                return { channel in
+                    let request = BackendRequest(id: id, command: command,
+                                                 params: try fields.mapValues(BackendValue.init))
+                    return try channel.encode(request)
+                }
+            }, completion: completion)
         }
     }
 
@@ -275,6 +288,13 @@ private final class BackendPipes: Sendable {
     private let maxStdoutBufferBytes: Int
     private let maxStderrBufferBytes: Int
     private let includeLegacyFields: Bool
+    // BackendClient admits one request at a time. This preference only
+    // controls projection, never receipt validation or settlement.
+    private let typedReceiptID = Mutex<Data?>(nil)
+
+    func preferTypedReceipt(for id: String?) {
+        typedReceiptID.withLock { $0 = id.map { Data($0.utf8) } }
+    }
     private let onReceipt: @MainActor @Sendable (BackendProcess.Received) -> Void
     private let onProtocolError: @MainActor @Sendable (String) -> Void
     private let onStderr: @MainActor @Sendable (String) -> Void
@@ -576,11 +596,17 @@ private final class BackendPipes: Sendable {
                           framedID.utf8.elementsEqual(decodedID.utf8) else { return nil }
                     return receipt
                 }
-                // Keep the module compatibility projection on the payload
-                // queue, including for large, deeply nested Save replies.
+                // Keep legacy game projection off the main actor. Core
+                // typed consumers can use the original body without building
+                // a dictionary; an explicit compatibility read still works.
+                let deferProjection = !includeLegacyFields && admitted?.id.map { id in
+                    typedReceiptID.withLock { $0 == Data(id.utf8) }
+                } == true
+                let project = !includeLegacyFields && !deferProjection
                 let receipt = BackendProcess.Received(envelope: admitted, payload: payload,
-                    result: includeLegacyFields ? nil : body.object("result"),
-                    state: includeLegacyFields ? nil : body.object("state"),
+                    result: project ? body.object("result") : nil,
+                    state: project ? body.object("state") : nil,
+                    deferredBody: deferProjection ? body : nil,
                     legacyFields: includeLegacyFields ? body.legacyObject : [:])
                 let decodedAt = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
                 let fileBytes = BackendOperationProfile.enabled ? control?.payloadBytes : nil

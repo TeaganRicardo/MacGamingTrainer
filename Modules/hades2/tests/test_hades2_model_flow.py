@@ -120,11 +120,19 @@ for raw in sys.stdin:
         else:
             print("worker-unscoped-marker", file=sys.stderr, flush=True)
             print(f"MGT-REQUEST {req['id']} diagnostic-marker-{result.get('pid')}", file=sys.stderr, flush=True)
-        result = {'state': result, 'checks': [{
+        connected = result.get('connected') is True
+        checks = [{
             'id': 'process', 'name': 'hades2.diagnostics.check.process',
-            'detail': str(result.get('pid', 'unavailable')), 'ok': result.get('connected') is True,
-            'status': 'passed' if result.get('connected') else 'unknown',
-        }]}
+            'detail': str(result.get('pid', 'unavailable')), 'ok': connected,
+            'status': 'passed' if connected else 'unknown',
+        }]
+        if connected:
+            result['runtimeDiagnostics'] = {'gameSpeedAppliedValue': 1.75}
+            if pathlib.Path(__file__).with_suffix('.diagnostics_speed_error').exists():
+                result['featureErrorPresentations'] = {'gameSpeed': 'fixture.speed.error'}
+            checks.append({'id': 'featureSupport.gameSpeed', 'name': 'fixture.speed.check',
+                           'detail': 'fixture.speed.available', 'ok': True, 'status': 'passed'})
+        result = {'state': result, 'checks': checks}
     if req['command'] == 'late-observation':
         release = pathlib.Path(__file__).with_suffix('.release')
         deadline = time.monotonic() + 5
@@ -1653,6 +1661,20 @@ struct Main {
               && (freshReport["logs"] as? [String: String])?["host.log"]?.contains("replacement diagnostic scope H2") == true
               && discoveryModel.management.diagnostics.first?.detail.key == "7171",
               "the current diagnostic omitted its report or matching log scope")
+        let speedDetail = discoveryModel.management.diagnostics.first { $0.id == "featureSupport.gameSpeed" }?.detail
+        check(speedDetail?.key == "hades2.diagnostics.detail.speedApplied" && speedDetail?.arguments == ["175%"],
+              "typed diagnostics with nonempty state did not install the applied speed receipt")
+        let freshState = freshReport["state"] as? [String: Any]
+        let runtimeDiagnostics = freshState?["runtimeDiagnostics"] as? [String: Any]
+        check(runtimeDiagnostics?["gameSpeedAppliedValue"] as? Double == 1.75,
+              "typed Diagnostics lost opaque export fields")
+        let speedError = discoveryStem.appendingPathExtension("diagnostics_speed_error")
+        try Data().write(to: speedError)
+        discoveryModel.runDiagnostics()
+        waitFor("typed diagnostics speed error settled") { !discoveryModel.busy }
+        check(discoveryModel.management.diagnostics.first { $0.id == "featureSupport.gameSpeed" }?.detail.key ==
+              "fixture.speed.available", "typed diagnostics displayed a cached applied speed despite an error")
+        try FileManager.default.removeItem(at: speedError)
         let targetLogs = freshReport["logs"] as! [String: String]
         let targetManifest = try JSONSerialization.jsonObject(with: Data(targetLogs["manifest.json"]!.utf8)) as! [String: Any]
         let bufferedA = try String(contentsOf: oldBundle.appendingPathComponent("backend.log"), encoding: .utf8)
