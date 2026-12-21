@@ -1875,8 +1875,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 // Production Refresh replaces the report in the same
                 // mounted Diagnostics view (the sheet stays presented).
                 let diagnosticHost = NSHostingView(rootView: HadesDiagnosticsView(model: model)
-                    .environmentObject(locale).trainerTheme(theme)
-                    .transaction { $0.disablesAnimations = true; $0.animation = nil })
+                    .environmentObject(locale).trainerTheme(theme))
                 let diagnosticWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 620),
                                                 styleMask: [.titled], backing: .buffered, defer: false)
                 diagnosticWindow.isReleasedWhenClosed = false
@@ -1887,6 +1886,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
 
                 let readStart = commands().count
                 let speedBefore = speedWrites()
+                var reportGeometry: [String: [CGFloat]] = [:]
                 let cases: [(kind: String, key: String, values: [String], en: String, zh: String)] = [
                     ("observed", "hades.diagnostics.detail.speedObserved", ["1.125", "8"],
                      "Desired 112.5% · Applied 800%", "目标 112.5% · 实测 800%"),
@@ -1904,7 +1904,12 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     }
                     for (language, expected) in [(TrainerPresentationLanguage.en, test.en), (.zhCN, test.zh)] {
                         locale.language = language
+                        let otherLanguage = language == .en ? test.zh : test.en
+                        let labels = language == .en
+                            ? ["Hades Connection", "Game Speed Observation", "Done"]
+                            : ["Hades 连接", "游戏速度观察", "完成"]
                         var lastSpeedTexts: [String]?
+                        var geometry: [CGFloat]?
                         wait("native diagnostics speed detail uses whole percent units: " + language.rawValue + " " + test.kind) {
                             diagnosticHost.layoutSubtreeIfNeeded()
                             let controls = nativeAccessibilityControls(diagnosticHost)
@@ -1924,8 +1929,26 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                                 FileHandle.standardError.write(Data(message.utf8))
                                 lastSpeedTexts = speedTexts
                             }
-                            return visibleText.contains(expected)
-                                && (test.kind == "observed" || !visibleText.contains { $0.contains("800%") })
+                            guard visibleText.contains(expected), !visibleText.contains(otherLanguage),
+                                  test.kind == "observed" || !visibleText.contains(where: { $0.contains("800%") })
+                            else { return false }
+                            let frames = (labels + [expected]).compactMap { label in
+                                controls.first {
+                                    ($0.text == label || $0.valueText == label) && !$0.frame.isEmpty
+                                }?.frame
+                            }
+                            guard frames.count == 4 else { return false }
+                            // Text width may change with the copy, but the row,
+                            // text baseline/height and adjacent controls do not.
+                            geometry = frames.flatMap { [$0.minX, $0.minY, $0.height] }
+                            return true
+                        }
+                        let current = geometry!
+                        if let baseline = reportGeometry[language.rawValue] {
+                            check(zip(current, baseline).allSatisfy { abs($0.0 - $0.1) <= 1 },
+                                  "updating a speed diagnostic shifted the original sheet layout")
+                        } else {
+                            reportGeometry[language.rawValue] = current
                         }
                     }
                 }
