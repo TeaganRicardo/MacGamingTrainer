@@ -53,6 +53,68 @@ shared-edit and ready-worker workloads on one post-#1728 revision. Compare
 successful equivalent shards separately; queue time, skipped jobs and
 cancelled attempts are not successful test durations.
 
+## Product archive comparison (#1744)
+
+On 2026-12-21 (UTC), both build paths used the same clean detached source revision:
+[`13f1a13cd39023a363745f539f8f2d42fa63628f`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/13f1a13cd39023a363745f539f8f2d42fa63628f).
+The comparison used one Apple-silicon Mac, Xcode 27.3 (27C47), macOS SDK 27.3 and separate output directories. For each selection, run `./build.sh <selection>` and `./build.sh --swiftpm <selection>` with distinct `MGT_BUILD_OUTPUT_DIR` values. Use `all`, `hades2`, `hades`, `deadcells` or `dave_the_diver` as the selection.
+
+Each ZIP was created and checked from a fresh extraction by
+[`Tools/verify_module_build.py`](../../Tools/verify_module_build.py), using
+`--dist-dir`, `--archive`, `--linked-sdk 27.3`, `--require-python-free` and
+`--require-lldb-free`. Each archive was then independently extracted and verified with
+`codesign --verify --deep --strict --all-architectures`. These are ad-hoc signatures;
+neither Developer ID nor notarization was tested. No executable was launched and
+no worker-probe flag was used.
+
+| Selection | Direct ZIP | SwiftPM ZIP | Byte-matched non-Mach-O files per ZIP | Mach-O files per ZIP |
+| --- | --- | --- | ---: | ---: |
+| Unified (four modules) | Pass | Pass | 43 | 11 |
+| Hades II diagnostic | Pass | Pass | 17 | 5 |
+| Hades I diagnostic | Pass | Pass | 17 | 3 |
+| Dead Cells diagnostic | Pass | Pass | 17 | 3 |
+| Dave the Diver diagnostic | Pass | Pass | 13 | 3 |
+
+Archive layout, file modes, bundle names, Info.plist and resource bytes,
+architecture slices, linked SDK and minimum macOS matched. The resource byte
+comparison excludes generated signature envelopes. App and Worker signing
+identities and entitlements matched; so did dylib entitlements and the set of
+linked dependencies. **The archives and the complete linker metadata are not
+identical:**
+
+- The 13 App/Worker executable slices add a relative `@loader_path` rpath under
+  SwiftPM and record the same dependencies in a different load order. No linked
+  dependency in those slices used `@rpath`. This is a static observation, not
+  evidence of runtime equivalence.
+- The 16 dylib slices had the same filename component but different temporary
+  build roots in their own `LC_ID_DYLIB` and different automatically generated
+  ad-hoc signing identifier suffixes. A dylib's own ID is not a load dependency;
+  both build paths show this temporary-path variation.
+
+SHA-256 receipts for this run (not expected to repeat on rebuild):
+
+```text
+all-direct.zip             1d3e877e55f51d7d69ba97ed015909c89412f86dbd270d73d83c29b5f8a73e90
+all-swiftpm.zip            ad5aa79a72e153756c1c2961085dc5de79dc68568cefbf01dedc20894d9ecd97
+hades2-direct.zip          45435e496aa5ea3c7ef05c588ee55c8f481696f75e3652d40a08205e11c0b1c5
+hades2-swiftpm.zip         c270278c4e3b9ea540c6a3e1f8f81a773924425a952c6123308d228bd91cd5ef
+hades-direct.zip           6c3137d6e20d7aa22da04c21f8bfa4d3b71670db9a44a1d3de4f617595ebca95
+hades-swiftpm.zip          c32b74b6e1fae6bf89eb4252ed3e7859c7f8ea413d97d4fc7d7bf861039c5f3c
+deadcells-direct.zip       61d45f8d6f8fed5350de727629311501db77bdcf1b57fb4fd372406c0b6562bc
+deadcells-swiftpm.zip      0b947798f433455370f22c185771a1e41adae16bcbbd7535f925bd174f070c30
+dave_the_diver-direct.zip  d8a78b7118b434a417c1abddbaf50f749abbf11f10b2a8f118791da99859a729
+dave_the_diver-swiftpm.zip 3ab48bd1f6f92a41704c1425cdb7978a138d285280424a0579839b7d465d3412
+```
+
+This is local same-SHA evidence. The separate
+[hosted App receipt](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50695905811/job/156433714030)
+verified a four-module **direct** ZIP on SDK 27.2; it is not a SwiftPM pair.
+[Issue #1744](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1744)
+remains open. Runtime acceptance for the SwiftPM packages has not been run,
+the link metadata differences remain to be resolved or explicitly accepted,
+and the default is still the direct builder. This comparison does not retire
+the remaining custom compiler paths or establish CI time savings.
+
 ## Reproduce the offline run
 
 Use the [Reference prerequisites](../../ContractFixtures/reference_module/README.md) and a clean checkout. The benchmark is opt-in, not a discovered test. It installs the Swift Reference template in a disposable copy, edits only the copy, checks actual Swift driver inputs and verifies readbacks. No App, game, live process or user data is required.
