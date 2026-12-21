@@ -508,6 +508,8 @@ final class Hades2TrainerModel: TrainerHostModel {
 
     private func applyBackendPayload(_ payload: [String: Any], profileEntries: [TrainerProfileEntry]?,
                                           profileShortcuts: [String: Any]? = nil) {
+        let speedWasAdmitted = admitsHeldSpeedShortcut
+        defer { invalidateHeldSpeedShortcuts(ifAdmissionWas: speedWasAdmitted) }
         if let checks = payload["checks"] as? [[String: Any]] {
             installDiagnostics(checks.compactMap(TrainerDiagnosticCheck.decode), report: payload)
             return
@@ -600,9 +602,11 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     private func applyBackendStatus(_ status: TrainerBackendStatus) {
+        let speedWasAdmitted = admitsHeldSpeedShortcut
         backendStatus = status
         backendAccess = BackendAccess(status)
         busy = status.busy
+        invalidateHeldSpeedShortcuts(ifAdmissionWas: speedWasAdmitted)
         projectRequests()
         notices.observe(status)
     }

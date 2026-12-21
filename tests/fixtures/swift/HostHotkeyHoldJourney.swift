@@ -109,13 +109,27 @@ enum HostHotkeyHoldJourney {
 
         precondition(edge(down, 2) == noErr)
         waitFor("disablement episode did not start") { peer.writes.count == 6 }
+        // No timer can sample the transient disabled state: the same
+        // synchronous event disables, restores, and releases the receipt.
         peer.enabled = false
-        peer.acknowledge()
-        pump()
+        adapter.invalidateHold(2)
         peer.enabled = true
+        peer.acknowledge()
+        precondition(edge(down, 2) == noErr) // an old repeated down before key-up
         pump()
         precondition(peer.writes.count == 6, "old hold resumed after disablement")
         precondition(edge(up, 2) == noErr)
+
+        // An old quick tap awaiting main-queue dispatch must also be retired.
+        // The barrier runs after dispatch even if a loaded runner delays it.
+        precondition(edge(down, 2) == noErr && edge(up, 2) == noErr)
+        peer.enabled = false
+        adapter.invalidateHold(2)
+        peer.enabled = true
+        var queuedTapDrained = false
+        DispatchQueue.main.async { queuedTapDrained = true }
+        waitFor("queued tap did not cross main-queue barrier") { queuedTapDrained }
+        precondition(peer.writes.count == 6, "old queued tap reached the restored owner")
 
         peer.enabled = false
         precondition(edge(down, 1) == noErr)

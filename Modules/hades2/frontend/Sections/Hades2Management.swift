@@ -132,11 +132,18 @@ extension Hades2TrainerModel {
         TrainerHotkeyFeedbackPlayer.play(.rejected)
     }
 
+    var admitsHeldSpeedShortcut: Bool {
+        canEditDesired && (!connected || settings.featureSupport["gameSpeed"] == true)
+    }
+
+    func invalidateHeldSpeedShortcuts(ifAdmissionWas previous: Bool) {
+        if previous, !admitsHeldSpeedShortcut { management.hotkeys?.invalidateHeldPresses() }
+    }
+
     private func heldSpeedShortcut(_ action: ShortcutAction) -> TrainerHeldHotkey? {
         guard action.isSpeedAdjustment else { return nil }
         return TrainerHeldHotkey(owner: { [weak self] in
-            guard let self, !self.exiting, self.canEditDesired,
-                  (!self.connected || self.settings.featureSupport["gameSpeed"] == true),
+            guard let self, self.admitsHeldSpeedShortcut,
                   self.speedShortcutTarget(action) != self.settings.gameSpeed else { return nil }
             return self.editGeneration
         }, step: { [weak self] receipt in
