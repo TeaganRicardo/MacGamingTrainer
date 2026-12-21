@@ -9,7 +9,7 @@
     "sharedNumericEditorInventory": {
       "HadesBoonLifecycle.swift": {"TrainerNumberField": 1},
       "Sections/HadesHeroValues.swift": {"TrainerPercentField": 1},
-      "Sections/HadesShortcutActions.swift": {"TrainerPercentField": 1},
+      "Sections/HadesShortcutActions.swift": {"TrainerPercentField": 5},
       "Sections/HadesWorkbenchPercent.swift": {"TrainerPercentField": 3},
       "Views/HadesBoonAcquisitionPanel.swift": {"TrainerNumberField": 2},
       "Views/HadesCommonControlsSection.swift": {"TrainerPercentField": 3, "TrainerTimeWarpRow": 2},

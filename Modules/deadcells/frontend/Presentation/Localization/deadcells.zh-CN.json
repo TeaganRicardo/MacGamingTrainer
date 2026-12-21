@@ -1,9 +1,11 @@
 {
   "schemaVersion": 1,
   "entries": {
+    "deadcells.diagnostics.connection.speedTarget": "{0} · 游戏速度目标 {1}",
     "deadcells.section.values": "数值调整",
     "deadcells.section.common": "常用功能",
     "deadcells.section.management": "游戏管理",
+    "deadcells.shortcut.speedTarget": "游戏速度目标：{0}",
     "deadcells.vital.health": "生命",
     "deadcells.metric.cells": "细胞",
     "deadcells.metric.gold": "金币",
