@@ -208,7 +208,9 @@ final class VoiceOverSpeechTests: XCTestCase {
         } while Date() < deadline
         if let anchor, let last = heard.last, last.localizedCaseInsensitiveContains(anchor) {
             var leftText = false
-            let end = Date().addingTimeInterval(20)
+            // Each hosted speech move can take several seconds. Leave time
+            // to cross the unit and shortcut labels before the native slider.
+            let end = Date().addingTimeInterval(45)
             for _ in 0..<18 where Date() < end {
                 if !leftText, let utterance = heard.last, utterance.localizedCaseInsensitiveContains("in text") {
                     leftText = true
