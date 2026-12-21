@@ -335,27 +335,35 @@ extension BackendRequest where Parameters == BackendFields {
         }
         guard params.values.contains(where: needsKind) else { return bytes }
 
-        var tokens = [Range<Int>]()
-        let indexed = try TrainerJSON.object(with: bytes, numberRange: { tokens.append($0) }) { _ in
-            NSNumber(value: tokens.count)
-        } as! [String: Any]
+        let index = try TrainerJSON.indexEncodedNumbers(bytes)
+        func indexMismatch() -> NSError { BackendFileChannel.failure("Encoded request did not match its number index.") }
+        guard case .object(let envelope) = index.root.nodes[0], let parameters = envelope["params"] else {
+            throw indexMismatch()
+        }
         var offsets = [Int]()
-        func visit(_ value: BackendValue, _ field: Any) {
+        var pending: [(BackendValue, Int)] = [(.object(params), parameters)]
+        while let (value, node) = pending.popLast() {
+            let field = index.root.nodes[node]
             switch value {
             case .real:
-                let range = tokens[(field as! NSNumber).intValue]
+                guard case .number(let slot) = field, index.ranges.indices.contains(slot) else { throw indexMismatch() }
+                let range = index.ranges[slot]
                 if !bytes[range].contains(where: { $0 == 46 || $0 == 69 || $0 == 101 }) {
                     offsets.append(range.upperBound)
                 }
             case .array(let items):
-                for (item, slot) in zip(items, field as! [Any]) { visit(item, slot) }
+                guard case .array(let slots) = field, slots.count == items.count else { throw indexMismatch() }
+                pending.append(contentsOf: zip(items, slots))
             case .object(let fields):
-                let slots = field as! [String: Any]
-                for (key, item) in fields { visit(item, slots[key]!) }
+                guard case .object(let slots) = field, slots.count == fields.count else { throw indexMismatch() }
+                for (key, item) in fields {
+                    guard let child = slots[key] else { throw indexMismatch() }
+                    pending.append((item, child))
+                }
             default: break
             }
         }
-        visit(.object(params), indexed["params"]!)
+        guard !offsets.isEmpty else { return bytes }
         var output = Data()
         var start = 0
         for end in offsets.sorted() {

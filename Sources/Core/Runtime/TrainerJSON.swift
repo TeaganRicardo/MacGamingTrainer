@@ -47,7 +47,7 @@ package enum TrainerJSON {
     }
 
     package static func requestPreservingWideNumbers(with data: Data) throws -> Any {
-        try materialize(data, rejectTrailingCommas: true, uniqueKeys: false, numberRange: nil) { token in
+        try materialize(data, rejectTrailingCommas: true, uniqueKeys: false) { token in
             if token == "-0" { return NSNumber(value: 0) }
             if let value = Int64(token) { return NSNumber(value: value) }
             if let value = UInt64(token) { return NSNumber(value: value) }
@@ -58,22 +58,18 @@ package enum TrainerJSON {
     }
 
     package static func object(with data: Data, rejectTrailingCommas: Bool = false,
-                       numberRange: ((Range<Int>) -> Void)? = nil, uniqueKeys: Bool = false,
-                       number: (String) -> NSNumber?) throws -> Any {
-        try materialize(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: uniqueKeys,
-                        numberRange: numberRange) { number($0) }
+                       uniqueKeys: Bool = false, number: (String) -> NSNumber?) throws -> Any {
+        try materialize(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: uniqueKeys) { number($0) }
     }
 
     private static func materialize(_ data: Data, rejectTrailingCommas: Bool, uniqueKeys: Bool,
-                                    numberRange: ((Range<Int>) -> Void)?,
                                     number: (String) -> Any?) throws -> Any {
         var numbers = [Any]()
-        let rewritten = try rewriteNumbers(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: uniqueKeys) { token, range in
+        let rewritten = try rewriteNumbers(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: uniqueKeys) { token, _ in
             guard let value = number(token) else {
                 throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
             }
             let slot = numbers.count
-            numberRange?(range)
             numbers.append(value)
             return slot
         }
@@ -133,7 +129,64 @@ package enum TrainerJSON {
         return tokens
     }
 
+    /// A structural index for our own JSONEncoder output. Numeric values in
+    /// this temporary document are token ordinals, not the original numbers.
+    package struct NumberIndex: Decodable {
+        package enum Node {
+            case number(Int), object([String: Int]), array([Int]), scalar
+        }
+
+        package let nodes: [Node]
+
+        private struct Key: CodingKey {
+            let stringValue: String
+            var intValue: Int? { nil }
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { return nil }
+        }
+
+        package init(from decoder: Decoder) throws {
+            // Deep save requests must also work on the bounded writer stack.
+            // Decode each child through an iterative worklist, not recursively.
+            var nodes: [Node] = [.scalar]
+            var pending = [(decoder, 0)]
+            func addNode(_ child: Decoder) -> Int {
+                let slot = nodes.count
+                nodes.append(.scalar)
+                pending.append((child, slot))
+                return slot
+            }
+            while let (current, slot) = pending.popLast() {
+                let scalar = try current.singleValueContainer()
+                if let ordinal = try? scalar.decode(Int.self) {
+                    nodes[slot] = .number(ordinal)
+                } else if let object = try? current.container(keyedBy: Key.self) {
+                    let keys = object.allKeys
+                    var children = [String: Int](minimumCapacity: keys.count)
+                    for key in keys { children[key.stringValue] = addNode(try object.superDecoder(forKey: key)) }
+                    nodes[slot] = .object(children)
+                } else if var array = try? current.unkeyedContainer() {
+                    var children = [Int]()
+                    while !array.isAtEnd { children.append(addNode(try array.superDecoder())) }
+                    nodes[slot] = .array(children)
+                }
+            }
+            self.nodes = nodes
+        }
+    }
+
+    package static func indexEncodedNumbers(_ data: Data) throws -> (root: NumberIndex, ranges: [Range<Int>]) {
+        var ranges = [Range<Int>]()
+        let indexed = try rewriteNumbers(data, rejectTrailingCommas: true, uniqueKeys: false, bareIndices: true) { _, range in
+            let slot = ranges.count
+            ranges.append(range)
+            return slot
+        }
+        return (try JSONDecoder().decode(NumberIndex.self, from: indexed), ranges)
+    }
+
     private static func rewriteNumbers(_ data: Data, rejectTrailingCommas: Bool, uniqueKeys: Bool,
+                                       bareIndices: Bool = false,
                                        indexNumber: (String, Range<Int>) throws -> Int) throws -> Data {
         let bytes = Array(data)
         var result: [UInt8] = []
@@ -170,7 +223,9 @@ package enum TrainerJSON {
                 // Every original string/key gets a prefix, so the unprefixed
                 // numeric witness key cannot collide with user content.
                 stringStart = index; keyHasEscape = false
-                inString = true; result.append(contentsOf: [34, 115, 58]); index += 1
+                inString = true; result.append(34)
+                if !bareIndices { result.append(contentsOf: [115, 58]) }
+                index += 1
             } else if byte == 45 || (48...57).contains(byte) {
                 let start = index
                 while index < bytes.count {
@@ -184,7 +239,8 @@ package enum TrainerJSON {
                     throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
                 }
                 let slot = try indexNumber(token, start..<index)
-                result.append(contentsOf: "{\"n\":\"\(slot)\"}".utf8)
+                if bareIndices { result.append(contentsOf: String(slot).utf8) }
+                else { result.append(contentsOf: "{\"n\":\"\(slot)\"}".utf8) }
             } else {
                 if uniqueKeys {
                     switch byte {
