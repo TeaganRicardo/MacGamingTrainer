@@ -20,7 +20,8 @@ from cheat_catalog_contract import catalog_rows_contract  # noqa: E402
 from deadcells_flow_journey_budgets import JOURNEY_BUDGETS  # noqa: E402
 from fixtures.offline_contract import DEFAULTS  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
-from swift_test_compiler import compile_swift_test, main_actor_entrypoint  # noqa: E402
+from swift_fixture_layout import main_actor_entrypoint  # noqa: E402
+from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
 
 JOURNEY = r"""
 func fail(_ message: String) -> Never {
@@ -672,7 +673,8 @@ def main() -> None:
                             "    @ObservationIgnored var testDecodedOfflineDiagnostics = false\n\n" + header)
             .replace(applied, "        testDecodedProfiles.append(reply.command)\n" + applied)
             .replace(diagnostics, "            testDecodedOfflineDiagnostics = true\n" + diagnostics))
-        compile_swift_test(
+        build_offline_fixture(
+            "deadcells_model_flow",
             games=("deadcells",),
             patched={model: patched_model},
             harness_sources=[

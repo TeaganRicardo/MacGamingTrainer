@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 from manifest_contract import HOST_PROTOCOL_VERSION
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from swift_test_compiler import compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
 
 from hades_journey_budgets import JOURNEY_BUDGETS
 
@@ -1561,7 +1561,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         shutil.copy2(ROOT / "Resources/Localization" / f"{language}.lproj" / "Host.strings", destination / "Host.strings")
     binary = root / "fixture"
     patched, instrumentation = instrument_observation(root)
-    compile_swift_test(games=("hades",), patched=patched, instrumentation=instrumentation, harness_sources=[
+    build_offline_fixture("hades_workbench_availability", games=("hades",), patched=patched,
+                          instrumentation=instrumentation, harness_sources=[
         ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
         ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
         ROOT / "tests/fixtures/swift/NativeAccessibility.swift",

@@ -8,7 +8,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 from generate_module_commands import render_commands
-from swift_test_compiler import compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
 
 
 HARNESS = r"""
@@ -55,7 +55,7 @@ def check_live_world_routing():
         binary = work / "world"
         core = ROOT / "Sources/Core/Runtime"
         backend = ROOT / "Sources/Backend"
-        compile_swift_test(modules=[], output=binary, harness_sources=[
+        build_offline_fixture("hades2_world_actions_not_durable", modules=[], output=binary, harness_sources=[
             core / "BackendWire.swift", core / "TrainerJSON.swift", backend / "WorkerAdapter.swift",
             backend / "State/BackendFiles.swift", ROOT / "Modules/hades2/worker/Hades2CommandValidation.swift",
             binding, main,

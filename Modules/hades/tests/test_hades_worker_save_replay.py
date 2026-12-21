@@ -23,7 +23,8 @@ from hades_worker_save_progress import exercise as progress
 from hades_worker_save_reward import exercise as reward
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from manifest_contract import GameModuleManifest, HOST_PROTOCOL_VERSION
-from swift_test_compiler import compile_swift_test, portable_runtime_core_module
+from swift_fixture_layout import portable_runtime_core_module
+from swiftpm_offline_fixture import build_offline_fixture
 
 
 def host_receipts(worker, host, root):
@@ -168,7 +169,7 @@ def main(*, workspace_only=False):
         linux = sys.platform == "linux"
         flags = ("-I", ROOT / "Native/LinuxWorker", "-I", ROOT / "tests/fixtures/linux_compression",
                  "-Xlinker", "-l:liblz4.so.1") if linux else ()
-        compile_swift_test(modules=[], flags=flags, output=binary, harness_sources=[
+        build_offline_fixture("hades_save_replay", modules=[], flags=flags, output=binary, harness_sources=[
             *(runtime / f"{name}.swift" for name in ("TrainerJSON", "BackendWire", "TrainerTargetExecutable")),
             backend / "WorkerAdapter.swift", backend / "WorkerSave.swift", backend / "WorkerMain.swift",
             backend / "WorkerRouter.swift",
@@ -189,8 +190,8 @@ def main(*, workspace_only=False):
             fixtures / "SaveWorkspaceRecoveryProbe.swift",
             fixtures / "SaveReplayMain.swift",
         ])
-        compile_swift_test(modules=[portable_runtime_core_module(ROOT)], output=host,
-                           harness_sources=[fixtures / "HadesSaveReceiptHost.swift"])
+        build_offline_fixture("hades_save_receipt_host", modules=[portable_runtime_core_module(ROOT)],
+                              output=host, harness_sources=[fixtures / "HadesSaveReceiptHost.swift"])
         failures = []
         exercise_unbound(binary, root)
         for case in ((workspace,) if workspace_only else (progress, reward, codec, deep, workspace, readonly_scope)):

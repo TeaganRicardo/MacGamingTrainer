@@ -65,9 +65,11 @@ from swift_fixture_layout import (
     SwiftCompilerError,
     SwiftModule,
     _harness_layout_and_resources,
+    _patch_modules,
     harness_layout,
     main_actor_entrypoint,
     portable_runtime_core_module,
+    resolve_swiftc,
 )
 
 CACHE_FORMAT_VERSION = 3
@@ -213,14 +215,6 @@ def probe_toolchain(
 
 
 probe_toolchain.cache_clear = _probe_toolchain_cached.cache_clear
-
-
-def resolve_swiftc(swiftc: str | None = None) -> str:
-    """Return a working swiftc executable path or abort cleanly."""
-    candidate = swiftc or shutil.which("swiftc")
-    if not candidate:
-        raise SystemExit("swiftc required")
-    return candidate
 
 
 def _file_sha256(path: Path) -> str:
@@ -561,38 +555,6 @@ def _write_harness_shims(
         target.write_text("".join(f"@testable import {module}\n" for module in modules) + text, encoding="utf-8")
         shimmed.append(target)
     return shimmed
-
-
-def _patch_modules(
-    library: Sequence[SwiftModule],
-    patched: Mapping[Path, Path],
-    instrumentation: Mapping[str, Sequence[Path]],
-) -> tuple[SwiftModule, ...]:
-    """Replace product files with patched copies and add instrumentation files.
-
-    Every patched file and instrumented module must be part of the harness, so
-    a moved file fails loudly instead of silently compiling the original.
-    """
-    replacements = {Path(original).resolve(): Path(copy) for original, copy in patched.items()}
-    unused = set(replacements)
-    result = []
-    for module in library:
-        sources = []
-        private = module.private or bool(instrumentation.get(module.name))
-        for path in module.sources:
-            replacement = replacements.get(path.resolve())
-            if replacement is not None:
-                unused.discard(path.resolve())
-                private = True
-            sources.append(replacement or path)
-        sources += [Path(path) for path in instrumentation.get(module.name, ())]
-        result.append(SwiftModule(module.name, tuple(sources), module.dependencies, private=private))
-    if unused:
-        raise SwiftCompilerError(f"patched files are not compiled by this harness: {sorted(map(str, unused))}")
-    unknown = set(instrumentation) - {module.name for module in library}
-    if unknown:
-        raise SwiftCompilerError(f"instrumented modules are not compiled by this harness: {sorted(unknown)}")
-    return tuple(result)
 
 
 def compile_swift_test(

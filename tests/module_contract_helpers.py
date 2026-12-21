@@ -311,7 +311,8 @@ def _fixture_arguments(source: str, constructor: str, label: str) -> list[str]:
 def verify_command_swift_flags(
     swift_module_name: str, swift_sources: list[Path], checks_swift: str, *, root: Path = ROOT
 ) -> None:
-    from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test, portable_runtime_core_module, resolve_swiftc
+    from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule, portable_runtime_core_module, resolve_swiftc
+    from swiftpm_offline_fixture import build_offline_fixture
 
     swiftc = resolve_swiftc()
     with tempfile.TemporaryDirectory(prefix="mgt-cmd-swift-") as tmp:
@@ -319,7 +320,8 @@ def verify_command_swift_flags(
         main = work / "main.swift"
         main.write_text(checks_swift, encoding="utf-8")
         binary = work / "cmd-contract-check"
-        compile_swift_test(
+        build_offline_fixture(
+            "command_swift_flags",
             modules=[
                 portable_runtime_core_module(root),
                 SwiftModule(swift_module_name, swift_sources, (SWIFT_CORE_MODULE,)),

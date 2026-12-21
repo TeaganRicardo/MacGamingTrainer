@@ -8,7 +8,7 @@ from pathlib import Path
 
 from hades2_panels_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from swift_test_compiler import SWIFT_CORE_MODULE
+from swift_fixture_layout import SWIFT_CORE_MODULE
 
 MODULE = Path(__file__).resolve().parents[2]
 MODULE_PROTOCOL = str(json.loads((MODULE / "module.json").read_text(encoding="utf-8"))["protocolVersion"])

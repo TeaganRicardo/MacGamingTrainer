@@ -4,7 +4,8 @@ MGT_NATIVE_NUMERIC_COVERAGE = ("native.reference_fixture_session_integration", "
 from macos_fixture_policy import launch_fixture, FixtureWorker
 from cheat_catalog_contract import catalog_rows_contract
 from core_journey_budgets import JOURNEY_BUDGETS
-from swift_test_compiler import compile_swift_test, main_actor_entrypoint
+from swift_fixture_layout import main_actor_entrypoint
+from swiftpm_offline_fixture import build_offline_fixture
 from reference_module_project import MODULE_ID, create_swift_project, stage_project, swift_source, tool
 import json
 import os
@@ -1090,7 +1091,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
     main_swift.write_text(harness + contract + main_actor_entrypoint(journey), encoding="utf-8")
     binary = project / "reference_fixture_session_test"
 
-    compile_swift_test(
+    build_offline_fixture(
+        "reference_fixture_session_integration",
         games=("reference_fixture",),
         checkout=project,
         harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift", main_swift],

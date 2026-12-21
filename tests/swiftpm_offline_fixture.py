@@ -6,7 +6,7 @@ package, and SwiftPM owns compiler artifacts and incremental invalidation.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -24,6 +24,8 @@ from swift_fixture_layout import (
     SWIFT_PACKAGE_NAME,
     SwiftModule,
     _harness_layout_and_resources,
+    _patch_modules,
+    resolve_swiftc,
 )
 
 RUNNER = "TrainerTestHarness"
@@ -33,9 +35,7 @@ WHOLE_MODULE = ("-whole-module-optimization", "-num-threads", str(max(1, min(os.
 
 def _driver(swiftc: str | None) -> tuple[Path, dict[str, str], str]:
     env = dict(os.environ)
-    compiler = swiftc or shutil.which("swiftc")
-    if not compiler:
-        raise SystemExit("swiftc required")
+    compiler = resolve_swiftc(swiftc)
     # Keep the same installation even when the driver was selected explicitly.
     swift = Path(compiler).absolute().with_name("swift")
     if not swift.is_file():
@@ -74,13 +74,21 @@ def _swift_strings(strings: Sequence[str]) -> str:
 
 
 def _target(name: str, dependencies: Sequence[str], files: Sequence[str], flags: Sequence[str]) -> str:
-    settings = tuple(str(flag) for flag in flags)
+    settings = []
+    linker = []
+    arguments = iter(str(flag) for flag in flags)
+    for argument in arguments:
+        if argument == "-Xlinker":
+            linker.append(next(arguments))
+        else:
+            settings.append(argument)
+    link_settings = f", linkerSettings: [.unsafeFlags({_swift_strings(linker)})]" if linker else ""
     kind = "executableTarget" if name == RUNNER else "target"
     target_name = _swift_strings([name])[1:-1]
     return (
         f".{kind}(name: {target_name}, dependencies: {_swift_strings(dependencies)}, "
         f"path: {target_name}, sources: {_swift_strings(files)}, "
-        f"swiftSettings: [.unsafeFlags({_swift_strings(settings)})])"
+        f"swiftSettings: [.unsafeFlags({_swift_strings(settings)})]{link_settings})"
     )
 
 
@@ -109,8 +117,8 @@ def _stage(folder: Path, sources: Sequence[Path], imports: Sequence[str] = ()) -
 
 
 @contextmanager
-def _graph_root(signature: str):
-    if os.environ.get("MGT_SWIFT_TEST_CACHE", "1").strip().lower() in {"0", "false", "no", "off"}:
+def _graph_root(signature: str, *, private: bool):
+    if private or os.environ.get("MGT_SWIFT_TEST_CACHE", "1").strip().lower() in {"0", "false", "no", "off"}:
         with tempfile.TemporaryDirectory(prefix="mgt-offline-swiftpm-") as case:
             yield Path(case)
         return
@@ -129,7 +137,12 @@ def build_offline_fixture(
     harness_sources: Sequence[Path],
     output: Path,
     games: Sequence[str] = (),
+    checkout: Path = ROOT,
     modules: Sequence[SwiftModule] | None = None,
+    patched: Mapping[Path, Path] | None = None,
+    instrumentation: Mapping[str, Sequence[Path]] | None = None,
+    diagnostic_fixture: Path | None = None,
+    private: bool = False,
     flags: Sequence[str] = ("-parse-as-library",),
     support_flags: Sequence[str] | None = None,
     swiftc: str | None = None,
@@ -137,15 +150,18 @@ def build_offline_fixture(
 ) -> Path:
     """Build an offline executable and place it at the driver's original path."""
     swift, env, sdk = _driver(swiftc)
-    # This graph only replaces the static fixture path. Source patches, custom
-    # toolchain diagnostics, and alternate checkouts remain outside this batch.
     if modules is not None and games:
         raise ValueError("explicit fixture modules replace the game layout")
     with tempfile.TemporaryDirectory(prefix="mgt-offline-swift-layout-") as tmp:
         if modules is None:
-            library, resources = _harness_layout_and_resources(games, Path(tmp))
+            library, resources = _harness_layout_and_resources(games, Path(tmp), checkout=checkout)
         else:
             library, resources = tuple(modules), []
+        if patched or instrumentation:
+            library = _patch_modules(library, patched or {}, instrumentation or {})
+        # Do not retain patched support or alternate checkout contents in the
+        # checkout-wide fixture cache.
+        private = private or Path(checkout).resolve() != ROOT.resolve() or any(m.private for m in library)
         library_flags = _support_flags(flags if support_flags is None else support_flags)
         signature = hashlib.sha256(json.dumps([
             str(swift), env.get("DEVELOPER_DIR", ""), sdk, sys.platform,
@@ -155,7 +171,7 @@ def build_offline_fixture(
             list(map(str, library_flags)),
             "" if library else profile,
         ]).encode()).hexdigest()[:20]
-        with _graph_root(signature) as root:
+        with _graph_root(signature, private=private) as root:
             package = root / SWIFT_PACKAGE_NAME
             package.mkdir(exist_ok=True)
             names = []
@@ -188,9 +204,25 @@ def build_offline_fixture(
             if sdk:
                 command += ["--sdk", sdk]
             subprocess.run([*command, "--product", RUNNER], check=True, env=env, cwd=cwd)
-            output_root = subprocess.check_output([*command, "--show-bin-path"], env=env, cwd=cwd, text=True).strip()
+            output_root = Path(subprocess.check_output(
+                [*command, "--show-bin-path"], env=env, cwd=cwd, text=True,
+            ).strip())
+            if diagnostic_fixture is not None:
+                # A deliberately rejected Swift call is not an executable
+                # target. Check it against the exact SwiftPM-built API.
+                verifier_flags = ["-Xfrontend", "-verify"]
+                if sdk:
+                    # The mounted macOS API produces external declaration notes.
+                    verifier_flags += ["-Xfrontend", "-verify-ignore-unrelated"]
+                # SwiftPM derives the package identity from the lowercased
+                # package directory, not the display name in the manifest.
+                subprocess.run([
+                    str(swift.with_name("swiftc")), *(["-sdk", sdk] if sdk else ()),
+                    "-package-name", package.name.lower(), "-typecheck", *verifier_flags,
+                    "-I", str(output_root / "Modules"), str(diagnostic_fixture),
+                ], check=True, env=env, cwd=cwd)
             output = Path(output)
-            shutil.copy2(Path(output_root) / RUNNER, output)
+            shutil.copy2(output_root / RUNNER, output)
         for resource in resources:
             destination = output.parent / "Modules" / resource["moduleID"] / resource["destination"]
             destination.parent.mkdir(parents=True, exist_ok=True)
