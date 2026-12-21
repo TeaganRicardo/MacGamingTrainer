@@ -14,7 +14,8 @@ the following for 14 days:
   run; runner environment, architecture and image identifiers when provided,
   public Swift/SDK/Xcode and Python versions, and the configured locale.
 - The planner's actual base and full-mode setting, ordered test matrix and
-  selected job, including the shard.
+  selected job, including the shard. The test job's own full-mode environment
+  flag is recorded separately from the planner's decision.
 - Each scope's actual Git commit and tree, and whether its tracked worktree was
   clean before and after. Untracked build outputs are not part of the tree.
   The nonempty scheduled paths are separate from actual starts and successful

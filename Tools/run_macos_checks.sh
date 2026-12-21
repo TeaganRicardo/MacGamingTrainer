@@ -48,7 +48,9 @@ export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
 mkdir -p "$HOME" || exit 2
 
 receipt_checkout=
-if [ -n "${MGT_TEST_RECEIPT_DIR:-}" ]; then
+receipt_destination="${MGT_TEST_RECEIPT_DIR:-}"
+unset MGT_TEST_RECEIPT_DIR
+if [ -n "$receipt_destination" ]; then
   source Tools/ci_test_receipt.sh
   receipt_begin
 fi

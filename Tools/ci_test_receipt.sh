@@ -13,9 +13,9 @@ receipt_capture() {
   if mkdir -p "${marker%/*}" && : > "$marker"; then
     # A test can exercise the lane scripts in a nested checkout: only the
     # real, top-level job may publish scope receipts.
-    MGT_TEST_RECEIPT_DIR= MGT_TEST_WATCHDOG_RECEIPT="$marker" "$@"
+    MGT_TEST_WATCHDOG_RECEIPT="$marker" "$@"
   else
-    MGT_TEST_RECEIPT_DIR= MGT_TEST_WATCHDOG_RECEIPT= "$@"
+    MGT_TEST_WATCHDOG_RECEIPT= "$@"
   fi
 }
 
@@ -27,7 +27,7 @@ receipt_started() {
 
 receipt_finish() {
   if [ -n "$receipt_checkout" ]; then
-    python3 Tools/ci_test_receipt.py scope "$1" "$scope" "$2" "$receipt_checkout" "$LANE_TMP" "$MGT_TEST_RECEIPT_DIR" ||
+    python3 Tools/ci_test_receipt.py scope "$1" "$scope" "$2" "$receipt_checkout" "$LANE_TMP" "$receipt_destination" ||
       echo "::warning::No CI test receipt for $scope." >&2
   fi
 }

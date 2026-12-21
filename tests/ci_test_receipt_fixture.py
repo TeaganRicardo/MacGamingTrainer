@@ -112,6 +112,9 @@ def check_test_receipts(work: Path) -> None:
         result = run_runner(plat, "dirty", dirty_dir)
         assert result.returncode == 0 and not dirty_dir.exists()
         _reject(lambda: checkout(root))
+        initially_dirty = work / f"{plat}-initially-dirty"
+        result = run_runner(plat, "pass", initially_dirty)
+        assert result.returncode == 0 and not initially_dirty.exists()
         _git(root, "restore", "tracked")
 
     receipts = work / "linux-passing"
@@ -123,7 +126,7 @@ def check_test_receipts(work: Path) -> None:
         "GITHUB_RUN_ID": "45", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_EVENT_NAME": "pull_request",
         "MGT_RECEIPT_CHECK_RUN_ID": "6789", "MGT_RECEIPT_LANE_NAME": "core",
         "MGT_RECEIPT_PLAN_FULL": "0", "MGT_RECEIPT_PLAN_BASE": "a" * 40,
-        "LANE_SCOPES": '["core"]', "MGT_RECEIPT_MATRIX": '[{"name":"core","key":"core","scopes":["core"]}]',
+        "MGT_CI_FULL": "1", "LANE_SCOPES": '["core"]', "MGT_RECEIPT_MATRIX": '[{"name":"core","key":"core","scopes":["core"]}]',
         "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "LANGUAGE": "en",
         "RUNNER_ENVIRONMENT": "github-hosted", "RUNNER_ARCH": "X64", "RUNNER_OS": "Linux",
         "ImageOS": "ubuntu24", "ImageVersion": "image-1", "SECRET": "not recorded",
@@ -132,6 +135,7 @@ def check_test_receipts(work: Path) -> None:
     job = job_receipt("linux", receipts, final, env, root)
     assert job["github"]["run_attempt"] == "2" and job["github"]["check_run_id"] == "6789"
     assert job["plan"]["base"] == "a" * 40 and job["plan"]["selected"]["scopes"] == ["core"]
+    assert job["plan"]["full"] is False and job["runner"]["test_full"] is True
     assert "not recorded" not in final.read_text() and "/tmp/private" not in final.read_text()
     bad = work / "bad.json"
     for key, value in (

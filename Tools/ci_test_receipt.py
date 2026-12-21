@@ -281,6 +281,7 @@ def job_receipt(
             "image_os": ci("ImageOS") if env.get("ImageOS") else None,
             "image_version": ci("ImageVersion") if env.get("ImageVersion") else None, "lang": ci("LANG"),
             "locale": ci("LC_ALL"), "language": ci("LANGUAGE"), "python": platform.python_version(),
+            "test_full": ci("MGT_CI_FULL", r"[01]") == "1",
         },
         "plan": {
             "base": ci("MGT_RECEIPT_PLAN_BASE", SHA.pattern), "full": ci("MGT_RECEIPT_PLAN_FULL", r"[01]") == "1",
