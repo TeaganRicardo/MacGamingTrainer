@@ -1,0 +1,66 @@
+[
+  {
+    "id": "hades-preview",
+    "module": "hades",
+    "worker": "test_hades_frontend.py",
+    "protocolTokens": [
+      "HOST_PROTOCOL_VERSION",
+      "MODULE_VERSION"
+    ],
+    "files": {
+      "state.json": {
+        "connected": true,
+        "scene": "run",
+        "pid": 42,
+        "target": {
+          "heroId": "run:fixture"
+        },
+        "heroReady": true,
+        "resourcesReady": true,
+        "status": "ready",
+        "features": {
+          "gameSpeed": {
+            "desired": 2,
+            "actual": 2,
+            "active": true
+          }
+        }
+      },
+      "catalog.json": {
+        "catalog": [],
+        "resourceCatalog": []
+      }
+    }
+  },
+  {
+    "id": "hades2-preview",
+    "module": "hades2",
+    "worker": "test_hades2_workbench_percent_ui.py",
+    "protocolTokens": [
+      "__HOST__",
+      "__MODULE__"
+    ],
+    "seeds": [
+      [
+        "\"gameSpeed\": 1.0, \"damageMultiplier\": 3.75",
+        "\"gameSpeed\": 2.0, \"damageMultiplier\": 3.75"
+      ]
+    ]
+  },
+  {
+    "id": "deadcells",
+    "module": "deadcells",
+    "worker": "fixtures/OfflineWorkbenchPercentPeer.py",
+    "embedded": false,
+    "protocolTokens": [
+      "int(os.environ['MGT_FIXTURE_HOST_PROTOCOL'])",
+      "int(os.environ['MGT_FIXTURE_MODULE_PROTOCOL'])"
+    ],
+    "seeds": [
+      [
+        "initial = {\"gameSpeed\": 1.0",
+        "initial = {\"gameSpeed\": 0.25"
+      ]
+    ]
+  }
+]

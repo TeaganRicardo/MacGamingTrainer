@@ -10,7 +10,7 @@ from xml.etree.ElementTree import Element, SubElement, ElementTree
 root = Path(sys.argv[1]).resolve()
 sources = Path(__file__).resolve().parent
 root.mkdir(parents=True, exist_ok=True)
-for file in ("SpeechHost.swift", "VoiceOverSpeechTests.swift"):
+for file in ("PreviewUITestApp.swift", "PreviewUITests.swift"):
     shutil.copyfile(sources / file, root / file)
 (root / "FixturePaths.swift").write_text(
     "enum FixturePaths { static let home = " + json.dumps(str(root))
@@ -53,25 +53,25 @@ def write_value(value):
     return json.dumps(str(value))
 
 
-host_file = file_ref("SpeechHost.swift")
-test_file = file_ref("VoiceOverSpeechTests.swift")
+host_file = file_ref("PreviewUITestApp.swift")
+test_file = file_ref("PreviewUITests.swift")
 paths_file = file_ref("FixturePaths.swift")
-host_product = file_ref("SpeechHost.app", product_type="wrapper.application")
-test_product = file_ref("VoiceOverTests.xctest", product_type="wrapper.cfbundle")
+host_product = file_ref("PreviewUITestApp.app", product_type="wrapper.application")
+test_product = file_ref("PreviewUITests.xctest", product_type="wrapper.cfbundle")
 common = dict(CODE_SIGN_IDENTITY="-", CODE_SIGN_STYLE="Manual", GENERATE_INFOPLIST_FILE="YES",
               MACOSX_DEPLOYMENT_TARGET="27.0", SDKROOT="macosx", SWIFT_VERSION="6.0",
               ALWAYS_SEARCH_USER_PATHS="NO")
-host = add("PBXNativeTarget", name="SpeechHost", productName="SpeechHost",
+host = add("PBXNativeTarget", name="PreviewUITestApp", productName="PreviewUITestApp",
            productReference=host_product, productType="com.apple.product-type.application",
-           buildConfigurationList=listing(**common, PRODUCT_BUNDLE_IDENTIFIER="org.mgt.fixture.SpeechHost",
-                                          PRODUCT_NAME="SpeechHost", PRODUCT_MODULE_NAME="SpeechHost"),
+           buildConfigurationList=listing(**common, PRODUCT_BUNDLE_IDENTIFIER="org.mgt.fixture.PreviewUITestApp",
+                                          PRODUCT_NAME="PreviewUITestApp", PRODUCT_MODULE_NAME="PreviewUITestApp"),
            buildPhases=[sources_phase(host_file)], buildRules=[], dependencies=[])
-proxy = add("PBXContainerItemProxy", proxyType=1, remoteGlobalIDString=host, remoteInfo="SpeechHost")
-test = add("PBXNativeTarget", name="VoiceOverTests", productName="VoiceOverTests",
+proxy = add("PBXContainerItemProxy", proxyType=1, remoteGlobalIDString=host, remoteInfo="PreviewUITestApp")
+test = add("PBXNativeTarget", name="PreviewUITests", productName="PreviewUITests",
            productReference=test_product, productType="com.apple.product-type.bundle.ui-testing",
-           buildConfigurationList=listing(**common, PRODUCT_BUNDLE_IDENTIFIER="org.mgt.fixture.VoiceOverTests",
-                                          TEST_TARGET_NAME="SpeechHost", PRODUCT_NAME="VoiceOverTests",
-                                          PRODUCT_MODULE_NAME="VoiceOverTests"),
+           buildConfigurationList=listing(**common, PRODUCT_BUNDLE_IDENTIFIER="org.mgt.fixture.PreviewUITests",
+                                          TEST_TARGET_NAME="PreviewUITestApp", PRODUCT_NAME="PreviewUITests",
+                                          PRODUCT_MODULE_NAME="PreviewUITests"),
            buildPhases=[sources_phase(test_file, paths_file)], buildRules=[],
            dependencies=[add("PBXTargetDependency", target=host, targetProxy=proxy)])
 products = add("PBXGroup", children=[host_product, test_product], name="Products", sourceTree="<group>")
@@ -81,7 +81,7 @@ project = add("PBXProject", buildConfigurationList=listing(**common),
               mainGroup=group, productRefGroup=products, projectDirPath="", projectRoot="",
               targets=[host, test], attributes={"TargetAttributes": {test: {"TestTargetID": host}}})
 objects[proxy]["containerPortal"] = project
-bundle = root / "VoiceOver.xcodeproj"
+bundle = root / "NativeSpeedPreview.xcodeproj"
 scheme_path = bundle / "xcshareddata/xcschemes"
 scheme_path.mkdir(parents=True, exist_ok=True)
 (bundle / "project.pbxproj").write_text("// !$*UTF8*$!\n" + write_value({
@@ -96,13 +96,13 @@ action = SubElement(scheme, "TestAction", buildConfiguration="Debug",
                     selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB",
                     selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB", shouldUseLaunchSchemeArgsEnv="YES")
 testables = SubElement(action, "Testables")
-for obj, name, suffix in [(host, "SpeechHost", ".app"), (test, "VoiceOverTests", ".xctest")]:
+for obj, name, suffix in [(host, "PreviewUITestApp", ".app"), (test, "PreviewUITests", ".xctest")]:
     entry = SubElement(entries, "BuildActionEntry", buildForTesting="YES", buildForRunning="YES",
                        buildForProfiling="NO", buildForArchiving="NO", buildForAnalyzing="NO")
     ref = dict(BuildableIdentifier="primary", BlueprintIdentifier=obj, BuildableName=name + suffix,
-               BlueprintName=name, ReferencedContainer="container:VoiceOver.xcodeproj")
+               BlueprintName=name, ReferencedContainer="container:NativeSpeedPreview.xcodeproj")
     SubElement(entry, "BuildableReference", **ref)
     if obj == test:
         SubElement(SubElement(testables, "TestableReference", skipped="NO", parallelizable="NO"),
                    "BuildableReference", **ref)
-ElementTree(scheme).write(scheme_path / "VoiceOver.xcscheme", encoding="utf-8", xml_declaration=True)
+ElementTree(scheme).write(scheme_path / "NativeSpeedPreview.xcscheme", encoding="utf-8", xml_declaration=True)

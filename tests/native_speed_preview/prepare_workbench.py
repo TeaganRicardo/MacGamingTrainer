@@ -51,10 +51,10 @@ def stage_peers(directory):
 
 def prepare(work):
     stage_peers(work / "peers")
-    app = work / "WorkbenchSpeech.app" / "Contents"
+    app = work / "WorkbenchPreview.app" / "Contents"
     resources = app / "Resources"
     resources.mkdir(parents=True)
-    executable = app / "MacOS" / "WorkbenchSpeech"
+    executable = app / "MacOS" / "WorkbenchPreview"
     executable.parent.mkdir()
     games = sorted({scenario["module"] for scenario in HOSTS})
     for locale in ("en", "zh-CN"):
@@ -67,8 +67,8 @@ def prepare(work):
         for locale in (ROOT / "Modules" / game / "frontend/Presentation/Localization").glob("*.json"):
             shutil.copy2(locale, target)
     with (app / "Info.plist").open("wb") as info:
-        plistlib.dump({"CFBundleExecutable": executable.name, "CFBundleIdentifier": "org.mgt.fixture.WorkbenchSpeech",
-                       "CFBundleName": "Workbench Speech", "CFBundlePackageType": "APPL",
+        plistlib.dump({"CFBundleExecutable": executable.name, "CFBundleIdentifier": "org.mgt.fixture.WorkbenchPreview",
+                       "CFBundleName": "Workbench Speed Preview", "CFBundlePackageType": "APPL",
                        "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "LSMinimumSystemVersion": "27.0",
                        "NSPrincipalClass": "NSApplication"}, info)
     staging = work / "staged-workbench"
@@ -76,12 +76,12 @@ def prepare(work):
     # The shared compiler stages game data alongside its binary for ordinary
     # CLI fixtures. A signed .app may only keep executable code in MacOS/.
     test_binary = staging / executable.name
-    build_offline_fixture("voiceover_workbench", games=games, output=test_binary, harness_sources=[
+    build_offline_fixture("native_speed_preview", games=games, output=test_binary, harness_sources=[
         ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
         ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
         ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
         Path(__file__).with_name("HostedSpeedPreview.swift"),
-        Path(__file__).with_name("WorkbenchSpeechHost.swift"),
+        Path(__file__).with_name("WorkbenchPreviewHost.swift"),
     ])
     shutil.copy2(test_binary, executable)
     if (staging / "Modules").is_dir():
