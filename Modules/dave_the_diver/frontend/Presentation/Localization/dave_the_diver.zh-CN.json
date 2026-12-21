@@ -107,7 +107,7 @@
         "daveTheDiver.metric.hitGrace": "受伤无敌时间",
         "daveTheDiver.metric.hitGrace.help": "受伤后短暂无敌的秒数。",
         "daveTheDiver.metric.itemCount": "工具次数",
-        "daveTheDiver.metric.itemCount.help": "当前工具的剩余次数，范围为 1 至 99。开启无限工具电量与次数时最少为 2。",
+        "daveTheDiver.metric.itemCount.help": "当前工具的剩余次数，范围为 1 至 99。开启无限工具时最少为 2。",
         "daveTheDiver.metric.itemMultiplier": "物品倍率",
         "daveTheDiver.metric.itemMultiplier.help": "按倍率放大常规游戏获得的食材与可堆叠物品；设为 100% 恢复。",
         "daveTheDiver.metric.likes": "本场点赞数",
