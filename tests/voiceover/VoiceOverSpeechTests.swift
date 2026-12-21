@@ -114,7 +114,8 @@ final class VoiceOverSpeechTests: XCTestCase {
         let work = URL(fileURLWithPath: FixturePaths.home)
         let app = XCUIApplication(url: work.appendingPathComponent("WorkbenchSpeech.app"))
         for (scenario, startText, awayText, unchanged) in [
-            ("hades2-preview", "200", "100", 2.0), ("deadcells", "25", "50", 0.25),
+            ("hades-preview", "200", "100", 2.0), ("hades2-preview", "200", "100", 2.0),
+            ("deadcells", "25", "50", 0.25),
         ] {
             for locale in ["en", "zh-CN"] {
                 try XCTContext.runActivity(named: "Native preview: \(scenario) · \(locale)") { activity in
@@ -150,6 +151,7 @@ final class VoiceOverSpeechTests: XCTestCase {
                     let evidence = try XCTUnwrap(try? JSONDecoder().decode(Evidence.self, from: raw), text)
                     XCTAssertEqual(evidence.origin.text, startText)
                     XCTAssertEqual(evidence.origin.accessibility, startText + "%")
+                    if scenario == "hades-preview" { XCTAssertEqual(evidence.origin.writes, 0) }
                     XCTAssertEqual(evidence.away.text, awayText)
                     XCTAssertEqual(evidence.away.accessibility, awayText + "%")
                     for stage in [evidence.returned, evidence.refreshed] {
