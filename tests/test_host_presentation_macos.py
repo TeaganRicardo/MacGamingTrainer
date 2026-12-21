@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import sys
 import unittest
-from swift_test_compiler import compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 SWIFT = shutil.which("swiftc")
@@ -182,7 +182,8 @@ def main():
         entrypoint.write_text(ENTRYPOINT, encoding="utf-8")
         executable = localization_root / "host-presentation"
         fixtures = ROOT / "tests/fixtures/swift"
-        compile_swift_test(
+        build_offline_fixture(
+            "host_presentation",
             harness_sources=[fixtures / "InMemoryDefaults.swift",
                              fixtures / "HostLocalizationBehaviorJourney.swift",
                              fixtures / "HostFeedbackDiagnosticsJourney.swift",

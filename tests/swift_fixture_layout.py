@@ -4,10 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import textwrap
-from typing import Sequence
+from typing import Mapping, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 _TOOLS = ROOT / "Tools"
@@ -82,6 +83,46 @@ def harness_layout(games: Sequence[str], directory: Path, *, checkout: Path = RO
     """
     modules, _resources = _harness_layout_and_resources(games, directory, checkout=checkout)
     return modules
+
+
+def _patch_modules(
+    library: Sequence[SwiftModule],
+    patched: Mapping[Path, Path],
+    instrumentation: Mapping[str, Sequence[Path]],
+) -> tuple[SwiftModule, ...]:
+    """Replace product files with patched copies and add instrumentation files.
+
+    Every patched file and instrumented module must be part of the harness, so
+    a moved file fails loudly instead of silently compiling the original.
+    """
+    replacements = {Path(original).resolve(): Path(copy) for original, copy in patched.items()}
+    unused = set(replacements)
+    result = []
+    for module in library:
+        sources = []
+        private = module.private or bool(instrumentation.get(module.name))
+        for path in module.sources:
+            replacement = replacements.get(path.resolve())
+            if replacement is not None:
+                unused.discard(path.resolve())
+                private = True
+            sources.append(replacement or path)
+        sources += [Path(path) for path in instrumentation.get(module.name, ())]
+        result.append(SwiftModule(module.name, tuple(sources), module.dependencies, private=private))
+    if unused:
+        raise SwiftCompilerError(f"patched files are not compiled by this harness: {sorted(map(str, unused))}")
+    unknown = set(instrumentation) - {module.name for module in library}
+    if unknown:
+        raise SwiftCompilerError(f"instrumented modules are not compiled by this harness: {sorted(unknown)}")
+    return tuple(result)
+
+
+def resolve_swiftc(swiftc: str | None = None) -> str:
+    """Return a working swiftc executable path or abort cleanly."""
+    candidate = swiftc or shutil.which("swiftc")
+    if not candidate:
+        raise SystemExit("swiftc required")
+    return candidate
 
 
 def portable_runtime_core_module(root: Path = ROOT) -> SwiftModule:
