@@ -63,6 +63,21 @@
     ]
   },
   {
+    "id": "hades2-preview",
+    "module": "hades2",
+    "worker": "test_hades2_workbench_percent_ui.py",
+    "protocolTokens": [
+      "__HOST__",
+      "__MODULE__"
+    ],
+    "seeds": [
+      [
+        "\"gameSpeed\": 1.0, \"damageMultiplier\": 3.75",
+        "\"gameSpeed\": 2.0, \"damageMultiplier\": 3.75"
+      ]
+    ]
+  },
+  {
     "id": "hades2-wide",
     "module": "hades2",
     "worker": "test_hades2_workbench_percent_ui.py",

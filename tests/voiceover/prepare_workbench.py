@@ -79,6 +79,8 @@ def prepare(work):
     compile_swift_test(games=games, output=test_binary, harness_sources=[
         ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
         ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+        ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+        Path(__file__).with_name("HostedSpeedPreview.swift"),
         Path(__file__).with_name("WorkbenchSpeechHost.swift"),
     ])
     shutil.copy2(test_binary, executable)
