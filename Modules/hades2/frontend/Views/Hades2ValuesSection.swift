@@ -28,7 +28,6 @@ struct Hades2ValuesSection: View {
         } content: {
             sessionStatsPanel
         }
-        .trainerValueReadback(.sample)
         .trainerSectionTarget(Hades2WorkbenchSection.values.id)
         .environment(\.trainerDraftGeneration, model.editGeneration)
         .onChange(of: connectionSnapshot, initial: true) { _, snapshot in
@@ -307,6 +306,8 @@ struct Hades2ValuesSection: View {
             maximumObserved: model.vitalValue(vital, field: "max") != nil,
             onLock: { model.lockVital(vital, locked: !locked) }
         )
+        .trainerValueReadback(model.sampleReadback(observed: model.vitalValue(vital, field: "current") != nil
+            || model.vitalValue(vital, field: "max") != nil))
         .environment(\.trainerLockAwaitingEffect, model.vitalLockAwaitingEffect(vital))
         .environment(\.trainerUnavailableFieldHelp, text("hades2.workbench.unavailable"))
     }
@@ -329,6 +330,7 @@ struct Hades2ValuesSection: View {
             onLock: onLock,
             onCommit: model.textCompletion(edit, localization: localization)
         )
+        .trainerValueReadback(model.sampleReadback(observed: observed))
         .environment(\.trainerUnavailableFieldHelp, self.text("hades2.workbench.unavailable"))
     }
 
@@ -346,6 +348,7 @@ struct Hades2ValuesSection: View {
             editable: model.canEditSpellCharge,
             observed: model.values.spellCharge != nil
         )
+        .trainerValueReadback(model.sampleReadback(observed: model.values.spellCharge != nil))
         .environment(\.trainerUnavailableFieldHelp, self.text("hades2.workbench.unavailable"))
     }
 
@@ -364,9 +367,7 @@ struct Hades2ValuesSection: View {
         let definition = Hades2CheatCatalog.definition(id: stat)!
         let title = definition.label.resolve(using: localization)
         let field = Hades2WorkbenchPercent.stats[stat]
-        let reading = Hades2TrainerModel.relativeStats.contains(stat) && model.connected
-            ? model.values.observedStatPercents[stat].map { Hades2DraftText.compactNumber($0) + "%" }
-            : nil
+        let reading = model.statMeasurement(stat)
         let card = TrainerStatMetricCard(
             title: title,
             icon: definition.icon,
@@ -388,7 +389,7 @@ struct Hades2ValuesSection: View {
             onLock: { model.lockStat(stat, locked: !locked) },
             onCommit: model.textCompletion(.stat(stat), localization: localization)
         )
-        .trainerValueReadback(Hades2TrainerModel.readback(stat, measurement: reading, locked: locked))
+        .trainerValueReadback(model.statReadback(stat))
         .environment(\.trainerLockAwaitingEffect, model.statLockAwaitingEffect(stat))
         .environment(\.trainerUnavailableFieldHelp, statUnavailableHelp(stat))
         if Hades2TrainerModel.relativeStats.contains(stat) {
