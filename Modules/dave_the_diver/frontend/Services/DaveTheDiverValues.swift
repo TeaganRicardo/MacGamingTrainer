@@ -3,10 +3,13 @@ import TrainerCore
 
 extension DaveTheDiverModel {
     func observedText(_ key: DaveValue) -> String {
-        if key == .gameSpeed { return DaveWorkbenchPercent.gameSpeed.editable(desiredSpeed) }
         guard let value = values[key] else { return "" }
         if let field = DaveWorkbenchPercent.field(key) { return field.editable(value) }
         return Self.numberText(value)
+    }
+
+    func editorText(_ key: DaveValue) -> String {
+        key == .gameSpeed ? DaveWorkbenchPercent.gameSpeed.editable(desiredSpeed) : observedText(key)
     }
 
     static func numberText(_ value: Double) -> String {
@@ -57,7 +60,7 @@ extension DaveTheDiverModel {
 
     func finishEdit(_ key: DaveValue, generation: UInt64, input: TrainerTextField.Completion,
                     localization: TrainerLocalizationStore) -> String {
-        let current = observedText(key)
+        let current = editorText(key)
         guard generation == editGeneration, input.changed else { return current }
         if let reason = valueReason(key) {
             return input.rejected(message: localization.string(reason), restoring: current)

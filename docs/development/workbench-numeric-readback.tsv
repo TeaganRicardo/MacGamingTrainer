@@ -1,0 +1,109 @@
+module	area	field	kind	source	absence / interpretation
+dave_the_diver	common	gameSpeed	target + reported coefficient	desiredSpeed + scene values[gameSpeed]	missing coefficient is not desiredSpeed or effective clock speed
+dave_the_diver	values	battery	snapshot	scene values[battery], percent of available capacity	missing is blank; observed zero is zero
+dave_the_diver	values	bei	snapshot	scene values[bei]	blank when absent in this scene
+dave_the_diver	values	breathTime	reported coefficient	scene values[breathTime], underlying coefficient	no effective speed, damage, interval or final price
+dave_the_diver	values	cargoPrice	reported coefficient	scene values[cargoPrice], underlying coefficient	no effective speed, damage, interval or final price
+dave_the_diver	values	carryCapacity	snapshot	scene values[carryCapacity]	blank when absent in this scene
+dave_the_diver	values	charm	snapshot	scene values[charm]	blank when absent in this scene
+dave_the_diver	values	chefFlame	snapshot	scene values[chefFlame]	blank when absent in this scene
+dave_the_diver	values	damageMultiplier	trainer setting / default	DaveDamage.h readPower returns trainer damage.rate when owned, otherwise 1 (also resets to 1 if any attack entry is missing)	not the player's in-game attack buff coefficient or final damage
+dave_the_diver	values	depthBonus	snapshot	scene values[depthBonus]	blank when absent in this scene
+dave_the_diver	values	drones	snapshot	scene values[drones]	blank when absent in this scene
+dave_the_diver	values	followers	snapshot	scene values[followers]	blank when absent in this scene
+dave_the_diver	values	gold	snapshot	scene values[gold]	blank when absent in this scene
+dave_the_diver	values	hitGrace	snapshot	scene values[hitGrace]	blank when absent in this scene
+dave_the_diver	values	itemCount	snapshot	scene values[itemCount]	blank when absent in this scene
+dave_the_diver	values	likes	snapshot	scene values[likes]	blank when absent in this scene
+dave_the_diver	values	lootPrice	reported coefficient	scene values[lootPrice], underlying coefficient	no effective speed, damage, interval or final price
+dave_the_diver	values	magazine	snapshot	scene values[magazine]	blank when absent in this scene
+dave_the_diver	values	otherSales	snapshot	scene values[otherSales]	blank when absent in this scene
+dave_the_diver	values	oxygenCapacity	snapshot	scene values[oxygenCapacity]	blank when absent in this scene
+dave_the_diver	values	oxygenLevel	snapshot	scene values[oxygenLevel]	blank when absent in this scene
+dave_the_diver	values	research	snapshot	scene values[research]	blank when absent in this scene
+dave_the_diver	values	rounds	snapshot	scene values[rounds]	blank when absent in this scene
+dave_the_diver	values	serving	snapshot	scene values[serving]	blank when absent in this scene
+dave_the_diver	values	stamina	snapshot	scene values[stamina], percent of available capacity	missing is blank; observed zero is zero
+dave_the_diver	values	swimSpeed	reported coefficient	scene values[swimSpeed], underlying coefficient	no effective speed, damage, interval or final price
+dave_the_diver	values	tips	snapshot	scene values[tips]	blank when absent in this scene
+dave_the_diver	values	traps	snapshot	scene values[traps]	blank when absent in this scene
+dave_the_diver	values	trust	snapshot	scene values[trust]	blank when absent in this scene
+dave_the_diver	values	wasabi	snapshot	scene values[wasabi]	blank when absent in this scene
+deadcells	common	gameSpeed	preset / reported coefficient	desired speed while detached; owned run rows[gameSpeed] when available	missing ready row is blank, not a measured game clock
+deadcells	values	activeBossCells	snapshot	owned run rows[activeBossCells]	missing is blank; delayed sample explicitly historical
+deadcells	values	ammunition.weapon1.capacity	snapshot	owned run ammunition.weapon1.capacity, token-scoped	absent slot is blank
+deadcells	values	ammunition.weapon1.current	snapshot	owned run ammunition.weapon1.current, token-scoped	absent slot is blank
+deadcells	values	ammunition.weapon2.capacity	snapshot	owned run ammunition.weapon2.capacity, token-scoped	absent slot is blank
+deadcells	values	ammunition.weapon2.current	snapshot	owned run ammunition.weapon2.current, token-scoped	absent slot is blank
+deadcells	values	areaKills	snapshot	owned run rows[areaKills]	missing is blank; delayed sample explicitly historical
+deadcells	values	brutalityTier	snapshot	owned run rows[brutalityTier]	missing is blank; delayed sample explicitly historical
+deadcells	values	cells	snapshot	owned run rows[cells]	missing is blank; delayed sample explicitly historical
+deadcells	values	cellsMultiplier	preset / reported coefficient	desired settings while detached; owned run rows[cellsMultiplier] when available	missing ready row is blank; not total damage/speed/drops
+deadcells	values	curseCounter	snapshot	owned run rows[curseCounter]	missing is blank; delayed sample explicitly historical
+deadcells	values	damageMultiplier	preset / reported coefficient	desired settings while detached; owned run rows[damageMultiplier] when available	missing ready row is blank; not total damage/speed/drops
+deadcells	values	extraJumps	snapshot	owned run rows[extraJumps]	missing is blank; delayed sample explicitly historical
+deadcells	values	gameTimeS	snapshot	owned run rows[gameTimeS]	missing is blank; delayed sample explicitly historical
+deadcells	values	healings	snapshot	owned run rows[healings]	missing is blank; delayed sample explicitly historical
+deadcells	values	heroInfection	snapshot	owned run rows[heroInfection]	missing is blank; delayed sample explicitly historical
+deadcells	values	life	snapshot	owned run rows[life]	missing is blank; delayed sample explicitly historical
+deadcells	values	maxLife	snapshot	owned run rows[maxLife]	missing is blank; delayed sample explicitly historical
+deadcells	values	money	snapshot	owned run rows[money]	missing is blank; delayed sample explicitly historical
+deadcells	values	movementSpeed	preset / reported coefficient	desired settings while detached; owned run rows[movementSpeed] when available	missing ready row is blank; not total damage/speed/drops
+deadcells	values	scrollFragments	snapshot	owned run rows[scrollFragments]	missing is blank; delayed sample explicitly historical
+deadcells	values	survivalTier	snapshot	owned run rows[survivalTier]	missing is blank; delayed sample explicitly historical
+deadcells	values	tacticTier	snapshot	owned run rows[tacticTier]	missing is blank; delayed sample explicitly historical
+hades	common	gameSpeed	trainer setting	settings.number(gameSpeed), normal-time factor	no measured clock speed
+hades	resources	moneyMultiplier	trainer setting	settings.number(moneyMultiplier), gain factor	no per-event total
+hades	resources	resourceMultiplier	trainer setting	settings.number(resourceMultiplier), gain factor	no per-event total
+hades	resources	resource[id]	snapshot	selected resource balance by game catalog ID (GameState.Resources)	missing keys in GameState.Resources are coerced to 0 when the table exists
+hades	values	attackHitboxMultiplier	trainer setting	settings.number(attackHitboxMultiplier), factor	no effective game total
+hades	values	attackSpeedMultiplier	trainer setting	settings.number(attackSpeedMultiplier), factor	no effective game total
+hades	values	castDurationMultiplier	trainer setting	settings.number(castDurationMultiplier), factor	no effective game total
+hades	values	criticalBonus	trainer setting	settings.number(criticalBonus), added percentage points	no effective game total
+hades	values	damageMultiplier	trainer setting	settings.number(damageMultiplier), factor	no effective game total
+hades	values	dashBonus	trainer setting	settings.number(dashBonus), extra charges	no effective game total
+hades	values	dashIntervalMultiplier	trainer setting	settings.number(dashIntervalMultiplier), factor	no effective game total
+hades	values	dodgeBonus	trainer setting	settings.number(dodgeBonus), added percentage points	no effective game total
+hades	values	enemyHealthMultiplier	trainer setting	settings.number(enemyHealthMultiplier), factor	no effective game total
+hades	values	enemyProjectileSpeedMultiplier	trainer setting	settings.number(enemyProjectileSpeedMultiplier), factor	no effective game total
+hades	values	godGauge	snapshot	ready Hero.godGauge	current editor blank if missing or disconnected; accepted last sample shown separately as historical
+hades	values	health	snapshot	ready Hero.health	current editor blank if missing or disconnected; accepted last sample shown separately as historical
+hades	values	incomingDamageMultiplier	trainer setting	settings.number(incomingDamageMultiplier), factor	no effective game total
+hades	values	maxHealth	snapshot	ready Hero.maxHealth	current editor blank if missing or disconnected; accepted last sample shown separately as historical
+hades	values	money	snapshot	ready Hero.money	current editor blank if missing or disconnected; accepted last sample shown separately as historical
+hades	values	moveSpeedMultiplier	trainer setting	settings.number(moveSpeedMultiplier), factor	no effective game total
+hades	values	rerolls	snapshot	ready Hero.rerolls	current editor blank if missing or disconnected; accepted last sample shown separately as historical
+hades	values	specialHitboxMultiplier	trainer setting	settings.number(specialHitboxMultiplier), factor	no effective game total
+hades2	common	gameSpeed	trainer setting	settings.gameSpeed	no measured clock speed
+hades2	resources	material[id]	snapshot	material.count for selected game catalog ID	unobserved count is blank
+hades2	resources	moneyMultiplier	trainer setting	settings.moneyMultiplier	no per-event total
+hades2	resources	resourceMultiplier	trainer setting	settings.resourceMultiplier	no per-event total
+hades2	values	armor	snapshot	observation.armor	explicit unavailable clears; absent patch leaves last known
+hades2	values	attackRange	trainer target / default	hades.lua returns M.statRuntime.attackRange.target when active or hardcoded 100	not an independent game reading or reported coefficient
+hades2	values	attackSpeed	target + measurement	stats[attackSpeed].target/value + 100 / GetLuaWeaponSpeedMultiplier(weapon)	Lua-level multiplier, not engine frame timing; arbitrary fallback weapon if GetEquippedWeapon() missing
+hades2	values	biomeTime	snapshot	observation.biomeTime	explicit unavailable clears; absent patch leaves last known
+hades2	values	castDuration	snapshot	stats[castDuration].value, native count/probability/duration/rate	unavailable is blank
+hades2	values	castRadius	target + measurement	stats[castRadius].target/value + WeaponCast.DamageRadius / ProjectileCast.DamageRadius * 100	WeaponCast.DamageRadius ratio only; excludes independent projectiles (e.g. HestiaSprintDefense) and visual scale
+hades2	values	chargeSpeed	trainer target / default	hades.lua returns M.statTargets.chargeSpeed or hardcoded 100	not an independent game reading or reported coefficient
+hades2	values	crit	trainer target	hades.lua returns M.statTargets.crit	nil when unset; not an independent game reading
+hades2	values	damageMultiplier	trainer setting	settings.damageMultiplier	no final per-hit damage
+hades2	values	dashInterval	snapshot	stats[dashInterval].value, native count/probability/duration/rate	unavailable is blank
+hades2	values	dashSpeed	target + measurement	stats[dashSpeed].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target
+hades2	values	dodge	target when locked / snapshot when unlocked	hades.lua returns M.statTargets.dodge when locked, otherwise originalHeroTraitValue("DodgeChance") * 100	unlocked reading is trait-only and excludes non-trait dodge sources; unavailable is blank
+hades2	values	enemyDamage	trainer target / default	hades.lua returns M.statTargets.enemyDamage or hardcoded 100	not an independent game reading or reported coefficient
+hades2	values	enemyHealth	trainer target / default	hades.lua returns M.statTargets.enemyHealth or hardcoded 100	not an independent game reading or reported coefficient
+hades2	values	enemyProjectileSpeed	target when active / reported coefficient when inactive	hades.lua returns M.statRuntime.enemyProjectileSpeed when active, otherwise originalHeroTraitValue("EnemyProjectileSpeedMultiplier") * 100	inactive reading is trait-only; active value is the trainer target
+hades2	values	grasp	snapshot	stats[grasp].value, native count/probability/duration/rate	unavailable is blank
+hades2	values	health	snapshot	observation.health	explicit unavailable clears; absent patch leaves last known
+hades2	values	mana	snapshot	observation.mana	explicit unavailable clears; absent patch leaves last known
+hades2	values	manaCost	trainer target / default	hades.lua returns M.statRuntime.manaCost when active or hardcoded 100	not an independent game reading or reported coefficient
+hades2	values	manaRegen	trainer target / trainer source default	hades.lua returns M.statTargets.manaRegen or currentTrainerManaRegen(hero) or 0	hardcoded 0 fallback; not total game mana regen
+hades2	values	maxHealth	snapshot	observation.maxHealth	explicit unavailable clears; absent patch leaves last known
+hades2	values	maxMana	snapshot	observation.maxMana	explicit unavailable clears; absent patch leaves last known
+hades2	values	money	snapshot	observation.money	explicit unavailable clears; absent patch leaves last known
+hades2	values	moveSpeed	target + measurement	stats[moveSpeed].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target
+hades2	values	rerolls	snapshot	observation.rerolls	explicit unavailable clears; absent patch leaves last known
+hades2	values	specialRange	trainer target / default	hades.lua returns M.statRuntime.specialRange.target when active or hardcoded 100	not an independent game reading or reported coefficient
+hades2	values	spellCharge	snapshot	observation.spellCharge	explicit unavailable clears; absent patch leaves last known
+hades2	values	spellChargeCost	snapshot	observation.spellChargeCost	explicit unavailable clears; absent patch leaves last known
+hades2	values	sprintSpeed	target + measurement	stats[sprintSpeed].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target

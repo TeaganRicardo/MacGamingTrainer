@@ -292,3 +292,11 @@
 "host.saveEditor.discardPrompt.keep" = "继续编辑";
 "host.saveEditor.discardPrompt.discard" = "放弃修改";
 "host.saveEditor.discardPrompt.message" = "暂存修改和未完成的草稿将丢失。不会写入存档。";
+"host.readback.setting" = "修改器设定";
+"host.readback.coefficient" = "回报的系数";
+"host.readback.previous" = "上次读数";
+"host.readback.sample" = "游戏读数";
+"host.readback.targetMeasured" = "设定 · 游戏：{0}";
+"host.readback.settingReported" = "设定 · 系数回报：{0}";
+"host.readback.unavailable" = "暂无游戏读数";
+"host.readback.historical" = "上次读数：{0}";

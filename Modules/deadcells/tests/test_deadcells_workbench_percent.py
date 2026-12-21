@@ -18,6 +18,7 @@ MGT_NATIVE_NUMERIC_COVERAGE = (
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from macos_fixture_policy import FixtureWorker, launch_fixture
+from numeric_catalog_fixtures import swift_enum_cases, verify_readback_inventory
 from swiftpm_offline_fixture import build_offline_fixture
 from swift_fixture_layout import harness_layout
 
@@ -93,6 +94,10 @@ def check_native_offline_percent(directory):
 
 
 if __name__ == "__main__":
+    module = Path(__file__).resolve().parents[1]
+    cells = swift_enum_cases(module / "frontend/Views/DeadCellsValuesSection.swift", "LiveField")
+    equipment = {f"ammunition.{slot}.{part}" for slot in ("weapon1", "weapon2") for part in ("current", "capacity")}
+    verify_readback_inventory(module, values=cells | equipment | {"movementSpeed", "damageMultiplier", "cellsMultiplier"})
     check_offline_matrix()
     with tempfile.TemporaryDirectory(prefix="mgt-deadcells-workbench-percent-") as temp:
         directory = Path(temp)

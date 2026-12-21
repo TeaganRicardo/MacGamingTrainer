@@ -2204,6 +2204,9 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     check(model.values.health == 50 && model.balances.resources["Gems"] == 5
                           && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
                           "initial refresh did not show frozen telemetry")
+                    check(model.values.editorValue(.health, ready: model.heroReady) == nil
+                          && model.values.source(for: [.health], ready: model.heroReady) == .historical("50"),
+                          "frozen telemetry did not stay separate from the blank current Hero editor")
                     let newIntent = !model.settings.isEnabled(.invincibility)
                     model.setFeature(.invincibility, value: newIntent)
                     wait("detached desired intent after the read") {
@@ -2824,7 +2827,10 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             }
             wait("native Money editor showed the equal fresh observation, not its retired draft") {
                 draftHost.layoutSubtreeIfNeeded()
-                return moneyField.currentEditor() == nil && moneyField.stringValue == "25"
+                guard let field = textFields(in: draftHost).first(where: {
+                    $0.accessibilityLabel() == localization.string("hades.money")
+                }) else { return false }
+                return field.currentEditor() == nil && field.stringValue == "25"
             }
             var staleRejections: [TrainerTextToken] = []
             let moneyAfter = model.completeTextEdit(.value(.money), text: "999", changed: true, target: retiredTarget,

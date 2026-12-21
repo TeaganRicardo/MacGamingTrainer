@@ -6,6 +6,7 @@ package struct TrainerTimeWarpRow: View {
 
     let title: String
     let icon: TrainerSemanticIcon
+    let readback: TrainerValueReadback
     let helpText: String
     @Binding var input: String
     @Binding var sliderValue: Double
@@ -31,6 +32,7 @@ package struct TrainerTimeWarpRow: View {
         sliderValue: Binding<Double>,
         mapping: TrainerSliderMapping = TrainerTimeWarpRow.defaultMapping,
         placeholder: String = "100",
+        readback: TrainerValueReadback = .setting,
         accessibilityLabel: String,
         accessibilityHint: String,
         enabled: Bool,
@@ -47,6 +49,7 @@ package struct TrainerTimeWarpRow: View {
         self._input = input
         self._sliderValue = sliderValue
         self.mapping = mapping
+        self.readback = readback
         self.placeholder = placeholder
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityHint = accessibilityHint

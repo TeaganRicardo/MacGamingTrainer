@@ -3,13 +3,27 @@
 
 import os
 from pathlib import Path
+import re
 import subprocess
+import sys
 import tempfile
 
 MGT_PLATFORM = "both"
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tests"))
+from numeric_catalog_fixtures import verify_readback_inventory
 
 if __name__ == "__main__":
+    module = ROOT / "Modules/hades"
+    frontend = module / "frontend"
+    declared = (frontend / "Sections/HadesWorkbenchPercent.swift").read_text(encoding="utf-8")
+    percentages = set(re.findall(r'^\s*"([\w]+)":', declared, re.M))
+    hero = (frontend / "Views/HadesValuesSection.swift").read_text(encoding="utf-8")
+    hero_fields = hero.split("private static let heroValues:", 1)[1].splitlines()[0]
+    vitals = set(re.findall(r"\.(\w+)", hero_fields))
+    factors = {"moneyMultiplier", "resourceMultiplier"}
+    verify_readback_inventory(module, values=vitals | {"dashBonus"} | (percentages - factors),
+                              resources=factors | {"resource[id]"})
     with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-percent-") as scratch:
         subprocess.run([
             "swift", "test", "--package-path", str(ROOT), "--scratch-path", scratch,

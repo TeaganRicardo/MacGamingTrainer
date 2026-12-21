@@ -292,3 +292,11 @@
 "host.saveEditor.discardPrompt.keep" = "Keep Editing";
 "host.saveEditor.discardPrompt.discard" = "Discard Changes";
 "host.saveEditor.discardPrompt.message" = "Staged changes and unfinished drafts will be lost. Nothing will be written.";
+"host.readback.setting" = "Trainer setting";
+"host.readback.coefficient" = "Reported coefficient";
+"host.readback.previous" = "Last sample";
+"host.readback.sample" = "Game sample";
+"host.readback.targetMeasured" = "Target · Game: {0}";
+"host.readback.settingReported" = "Setting · Reported: {0}";
+"host.readback.unavailable" = "No game sample";
+"host.readback.historical" = "Last sample: {0}";

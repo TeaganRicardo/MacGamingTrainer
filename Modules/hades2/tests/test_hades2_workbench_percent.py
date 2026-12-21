@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Hades II desired factors vs. stat percentages, tested with offline preference decoding."""
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -9,7 +10,7 @@ import tempfile
 MGT_PLATFORM = "both"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
-from numeric_catalog_fixtures import worker_preference_sources
+from numeric_catalog_fixtures import verify_readback_inventory, worker_preference_sources
 from swiftpm_offline_fixture import build_offline_fixture
 from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
 
@@ -149,6 +150,13 @@ import TrainerCore
 
 if __name__ == "__main__":
     module = ROOT / "Modules/hades2"
+    navigation = (module / "frontend/Services/Hades2WorkbenchNavigation.swift").read_text(encoding="utf-8")
+    stats_order = navigation.split("static let order: [Self] = [", 1)[1].split("]", 1)[0]
+    stats = set(re.findall(r'\.stat\("(\w+)"\)', stats_order))
+    verify_readback_inventory(module, values=stats | {
+        "health", "maxHealth", "mana", "maxMana", "armor", "money", "rerolls", "spellCharge",
+        "spellChargeCost", "biomeTime", "damageMultiplier",
+    }, resources={"moneyMultiplier", "resourceMultiplier", "material[id]"})
     bindings = json.loads((module / "data/feature_bindings.json").read_bytes())
     assert {"moneyMultiplierEnabled", "resourceMultiplierEnabled"} <= set(bindings["toggles"])
     factors = {

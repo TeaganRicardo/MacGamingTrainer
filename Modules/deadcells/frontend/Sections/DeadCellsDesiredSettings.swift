@@ -130,6 +130,10 @@ extension DeadCellsModel {
             : settings.pendingGameSpeed?.visible ?? settings.acknowledgedGameSpeed
     }
 
+    var gameSpeedEditorText: String {
+        liveReady ? liveValue("gameSpeed").map(gameSpeedText) ?? "" : gameSpeedText(gameSpeed)
+    }
+
     func gameSpeedText(_ value: Double) -> String {
         TrainerPercentField.wholeGameSpeed.editable(value)
     }
@@ -283,6 +287,18 @@ extension DeadCellsModel {
         return settings.pendingMultipliers[field]?.visible ?? (liveReady ? liveValue(field.rawValue) : settings.desiredMultipliers[field]) ?? 1.0
     }
 
+    // Edits and acknowledged preferences are allowed to have neutral defaults.
+    // A ready run that omits a coefficient is not evidence of a neutral value.
+    func multiplierEditorValue(_ field: DeadCellsLocalMultiplier) -> Double? {
+        guard !liveReady || liveValue(field.rawValue) != nil else { return nil }
+        return localMultiplier(field)
+    }
+
+    var cellsMultiplierEditorValue: Double? {
+        liveReady ? liveValue("cellsMultiplier").flatMap(Int.init(exactly:)).map(Double.init)
+            : Double(cellsMultiplier)
+    }
+
     func localMultiplierUnavailableReason(_ field: DeadCellsLocalMultiplier) -> TrainerTextToken? {
         liveReady ? liveValueUnavailableReason(field.rawValue) : desiredUnavailableReason
     }
@@ -388,7 +404,7 @@ extension DeadCellsModel {
         localization: TrainerLocalizationStore
     ) -> String {
         guard completion.changed else { return completion.text }
-        let current = gameSpeedText(gameSpeed)
+        let current = gameSpeedEditorText
         if let reason = desiredUnavailableReason {
             return completion.rejected(message: localization.string(reason), restoring: current)
         }
@@ -401,7 +417,7 @@ extension DeadCellsModel {
             return completion.rejected(message: localization.string(message), restoring: current)
         }
         setGameSpeed(value)
-        return gameSpeedText(gameSpeed)
+        return gameSpeedEditorText
     }
 
     func featurePresentation(_ cheat: TrainerCheatDefinition) -> TrainerFeaturePresentation {

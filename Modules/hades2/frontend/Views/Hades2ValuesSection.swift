@@ -28,6 +28,7 @@ struct Hades2ValuesSection: View {
         } content: {
             sessionStatsPanel
         }
+        .trainerValueReadback(.sample)
         .trainerSectionTarget(Hades2WorkbenchSection.values.id)
         .environment(\.trainerDraftGeneration, model.editGeneration)
         .onChange(of: connectionSnapshot, initial: true) { _, snapshot in
@@ -277,6 +278,7 @@ struct Hades2ValuesSection: View {
             field: Self.damagePercent, editable: model.canEditDesired,
             onCommit: model.textCompletion(.multiplier("damageMultiplier"), localization: localization)
         )
+        .trainerValueReadback(.setting)
         .environment(
             \.trainerUnavailableFieldHelp,
             model.desiredEditUnavailableReason.map { localization.string($0) }
@@ -362,7 +364,9 @@ struct Hades2ValuesSection: View {
         let definition = Hades2CheatCatalog.definition(id: stat)!
         let title = definition.label.resolve(using: localization)
         let field = Hades2WorkbenchPercent.stats[stat]
-        let reading = model.values.observedStatPercents[stat].map { Hades2DraftText.compactNumber($0) + "%" }
+        let reading = Hades2TrainerModel.relativeStats.contains(stat) && model.connected
+            ? model.values.observedStatPercents[stat].map { Hades2DraftText.compactNumber($0) + "%" }
+            : nil
         let card = TrainerStatMetricCard(
             title: title,
             icon: definition.icon,
@@ -370,7 +374,7 @@ struct Hades2ValuesSection: View {
             text: text,
             focus: $focusedField,
             focusValue: focus,
-            unit: statUnit(stat, field: field), observedReading: reading,
+            unit: statUnit(stat, field: field),
             accessibilityIdentifier: definition.id,
             accessibilityLabel: field.map { _ in
                 localization.localized("host.percent.accessibility", arguments: [title])
@@ -384,6 +388,7 @@ struct Hades2ValuesSection: View {
             onLock: { model.lockStat(stat, locked: !locked) },
             onCommit: model.textCompletion(.stat(stat), localization: localization)
         )
+        .trainerValueReadback(Hades2TrainerModel.readback(stat, measurement: reading, locked: locked))
         .environment(\.trainerLockAwaitingEffect, model.statLockAwaitingEffect(stat))
         .environment(\.trainerUnavailableFieldHelp, statUnavailableHelp(stat))
         if Hades2TrainerModel.relativeStats.contains(stat) {

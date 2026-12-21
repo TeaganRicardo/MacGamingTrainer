@@ -1,7 +1,40 @@
 import SwiftUI
 
+/// Describe the source of the editor independently of the text being edited.
+package enum TrainerValueReadback: Equatable {
+    case setting, coefficient, previous, sample, unavailable
+    case historical(String)
+    case target(measured: String?)
+    case configured(reportedCoefficient: String?)
+
+    @MainActor func label(_ strings: TrainerLocalizationStore) -> String {
+        switch self {
+        case .unavailable: strings.string("host.readback.unavailable")
+        case .setting: strings.string("host.readback.setting")
+        case .coefficient: strings.string("host.readback.coefficient")
+        case .previous: strings.string("host.readback.previous")
+        case .historical(let reading): strings.string("host.readback.historical", arguments: [reading])
+        case .sample: strings.string("host.readback.sample")
+        case .target(let reading): strings.string("host.readback.targetMeasured", arguments: [reading ?? "—"])
+        case .configured(let reading): strings.string("host.readback.settingReported", arguments: [reading ?? "—"])
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var trainerMetricSource: TrainerValueReadback? = nil
+}
+
+extension View {
+    package func trainerValueReadback(_ source: TrainerValueReadback?) -> some View {
+        environment(\.trainerMetricSource, source)
+    }
+}
+
 struct TrainerMetricCard<Content: View, Accessory: View>: View {
     @Environment(\.trainerTheme) private var theme
+    @Environment(\.trainerMetricSource) private var readback
+    @EnvironmentObject private var localization: TrainerLocalizationStore
     let title: String
     let icon: TrainerSemanticIcon
     let tint: Color
@@ -48,6 +81,7 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .trainerSurface(.panel, cornerRadius: theme.cardCornerRadius)
+        .accessibilityHint(readback.map { $0.label(localization) } ?? "")
     }
 }
 

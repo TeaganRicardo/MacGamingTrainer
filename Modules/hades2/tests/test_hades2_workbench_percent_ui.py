@@ -31,7 +31,7 @@ original_stats = {
     "attackRange": {"value": 100},
     "specialRange": {"value": 100},
     "enemyHealth": {"value": 100},
-    "enemyProjectileSpeed": {"value": 65},
+    "enemyProjectileSpeed": {"value": 65, "target": 42},
     "manaCost": {"value": 80.1234, "target": 80.1234},
     "dodge": {"value": 12.5},
     "crit": {"value": 20},
