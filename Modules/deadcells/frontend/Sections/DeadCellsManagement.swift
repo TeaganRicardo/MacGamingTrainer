@@ -23,12 +23,25 @@ final class DeadCellsManagement {
 
     private func install(_ checks: [TrainerDiagnosticCheck], desired: [String: Any]?) {
         let factor = TrainerPercentField.wholeGameSpeed.receiptFactor(desired?["gameSpeed"])
+        let multiplierTargets = DeadCellsWorkbenchMultiplier.allCases.compactMap { spec in
+            spec.field.receiptFactor(desired?[spec.rawValue]).map(spec.field.display)
+        }
         diagnostics = checks.map { check in
-            guard check.id == "game_connection", check.detail.arguments.isEmpty, let factor else { return check }
-            return .init(id: check.id, name: check.name, ok: check.ok,
-                         detail: .init(key: "deadcells.diagnostics.connection.speedTarget",
-                                       arguments: [check.detail.key, TrainerPercentField.wholeGameSpeed.display(factor)]),
-                         status: check.status)
+            let detail: TrainerTextToken
+            switch check.id {
+            case "game_connection" where check.detail.arguments.isEmpty:
+                guard let factor else { return check }
+                detail = .init(key: "deadcells.diagnostics.connection.speedTarget",
+                               arguments: [check.detail.key, TrainerPercentField.wholeGameSpeed.display(factor)])
+            case "profile_store" where check.detail.key == "deadcells.diagnostics.profileStore.detail":
+                guard check.ok, check.detail.arguments.count == 1,
+                      multiplierTargets.count == DeadCellsWorkbenchMultiplier.allCases.count else { return check }
+                detail = .init(key: "deadcells.diagnostics.profileStore.multiplierTargets",
+                               arguments: check.detail.arguments + multiplierTargets)
+            default:
+                return check
+            }
+            return .init(id: check.id, name: check.name, ok: check.ok, detail: detail, status: check.status)
         }
     }
 }

@@ -17,6 +17,15 @@ enum DeadCellsLocalMultiplier: String, CaseIterable {
     static let range = 0.25 ... 3.0
 }
 
+extension DeadCellsWorkbenchMultiplier {
+    init(_ field: DeadCellsLocalMultiplier) {
+        switch field {
+        case .movementSpeed: self = .movementSpeed
+        case .damageMultiplier: self = .damageMultiplier
+        }
+    }
+}
+
 enum DeadCellsRequest {
     case status
     case restoreDesired([String: Any])

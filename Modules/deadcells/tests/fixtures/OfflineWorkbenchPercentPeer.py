@@ -21,14 +21,25 @@ for line in sys.stdin:
     if command == "status":
         result = {"connected": False, "desired": desired}
     elif command == "diagnostics":
-        result = {"connected": False, "diagnostics": {"state": {"connected": False, "desired": desired}, "checks": [
+        reported = desired.copy()
+        if Path(__file__).with_name("missing-multiplier-diagnostic").exists():
+            reported.pop("damageMultiplier")
+        result = {"connected": False, "diagnostics": {"state": {"connected": False, "desired": reported}, "checks": [
             {"id": "game_connection", "name": "deadcells.diagnostics.connection.name", "ok": False,
              "status": "warning", "detail": "deadcells.status.connectionUnavailable"},
+            {"id": "profile_store", "name": "deadcells.diagnostics.profileStore.name", "ok": True,
+             "detail": "deadcells.diagnostics.profileStore.detail", "detailArguments": ["3"]},
         ]}}
     elif command == "set_desired":
         feature, value = params["feature"], params["value"]
         assert set(params) == {"feature", "value"} and feature in desired, params
         assert type(value) is (int if feature == "cellsMultiplier" else float), params
+        if feature != "gameSpeed":
+            hold = Path(__file__).with_name("hold-multiplier")
+            deadline = time.monotonic() + 4
+            while hold.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not hold.exists(), "multiplier fixture timed out waiting for acknowledgment"
         if feature == "gameSpeed":
             for flag, code in (("refuse-speed-receipt", "fixture_speed_refused"), ("unknown-speed-receipt", "outcome_unknown")):
                 if Path(__file__).with_name(flag).exists():
