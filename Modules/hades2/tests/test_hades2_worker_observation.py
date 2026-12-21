@@ -1,84 +1,103 @@
 """Fixed receipts for Hades II read-only observation, catalog and page parsing."""
 
+MGT_PLATFORM = "both"
+
 import json
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
-from swiftpm_offline_fixture import build_offline_fixture
+from offline_xctest import run_offline_xctest
 
 HARNESS = r'''
 import Foundation
+import XCTest
 
 typealias Object = [String: Any]
 
-// Exercise the production Host-delta builder with a previously applied
-// coefficient equal to this receipt's value, not a synthetic full reply.
-let applied = try JSONSerialization.jsonObject(with: Data("""
-{"connected":true,"gameSpeed":1.125,"runGold":21,"runtimeDiagnostics":{"gameSpeedAppliedValue":1.125},
- "featureErrorPresentations":{},"preferenceApplyError":null}
-""".utf8)) as! Object
-let receipt = Hades2PublishedState.delta(applied, previous: applied, retainsSpeedReceipt: true)
-precondition(Set(receipt.keys) == ["connected", "gameSpeed", "runtimeDiagnostics",
-                                  "featureErrorPresentations", "preferenceApplyError"])
-precondition(receipt["connected"] as? Bool == true && receipt["gameSpeed"] as? Double == 1.125)
-precondition((receipt["runtimeDiagnostics"] as? Object)?["gameSpeedAppliedValue"] as? Double == 1.125)
-precondition(Hades2PublishedState.delta(applied, previous: applied, retainsSpeedReceipt: false).isEmpty)
-var following = applied
-following["runGold"] = 33
-let ordinary = Hades2PublishedState.delta(following, previous: applied, retainsSpeedReceipt: false)
-precondition(Set(ordinary.keys) == ["runGold"] && ordinary["runGold"] as? Int == 33)
-
-let data = FileHandle.standardInput.readDataToEndOfFile()
-let fixtures = try JSONSerialization.jsonObject(with: data) as! [Object]
-var observation = Hades2ResidentObservation()
-var results = [Object]()
-for input in fixtures {
-    var result: Object = [:]
-    var events = [String]()
-    do {
-        if let pages = input["pages"] as? [Object] {
-            var index = 0
-            let raw = try Hades2ResidentObservation.readPages(
-                first: pages[0], resultLimit: input["limit"] as! Int,
-                deadline: ContinuousClock.now.advanced(by: .seconds(input["expired"] as! Bool ? -1 : 10)),
-                acknowledge: { events.append("ack") },
-                readNext: { offset in
-                    events.append(String(offset))
-                    index += 1
-                    return pages[index]
-                })
-            result["text"] = String(decoding: raw, as: UTF8.self)
-        } else if let catalog = input["catalog"] as? Object {
-            result["accepted"] = observation.acceptsCatalog(catalog, requested: input["requested"] as! String)
-        } else {
-            let response = try observation.consume(
-                input["wire"] as! Object,
-                revalidateText: { events.append("revalidate") },
-                localize: { fresh in
-                    events.append(fresh.keys.sorted().joined(separator: ","))
-                    var projected = fresh
-                    if var resources = fresh["resources"] as? [Object] {
-                        resources[0]["label"] = "余烬 / Ash"
-                        projected["resources"] = resources
-                    }
-                    return projected
-                })
-            result["payload"] = response.payload
-            result["reset"] = response.generationReset
-        }
-    } catch {
-        result["error"] = String(describing: error)
+final class FixtureContracts: XCTestCase {
+    func testSpeedReceiptDelta() throws {
+        // Exercise the production Host-delta builder with a previously applied
+        // coefficient equal to this receipt's value, not a synthetic full reply.
+        let applied = try JSONSerialization.jsonObject(with: Data("""
+        {"connected":true,"gameSpeed":1.125,"runGold":21,"runtimeDiagnostics":{"gameSpeedAppliedValue":1.125},
+         "featureErrorPresentations":{},"preferenceApplyError":null}
+        """.utf8)) as! Object
+        let receipt = Hades2PublishedState.delta(applied, previous: applied, retainsSpeedReceipt: true)
+        XCTAssertTrue(Set(receipt.keys) == ["connected", "gameSpeed", "runtimeDiagnostics",
+                                          "featureErrorPresentations", "preferenceApplyError"])
+        XCTAssertTrue(receipt["connected"] as? Bool == true && receipt["gameSpeed"] as? Double == 1.125)
+        XCTAssertTrue((receipt["runtimeDiagnostics"] as? Object)?["gameSpeedAppliedValue"] as? Double == 1.125)
+        XCTAssertTrue(Hades2PublishedState.delta(applied, previous: applied, retainsSpeedReceipt: false).isEmpty)
+        var following = applied
+        following["runGold"] = 33
+        let ordinary = Hades2PublishedState.delta(following, previous: applied, retainsSpeedReceipt: false)
+        XCTAssertTrue(Set(ordinary.keys) == ["runGold"] && ordinary["runGold"] as? Int == 33)
     }
-    result["events"] = events
-    result["generation"] = observation.generation ?? NSNull() as Any
-    result["revision"] = observation.revision ?? NSNull() as Any
-    results.append(result)
+
+    func testObservationReceipts() throws {
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_CORPUS"])
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? Object)
+        let fixtures = try XCTUnwrap(corpus["inputs"] as? [Object])
+        let names = try XCTUnwrap(corpus["names"] as? [String])
+        let expected = try XCTUnwrap(corpus["expected"] as? [Object])
+        var observation = Hades2ResidentObservation()
+        var results = [Object]()
+        for input in fixtures {
+            var result: Object = [:]
+            var events = [String]()
+            do {
+                if let pages = input["pages"] as? [Object] {
+                    var index = 0
+                    let raw = try Hades2ResidentObservation.readPages(
+                        first: pages[0], resultLimit: input["limit"] as! Int,
+                        deadline: ContinuousClock.now.advanced(by: .seconds(input["expired"] as! Bool ? -1 : 10)),
+                        acknowledge: { events.append("ack") },
+                        readNext: { offset in
+                            events.append(String(offset))
+                            index += 1
+                            return pages[index]
+                        })
+                    result["text"] = String(decoding: raw, as: UTF8.self)
+                } else if let catalog = input["catalog"] as? Object {
+                    result["accepted"] = observation.acceptsCatalog(catalog, requested: input["requested"] as! String)
+                } else {
+                    let response = try observation.consume(
+                        input["wire"] as! Object,
+                        revalidateText: { events.append("revalidate") },
+                        localize: { fresh in
+                            events.append(fresh.keys.sorted().joined(separator: ","))
+                            var projected = fresh
+                            if var resources = fresh["resources"] as? [Object] {
+                                resources[0]["label"] = "余烬 / Ash"
+                                projected["resources"] = resources
+                            }
+                            return projected
+                        })
+                    result["payload"] = response.payload
+                    result["reset"] = response.generationReset
+                }
+            } catch {
+                result["error"] = String(describing: error)
+            }
+            result["events"] = events
+            result["generation"] = observation.generation ?? NSNull() as Any
+            result["revision"] = observation.revision ?? NSNull() as Any
+            results.append(result)
+        }
+        XCTAssertEqual(results.count, expected.count)
+        XCTAssertEqual(results.count, names.count)
+        for ((name, received), baseline) in zip(zip(names, results), expected) {
+            let actual = try JSONSerialization.data(withJSONObject: received, options: [.sortedKeys])
+            let gold = try JSONSerialization.data(withJSONObject: baseline, options: [.sortedKeys])
+            // Compare bytes, rather than applying Swift String Unicode equivalence.
+            XCTAssertTrue(actual == gold, "\(name): \(String(decoding: actual.prefix(240), as: UTF8.self)) vs \(String(decoding: gold.prefix(240), as: UTF8.self))")
+        }
+    }
 }
-FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: results))
 '''
 
 
@@ -180,17 +199,18 @@ def fixtures():
 
 def main():
     with tempfile.TemporaryDirectory(prefix="mgt-h2-observation-") as temporary:
-        fixture = Path(temporary) / "main.swift"
+        directory = Path(temporary)
+        fixture = directory / "ObservationTests.swift"
         fixture.write_text(HARNESS)
-        binary = Path(temporary) / "observe"
-        build_offline_fixture("hades2_observation_decoder", modules=[], flags=(), output=binary,
-                              harness_sources=[ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift",
-                                               ROOT / "Modules/hades2/worker/Hades2PublishedState.swift", fixture])
         names, inputs, expected = zip(*fixtures())
-        actual = json.loads(subprocess.check_output([binary], input=json.dumps(inputs, ensure_ascii=False).encode()))
-        assert len(actual) == len(expected)
-        for name, received, baseline in zip(names, actual, expected):
-            assert received == baseline, (name, str(received)[:240], str(baseline)[:240])
+        corpus = directory / "observation.json"
+        corpus.write_text(json.dumps({"names": names, "inputs": inputs, "expected": expected}, ensure_ascii=False),
+                          encoding="utf-8")
+        run_offline_xctest("hades2_observation_decoder", methods=["testSpeedReceiptDelta", "testObservationReceipts"],
+                          inputs={"CORPUS": corpus}, test_sources=[
+                              ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift",
+                              ROOT / "Modules/hades2/worker/Hades2PublishedState.swift", fixture,
+                          ])
         print(f"Hades II worker: {len(inputs)} independent read-only observations, catalogs and page cases passed")
         print("hades2_speed_receipt_delta_ok")
 

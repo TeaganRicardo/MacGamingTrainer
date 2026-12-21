@@ -1,0 +1,64 @@
+# SwiftPM test entry points (#1744)
+
+The default unified and diagnostic packaging paths use SwiftPM; the explicit
+direct/development product CLI remains independently supported. #2043 and #2044
+retired the two custom compiler/artifact-cache modules. Switching a standalone
+integration fixture from direct compilation to `swift build` did not turn it
+into a native unit test.
+
+## Native contracts in this batch
+
+The existing tracked `test_*.py` adapters still own CI discovery, synthetic
+input construction and independent expected data. The Swift assertions run in
+a SwiftPM `.testTarget` under `swift test --filter`. The adapter checks that
+each requested XCTest case actually ran, not just the process exit status.
+No production target or app package is added to these fixture graphs.
+
+| Module | Existing adapter | XCTest cases |
+| --- | --- | --- |
+| Core | `test_backend_request_interaction.py` | Pure request-interaction admission rules, split out of the Host ownership and process journeys. |
+| Hades I | `test_hades_cheats.py` | Catalog parity |
+| Hades I | `test_hades_module_contracts.py` | Typed command flags |
+| Hades I | `test_hades_save_value_wire.py` | Wire precision and prefill; five deep detail depths. Python still independently checks wire bytes and shape. |
+| Hades II | `test_hades2_cheats.py` | Catalog parity |
+| Hades II | `test_hades2_module_contracts.py` | Typed command flags and declared values |
+| Hades II | `test_hades2_shortcut_semantics.py` | Shortcuts, migration and bilingual navigation |
+| Hades II | `test_hades2_world_actions_not_durable.py` | One-shot route validation and retired commands; Lua source checks unchanged. |
+| Hades II | `test_hades2_workbench_percent.py` | Percent behaviors, rejection and projection |
+| Hades II | `test_hades2_worker_observation.py` | 29 scripted observation/page vectors; speed receipt delta |
+| Hades II | `test_hades2_worker_text_labels.py` | Label cleanup, bilingual SJSON and structured refusals |
+| Dead Cells | `test_deadcells_launch_request.py` | Launch-request state machine; no process launch |
+| Dead Cells | `test_deadcells_offline_catalog.py` | Decoded table projection and blueprint eligibility; original PAK reads and Python picker oracle remain independent. |
+| Dead Cells | `test_deadcells_live_observation.py` | In-memory receipt projection/rejection and affix deduplication; original formatted reply oracle and macOS PAK subprocess remain. |
+| Dave the Diver | `test_dave_the_diver_settings.py` | Versioned preferences and in-memory snapshots |
+| Dave the Diver | `test_dave_the_diver_workbench.py` | Portable numeric matrix, including both malformed-matrix checks |
+
+All sixteen listed adapters select once in each platform plan. Thirteen previously
+Linux-only entries and the newly separated Core admission adapter run on macOS; the existing
+both-platform Dave Workbench entry also runs its portable case on macOS before
+the existing mounted journey. The Dave Settings adapter keeps the independent
+C-to-Swift scene receipt check, including its two original process watchdogs.
+These are coverage additions, not a like-for-like CI performance change.
+Fixture modules with matching primary source slices share SwiftPM build state;
+the staging lease is held through test execution.
+
+## Different test boundaries
+
+- **Independent integration executables:** Host/Worker lifecycle, owned child
+  process transport and recovery, mounted AppKit/AX, Save installation,
+  C-to-Swift scene receipts, and independently generated on-disk artifacts.
+  Their original launch, timeout, cleanup, isolation and oracle checks remain.
+- **Not ordinary Swift test cases:** cross-module positive/negative compiler
+  diagnostics, real toolchain probes, ZIP layout/signing, and product launch
+  receipts. Keep the existing compilers or subprocess boundaries for the
+  part of the contract actually under test.
+- **Separate file and format gates:** Hades II installed-source authority and
+  native Save replay; Hades I Save decoder-to-localization delivery; Dead Cells
+  PAK versions/invalid archives and Workshop publish/collision. The two mixed
+  Dead Cells adapters retain the original independent archive subprocesses
+  (15 and 20 seconds respectively); the decoded vectors no longer launch
+  those executables. Their independent Python report oracles remain exact.
+- **Closure gate:** Check both required hosted lanes on the final PR head,
+  confirm the new XCTest methods and retained external journeys actually ran,
+  and reconcile the native test inventory with #1744's original acceptance.
+  Offline fixtures are not evidence of live-game acceptance.

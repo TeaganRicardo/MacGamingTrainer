@@ -143,9 +143,6 @@ class BackendHostLifecycle(unittest.TestCase):
                 self.assertEqual(owner.returncode, 0)
             self.run_case(args[1:], "acquired")
 
-    def test_request_interaction(self):
-        self.run_case(["interaction"], "backend_request_interaction_ok")
-
     def test_reply_callbacks(self):
         with tempfile.TemporaryDirectory(prefix="mgt-reply-callbacks-") as root:
             worker = Path(root) / "worker.py"
