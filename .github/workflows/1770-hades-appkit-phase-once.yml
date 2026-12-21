@@ -1,0 +1,75 @@
+name: '#1770 Hades AppKit phase timing (one-off)'
+
+on:
+  push:
+    branches: [dot/1770-hades-appkit-phase-once]
+    paths: ['.github/workflows/1770-hades-appkit-phase-once.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  appkit-phase:
+    if: github.run_attempt == 1
+    runs-on: xcode-27
+    timeout-minutes: 12
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      LANGUAGE: en
+      MGT_CI_FULL: '0'
+      MGT_MACOS_RUNNER_LABEL: xcode-27
+      MGT_MACOS_TEST_SCOPE: hades
+      MGT_MACOS_TEST_SHARD: 1/1
+      MGT_MACOS_TEST_PATH: Modules/hades/tests/test_hades_frontend.py
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '181fd3fede89155efa56ae03694d79401972c166'
+          persist-credentials: false
+      - uses: ./.github/actions/macos-python
+      - name: Set identical hosted Foundation language
+        if: runner.environment == 'github-hosted'
+        run: |
+          defaults write NSGlobalDomain AppleLanguages -array en
+          defaults write NSGlobalDomain AppleLocale -string en_US
+          xcrun swift -e '
+            import Foundation
+            let languages = Locale.preferredLanguages
+            print("Foundation locale: \(Locale.current.identifier); languages: \(languages)")
+            precondition(languages.first?.hasPrefix("en") == true)
+            precondition(Locale.current.language.languageCode?.identifier == "en" && Locale.current.region?.identifier == "US")
+          '
+      - name: Time the original synthetic model-controls journey
+        if: runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '181fd3fede89155efa56ae03694d79401972c166'
+          test "$(git hash-object "$MGT_MACOS_TEST_PATH")" = '4c4fc7e2fd00ea33c8ba21fff200c184135f2dce'
+          export META_TEST="$MGT_MACOS_TEST_PATH"
+          python3 - <<'PY'
+          import ast, json, os
+          from pathlib import Path
+
+          fixture = Path(os.environ["META_TEST"])
+          source = fixture.read_text(encoding="utf-8")
+          changes = json.loads(r'''[["        func recordPhase(_ stage: String) {\n","        let traceURL = folder.appendingPathComponent(\"native-phase-trace.txt\")\n        _ = FileManager.default.createFile(atPath: traceURL.path, contents: nil)\n        let trace = try? FileHandle(forWritingTo: traceURL)\n        defer { try? trace?.close() }\n        func tracePhase(_ stage: String, line: UInt = #line) {\n            let event = String(ProcessInfo.processInfo.systemUptime) + \"\\t\" + String(line) + \"\\t\" + stage + \"\\n\"\n            try? trace?.write(contentsOf: Data(event.utf8))\n        }\n        func recordPhase(_ stage: String, line: UInt = #line) {\n            tracePhase(stage, line: line)\n"],["            recordPhase(\"wait: \" + expectation)\n","            recordPhase(\"wait: \" + expectation, line: line)\n"],["            recordPhase(\"passed: \" + expectation)\n","            recordPhase(\"passed: \" + expectation, line: line)\n"],["            // The section projects ordinary replies without changing Profile command admission.\n","            tracePhase(\"model_controls assertions start\")\n            // The section projects ordinary replies without changing Profile command admission.\n"],["            // without presenting a window or waiting for a real game.\n","            // without presenting a window or waiting for a real game.\n            tracePhase(\"AppKit mounting start\")\n"],["            draftWindow.contentView = draftHost\n","            draftWindow.contentView = draftHost\n            tracePhase(\"AppKit mounting done\")\n"],["                model.performShortcut(HadesShortcutAction.generateFishing.rawValue)\n                pump(0.2)\n                check(commands().count == sentBefore && resetFeedback.count == feedbackBefore + 1\n","                model.performShortcut(HadesShortcutAction.generateFishing.rawValue)\n                tracePhase(\"negative hold start: \" + scene)\n                pump(0.2)\n                tracePhase(\"negative hold done: \" + scene)\n                check(commands().count == sentBefore && resetFeedback.count == feedbackBefore + 1\n"],["            print(\"hades_model_controls_ok\")\n","            tracePhase(\"model_controls assertions done\")\n            print(\"hades_model_controls_ok\")\n"],["    ):\n        case_folder = folder / \"journeys\" / journey\n","    ):\n        if journey != \"model_controls\":\n            continue\n        case_folder = folder / \"journeys\" / journey\n"],["        except FixtureWatchdogExpired:\n            failures.append(journey)\n            continue\n","        except FixtureWatchdogExpired:\n            failures.append(journey)\n            continue\n        finally:\n            trace = case_folder / \"native-phase-trace.txt\"\n            if trace.exists():\n                for event in trace.read_text(encoding=\"utf-8\").splitlines():\n                    print(\"model_controls_phase\\t\" + event, flush=True)\n"],["    if not {\"native_save_editor\", \"native_save_inventory\"}.intersection(failures):\n        print(\"hades_save_editor_frontend_ok\")\n",""]]''')
+          for before, after in changes:
+              assert source.count(before) == 1, before
+              source = source.replace(before, after, 1)
+          ast.parse(source, filename=str(fixture))
+          fixture.write_text(source, encoding="utf-8")
+          PY
+          base="$(mktemp -d "${TMPDIR:-/tmp}/mgt-lane-XXXXXX")"
+          case "$base" in
+            /private/*) if [ "${base#/private}" -ef "$base" ]; then base="${base#/private}"; fi ;;
+          esac
+          trap 'rm -rf -- "$base"' EXIT
+          export TMPDIR="$base" HOME="$base/home"
+          mkdir -p "$HOME"
+          # Compile the unchanged fixture graph; run exactly one AppKit journey with its original watchdog.
+          python3 "$MGT_MACOS_TEST_PATH" | tee "$base/result"
+          grep -E '^macos_fixture_watchdog_done journey=hades\.model_controls profile=xcode-27 budget=45s elapsed=[0-9]+(\.[0-9]+)?s returncode=0$' "$base/result"
+          grep -Fx 'hades_model_controls_ok' "$base/result"
