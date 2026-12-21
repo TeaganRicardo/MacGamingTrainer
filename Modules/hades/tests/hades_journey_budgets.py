@@ -6,6 +6,7 @@ JOURNEY_BUDGETS: dict[str, float] = {
     "hades.interlock": 45.0,
     "hades.automatic_connect": 30.0,
     "hades.model_controls": 45.0,
+    "hades.hero_readback": 30.0,
     "hades.model_workbench": 30.0,
     "hades.edit_transition": 30.0,
     "hades.selection_filter": 30.0,

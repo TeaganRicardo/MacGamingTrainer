@@ -598,7 +598,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             try runHadesSaveEditorUI(native, folder: folder, python: python)
             return
         }
-        guard ["interlock", "automatic_connect", "model_controls", "model_workbench", "save_editor", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) else {
+        guard ["interlock", "automatic_connect", "model_controls", "hero_readback", "model_workbench", "save_editor", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) else {
             fatalError("unknown frontend journey: " + journey)
         }
         let stateURL = folder.appendingPathComponent("state.json")
@@ -651,7 +651,8 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
         let runLogURL = runLogFolder.appendingPathComponent("Hades.log")
         // Trainer relaunch: the menu is already on disk, and startup status
         // still describes the former run. No new menu line is forthcoming.
-        let seed = journey == "model_controls" ? "MainMenuScreen.sjson\nidle\n" : "seed\n"
+        let menuStartup = ["model_controls", "hero_readback"].contains(journey)
+        let seed = menuStartup ? "MainMenuScreen.sjson\nidle\n" : "seed\n"
         try Data(seed.utf8).write(to: runLogURL)
         func appendRunLog(_ line: String) throws {
             let handle = try FileHandle(forWritingTo: runLogURL)
@@ -665,7 +666,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
         }
         // The reset journey drives the production Context's freshness gate,
         // through a fixed synthetic PID and an isolated fake worker.
-        let logSink = journey == "model_controls"
+        let logSink = menuStartup
             ? TrainerLogSink(gameID: HadesGameModule.descriptor.id, homeDirectory: folder.appendingPathComponent("diagnostics-home"))
             : TrainerLogSink(url: folder.appendingPathComponent("trainer.log"))
         let script = folder.appendingPathComponent("worker.py")
@@ -686,7 +687,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             try stageDetachedTarget(nil)
         }
         let model: HadesModel
-        if ["automatic_connect", "model_controls", "model_workbench", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) {
+        if ["automatic_connect", "model_controls", "hero_readback", "model_workbench", "edit_transition", "speed_transition", "selection_filter", "probability_generate"].contains(journey) {
             context = TrainerGameContext(
                 session: session, backendScriptURL: script, logSink: logSink,
                 targetMonitor: TrainerTargetProcessMonitor { fixtureTarget },
@@ -813,7 +814,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
         wait("startup status/catalog replies: connected, catalog populated, trainer idle") {
             model.connected && !model.boons.catalog.isEmpty && !model.busy
         }
-        if journey == "model_controls" {
+        if menuStartup {
             check(model.scene == "main_menu" && !model.heroReady && !model.resourcesReady
                   && model.target == nil && model.rooms.world == nil && model.values.health == nil
                   && model.featurePresentation(.invincibility).phase == .waiting,
@@ -2845,84 +2846,6 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                   && commands().count == beforeHeld + 2,
                   "a pre-reset draft became actionable again on a fresh same-Hero observation")
 
-            // A new status sample for the same Hero changes the rendered readouts.
-            // Incoming samples, including a genuine zero, never become writes.
-            func heroWriteCount() -> Int {
-                commands().filter {
-                    ["set_value", "lock_vital", "lock_resource", "lock_rerolls"].contains($0["command"] as? String ?? "")
-                }.count
-            }
-            func heroField(_ label: String) -> NSTextField? {
-                draftHost.layoutSubtreeIfNeeded()
-                return textFields(in: draftHost).first(where: { $0.accessibilityLabel() == label })
-            }
-            let moneyLabel = localization.string("hades.money")
-            let rerollsLabel = localization.string("hades.rerolls")
-            let healthLabel = localization.localized("host.input.currentValue", arguments: [localization.string("hades.health")])
-            wait("idle before the passive Hero sample") { !model.busy && model.canMutate }
-            let passiveHero = model.target!.heroId
-            let passiveGeneration = model.runtimeOwnerGeneration
-            let heroWritesBefore = heroWriteCount()
-            let passiveReads = commands().count
-            var restoredHeroState: [String: Any] = [:]
-            try modifyState { state in
-                for key in ["health", "money", "rerolls"] { restoredHeroState[key] = state[key] }
-                state["health"] = 44
-                state["money"] = 31
-                state["rerolls"] = 0
-            }
-            model.refreshFromHost()
-            wait("same-Hero status sample updated the native readouts") {
-                !model.busy && heroField(moneyLabel)?.stringValue == "31"
-                    && heroField(rerollsLabel)?.stringValue == "0" && heroField(healthLabel)?.stringValue == "44"
-            }
-            func onlyReads() -> Bool {
-                tail(passiveReads).allSatisfy { ["status", "observe_status"].contains($0) }
-            }
-            let sameOwner = model.target?.heroId == passiveHero && model.runtimeOwnerGeneration == passiveGeneration
-            let sampleFields: [[HadesHeroValue]] = [[.money], [.rerolls], [.health, .maxHealth]]
-            let labeledSample = sampleFields.allSatisfy {
-                model.values.source(for: $0, ready: model.heroReady) == TrainerValueReadback.sample
-            }
-            check(sameOwner && labeledSample, "a same-Hero sample changed owner or was not labeled as the current game sample")
-            check(heroWriteCount() == heroWritesBefore && onlyReads(), "a passive Hero sample sent a write")
-            print("hades_passive_hero_sample_ok")
-
-            // The Hero retires while the game stays connected and no reset barrier
-            // runs. The focused draft is dropped with its field, not committed.
-            let retiringMoney = draftField("Money before retirement") {
-                $0.accessibilityLabel() == moneyLabel && $0.stringValue == "31"
-            }
-            typeDraft("777", in: retiringMoney)
-            let feedbackBeforeRetirement = model.feedback?.id
-            try updateStateWithoutHero(health: 44)
-            model.refreshFromHost()
-            wait("connected Hero retirement cleared the focused Money draft") {
-                guard !model.busy, model.connected, !model.heroReady, let field = heroField(moneyLabel) else { return false }
-                return field.stringValue.isEmpty && field.currentEditor() == nil
-                    && (draftWindow.firstResponder as? NSTextView)?.isFieldEditor != true
-            }
-            let retiredMoney = model.values.source(for: [.money], ready: model.heroReady)
-            let retiredBlank = heroField(rerollsLabel)?.stringValue == "" && heroField(healthLabel)?.stringValue == ""
-            check(model.runtimeOwnerGeneration == passiveGeneration && model.target == nil
-                  && retiredMoney == TrainerValueReadback.unavailable && retiredBlank,
-                  "a retired Hero kept a current readout, or the step used the owner reset barrier")
-            try modifyState { state in
-                state.merge(restoredHeroState) { _, saved in saved }
-                state["heroId"] = nil
-                state["heroReady"] = true
-                state["target"] = ["heroId": passiveHero]
-            }
-            model.refreshFromHost()
-            wait("returning Hero sample replaced the discarded Money draft") {
-                guard !model.busy, model.canMutate, let field = heroField(moneyLabel) else { return false }
-                let money = (restoredHeroState["money"] as? NSNumber).map { HadesModel.displayText($0.doubleValue) }
-                return field.currentEditor() == nil && money != nil && field.stringValue == money
-            }
-            check(heroWriteCount() == heroWritesBefore && model.feedback?.id == feedbackBeforeRetirement && onlyReads(),
-                  "a retired Hero's draft was committed, rejected or written")
-            print("hades_retired_hero_discards_draft_ok")
-
             let resourceField = draftField("Gems") {
                 $0.placeholderString == localization.string("host.amount") && $0.stringValue == "12"
             }
@@ -3252,6 +3175,127 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
 
             stopBackend()
             print("hades_model_controls_ok")
+            return
+        }
+
+        // Passive Hero readback runs on its own ready run and watchdog, so the
+        // owner/reset sequence of model_controls keeps its own budget.
+        if journey == "hero_readback" {
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            enableNativeAccessibility()
+            model.values.numericControlsExpanded = true
+            let draftWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 3000),
+                                       styleMask: [.titled], backing: .buffered, defer: false)
+            draftWindow.isReleasedWhenClosed = false
+            draftWindow.appearance = NSAppearance(named: .darkAqua)
+            let draftHost = NSHostingView(rootView: HadesView(model: model)
+                .environmentObject(localization).trainerTheme(.standard))
+            draftWindow.contentView = draftHost
+            func textFields(in view: NSView) -> [NSTextField] {
+                let current = (view as? NSTextField).map { [$0] } ?? []
+                return current + view.subviews.flatMap { textFields(in: $0) }
+            }
+            func draftField(_ description: String, matching matches: (NSTextField) -> Bool) -> NSTextField {
+                wait("native Hades draft field: " + description) {
+                    draftHost.layoutSubtreeIfNeeded()
+                    return textFields(in: draftHost).contains(where: matches)
+                }
+                return textFields(in: draftHost).first(where: matches)!
+            }
+            func typeDraft(_ text: String, in field: NSTextField) {
+                field.selectText(nil)
+                guard let editor = field.currentEditor() as? NSTextView else {
+                    fatalError("native Hades draft field did not acquire its editor")
+                }
+                editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+                check(editor.string == text, "the native Hades field did not receive the draft")
+            }
+            // The page shows the fixture's opening Hero before the sample changes it.
+            _ = draftField("Money from the opening Hero") {
+                $0.accessibilityLabel() == localization.string("hades.money") && $0.stringValue == "25"
+            }
+
+            // A new status sample for the same Hero changes the rendered readouts.
+            // Incoming samples, including a genuine zero, never become writes.
+            func heroWriteCount() -> Int {
+                commands().filter {
+                    ["set_value", "lock_vital", "lock_resource", "lock_rerolls"].contains($0["command"] as? String ?? "")
+                }.count
+            }
+            func heroField(_ label: String) -> NSTextField? {
+                draftHost.layoutSubtreeIfNeeded()
+                return textFields(in: draftHost).first(where: { $0.accessibilityLabel() == label })
+            }
+            let moneyLabel = localization.string("hades.money")
+            let rerollsLabel = localization.string("hades.rerolls")
+            let healthLabel = localization.localized("host.input.currentValue", arguments: [localization.string("hades.health")])
+            wait("idle before the passive Hero sample") { !model.busy && model.canMutate }
+            let passiveHero = model.target!.heroId
+            let passiveGeneration = model.runtimeOwnerGeneration
+            let heroWritesBefore = heroWriteCount()
+            let passiveReads = commands().count
+            var restoredHeroState: [String: Any] = [:]
+            try modifyState { state in
+                for key in ["health", "money", "rerolls"] { restoredHeroState[key] = state[key] }
+                state["health"] = 44
+                state["money"] = 31
+                state["rerolls"] = 0
+            }
+            model.refreshFromHost()
+            wait("same-Hero status sample updated the native readouts") {
+                !model.busy && heroField(moneyLabel)?.stringValue == "31"
+                    && heroField(rerollsLabel)?.stringValue == "0" && heroField(healthLabel)?.stringValue == "44"
+            }
+            func onlyReads() -> Bool {
+                tail(passiveReads).allSatisfy { ["status", "observe_status"].contains($0) }
+            }
+            let sameOwner = model.target?.heroId == passiveHero && model.runtimeOwnerGeneration == passiveGeneration
+            let sampleFields: [[HadesHeroValue]] = [[.money], [.rerolls], [.health, .maxHealth]]
+            let labeledSample = sampleFields.allSatisfy {
+                model.values.source(for: $0, ready: model.heroReady) == TrainerValueReadback.sample
+            }
+            check(sameOwner && labeledSample, "a same-Hero sample changed owner or was not labeled as the current game sample")
+            check(heroWriteCount() == heroWritesBefore && onlyReads(), "a passive Hero sample sent a write")
+            print("hades_passive_hero_sample_ok")
+
+            // The Hero retires while the game stays connected and no reset barrier
+            // runs. The focused draft is dropped with its field, not committed.
+            let retiringMoney = draftField("Money before retirement") {
+                $0.accessibilityLabel() == moneyLabel && $0.stringValue == "31"
+            }
+            typeDraft("777", in: retiringMoney)
+            let feedbackBeforeRetirement = model.feedback?.id
+            try updateStateWithoutHero(health: 44)
+            model.refreshFromHost()
+            wait("connected Hero retirement cleared the focused Money draft") {
+                guard !model.busy, model.connected, !model.heroReady, let field = heroField(moneyLabel) else { return false }
+                return field.stringValue.isEmpty && field.currentEditor() == nil
+                    && (draftWindow.firstResponder as? NSTextView)?.isFieldEditor != true
+            }
+            let retiredMoney = model.values.source(for: [.money], ready: model.heroReady)
+            let retiredBlank = heroField(rerollsLabel)?.stringValue == "" && heroField(healthLabel)?.stringValue == ""
+            check(model.runtimeOwnerGeneration == passiveGeneration && model.target == nil
+                  && retiredMoney == TrainerValueReadback.unavailable && retiredBlank,
+                  "a retired Hero kept a current readout, or the step used the owner reset barrier")
+            try modifyState { state in
+                state.merge(restoredHeroState) { _, saved in saved }
+                state["heroId"] = nil
+                state["heroReady"] = true
+                state["target"] = ["heroId": passiveHero]
+            }
+            model.refreshFromHost()
+            wait("returning Hero sample replaced the discarded Money draft") {
+                guard !model.busy, model.canMutate, let field = heroField(moneyLabel) else { return false }
+                let money = (restoredHeroState["money"] as? NSNumber).map { HadesModel.displayText($0.doubleValue) }
+                return field.currentEditor() == nil && money != nil && field.stringValue == money
+            }
+            check(heroWriteCount() == heroWritesBefore && model.feedback?.id == feedbackBeforeRetirement && onlyReads(),
+                  "a retired Hero's draft was committed, rejected or written")
+            print("hades_retired_hero_discards_draft_ok")
+
+            draftWindow.close()
+            stopBackend()
+            print("hades_hero_readback_ok")
             return
         }
 
@@ -4153,6 +4197,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         "interlock": "hades.interlock",
         "automatic_connect": "hades.automatic_connect",
         "model_controls": "hades.model_controls",
+        "hero_readback": "hades.hero_readback",
         "model_workbench": "hades.model_workbench",
         "edit_transition": "hades.edit_transition",
         "selection_filter": "hades.selection_filter",
@@ -4167,6 +4212,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         ("interlock", "hades_runtime_interlock_journey_ok"),
         ("automatic_connect", "hades_automatic_connect_ok"),
         ("model_controls", "hades_model_controls_ok"),
+        ("hero_readback", "hades_hero_readback_ok"),
         ("model_workbench", "hades_model_workbench_ok"),
         ("edit_transition", "hades_profile_disable_all_edit_transition_ok"),
         ("selection_filter", "hades_exact_selection_filter_ok"),
