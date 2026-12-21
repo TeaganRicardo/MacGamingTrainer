@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from generate_module_commands import render_commands
 from lua_runtime_support import require_lua52
-from swift_test_compiler import compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
 
 
 def main() -> None:
@@ -26,7 +26,8 @@ def main() -> None:
             encoding="utf-8",
         )
         binary = work / "Hades2SceneRecoveryContract"
-        compile_swift_test(
+        build_offline_fixture(
+            "hades2_scene_recovery_macos",
             modules=[],
             output=binary,
             harness_sources=[
