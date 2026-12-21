@@ -54,6 +54,9 @@ if mode == 'stop':
         sys.stderr.write('tail-stop\n')
         sys.stderr.flush()
     signal.signal(signal.SIGTERM, ignore_term)
+    # Installing a handler does not unblock an inherited signal mask. This
+    # fixture must receive TERM to write its tail before the forced stop.
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
     print(json.dumps({'mode': mode}), flush=True)
     while True:
         time.sleep(1)
@@ -114,7 +117,13 @@ class BackendProcessChecks(unittest.TestCase):
             worker = Path(directory) / "worker.py"
             worker.write_text(PIPE_WORKER, encoding="utf-8")
             try:
-                result = run_probe(["pipe", self.python, worker], cwd=sys.argv[2], timeout=25)
+                # Exercise the inherited mask even when the test runner leaves
+                # TERM unmasked. Restore this driver's mask after the probe.
+                mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+                try:
+                    result = run_probe(["pipe", self.python, worker], cwd=sys.argv[2], timeout=25)
+                finally:
+                    signal.pthread_sigmask(signal.SIG_SETMASK, mask)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("backend_pipe_lifetime_ok", result.stdout)
             finally:
