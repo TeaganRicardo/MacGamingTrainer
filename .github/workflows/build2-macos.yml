@@ -302,13 +302,14 @@ jobs:
       # Reuse only the exact recipe on the Core-bearing shard; SwiftPM still
       # evaluates and builds each requested fixture before its normal test runs.
       # Cache bare 20-hex executable graphs, not the separate xctest-* graphs.
+      # The two standalone receipt-report self-tests are not compiler inputs.
       - name: Restore Core-shard SwiftPM fixture graphs
         if: contains(matrix.job.scopes, 'core')
         id: fixture-graph-restore
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: &fixture_graph_path ${{ github.workspace }}/.build/offline-fixtures/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
-          key: &fixture_graph_key mgt-mac-swiftpm-fixture-graphs-v2-${{ runner.arch }}-${{ steps.swift-cache.outputs.toolchain }}-${{ steps.swift-cache.outputs.graph-location }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}-${{ hashFiles('app.json', 'tests/**/*.py') }}
+          key: &fixture_graph_key mgt-mac-swiftpm-fixture-graphs-v2-${{ runner.arch }}-${{ steps.swift-cache.outputs.toolchain }}-${{ steps.swift-cache.outputs.graph-location }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}-${{ hashFiles('app.json', 'tests/**/*.py', '!tests/dev/test_ci_test_reuse_report.py', '!tests/dev/test_ci_structured_receipt_report.py') }}
 
       - name: Restore Lua 5.2
         if: toJSON(matrix.job.scopes) != '["core"]'
