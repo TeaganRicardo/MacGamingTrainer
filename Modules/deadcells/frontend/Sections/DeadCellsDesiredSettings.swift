@@ -146,6 +146,17 @@ extension DeadCellsModel {
         liveReady ? live?.value(field) : nil
     }
 
+    /// A snapshot row is a game sample only while it has a value. A dash is
+    /// never labeled as a current or previous sample.
+    func liveReadback(observed: Bool) -> TrainerValueReadback {
+        guard observed else { return .unavailable }
+        return numericObservationDelayed ? .previous : .sample
+    }
+
+    func liveValueReadback(_ field: String) -> TrainerValueReadback {
+        liveReadback(observed: liveValue(field) != nil)
+    }
+
     func liveValueUnavailableReason(_ field: String) -> TrainerTextToken? {
         guard liveValue(field) != nil else { return liveValueUnavailableReason }
         return unavailableReason(.liveSet)

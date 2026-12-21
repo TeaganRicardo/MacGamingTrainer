@@ -96,6 +96,7 @@ struct DeadCellsValuesSection: View {
             currentObserved: isObserved(.life),
             maximumObserved: isObserved(.maxLife)
         )
+        .trainerValueReadback(model.liveValueReadback(LiveField.life.rawValue))
         .environment(\.trainerUnavailableFieldHelp, help(.life))
     }
 
@@ -144,6 +145,7 @@ struct DeadCellsValuesSection: View {
             observed: isObserved(field),
             onCommit: completion(field)
         )
+        .trainerValueReadback(model.liveValueReadback(field.rawValue))
         .environment(\.trainerUnavailableFieldHelp, help(field))
     }
 
@@ -162,6 +164,7 @@ struct DeadCellsValuesSection: View {
             editable: canEdit(field) || keepingDraft(.live(field)),
             observed: isObserved(field)
         )
+        .trainerValueReadback(model.liveValueReadback(field.rawValue))
         .environment(\.trainerUnavailableFieldHelp, help(field))
     }
 
@@ -190,6 +193,7 @@ struct DeadCellsValuesSection: View {
             }
         )
         .id(key)
+        .trainerValueReadback(model.liveReadback(observed: ammo != nil))
         .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
     }
 
