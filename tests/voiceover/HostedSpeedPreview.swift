@@ -34,8 +34,8 @@ final class HostedSpeedPreview {
     }
 
     private let window: NSWindow
-    private let field: NSTextField
-    private let slider: NativeAccessibilityControl
+    private let field: () -> NSTextField?
+    private let slider: () -> NativeAccessibilityControl?
     private let target: HostedSpeedPreviewTarget
     private let output: URL
     private var origin: Snapshot?
@@ -43,7 +43,7 @@ final class HostedSpeedPreview {
     private var returned: Snapshot?
     private var statusBefore = 0
 
-    init(window: NSWindow, field: NSTextField, slider: NativeAccessibilityControl,
+    init(window: NSWindow, field: @escaping () -> NSTextField?, slider: @escaping () -> NativeAccessibilityControl?,
          target: HostedSpeedPreviewTarget, output: URL) {
         self.window = window
         self.field = field
@@ -53,7 +53,7 @@ final class HostedSpeedPreview {
     }
 
     func run() {
-        let sliderFrame = slider.frame
+        let sliderFrame = slider()?.frame ?? .zero
         let geometry = TrainerSliderGeometry(width: Double(sliderFrame.width), thumbDiameter: 20)
         func point(_ value: Double) -> NSPoint {
             window.convertPoint(fromScreen: NSPoint(
@@ -106,13 +106,14 @@ final class HostedSpeedPreview {
 
     private func snapshot() -> Snapshot {
         let name = NSSelectorFromString("accessibilityValueDescription")
-        let description = slider.object.responds(to: name)
-            ? slider.object.perform(name)?.takeUnretainedValue() as? String : nil
+        let control = slider()?.object
+        let description = control?.responds(to: name) == true
+            ? control?.perform(name)?.takeUnretainedValue() as? String : nil
         let writes = requests().filter {
             $0["command"] as? String == "set_desired"
                 && ($0["params"] as? [String: Any])?["feature"] as? String == "gameSpeed"
         }.count
-        return Snapshot(text: field.stringValue, accessibility: description ?? "",
+        return Snapshot(text: field()?.stringValue ?? "", accessibility: description ?? "",
                         model: target.observe(), writes: writes)
     }
 

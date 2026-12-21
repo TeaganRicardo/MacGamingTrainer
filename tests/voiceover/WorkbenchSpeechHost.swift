@@ -121,8 +121,12 @@ struct WorkbenchSpeechHost {
                        field.isEnabled, field.stringValue == arguments[5],
                        let slider = namedNativeControl(host, role: "AXSlider", name: speedName), !slider.frame.isEmpty {
                         _ = window.makeFirstResponder(nil)
-                        HostedSpeedPreview(window: window, field: field, slider: slider,
-                                           target: previewTarget, output: output).run()
+                        HostedSpeedPreview(window: window,
+                            field: { findField(in: host, matches: { $0.accessibilityLabel() == label }) },
+                            slider: {
+                                host.layoutSubtreeIfNeeded()
+                                return namedNativeControl(host, role: "AXSlider", name: speedName)
+                            }, target: previewTarget, output: output).run()
                         return
                     }
                     try? await Task.sleep(for: .milliseconds(50))
