@@ -260,7 +260,7 @@ class ReportTests(unittest.TestCase):
     def test_entire_scope_missing_from_both_runs_is_rejected(self):
         for job_id in (PRODUCER, CONSUMER):
             self.evidence.logs[job_id] = self.evidence.logs[job_id].replace(
-                'LANE_SCOPES: ["core"]', 'LANE_SCOPES: [\n  "core",\n  "hades"\n]'
+                'LANE_SCOPES: ["core"]', 'LANE_SCOPES: [\n  "core",\n  "fixture_other_scope"\n]'
             )
         self.reject("executed scopes differ from scheduled lane")
 
