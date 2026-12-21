@@ -11,7 +11,7 @@ import tempfile
 
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from reference_module_project import stage_project, tool
+from reference_module_project import build_reference_worker, stage_project
 from swiftpm_offline_fixture import build_offline_fixture
 
 if sys.platform != "darwin":
@@ -550,7 +550,7 @@ def run_context_journey(*, state_only=True):
         workers = []
         for name in modules:
             worker = project / f"{name}-worker"
-            tool(project, "build_swift_worker.py", name, "--development", "--output", worker)
+            build_reference_worker(project, worker, game_id=name)
             workers.append(FixtureWorker(str(worker)))
         main = project / "Harness.swift"
         main.write_text(HARNESS)

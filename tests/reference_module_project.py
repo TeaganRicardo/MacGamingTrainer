@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+
+from swiftpm_offline_fixture import _driver
+from build_inputs import runtime_source_files
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +25,43 @@ def create_swift_project(checkout: Path) -> Path:
     module = checkout / "Modules" / MODULE_ID
     shutil.copytree(TEMPLATE, module)
     return module
+
+
+def build_reference_worker(
+    checkout: Path, output: Path, *, game_id: str = MODULE_ID, optimize: bool = False,
+) -> None:
+    """Build a disposable installed Reference variant with the product worker graph."""
+    checkout = checkout.resolve()
+    worker_path = Path("Modules") / game_id / "worker"
+    # Build the wired fixture from this checkout, including caller-owned
+    # adapter, backend patches, and manifests, not the built-in Reference.
+    for relative in ("Package.swift", "app.json", "Sources/App.swift"):
+        destination = checkout / relative
+        if not destination.exists():
+            shutil.copy2(ROOT / relative, destination)
+    plugins = checkout / "Plugins/GenerateBindings"
+    if not plugins.exists():
+        shutil.copytree(ROOT / "Plugins/GenerateBindings", plugins)
+    installed_sources = {
+        worker_path.as_posix(): [
+            path.relative_to(checkout / worker_path).as_posix()
+            for path in runtime_source_files(checkout, checkout / worker_path) if path.suffix == ".swift"
+        ],
+    }
+    swift, env, sdk = _driver(None)
+    env.update(MGT_SWIFTPM_MODULES=game_id, MGT_SWIFTPM_SOURCES=json.dumps(installed_sources))
+    command = [
+        str(swift), "build", "--build-system", "native", "--package-path", str(checkout),
+        "--scratch-path", str(checkout / ".build" / "reference-fixture"),
+        "--manifest-cache", "none", "--configuration", "release" if optimize else "debug",
+        "--disable-index-store",
+    ]
+    if sdk:
+        command += ["--sdk", sdk]
+    product = f"{game_id}-worker"
+    subprocess.run([*command, "--product", product], cwd=checkout, env=env, check=True)
+    bin_path = subprocess.check_output([*command, "--show-bin-path"], cwd=checkout, env=env, text=True)
+    shutil.copy2(Path(bin_path.strip()) / product, output)
 
 
 def swift_source(module: Path, declaration: str) -> Path:

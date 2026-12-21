@@ -6,7 +6,7 @@ from cheat_catalog_contract import catalog_rows_contract
 from core_journey_budgets import JOURNEY_BUDGETS
 from swift_fixture_layout import main_actor_entrypoint
 from swiftpm_offline_fixture import build_offline_fixture
-from reference_module_project import MODULE_ID, create_swift_project, stage_project, swift_source, tool
+from reference_module_project import MODULE_ID, build_reference_worker, create_swift_project, stage_project, swift_source
 import json
 import os
 import shutil
@@ -1058,7 +1058,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
     worker = temp / "SwiftWorker"
     # This worker uses the patched Host probe, not the shipped adapter.
     # Keep the shipping-style optimized build in the separate Worker gate.
-    tool(project, "build_swift_worker.py", MODULE_ID, "--development", "--output", worker)
+    build_reference_worker(project, worker)
 
     # Catch even a transient stale write before a refresh restores the state.
     # Observation invalidates before the write and can coalesce multiple writes.

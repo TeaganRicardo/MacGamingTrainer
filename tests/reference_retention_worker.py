@@ -6,7 +6,7 @@ import shutil
 import sys
 import tempfile
 
-from reference_module_project import MODULE_ID, ROOT, create_swift_project, tool
+from reference_module_project import MODULE_ID, ROOT, build_reference_worker, create_swift_project
 
 
 def prepare_retention_worker(root: Path) -> tuple[Path, Path]:
@@ -21,7 +21,7 @@ def prepare_retention_worker(root: Path) -> tuple[Path, Path]:
     raw["saveManagement"]["restorePolicy"] = "stoppedOnly"
     manifest.write_text(json.dumps(raw), encoding="utf-8")
     worker = root / "worker"
-    tool(checkout, "build_swift_worker.py", MODULE_ID, "--development", "--output", worker)
+    build_reference_worker(checkout, worker)
     return worker, manifest
 
 

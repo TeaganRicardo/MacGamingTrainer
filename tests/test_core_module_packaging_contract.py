@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from reference_module_layout import verify_module_layout  # noqa: E402
-from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool  # noqa: E402
+from reference_module_project import MODULE_ID, build_reference_worker, create_swift_project, stage_project, tool  # noqa: E402
 
 
 def test_reference_module_manifest_bindings_and_purity() -> None:
@@ -299,7 +299,7 @@ def test_packaged_module_runtime_staging() -> None:
         assert not stage_project(checkout, package).exists()
         binary = root / "Relocated.app/Contents/Helpers/reference_fixture-worker"
         binary.parent.mkdir()
-        tool(checkout, "build_swift_worker.py", MODULE_ID, "--development", "--output", binary)
+        build_reference_worker(checkout, binary)
         version_plist = checkout / "Info.plist"
         import plistlib
         version = plistlib.loads(version_plist.read_bytes())["CFBundleShortVersionString"]
