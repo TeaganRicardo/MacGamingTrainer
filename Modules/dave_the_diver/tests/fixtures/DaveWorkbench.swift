@@ -47,6 +47,9 @@ struct DaveWorkbenchFixture {
         precondition(model.observedText(.stamina) == "62.5" && model.observedText(.battery) == "62.5")
         precondition(model.observedText(.damageMultiplier) == "150" && model.observedText(.swimSpeed) == "112.5")
         precondition(model.observedText(.hitGrace) == "1.5" && model.observedText(.cargoPrice) == "75")
+        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: "85%") && model.readback(.gold) == .sample)
+        precondition(model.readback(.swimSpeed) == .coefficient && model.readback(.damageMultiplier) == .setting)
+        precondition(model.readback(.bei) == .unavailable && model.vitalReadback(.oxygenLevel, .oxygenCapacity) == .sample)
         let stale = TrainerTextField.Completion(text: "175", changed: true)
         let restored = model.finishEdit(.swimSpeed, generation: initial, input: stale, localization: strings)
         precondition(restored == "112.5" && stale.validationMessage == nil)
@@ -119,6 +122,8 @@ struct DaveWorkbenchFixture {
         precondition(model.values.isEmpty && model.locked.isEmpty && model.observedText(.battery).isEmpty)
         precondition(model.featurePresentation(oxygen).tint(using: .standard) == TrainerTheme.standard.warning)
         precondition(model.editorText(.gameSpeed) == "100" && !model.switches["ammo"]!.active)
+        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: nil) && model.readback(.battery) == .unavailable)
+        precondition(model.vitalReadback(.oxygenLevel, .oxygenCapacity) == .unavailable)
         try sceneJourney(home, model, session, strings)
         print("dave_workbench_ok")
     }
@@ -161,6 +166,10 @@ struct DaveWorkbenchFixture {
         let hold = home.appendingPathComponent("hold")
         func count() -> Int {
             (try? String(contentsOf: home.appendingPathComponent("observations"), encoding: .utf8)
+                .split(separator: "\n").count) ?? 0
+        }
+        func edits() -> Int {
+            (try? String(contentsOf: home.appendingPathComponent("edits"), encoding: .utf8)
                 .split(separator: "\n").count) ?? 0
         }
         func show(_ scene: [String: Any]) throws {
@@ -226,6 +235,7 @@ struct DaveWorkbenchFixture {
         dive["active"] = ["oxygen", "freezeFish"]
         try show(dive)
         wait("Oxygen was not confirmed") { model.featurePresentation(oxygen).tint(using: theme) == theme.accent }
+        try sameSceneReadback(dive, model, strings, show: show, edits: edits)
         var service = base
         service["generation"] = 10
         service["region"] = 2
@@ -252,6 +262,54 @@ struct DaveWorkbenchFixture {
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         precondition(count() == settled)
         print("dave_scene_journey_ok")
+    }
+
+    // Later reports from the same scene update readouts without a write. The
+    // desired speed stays separate from the reported time coefficient, and a
+    // field the report withdraws drops its focused draft.
+    static func sameSceneReadback(_ dive: [String: Any], _ model: DaveTheDiverModel, _ strings: TrainerLocalizationStore,
+                                  show: ([String: Any]) throws -> Void, edits: () -> Int) throws {
+        let generation = model.editGeneration
+        let writes = edits()
+        precondition(model.observedText(.gameSpeed).isEmpty && model.editorText(.gameSpeed) == "150")
+        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: nil))
+        precondition(model.readback(.lootPrice) == .unavailable && model.readback(.damageMultiplier) == .unavailable)
+        precondition(model.vitalReadback(.rounds, .magazine) == .unavailable)
+        var report = dive
+        report["values"] = ["swimSpeed": 1.2, "gameSpeed": 0.85, "gold": 99, "oxygenLevel": 63, "oxygenCapacity": 100]
+        try show(report)
+        wait("Reported time coefficient did not arrive") { model.observedText(.gameSpeed) == "85" }
+        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: "85%"))
+        try mountedValues(model, strings) { window, field in
+            wait("Swim speed did not mount in the same scene") { field("swimSpeed").stringValue == "120" }
+            _ = type("175%", in: field("swimSpeed"), window: window)
+            report["values"] = ["gameSpeed": 0.9, "gold": 99, "oxygenLevel": 63, "oxygenCapacity": 100]
+            try show(report)
+            wait("Same-scene report did not update the coefficient or withdraw swim speed") {
+                model.observedText(.gameSpeed) == "90" && model.values[.swimSpeed] == nil
+                    && field("swimSpeed").stringValue.isEmpty && field("swimSpeed").currentEditor() == nil
+            }
+            precondition(model.gameSpeedReadback == .configured(reportedCoefficient: "90%"))
+            precondition(model.readback(.swimSpeed) == .unavailable && model.readback(.gold) == .sample)
+            report["values"] = ["swimSpeed": 1.3, "gold": 99, "oxygenLevel": 63, "oxygenCapacity": 100]
+            try show(report)
+            wait("Returning swim speed kept the withdrawn draft or the omitted coefficient") {
+                field("swimSpeed").stringValue == "130" && model.observedText(.gameSpeed).isEmpty
+            }
+        }
+        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: nil) && model.readback(.swimSpeed) == .coefficient)
+        precondition(model.editorText(.gameSpeed) == "150" && model.desiredSpeed == 1.5)
+        precondition(model.editGeneration == generation && model.values[.gold] == 99 && edits() == writes)
+        // A report from another process cannot replace this scene or its settings.
+        var stranger = dive
+        stranger["pid"] = 902
+        stranger["generation"] = 12
+        stranger["desiredSpeed"] = 0.5
+        stranger["values"] = ["swimSpeed": 2, "gameSpeed": 0.5, "gold": 1]
+        let held = model.values
+        model.applyBackendPayload(stranger)
+        precondition(model.values == held && model.editGeneration == generation && model.desiredSpeed == 1.5)
+        precondition(model.connected && model.observedText(.swimSpeed) == "130" && edits() == writes)
     }
 
     static func wait(_ message: String, until done: () -> Bool) {
