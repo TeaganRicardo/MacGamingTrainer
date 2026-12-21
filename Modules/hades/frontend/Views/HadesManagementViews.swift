@@ -52,7 +52,8 @@ struct HadesDiagnosticsView: View {
             labels: .init(title: text("hades.manage.diagnostics"), explanation: text("hades.diagnostics.explanation"),
                 refresh: text("hades.diagnostics.rerun"), export: text("hades.diagnostics.export")),
             checks: model.management.diagnostics.map {
-                TrainerDiagnosticEntry(check: displayCheck($0), localization: localization)
+                TrainerDiagnosticEntry(check: displayCheck($0), localization: localization,
+                                       replacesNativeDetailOnChange: speedDiagnosticDetailKeys.contains($0.detail.key))
             },
             busy: model.busy, canRefresh: enabled, canExport: enabled,
             error: hadesManagementError(model, localization: localization),
@@ -62,9 +63,13 @@ struct HadesDiagnosticsView: View {
     }
 }
 
+private let speedDiagnosticDetailKeys: Set<String> = [
+    "hades.diagnostics.detail.speedDesired", "hades.diagnostics.detail.speedObserved",
+]
+
 private func displayCheck(_ check: TrainerDiagnosticCheck) -> TrainerDiagnosticCheck {
     let key = check.detail.key
-    guard ["hades.diagnostics.detail.speedDesired", "hades.diagnostics.detail.speedObserved"].contains(key) else {
+    guard speedDiagnosticDetailKeys.contains(key) else {
         return check
     }
     let arguments = check.detail.arguments.map { raw in

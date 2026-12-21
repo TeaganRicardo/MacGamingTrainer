@@ -18,21 +18,26 @@ package struct TrainerDiagnosticEntry: Identifiable {
     let name: String
     let detail: String
     let status: TrainerDiagnosticStatus
+    let replacesNativeDetailOnChange: Bool
 
-    package init(id: String, name: String, detail: String, status: TrainerDiagnosticStatus) {
+    package init(id: String, name: String, detail: String, status: TrainerDiagnosticStatus,
+                 replacesNativeDetailOnChange: Bool = false) {
         self.id = id
         self.name = name
         self.detail = detail
         self.status = status
+        self.replacesNativeDetailOnChange = replacesNativeDetailOnChange
     }
 
     @MainActor
-    package init(check: TrainerDiagnosticCheck, localization: TrainerLocalizationStore) {
+    package init(check: TrainerDiagnosticCheck, localization: TrainerLocalizationStore,
+                 replacesNativeDetailOnChange: Bool = false) {
         self.init(
             id: check.id,
             name: localization.string(check.name),
             detail: localization.string(check.detail),
-            status: check.status
+            status: check.status,
+            replacesNativeDetailOnChange: replacesNativeDetailOnChange
         )
     }
 }
@@ -91,6 +96,21 @@ package struct TrainerDiagnosticsView: View {
 
     private var passed: Int { checks.filter { $0.status == .passed }.count }
 
+    private func detailText(_ check: TrainerDiagnosticEntry) -> some View {
+        let detail = Text(check.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        return Group {
+            if check.replacesNativeDetailOnChange {
+                // The selectable AppKit backing node can keep its prior AX
+                // value when only the report text changes in a stable row.
+                detail.id(check.detail)
+            } else {
+                detail
+            }
+        }
+        .contentTransition(.opacity)
+        .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: check.detail)
+    }
+
     package var body: some View {
         let presentationID = lifetime.id
         TrainerSheetScaffold(title: labels.title, icon: TrainerSemanticIcon.Tool.diagnostics, width: 700, minimumWidth: 360) {
@@ -136,9 +156,7 @@ package struct TrainerDiagnosticsView: View {
                                         .contentTransition(.opacity)
                                         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: check.name)
                                     if !check.detail.isEmpty {
-                                        Text(check.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                                            .contentTransition(.opacity)
-                                            .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: check.detail)
+                                        detailText(check)
                                     }
                                 }
                                 Spacer()

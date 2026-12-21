@@ -416,6 +416,16 @@ for line in sys.stdin:
         result = state.copy()
         if command == "diagnostics" or params.get("diagnostics"):
             checks = [{"name": "hades.diagnostics.connection", "ok": state["connected"], "detail": "42"}]
+            speed_diagnostics = state.get("speedDiagnosticFixture")
+            if speed_diagnostics is not None:
+                observed = speed_diagnostics == "observed"
+                check = {"id": "speed", "name": "hades.diagnostics.speed", "ok": observed,
+                         "detail": "hades.diagnostics.detail.speedObserved" if observed
+                         else "hades.diagnostics.detail.speedDesired",
+                         "detailArguments": ["1.125", "8"] if observed else ["1.125"]}
+                if not observed:
+                    check["status"] = "unknown"
+                checks.append(check)
             result["diagnostics"] = {"gameID": "hades", "checks": checks, "state": state}
     else:
         if command in ("spawn_reward", "add_trait") and state.get("slowSpawn"):
@@ -1858,6 +1868,96 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 staleWrites.append("replacement target: \(tail(replacementStart)), speed=\(model.settings.number(.gameSpeed))")
             }
             check(staleWrites.isEmpty, "Old speed drag crossed transitions: " + staleWrites.joined(separator: "; "))
+
+            // Mount the real diagnostics view with tokens delivered by the
+            // synthetic worker. Desired and observed factors deliberately differ.
+            do {
+                // Production Refresh replaces the report in the same
+                // mounted Diagnostics view (the sheet stays presented).
+                let diagnosticHost = NSHostingView(rootView: HadesDiagnosticsView(model: model)
+                    .environmentObject(locale).trainerTheme(theme))
+                let diagnosticWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 620),
+                                                styleMask: [.titled], backing: .buffered, defer: false)
+                diagnosticWindow.isReleasedWhenClosed = false
+                diagnosticWindow.contentView = diagnosticHost
+                diagnosticWindow.orderBack(nil)
+                diagnosticWindow.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+                defer { diagnosticWindow.contentView = nil; diagnosticWindow.close() }
+
+                let readStart = commands().count
+                let speedBefore = speedWrites()
+                var reportGeometry: [String: [CGFloat]] = [:]
+                let cases: [(kind: String, key: String, values: [String], en: String, zh: String)] = [
+                    ("observed", "hades.diagnostics.detail.speedObserved", ["1.125", "8"],
+                     "Desired 112.5% · Applied 800%", "目标 112.5% · 实测 800%"),
+                    ("desired", "hades.diagnostics.detail.speedDesired", ["1.125"],
+                     "Desired 112.5% (not attached)", "目标 112.5%（未附加）"),
+                ]
+                for test in cases {
+                    try modifyState { $0["speedDiagnosticFixture"] = test.kind }
+                    model.runDiagnostics()
+                    wait("diagnostic reply retained its distinct raw factors: " + test.kind) {
+                        let speedChecks = model.management.diagnostics.filter { $0.id == "speed" }
+                        return !model.busy && speedChecks.count == 1 && speedChecks.first?.detail.key == test.key
+                            && speedChecks.first?.detail.arguments == test.values
+                            && speedChecks.first?.status == (test.kind == "observed" ? .passed : .unknown)
+                    }
+                    for (language, expected) in [(TrainerPresentationLanguage.en, test.en), (.zhCN, test.zh)] {
+                        locale.language = language
+                        let otherLanguage = language == .en ? test.zh : test.en
+                        let labels = language == .en
+                            ? ["Hades Connection", "Game Speed Observation", "Done"]
+                            : ["Hades 连接", "游戏速度观察", "完成"]
+                        var lastSpeedTexts: [String]?
+                        var geometry: [CGFloat]?
+                        wait("native diagnostics speed detail uses whole percent units: " + language.rawValue + " " + test.kind) {
+                            diagnosticHost.layoutSubtreeIfNeeded()
+                            let controls = nativeAccessibilityControls(diagnosticHost)
+                            let visibleText = controls.flatMap { [$0.text, $0.valueText].compactMap { $0 } }
+                            let speedTexts = Array(Set(visibleText.filter {
+                                $0.contains("%") || $0.contains("Desired") || $0.contains("目标")
+                            })).sorted()
+                            if speedTexts != lastSpeedTexts {
+                                let rendered = locale.string(test.key + "Percent", arguments: test.kind == "observed"
+                                    ? ["112.5%", "800%"] : ["112.5%"])
+                                let nodes = controls.compactMap { node -> String? in
+                                    guard let text = node.text ?? node.valueText, !text.isEmpty else { return nil }
+                                    return "\(node.role ?? "?"): \(text)"
+                                }
+                                let message = "hades_speed_diagnostic_fixture_ax \(language.rawValue) \(test.kind): "
+                                    + "\(nodes); production localization: \(rendered)\n"
+                                FileHandle.standardError.write(Data(message.utf8))
+                                lastSpeedTexts = speedTexts
+                            }
+                            guard visibleText.contains(expected), !visibleText.contains(otherLanguage),
+                                  test.kind == "observed" || !visibleText.contains(where: { $0.contains("800%") })
+                            else { return false }
+                            let frames = (labels + [expected]).compactMap { label in
+                                controls.first {
+                                    ($0.text == label || $0.valueText == label) && !$0.frame.isEmpty
+                                }?.frame
+                            }
+                            guard frames.count == 4 else { return false }
+                            // Text width may change with the copy, but the row,
+                            // text baseline/height and adjacent controls do not.
+                            geometry = frames.flatMap { [$0.minX, $0.minY, $0.height] }
+                            return true
+                        }
+                        let current = geometry!
+                        if let baseline = reportGeometry[language.rawValue] {
+                            check(zip(current, baseline).allSatisfy { abs($0.0 - $0.1) <= 1 },
+                                  "updating a speed diagnostic shifted the original sheet layout")
+                        } else {
+                            reportGeometry[language.rawValue] = current
+                        }
+                    }
+                }
+                check(tail(readStart) == ["diagnostics", "diagnostics"] && speedWrites() == speedBefore,
+                      "displaying or relocalizing speed diagnostics sent a write or an extra command")
+                try modifyState { $0["speedDiagnosticFixture"] = nil }
+                print("hades_speed_diagnostics_bilingual_no_write_ok")
+            }
+
             // Begin the profile request after the monitor has found PID 44.
             // The worker still holds a detached error snapshot about PID 43.
             try modifyState {
