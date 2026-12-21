@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -11,24 +12,52 @@ import subprocess
 import sys
 
 from swift_fixture_layout import SWIFT_PACKAGE_NAME, SwiftModule
-from swiftpm_offline_fixture import _driver, _graph_root, _stage, _support_flags, _swift_strings, _target, _write
+from swiftpm_offline_fixture import _driver, _graph_root, _stage_contents, _support_flags, _swift_strings, _target, _write
 
 
 SUITE = "FixtureContracts"
 TARGET = "OfflineFixtureTests"
 
 
-def _graph_signature(
-    profile: str, swift: Path, sdk: str, developer_dir: str, modules: Sequence[SwiftModule],
-    test_sources: Sequence[Path], support_flags: Sequence[str],
-) -> str:
-    def fingerprints(sources: Sequence[Path]) -> list[tuple[str, str]]:
-        return [(source.name, hashlib.sha256(source.read_bytes()).hexdigest()) for source in sources]
+_SourceSnapshot = tuple[tuple[str, bytes], ...]
+
+
+@dataclass(frozen=True)
+class _ModuleSnapshot:
+    name: str
+    dependencies: tuple[str, ...]
+    sources: _SourceSnapshot
+    private: bool
+
+
+@dataclass(frozen=True)
+class _GraphSnapshot:
+    modules: tuple[_ModuleSnapshot, ...]
+    tests: _SourceSnapshot
+    flags: tuple[str, ...]
+
+
+def _capture_graph(modules: Sequence[SwiftModule], test_sources: Sequence[Path],
+                   support_flags: Sequence[str]) -> _GraphSnapshot:
+    def read_sources(sources: Sequence[Path]) -> _SourceSnapshot:
+        return tuple((source.name, source.read_bytes()) for source in sources)
+
+    return _GraphSnapshot(
+        tuple(_ModuleSnapshot(module.name, tuple(module.dependencies), read_sources(module.sources), module.private)
+              for module in modules),
+        read_sources(test_sources),
+        tuple(support_flags),
+    )
+
+
+def _graph_signature(profile: str, swift: Path, sdk: str, developer_dir: str, snapshot: _GraphSnapshot) -> str:
+    def fingerprints(sources: _SourceSnapshot) -> list[tuple[str, str]]:
+        return [(name, hashlib.sha256(contents).hexdigest()) for name, contents in sources]
 
     graph = [
         str(swift), sdk, developer_dir, sys.platform, profile,
-        [(module.name, module.dependencies, fingerprints(module.sources)) for module in modules],
-        fingerprints(test_sources), list(support_flags),
+        [(module.name, module.dependencies, fingerprints(module.sources)) for module in snapshot.modules],
+        fingerprints(snapshot.tests), snapshot.flags,
     ]
     return hashlib.sha256(json.dumps(graph).encode()).hexdigest()[:20]
 
@@ -43,19 +72,19 @@ def run_offline_xctest(
         raise ValueError("Specify the XCTest methods to run")
     swift, env, sdk = _driver(swiftc)
     env.update({f"MGT_XCTEST_{key}": str(path.resolve()) for key, path in (inputs or {}).items()})
-    # The lease covers staging through execution. Only the same complete
-    # graph may reuse its staged directory; SwiftPM owns the build artifacts.
-    signature = _graph_signature(profile, swift, sdk, env.get("DEVELOPER_DIR", ""),
-                                 modules, test_sources, support_flags)
-    with _graph_root("xctest-" + signature, private=any(m.private for m in modules)) as root:
+    # Key and staging must use one snapshot. An edit during lease contention
+    # cannot put new sources under the old graph key.
+    snapshot = _capture_graph(modules, test_sources, support_flags)
+    signature = _graph_signature(profile, swift, sdk, env.get("DEVELOPER_DIR", ""), snapshot)
+    with _graph_root("xctest-" + signature, private=any(m.private for m in snapshot.modules)) as root:
         package = root / SWIFT_PACKAGE_NAME
         package.mkdir(exist_ok=True)
         names, targets = [], []
-        for module in modules:
-            files = _stage(package / module.name, module.sources)
-            targets.append(_target(module.name, module.dependencies, files, _support_flags(support_flags)))
+        for module in snapshot.modules:
+            files = _stage_contents(package / module.name, module.sources)
+            targets.append(_target(module.name, module.dependencies, files, _support_flags(snapshot.flags)))
             names.append(module.name)
-        files = _stage(package / TARGET, test_sources, names)
+        files = _stage_contents(package / TARGET, snapshot.tests, names)
         targets.append(
             f'.testTarget(name: "{TARGET}", dependencies: {_swift_strings(names)}, '
             f'path: "{TARGET}", sources: {_swift_strings(files)})'
