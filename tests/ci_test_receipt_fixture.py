@@ -41,10 +41,10 @@ def check_test_receipts(work: Path) -> None:
     for name in ("macos_fixture_policy.py", "macos_fixture_worker.py"):
         shutil.copy2(ROOT / "tests" / name, root / "tests" / name)
     (root / "Tools/test_platform.py").write_text(
-        'import sys\n'
+        'import os, sys\n'
         'if "--native-numeric-coverage" in sys.argv:\n'
         f'    print("{FIRST}\\treceipt.probe\\treceipt_fixture_marker")\n'
-        'else:\n'
+        'elif os.getenv("RECEIPT_CASE") != "empty":\n'
         f'    print("{FIRST}")\n'
     )
     (root / "Tools/python_static_checks.py").write_text('print(\'{"sources": []}\')\n')
@@ -52,7 +52,9 @@ def check_test_receipts(work: Path) -> None:
     (root / FIRST).write_text(
         'import os,sys\n'
         'from macos_fixture_policy import launch_fixture\n'
+        'assert not os.getenv("MGT_TEST_RECEIPT_DIR"), "nested lane could publish to the outer job"\n'
         'if os.getenv("RECEIPT_CASE") == "fail": raise SystemExit(6)\n'
+        'if os.getenv("RECEIPT_CASE") == "missing-marker": del os.environ["MGT_TEST_WATCHDOG_RECEIPT"]\n'
         'result = launch_fixture([sys.executable, "-c", "print(\'receipt_fixture_marker\')"],\n'
         '    journey="receipt.probe", budgets={"receipt.probe": 15}, capture_output=True, text=True,\n'
         '    native_completion="receipt_fixture_marker", wrapper_step="leg-1/2", check=True)\n'
@@ -90,6 +92,18 @@ def check_test_receipts(work: Path) -> None:
         assert [event["phase"] for event in observed["watchdog"]] == ["start", "done"]
         assert observed["watchdog"][1]["native_completion"] == "receipt_fixture_marker"
         assert observed["watchdog"][0]["wrapper_step"] == "leg-1/2"
+        assert scope["native_requirements"] == (
+            {FIRST: {"journey": "receipt.probe", "completion": "receipt_fixture_marker"}} if plat == "macos" else {}
+        )
+
+        empty_dir = work / f"{plat}-empty"
+        result = run_runner(plat, "empty", empty_dir)
+        assert result.returncode == 0 and "executed 0 of 0 scheduled" in result.stdout and not empty_dir.exists()
+        if plat == "macos":
+            missing_dir = work / "macos-missing-marker"
+            result = run_runner("macos", "missing-marker", missing_dir)
+            assert result.returncode == 0 and "native_completion=receipt_fixture_marker" in result.stdout
+            assert not missing_dir.exists()
 
         failed_dir = work / f"{plat}-failed"
         result = run_runner(plat, "fail", failed_dir)
@@ -132,6 +146,7 @@ def check_test_receipts(work: Path) -> None:
     for override in (
         {"checkout": {"commit": head, "tree": "0" * 40}},
         {"observe": []},
+        {"plan": [], "observe": []},
         {"observe": [{"test": FIRST, "started": False, "result": "pass", "watchdog": []}]},
     ):
         cached.write_text(json.dumps(json.loads(original) | override))

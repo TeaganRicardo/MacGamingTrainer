@@ -148,13 +148,21 @@ def scope_receipt(
     planned = bounded_text(lane / "scheduled-tests").splitlines()
     started = bounded_text(lane / "receipt-started").splitlines()
     results = bounded_text(lane / "test-results").splitlines()
-    if (not all(TEST.fullmatch(path) for path in planned) or len(planned) != len(set(planned))
+    if (not planned or not all(TEST.fullmatch(path) for path in planned) or len(planned) != len(set(planned))
             or sorted(started) != sorted(planned)
             or sorted(results) != sorted(f"pass\t{path}" for path in planned)):
         raise ValueError("planned tests did not all start and pass exactly once")
+    required = {}
+    if platform_name == "macos":
+        for line in bounded_text(lane / "numeric-contracts").splitlines():
+            test, journey, marker = line.split("\t")
+            if test in required or not TEST.fullmatch(test) or not ATOM.fullmatch(journey) or not ATOM.fullmatch(marker):
+                raise ValueError("invalid native coverage declaration")
+            required[test] = {"journey": journey, "completion": marker}
     receipt = {
         "platform": platform_name, "scope": scope, "shard": shard, "checkout": checkout_fields(before, root),
-        "plan": planned, "observe": [
+        "plan": planned, "native_requirements": {test: required[test] for test in planned if test in required},
+        "observe": [
             {"test": path, "started": True, "result": "pass", "watchdog": watchdog_records(lane / "markers" / path)}
             for path in planned
         ],
@@ -166,18 +174,31 @@ def scope_receipt(
 
 
 def validate_scope_tests(lane: dict) -> None:
-    if set(lane) != {"platform", "scope", "shard", "checkout", "plan", "observe"}:
+    if set(lane) != {"platform", "scope", "shard", "checkout", "plan", "native_requirements", "observe"}:
         raise ValueError("unexpected per-scope receipt fields")
     planned = lane["plan"]
     observed = lane["observe"]
-    if (not isinstance(planned, list) or not all(isinstance(path, str) and TEST.fullmatch(path) for path in planned)
+    if (not isinstance(planned, list) or not planned
+            or not all(isinstance(path, str) and TEST.fullmatch(path) for path in planned)
             or len(planned) != len(set(planned)) or not isinstance(observed, list) or len(planned) != len(observed)):
         raise ValueError("invalid scope test sequence")
+    requirements = lane["native_requirements"]
+    if not isinstance(requirements, dict) or not requirements.keys() <= set(planned):
+        raise ValueError("unexpected native coverage requirements")
     for test, entry in zip(planned, observed, strict=True):
         if (set(entry) != {"test", "started", "result", "watchdog"} or entry["test"] != test
                 or entry["started"] is not True or entry["result"] != "pass" or not isinstance(entry["watchdog"], list)):
             raise ValueError("scope does not record an executed, passing test")
-        validate_watchdogs(entry["watchdog"])
+        watchdog = entry["watchdog"]
+        validate_watchdogs(watchdog)
+        if test in requirements:
+            required = requirements[test]
+            if (set(required) != {"journey", "completion"} or not ATOM.fullmatch(required["journey"])
+                    or not ATOM.fullmatch(required["completion"])
+                    or not any(row["phase"] == "done" and row["returncode"] == 0
+                               and row["journey"] == required["journey"]
+                               and row.get("native_completion") == required["completion"] for row in watchdog)):
+                raise ValueError("required native coverage receipt missing")
 
 
 def matrix_scopes(scopes: object) -> bool:

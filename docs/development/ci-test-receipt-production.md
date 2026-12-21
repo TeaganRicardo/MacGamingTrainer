@@ -17,8 +17,9 @@ the following for 14 days:
   selected job, including the shard.
 - Each scope's actual Git commit and tree, and whether its tracked worktree was
   clean before and after. Untracked build outputs are not part of the tree.
-  The scheduled paths are separate from actual starts and successful exits.
-  Public watchdog markers retain the journey, wrapper, budget and paired
+  The nonempty scheduled paths are separate from actual starts and successful
+  exits. A scheduled native numeric test must have the planned completion
+  marker in its captured evidence. Public watchdog markers retain the journey, wrapper, budget and paired
   result without saving child output, inputs, environment dumps or credentials.
 
 The payload is bounded at 256 KiB. A failed, canceled, missing or incomplete

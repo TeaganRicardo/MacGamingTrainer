@@ -63,6 +63,9 @@ if ! numeric_contracts="$(python3 Tools/test_platform.py macos --scope "$scope" 
   echo "ERROR: required native numeric test discovery failed for scope '$scope'" >&2
   exit 2
 fi
+if [ -n "$receipt_checkout" ]; then
+  printf '%s\n' "$numeric_contracts" > "$LANE_TMP/numeric-contracts" || receipt_checkout=
+fi
 printf '%s\n' "$tests" > "$LANE_TMP/full-tests"
 if [ -n "$shard" ] && [ "$shard" != "1/1" ]; then
   tests="$(python3 Tools/test_platform.py macos --scope "$scope" --shard "$shard")" ||

@@ -11,9 +11,11 @@ receipt_capture() {
   local marker="$LANE_TMP/markers/$1"
   shift
   if mkdir -p "${marker%/*}" && : > "$marker"; then
-    MGT_TEST_WATCHDOG_RECEIPT="$marker" "$@"
+    # A test can exercise the lane scripts in a nested checkout: only the
+    # real, top-level job may publish scope receipts.
+    MGT_TEST_RECEIPT_DIR= MGT_TEST_WATCHDOG_RECEIPT="$marker" "$@"
   else
-    "$@"
+    MGT_TEST_RECEIPT_DIR= MGT_TEST_WATCHDOG_RECEIPT= "$@"
   fi
 }
 
