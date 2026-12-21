@@ -61,12 +61,61 @@ def body(log):
     ]
 
 
-def parse_log(platform, log, checkout):
+def checkout_receipt(lines, pr_number=None):
+    # Only the pinned checkout action's commands, before the first Git SHA
+    # receipt, are used to identify a PR. Raw REST can lose pull_requests
+    # associations after a branch is deleted; it cannot override this ref.
+    index = next(
+        (i for i, line in enumerate(lines) if re.fullmatch(r"\[command\]\S+/git log -1 --format=%H", line)), -1
+    )
+    require(
+        index >= 0 and index + 1 < len(lines) and re.fullmatch(SHA, lines[index + 1]), "missing checkout SHA receipt"
+    )
+    if pr_number is not None:
+        refs = [
+            m[1]
+            for line in lines[:index]
+            if (m := re.fullmatch(r"\[command\]\S+/git checkout(?: \S+)* refs/remotes/pull/(\d+)/merge", line))
+        ]
+        require(refs == [str(pr_number)], "checkout merge ref does not identify the requested PR")
+    return index, lines[index + 1]
+
+
+def watchdog_receipts(lines):
+    # Launch records bind identity and wrapper step; result records also
+    # contain elapsed time (not a coverage claim) and the actual outcome.
+    identity = r"journey=\S+ profile=\S+ budget=\d+(?:\.\d+)?s(?: provisional=true)?"
+    launch = re.compile(rf"({identity})( wrapper_step=\S+)?")
+    result = re.compile(
+        rf"({identity}) elapsed=\d+(?:\.\d+)?s returncode=(-?\d+)( wrapper_step=\S+)?( native_completion=\S+)?"
+    )
+    marker = re.compile(r"(?:\[(?P<scope>[\w-]+)\] )?macos_fixture_watchdog_(?P<phase>start|done) (?P<record>.*)")
+    pending, receipts = Counter(), []
+    for line in lines:
+        m = marker.fullmatch(line)
+        if not m:
+            continue
+        scope = m["scope"] or ""
+        if m["phase"] == "start":
+            start = launch.fullmatch(m["record"])
+            require(start is not None, "malformed watchdog start receipt")
+            pending[scope, start[1], start[2] or ""] += 1
+            continue
+        done = result.fullmatch(m["record"])
+        require(done is not None, "malformed watchdog done receipt")
+        ident = (scope, done[1], done[3] or "")
+        require(pending[ident] > 0, "watchdog done has no matching prior start")
+        pending[ident] -= 1
+        # A fixture may intentionally verify a nonzero exit; retain it.
+        receipts.append((*ident, done[2], done[4] or ""))
+    require(not any(pending.values()), "watchdog start is missing a matching done")
+    return sorted(receipts)
+
+
+def parse_log(platform, log, checkout, pr_number=None):
     lines = body(log)
-    # The first receipt follows the checkout action's own git command. A later
-    # line printed by a test is not accepted as provenance for its checkout.
-    i = next((i for i, s in enumerate(lines) if re.fullmatch(r"\[command\]\S+/git log -1 --format=%H", s)), -1)
-    require(i >= 0 and lines[i + 1 : i + 2] == [checkout], "job checkout differs")
+    i, sha = checkout_receipt(lines, pr_number)
+    require(sha == checkout, "job checkout differs")
     imgs = [i for i, s in enumerate(lines[:i]) if s.startswith("Image: ")]
     require(len(imgs) == 1 and lines[imgs[0] + 1].startswith("Version: "), "no unique hosted image/version")
     image = lines[imgs[0]][7:], lines[imgs[0] + 1][9:]
@@ -118,11 +167,8 @@ def parse_log(platform, log, checkout):
         values = {line.lstrip().removeprefix(key + ": ") for line in lines if line.lstrip().startswith(key + ": ")}
         require(len(values) == 1, f"missing/conflicting {key} test-mode evidence")
         env[key] = values.pop()
-    watchdogs = sorted(
-        re.sub(r" elapsed=\d+(?:\.\d+)?s\b", "", m[1])
-        for line in lines
-        if (m := re.fullmatch(r"(?:\[[\w]+\] )?macos_fixture_watchdog_done (.+)", line))
-    )
+    watchdogs = watchdog_receipts(lines)
+    require(platform != "mac" or watchdogs, "no macOS native watchdog receipts")
     return {"image": image, "toolchain": toolchains[0], "environment": env, "plan": scopes, "watchdogs": watchdogs}
 
 
@@ -188,6 +234,7 @@ def inventory(platform, run, jobs):
         require(
             job["runner_group_name"] == "GitHub Actions"
             and job["runner_id"]
+            and isinstance(job["runner_name"], str)
             and job["runner_name"].startswith("GitHub Actions "),
             "not a GitHub-hosted test lane",
         )
@@ -224,26 +271,30 @@ def verify(platform, pnum, prior_id, main_id, gh):
     require(all(d["total_count"] == len(d["jobs"]) for d in (pjobs, mjobs)), "truncated workflow jobs list")
     pg, ps, pi = inventory(platform, prior, pjobs["jobs"])
     mg, ms, mi = inventory(platform, main, mjobs["jobs"])
-    require(pg["completed_at"] < main["created_at"], "prior check had not completed before main push")
+    # GitHub may create the main workflow run after the merge. A PR result
+    # arriving during that gap was not available when the tree landed.
+    gate_at, merged_at, workflow_at = (
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        for value in (pg["completed_at"], pr["merged_at"], main["created_at"])
+    )
+    require(gate_at < merged_at <= workflow_at, "prior check did not pass before the recorded PR merge")
     require(pi.keys() == mi.keys(), "planned test lane sets differ")
-    plog = gh.log(ps["id"])
-    mlog = gh.log(ms["id"])
-
-    def scope_sha(log):
-        lines = body(log)
-        i = next((i for i, s in enumerate(lines) if re.fullmatch(r"\[command\]\S+/git log -1 --format=%H", s)), -1)
-        require(i >= 0 and i + 1 < len(lines) and re.fullmatch(SHA, lines[i + 1]), "scope did not emit checkout SHA")
-        return lines[i + 1]
-
-    lhs, rhs = scope_sha(plog), scope_sha(mlog)
+    linked = prior["pull_requests"]
+    require(
+        isinstance(linked, list) and all(item["number"] == pnum for item in linked),
+        "Actions API associates the producer with a different PR",
+    )
+    _, lhs = checkout_receipt(body(gh.log(ps["id"])), pnum)
+    _, rhs = checkout_receipt(body(gh.log(ms["id"])))
     tree = workflow_pair(
         platform, pr, prior, main, lhs, rhs, gh.data(f"git/commits/{lhs}"), gh.data(f"git/commits/{rhs}")
     )
 
     def check_lane(name):
         p, m = pi[name], mi[name]
-        pr, mr = parse_log(platform, gh.log(p["id"]), lhs), parse_log(platform, gh.log(m["id"]), rhs)
-        entries = compare_lane(name, p, m, pr, mr)
+        pr_receipt = parse_log(platform, gh.log(p["id"]), lhs, pnum)
+        mr = parse_log(platform, gh.log(m["id"]), rhs)
+        entries = compare_lane(name, p, m, pr_receipt, mr)
         start, end = (datetime.fromisoformat(m[k].replace("Z", "+00:00")) for k in ("started_at", "completed_at"))
         active = int((end - start).total_seconds())
         require(active > 0, f"{name}: invalid assigned runner time")

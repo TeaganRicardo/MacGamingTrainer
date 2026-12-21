@@ -11,6 +11,7 @@ from ci_test_reuse_report import Pair, evaluate, ledger
 
 BASE, HEAD, MERGE, MAIN, TREE = (c * 40 for c in "abcde")
 EARLY, LATE, END = ("2026-12-21T05:00:00Z", "2026-12-21T06:00:00Z", "2026-12-21T06:03:00Z")
+MERGED = "2026-12-21T05:55:00Z"
 PR, PR_RUN, MAIN_RUN = 5, 10, 11
 PRODUCER, CONSUMER = 102, 112
 PAIR = Pair("mac", PR, PR_RUN, MAIN_RUN)
@@ -30,6 +31,7 @@ def run(run_id, event, head, started):
         head_branch="main" if event == "push" else "feature",
         repository={"id": 7},
         head_repository={"id": 7},
+        pull_requests=[],
         created_at=started,
         run_attempt=1,
         workflow_id=31,
@@ -67,6 +69,11 @@ def logs(checkout, elapsed):
     rows = [
         "Image: xcode-27-arm64",
         "Version: 1",
+        *(
+            [f"[command]/usr/bin/git checkout --progress --force refs/remotes/pull/{PR}/merge"]
+            if checkout == MERGE
+            else []
+        ),
         "[command]/usr/bin/git log -1 --format=%H",
         checkout,
         "  MGT_CI_FULL: 0",
@@ -79,6 +86,7 @@ def logs(checkout, elapsed):
         "==> tests/test_first.py",
         "PASS: tests/test_first.py (2s)",
         "==> tests/test_second.py",
+        "macos_fixture_watchdog_start journey=core.example profile=xcode-27 budget=20s",
         f"macos_fixture_watchdog_done journey=core.example profile=xcode-27 budget=20s elapsed={elapsed}s returncode=0",
         "PASS: tests/test_second.py (3s)",
         "macOS checks (core, shard 1/1): executed 2 of 2 scheduled (2 passed, 0 failed; scope total 2).",
@@ -92,6 +100,7 @@ class Evidence:
             f"pulls/{PR}": {
                 "number": PR,
                 "merged": True,
+                "merged_at": MERGED,
                 "head": {"sha": HEAD, "repo": {"id": 7}},
                 "base": {"ref": "main", "repo": {"id": 7}},
                 "merge_commit_sha": MAIN,
@@ -183,7 +192,45 @@ class ReportTests(unittest.TestCase):
 
     def test_late_required_result(self):
         self.evidence.metadata[PR_JOBS]["jobs"][1]["completed_at"] = END
-        self.reject("had not completed")
+        self.reject("before the recorded PR merge")
+
+    def test_pass_between_merge_and_main_workflow_does_not_count(self):
+        after_merge = "2026-12-21T05:57:00Z"
+        self.assertLess(MERGED, after_merge)
+        self.assertLess(after_merge, LATE)
+        self.evidence.metadata[PR_JOBS]["jobs"][1]["completed_at"] = after_merge
+        self.reject("before the recorded PR merge")
+
+    def test_equal_second_cannot_prove_pre_merge_completion(self):
+        self.evidence.metadata[PR_JOBS]["jobs"][1]["completed_at"] = MERGED
+        self.reject("before the recorded PR merge")
+
+    def test_correct_api_pr_association_is_accepted(self):
+        self.evidence.metadata[PR_RUN_PATH]["pull_requests"] = [{"number": PR}]
+        self.assertIs(evaluate(PAIR, self.evidence)["equivalent_test_receipts"], True)
+
+    def test_wrong_api_pr_association_with_same_head(self):
+        self.evidence.metadata[PR_RUN_PATH]["pull_requests"] = [{"number": PR + 1}]
+        self.reject("API associates the producer with a different PR")
+
+    def test_mixed_api_pr_associations_are_ambiguous(self):
+        self.evidence.metadata[PR_RUN_PATH]["pull_requests"] = [{"number": PR}, {"number": PR + 1}]
+        self.reject("API associates the producer with a different PR")
+
+    def test_wrong_scope_or_lane_pr_checkout_ref_with_empty_association(self):
+        for job_id in (100, PRODUCER):
+            with self.subTest(job_id=job_id):
+                self.evidence.logs[job_id] = logs(MERGE, "2.0").replace(f"/pull/{PR}/", f"/pull/{PR + 1}/")
+                self.reject("checkout merge ref does not identify the requested PR")
+                self.evidence.logs[job_id] = logs(MERGE, "2.0")
+
+    def test_null_runner_rejected_without_breaking_the_batch(self):
+        success = evaluate(PAIR, self.evidence)
+        self.evidence.metadata[PR_JOBS]["jobs"][2]["runner_name"] = None
+        rejected = evaluate(PAIR, self.evidence)
+        self.assertIs(rejected["equivalent_test_receipts"], False, rejected)
+        self.assertIn("not a GitHub-hosted test lane", rejected["reason"])
+        self.assertEqual(ledger([success, rejected])["rejected_pairs"], 1)
 
     def test_different_checkout_in_test_lane(self):
         self.evidence.logs[CONSUMER] = logs(HEAD, "2.0")
@@ -210,6 +257,34 @@ class ReportTests(unittest.TestCase):
     def test_different_watchdog_outcome(self):
         self.evidence.logs[CONSUMER] = logs(MAIN, "2.0").replace("returncode=0", "returncode=2")
         self.reject("actual watchdogs differs")
+
+    def test_both_runs_missing_a_done_are_rejected(self):
+        for job_id in (PRODUCER, CONSUMER):
+            self.evidence.logs[job_id] = "".join(
+                line
+                for line in self.evidence.logs[job_id].splitlines(keepends=True)
+                if "macos_fixture_watchdog_done" not in line
+            )
+        self.reject("watchdog start is missing a matching done")
+
+    def test_both_runs_missing_all_mac_watchdog_evidence_are_rejected(self):
+        for job_id in (PRODUCER, CONSUMER):
+            self.evidence.logs[job_id] = "".join(
+                line
+                for line in self.evidence.logs[job_id].splitlines(keepends=True)
+                if "macos_fixture_watchdog_" not in line
+            )
+        self.reject("no macOS native watchdog receipts")
+
+    def test_done_only_for_another_wrapper_is_not_a_pair(self):
+        self.evidence.logs[CONSUMER] = logs(MAIN, "2.0").replace("returncode=0", "returncode=0 wrapper_step=unmatched")
+        self.reject("watchdog done has no matching prior start")
+
+    def test_legitimate_matching_nonzero_exits_are_preserved(self):
+        for job_id in (PRODUCER, CONSUMER):
+            self.evidence.logs[job_id] = self.evidence.logs[job_id].replace("returncode=0", "returncode=73")
+        result = evaluate(PAIR, self.evidence)
+        self.assertIs(result["equivalent_test_receipts"], True, result)
 
     def test_incomplete_source_is_not_equivalent(self):
         self.evidence.logs.pop(CONSUMER)
