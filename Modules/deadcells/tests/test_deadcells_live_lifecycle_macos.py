@@ -578,6 +578,7 @@ if mode == "host-transitions" {
     return
 }
 if mode == "multiplier-feedback" {
+    enableNativeAccessibility()
     waitForLaunchAdmission()
     context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
     wait("disposable multiplier peer is ready") { model.liveReady && !model.busy }
@@ -615,7 +616,12 @@ if mode == "multiplier-feedback" {
     for (language, message) in [(TrainerPresentationLanguage.en, "Enemy Cell Drops applied: 200%"),
                                 (.zhCN, "敌人掉落细胞倍率已应用：200%")] {
         localization.language = language
-        wait("mounted live feedback resolves in " + language.rawValue) { feedback.contains(message) }
+        precondition(localization.string("deadcells.multiplierReceipt.applied",
+                      arguments: ["deadcells.field.cellsMultiplier", "200%"]) == message,
+                     "the live fixture is missing the packaged multiplier copy")
+        wait("mounted live feedback resolves in " + language.rawValue) {
+            feedback.contains(message)
+        }
     }
 
     let invalidReceipts: [(String, DeadCellsModel.ValueEdit)] = [

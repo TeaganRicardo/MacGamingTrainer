@@ -197,9 +197,12 @@ import SwiftUI
                 } else {
                     validation = english ? "Enter a whole percentage from 25% to 300%." : "请输入 25% 到 300% 的整数百分比。"
                 }
-                wait("invalid multiplier remains a localized error without a write: " + id) {
-                    let help = field(id).accessibilityHelp()
-                    return field(id).stringValue == "100" && help == validation
+                wait("invalid multiplier stays editable for correction without replacing the saved value: " + id) {
+                    let control = field(id)
+                    let savedFactor = id == cells ? Double(model.cellsMultiplier)
+                        : model.localMultiplier(id == movement ? .movementSpeed : .damageMultiplier)
+                    return control.currentEditor() == nil && control.stringValue == invalid
+                        && control.accessibilityHelp() == validation && savedFactor == 1
                         && model.feedbackCenter.notice?.tone != .success && writes().count == writeStart + 1
                 }
             }
