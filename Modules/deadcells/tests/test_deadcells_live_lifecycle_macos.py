@@ -273,7 +273,7 @@ for line in sys.stdin:
             (home / "lost-read").touch()
             os._exit(17)
         if params == {"readOnly": True}:
-            if mode == "scroll-reused":
+            if mode in ("scroll-reused", "scroll-reused-overlap"):
                 if not delayed_recheck:
                     delayed_recheck = True
                     out = reply(
@@ -900,7 +900,7 @@ if mode.hasPrefix("disconnect-") {
         try "4321".write(to: home.appendingPathComponent("native.pid"), atomically: true, encoding: .ascii)
         monitor.refresh()
         precondition(!model.liveReady && monitor.targetObservation.processIdentifier == 4321)
-    } else if mode == "scroll-reused" || mode == "scroll-late-launch" {
+    } else if ["scroll-reused", "scroll-reused-overlap", "scroll-late-launch"].contains(mode) {
         // A definitive launch can follow discovery of the same PID or replace
         // the process without an intervening "not running" observation.
         let generation = model.runGeneration
@@ -911,6 +911,21 @@ if mode.hasPrefix("disconnect-") {
                      "a new launch retained the previous run for the same PID")
         precondition(model.equipment.selectedEquipmentSlot == nil && model.liveValue("money") == nil)
     }
+    let beforeRecheck = requests()
+    let firstRead = beforeRecheck + ["live_state:readOnly"]
+    var pressedDuringReceipt = false
+    let overlapObserver: UUID? = mode == "scroll-reused-overlap" ? session.observeStatus { previous, current in
+        // Core has published idle but not yet applied this stale receipt or run
+        // its queued launch reconciliation. The actual enabled card can be
+        // clicked here, and its request must remain a read-only recheck.
+        guard !pressedDuringReceipt, previous.busy, !current.busy,
+              previous.operation.key == "host.refreshStatus", requests() == firstRead else { return }
+        pressedDuringReceipt = true
+        let card = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+        precondition(card.primaryActionEnabled && model.live == nil && !model.connected)
+        card.performPrimaryAction()
+    } : nil
+    defer { if let overlapObserver { session.removeStatusObserver(overlapObserver) } }
     try Data().write(to: home.appendingPathComponent("release-scroll"))
     wait("the scroll request lane should settle") { !model.busy }
     if mode.hasPrefix("scroll-unknown") {
@@ -969,23 +984,40 @@ if mode.hasPrefix("disconnect-") {
         precondition(monitor.targetObservation.processIdentifier == 4321 && model.live?.pid == 4321)
         precondition(!model.backendStatus.requiresTargetRestart && model.canPerformRunAction("addScroll"))
         precondition(!model.infiniteHealthEnabled && model.gameSpeed == 1)
-    } else if mode == "scroll-reused" || mode == "scroll-late-launch" {
-        wait("the previous scroll must settle before its owner can be checked") {
-            !model.busy && requests().last == "live_state:readOnly"
+    } else if ["scroll-reused", "scroll-reused-overlap", "scroll-late-launch"].contains(mode) {
+        func reconcileOnMainQueue() {
+            var reached = false
+            DispatchQueue.main.async { reached = true }
+            wait("queued Host reconciliation settled") { reached && !model.busy }
         }
-        precondition(requests().suffix(2) == ["live_add_scroll", "live_state:readOnly"])
-        if mode == "scroll-reused" {
-            precondition(model.live == nil && !model.connected && !model.canPerformRunAction("addScroll"))
-            let card = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
-            precondition(card.primaryActionEnabled)
-            card.performPrimaryAction()
-            wait("manual recheck must not reconnect to a reused PID") {
-                !model.busy && model.connectionDetailText.key == "deadcells.status.connectionUnavailable"
+        if mode != "scroll-reused-overlap" {
+            wait("the previous scroll must settle before its owner can be checked") {
+                !model.busy && requests() == firstRead
             }
-            precondition(requests().suffix(2) == ["live_state:readOnly", "live_state:readOnly"])
-            precondition(model.live == nil && !model.connected)
-        } else {
+        }
+        if mode == "scroll-late-launch" {
             precondition(model.liveReady && model.gameSpeed == 0.5)
+        } else {
+            if mode == "scroll-reused" {
+                reconcileOnMainQueue()
+                precondition(requests() == firstRead)
+                precondition(model.live == nil && !model.connected && !model.canPerformRunAction("addScroll"))
+                let card = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+                precondition(card.primaryActionEnabled)
+                card.performPrimaryAction()
+            } else {
+                wait("manual recheck raced the first read-only receipt") { pressedDuringReceipt }
+            }
+            wait("second read-only recheck settled") {
+                !model.busy && requests().count >= firstRead.count + 1
+            }
+            reconcileOnMainQueue()
+            precondition(requests() == firstRead + ["live_state:readOnly"],
+                         "manual recheck dispatched something other than a read-only observation: \(requests())")
+            precondition(model.live == nil && !model.connected && !model.canPerformRunAction("addScroll")
+                         && model.connectionDetailText.key == "deadcells.status.connectionUnavailable",
+                         "manual recheck must not reconnect to a reused PID")
+            if mode == "scroll-reused-overlap" { print("deadcells_scroll_reused_overlap_read_only_ok") }
         }
     } else if mode == "scroll-replaced" {
         precondition(model.live == nil && !model.connected, "stale live receipt attached to the replacement")
@@ -1209,6 +1241,7 @@ def main() -> None:
             "disconnect-late",
             "disconnect-unknown",
             "scroll-reused",
+            "scroll-reused-overlap",
             "scroll-late-launch",
             "scroll-replaced",
             "clean",
@@ -1250,7 +1283,12 @@ def main() -> None:
                 result.stdout,
                 result.stderr,
                 log.read_text(encoding="utf-8") if log.exists() else "",
+                (home / "live-requests.log").read_text(encoding="ascii") if (home / "live-requests.log").exists() else "",
             )
+            if mode == "scroll-reused-overlap":
+                marker = "deadcells_scroll_reused_overlap_read_only_ok"
+                assert marker in result.stdout.splitlines(), result.stdout
+                print(marker)
             if mode.startswith("restore-"):
                 assert (home / "applied").exists() == (mode != "restore-read-lost")
                 continue
