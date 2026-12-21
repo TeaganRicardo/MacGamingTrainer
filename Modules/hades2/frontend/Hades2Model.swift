@@ -448,7 +448,9 @@ final class Hades2TrainerModel: TrainerHostModel {
         if reply.command == BackendManagementCommand.diagnostics.rawValue,
            let payload = reply.result, let state = payload["state"] as? [String: Any], state.isEmpty,
            let summary = reply.decodeManagementResult(BackendDiagnosticSummary.self) {
-            if reply.isForCurrentTarget { management.diagnostics = summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)) }
+            if reply.isForCurrentTarget {
+                installDiagnostics(summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)), report: reply.result)
+            }
             else { applyStaleBackendPayload(payload) }
             return true
         }
@@ -493,7 +495,7 @@ final class Hades2TrainerModel: TrainerHostModel {
 
     private func applyBackendPayload(_ payload: [String: Any], profileEntries: [TrainerProfileEntry]?) {
         if let checks = payload["checks"] as? [[String: Any]] {
-            management.diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
+            installDiagnostics(checks.compactMap(TrainerDiagnosticCheck.decode), report: payload)
             return
         }
         let generation = (payload["catalogGeneration"] as? String).map(Hades2CatalogGeneration.init)

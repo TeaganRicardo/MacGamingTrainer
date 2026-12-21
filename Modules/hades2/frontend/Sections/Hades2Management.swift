@@ -48,6 +48,21 @@ extension Hades2TrainerModel {
         backendSession.manageNewerProfile(action, id: id, name: name, command: command.rawValue,
                                           timeout: command.timeout, completion: completion)
     }
+    func installDiagnostics(_ checks: [TrainerDiagnosticCheck], report: [String: Any]?) {
+        let state = report?["state"] as? [String: Any]
+        let diagnostics = state?["runtimeDiagnostics"] as? [String: Any]
+        let errors = state?["featureErrorPresentations"] as? [String: Any]
+        let factor = state?["connected"] as? Bool == true && errors?["gameSpeed"] == nil
+            && state?["preferenceApplyError"] as? String == nil
+            ? TrainerPercentField.gameSpeed.receiptFactor(diagnostics?["gameSpeedAppliedValue"]) : nil
+        management.diagnostics = checks.map { check in
+            guard check.id == "featureSupport.gameSpeed", check.status == .passed, let factor else { return check }
+            return .init(id: check.id, name: check.name, ok: check.ok,
+                         detail: .init(key: "hades2.diagnostics.detail.speedApplied",
+                                       arguments: [TrainerPercentField.gameSpeed.display(factor)]), status: check.status)
+        }
+    }
+
     func runDiagnostics() { send(.diagnostics, title: "hades2.op.runDiagnostics") }
     func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
         send(.diagnostics, title: "hades2.op.exportDiagnostics", announceSuccess: false, onReply: { [weak self] reply in
@@ -202,8 +217,28 @@ extension Hades2TrainerModel {
                 speedReceipt?(false)
                 return
             }
-            setGameSpeedValue(next) { success in
-                Self.playOneShotShortcutResult(success)
+            var reportedReceipt = false
+            setGameSpeedValue(next, onReply: { [weak self] receipt in
+                guard let self, receipt.success, self.backendSession.acceptsCurrentReply(receipt),
+                      let result = receipt.result,
+                      let connected = result["connected"] as? Bool,
+                      let desired = TrainerPercentField.gameSpeed.receiptFactor(result["gameSpeed"]) else { return }
+                if connected {
+                    let diagnostics = result["runtimeDiagnostics"] as? [String: Any]
+                    let errors = result["featureErrorPresentations"] as? [String: Any]
+                    guard errors?["gameSpeed"] == nil, result["preferenceApplyError"] as? String == nil,
+                          TrainerPercentField.gameSpeed.receiptFactor(diagnostics?["gameSpeedAppliedValue"]) == desired else {
+                        return
+                    }
+                    self.presentFeedback(.init(key: "hades2.shortcut.speedApplied",
+                        arguments: [TrainerPercentField.gameSpeed.display(desired)]), tone: .success)
+                } else {
+                    self.presentFeedback(.init(key: "hades2.shortcut.speedTarget",
+                        arguments: [TrainerPercentField.gameSpeed.display(desired)]), tone: .success)
+                }
+                reportedReceipt = true
+            }) { success in
+                if !success || reportedReceipt { Self.playOneShotShortcutResult(success) }
                 speedReceipt?(success)
             }
         case .spawnOlympian:

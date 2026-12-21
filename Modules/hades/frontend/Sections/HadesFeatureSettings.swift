@@ -176,7 +176,8 @@ extension HadesModel {
         }
     }
 
-    func setFeature(_ feature: HadesFeature, value: Any, completion: ((Bool) -> Void)? = nil) {
+    func setFeature(_ feature: HadesFeature, value: Any, announceSuccess: Bool = true,
+                    reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard canEditIntent else {
             completion?(false)
             return
@@ -190,8 +191,8 @@ extension HadesModel {
             TrainerDesiredIntents.enqueue(enabled, in: &state.pending, acknowledged: accepted, id: requestID)
         }
         let speedIntent = feature == .gameSpeed ? (value as? Double).map { (requestID, $0) } : nil
-        send(.setFeature(feature: feature.rawValue, value: value), operation: feature.key,
-             speedIntent: speedIntent) { [weak self] ok in
+        send(.setFeature(feature: feature.rawValue, value: value), reply: reply, operation: feature.key,
+             announceSuccess: announceSuccess, speedIntent: speedIntent) { [weak self] ok in
             // The reply has been projected; only this request's intent retires.
             if let self {
                 if feature.isToggle {

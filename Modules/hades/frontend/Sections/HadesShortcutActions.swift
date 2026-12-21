@@ -113,7 +113,7 @@ extension HadesModel {
 
     private func performFeatureShortcut(_ feature: HadesFeature) {
         let targetEnabled = !settings.isEnabled(feature)
-        setFeature(feature, value: targetEnabled) { [weak self] success in
+        setFeature(feature, value: targetEnabled, completion: { [weak self] success in
             guard let self else { return }
             guard success else {
                 self.playHotkeyFeedback(.rejected)
@@ -124,7 +124,7 @@ extension HadesModel {
                 self.presentFeedback(TrainerTextToken(key: "hades.shortcut.unconfirmed"), tone: .information)
             }
             self.playHotkeyFeedback(feedback)
-        }
+        })
     }
 
     func heldSpeedShortcut(_ action: HadesShortcutAction) -> TrainerHeldHotkey? {
@@ -191,8 +191,26 @@ extension HadesModel {
                 return
             }
             let feedback = makeOneShotShortcutResult()
-            setFeature(.gameSpeed, value: next) { success in
-                feedback(success)
+            var reportedReceipt = false
+            setFeature(.gameSpeed, value: next, announceSuccess: false, reply: { [weak self] receipt in
+                guard let self, receipt.success, self.session.acceptsCurrentReply(receipt), let result = receipt.result,
+                      let features = result["features"] as? [String: Any],
+                      let speed = features["gameSpeed"] as? [String: Any],
+                      speed["errorPresentation"] as? String == nil,
+                      let connected = result["connected"] as? Bool,
+                      let desired = TrainerPercentField.gameSpeed.receiptFactor(speed["desired"]) else { return }
+                let actual = TrainerPercentField.gameSpeed.receiptFactor(speed["actual"])
+                if connected {
+                    guard actual == desired else { return }
+                    self.presentFeedback(.init(key: "hades.shortcut.speedApplied",
+                        arguments: [TrainerPercentField.gameSpeed.display(desired)]), tone: .success)
+                } else {
+                    self.presentFeedback(.init(key: "hades.shortcut.speedTarget",
+                        arguments: [TrainerPercentField.gameSpeed.display(desired)]), tone: .success)
+                }
+                reportedReceipt = true
+            }) { success in
+                if !success || reportedReceipt { feedback(success) }
                 speedReceipt?(success)
             }
         } else if action == .disableAll {

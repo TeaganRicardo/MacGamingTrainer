@@ -165,11 +165,11 @@ extension DeadCellsModel {
 
     func setLive(
         _ field: String, value: Any, operation: String, announceSuccess: Bool = true,
-        completion: ((Bool) -> Void)? = nil
+        reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
         guard liveReady, unavailableReason(.liveSet) == nil else { completion?(false); return }
         send(.liveSet(field: field, value: value), operation: operation, announceSuccess: announceSuccess,
-             completion: completion)
+             reply: reply, completion: completion)
     }
 
     private func nativeToggleField(_ id: String) -> String {
@@ -251,13 +251,14 @@ extension DeadCellsModel {
     }
 
     @discardableResult
-    func setGameSpeed(_ rawValue: Double, completion: ((Bool) -> Void)? = nil) -> Bool {
+    func setGameSpeed(_ rawValue: Double, reply: ((BackendReply) -> Void)? = nil,
+                      completion: ((Bool) -> Void)? = nil) -> Bool {
         guard desiredUnavailableReason == nil, gameSpeedRange.contains(rawValue) else { return false }
         let value = normalizedMultiplier(rawValue)
         guard abs(gameSpeed - value) >= 0.0001 else { return false }
         if liveReady {
             setLive("gameSpeed", value: value, operation: "deadcells.status.updatingGameSpeed",
-                    announceSuccess: false, completion: completion)
+                    announceSuccess: false, reply: reply, completion: completion)
             return true
         }
         let requestID = TrainerDesiredIntents.enqueue(value, in: &settings.pendingGameSpeed, acknowledged: settings.acknowledgedGameSpeed)
@@ -265,6 +266,7 @@ extension DeadCellsModel {
             .setGameSpeed(value),
             operation: "deadcells.status.updatingGameSpeed",
             announceSuccess: false,
+            reply: reply,
             completion: { [weak self] success in
                 if let self { TrainerDesiredIntents.settle(requestID, in: &self.settings.pendingGameSpeed) }
                 completion?(success)

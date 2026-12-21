@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// A structured percent editor declares its storage unit; it never guesses from magnitude.
@@ -60,6 +61,17 @@ package struct TrainerPercentField: Sendable {
     package func display(_ encoded: Double) -> String {
         let raw = editable(encoded)
         return raw.isEmpty ? "—" : raw + (meaning == .addedPoints ? " pp" : "%")
+    }
+
+    /// An explicit numeric factor from a backend receipt. A missing value
+    /// never becomes neutral, and Foundation's Boolean bridge is not numeric.
+    package func receiptFactor(_ raw: Any?) -> Double? {
+        guard unit == .factor, let number = raw as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let factor = number.doubleValue
+        guard factor.isFinite, factor >= NSDecimalNumber(decimal: bounds.lowerBound).doubleValue / 100,
+              factor <= NSDecimalNumber(decimal: bounds.upperBound).doubleValue / 100 else { return nil }
+        return factor
     }
 
     /// Shortcut offsets are percentage points, not a snap to the nearest slider detent.

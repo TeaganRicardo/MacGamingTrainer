@@ -1,9 +1,11 @@
 {
   "schemaVersion": 1,
   "entries": {
+    "deadcells.diagnostics.connection.speedTarget": "{0} · Game speed target {1}",
     "deadcells.section.values": "Values",
     "deadcells.section.common": "Common Controls",
     "deadcells.section.management": "Game Management",
+    "deadcells.shortcut.speedTarget": "Game speed target: {0}",
     "deadcells.vital.health": "Health",
     "deadcells.metric.cells": "Cells",
     "deadcells.metric.gold": "Gold",

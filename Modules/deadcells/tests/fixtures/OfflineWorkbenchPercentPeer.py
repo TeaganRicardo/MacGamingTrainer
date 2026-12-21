@@ -20,11 +20,28 @@ for line in sys.stdin:
         ledger.write(json.dumps(request) + "\n")
     if command == "status":
         result = {"connected": False, "desired": desired}
+    elif command == "diagnostics":
+        result = {"connected": False, "diagnostics": {"state": {"connected": False, "desired": desired}, "checks": [
+            {"id": "game_connection", "name": "deadcells.diagnostics.connection.name", "ok": False,
+             "status": "warning", "detail": "deadcells.status.connectionUnavailable"},
+        ]}}
     elif command == "set_desired":
         feature, value = params["feature"], params["value"]
         assert set(params) == {"feature", "value"} and feature in desired, params
         assert type(value) is (int if feature == "cellsMultiplier" else float), params
         if feature == "gameSpeed":
+            for flag, code in (("refuse-speed-receipt", "fixture_speed_refused"), ("unknown-speed-receipt", "outcome_unknown")):
+                if Path(__file__).with_name(flag).exists():
+                    print(json.dumps({"id": request["id"], "type": "result", "gameID": "deadcells",
+                        "protocolVersion": host_protocol, "moduleProtocolVersion": module_protocol,
+                        "ok": False, "error": {"code": code, "presentation": "deadcells.error.gameSpeedRange",
+                                               "outcomeUnknown": code == "outcome_unknown"},
+                        "targetScope": {"kind": "independent"}}), flush=True)
+                    break
+            else:
+                code = None
+            if code:
+                continue
             hold_speed = Path(__file__).with_name("hold-speed")
             deadline = time.monotonic() + 3
             while hold_speed.exists() and time.monotonic() < deadline:

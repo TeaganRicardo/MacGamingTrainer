@@ -416,9 +416,13 @@ final class DeadCellsModel: TrainerHostModel {
         if let observation = payload["live"] {
             installLiveObservation(observation)
         }
-        if let diagnosticSummary { management.apply(diagnosticSummary) }
-        else { management.apply(payload["diagnostics"]) }
-        if let desired = payload["desired"] as? [String: Any] { settings.apply(desired) }
+        let desired = payload["desired"] as? [String: Any]
+        let report = payload["diagnostics"] as? [String: Any]
+        let reportState = report?["state"] as? [String: Any]
+        let diagnosticDesired = reportState?["desired"] as? [String: Any] ?? desired
+        if let diagnosticSummary { management.apply(diagnosticSummary, desired: diagnosticDesired) }
+        else { management.apply(report, desired: diagnosticDesired) }
+        if let desired { settings.apply(desired) }
     }
 
     private func installLiveObservation(_ raw: Any) {

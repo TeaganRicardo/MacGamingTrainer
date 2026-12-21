@@ -5,7 +5,7 @@ typealias SelectedWorkerAdapter = Hades2Worker
 
 final class Hades2Worker: WorkerAdapter {
     typealias Object = [String: Any]
-    static let actionFields: Set<String> = ["requestId", "duplicate", "applied", "actionOutcome", "actionError", "lootObjectId"]
+    static let actionFields = Hades2PublishedState.actionFields
     private let presence: Hades2Presence
     private let connection: Hades2Connection?
     private let provider: (any Hades2SessionProviding)?
@@ -44,18 +44,12 @@ final class Hades2Worker: WorkerAdapter {
 
     // Keep the published snapshot by value. Untouched collections share the resident's
     // immutable storage. A replay is not a fresh baseline for the next patch.
-    private func publish(_ reply: WorkerReply, full: Bool) -> WorkerReply {
+    private func publish(_ reply: WorkerReply, full: Bool, retainsSpeedReceipt: Bool = false) -> WorkerReply {
         if reply.payload["connected"] == nil { previous = nil; return reply }
         defer { previous = reply.payload }
         guard !full, let previous else { return reply }
-        var changed = Object()
-        for (key, value) in reply.payload {
-            if Self.actionFields.contains(key) || (key == "lastAction" && value is Object)
-                || (previous[key] as? NSObject)?.isEqual(value) != true {
-                changed[key] = value
-            }
-        }
-        for key in previous.keys where reply.payload[key] == nil { changed[key] = NSNull() }
+        let changed = Hades2PublishedState.delta(reply.payload, previous: previous,
+                                                 retainsSpeedReceipt: retainsSpeedReceipt)
         return WorkerReply(changed, target: reply.target)
     }
 
@@ -520,6 +514,10 @@ final class Hades2Worker: WorkerAdapter {
             }
             return publish(profiles.observation(), full: true)
         case .setDesired, .setBoonRarityDesired, .setGatheringDesired, .setChaosGateDesired:
+            let speedChange = action == .setDesired && params["feature"] as? String == "gameSpeed"
+            // Only speed shortcuts opt in. Ordinary edits retain the existing
+            // sparse shape, including old same-value durable write receipts.
+            let retainsSpeedReceipt = speedChange && Hades2CommandValidation.boolValue(params["includeSpeedReceipt"]) == true
             guard let reader else {
                 if case .waiting(let candidate) = session, let profiles {
                     let next = try Hades2Preferences.applying(action, params, to: profiles.values)
@@ -527,9 +525,9 @@ final class Hades2Worker: WorkerAdapter {
                     profiles.runtimeDirty = true
                     let waiting = WorkerReply(Hades2Presence.waiting(candidate.owner),
                                               target: ["kind": "process", "pid": candidate.owner.pid])
-                    return publish(projectConnected(waiting, owner: candidate.owner), full: false)
+                    return publish(projectConnected(waiting, owner: candidate.owner), full: false, retainsSpeedReceipt: retainsSpeedReceipt)
                 }
-                return try publish(configuration(action, params), full: false)
+                return try publish(configuration(action, params), full: false, retainsSpeedReceipt: retainsSpeedReceipt)
             }
             guard let profiles else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
             let wasDirty = profiles.runtimeDirty
@@ -546,7 +544,7 @@ final class Hades2Worker: WorkerAdapter {
             }
             profiles.runtimeDirty = true
             let pid = reader.latest.owner.pid
-            if action == .setDesired, params["feature"] as? String == "gameSpeed" {
+            if speedChange {
                 let targetSpeed = desiredGameSpeed
                 if reader.supportsTimeWarp && reader.allowsTimeWarp {
                     do {
@@ -563,7 +561,8 @@ final class Hades2Worker: WorkerAdapter {
                     }
                 }
                 let base = reader.lastRawState ?? Hades2Presence.waiting(reader.latest.owner)
-                return publish(projectConnected(WorkerReply(base, target: ["kind": "process", "pid": pid]), owner: reader.latest.owner), full: false)
+                return publish(projectConnected(WorkerReply(base, target: ["kind": "process", "pid": pid]),
+                                                owner: reader.latest.owner), full: false, retainsSpeedReceipt: retainsSpeedReceipt)
             }
             guard (reader.latestCapabilities["setFeature"] as? NSNumber) === kCFBooleanTrue else {
                 let base = reader.lastRawState ?? Hades2Presence.waiting(reader.latest.owner)

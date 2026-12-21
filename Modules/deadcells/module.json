@@ -9,7 +9,7 @@
     "sharedNumericEditorInventory": {
       "DeadCellsWorkshopCatalog.swift": {"TrainerPercentField": 2},
       "Sections/DeadCellsDesiredSettings.swift": {"TrainerPercentField": 3},
-      "Sections/DeadCellsManagement.swift": {"TrainerPercentField": 1},
+      "Sections/DeadCellsManagement.swift": {"TrainerPercentField": 5},
       "Sections/DeadCellsWorkbenchPercent.swift": {"TrainerPercentField": 3},
       "Views/DeadCellsCommonControlsSection.swift": {"TrainerPercentField": 2, "TrainerTimeWarpRow": 1},
       "Views/DeadCellsEquipmentSection.swift": {"TrainerNumberField": 2},

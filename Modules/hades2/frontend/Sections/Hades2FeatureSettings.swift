@@ -191,7 +191,8 @@ extension Hades2TrainerModel {
         setGameSpeedValue(value)
     }
 
-    func setGameSpeedValue(_ rawValue: Double, completion: ((Bool) -> Void)? = nil) {
+    func setGameSpeedValue(_ rawValue: Double, onReply: ((BackendReply) -> Void)? = nil,
+                           completion: ((Bool) -> Void)? = nil) {
         guard canEditDesired else {
             completion?(false)
             return
@@ -201,14 +202,15 @@ extension Hades2TrainerModel {
             completion?(false)
             return
         }
-        let request = Hades2Request.setDesired(feature: Hades2MultiplierKey.gameSpeed.rawValue, value: value)
+        let request = Hades2Request.setDesired(feature: Hades2MultiplierKey.gameSpeed.rawValue, value: value,
+                                              includeSpeedReceipt: onReply != nil)
         let intent = Hades2FeatureSettings.PendingGameSpeedIntent(
             requestID: UUID(), value: value,
             requiresTrustedTarget: request.command.requiresTrustedTarget(connected: connected)
         )
         var completed = false
         send(request, title: "hades2.op.updateGameSpeed", interaction: .queuedEdit, announceSuccess: false,
-             completion: { [weak self] success in
+             onReply: onReply, completion: { [weak self] success in
             completed = true
             if let self, let index = self.settings.pendingGameSpeedIntents.firstIndex(where: { $0.requestID == intent.requestID }) {
                 self.settings.pendingGameSpeedIntents.remove(at: index)

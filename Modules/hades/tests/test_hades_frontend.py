@@ -335,6 +335,13 @@ for line in sys.stdin:
             if time.monotonic() > deadline:
                 raise AssertionError("fixture did not release the captured reply")
             time.sleep(0.01)
+    if command == "set_feature" and params.get("feature") == "gameSpeed" and state.get("unknownSpeedReceipt"):
+        emit({
+            "type": "result", "id": request["id"], "protocolVersion": HOST_PROTOCOL_VERSION,
+            "moduleProtocolVersion": MODULE_VERSION, "gameID": args.game, "ok": False,
+            "error": {"code": "outcome_unknown", "presentation": "hades.error.outcomeUnknown", "outcomeUnknown": True},
+        })
+        continue
     if command == "set_feature" and state.get("refuseFeature"):
         emit({
             "type": "result", "id": request["id"], "protocolVersion": HOST_PROTOCOL_VERSION,
@@ -1793,6 +1800,10 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             // repeat callbacks while the first acknowledgement is blocked.
             // Deliberately do not generate system-wide keyboard events.
             try modifyState { $0["holdSpeedShortcutReceipts"] = true }
+            model.feedbackCenter.clearNotice()
+            let feedbackView = SpeedFeedbackFixture(model.feedbackCenter, localization: locale)
+            defer { feedbackView.window.close() }
+            locale.language = .en
             let feedbackStart = resetFeedback.count
             let repeatStart = speedWrites()
             let increaseSpeed = HadesShortcutAction.increaseGameSpeed.rawValue
@@ -1812,8 +1823,18 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     model.performShortcut(increaseSpeed)
                     model.performShortcut(increaseSpeed)
                     check(model.settings.pendingGameSpeedIntents.map(\.value) == repeatedFactors
-                          && resetFeedback.count == feedbackStart,
+                          && resetFeedback.count == feedbackStart
+                          && model.feedback?.text.key != "hades.shortcut.speedApplied",
                           "held shortcut lost a ten-point repeat or confirmed an unacknowledged edit")
+                } else if index == 1 {
+                    wait("English speed notice must show receipt 120%, not pending 140%") {
+                        model.feedback?.text.arguments == ["120%"] && feedbackView.contains("Game speed applied: 120%")
+                    }
+                    locale.language = .zhCN
+                } else {
+                    wait("Chinese speed notice must show receipt 130%, not pending 140%") {
+                        model.feedback?.text.arguments == ["130%"] && feedbackView.contains("游戏速度已应用：130%")
+                    }
                 }
                 try Data().write(to: release)
             }
@@ -1829,6 +1850,20 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 return false
             }, "held speed shortcut did not acknowledge each confirmed step")
             try modifyState { $0["holdSpeedShortcutReceipts"] = nil }
+            wait("last success uses the last independently acknowledged factor") {
+                model.feedback?.text.arguments == ["140%"] && feedbackView.contains("游戏速度已应用：140%")
+            }
+            model.feedbackCenter.clearNotice()
+            try modifyState { $0["refuseFeature"] = true }
+            var refusedSpeed: Bool?
+            model.performShortcut(increaseSpeed, speedReceipt: { refusedSpeed = $0 })
+            expectedWrites.append(1.5)
+            wait("refused speed must not produce a success notice") {
+                !model.busy && refusedSpeed == false && speedWrites() == expectedWrites
+                    && model.feedback?.text.key != "hades.shortcut.speedApplied"
+                    && model.feedback?.text.key != "hades.shortcut.speedTarget"
+            }
+            try modifyState { $0["refuseFeature"] = nil }
             print("hades_speed_held_shortcut_callbacks_ok")
             model.disableAll()
             wait("reset returns to 100% and does not submit another speed edit") {
@@ -2047,6 +2082,16 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             wait("independent profile reply settled") {
                 freshProfile == true && model.profileSection.entries.contains { $0.name == "Independent Profile" }
             }
+            model.feedbackCenter.clearNotice()
+            try modifyState { $0["unknownSpeedReceipt"] = true }
+            let writesBeforeUnknown = speedWrites().count
+            var unknownSpeed: Bool?
+            model.performShortcut(increaseSpeed, speedReceipt: { unknownSpeed = $0 })
+            wait("one unknown speed receipt must not produce a success notice") {
+                !model.busy && unknownSpeed == false && speedWrites().count == writesBeforeUnknown + 1
+                    && model.feedback?.tone != .success
+            }
+            print("hades_speed_shortcut_receipt_feedback_bilingual_ok")
             print("hades_native_speed_percent_ok")
             print("hades_speed_drag_transition_ok")
             stopBackend()
@@ -4011,6 +4056,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+            ROOT / "tests/fixtures/swift/SpeedFeedbackFixture.swift",
             folder / "main.swift",
             save_editor_source,
         ],
