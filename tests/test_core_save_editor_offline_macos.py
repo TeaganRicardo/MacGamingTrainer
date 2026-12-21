@@ -12,12 +12,10 @@ import sys
 import tempfile
 
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
+from mounted_core_save_build import build_mounted_core_save_fixture
 
 MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Tools"))
-from build_inputs import source_tree_entries
 
 PEER = r'''
 import json
@@ -97,191 +95,13 @@ for line in sys.stdin:
     print(json.dumps(reply), flush=True)
 '''
 
-HARNESS = r'''
-import AppKit
-import SwiftUI
-
-@MainActor
-@main struct OfflineEditor {
-    static func ownership(_ model: TrainerSaveEditorModel, _ session: TrainerBackendSession, peer: URL) throws {
-        func wait(_ label: String, _ ready: () -> Bool) {
-            let end = Date().addingTimeInterval(6)
-            while !ready() && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
-            precondition(ready(), "\(label): \(model.failures)")
-        }
-        let content = model.windowContent()
-        model.open(language: .en)
-        wait("initial document") { !model.busy && !model.queryLoading && model.rows.first?.name == "Amount" }
-        precondition(content.canClose() && content.approveClose(.window) { _ in preconditionFailure() })
-        precondition(content.approveClose(.application) { _ in preconditionFailure() })
-        let cleanRevision = content.closeRevision()
-
-        // Typing precedes a target click, but its debounce expires before the target reply.
-        let hold = peer.deletingLastPathComponent().appendingPathComponent("hold-target")
-        try Data().write(to: hold)
-        model.search = "old"
-        model.searchChanged()
-        model.selectTarget("main/Slot2.json", baseline: "original")
-        wait("search issued on the old target binding") { model.hasWorkspaceLock && model.queryLoading }
-        try FileManager.default.removeItem(at: hold)
-        wait("search restored without manual refresh") {
-            !model.busy && !model.queryLoading && model.selectedTargetID == "main/Slot2.json"
-                && model.search == "old" && model.rows.first?.name == "Obsolete"
-        }
-        // No stale issued request: this target switch must not fetch the page again.
-        model.selectTarget("main/Slot1.json", baseline: "original")
-        wait("idle retarget") { !model.busy && model.selectedTargetID == "main/Slot1.json" }
-
-        model.stage("amount", operation: "set", value: 46, workspace: model.workspaceID, baseline: "original")
-        var quit: Bool?
-        precondition(!content.canClose() && !content.approveClose(.application) { quit = $0 })
-        wait("quit sees newly staged edit") { model.confirmingClose && model.review.count == 1 }
-        precondition(quit == nil && content.closeRevision() != cleanRevision)
-        model.resolveClose(discard: false)
-        precondition(quit == false && model.canApply && model.review.actions.first?.value == .int(46))
-
-        var window: Bool?
-        quit = nil
-        precondition(!content.approveClose(.window) { window = $0 })
-        precondition(!content.approveClose(.application) { quit = $0 })
-        model.resolveClose(discard: true)
-        precondition(quit == true && window == nil && model.workspaceID == "editor")
-        content.onClose()
-        wait("discard releases only the workspace") { model.workspaceID == nil && !session.currentStatus.busy }
-        precondition(model.review.count == 0)
-        session.stop()
-    }
-
-    static func main() throws {
-        let args = CommandLine.arguments
-        let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-I", "-S"])
-        let session = TrainerBackendSession(client: BackendClient(process: process))
-        try session.start(
-            descriptor: GameModuleDescriptor(
-                id: "offline", displayName: "Offline", targetProcessName: "Offline", targetBundleIdentifier: "",
-                expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 1, supportsSaveManagement: true
-            ),
-            backendScriptURL: URL(fileURLWithPath: args[2]),
-            applyPayload: { _ in }, resetGameState: {}, log: { _ in }
-        )
-        if args.last == "--ownership" {
-            try ownership(TrainerSaveEditorModel(session: session), session, peer: URL(fileURLWithPath: args[2]))
-            return
-        }
-        let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited)
-        app.finishLaunching()
-        enableNativeAccessibility()
-        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
-        localization.language = .en
-        let model = TrainerSaveEditorModel(session: session)
-        let windows = TrainerToolWindowStore()
-        let window = windows.open(id: "offline", title: "Editor", localization: localization, theme: .standard) {
-            model.windowContent()
-        }
-        let root = window.contentView!
-        func wait(_ message: String, until ready: () -> Bool) {
-            let deadline = Date().addingTimeInterval(6)
-            repeat {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-                root.layoutSubtreeIfNeeded()
-                if ready() { return }
-            } while Date() < deadline
-            fatalError("\(message); failures: \(model.failures)")
-        }
-        func field(_ view: NSView) -> NSTextField? {
-            if let input = view as? NSTextField, input.accessibilityLabel() == "Amount" { return input }
-            return view.subviews.lazy.compactMap(field).first
-        }
-        func button() -> NativeAccessibilityControl? {
-            namedNativeControl(root, role: "AXButton", name: localization.localized("host.saveEditor.apply"))
-        }
-        func shows(_ key: String, arguments: [String] = []) -> Bool {
-            let text = localization.localized(key, arguments: arguments)
-            return text != key && namedNativeControl(root, role: "AXStaticText", name: text) != nil
-        }
-        func edit(_ amount: Int) {
-            guard let input = field(root), input.isEnabled, window.makeFirstResponder(input),
-                  let editor = input.currentEditor() as? NSTextView else { fatalError("Amount not editable") }
-            editor.selectAll(nil)
-            editor.insertText(String(amount), replacementRange: editor.selectedRange())
-            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-            window.makeFirstResponder(nil)
-            wait("Draft \(amount) not staged") {
-                !model.busy && !model.queryLoading && model.review.actions.map(\.value) == [.int(amount)]
-            }
-        }
-        func retarget(_ id: String) {
-            model.selectTarget(id, baseline: "original")
-            wait("Target \(id) did not release Apply") {
-                model.selectedTargetID == id && !model.recoveryUnresolved && model.recoveryPath == nil
-                    && model.failures["apply"] == nil && model.canApply && button()?.enabled == true
-            }
-        }
-
-        wait("Initial amount missing") { field(root)?.stringValue == "12" }
-        edit(46)
-        wait("Apply unavailable") { button()?.enabled == true }
-        let draft = model.review
-        // No actor yield: the reply can arrive only after Apply invalidates the query.
-        model.search = "old"
-        model.query()
-        model.search = ""
-        model.apply(baseline: "original")
-        wait("Target refusal not shown") {
-            !model.busy && shows("host.saveEditor.targetChanged") && button()?.enabled == false
-        }
-        precondition(model.selectedTargetID.isEmpty && model.source?.id == "main/Slot1.json")
-        precondition(model.review == draft && model.receipt == nil && model.canSelectTarget)
-        precondition(model.rows.first?.name == "Amount" && field(root)?.stringValue == "46")
-        precondition(model.failures["query"] == nil && !model.queryLoading)
-
-        retarget("main/Slot2.json")
-        precondition(button()?.press() == true)
-        let path = "/fixture/recovery/Slot2"
-        wait("Recovery evidence missing") {
-            !model.busy && shows("host.save.error.rollbackFailed", arguments: [path])
-                && shows("host.saveEditor.recovery") && button()?.enabled == false
-        }
-        precondition(model.review == draft && model.recoveryPath == path && model.receipt == nil)
-        precondition(model.recoveryUnresolved && !model.canApply && model.canSelectTarget)
-        edit(58)
-        precondition(model.recoveryUnresolved && !model.canApply)
-        model.apply(baseline: "original")  // Must not dispatch even if called outside the button.
-        retarget("main/Slot1.json")
-        precondition(model.review.actions.first?.value == .int(58))
-        precondition(button()?.press() == true)
-        wait("Verified Apply did not reload the draft as the new baseline") {
-            !model.busy && !model.queryLoading && model.receipt?.verified == true
-                && model.baselineGeneration == "verified" && model.review.count == 0
-                && model.rows.first?.value == .int(58) && field(root)?.stringValue == "58"
-                && !model.canApply && button()?.enabled != true && shows("host.saveEditor.applied")
-        }
-        precondition(model.receipt?.target.id == "main/Slot1.json" && model.failures.isEmpty)
-        window.performClose(nil)
-        wait("Workspace not released") { model.workspaceID == nil && !session.currentStatus.busy }
-        session.stop()
-    }
-}
-'''
-
 with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory:
     base = Path(directory).resolve()
     home = base / "home"
     home.mkdir()
     peer = base / "peer.py"
     peer.write_text(PEER)
-    harness = base / "main.swift"
-    harness.write_text(HARNESS)
-    binary = base / "editor"
-    # Compile the whole indexed Core without loading game manifests or their Python dependencies.
-    core = [p for p in source_tree_entries(ROOT, ROOT / "Sources/Core") if p.suffix == ".swift"]
-    compile_swift_test(
-        modules=[SwiftModule(SWIFT_CORE_MODULE, core)],
-        harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-                         ROOT / "tests/fixtures/swift/NativeAccessibility.swift", harness],
-        output=binary, cwd=ROOT,
-    )
+    binary = build_mounted_core_save_fixture("MountedOfflineSaveEditor", base / "editor")
     owner = base / "ownership"
     owner.mkdir()
     owner_peer = owner / "peer.py"
