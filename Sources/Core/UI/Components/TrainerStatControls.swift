@@ -323,11 +323,14 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     let meaning: TrainerPercentField.Meaning
     let accessibilityIdentifier: String
     let editable: Bool
+    let placeholder: String
+    let fieldHelp: String?
     let reset: (label: String, enabled: Bool, action: () -> Void)?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
     init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, meaning: TrainerPercentField.Meaning, accessibilityIdentifier: String, editable: Bool,
-         reset: (label: String, enabled: Bool, action: () -> Void)?, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+         placeholder: String, fieldHelp: String?, reset: (label: String, enabled: Bool, action: () -> Void)?,
+         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -337,6 +340,8 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
         self.meaning = meaning
         self.accessibilityIdentifier = accessibilityIdentifier
         self.editable = editable
+        self.placeholder = placeholder
+        self.fieldHelp = fieldHelp
         self.reset = reset
         self.onCommit = onCommit
     }
@@ -365,6 +370,8 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
                 accessibilityLabel: suffix == "%"
                     ? localization.localized("host.percent.accessibility", arguments: [title]) : nil,
                 enabled: editable,
+                placeholder: placeholder,
+                fieldHelp: fieldHelp,
                 onCommit: onCommit
             )
         }
@@ -382,15 +389,18 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
     let accessibilityIdentifier: String?
     let accessibilityLabel: String?
     let enabled: Bool
+    var placeholder = "—"
+    var fieldHelp: String? = nil
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
     var body: some View {
         HStack(spacing: TrainerTheme.inlinePairSpacing) {
             TrainerTextField(
-                title: "—",
+                title: placeholder,
                 text: $text,
                 accessibilityLabel: accessibilityLabel ?? title,
                 accessibilityIdentifier: accessibilityIdentifier,
+                helpText: fieldHelp,
                 onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue),
                 onCommit: onCommit,
                 style: .plain,

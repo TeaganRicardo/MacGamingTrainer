@@ -1,6 +1,10 @@
 {
   "schemaVersion": 1,
   "entries": {
+    "deadcells.multiplierReceipt.waiting": "Waiting for {0}: {1}",
+    "deadcells.multiplierReceipt.saved": "{0} target saved: {1}",
+    "deadcells.multiplierReceipt.applied": "{0} applied: {1}",
+    "deadcells.diagnostics.profileStore.multiplierTargets": "{0} saved profile(s) · Targets: Movement {1}, Damage {2}, Enemy Cell Drops {3}",
     "deadcells.diagnostics.connection.speedTarget": "{0} · Game speed target {1}",
     "deadcells.section.values": "Values",
     "deadcells.section.common": "Common Controls",

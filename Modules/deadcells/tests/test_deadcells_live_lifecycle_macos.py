@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 
@@ -259,10 +260,30 @@ for line in sys.stdin:
     elif command == "live_set":
         with (home / "set-requests.jsonl").open("a", encoding="ascii") as stream:
             stream.write(json.dumps(params) + "\n")
-        effects[params["field"]] = params["value"]
-        if params["field"] == "extraJumps":
-            effects["extraJumpsOverridden"] = True
-        out = reply(req_id, result=ready_payload(), scope={"kind": "process", "pid": pid})
+        if mode == "multiplier-feedback":
+            marker = home / "hold-multiplier-reply"
+            deadline = time.monotonic() + 5
+            while marker.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not marker.exists(), "held live receipt timed out"
+            scope = {"kind": "process", "pid": pid}
+            if (home / "reject-multiplier").exists():
+                out = reply(req_id, ok=False,
+                            error={"code": "action_unavailable", "presentation": "deadcells.live.actionUnavailable"},
+                            scope=scope)
+            elif (home / "unknown-multiplier").exists():
+                out = reply(req_id, ok=False, error={
+                    "code": "outcome_unknown", "presentation": "deadcells.live.unknownOutcome", "outcomeUnknown": True,
+                }, scope=scope)
+            else:
+                if not (home / "mismatch-multiplier").exists():
+                    effects[params["field"]] = params["value"]
+                out = reply(req_id, result=ready_payload(), scope=scope)
+        else:
+            effects[params["field"]] = params["value"]
+            if params["field"] == "extraJumps":
+                effects["extraJumpsOverridden"] = True
+            out = reply(req_id, result=ready_payload(), scope={"kind": "process", "pid": pid})
     elif command == "live_affix":
         expected = ["FireDamage", "Pierce"][len(added)]
         assert params == {"runId": 12, "action": "add", "slot": "weapon1", "token": 2, "id": expected}
@@ -553,6 +574,73 @@ if mode == "host-transitions" {
     var ended = false
     context.prepareForTermination { ended = true }
     wait("settle transition journey") { ended }
+    print("deadcells_live_lifecycle_fixture_ok")
+    return
+}
+if mode == "multiplier-feedback" {
+    waitForLaunchAdmission()
+    context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+    wait("disposable multiplier peer is ready") { model.liveReady && !model.busy }
+    let specs: [(String, Double, String, DeadCellsModel.ValueEdit)] = [
+        ("movementSpeed", 1.25, "125%", .multiplier(.movementSpeed, 1.25)),
+        ("damageMultiplier", 1.5, "150%", .multiplier(.damageMultiplier, 1.5)),
+        ("cellsMultiplier", 2, "200%", .cellsMultiplier(2)),
+    ]
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+    localization.registerModulePresentation(prefix: DeadCellsGameModule.presentationKeyPrefix) {
+        DeadCellsGameModule.presentationText(key: $0, arguments: $1, language: $2)
+    }
+    let feedback = SpeedFeedbackFixture(model.feedbackCenter, localization: localization)
+    defer { feedback.window.close() }
+    let hold = home.appendingPathComponent("hold-multiplier-reply")
+    func mutations() -> Int { requests().filter { $0 == "live_set" }.count }
+    for (id, factor, percent, edit) in specs {
+        model.feedbackCenter.clearNotice()
+        let previous = model.liveValue(id), count = mutations()
+        try Data().write(to: hold)
+        model.commitValueEdit(edit)
+        wait("held live multiplier reply does not publish success for (id)") {
+            model.busy && mutations() == count + 1 && model.liveValue(id) == previous
+                && model.feedbackCenter.notice?.tone == .information
+                && model.feedbackCenter.notice?.text.arguments == ["deadcells.field.(id)", percent]
+        }
+        try FileManager.default.removeItem(at: hold)
+        wait("confirmed live multiplier (id) provides its applied percentage") {
+            !model.busy && mutations() == count + 1 && model.liveValue(id) == factor
+                && model.feedbackCenter.notice?.tone == .success
+                && model.feedbackCenter.notice?.text.key == "deadcells.multiplierReceipt.applied"
+                && model.feedbackCenter.notice?.text.arguments == ["deadcells.field.(id)", percent]
+        }
+    }
+    for (language, message) in [(TrainerPresentationLanguage.en, "Enemy Cell Drops applied: 200%"),
+                                (.zhCN, "敌人掉落细胞倍率已应用：200%")] {
+        localization.language = language
+        wait("mounted live feedback resolves in (language.rawValue)") { feedback.contains(message) }
+    }
+
+    let invalidReceipts: [(String, DeadCellsModel.ValueEdit)] = [
+        ("reject-multiplier", .multiplier(.movementSpeed, 2)),
+        ("mismatch-multiplier", .multiplier(.damageMultiplier, 2)),
+        ("unknown-multiplier", .cellsMultiplier(3)),
+    ]
+    for (flag, edit) in invalidReceipts {
+        let marker = home.appendingPathComponent(flag)
+        try Data().write(to: marker)
+        model.feedbackCenter.clearNotice()
+        let before = mutations()
+        model.commitValueEdit(edit)
+        wait("live multiplier (flag) must settle without success") {
+            !model.busy && mutations() == before + 1 && model.feedbackCenter.notice?.tone != .success
+                && model.feedbackCenter.notice?.text.key != "deadcells.multiplierReceipt.waiting"
+        }
+        try FileManager.default.removeItem(at: marker)
+    }
+    precondition(model.backendStatus.requiresTargetRestart, "unknown live write did not fence the old owner")
+    let before = requests()
+    model.setCellsMultiplier(4)
+    precondition(!model.busy && requests() == before, "fenced live edit retried or wrote again")
+    session.stop(suppressTerminationError: true)
+    print("deadcells_live_multiplier_receipts_bilingual_ok")
     print("deadcells_live_lifecycle_fixture_ok")
     return
 }
@@ -1218,13 +1306,24 @@ def main() -> None:
         binary = temp / "deadcells-lifecycle"
         harness.write_text("import AppKit\nimport Foundation\n" + main_actor_entrypoint(JOURNEY), encoding="utf-8")
         worker.write_text(WORKER.replace("__MODULE_PROTOCOL__", protocol), encoding="utf-8")
+        feedback_assets = temp / "multiplier-assets"
+        tables = feedback_assets / "Modules/deadcells"
+        tables.mkdir(parents=True)
+        for table in (ROOT / "Modules/deadcells/frontend/Presentation/Localization").glob("deadcells.*.json"):
+            shutil.copyfile(table, tables / table.name)
         compile_swift_test(
             games=("deadcells",),
-            harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift", harness],
+            harness_sources=[
+                ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+                ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+                ROOT / "tests/fixtures/swift/SpeedFeedbackFixture.swift",
+                harness,
+            ],
             output=binary,
             cwd=temp,
         )
         for mode in (
+            "multiplier-feedback",
             "restore-success",
             "restore-mismatch",
             "restore-lost",
@@ -1272,6 +1371,7 @@ def main() -> None:
                     "CFFIXED_USER_HOME": str(home),
                     "TMPDIR": str(home),
                     "MGT_DEADCELLS_FIXTURE_MODE": mode,
+                    **({"MGT_MODULE_RESOURCES_ROOT": str(feedback_assets)} if mode == "multiplier-feedback" else {}),
                     "PYTHONDONTWRITEBYTECODE": "1",
                 },
                 text=True,
@@ -1285,6 +1385,18 @@ def main() -> None:
                 log.read_text(encoding="utf-8") if log.exists() else "",
                 (home / "live-requests.log").read_text(encoding="ascii") if (home / "live-requests.log").exists() else "",
             )
+            if mode == "multiplier-feedback":
+                marker = "deadcells_live_multiplier_receipts_bilingual_ok"
+                assert marker in result.stdout.splitlines(), result.stdout
+                writes = [json.loads(line) for line in (home / "set-requests.jsonl").read_text().splitlines()]
+                assert writes == [
+                    {"field": "movementSpeed", "value": 1.25}, {"field": "damageMultiplier", "value": 1.5},
+                    {"field": "cellsMultiplier", "value": 2}, {"field": "movementSpeed", "value": 2.0},
+                    {"field": "damageMultiplier", "value": 2.0}, {"field": "cellsMultiplier", "value": 3},
+                ], writes
+                assert [type(row["value"]) for row in writes] == [float, float, int, float, float, int], writes
+                print(marker)
+                continue
             if mode == "scroll-reused-overlap":
                 marker = "deadcells_scroll_reused_overlap_read_only_ok"
                 assert marker in result.stdout.splitlines(), result.stdout

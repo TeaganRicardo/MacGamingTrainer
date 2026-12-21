@@ -95,7 +95,7 @@ struct DeadCellsDiagnosticsView: View {
             ),
             checks: model.management.diagnostics.map {
                 TrainerDiagnosticEntry(check: displayCheck($0), localization: localization,
-                                       replacesNativeDetailOnChange: $0.id == "game_connection")
+                                       replacesNativeDetailOnChange: $0.id == "game_connection" || $0.id == "profile_store")
             },
             busy: model.busy,
             canRefresh: model.hostActionsEnabled,

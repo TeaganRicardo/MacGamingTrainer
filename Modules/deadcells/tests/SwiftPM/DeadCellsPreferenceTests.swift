@@ -5,6 +5,33 @@ import XCTest
 @testable import DeadCellsPercentFixture
 
 final class DeadCellsPreferenceTests: XCTestCase {
+    func testEachMultiplierRequiresItsOwnExactReceiptAndLiveOwner() throws {
+        func result(_ json: String) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        }
+        let desired = try result(#"{"desired":{"movementSpeed":1.25,"damageMultiplier":2.675,"cellsMultiplier":2}}"#)
+        let fields: [(DeadCellsWorkbenchMultiplier, Double, String)] = [
+            (.movementSpeed, 1.25, "125%"), (.damageMultiplier, 2.675, "267.5%"), (.cellsMultiplier, 2, "200%"),
+        ]
+        for (field, factor, expected) in fields {
+            XCTAssertEqual(field.receiptValue(desired, liveOwner: nil), factor)
+            XCTAssertEqual(field.field.display(factor), expected)
+            XCTAssertNil(field.receiptValue(desired, liveOwner: (1234, 12)))
+            XCTAssertNil(field.receiptValue(["desired": [field.rawValue: true]], liveOwner: nil))
+            XCTAssertNil(field.receiptValue(["desired": [field.rawValue: "1.25"]], liveOwner: nil))
+            XCTAssertNil(field.receiptValue(["desired": [:]], liveOwner: nil))
+        }
+        let applied = try result(#"{"connected":true,"live":{"phase":"ready","pid":1234,"runId":12,"rows":[{"id":"movementSpeed","value":1.25},{"id":"damageMultiplier","value":2.675},{"id":"cellsMultiplier","value":2}]}}"#)
+        for (field, factor, _) in fields {
+            XCTAssertEqual(field.receiptValue(applied, liveOwner: (1234, 12)), factor)
+            XCTAssertNil(field.receiptValue(applied, liveOwner: (1235, 12)))
+            XCTAssertNil(field.receiptValue(applied, liveOwner: (1234, 13)))
+        }
+        let ambiguous = try result(#"{"connected":true,"live":{"phase":"ready","pid":1234,"runId":12,"rows":[{"id":"movementSpeed","value":1.25},{"id":"movementSpeed","value":1.25}]}}"#)
+        XCTAssertNil(DeadCellsWorkbenchMultiplier.movementSpeed.receiptValue(ambiguous, liveOwner: (1234, 12)))
+        print("deadcells_workbench_multiplier_receipt_lanes_ok")
+    }
+
     func testOfflineNumericSchemaAndHistoricalPreferences() throws {
         let controls = [("movementSpeed", DeadCellsWorkbenchPercent.movement),
                         ("damageMultiplier", DeadCellsWorkbenchPercent.damage),

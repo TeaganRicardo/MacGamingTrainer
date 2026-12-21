@@ -296,9 +296,9 @@ extension DeadCellsModel {
         let request: DeadCellsRequest = liveReady
             ? .liveSet(field: field.rawValue, value: value) : .setLocalMultiplier(field, value)
         let requestID = TrainerDesiredIntents.enqueue(value, in: &settings.pendingMultipliers[field], acknowledged: current)
-        send(request, operation: "deadcells.feature.\(field.rawValue)", announceSuccess: false, completion: { [weak self] _ in
+        sendMultiplier(request, field: DeadCellsWorkbenchMultiplier(field), expected: value) { [weak self] in
             if let self { TrainerDesiredIntents.settle(requestID, in: &self.settings.pendingMultipliers[field]) }
-        })
+        }
     }
 
     var cellsMultiplier: Int {
@@ -316,16 +316,44 @@ extension DeadCellsModel {
         guard cellsMultiplierRange.contains(value), value != cellsMultiplier, cellsMultiplierUnavailableReason == nil else {
             return
         }
-        let operation = "deadcells.field.cellsMultiplier"
         if liveReady {
-            setLive("cellsMultiplier", value: value, operation: operation, announceSuccess: false)
+            sendMultiplier(.liveSet(field: "cellsMultiplier", value: value), field: .cellsMultiplier,
+                           expected: Double(value))
             return
         }
         let requestID = TrainerDesiredIntents.enqueue(
             value, in: &settings.pendingCellsMultiplier, acknowledged: settings.desiredCellsMultiplier
         )
-        send(.setCellsMultiplier(value), operation: operation, announceSuccess: false, completion: { [weak self] _ in
+        sendMultiplier(.setCellsMultiplier(value), field: .cellsMultiplier, expected: Double(value)) { [weak self] in
             if let self { TrainerDesiredIntents.settle(requestID, in: &self.settings.pendingCellsMultiplier) }
+        }
+    }
+
+    private func sendMultiplier(_ request: DeadCellsRequest, field: DeadCellsWorkbenchMultiplier,
+                                expected: Double, settled: (() -> Void)? = nil) {
+        let owner: (pid: Int32, runID: Int)?
+        if request.command == .liveSet {
+            guard let pid = live?.pid, let runID = live?.runId else { settled?(); return }
+            owner = (pid, runID)
+        } else {
+            owner = nil
+        }
+        let generation = editGeneration
+        var waitingNotice: UUID?
+        send(request, operation: field.titleKey, announceSuccess: false, started: { [weak self] in
+            guard let self, self.editGeneration == generation else { return }
+            self.feedbackCenter.present("deadcells.multiplierReceipt.waiting",
+                arguments: [field.titleKey, field.field.display(expected)], tone: .information)
+            waitingNotice = self.feedbackCenter.notice?.id
+        }, reply: { [weak self] receipt in
+            guard let self, self.editGeneration == generation, receipt.success,
+                  self.backendSession.acceptsCurrentReply(receipt), let result = receipt.result,
+                  let confirmed = field.receiptValue(result, liveOwner: owner), confirmed == expected else { return }
+            let key = owner == nil ? "deadcells.multiplierReceipt.saved" : "deadcells.multiplierReceipt.applied"
+            self.feedbackCenter.present(key, arguments: [field.titleKey, field.field.display(confirmed)], tone: .success)
+        }, completion: { [weak self] _ in
+            if let waitingNotice { self?.feedbackCenter.dismiss(waitingNotice) }
+            settled?()
         })
     }
 
