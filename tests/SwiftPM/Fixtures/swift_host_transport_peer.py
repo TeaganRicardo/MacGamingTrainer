@@ -131,5 +131,8 @@ for calls, line in enumerate(sys.stdin.buffer, start=1):
         result["integerTypes"] = [type(value) is int for value in params["integerMetadata"].values()]
         result["witnessContent"] = {"n": "0", "s:n": {"n": "1"}, "\u0301key": "\u0301value",
                                     "values": [True, False, None, '{"n":"0"}']}
-    send_reply(dict(type="result", id=request["id"], protocolVersion=6,
-                    moduleProtocolVersion=1, gameID="fixture", ok=True, result=result))
+    reply = dict(type="result", id=request["id"], protocolVersion=6,
+                 moduleProtocolVersion=1, gameID="fixture", ok=True, result=result)
+    if "numbers" in params:
+        reply["state"] = {key: value for key, value in result.items() if key not in {"payload", "calls"}}
+    send_reply(reply)

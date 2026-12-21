@@ -63,9 +63,12 @@ final class BackendProcess {
     var isStarted: Bool { worker != nil }
 
     struct Received {
-        let fields: [String: Any]
         let envelope: BackendReceiptEnvelope?
         let payload: Data
+        let result: [String: Any]?
+        let state: [String: Any]?
+        // Only the raw-message fixture adapter receives the full projection.
+        let legacyFields: [String: Any]
     }
 
     func start(
@@ -77,8 +80,9 @@ final class BackendProcess {
         onTermination: @escaping @MainActor @Sendable (Int32) -> Void,
         onProfile: (@MainActor @Sendable (String) -> Void)? = nil
     ) throws {
-        try start(scriptURL: scriptURL, gameID: gameID, onReceipt: { onMessage($0.fields) },
-                  onProtocolError: onProtocolError, onStderr: onStderr, onTermination: onTermination, onProfile: onProfile)
+        try start(scriptURL: scriptURL, gameID: gameID, onReceipt: { onMessage($0.legacyFields) },
+                  onProtocolError: onProtocolError, onStderr: onStderr, onTermination: onTermination,
+                  onProfile: onProfile, includeLegacyFields: true)
     }
 
     func start(
@@ -88,7 +92,8 @@ final class BackendProcess {
         onProtocolError: @escaping @MainActor @Sendable (String) -> Void,
         onStderr: @escaping @MainActor @Sendable (String) -> Void,
         onTermination: @escaping @MainActor @Sendable (Int32) -> Void,
-        onProfile: (@MainActor @Sendable (String) -> Void)? = nil
+        onProfile: (@MainActor @Sendable (String) -> Void)? = nil,
+        includeLegacyFields: Bool = false
     ) throws {
         guard worker == nil else { return }
         let task = Process()
@@ -106,7 +111,8 @@ final class BackendProcess {
 
         let pipes = BackendPipes(output: stdout.fileHandleForReading, errorOutput: stderr.fileHandleForReading,
             session: session, maxStdoutBufferBytes: maxStdoutBufferBytes, maxStderrBufferBytes: maxStderrBufferBytes,
-            onReceipt: onReceipt, onProtocolError: onProtocolError, onStderr: onStderr, onProfile: onProfile)
+            includeLegacyFields: includeLegacyFields, onReceipt: onReceipt, onProtocolError: onProtocolError,
+            onStderr: onStderr, onProfile: onProfile)
         let writer = writeQueue
         task.terminationHandler = { [weak self] child in
             let status = child.terminationStatus
@@ -268,6 +274,7 @@ private final class BackendPipes: Sendable {
     let session: BackendFileSession
     private let maxStdoutBufferBytes: Int
     private let maxStderrBufferBytes: Int
+    private let includeLegacyFields: Bool
     private let onReceipt: @MainActor @Sendable (BackendProcess.Received) -> Void
     private let onProtocolError: @MainActor @Sendable (String) -> Void
     private let onStderr: @MainActor @Sendable (String) -> Void
@@ -278,7 +285,7 @@ private final class BackendPipes: Sendable {
     #endif
 
     init(output: FileHandle, errorOutput: FileHandle, session: BackendFileSession,
-         maxStdoutBufferBytes: Int, maxStderrBufferBytes: Int,
+         maxStdoutBufferBytes: Int, maxStderrBufferBytes: Int, includeLegacyFields: Bool,
          onReceipt: @escaping @MainActor @Sendable (BackendProcess.Received) -> Void,
          onProtocolError: @escaping @MainActor @Sendable (String) -> Void,
          onStderr: @escaping @MainActor @Sendable (String) -> Void,
@@ -288,6 +295,7 @@ private final class BackendPipes: Sendable {
         self.session = session
         self.maxStdoutBufferBytes = maxStdoutBufferBytes
         self.maxStderrBufferBytes = maxStderrBufferBytes
+        self.includeLegacyFields = includeLegacyFields
         self.onReceipt = onReceipt
         self.onProtocolError = onProtocolError
         self.onStderr = onStderr
@@ -534,37 +542,46 @@ private final class BackendPipes: Sendable {
     private func decode(_ line: Data, started: TimeInterval) {
         do {
             let control = try session.channel.inspectControl(line, request: false)
-            var inline: [String: Any] = [:]
+            let inline: TrainerJSON.Receipt?
             if control == nil {
-                guard let object = try TrainerJSON.receipt(with: line) as? [String: Any] else {
+                guard let body = try TrainerJSON.receipt(with: line) else {
                     deliverError("Backend stdout contains a non-object JSON value.")
                     return
                 }
-                inline = object
+                inline = body
+            } else {
+                inline = nil
             }
             do {
                 var payload = line
-                let object: [String: Any]
-                if let control {
-                    object = try session.channel.readControl(control, parse: { data in
-                        payload = data
-                        return try TrainerJSON.receipt(with: data) as? [String: Any]
-                    }, id: { $0["id"] as? String })
-                } else {
-                    guard inline["type"] as? String != BackendFileChannel.controlType else {
+                let body: TrainerJSON.Receipt
+                if let inline {
+                    guard inline.type != BackendFileChannel.controlType else {
                         throw BackendFileChannel.failure("Invalid private message descriptor.")
                     }
-                    object = inline
+                    body = inline
+                } else if let control {
+                    body = try session.channel.readControl(control, parse: { data in
+                        payload = data
+                        return try TrainerJSON.receipt(with: data)
+                    }, id: \.id)
+                } else {
+                    return
                 }
                 let typed = try? JSONDecoder().decode(BackendReceiptEnvelope.self, from: payload)
                 // The framing parser and receipt decoder must agree on the
                 // exact ID before this receipt can settle a queued write.
                 let admitted = typed.flatMap { receipt -> BackendReceiptEnvelope? in
-                    guard let decodedID = receipt.id, let framedID = object["id"] as? String,
+                    guard let decodedID = receipt.id, let framedID = body.id,
                           framedID.utf8.elementsEqual(decodedID.utf8) else { return nil }
                     return receipt
                 }
-                let receipt = BackendProcess.Received(fields: object, envelope: admitted, payload: payload)
+                // Keep the module compatibility projection on the payload
+                // queue, including for large, deeply nested Save replies.
+                let receipt = BackendProcess.Received(envelope: admitted, payload: payload,
+                    result: includeLegacyFields ? nil : body.object("result"),
+                    state: includeLegacyFields ? nil : body.object("state"),
+                    legacyFields: includeLegacyFields ? body.legacyObject : [:])
                 let decodedAt = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
                 let fileBytes = BackendOperationProfile.enabled ? control?.payloadBytes : nil
                 deliver(receipt, started: started, decodedAt: decodedAt, bytes: (line.count + 1, fileBytes ?? line.count))
