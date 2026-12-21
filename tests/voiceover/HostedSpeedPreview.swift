@@ -11,6 +11,7 @@ struct HostedSpeedPreviewTarget {
     let observe: () -> Double
     let busy: () -> Bool
     let refresh: () -> Void
+    var speedCommand = "set_desired"
 }
 
 /// An AppKit-only pointer rehearsal in the signed XCTest fixture. Posting to
@@ -137,7 +138,7 @@ final class HostedSpeedPreview {
         let description = control?.responds(to: name) == true
             ? control?.perform(name)?.takeUnretainedValue() as? String : nil
         let writes = requests().filter {
-            $0["command"] as? String == "set_desired"
+            $0["command"] as? String == target.speedCommand
                 && ($0["params"] as? [String: Any])?["feature"] as? String == "gameSpeed"
         }.count
         return Snapshot(text: field()?.stringValue ?? "", accessibility: description ?? "",
