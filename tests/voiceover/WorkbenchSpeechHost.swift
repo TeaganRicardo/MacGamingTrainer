@@ -26,7 +26,7 @@ struct WorkbenchSpeechHost {
         let speedLabelKey: String
         var previewTarget: HostedSpeedPreviewTarget? = nil
         switch scenario {
-        case "hades":
+        case "hades", "hades-preview":
             localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix,
                                                      resolver: HadesGameModule.presentationText)
             let model = makeFixtureModel(HadesGameModule.self, session: session, logSink: log, backendScriptURL: worker) {
@@ -34,6 +34,12 @@ struct WorkbenchSpeechHost {
             }
             speedLabelKey = "hades.gameSpeed"
             content = AnyView(HadesCommonControlsSection(model: model))
+            if isPreview && scenario == "hades-preview" {
+                previewTarget = .init(mapping: TrainerTimeWarpRow.defaultMapping, start: 2, away: 1,
+                    ledger: folder.appendingPathComponent("commands.jsonl"),
+                    observe: { model.settings.number(.gameSpeed) }, busy: { model.busy },
+                    refresh: { model.refreshFromHost() }, speedCommand: "set_feature")
+            }
         case "hades2", "hades2-positive", "hades2-preview", "hades2-wide", "hades2-limit":
             localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
                 Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
