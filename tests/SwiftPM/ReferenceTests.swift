@@ -16,6 +16,36 @@ final class ReferenceTests: XCTestCase {
         }
     }
 
+    func testEncodedRequestNumberPositionsKeepOpaqueKeysAndNumericKinds() throws {
+        let spelling = #"{"n":"0","bytes":1}"#
+        let positionKey = "s:n/\"1"
+        let params: BackendFields = [
+            "n": .integer(Int64.min), positionKey: .unsigned(UInt64.max),
+            "entries": .array([.real(1), .integer(1), .real(-0.0), .real(1.25), .real(1e100),
+                .object([positionKey: .real(7), "s:n": .string(spelling), "☕️123": .null]), .bool(true)]),
+        ]
+        let bytes = try BackendRequest(id: "session-1", command: "fixture", params: params).encoded()
+        let request = try XCTUnwrap(BackendInboundRequest.parse(bytes))
+        XCTAssertEqual(request.id, "session-1")
+        XCTAssertEqual(request.command, "fixture")
+        XCTAssertEqual(request.parameters, params)
+        guard case .array(let values) = request.parameters?["entries"], case .real(let zero) = values[2] else {
+            return XCTFail("Missing typed negative zero.")
+        }
+        XCTAssertEqual(zero.bitPattern, (-0.0 as Double).bitPattern)
+        let encoded = String(decoding: bytes, as: UTF8.self)
+        XCTAssertTrue(encoded.contains("18446744073709551615"))
+        XCTAssertTrue(encoded.contains("-9223372036854775808"))
+        XCTAssertTrue(encoded.contains("-0.0"))
+
+        // A legal saved table can nest 250 arrays/objects in pairs. Building
+        // the typed index must not add a numeric witness object at the limit.
+        var deep: BackendValue = .real(37)
+        for _ in 0..<250 { deep = .object(["entries": .array([deep])]) }
+        let deepBytes = try BackendRequest(id: "deep", command: "fixture", params: ["value": deep]).encoded()
+        XCTAssertTrue(String(decoding: deepBytes, as: UTF8.self).contains("37.0"))
+    }
+
     func testLegacySaveIntegerSpellingsKeepExactRangesAndReplayPositions() throws {
         func request(_ json: String) throws -> BackendInboundRequest {
             try XCTUnwrap(BackendInboundRequest.parse(Data(json.utf8)))
