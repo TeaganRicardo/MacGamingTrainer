@@ -1,0 +1,45 @@
+name: Native speed previews
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-speed-preview.yml'
+      - 'tests/native_speed_preview/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: xcode-27
+    timeout-minutes: 28
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check bilingual AppKit drag previews
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sw_vers
+          xcodebuild -version
+          work="$RUNNER_TEMP/mgt-native-preview"
+          python3 tests/native_speed_preview/generate_project.py "$work"
+          python3 tests/native_speed_preview/prepare_workbench.py "$work"
+          xcodebuild -project "$work/NativeSpeedPreview.xcodeproj" -scheme NativeSpeedPreview \
+            -destination 'platform=macOS' -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/mgt-native-preview-derived" \
+            -resultBundlePath "$RUNNER_TEMP/mgt-native-preview.xcresult" \
+            -only-testing:PreviewUITests/PreviewUITests/testBilingualHostedSpeedPreviews test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: native-speed-preview-xcresult
+          path: ${{ runner.temp }}/mgt-native-preview.xcresult
+          if-no-files-found: ignore
+          retention-days: 14
