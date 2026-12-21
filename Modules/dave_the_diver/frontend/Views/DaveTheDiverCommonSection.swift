@@ -228,6 +228,33 @@ struct DaveTheDiverSlice3Section: View {
         action: .init(command: DaveTheDiverCommand.slice3Action.rawValue)
     )
 
+    private static let waterAllDefinition = TrainerCheatDefinition(
+        id: "farmWaterAll",
+        kind: .oneShot,
+        label: .key("daveTheDiver.slice3.farmWaterAll"),
+        help: .key("daveTheDiver.slice3.farmWaterAll.help"),
+        icon: .sprout,
+        action: .init(command: DaveTheDiverCommand.slice3Action.rawValue)
+    )
+
+    private static let instantRipeDefinition = TrainerCheatDefinition(
+        id: "farmInstantRipe",
+        kind: .oneShot,
+        label: .key("daveTheDiver.slice3.farmInstantRipe"),
+        help: .key("daveTheDiver.slice3.farmInstantRipe.help"),
+        icon: .sprout,
+        action: .init(command: DaveTheDiverCommand.slice3Action.rawValue)
+    )
+
+    private static let breedHatchDefinition = TrainerCheatDefinition(
+        id: "fishFarmBreedHatch",
+        kind: .oneShot,
+        label: .key("daveTheDiver.slice3.fishFarmBreedHatch"),
+        help: .key("daveTheDiver.slice3.fishFarmBreedHatch.help"),
+        icon: .fish,
+        action: .init(command: DaveTheDiverCommand.slice3Action.rawValue)
+    )
+
     var body: some View {
         let section = DaveTheDiverGameModule.slice3
         let issue = model.slice3UnavailableReason
@@ -257,26 +284,50 @@ struct DaveTheDiverSlice3Section: View {
             }
             .trainerGroupedRows()
 
-            VStack(spacing: 6) {
-                actionRow("daveTheDiver.slice3.farmWaterAll", enabled: enabled) {
+            VStack(spacing: 1) {
+                actionRow(Self.waterAllDefinition, enabled: enabled, issue: issue) {
                     model.runSlice3Action("farm_water_all")
                 }
-                actionRow("daveTheDiver.slice3.farmInstantRipe", enabled: enabled, badge: model.lastRipenedCount.map(String.init)) {
+                actionRow(Self.instantRipeDefinition, enabled: enabled, issue: issue, badge: model.lastRipenedCount.map(String.init)) {
                     model.runSlice3Action("farm_instant_ripe")
                 }
-                actionRow("daveTheDiver.slice3.fishFarmBreedHatch", enabled: enabled) {
+                actionRow(Self.breedHatchDefinition, enabled: enabled, issue: issue) {
                     model.runSlice3Action("fishfarm_breed_hatch")
                 }
             }
+            .trainerGroupedRows()
         }
         .trainerSectionTarget(section.id)
     }
 
-    private func actionRow(_ titleKey: String, enabled: Bool, badge: String? = nil, action: @escaping () -> Void) -> some View {
-        let label = badge.map { "\(localization.string(titleKey)) (\($0))" } ?? localization.string(titleKey)
-        return TrainerSecondaryActionButton(title: label, enabled: enabled, action: action)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .help(localization.string(titleKey + ".help"))
+    private func actionRow(
+        _ definition: TrainerCheatDefinition,
+        enabled: Bool,
+        issue: TrainerTextToken?,
+        badge: String? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        let titleKey = definition.label.rawKey
+        let title = definition.label.resolve(using: localization)
+        let help = enabled
+            ? localization.string(titleKey + ".help")
+            : (issue.map { localization.string($0) } ?? "")
+        let buttonTitle = badge.map { "\(localization.string(titleKey + ".action")) (\($0))" }
+            ?? localization.string(titleKey + ".action")
+        return TrainerCheatOneShotRow(
+            definition: definition,
+            tint: enabled ? theme.accent : theme.inactive
+        ) {
+            TrainerShortcutBadgeSlot(text: nil)
+        } actionButton: {
+            TrainerSecondaryActionButton(
+                title: buttonTitle,
+                enabled: enabled,
+                helpText: help,
+                accessibilityLabel: title,
+                action: action
+            )
             .accessibilityIdentifier(titleKey)
+        }
     }
 }

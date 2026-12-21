@@ -110,19 +110,18 @@ static int daveSlice3Command(const uint8_t *source, size_t length, char *reply, 
 #if defined(MGT_DAVE_SLICE3_LIVE) && defined(__APPLE__) && defined(__aarch64__) && !defined(DAVE_RULE_FIXTURE) && !defined(MGT_MAILBOX_PORTABLE_TEST) && !defined(MGT_MAILBOX_RUNTIME_TEST)
 
 static struct {
-    bool bound;
     Class *farmCoreCls, *farmCellCls;
     size_t cellMapOff;
     const Method *farmWaterAll, *farmGetMap;
     const Method *cellGetHasCrop, *cellSetHarvestable, *cellSetHasWater;
-    const Method *saveBreed, *saveUpdateAreaDate;
+    const Method *saveUpdateAreaDate;
 } daveSlice3;
 
 static int daveSlice3LiveFarmWaterAll(void) {
-    if (!daveSlice3.bound || !daveSlice3.farmWaterAll || !pthread_main_np() || !engine.thread_current()) return -1;
-    Object *core = daveSingletonInstance(daveSlice3.farmCoreCls);
-    if (!core) return -1;
-    return invoke(daveSlice3.farmWaterAll, core, NULL) ? 0 : -1;
+    if (!daveSlice3.farmWaterAll || !daveSlice3.farmCoreCls ||
+        !pthread_main_np() || !engine.thread_current()) return -1;
+    if (!daveSingletonInstance(daveSlice3.farmCoreCls)) return -1;
+    return invoke(daveSlice3.farmWaterAll, NULL, NULL) ? 0 : -1;
 }
 
 static void daveSlice3RipenCell(Object *cell) {
@@ -140,8 +139,10 @@ static bool daveSlice3ClassStartsWith(void *obj, const char *prefix) {
 }
 
 static int daveSlice3LiveFarmInstantRipe(int32_t *ripenedOut) {
-    if (!daveSlice3.bound || !daveSlice3.farmGetMap || !daveSlice3.cellMapOff ||
-        !pthread_main_np() || !engine.thread_current()) return -1;
+    if (!daveSlice3.farmCoreCls || !daveSlice3.farmCellCls ||
+        !daveSlice3.farmGetMap || !daveSlice3.cellMapOff ||
+        !daveSlice3.cellGetHasCrop || !daveSlice3.cellSetHarvestable ||
+        !daveSlice3.cellSetHasWater || !pthread_main_np() || !engine.thread_current()) return -1;
     Object *core = daveSingletonInstance(daveSlice3.farmCoreCls);
     if (!core) return -1;
     Object *mapObj = call(daveSlice3.farmGetMap, core, NULL);
@@ -194,15 +195,11 @@ static int daveSlice3LiveFarmInstantRipe(int32_t *ripenedOut) {
 }
 
 static int daveSlice3LiveFishFarmBreedHatch(void) {
-    if (!daveSlice3.bound || !pthread_main_np() || !engine.thread_current()) return -1;
+    if (!daveSlice3.saveUpdateAreaDate || !pthread_main_np() || !engine.thread_current()) return -1;
     Object *save = daveLiveSaveData();
     if (!save) return -1;
-    bool ok = false;
-    if (daveSlice3.saveUpdateAreaDate && engine.method_get_param_count(daveSlice3.saveUpdateAreaDate) == 0)
-        ok = invoke(daveSlice3.saveUpdateAreaDate, save, NULL);
-    if (daveSlice3.saveBreed && engine.method_get_param_count(daveSlice3.saveBreed) == 0)
-        ok = invoke(daveSlice3.saveBreed, save, NULL) || ok;
-    return ok ? 0 : -1;
+    bool isFirstUpdate = false;
+    return invoke(daveSlice3.saveUpdateAreaDate, save, (void *[]){&isFirstUpdate}) ? 0 : -1;
 }
 
 static int daveSlice3LiveFishFarmSetIgnoreDensity(bool enabled) {
@@ -225,12 +222,13 @@ static void bindSlice3(const Image *game, const Image *core) {
         // Verified from global-metadata.dat: Farm.FarmMap field is "m_CellMap".
         (void)daveFieldOffset(farmMapCls, "m_CellMap", &daveSlice3.cellMapOff);
     }
-    if (saveCls) {
-        daveSlice3.saveBreed = daveFindMethodByNameAndArity(saveCls, "Breed", false, 0, NULL);
-        daveSlice3.saveUpdateAreaDate = daveFindMethodByNameAndArity(saveCls, "UpdateAreaDate", false, 0, NULL);
+    if (saveCls && boolClass) {
+        // Verified from global-metadata.dat: SaveData.UpdateAreaDate(bool isFirstUpdate).
+        daveSlice3.saveUpdateAreaDate = daveFindMethodByNameAndArity(saveCls, "UpdateAreaDate", false, 1, boolClass);
     }
     if (daveSlice3.farmCoreCls) {
-        daveSlice3.farmWaterAll = daveFindMethodByNameAndArity(daveSlice3.farmCoreCls, "WateringCellAll", false, 0, NULL);
+        // Verified from global-metadata.dat: Farm.FarmCore.WateringCellAll() is static.
+        daveSlice3.farmWaterAll = daveFindMethodByNameAndArity(daveSlice3.farmCoreCls, "WateringCellAll", true, 0, NULL);
         daveSlice3.farmGetMap = daveFindMethodByNameAndArity(daveSlice3.farmCoreCls, "get_Map", false, 0, NULL);
     }
     if (daveSlice3.farmCellCls && boolClass) {
@@ -238,12 +236,6 @@ static void bindSlice3(const Image *game, const Image *core) {
         daveSlice3.cellSetHarvestable = daveFindMethodByNameAndArity(daveSlice3.farmCellCls, "set_IsHarvestable", false, 1, boolClass);
         daveSlice3.cellSetHasWater = daveFindMethodByNameAndArity(daveSlice3.farmCellCls, "set_HasWater", false, 1, boolClass);
     }
-
-    daveSlice3.bound = daveSlice3.farmCoreCls && daveSlice3.farmCellCls &&
-                       daveSlice3.cellMapOff && daveSlice3.farmWaterAll &&
-                       daveSlice3.farmGetMap && daveSlice3.cellGetHasCrop && daveSlice3.cellSetHarvestable &&
-                       daveSlice3.cellSetHasWater && daveSlice3.saveBreed &&
-                       daveSlice3.saveUpdateAreaDate;
 
     daveSlice3Runtime.farmWaterAll = daveSlice3LiveFarmWaterAll;
     daveSlice3Runtime.farmInstantRipe = daveSlice3LiveFarmInstantRipe;
