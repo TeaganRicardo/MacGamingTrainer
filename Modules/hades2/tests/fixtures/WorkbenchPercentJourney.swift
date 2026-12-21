@@ -421,6 +421,13 @@ import SwiftUI
                 !model.busy && model.settings.gameSpeed == factor && speedDescription() == text
                     && speedWrites() == expectedSpeedWrites
             }
+            if factor == 0 {
+                refreshObservation()
+                check(model.settings.gameSpeed == 0 && speedField()?.stringValue == "0"
+                        && speedDescription() == "0%" && speedWrites() == expectedSpeedWrites,
+                      "passive Hades II status must preserve the paused native readout without another speed write")
+                print("hades2_speed_passive_zero_no_write_ok")
+            }
         }
         for language in TrainerPresentationLanguage.allCases {
             localization.language = language
