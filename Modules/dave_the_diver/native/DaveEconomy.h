@@ -126,7 +126,7 @@ static Object *daveEconDataManagerInstance(void) {
 }
 
 // Safety valve: only scale stackable non-unique items (IntegratedItem.ItemMaxStackCount@0x68 > 1,
-// and DR.Items.ItemType != 6 && != 8 when present).
+// and DR.Items.ItemType != 8 when present).
 static bool daveShouldScaleItem(int32_t itemID) {
     if (itemID <= 0 || !daveGetIntegratedItemFn) return false;
     Object *dm = daveEconDataManagerInstance();
@@ -163,7 +163,7 @@ static bool daveShouldScaleItem(int32_t itemID) {
                         if (engine.object_get_class((Object *)val) == daveEconDrItemsClass) {
                             int32_t itype = 0;
                             memcpy(&itype, (const uint8_t *)val + daveEconItemTypeOff, sizeof(itype));
-                            if (itype == 6 || itype == 8) return false;
+                            if (itype == 8) return false;
                         }
                         break;
                     }
