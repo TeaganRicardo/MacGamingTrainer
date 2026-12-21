@@ -1872,19 +1872,6 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             // Mount the real diagnostics view with tokens delivered by the
             // synthetic worker. Desired and observed factors deliberately differ.
             do {
-                let diagnosticHost = NSHostingView(rootView: HadesDiagnosticsView(model: model)
-                    .environmentObject(locale).trainerTheme(theme)
-                    // The disposable window is offscreen and has no animation
-                    // frames. Sample the settled accessibility tree directly.
-                    .transaction { $0.disablesAnimations = true; $0.animation = nil })
-                let diagnosticWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 620),
-                                                styleMask: [.titled], backing: .buffered, defer: false)
-                diagnosticWindow.isReleasedWhenClosed = false
-                diagnosticWindow.contentView = diagnosticHost
-                diagnosticWindow.orderBack(nil)
-                diagnosticWindow.setFrameOrigin(NSPoint(x: -10000, y: -10000))
-                defer { diagnosticWindow.contentView = nil; diagnosticWindow.close() }
-
                 let readStart = commands().count
                 let speedBefore = speedWrites()
                 let cases: [(kind: String, key: String, values: [String], en: String, zh: String)] = [
@@ -1902,20 +1889,39 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                             && speedChecks.first?.detail.arguments == test.values
                             && speedChecks.first?.status == (test.kind == "observed" ? .passed : .unknown)
                     }
+                    // Each report opens the same production view afresh, as
+                    // when reopening Diagnostics. The model and worker stay
+                    // mounted, and only the real reply can replace the old row.
+                    let diagnosticHost = NSHostingView(rootView: HadesDiagnosticsView(model: model)
+                        .environmentObject(locale).trainerTheme(theme)
+                        .transaction { $0.disablesAnimations = true; $0.animation = nil })
+                    let diagnosticWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 620),
+                                                    styleMask: [.titled], backing: .buffered, defer: false)
+                    diagnosticWindow.isReleasedWhenClosed = false
+                    diagnosticWindow.contentView = diagnosticHost
+                    diagnosticWindow.orderBack(nil)
+                    diagnosticWindow.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+                    defer { diagnosticWindow.contentView = nil; diagnosticWindow.close() }
                     for (language, expected) in [(TrainerPresentationLanguage.en, test.en), (.zhCN, test.zh)] {
                         locale.language = language
-                        var lastSpeedTexts: [String] = []
+                        var lastSpeedTexts: [String]?
                         wait("native diagnostics speed detail uses whole percent units: " + language.rawValue + " " + test.kind) {
                             diagnosticHost.layoutSubtreeIfNeeded()
                             let controls = nativeAccessibilityControls(diagnosticHost)
                             let visibleText = controls.flatMap { [$0.text, $0.valueText].compactMap { $0 } }
-                            let speedTexts = Array(Set(visibleText.filter { $0.contains("%") })).sorted()
+                            let speedTexts = Array(Set(visibleText.filter {
+                                $0.contains("%") || $0.contains("Desired") || $0.contains("目标")
+                            })).sorted()
                             if speedTexts != lastSpeedTexts {
-                                print("hades_speed_diagnostic_fixture_ax \(language.rawValue) \(test.kind): \(speedTexts)")
+                                let rendered = locale.string(test.key + "Percent", arguments: test.kind == "observed"
+                                    ? ["112.5%", "800%"] : ["112.5%"])
+                                let message = "hades_speed_diagnostic_fixture_ax \(language.rawValue) \(test.kind): "
+                                    + "\(speedTexts); production localization: \(rendered)\n"
+                                FileHandle.standardError.write(Data(message.utf8))
                                 lastSpeedTexts = speedTexts
                             }
                             return visibleText.contains(expected)
-                                && (test.kind == "observed" || !speedTexts.contains { $0.contains("800%") })
+                                && (test.kind == "observed" || !visibleText.contains { $0.contains("800%") })
                         }
                     }
                 }
