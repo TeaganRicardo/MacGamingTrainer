@@ -18,6 +18,21 @@ SUITE = "FixtureContracts"
 TARGET = "OfflineFixtureTests"
 
 
+def _graph_signature(
+    profile: str, swift: Path, sdk: str, developer_dir: str, modules: Sequence[SwiftModule],
+    test_sources: Sequence[Path], support_flags: Sequence[str],
+) -> str:
+    def fingerprints(sources: Sequence[Path]) -> list[tuple[str, str]]:
+        return [(source.name, hashlib.sha256(source.read_bytes()).hexdigest()) for source in sources]
+
+    graph = [
+        str(swift), sdk, developer_dir, sys.platform, profile,
+        [(module.name, module.dependencies, fingerprints(module.sources)) for module in modules],
+        fingerprints(test_sources), list(support_flags),
+    ]
+    return hashlib.sha256(json.dumps(graph).encode()).hexdigest()[:20]
+
+
 def run_offline_xctest(
     profile: str, *, test_sources: Sequence[Path], methods: Sequence[str],
     modules: Sequence[SwiftModule] = (), inputs: Mapping[str, Path] | None = None,
@@ -28,16 +43,10 @@ def run_offline_xctest(
         raise ValueError("Specify the XCTest methods to run")
     swift, env, sdk = _driver(swiftc)
     env.update({f"MGT_XCTEST_{key}": str(path.resolve()) for key, path in (inputs or {}).items()})
-    # Different tests using the same primary support slice can share its
-    # compiled module. The graph lease covers staging, discovery and execution.
-    graph = [
-        str(swift), sdk, env.get("DEVELOPER_DIR", ""), sys.platform,
-        [(m.name, m.dependencies, [p.name for p in m.sources]) for m in modules[:1]],
-        "" if modules else profile,
-    ]
-    if support_flags:
-        graph.append(list(support_flags))
-    signature = hashlib.sha256(json.dumps(graph).encode()).hexdigest()[:20]
+    # The lease covers staging through execution. Only the same complete
+    # graph may reuse its staged directory; SwiftPM owns the build artifacts.
+    signature = _graph_signature(profile, swift, sdk, env.get("DEVELOPER_DIR", ""),
+                                 modules, test_sources, support_flags)
     with _graph_root("xctest-" + signature, private=any(m.private for m in modules)) as root:
         package = root / SWIFT_PACKAGE_NAME
         package.mkdir(exist_ok=True)

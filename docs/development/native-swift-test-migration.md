@@ -30,17 +30,19 @@ No production target or app package is added to these fixture graphs.
 | Dead Cells | `test_deadcells_launch_request.py` | Launch-request state machine; no process launch |
 | Dead Cells | `test_deadcells_offline_catalog.py` | Decoded table projection and blueprint eligibility; original PAK reads and Python picker oracle remain independent. |
 | Dead Cells | `test_deadcells_live_observation.py` | In-memory receipt projection/rejection and affix deduplication; original formatted reply oracle and macOS PAK subprocess remain. |
-| Dave the Diver | `test_dave_the_diver_settings.py` | Versioned preferences and in-memory snapshots |
+| Dave the Diver | `test_dave_the_diver_settings.py` | Versioned preferences, in-memory snapshots, and Swift decoding of receipts from the independently run C scene oracle. |
 | Dave the Diver | `test_dave_the_diver_workbench.py` | Portable numeric matrix, including both malformed-matrix checks |
 
 All sixteen listed adapters select once in each platform plan. Thirteen previously
 Linux-only entries and the newly separated Core admission adapter run on macOS; the existing
 both-platform Dave Workbench entry also runs its portable case on macOS before
-the existing mounted journey. The Dave Settings adapter keeps the independent
-C-to-Swift scene receipt check, including its two original process watchdogs.
+the existing mounted journey. Dave's C scene oracle remains an independent
+5-second watchdog subprocess. Its Swift decoder now runs as a named XCTest,
+not as a second standalone executable.
 These are coverage additions, not a like-for-like CI performance change.
-Fixture modules with matching primary source slices share SwiftPM build state;
-the staging lease is held through test execution.
+Identical complete fixture graphs share SwiftPM build state; profile, module
+dependencies, source identities and bytes, test sources, and compiler flags
+separate different graphs. The staging lease is held through test execution.
 
 ## Different test boundaries
 

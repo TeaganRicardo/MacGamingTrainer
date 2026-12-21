@@ -309,34 +309,24 @@ def _fixture_arguments(source: str, constructor: str, label: str) -> list[str]:
 
 
 def verify_command_swift_flags(
-    swift_module_name: str, swift_sources: list[Path], checks_swift: str, *, root: Path = ROOT
+    swift_module_name: str, swift_sources: list[Path], test_source: Path, *,
+    contract_file: Path | None = None, root: Path = ROOT,
 ) -> None:
-    from textwrap import indent
     from offline_xctest import run_offline_xctest
     from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule, portable_runtime_core_module, resolve_swiftc
 
-    swiftc = resolve_swiftc()
-    header, body = checks_swift.strip().split("\n", 1)
-    assert header == "import Foundation"
-    with tempfile.TemporaryDirectory(prefix="mgt-cmd-swift-") as tmp:
-        main = Path(tmp) / "CommandFlagTests.swift"
-        main.write_text(
-            header + "\nimport XCTest\n\nfinal class FixtureContracts: XCTestCase {\n"
-            "    func testCommandFlags() throws {\n" +
-            indent(body.replace("precondition(", "XCTAssertTrue("), "        ") + "\n    }\n}\n",
-            encoding="utf-8",
-        )
-        run_offline_xctest(
-            "command_swift_flags",
-            modules=[
-                portable_runtime_core_module(root),
-                SwiftModule(swift_module_name, swift_sources, (SWIFT_CORE_MODULE,)),
-            ],
-            test_sources=[main],
-            methods=["testCommandFlags"],
-            swiftc=swiftc,
-            cwd=root,
-        )
+    run_offline_xctest(
+        "command_swift_flags",
+        modules=[
+            portable_runtime_core_module(root),
+            SwiftModule(swift_module_name, swift_sources, (SWIFT_CORE_MODULE,)),
+        ],
+        test_sources=[test_source],
+        methods=["testCommandFlags"],
+        inputs={"COMMANDS": contract_file} if contract_file is not None else None,
+        swiftc=resolve_swiftc(),
+        cwd=root,
+    )
 
 
 def assert_no_global_defaults_mutation(directory: Path, *, exempt: tuple[str, ...] = ()) -> None:
