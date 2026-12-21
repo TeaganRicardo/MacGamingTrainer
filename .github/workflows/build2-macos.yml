@@ -1,8 +1,8 @@
 name: Build 2 macOS
 
 # The App build and each macOS test shard run on separate hosted runners at the
-# same time. A shard runs its tests one at a time, as the native journeys'
-# watchdog budgets assume.
+# same time. AppKit journeys stay serial in each shard; its named headless
+# fixtures may use one additional slot on the same runner.
 on:
   push:
     branches: [main]
@@ -276,13 +276,13 @@ jobs:
           result=0
           while IFS= read -r scope; do
             started=$SECONDS
-            if bash Tools/run_macos_checks.sh --scope "$scope" --shard "$LANE_SHARD"; then
+            if bash Tools/run_macos_checks.sh --scope "$scope" --shard "$LANE_SHARD" --overlap-offline; then
               outcome=success
             else
               outcome=failure
               result=1
             fi
-            echo "macOS test ($scope $LANE_SHARD) duration: $((SECONDS-started))s ($outcome)." >> "$GITHUB_STEP_SUMMARY"
+            echo "macOS test ($scope $LANE_SHARD) duration: $((SECONDS-started))s ($outcome)." | tee -a "$GITHUB_STEP_SUMMARY"
           done < <(jq -er '.[]' <<< "$LANE_SCOPES")
           exit "$result"
 
