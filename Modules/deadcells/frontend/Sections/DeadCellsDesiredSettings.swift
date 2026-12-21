@@ -340,7 +340,8 @@ extension DeadCellsModel {
         }
         let generation = editGeneration
         var waitingNotice: UUID?
-        send(request, operation: field.titleKey, announceSuccess: false, started: { [weak self] in
+        let operation = field == .cellsMultiplier ? field.titleKey : "deadcells.feature." + field.rawValue
+        send(request, operation: operation, announceSuccess: false, started: { [weak self] in
             guard let self, self.editGeneration == generation else { return }
             self.feedbackCenter.present("deadcells.multiplierReceipt.waiting",
                 arguments: [field.titleKey, field.field.display(expected)], tone: .information)

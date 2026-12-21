@@ -157,11 +157,11 @@ import SwiftUI
             let english = language == .en
             for (id, englishName, chineseName, _, _, invalid) in multiplierCards {
                 let name = english ? englishName : chineseName
-                let label = english ? "(name), percent" : "(name)，百分比"
+                let label = english ? name + ", percent" : name + "，百分比"
                 let clearHint = english ? "Clear to restore 100%." : "清空后恢复 100%。"
-                let pending = english ? "Waiting for (name): 100%" : "等待确认(name)：100%"
-                let saved = english ? "(name) target saved: 100%" : "(name)目标已保存：100%"
-                wait("bilingual multiplier label, placeholder and native clear hint: (id)") {
+                let pending = english ? "Waiting for " + name + ": 100%" : "等待确认" + name + "：100%"
+                let saved = english ? name + " target saved: 100%" : name + "目标已保存：100%"
+                wait("bilingual multiplier label, placeholder and native clear hint: " + id) {
                     let control = field(id)
                     return control.accessibilityLabel() == label && control.placeholderString == "100"
                         && control.accessibilityHelp()?.contains(clearHint) == true
@@ -173,7 +173,7 @@ import SwiftUI
                 let entry = type("", at: id)
                 precondition(entry.string.isEmpty)
                 entry.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-                wait("one clear write is pending, not confirmed: (id)") {
+                wait("one clear write is pending, not confirmed: " + id) {
                     let params = writes().last?["params"] as? [String: Any]
                     return writes().count == writeStart + 1 && params?["feature"] as? String == id
                         && params?["value"] as? Double == 1 && model.busy
@@ -181,7 +181,7 @@ import SwiftUI
                         && multiplierFeedback.contains(pending) && !multiplierFeedback.contains(saved)
                 }
                 try FileManager.default.removeItem(at: holdMultiplier)
-                wait("one confirmed receipt saves the clear as 100%: (id)") {
+                wait("one confirmed receipt saves the clear as 100%: " + id) {
                     !model.busy && writes().count == writeStart + 1 && field(id).stringValue == "100"
                         && model.feedbackCenter.notice?.tone == .success && multiplierFeedback.contains(saved)
                 }
@@ -197,7 +197,7 @@ import SwiftUI
                 } else {
                     validation = english ? "Enter a whole percentage from 25% to 300%." : "请输入 25% 到 300% 的整数百分比。"
                 }
-                wait("invalid multiplier remains a localized error without a write: (id)") {
+                wait("invalid multiplier remains a localized error without a write: " + id) {
                     let help = field(id).accessibilityHelp()
                     return field(id).stringValue == "100" && help == validation
                         && model.feedbackCenter.notice?.tone != .success && writes().count == writeStart + 1
@@ -206,7 +206,7 @@ import SwiftUI
             for (id, _, _, input, value, _) in multiplierCards {
                 let before = writes().count
                 enter(input, at: id)
-                wait("restore asymmetric targets: (id)") {
+                wait("restore asymmetric targets: " + id) {
                     let params = writes().last?["params"] as? [String: Any]
                     return !model.busy && writes().count == before + 1
                         && params?["value"] as? Double == value && params?["feature"] as? String == id
@@ -219,7 +219,7 @@ import SwiftUI
                 : "已发现 3 个已保存配置 · 目标：移动 125%、伤害 150%、敌人掉落细胞 200%"
             wait("the existing diagnostics row reports exact targets without a write") {
                 !model.busy && requests("diagnostics").count == before + 1 && writes().count == writeCount
-                    && model.management.diagnostics.map(.id) == ["game_connection", "profile_store"]
+                    && model.management.diagnostics.map { $0.id } == ["game_connection", "profile_store"]
                     && hasDiagnostic(detail)
             }
         }

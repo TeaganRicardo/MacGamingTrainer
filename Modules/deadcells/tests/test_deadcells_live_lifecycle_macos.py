@@ -599,23 +599,23 @@ if mode == "multiplier-feedback" {
         let previous = model.liveValue(id), count = mutations()
         try Data().write(to: hold)
         model.commitValueEdit(edit)
-        wait("held live multiplier reply does not publish success for (id)") {
+        wait("held live multiplier reply does not publish success for " + id) {
             model.busy && mutations() == count + 1 && model.liveValue(id) == previous
                 && model.feedbackCenter.notice?.tone == .information
-                && model.feedbackCenter.notice?.text.arguments == ["deadcells.field.(id)", percent]
+                && model.feedbackCenter.notice?.text.arguments == ["deadcells.field." + id, percent]
         }
         try FileManager.default.removeItem(at: hold)
-        wait("confirmed live multiplier (id) provides its applied percentage") {
+        wait("confirmed live multiplier provides its applied percentage: " + id) {
             !model.busy && mutations() == count + 1 && model.liveValue(id) == factor
                 && model.feedbackCenter.notice?.tone == .success
                 && model.feedbackCenter.notice?.text.key == "deadcells.multiplierReceipt.applied"
-                && model.feedbackCenter.notice?.text.arguments == ["deadcells.field.(id)", percent]
+                && model.feedbackCenter.notice?.text.arguments == ["deadcells.field." + id, percent]
         }
     }
     for (language, message) in [(TrainerPresentationLanguage.en, "Enemy Cell Drops applied: 200%"),
                                 (.zhCN, "敌人掉落细胞倍率已应用：200%")] {
         localization.language = language
-        wait("mounted live feedback resolves in (language.rawValue)") { feedback.contains(message) }
+        wait("mounted live feedback resolves in " + language.rawValue) { feedback.contains(message) }
     }
 
     let invalidReceipts: [(String, DeadCellsModel.ValueEdit)] = [
@@ -629,7 +629,7 @@ if mode == "multiplier-feedback" {
         model.feedbackCenter.clearNotice()
         let before = mutations()
         model.commitValueEdit(edit)
-        wait("live multiplier (flag) must settle without success") {
+        wait("live multiplier must settle without success: " + flag) {
             !model.busy && mutations() == before + 1 && model.feedbackCenter.notice?.tone != .success
                 && model.feedbackCenter.notice?.text.key != "deadcells.multiplierReceipt.waiting"
         }
