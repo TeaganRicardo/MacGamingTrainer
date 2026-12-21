@@ -11,7 +11,8 @@ ROOT = MODULE.parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
 from macos_fixture_policy import launch_fixture
-from swift_test_compiler import compile_swift_test, main_actor_entrypoint
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import main_actor_entrypoint
 
 HARNESS = r'''
 import Foundation
@@ -162,7 +163,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-settings-") as scratch:
     harness = directory / "main.swift"
     harness.write_text(HARNESS)
     binary = directory / "DaveSettings"
-    compile_swift_test(
+    build_offline_fixture("dave_the_diver_settings",
         modules=[],
         output=binary,
         harness_sources=[

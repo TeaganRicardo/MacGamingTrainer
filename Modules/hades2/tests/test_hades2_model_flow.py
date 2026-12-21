@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[3] / "tests"), str(Path(__file__).parent / "fixtures")]
 from macos_fixture_policy import launch_fixture, FixtureWorker
 from hades2_flow_journey_budgets import JOURNEY_BUDGETS
-from swift_test_compiler import compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
 from hades2_panels_ui import run_panel_journeys, stage_panel_sources
 from hades2_save_editor_ui import run_save_editor_ui, stage_save_editor_sources
 
@@ -2618,7 +2618,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-live-trait-model-flow-") as td:
     feedback_worker_path.write_text(textwrap.dedent(FEEDBACK_AND_EDIT_WORKER.replace("__MGT_MODULE_PROTOCOL__", proto)), encoding="utf-8")
     main_path.write_text(textwrap.dedent(harness), encoding="utf-8")
 
-    compile_swift_test(
+    build_offline_fixture("hades2_model_flow",
         games=("hades2",),
         harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",

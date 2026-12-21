@@ -10,7 +10,8 @@ MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
-from swift_test_compiler import compile_swift_test, main_actor_entrypoint  # noqa: E402
+from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
+from swift_fixture_layout import main_actor_entrypoint  # noqa: E402
 
 WORKER = r"""
 import json
@@ -385,7 +386,7 @@ def main():
         worker.write_text(WORKER.replace("__MODULE_PROTOCOL__", protocol))
         swift = home / "Probe.swift"
         swift.write_text("import AppKit\n" + main_actor_entrypoint(JOURNEY))
-        probe = compile_swift_test(
+        probe = build_offline_fixture("deadcells_save_refresh_macos",
             games=("deadcells",),
             harness_sources=[
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",

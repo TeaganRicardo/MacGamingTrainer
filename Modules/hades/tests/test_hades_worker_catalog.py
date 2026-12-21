@@ -20,7 +20,8 @@ from module_support import load_manifest
 from package_app import stage_runtime
 from product_support import load_selection
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import main_actor_entrypoint, portable_runtime_core_module
 from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_legacy_settings_backup import check_legacy_settings_backup
 from hades_worker_session import check_worker_session
@@ -121,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     """))
     host = root / "host"
     started = perf_counter()
-    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[source], output=host, cwd=ROOT)
+    build_offline_fixture("hades_worker_catalog", modules=[portable_runtime_core_module(ROOT)], harness_sources=[source], output=host, cwd=ROOT)
     print(f"mgt_hades_catalog_compile build=host wall_seconds={perf_counter() - started:.3f}", flush=True)
 
     fixture = root / "module.json"

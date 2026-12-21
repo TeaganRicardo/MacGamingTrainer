@@ -15,7 +15,8 @@ from module_contract_helpers import LANGUAGES, load_strings_table
 from portable_worker_fixture import launch_worker_fixture, worker_exchange
 from reference_percent_profile import check_reference_percent_profile
 from reference_module_project import MODULE_ID, create_swift_project, tool
-from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import main_actor_entrypoint, portable_runtime_core_module
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -315,7 +316,7 @@ def exercise_host(root, worker, manifest, env):
     host = root / "host"
     main = root / "main.swift"
     main.write_text(HOST)
-    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main, ROOT / "tests/fixtures/reference_fixture/WorkerSaveJourney.swift"],
+    build_offline_fixture("reference_swift_worker", modules=[portable_runtime_core_module(ROOT)], harness_sources=[main, ROOT / "tests/fixtures/reference_fixture/WorkerSaveJourney.swift"],
                        output=host, swiftc=shutil.which("swiftc"), cwd=ROOT)
     launch_fixture([str(host), FixtureWorker(str(worker)), str(manifest), str(root)], env=env, check=True,
                    journey="native.reference_swift_worker", budgets=JOURNEY_BUDGETS)

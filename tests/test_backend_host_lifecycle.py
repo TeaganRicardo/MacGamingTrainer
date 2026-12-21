@@ -9,7 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
-from swift_test_compiler import compile_swift_test, portable_runtime_core_module
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import portable_runtime_core_module
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -111,7 +112,7 @@ class BackendHostLifecycle(unittest.TestCase):
             + (ROOT / path).read_text(encoding="utf-8") + "#sourceLocation()"
             for path in fixtures
         ), encoding="utf-8")
-        compile_swift_test(
+        build_offline_fixture("backend_host_lifecycle",
             modules=[portable_runtime_core_module(ROOT)],
             support_flags=("-parse-as-library", "-swift-version", "6", "-strict-concurrency=complete"),
             harness_sources=[

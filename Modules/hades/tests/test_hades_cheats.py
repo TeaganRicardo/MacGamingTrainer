@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
 from command_metadata import load_command_rows
 from hades_connected_vectors import ALIASES
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
 
 
 def definition(identifier, kind, command, value=None, shortcut=False):
@@ -84,7 +85,7 @@ struct HadesCheatHarness {
     main_swift = root / "main.swift"
     main_swift.write_text(harness, encoding="utf-8")
     binary = root / "test-hades-cheats"
-    compile_swift_test(
+    build_offline_fixture("hades_cheats",
         modules=[
             SwiftModule(
                 SWIFT_CORE_MODULE,

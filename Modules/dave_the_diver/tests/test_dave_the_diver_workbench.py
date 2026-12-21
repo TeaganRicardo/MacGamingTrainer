@@ -17,7 +17,8 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from manifest_contract import HOST_PROTOCOL_VERSION
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
 
 MATRIX = ROOT / "tests/fixtures/percent_migration_paths.tsv"
 EXPECTATIONS = ROOT / "tests/fixtures/PercentPathExpectations.swift"
@@ -42,7 +43,7 @@ def portable_numeric():
                 }
             }
         """)
-        binary = compile_swift_test(
+        binary = build_offline_fixture("dave_the_diver_workbench_portable",
             modules=[SwiftModule(SWIFT_CORE_MODULE, (ROOT / "Sources/Core/Input/TrainerPercentField.swift",))],
             harness_sources=[main, EXPECTATIONS, MODULE / "frontend/Services/DaveWorkbenchPercent.swift",
                              MODULE / "tests/fixtures/DaveNumericFixture.swift"],
@@ -122,7 +123,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
         (home / folder).mkdir()
         shutil.copy2(ROOT / "Resources/Localization" / folder / "Host.strings", home / folder)
     binary = home / "DaveWorkbench"
-    compile_swift_test(
+    build_offline_fixture("dave_the_diver_workbench_mounted",
         games=(MODULE.name,), output=binary,
         harness_sources=[
             EXPECTATIONS, ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
