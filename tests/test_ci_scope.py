@@ -620,6 +620,116 @@ def check_shared_inputs(root: Path) -> None:
 
 
 
+def check_macos_offline_slot(root: Path) -> None:
+    tools = root / "Tools"
+    tools.mkdir()
+    runner = tools / "run_macos_checks.sh"
+    runner.write_bytes((Path(__file__).resolve().parents[1] / "Tools" / runner.name).read_bytes())
+    (tools / "test_platform.py").write_text(
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "if '--native-numeric-coverage' in sys.argv:\n"
+        "    print('tests/test_core_percent_fields.py\\tprobe.test\\tprobe_complete')\n"
+        "else:\n"
+        "    print(Path(os.environ['SLOT_PLAN']).read_text(), end='')\n"
+    )
+    foreground = "tests/probe_foreground"
+    plan = [
+        foreground + "_first.py",
+        "tests/test_backend_request_outcomes.py",
+        "tests/test_core_percent_fields.py",
+        "tests/test_delivered_archive_macos.py",
+        foreground + "_last.py",
+    ]
+    fixture = """
+import fcntl
+import os
+from pathlib import Path
+import time
+
+state = Path(os.environ["SLOT_STATE"])
+name = Path(__file__).name
+offline = name in {"test_backend_request_outcomes.py", "test_delivered_archive_macos.py"}
+assert os.environ["MGT_MACOS_TEST_PATH"] == "tests/" + name
+overlap = os.environ["SLOT_OVERLAP"] == "1"
+home = Path(os.environ["HOME"])
+tmp = Path(os.environ["TMPDIR"])
+assert home == tmp / "home"
+assert tmp.name.startswith("offline.") == (overlap and offline)
+with (state / name).open("a") as receipt:
+    receipt.write(str(tmp) + "\\n")
+
+def mark(tag):
+    (state / tag).touch()
+
+def wait_for(tag):
+    deadline = time.monotonic() + 6
+    while not (state / tag).exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert (state / tag).exists(), tag
+
+with (state / ("offline-lock" if offline else "foreground-lock")).open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if name == "probe_foreground_first.py":
+        mark("native-started")
+        if overlap:
+            wait_for("offline-completed")
+        mark("native-first-done")
+    elif name == "test_backend_request_outcomes.py":
+        if overlap:
+            wait_for("native-started")
+        mark("offline-completed")
+        if os.environ["SLOT_FAILURE"] == "offline":
+            raise SystemExit(7)
+    elif name == "test_core_percent_fields.py":
+        wait_for("native-first-done")
+        if os.environ["SLOT_FAILURE"] != "native":
+            print("macos_fixture_watchdog_done journey=probe.test profile=local budget=1s "
+                  "elapsed=0.1s returncode=0 native_completion=probe_complete")
+        mark("native-numeric-done")
+    elif name == "probe_foreground_last.py":
+        wait_for("native-numeric-done")
+"""
+    (root / "tests").mkdir()
+    for test in plan:
+        (root / test).write_text(fixture)
+    index = root / "plan"
+    for trial, overlap, failure, entries in (
+        ("serial", False, "", plan),
+        ("overlap", True, "", plan),
+        ("bad-offline", True, "offline", plan),
+        ("missing-numeric-marker", True, "native", plan),
+        ("empty", True, "", []),
+    ):
+        state = root / trial
+        state.mkdir()
+        index.write_text("".join(test + "\n" for test in entries))
+        args = ["bash", str(runner), "--scope", "core"]
+        if overlap:
+            args.append("--overlap-offline")
+        result = subprocess.run(
+            args, cwd=root, text=True, capture_output=True, timeout=25,
+            env={**os.environ, "SLOT_STATE": str(state), "SLOT_PLAN": str(index),
+                 "SLOT_OVERLAP": str(int(overlap)), "SLOT_FAILURE": failure,
+                 "GITHUB_STEP_SUMMARY": str(state / "summary")},
+        )
+        output = result.stdout + result.stderr
+        assert result.returncode == bool(failure), output
+        paths = {}
+        for test in entries:
+            receipts = (state / Path(test).name).read_text().splitlines()
+            assert len(receipts) == 1, (trial, test, receipts)
+            paths[test] = receipts[0]
+        if overlap and entries:
+            assert paths[plan[1]] != paths[plan[3]]
+            assert "macOS offline slot (core, shard 1/1): 2 isolated test(s)." in output, output
+        assert f"executed {len(entries)} of {len(entries)} scheduled" in output, output
+        if failure:
+            assert f"FAILED: {plan[1 if failure == 'offline' else 2]}" in output, output
+        else:
+            assert "macos_checks_ok" in output, output
+
+
 # Keep the existing scenarios running and make both failures diagnosable if
 # the new group and an existing group fail in the same invocation.
 shared_inputs_failed = False
@@ -632,6 +742,9 @@ except Exception:
 else:
     print("ci_scope_shared_inputs_ok")
 
+
+with tempfile.TemporaryDirectory(prefix="mgt-ci-offline-slot-") as temporary:
+    check_macos_offline_slot(Path(temporary))
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-portable-") as temporary:
     check_linux_only_test_scoping(Path(temporary))
