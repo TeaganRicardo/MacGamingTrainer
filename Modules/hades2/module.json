@@ -15,7 +15,8 @@
       "Views/Hades2CurrentRunEffectsPanel.swift": {"TrainerNumberField": 2},
       "Views/Hades2ElementsPanel.swift": {"TrainerAmountMetricCard": 1},
       "Views/Hades2OccurrenceSetting.swift": {"TrainerPercentageSettingRow": 1},
-      "Views/Hades2ValuesSection.swift": {"TrainerAmountMetricCard": 1, "TrainerCounterMetricCard": 1, "TrainerStatMetricCard": 1, "TrainerVitalMetricCard": 1}
+      "Views/Hades2ResourcesSection.swift": {"TrainerCheatMultiplierRow": 1},
+      "Views/Hades2ValuesSection.swift": {"TrainerAmountMetricCard": 1, "TrainerCheatMultiplierCard": 1, "TrainerCounterMetricCard": 1, "TrainerStatMetricCard": 1, "TrainerVitalMetricCard": 1}
     },
     "enumName": "Hades2Command",
     "defaultTimeoutSeconds": 6

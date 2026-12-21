@@ -24,7 +24,7 @@ The [executable matrix](../../tests/fixtures/percent_migration_paths.tsv) record
 | Dave added | 8 | 0 | 0 | 7 | 1 |
 | Four games | 41 | 28 | 6 | 62 | 13 |
 
-Comparing the three production frontend cheat catalogs, Hades II feature bindings, Workshop rules and Assist field schema at `8f1f5591` and `e660665e` yields byte-identical Git blobs. No field was added to these six audited sources. This does **not** rule out an unrelated hand-written editor elsewhere. The matrix deliberately excludes Hades' added points, Hades II's two absolute probabilities, the eight non-percent Workshop operations, Assist booleans, and general-purpose/raw JSON.
+Comparing the three production frontend cheat catalogs, Hades II feature bindings, Workshop rules and Assist field schema at `8f1f5591` and again at `8586387a` yields byte-identical Git blobs. No field was added to these six audited sources. This does **not** rule out an unrelated hand-written editor elsewhere. The matrix deliberately excludes Hades' added points, Hades II's two absolute probabilities, the eight non-percent Workshop operations, Assist booleans, and general-purpose/raw JSON.
 
 All four production workbench fixtures compare the declarations by ID, not just their counts. They check the basis and meaning even for controls with identical units/ranges, min/max and 100%, a legal non-neutral value, both out-of-range values, encoding, step and readback. The Dead Cells entrypoint also checks the two underlying offline catalogs against the 34 Workshop/Assist rows. Those catalog checks do not themselves execute an export, write a save, count requests or prove UI wiring; use the separate Workshop and Save journeys below for those behaviors.
 
@@ -66,6 +66,8 @@ The Dave manifest registers this fixture for a module-only change. An unbundled 
 
 ### Hosted CI evidence
 
+Each row names the scoped workflow and the exact evidence layer. A clean aggregate check is not a substitute for the native fixture completion marker.
+
 | Scope | PR | Hosted results |
 | --- | --- | --- |
 | Hades only | #1958 | [Linux contracts](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50647897543) and [native macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50647897516) passed. |
@@ -74,15 +76,18 @@ The Dave manifest registers this fixture for a module-only change. An unbundled 
 | Permanent numeric gate | #1965 | [Linux](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50652764349) and [macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50652764278) passed; the unbundled-module and deliberately missing declaration cases run inside the gate's synthetic test checkout. |
 | Hades I native preview; shared spoken values | #2018 | [Hosted native preview and VoiceOver](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50705745471/job/156473603565) passed all six preview and 14 speech cases plus the wrong-value/same-hint negative case. [Linux contracts](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50705745531) and [macOS build gate](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50705745443) passed at the same head. |
 | Hades II module-only passive 0% refresh | #2019 | [Linux contracts](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50706161020) and [macOS native Hades II](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50706161025/job/156466097223) passed. The macOS log records `hades2_speed_passive_zero_no_write_ok`. |
+| Exact game-speed receipts and existing diagnostics | #2022 | [Linux contracts](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50712210778) and [macOS](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50712210785) passed. The [Hades I/Dead Cells job](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50712210785/job/156485281454) and [Hades II job](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50712210785/job/156485281477) ran bilingual percent receipts and diagnostic assertions. |
+| Dead Cells workbench multiplier clear, receipt, and diagnostic acceptance | #2029 | [Linux contracts](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50719332523) verified exact lanes, normalized legacy precision, and command counts. The [macOS Dead Cells job](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50719332559/job/156507763452) passed 7/7, including bilingual clear and diagnostic receipts and synthetic live-ready confirmation. The installed-game eligible-drop effect was not measured. |
 
 ## Reproduce the offline checks
 
-Run from the repository root with Swift 6.2, Lua 5.2 on PATH (or set MGT_LUA52 to its executable), and `PYTHONPATH=.:tests`:
+Run from the repository root with the CI Swift toolchain and Lua 5.2 on PATH (or set `MGT_LUA52` to its executable), and `PYTHONPATH=.:tests`:
 
 ```sh
 python3 tests/test_core_percent_fields.py
 python3 tests/test_numeric_contract_gate.py
 python3 Tools/generate_module_commands.py --check --scope all --require-portable-numeric
+python3 Tools/test_platform.py macos --scope all --native-numeric-coverage
 python3 tests/test_reference_swift_worker.py
 python3 tests/test_backend_host_lifecycle.py
 MGT_SWIFTPM_MODULES=reference_fixture swift test --filter BackendProcessTests
@@ -113,8 +118,11 @@ On 2026-12-20 the following fixtures ran against production macOS views and disp
 python3 tests/test_reference_fixture_session_integration.py
 python3 tests/test_core_generic_save_editor_macos.py
 python3 Modules/hades/tests/test_hades_workbench_availability.py
+python3 Modules/hades/tests/test_hades_frontend.py
 python3 Modules/hades2/tests/test_hades2_workbench_percent_ui.py
 python3 Modules/deadcells/tests/test_deadcells_save_refresh_macos.py
+python3 Modules/deadcells/tests/test_deadcells_workbench_percent.py
+python3 Modules/deadcells/tests/test_deadcells_live_lifecycle_macos.py
 python3 Modules/dave_the_diver/tests/test_dave_the_diver_workbench.py
 ```
 
@@ -128,13 +136,13 @@ The [#2018 hosted fixture](https://github.com/TeaganRicardo/MacGamingTrainer/act
 
 In [#2019's mounted Hades II test](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50706161025/job/156466097223), the exact speed-write list after the existing 0% commit stays unchanged across one completed passive status refresh. The model remains at factor 0, the native field at `0`, and the slider accessibility value at `0%`.
 
-## #1904 acceptance by scope
+## #1904 integration acceptance
 
-| Criterion | Covered | Limit or open condition |
+| Criterion | Engineering evidence | Scope boundary |
 | --- | --- | --- |
-| Definition and path inventory | #1957 retains the audited 64 definitions / 67 paths and enumerates Dave's eight additions, for 72 definitions / 75 paths. The executable TSV identifies each path and its expected unit, basis, bounds and step. | A path's declaration is not proof of the effective value in a running game. |
-| Cleanup and enforcement | #1936 retires the free-form stat-card suffix. The #1897 gate checks generated numeric declarations, and #1952 and #1965 enforce the inventory of known shared numeric controls; the registered fixtures cover the migrated fields without a waiver. Ordinary counts, probabilities, raw values and unrelated multiplication remain distinct. | The scanner is not an arbitrary Swift or SwiftUI semantic checker. Custom editors need their own independent field and behavior coverage. |
-| Numeric behavior and compatibility | The independent matrix and portable fixtures cover the declared ranges, normal values, encoding, readback and rejection. The linked selective journeys check exact command counts, old precision, Profile/reconnect/cancel and unknown-outcome behavior. Workshop covers preview/export; Assist covers Apply/reopen in both domains. | These are distinct evidence layers, not a claim that every path executes every lifecycle case or has a measured live effect. #1900 still needs evidence that **200% affects only eligible newly created Dead Cells drops**, not pre-existing or ineligible drops. The command controller fixture proves integer 2 and batch offset 1, not that game result. |
-| Native presentation and accessibility | The mounted English and Simplified Chinese fixtures cover minimum-width editing, four-column geometry, validation, preview and passive readback. #1997 and #2018 provide genuine hosted VoiceOver outputs. [#2012](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50699682316/job/156445498095) checks the existing Hades I numeric diagnostic detail, separating 112.5% desired from 800% applied and removing stale applied text on refresh. | For #1901, shortcut results update the existing percent control; Hades I and II also provide generic sound feedback, not a separate numeric shortcut notice. Hades I has a numeric speed diagnostic; Hades II and Dead Cells do not. Those other numeric feedback surfaces were not verified and should not be credited as tested. |
-| Scoped CI and negative controls | The table above covers module-only and all-module CI, with independent Core/Reference and unbundled-module checks. #1941 rejects an incorrect storage unit even if bindings regenerate; #1957 rejects a missing field or incorrect conversion. The gate also rejects missing native journey execution. The game module standard and UI guidance describe this scope. | Keep the independent declared, generated, test-execution, and behavior checks separate; passing one does not substitute for another. |
-| Closing evidence | This inventory, the commands above and hosted logs distinguish portable/offline fixtures, mounted native controls, and actual VoiceOver output from gameplay. | Do not consider #1904 or its parent #1905 complete while #1900's eligible-new-drop effect and #1901's feedback scope remain unresolved. |
+| 1. Definition and path inventory | #1957 preserves all 64 baseline definitions and 67 paths, including the two separate Assist domains. The executable TSV keeps every independent field identity, unit, basis, bounds, and step. Dave adds eight defined paths; total 72 definitions / 75 paths. | The baseline is 33 workbench + 28 Workshop + 6 Assist paths, not 67 independent definitions. Numeric inventories are enforced per discovered source module. |
+| 2. Cleanup and enforcement | The typed Core stat-card path in #1936 rejects old suffix calls. The scoped generator and independent fixtures reject missing classifications, wrong units and step drift. Parsed shared numeric inventory covers authored percentage controls including both typed multiplier renderers, even with a reused field. The registered and first-unbundled negative tests exercise the required runner. No legacy migration waiver is needed for these modules. | The parser recognizes the maintained shared editor entry points. It does not infer the meaning of arbitrary Swift text fields. A novel editor needs an independent scoped inventory and fixture under the developer standard. Units for counts, time, absolute probability, added points, storage and raw views remain distinct. |
+| 3. Numeric behavior and compatibility | Each definition is checked by ID in a portable numeric catalog/matrix or in the applicable Workshop/Assist provider fixture. At the next boundary the fixtures check command types and counts, capped, relative and override behavior, Workshop preview/export, Assist Apply/rollback, legacy precision, profiles, no-op/cancel, owner transitions and uncertain replies. [#1962 Linux job](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50648476793/job/156284581856) exercises the two production Lua damage paths independently (base 80 at 150% gives 120 on each), and the #1895 five relative-lock regressions plus the projectile-speed override control. | Per-path units, range and rejection are one proof; command and save lifecycle journeys are a separate proof. The matrix does not exercise every lifecycle against every path, and does not measure live effects. |
+| 4. Native presentation and accessibility | English and Simplified Chinese fixtures check 704 pt usable workbench content at the 760 pt window minimum, relevant four-column geometry, stable heights per #1893, focus and restore, pre-release previews, validation, operation feedback and existing diagnostics. Hades II's actual mounted field fits and accepts the wide 9999.99% and 10000% drafts. The 14 VoiceOver utterances and wrong-value/same-hint negative case are from Apple's real hosted speech API, not AX text treated as speech. #2022/#2029 provide the remaining bilingual receipt/diagnostic surfaces. | The native fixtures use disposable peers and data. A target is not a measurement; an applied coefficient is not an observed gameplay rate. |
+| 5. Scoped CI and negative controls | Hosted examples above cover module-only and full CI, Core, Reference, the baseline three games and Dave. The first-unbundled path is selected by the real runners inside an independent synthetic Git checkout. #1941 detects a semantic wrong conversion even after consistent regeneration; #1957 and the scoped gate tests exercise missing declarations, invalid units and step drift. Native discovery requires the registered journey and a marker in that child's output, not a registration alone. The Hades speed-receipt and Dead Cells multiplier-clear fixtures independently register the new bilingual completion markers. The developer, UI and Reference guides describe the same rules. | The unbundled case is a synthetic CI-scope proof, not a separate hosted product build. Current production runs and their exact native artifacts remain linked in the closing PR. |
+| 6. Closing evidence | This matrix, commands, and hosted logs separate portable fixtures, mounted UI/AX, actual VoiceOver, and gameplay observations. #1905 uses the same evidence and its own dependency list. | Engineering acceptance does not require an installed game. Actual effect of the 200% Dead Cells option on eligible newly created drops, and current-release installed-game speed verification, were not remeasured here. No fixture result is presented as gameplay proof. |

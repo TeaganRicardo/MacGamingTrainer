@@ -259,6 +259,7 @@ _NUMERIC_CORE_REFERENCES = frozenset({
     "TrainerPercentField", "TrainerNumberField", "TrainerTimeWarpRow", "TrainerMappedSlider",
     "TrainerPercentageSettingRow", "TrainerVitalMetricCard", "TrainerAmountMetricCard",
     "TrainerCounterMetricCard", "TrainerStatMetricCard", "TrainerMultiplierMetricCard",
+    "TrainerCheatMultiplierCard", "TrainerCheatMultiplierRow",
 })
 _NUMERIC_REFERENCE_NODE = re.compile(
     r'^\s*\((?:[a-z_]+=)?(?:unresolved_(?:decl_ref|dot|member)_expr|type_(?:un)?qualified_ident)'
