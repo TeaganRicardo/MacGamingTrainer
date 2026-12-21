@@ -21,7 +21,7 @@ TARGET = "OfflineFixtureTests"
 def run_offline_xctest(
     profile: str, *, test_sources: Sequence[Path], methods: Sequence[str],
     modules: Sequence[SwiftModule] = (), inputs: Mapping[str, Path] | None = None,
-    swiftc: str | None = None, cwd: Path | None = None,
+    swiftc: str | None = None, cwd: Path | None = None, support_flags: Sequence[str] = (),
 ) -> None:
     """Stage selected sources, then run the named cases in a real test target."""
     if not methods:
@@ -30,18 +30,21 @@ def run_offline_xctest(
     env.update({f"MGT_XCTEST_{key}": str(path.resolve()) for key, path in (inputs or {}).items()})
     # Different tests using the same primary support slice can share its
     # compiled module. The graph lease covers staging, discovery and execution.
-    signature = hashlib.sha256(json.dumps([
+    graph = [
         str(swift), sdk, env.get("DEVELOPER_DIR", ""), sys.platform,
         [(m.name, m.dependencies, [p.name for p in m.sources]) for m in modules[:1]],
         "" if modules else profile,
-    ]).encode()).hexdigest()[:20]
+    ]
+    if support_flags:
+        graph.append(list(support_flags))
+    signature = hashlib.sha256(json.dumps(graph).encode()).hexdigest()[:20]
     with _graph_root("xctest-" + signature, private=any(m.private for m in modules)) as root:
         package = root / SWIFT_PACKAGE_NAME
         package.mkdir(exist_ok=True)
         names, targets = [], []
         for module in modules:
             files = _stage(package / module.name, module.sources)
-            targets.append(_target(module.name, module.dependencies, files, _support_flags(())))
+            targets.append(_target(module.name, module.dependencies, files, _support_flags(support_flags)))
             names.append(module.name)
         files = _stage(package / TARGET, test_sources, names)
         targets.append(

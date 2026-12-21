@@ -16,12 +16,14 @@ No production target or app package is added to these fixture graphs.
 
 | Module | Existing adapter | XCTest cases |
 | --- | --- | --- |
+| Core | `test_backend_request_interaction.py` | Pure request-interaction admission rules, split out of the Host ownership and process journeys. |
 | Hades I | `test_hades_cheats.py` | Catalog parity |
 | Hades I | `test_hades_module_contracts.py` | Typed command flags |
 | Hades I | `test_hades_save_value_wire.py` | Wire precision and prefill; five deep detail depths. Python still independently checks wire bytes and shape. |
 | Hades II | `test_hades2_cheats.py` | Catalog parity |
 | Hades II | `test_hades2_module_contracts.py` | Typed command flags and declared values |
 | Hades II | `test_hades2_shortcut_semantics.py` | Shortcuts, migration and bilingual navigation |
+| Hades II | `test_hades2_world_actions_not_durable.py` | One-shot route validation and retired commands; Lua source checks unchanged. |
 | Hades II | `test_hades2_workbench_percent.py` | Percent behaviors, rejection and projection |
 | Hades II | `test_hades2_worker_observation.py` | 29 scripted observation/page vectors; speed receipt delta |
 | Hades II | `test_hades2_worker_text_labels.py` | Label cleanup, bilingual SJSON and structured refusals |
@@ -29,8 +31,8 @@ No production target or app package is added to these fixture graphs.
 | Dave the Diver | `test_dave_the_diver_settings.py` | Versioned preferences and in-memory snapshots |
 | Dave the Diver | `test_dave_the_diver_workbench.py` | Portable numeric matrix, including both malformed-matrix checks |
 
-The twelve tracked adapters select once in each platform plan. Ten previously
-Linux-only entries are explicitly scheduled on macOS as well; the existing
+All fourteen listed adapters select once in each platform plan. Eleven previously
+Linux-only entries and the newly separated Core admission adapter run on macOS; the existing
 both-platform Dave Workbench entry also runs its portable case on macOS before
 the existing mounted journey. The Dave Settings adapter keeps the independent
 C-to-Swift scene receipt check, including its two original process watchdogs.
