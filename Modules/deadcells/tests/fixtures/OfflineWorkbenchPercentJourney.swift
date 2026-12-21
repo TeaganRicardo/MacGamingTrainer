@@ -238,6 +238,38 @@ import SwiftUI
         refresh()
         precondition(speedDescription() == "230%" && speedWrites() == beforeRepeats + [2.1, 2.2, 2.3])
         print("deadcells_speed_queued_repeats_ok")
+
+        let beforeMaximum = speedWrites()
+        let desiredBeforeMaximum = writes().count
+        commitSpeed("300%")
+        wait("300% must reach the worker exactly once, as a 3.0 factor") {
+            !model.busy && model.settings.acknowledgedGameSpeed == 3
+                && speedField()?.stringValue == "300" && speedDescription() == "300%"
+                && speedWrites() == beforeMaximum + [3.0] && writes().count == desiredBeforeMaximum + 1
+        }
+        let atMaximum = speedWrites()
+        let desiredAtMaximum = writes().count
+        for (language, label, rejection) in [
+            (TrainerPresentationLanguage.en, "Game Speed, percent", "Enter a whole percentage from 25% to 300%."),
+            (.zhCN, "游戏速度，百分比", "请输入 25% 到 300% 的整数百分比。"),
+        ] {
+            localization.language = language
+            wait("300% editor must adopt \(language.rawValue)") { speedField()?.accessibilityLabel() == label }
+            for draft in ["0%", "24%", "25.5%", "301%"] {
+                commitSpeed(draft)
+                wait("\(draft) must be rejected without a write in \(language.rawValue)") {
+                    !model.busy && model.settings.acknowledgedGameSpeed == 3
+                        && speedField()?.stringValue == "300" && speedDescription() == "300%"
+                        && speedField()?.accessibilityHelp() == rejection
+                        && speedWrites() == atMaximum && writes().count == desiredAtMaximum
+                }
+            }
+        }
+        refresh()
+        precondition(model.settings.acknowledgedGameSpeed == 3 && speedDescription() == "300%"
+                     && speedWrites() == atMaximum && writes().count == desiredAtMaximum,
+                     "readback or rejection rewrote the confirmed 300%")
+        print("deadcells_native_speed_max_bilingual_rejection_ok")
         print("deadcells_native_game_speed_percent_ok")
         precondition(requests("restore_desired").isEmpty, "offline reads silently restored state")
         print("deadcells_native_offline_numeric_no_write_ok")
