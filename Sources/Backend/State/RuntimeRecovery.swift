@@ -268,10 +268,14 @@ final class RuntimeRecoveryJournal {
         _ lifetime: ProcessLifetime, requestID: String,
         query: (OwnedMailboxReceiptKey, ProcessLifetime) throws -> OwnedMailboxReceipt
     ) throws -> OwnedMailboxReceipt {
-        guard codec.supportsOwnedMailbox, lifetime.nativeReceiptStartToken != nil else { return .inFlightOrUnknown }
+        guard codec.supportsOwnedMailbox, let observedToken = lifetime.nativeReceiptStartToken else {
+            return .inFlightOrUnknown
+        }
 
         func pending() throws -> RecoveryDocument.Entry? {
-            guard let document = try read(), lifetime.same(document.lifetime) else { return nil }
+            guard let document = try read(), document.lifetime.pid == lifetime.pid,
+                  let storedToken = document.lifetime.nativeReceiptStartToken,
+                  storedToken.utf8.elementsEqual(observedToken.utf8) else { return nil }
             let matches = document.requests.filter { $0.requestID?.utf8.elementsEqual(requestID.utf8) == true }
             guard matches.count == 1, let entry = matches.first, entry.outcome == .unknown,
                   entry.receipt == nil, entry.ownedMailbox != nil else { return nil }

@@ -18,7 +18,7 @@ struct Probe {
 
     static func main() throws {
         let path = URL(fileURLWithPath: CommandLine.arguments[1])
-        let lifetime = ProcessLifetime(pid: 42, identity: "owned-target")
+        let lifetime = ProcessLifetime(pid: 42, identity: "owned-e\u{301}")
         let codec = JournalFormat.ownedMailboxReceipts(version: 1)
         func create(_ target: ProcessLifetime) -> OpaquePointer {
             Array(target.nativeReceiptStartToken!.utf8).withUnsafeBytes {
@@ -82,7 +82,9 @@ struct Probe {
                                                    sequence: .max, requestID: key.requestID)!
         for other in [wrongGeneration, wrongID, wrongSequence] { expect(client.query(other, lifetime) == .inFlightOrUnknown) }
 
-        for other in [replacement, ProcessLifetime(pid: 43, identity: lifetime.identity)] {
+        let equivalentSpelling = ProcessLifetime(pid: lifetime.pid, identity: "owned-é")
+        expect(equivalentSpelling.same(lifetime)) // Legacy lifetime equality remains unchanged.
+        for other in [replacement, ProcessLifetime(pid: 43, identity: lifetime.identity), equivalentSpelling] {
             let another = create(other)
             defer { mgt_owned_mailbox_destroy(another) }
             let distinct = Data([207, 61])
@@ -95,6 +97,9 @@ struct Probe {
             expect(otherClient.query(key, other) == .completedOK(distinct))
             try expect(observer.queryOwnedMailbox(lifetime, requestID: key.requestID, query: otherClient.query)
                        == .inFlightOrUnknown)
+            try expect(observer.queryOwnedMailbox(other, requestID: key.requestID) { _, _ in
+                fatalError("queried a mismatching stored lifetime")
+            } == .inFlightOrUnknown)
         }
 
         var calls = 0
