@@ -41,8 +41,10 @@ let includeHadesPreferenceTests = selection == [":test-hades-preferences"]
 let includeDeadCellsPreferenceTests = selection == [":test-deadcells-preferences"]
 let includeDaveOfflineSaveTests = selection == [":test-dave-offline-saves"]
 let includeOfflineSaveProviders = selection == [":test-offline-save-providers"]
+let includeMountedCoreSaveFixtures = selection == [":test-mounted-core-save"]
 let offlineModuleTests = includeHadesPreferenceTests || includeHades2PreferenceTests
     || includeDeadCellsPreferenceTests || includeDaveOfflineSaveTests || includeOfflineSaveProviders
+    || includeMountedCoreSaveFixtures
 let ids = portableReference || offlineModuleTests ? [] : (selection ?? config.modules)
 let games: [Game] = try ids.map { id in
     // The packaging wrapper can build any valid standalone module, not only the unified selection.
@@ -254,6 +256,27 @@ if includeOfflineSaveProviders {
                                          plugins: [.plugin(name: plugin)]))
     }
 }
+
+#if os(macOS)
+if includeMountedCoreSaveFixtures {
+    guard let sources = inputs?["Sources/Core"] else {
+        preconditionFailure("Mounted Core Save fixtures require the indexed TrainerCore source list")
+    }
+    targets.append(.target(name: "TrainerCore", path: "Sources/Core", sources: sources,
+                           swiftSettings: [.unsafeFlags(["-enable-testing"])]))
+    let plugin = "MountedCoreSaveSources"
+    targets.append(.plugin(name: plugin, capability: .buildTool(),
+                           path: "tests/SwiftPMPlugins/MountedCoreSaveSources"))
+    for (product, fixture) in [("MountedGenericSaveEditor", "generic"),
+                              ("MountedOfflineSaveEditor", "offline"),
+                              ("MountedSaveManager", "manager")] {
+        products.append(.executable(name: product, targets: [product]))
+        targets.append(.executableTarget(name: product, dependencies: ["TrainerCore"],
+                                         path: "tests/fixtures/swift_mounted_save/\(fixture)",
+                                         plugins: [.plugin(name: plugin)]))
+    }
+}
+#endif
 
 let package = Package(name: "MacGamingTrainer", platforms: [.macOS(minimum)],
                       products: products, targets: targets, swiftLanguageModes: [.v5])
