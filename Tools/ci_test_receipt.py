@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from collections.abc import Mapping
 import json
 import os
 from pathlib import Path
@@ -225,7 +226,7 @@ def check_matrix(matrix: object, platform_name: str) -> None:
 
 
 def job_receipt(
-    platform_name: str, folder: Path, output: Path, env: dict[str, str], root: Path = Path(".")
+    platform_name: str, folder: Path, output: Path, env: Mapping[str, str], root: Path = Path(".")
 ) -> dict:
     def ci(key: str, pattern: str | None = None) -> str:
         result = metadata_value(env.get(key, ""), key)
@@ -321,7 +322,7 @@ def main() -> None:
         elif args.command == "scope":
             scope_receipt(args.platform, args.scope, args.shard, args.before, args.lane, args.output)
         else:
-            job_receipt(args.platform, args.folder, args.output, dict(os.environ))
+            job_receipt(args.platform, args.folder, args.output, os.environ)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError):
         parser.exit(2, "CI test receipt unavailable: incomplete or inconsistent evidence\n")
 

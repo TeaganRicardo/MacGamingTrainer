@@ -145,7 +145,7 @@ def check_test_receipts(work: Path) -> None:
     assert "not recorded" not in final.read_text() and "/tmp/private" not in final.read_text()
     bad = work / "bad.json"
     for key, value in (
-        ("GITHUB_SHA", "b" * 40), ("RUNNER_ENVIRONMENT", "self-hosted"), ("LANE_SCOPES", '["core","hades"]'),
+        ("GITHUB_SHA", "b" * 40), ("RUNNER_ENVIRONMENT", "self-hosted"), ("LANE_SCOPES", '["core","fixture_module"]'),
         ("MGT_RECEIPT_MATRIX", "[]"), ("MGT_RECEIPT_PLAN_FULL", "2"),
     ):
         _reject(lambda: job_receipt("linux", receipts, bad, env | {key: value}, root))
