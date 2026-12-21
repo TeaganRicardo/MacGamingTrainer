@@ -1,7 +1,40 @@
 import Foundation
 import XCTest
+@testable import TrainerCore
 
 final class BackendProcessTests: XCTestCase {
+    func testReceiptBodyRetainsWireKindsAndProjection() throws {
+        let line = #"""
+        {"id":"r\u00e9ponse","type":"result","result":{"signed":-9223372036854775808,
+        "unsigned":18446744073709551615,"negativeZero":-0,"array":[true,false,null,1.25,"0",{},[]]},
+        "state":{"missingIsNotNull":null},"scalar":null,}
+        """#
+        let receipt = try XCTUnwrap(TrainerJSON.receipt(with: Data(line.utf8)))
+        XCTAssertEqual(receipt.id, "réponse")
+        XCTAssertEqual(receipt.type, "result")
+        let result = try XCTUnwrap(receipt.object("result"))
+        XCTAssertEqual((result["signed"] as? NSNumber)?.stringValue, String(Int64.min))
+        XCTAssertEqual((result["unsigned"] as? NSNumber)?.stringValue, String(UInt64.max))
+        XCTAssertEqual((result["negativeZero"] as? NSNumber)?.doubleValue.bitPattern, (-0.0 as Double).bitPattern)
+        let array = try XCTUnwrap(result["array"] as? [Any])
+        XCTAssertEqual(array[0] as? Bool, true)
+        XCTAssertEqual(array[1] as? Bool, false)
+        XCTAssertTrue(array[2] is NSNull)
+        XCTAssertEqual(array[3] as? Double, 1.25)
+        XCTAssertEqual(array[4] as? String, "0")
+        XCTAssertEqual((array[5] as? [String: Any])?.count, 0)
+        XCTAssertEqual((array[6] as? [Any])?.count, 0)
+        let state = try XCTUnwrap(receipt.object("state"))
+        XCTAssertTrue(state["missingIsNotNull"] is NSNull)
+        XCTAssertNil(state["missing"])
+        XCTAssertNil(receipt.object("scalar"))
+        XCTAssertNil(receipt.object("absent"))
+        let projected = receipt.legacyObject
+        XCTAssertEqual(projected["id"] as? String, "réponse")
+        XCTAssertTrue(projected["scalar"] is NSNull)
+        XCTAssertNil(try TrainerJSON.receipt(with: Data("[null, 0]".utf8)))
+        XCTAssertThrowsError(try TrainerJSON.receipt(with: Data(#"{"state":{"a":0,"\u0061":1}}"#.utf8)))
+    }
     func testPipeLifetime() throws {
         try runChecks("test_pipe_lifetime")
     }
