@@ -161,8 +161,10 @@ final class DeadCellsModel: TrainerHostModel {
         profileSection = DeadCellsProfileSection(status: status)
         statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
+            let speedWasAdmitted = self.admitsHeldSpeedShortcut
             self.backendStatus = current
             if self.admission != current.admission { self.admission = current.admission }
+            if speedWasAdmitted, !self.admitsHeldSpeedShortcut { self.hotkeys.invalidateHeldPresses() }
             self.profileSection.observeStatus(current)
             if !self.wardrobeOwnershipConfirmed { self.clearWardrobeChoices() }
             // Automatic replacement starts a client without calling backendDidStart.
