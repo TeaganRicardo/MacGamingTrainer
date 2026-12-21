@@ -24,7 +24,7 @@ def check_worker_session(root, launcher, invoke, steam_id):
     home.mkdir()
     with patch.object(build_swift_worker, "runtime_source_files", files):
         started = perf_counter()
-        build_swift_worker.build_worker("hades", worker, optimize=False)
+        build_swift_worker.build_worker("hades", worker, optimize=False, direct=True)
         print(f"mgt_hades_catalog_compile build=session-worker wall_seconds={perf_counter() - started:.3f}", flush=True)
     started = perf_counter()
     subprocess.run(["swiftc", build_swift_worker.ROOT / "tests/fixtures/swift/BootstrapChild.swift",

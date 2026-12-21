@@ -768,7 +768,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     manifest = directory / "module.json"
     declaration = json.loads((MODULE / "module.json").read_text())
     worker = directory / "DaveOffline"
-    build_worker(MODULE.name, worker, optimize=False)
+    build_worker(MODULE.name, worker, optimize=False, direct=True)
     check_plugin(worker, directory)
     check_cold_connect(worker, directory)
     # Use the fixture worker itself as a running target, then a missing sibling.

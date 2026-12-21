@@ -118,9 +118,7 @@ def build_swiftpm_products(selection: dict, contents: Path, root: Path, sdk: str
 def build_swift_workers(selection: dict, contents: Path, compiler: str, *, typecheck: bool) -> None:
     """Build only the selected workers, with a private slice set per executable."""
     from build_swift_worker import build_worker
-    from swift_build_cache import CACHE_DIR_ENV
 
-    cache = os.environ.get(CACHE_DIR_ENV)
     frontend = selection["frontend"]
     worker_ids = selection["swiftWorkerIDs"]
 
@@ -131,8 +129,7 @@ def build_swift_workers(selection: dict, contents: Path, compiler: str, *, typec
             for arch in frontend["architectures"]:
                 binary = Path(staging) / f"{worker.name}.{arch}"
                 build_worker(game_id, binary, target=f"{arch}-apple-macosx{frontend['minimumMacOS']}",
-                             typecheck=typecheck, compiler=compiler,
-                             cache=Path(cache) if cache else None)
+                             typecheck=typecheck, compiler=compiler, direct=True)
                 slices.append(binary)
             if not typecheck:
                 _assemble_executable(worker, slices)

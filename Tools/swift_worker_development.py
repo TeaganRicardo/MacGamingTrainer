@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -16,7 +17,14 @@ from time import perf_counter
 from build_inputs import runtime_source_files
 from module_inventory import find_module_manifest
 from module_support import ROOT, load_manifest
-from swift_build_cache import sha256_file
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def write_changed(path: Path, content: str) -> None:

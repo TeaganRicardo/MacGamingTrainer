@@ -14,7 +14,7 @@ from time import perf_counter
 
 from reference_module_project import MODULE_ID, ROOT, create_swift_project, tool
 from headless_backend_fixture import run as headless
-from swift_worker_development_fixture import BUILDER, exercise
+from swift_worker_development_fixture import BUILDER, exercise, with_gold_increment, with_reply_probe
 
 
 def summary(values):
@@ -88,18 +88,14 @@ def measure(project, samples, clean_samples):
     for _ in range(samples):
         build("noop")
     for n in range(1, samples + 1):
-        adapter.write_text(original.replace("gold = amount", f"gold = amount + {n}"))
+        adapter.write_text(with_gold_increment(original, n))
         build("module")
         assert exercise(project)[-1]["result"]["gold"] == 17 + n
     for n in range(1, samples + 1):
         # Give each field a new defaulted label so callers have to recompile.
-        wire.write_text(
-            interface.replace("ok: Bool)", f"ok: Bool, probe{n}: Int = {n})", 1).replace(
-                '"ok": ok,', f'"ok": ok, "probe": probe{n},', 1
-            )
-        )
+        wire.write_text(with_reply_probe(interface, n))
         build("shared")
-        assert all(row["probe"] == n for row in exercise(project))
+        assert all(row["workerBuildProbe"] == n for row in exercise(project))
     return {
         group: {
             field: [row[field] for row in rows] if field == "compiled" else summary([row[field] for row in rows])
