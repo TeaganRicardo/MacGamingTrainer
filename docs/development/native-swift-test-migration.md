@@ -43,6 +43,8 @@ These are coverage additions, not a like-for-like CI performance change.
 Identical complete fixture graphs share SwiftPM build state; profile, module
 dependencies, source identities and bytes, test sources, and compiler flags
 separate different graphs. The staging lease is held through test execution.
+The existing Core admission adapter also verifies graph identity/reuse,
+a failure followed by a passing sentinel, and rejection of a zero-case filter.
 
 ## Different test boundaries
 

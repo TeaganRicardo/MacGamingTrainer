@@ -36,11 +36,12 @@ final class FixtureContracts: XCTestCase {
                 return XCTFail("Hades II catalog: duplicate factor and stat: \(name)")
             }
         }
-        checkNumericCatalog("hades2", Hades2CheatCatalog.catalog, percent: percent, other: [
+        let catalogIssues = numericCatalogIssues("hades2", Hades2CheatCatalog.catalog, percent: percent, other: [
             "health": .amount, "mana": .amount, "armor": .amount, "spellCharge": .amount,
             "runGold": .count, "rerolls": .count, "grasp": .count, "biomeTime": .wholeSeconds,
             "castDuration": .seconds, "dashInterval": .seconds, "manaRegen": .perSecond,
         ])
+        XCTAssertTrue(catalogIssues.isEmpty, catalogIssues.joined(separator: "\n"))
         XCTAssertTrue(Set(factors.keys).union([.gameSpeed]) == Set(Hades2MultiplierKey.allCases),
                      "hades2: multiplier inventory differs from the generated game settings")
         let generated = Dictionary(uniqueKeysWithValues: Hades2MultiplierKey.allCases.map { ($0.rawValue, $0.defaultValue) })
@@ -153,8 +154,9 @@ final class FixtureContracts: XCTestCase {
         for (key, field) in factors { migrated[key.rawValue] = field }
         migrated["gameSpeed"] = .gameSpeed
         let matrix = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_MATRIX"])
-        try checkWorkbenchMatrix("hades2", fields: migrated, matrixPath: matrix)
-        print("hades2_workbench_percent_ok")
+        try checkWorkbenchMatrix("hades2", fields: migrated, matrixPath: matrix) { condition, diagnostic in
+            XCTAssertTrue(condition, diagnostic)
+        }
     }
 }
 """
@@ -203,3 +205,4 @@ if __name__ == "__main__":
             methods=["testWorkbenchPercent"],
             inputs={"MATRIX": ROOT / "tests/fixtures/percent_migration_paths.tsv"}, cwd=ROOT,
         )
+        print("hades2_workbench_percent_ok")

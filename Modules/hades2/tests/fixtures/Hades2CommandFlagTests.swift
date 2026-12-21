@@ -25,11 +25,14 @@ final class FixtureContracts: XCTestCase {
             with: Data(contentsOf: URL(fileURLWithPath: path))
         ) as? [[String: Any]])
         for row in rows {
-            let command = Hades2Command(rawValue: row["name"] as! String)!
-            let trusted = row["requiresTrustedTarget"] as! Bool
-            let offline = row["supportsOfflineIntent"] as! Bool
-            XCTAssertTrue(command.timeout == (row["timeoutSeconds"] as! NSNumber).doubleValue)
-            XCTAssertTrue(command.requiresTargetOwnership == row["requiresTargetOwnership"] as! Bool)
+            let name = try XCTUnwrap(row["name"] as? String, "missing command name")
+            let command = try XCTUnwrap(Hades2Command(rawValue: name), "unknown command: \(name)")
+            let trusted = try XCTUnwrap(row["requiresTrustedTarget"] as? Bool, "\(name): requiresTrustedTarget")
+            let offline = try XCTUnwrap(row["supportsOfflineIntent"] as? Bool, "\(name): supportsOfflineIntent")
+            let timeout = try XCTUnwrap(row["timeoutSeconds"] as? NSNumber, "\(name): timeoutSeconds")
+            let ownership = try XCTUnwrap(row["requiresTargetOwnership"] as? Bool, "\(name): requiresTargetOwnership")
+            XCTAssertTrue(command.timeout == timeout.doubleValue)
+            XCTAssertTrue(command.requiresTargetOwnership == ownership)
             XCTAssertTrue(command.requiresTrustedTarget(connected: true) == trusted)
             XCTAssertTrue(command.requiresTrustedTarget(connected: false) == (trusted && !offline))
             XCTAssertTrue(command.offlineIntent(connected: false) == offline)
