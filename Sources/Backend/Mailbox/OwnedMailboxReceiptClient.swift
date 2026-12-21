@@ -8,16 +8,21 @@ import MGTOwnedMailbox
 struct OwnedMailboxReceiptClient {
     let owner: OpaquePointer
 
-    func query(_ key: OwnedMailboxReceiptKey) -> OwnedMailboxReceipt {
+    func query(_ key: OwnedMailboxReceiptKey, _ lifetime: ProcessLifetime) -> OwnedMailboxReceipt {
+        guard let start = lifetime.nativeReceiptStartToken else { return .inFlightOrUnknown }
         let id = Array(key.requestID.utf8)
+        let token = Array(start.utf8)
         var bytes = Data(count: Int(MGT_OWNED_RESULT_CAPACITY))
         let capacity = bytes.count
         let receipt = id.withUnsafeBytes { id in
-            bytes.withUnsafeMutableBytes { output in
-                mgt_owned_mailbox_query(owner,
-                    .init(generation_hi: key.generationHigh, generation_lo: key.generationLow,
-                          sequence: key.sequence, request_id: id.baseAddress, request_id_length: id.count),
-                    output.baseAddress, capacity)
+            token.withUnsafeBytes { token in
+                bytes.withUnsafeMutableBytes { output in
+                    mgt_owned_mailbox_query(owner,
+                        .init(pid: UInt32(lifetime.pid), start_token: token.baseAddress, start_token_length: token.count),
+                        .init(generation_hi: key.generationHigh, generation_lo: key.generationLow,
+                              sequence: key.sequence, request_id: id.baseAddress, request_id_length: id.count),
+                        output.baseAddress, capacity)
+                }
             }
         }
         guard receipt.length <= capacity else { return .inFlightOrUnknown }

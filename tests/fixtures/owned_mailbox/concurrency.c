@@ -36,13 +36,15 @@ static MGTOwnedMailboxExecution async_uncertain(MGTMailboxRequest request, void 
     return (MGTOwnedMailboxExecution){MGT_MAILBOX_ERROR, -1000, request.source, request.length, 1};
 }
 
+static const MGTOwnedMailboxLifetime lifetime = {2, "native-start", 12};
+
 static void looker(MGTOwnedMailbox *owner, MGTOwnedMailboxIdentity id, MGTOwnedMailboxVerdict verdict) {
     char bytes[128] = {0};
-    assert(mgt_owned_mailbox_query(owner, id, bytes, sizeof(bytes)).verdict == verdict);
+    assert(mgt_owned_mailbox_query(owner, lifetime, id, bytes, sizeof(bytes)).verdict == verdict);
 }
 
 static void exercise(int external_taint) {
-    Gate gate = {.owner = mgt_owned_mailbox_create(UINT64_MAX, 7, 1, 2),
+    Gate gate = {.owner = mgt_owned_mailbox_create(UINT64_MAX, 7, 1, lifetime),
                  .lock = PTHREAD_MUTEX_INITIALIZER, .condition = PTHREAD_COND_INITIALIZER};
     assert(gate.owner != NULL);
     const char source[] = {'a', 0, 'b'};
@@ -72,10 +74,10 @@ static void exercise(int external_taint) {
     } else {
         assert(gate.native_result == MGT_MAILBOX_OK);
         char copied[] = {'x', 'y', 'z'};
-        MGTOwnedMailboxObservation short_read = mgt_owned_mailbox_query(gate.owner, first, copied, 1);
+        MGTOwnedMailboxObservation short_read = mgt_owned_mailbox_query(gate.owner, lifetime, first, copied, 1);
         assert(short_read.verdict == MGT_OWNED_IN_FLIGHT_OR_UNKNOWN && short_read.length == 0);
         assert(memcmp(copied, "xyz", sizeof(copied)) == 0);
-        MGTOwnedMailboxObservation read = mgt_owned_mailbox_query(gate.owner, first, copied, sizeof(copied));
+        MGTOwnedMailboxObservation read = mgt_owned_mailbox_query(gate.owner, lifetime, first, copied, sizeof(copied));
         assert(read.verdict == MGT_OWNED_COMPLETED_OK && read.status == 0 && read.length == sizeof(source));
         assert(memcmp(copied, source, sizeof(source)) == 0);
         looker(gate.owner, key(1, "not request"), MGT_OWNED_IN_FLIGHT_OR_UNKNOWN);

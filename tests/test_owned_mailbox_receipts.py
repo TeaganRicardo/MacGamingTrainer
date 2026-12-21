@@ -30,8 +30,7 @@ def run() -> None:
             "-module-cache-path", work / "modules", "-o", swift_test, native,
             ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
             ROOT / "Sources/Backend/Mailbox/OwnedMailboxReceiptClient.swift",
-            *[state / name for name in ("BackendFiles.swift", "RuntimeRecovery.swift", "JournalFormat.swift",
-                                         "OwnedMailboxRecovery.swift")],
+            *[state / name for name in ("BackendFiles.swift", "RuntimeRecovery.swift", "JournalFormat.swift")],
             FIXTURES / "Recovery.swift",
         ], check=True, timeout=120)
         subprocess.run([swift_test, work / "journal.json"], check=True, timeout=15)

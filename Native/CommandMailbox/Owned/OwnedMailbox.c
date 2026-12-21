@@ -18,6 +18,8 @@ typedef struct {
 struct MGTOwnedMailbox {
     pthread_mutex_t lock;
     uint64_t hi, lo;
+    size_t start_token_length;
+    unsigned char start_token[MGT_OWNED_LIFETIME_CAPACITY];
     int tainted;
     size_t next;
     RequestKey active;
@@ -56,16 +58,25 @@ static void taint(MGTOwnedMailbox *owner) {
     (void)mgt_mailbox_poison(&owner->slot, owner->hi, owner->lo);
 }
 
-MGTOwnedMailbox *mgt_owned_mailbox_create(uint64_t hi, uint64_t lo, uint32_t producer, uint32_t consumer) {
+static int valid_lifetime(MGTOwnedMailboxLifetime lifetime) {
+    return lifetime.pid > 0 && lifetime.pid <= INT32_MAX && lifetime.start_token != NULL &&
+        lifetime.start_token_length > 0 && lifetime.start_token_length <= MGT_OWNED_LIFETIME_CAPACITY;
+}
+
+MGTOwnedMailbox *mgt_owned_mailbox_create(uint64_t hi, uint64_t lo, uint32_t producer,
+                                          MGTOwnedMailboxLifetime lifetime) {
+    if (!valid_lifetime(lifetime)) return NULL;
     MGTOwnedMailbox *owner = calloc(1, sizeof(*owner));
     if (owner == NULL) return NULL;
-    if (mgt_mailbox_init(&owner->slot, hi, lo, producer, consumer) != MGT_MAILBOX_OK ||
+    if (mgt_mailbox_init(&owner->slot, hi, lo, producer, lifetime.pid) != MGT_MAILBOX_OK ||
         pthread_mutex_init(&owner->lock, NULL) != 0) {
         free(owner);
         return NULL;
     }
     owner->hi = hi;
     owner->lo = lo;
+    owner->start_token_length = lifetime.start_token_length;
+    memcpy(owner->start_token, lifetime.start_token, lifetime.start_token_length);
     return owner;
 }
 
@@ -191,10 +202,12 @@ void mgt_owned_mailbox_taint(MGTOwnedMailbox *owner) {
     pthread_mutex_unlock(&owner->lock);
 }
 
-MGTOwnedMailboxObservation mgt_owned_mailbox_query(MGTOwnedMailbox *owner, MGTOwnedMailboxIdentity key,
-                                                   void *bytes, size_t capacity) {
+MGTOwnedMailboxObservation mgt_owned_mailbox_query(MGTOwnedMailbox *owner, MGTOwnedMailboxLifetime lifetime,
+                                                   MGTOwnedMailboxIdentity key, void *bytes, size_t capacity) {
     MGTOwnedMailboxObservation observed = {0};
-    if (owner == NULL || !valid_key(owner, key)) return observed;
+    if (owner == NULL || !valid_key(owner, key) || !valid_lifetime(lifetime) ||
+        lifetime.pid != owner->slot.target_pid || lifetime.start_token_length != owner->start_token_length ||
+        memcmp(lifetime.start_token, owner->start_token, lifetime.start_token_length) != 0) return observed;
     pthread_mutex_lock(&owner->lock);
     if (!owner->tainted) {
         const Entry *entry = find(owner, key);

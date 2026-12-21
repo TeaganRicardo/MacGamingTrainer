@@ -20,16 +20,34 @@ struct Probe {
         let path = URL(fileURLWithPath: CommandLine.arguments[1])
         let lifetime = ProcessLifetime(pid: 42, identity: "owned-target")
         let codec = JournalFormat.ownedMailboxReceipts(version: 1)
-        let owner = mgt_owned_mailbox_create(.max, 7, 24, 42)!
+        func create(_ target: ProcessLifetime) -> OpaquePointer {
+            Array(target.nativeReceiptStartToken!.utf8).withUnsafeBytes {
+                mgt_owned_mailbox_create(.max, 7, 24,
+                    .init(pid: UInt32(target.pid), start_token: $0.baseAddress, start_token_length: $0.count))!
+            }
+        }
+        let owner = create(lifetime)
         defer { mgt_owned_mailbox_destroy(owner) }
         let key = OwnedMailboxReceiptKey(generationHigh: .max, generationLow: 7, sequence: 1,
                                           requestID: "e\u{301}")!
+        let invalid = path.deletingLastPathComponent().appendingPathComponent("invalid")
+        let invalidBegin = RuntimeRecoveryJournal(path: invalid.appendingPathComponent("journal.json"), codec: codec)
+        for (target, method) in [(ProcessLifetime(pid: 0, identity: lifetime.identity), "write"),
+                                 (ProcessLifetime(pid: -1, identity: lifetime.identity), "write"),
+                                 (ProcessLifetime(pid: 42, identity: nil), "write"),
+                                 (lifetime, "")] {
+            do {
+                _ = try invalidBegin.beginOwnedMailbox(target, method: method, key: key)
+                fatalError("invalid binding was persisted")
+            } catch RecoveryFailure.unknown {}
+            expect(!FileManager.default.fileExists(atPath: invalid.path))
+        }
         let sender = RuntimeRecoveryJournal(path: path, codec: codec)
         let request = try sender.beginOwnedMailbox(lifetime, method: "synthetic-write", key: key)
         let payload = Data([0, 14, 255, 1])
-        func submit(_ key: OwnedMailboxReceiptKey, _ payload: Data) -> Int32 {
+        func submit(_ key: OwnedMailboxReceiptKey, _ payload: Data, to selected: OpaquePointer? = nil) -> Int32 {
             withIdentity(key) { identity in
-                payload.withUnsafeBytes { mgt_owned_mailbox_submit(owner, identity, $0.baseAddress, $0.count) }
+                payload.withUnsafeBytes { mgt_owned_mailbox_submit(selected ?? owner, identity, $0.baseAddress, $0.count) }
             }
         }
         expect(submit(key, payload) == MGT_MAILBOX_OK.rawValue)
@@ -49,11 +67,11 @@ struct Probe {
         try check(.inFlightOrUnknown)
         let replacement = ProcessLifetime(pid: lifetime.pid, identity: "new-target")
         for other in [replacement, .init(pid: lifetime.pid, identity: nil), .init(pid: 3, identity: lifetime.identity)] {
-            try expect(observer.queryOwnedMailbox(other, requestID: key.requestID) { _ in
+            try expect(observer.queryOwnedMailbox(other, requestID: key.requestID) { _, _ in
                 fatalError("queried an unverified or replaced lifetime")
             } == .inFlightOrUnknown)
         }
-        try expect(observer.queryOwnedMailbox(lifetime, requestID: "é") { _ in
+        try expect(observer.queryOwnedMailbox(lifetime, requestID: "é") { _, _ in
             fatalError("queried a canonically equal but byte-distinct identity")
         } == .inFlightOrUnknown)
         let wrongGeneration = OwnedMailboxReceiptKey(generationHigh: key.generationHigh, generationLow: 8,
@@ -62,7 +80,22 @@ struct Probe {
                                              sequence: 1, requestID: "é")!
         let wrongSequence = OwnedMailboxReceiptKey(generationHigh: key.generationHigh, generationLow: key.generationLow,
                                                    sequence: .max, requestID: key.requestID)!
-        for other in [wrongGeneration, wrongID, wrongSequence] { expect(client.query(other) == .inFlightOrUnknown) }
+        for other in [wrongGeneration, wrongID, wrongSequence] { expect(client.query(other, lifetime) == .inFlightOrUnknown) }
+
+        for other in [replacement, ProcessLifetime(pid: 43, identity: lifetime.identity)] {
+            let another = create(other)
+            defer { mgt_owned_mailbox_destroy(another) }
+            let distinct = Data([207, 61])
+            expect(submit(key, distinct, to: another) == MGT_MAILBOX_OK.rawValue)
+            expect(mgt_owned_mailbox_dispatch(another, { req, _ in
+                .init(outcome: MGT_MAILBOX_SUCCESS, status: 0, bytes: req.source, length: req.length,
+                      classified_refusal: 0)
+            }, nil) == MGT_MAILBOX_OK.rawValue)
+            let otherClient = OwnedMailboxReceiptClient(owner: another)
+            expect(otherClient.query(key, other) == .completedOK(distinct))
+            try expect(observer.queryOwnedMailbox(lifetime, requestID: key.requestID, query: otherClient.query)
+                       == .inFlightOrUnknown)
+        }
 
         var calls = 0
         let dispatch = withUnsafeMutablePointer(to: &calls) { calls in
@@ -81,12 +114,12 @@ struct Probe {
         try check(.completedOK(payload))
 
         // A later journal change to an internal unknown marker wins over evidence.
-        let changed = try observer.queryOwnedMailbox(lifetime, requestID: key.requestID) { lookUp in
+        let changed = try observer.queryOwnedMailbox(lifetime, requestID: key.requestID) { lookUp, target in
             try expect(sender.finish(request, outcome: .unknown, receipt: ["reason": "internal corruption"]))
-            return client.query(lookUp)
+            return client.query(lookUp, target)
         }
         expect(changed == .inFlightOrUnknown)
-        try expect(observer.queryOwnedMailbox(lifetime, requestID: key.requestID) { _ in
+        try expect(observer.queryOwnedMailbox(lifetime, requestID: key.requestID) { _, _ in
             fatalError("queried a classified internal unknown")
         } == .inFlightOrUnknown)
 
@@ -98,7 +131,7 @@ struct Probe {
         let legacyPath = path.deletingLastPathComponent().appendingPathComponent("legacy.json")
         let legacy = RuntimeRecoveryJournal(path: legacyPath, codec: JournalFormat.receipts(version: 1))
         _ = try legacy.begin(lifetime, method: "bootstrap", requestID: key.requestID)
-        try expect(legacy.queryOwnedMailbox(lifetime, requestID: key.requestID) { _ in
+        try expect(legacy.queryOwnedMailbox(lifetime, requestID: key.requestID) { _, _ in
             fatalError("queried a bootstrap marker")
         } == .inFlightOrUnknown)
         do {
@@ -109,7 +142,7 @@ struct Probe {
         let readOnlyPath = path.deletingLastPathComponent().appendingPathComponent("bootstrap.json")
         let readOnly = RuntimeRecoveryJournal(path: readOnlyPath, codec: codec)
         _ = try readOnly.begin(lifetime, method: "bootstrap", requestID: key.requestID)
-        try expect(readOnly.queryOwnedMailbox(lifetime, requestID: key.requestID) { _ in
+        try expect(readOnly.queryOwnedMailbox(lifetime, requestID: key.requestID) { _, _ in
             fatalError("queried an unbound bootstrap marker using the owned codec")
         } == .inFlightOrUnknown)
 
@@ -120,13 +153,13 @@ struct Probe {
             .init(outcome: MGT_MAILBOX_ERROR, status: -1000, bytes: req.source, length: req.length,
                   classified_refusal: 1)
         }, nil) == MGT_MAILBOX_OK.rawValue)
-        expect(client.query(next) == .completedError(status: -1000, detail: refused))
+        expect(client.query(next, lifetime) == .completedError(status: -1000, detail: refused))
         expect(withIdentity(next) { mgt_owned_mailbox_acknowledge(owner, $0) } == MGT_MAILBOX_OK.rawValue)
         let cancelled = OwnedMailboxReceiptKey(generationHigh: .max, generationLow: 7, sequence: .max,
                                                requestID: "third")!
         expect(submit(cancelled, Data([5])) == MGT_MAILBOX_OK.rawValue)
         expect(withIdentity(cancelled) { mgt_owned_mailbox_cancel(owner, $0) } == MGT_MAILBOX_OK.rawValue)
-        expect(client.query(cancelled) == .notClaimedProven)
+        expect(client.query(cancelled, lifetime) == .notClaimedProven)
         expect(mgt_owned_mailbox_dispatch(owner, { _, _ in fatalError("replayed cancelled native work") },
                                           nil) == MGT_MAILBOX_EMPTY.rawValue)
         print("owned_mailbox_recovery_ok")
