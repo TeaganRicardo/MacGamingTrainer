@@ -593,13 +593,34 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
         f" native_completion={native_completion}"
         if process.returncode == 0 and marker and stdout and marker in stdout.splitlines() else ""
     )
-    print(f"macos_fixture_watchdog_done {budget.describe()} elapsed={elapsed:.1f}s "
-          f"returncode={process.returncode}{step}{completion}", flush=True)
+    _watchdog_record(f"macos_fixture_watchdog_done {budget.describe()} elapsed={elapsed:.1f}s "
+                     f"returncode={process.returncode}{step}{completion}")
     _record_timing(budget, elapsed, "completed", env)
     result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     if check:
         result.check_returncode()
     return result
+
+
+def _watchdog_record(line: str) -> None:
+    print(line, flush=True)
+    path = os.environ.get("MGT_TEST_WATCHDOG_RECEIPT")
+    if not path or sys.stdout is not sys.__stdout__:
+        return
+    try:
+        # Keep the same boundary as hosted stdout: tests may capture their own
+        # watchdog unit-test transcripts rather than report them as coverage.
+        # No test inputs or child output enter the receipt. An absent capture
+        # never changes the watchdog or test outcome.
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND), "a", encoding="utf-8") as witness:
+            if os.fstat(witness.fileno()).st_size + len(line.encode("utf-8")) + 1 > 256 * 1024:
+                raise OSError("watchdog evidence exceeds its bound")
+            witness.write(line + "\n")
+    except OSError:
+        try:
+            Path(path).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def launch_fixture(argv: Sequence[str | FixtureWorker], *, journey: str,
@@ -613,6 +634,6 @@ def launch_fixture(argv: Sequence[str | FixtureWorker], *, journey: str,
     # A caller may name an existing wrapper boundary, independent of the
     # driver's own progress marker. It does not establish what ran inside the child.
     step = f" wrapper_step={wrapper_step}" if wrapper_step is not None else ""
-    print(f"macos_fixture_watchdog_start {budget.describe()}{step}", flush=True)
+    _watchdog_record(f"macos_fixture_watchdog_start {budget.describe()}{step}")
     return run_watchdog(argv, budget=budget, environ=environ, phase_file=phase_file,
                         wrapper_step=wrapper_step, diagnostics=diagnostics, **kwargs)
