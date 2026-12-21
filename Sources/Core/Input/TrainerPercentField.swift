@@ -69,8 +69,10 @@ package struct TrainerPercentField: Sendable {
         guard unit == .factor, let number = raw as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         let factor = number.doubleValue
-        guard factor.isFinite, factor >= NSDecimalNumber(decimal: bounds.lowerBound).doubleValue / 100,
-              factor <= NSDecimalNumber(decimal: bounds.upperBound).doubleValue / 100 else { return nil }
+        guard factor.isFinite,
+              let lower = Double(Self.decimalText(bounds.lowerBound / 100)),
+              let upper = Double(Self.decimalText(bounds.upperBound / 100)),
+              factor >= lower, factor <= upper else { return nil }
         return factor
     }
 
