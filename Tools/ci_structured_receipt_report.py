@@ -10,16 +10,20 @@ import argparse
 import ast
 import base64
 from collections import Counter
+from contextlib import suppress
 from functools import cache
 from hashlib import sha256
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import re
+import selectors
+import signal
 import stat
 import subprocess
 import tempfile
-from threading import Event, Timer
+from time import monotonic
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 from zlib import error as DeflateError
 
@@ -340,32 +344,45 @@ def normalize_receipt(receipt, run, job, platform, ref, checkout, raw, gh, numbe
 
 
 def read_download(command, *, limit=ZIP_LIMIT, timeout=60):
-    """Cap transport bytes before allocating or caching the ZIP."""
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0) as proc:
-        expired = Event()
-
-        def stop():
-            expired.set()
-            proc.kill()
-
-        timer = Timer(timeout, stop)
-        timer.start()
-        try:
-            assert proc.stdout is not None
-            data = bytearray()
+    """Bound downloaded bytes and time, including a child holding stdout."""
+    proc = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        bufsize=0,
+        start_new_session=True,
+    )
+    deadline = monotonic() + timeout
+    data = bytearray()
+    completed = False
+    try:
+        assert proc.stdout is not None
+        with selectors.DefaultSelector() as ready:
+            ready.register(proc.stdout, selectors.EVENT_READ)
             while len(data) <= limit:
-                chunk = proc.stdout.read(limit + 1 - len(data))
+                remaining = deadline - monotonic()
+                require(remaining > 0 and ready.select(remaining), "receipt download timed out")
+                chunk = os.read(proc.stdout.fileno(), min(65536, limit + 1 - len(data)))
                 if not chunk:
                     break
                 data.extend(chunk)
-            if len(data) > limit:
-                proc.kill()
-                raise history.NotEquivalent("receipt download exceeds its size limit")
-            status = proc.wait()
-        finally:
-            timer.cancel()
-        require(not expired.is_set() and status == 0 and data, "receipt download failed or timed out")
+        require(len(data) <= limit, "receipt download exceeds its size limit")
+        status = proc.wait(timeout=max(0, deadline - monotonic()))
+        completed = True
+        require(status == 0 and data, "receipt download failed")
         return bytes(data)
+    except subprocess.TimeoutExpired as error:
+        raise history.NotEquivalent("receipt download timed out") from error
+    finally:
+        if not completed:
+            # Only this download owns the separate session/process group. Its
+            # helpers cannot keep the inherited pipe or caller waiting.
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            with suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=1)
+        if proc.stdout is not None:
+            proc.stdout.close()
 
 
 class GitHub(history.GitHub):
