@@ -26,21 +26,28 @@ PACKAGE_APP="${ROOT}/Tools/package_app.py"
 # --typecheck uses the same product metadata and Swift compiler preflight as
 # the distributable build, but never emits a binary, signs, or publishes a
 # package. It is not release verification.
-BUILD_MODE=full
+# SwiftPM provides the normal distributable Host and Worker products.
+BUILD_MODE=swiftpm
 if [[ "${1:-}" == "--typecheck" ]]; then
     BUILD_MODE=typecheck
     shift
 fi
 DEVELOPMENT_WORKER=0
 WORKER_ARGS=()
-if [[ "${1:-}" == "--swiftpm" && "$BUILD_MODE" == "full" ]]; then
-    BUILD_MODE=swiftpm
+if [[ "${1:-}" == "--swiftpm" && "$BUILD_MODE" == "swiftpm" ]]; then
+    # Retain the original explicit SwiftPM spelling for existing callers.
+    shift
+elif [[ "${1:-}" == "--direct" && "$BUILD_MODE" == "swiftpm" ]]; then
+    BUILD_MODE=full
     shift
 elif [[ "${1:-}" == "--development-worker" ]]; then
+    # The development Host and disposable worker overrides retain their existing build path.
+    [[ "$BUILD_MODE" == "typecheck" ]] || BUILD_MODE=full
     DEVELOPMENT_WORKER=1
     shift
 elif [[ "${1:-}" == "--swift-worker" ]]; then
     [[ -n "${2:-}" && "$2" != -* ]] || { echo "--swift-worker requires a module ID." >&2; exit 2; }
+    [[ "$BUILD_MODE" == "typecheck" ]] || BUILD_MODE=full
     WORKER_ARGS=(--swift-worker "$2")
     shift 2
 fi
@@ -50,7 +57,7 @@ BUILD_SELECTION="${1:-all}"
 [[ "$BUILD_SELECTION" != "--all" ]] || BUILD_SELECTION="all"
 if [[ $# -gt 1 || "$BUILD_SELECTION" == --* ]]; then
     echo "Usage: ./build.sh [--typecheck] [--development-worker|--swift-worker ID] [--all|game-id]" >&2
-    echo "       ./build.sh --swiftpm [--all|game-id]" >&2
+    echo "       ./build.sh --swiftpm|--direct [--all|game-id]" >&2
     exit 2
 fi
 

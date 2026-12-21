@@ -382,6 +382,12 @@ def check_scenarios(root: Path) -> None:
         commit()
         unified = ci_plan(linux_change, root, macos=True)
         assert unified["app"] and unified["diagnostics"] == [] and unified["scopes"] == ["core", "alpha", "beta"]
+        prior_wrapper = git("rev-parse", "HEAD")
+        write("build.sh", "echo package\n")
+        commit()
+        wrapper = ci_plan(prior_wrapper, root, macos=True)
+        assert wrapper["app"] and wrapper["diagnostics"] == ["alpha", "beta"]
+        assert wrapper["scopes"] == ["core", "alpha", "beta"]
     with patch.dict(os.environ, {"MGT_CI_FULL": "0", "GITHUB_EVENT_NAME": "push"}):
         assert ci_plan(linux_change, root, macos=True)["diagnostics"] == ["alpha", "beta"]
     for event in ("pull_request", "workflow_dispatch", "schedule"):

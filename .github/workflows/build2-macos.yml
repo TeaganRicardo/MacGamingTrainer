@@ -87,7 +87,6 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       DIAGNOSTICS_JSON: ${{ needs.scope.outputs.diagnostics }}
-      MGT_PARALLEL_SWIFT_WORKERS: "1"
     steps:
       - &checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -108,58 +107,29 @@ jobs:
         name: Install Lua 5.2
         run: bash Tools/ci_prerequisites/lua52.sh
 
-      # Each entry is keyed by its exact inputs and toolchain, so any earlier cache
-      # is safe to start from. Only main saves one; pull requests restore it.
-      - name: Restore compiled App Swift code
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/app-swift-cache
-          key: mgt-app-swift-v1-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: mgt-app-swift-v1-${{ runner.arch }}-
-
       - name: Build unified and planned diagnostic Apps
-        id: build-apps
         shell: bash
         run: |
           started=$SECONDS
-          export MGT_BUILD_SWIFT_CACHE_DIR="$RUNNER_TEMP/app-swift-cache"
           export MGT_BUILD_APP_ASSET_CACHE_DIR="$RUNNER_TEMP/app-asset-cache"
-          build_log="$RUNNER_TEMP/app-build.log"
-          : > "$build_log"
-          touch "$RUNNER_TEMP/app-build-started"
-          summarize() {
-            echo "App build(s), verification and archive: $((SECONDS-started))s"
-            awk '$1 == "MGT_SWIFT_BUILD_CACHE" { count[$2]++ }
-                 END { printf "Swift build cache: %d hits, %d misses\n", count["hit"], count["miss"] }' "$build_log"
+          trap 'echo "App build(s), verification and archive: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          build_and_verify() {
+            local selection="$1" archive="$2" build_log="$RUNNER_TEMP/app-build-$1.log"
+            if [ "$selection" = all ]; then
+              ./build.sh | tee "$build_log"
+            else
+              ./build.sh "$selection" | tee "$build_log"
+            fi
+            grep -F "MGT_BUILD_TIMING mode=swiftpm selection=$selection phase=swift-optimized-frontend " "$build_log"
+            # Verify a fresh extraction of the ZIP; the upload uses this file unchanged.
+            python3 Tools/verify_module_build.py "$selection" --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
+            shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
           }
-          trap 'summarize >> "$GITHUB_STEP_SUMMARY"' EXIT
-          ./build.sh --all | tee -a "$build_log"
-          # Verify a fresh extraction of the ZIP; the next step uploads this file unchanged.
-          archive="$RUNNER_TEMP/MacGamingTrainer.zip"
-          python3 Tools/verify_module_build.py all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
-          shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
+          build_and_verify all "$RUNNER_TEMP/MacGamingTrainer.zip"
           for game in $(jq -r '.[]' <<< "$DIAGNOSTICS_JSON"); do
             echo "==> Diagnostic App ($game)"
-            ./build.sh "$game" | tee -a "$build_log"
-            diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$game.zip"
-            python3 Tools/verify_module_build.py "$game" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
-            shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
+            build_and_verify "$game" "$RUNNER_TEMP/MacGamingTrainer-$game.zip"
           done
-          if grep -q '^MGT_SWIFT_BUILD_CACHE miss ' "$build_log"; then
-            echo "updated=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - &drop_unused_app_swift
-        name: Drop compiled App Swift code that this build did not use
-        if: github.ref == 'refs/heads/main' && steps.build-apps.outputs.updated == 'true'
-        run: find "$RUNNER_TEMP/app-swift-cache" -mindepth 1 -maxdepth 1 ! -newer "$RUNNER_TEMP/app-build-started" -exec rm -rf {} +
-
-      - name: Save compiled App Swift code
-        if: github.ref == 'refs/heads/main' && steps.build-apps.outputs.updated == 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/app-swift-cache
-          key: mgt-app-swift-v1-${{ runner.arch }}-${{ github.sha }}
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.event_name == 'push' || env.MGT_CI_FULL == '1'
@@ -185,42 +155,17 @@ jobs:
       - *python
       - *restore_lua
       - *install_lua
-      # A scoped push can change a worker without rebuilding the unified App.
-      # Keep the three diagnostic caches independent, seeded from a full build.
-      - name: Restore compiled diagnostic Swift code
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/app-swift-cache
-          key: &diagnostic_swift_key mgt-diagnostic-swift-v1-${{ runner.arch }}-${{ matrix.game }}-${{ github.sha }}
-          restore-keys: |
-            mgt-diagnostic-swift-v1-${{ runner.arch }}-${{ matrix.game }}-
-            mgt-app-swift-v1-${{ runner.arch }}-
-
       - name: Build and verify diagnostic App
-        id: build-apps
         shell: bash
         run: |
           # shellcheck disable=SC2034 # read by the trap
           started=$SECONDS
-          export MGT_BUILD_SWIFT_CACHE_DIR="$RUNNER_TEMP/app-swift-cache"
           trap 'echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
-          touch "$RUNNER_TEMP/app-build-started"
           ./build.sh "$MGT_DIAGNOSTIC_GAME" | tee "$RUNNER_TEMP/app-build.log"
-          if grep -q '^MGT_SWIFT_BUILD_CACHE miss ' "$RUNNER_TEMP/app-build.log"; then
-            echo "updated=true" >> "$GITHUB_OUTPUT"
-          fi
+          grep -F "MGT_BUILD_TIMING mode=swiftpm selection=$MGT_DIAGNOSTIC_GAME phase=swift-optimized-frontend " "$RUNNER_TEMP/app-build.log"
           diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$MGT_DIAGNOSTIC_GAME.zip"
-          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
+          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
           shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
-
-      - *drop_unused_app_swift
-
-      - name: Save compiled diagnostic Swift code
-        if: github.ref == 'refs/heads/main' && steps.build-apps.outputs.updated == 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/app-swift-cache
-          key: *diagnostic_swift_key
 
   tests:
     name: tests (${{ matrix.job.name }})

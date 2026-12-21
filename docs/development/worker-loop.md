@@ -57,15 +57,15 @@ cancelled attempts are not successful test durations.
 
 On 2026-12-21 (UTC), both build paths used the same clean detached source revision:
 [`13f1a13cd39023a363745f539f8f2d42fa63628f`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/13f1a13cd39023a363745f539f8f2d42fa63628f).
-The comparison used one Apple-silicon Mac, Xcode 27.3 (27C47), macOS SDK 27.3 and separate output directories. For each selection, run `./build.sh <selection>` and `./build.sh --swiftpm <selection>` with distinct `MGT_BUILD_OUTPUT_DIR` values. Use `all`, `hades2`, `hades`, `deadcells` or `dave_the_diver` as the selection.
+The comparison used one Apple-silicon Mac, Xcode 27.3 (27C47), macOS SDK 27.3 and separate output directories. At the measured revision, the commands were `./build.sh <selection>` (direct) and `./build.sh --swiftpm <selection>`. To repeat after the switch, use `./build.sh --direct <selection>` and `./build.sh <selection>` with distinct `MGT_BUILD_OUTPUT_DIR` values. Use `all`, `hades2`, `hades`, `deadcells` or `dave_the_diver` as the selection.
 
 Each ZIP was created and checked from a fresh extraction by
 [`Tools/verify_module_build.py`](../../Tools/verify_module_build.py), using
 `--dist-dir`, `--archive`, `--linked-sdk 27.3`, `--require-python-free` and
 `--require-lldb-free`. Each archive was then independently extracted and verified with
 `codesign --verify --deep --strict --all-architectures`. These are ad-hoc signatures;
-neither Developer ID nor notarization was tested. No executable was launched and
-no worker-probe flag was used.
+neither Developer ID nor notarization was tested. This static pass launched no
+executables; see the separate offline run below.
 
 | Selection | Direct ZIP | SwiftPM ZIP | Byte-matched non-Mach-O files per ZIP | Mach-O files per ZIP |
 | --- | --- | --- | ---: | ---: |
@@ -106,14 +106,33 @@ dave_the_diver-direct.zip  d8a78b7118b434a417c1abddbaf50f749abbf11f10b2a8f118791
 dave_the_diver-swiftpm.zip 3ab48bd1f6f92a41704c1425cdb7978a138d285280424a0579839b7d465d3412
 ```
 
-This is local same-SHA evidence. The separate
-[hosted App receipt](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50695905811/job/156433714030)
-verified a four-module **direct** ZIP on SDK 27.2; it is not a SwiftPM pair.
+### Offline startup of the original ten ZIPs
+
+A separate local run on Apple silicon (macOS 27.3) matched every original ZIP to
+the SHA-256 above before each check and did not rewrite the archives. The existing
+`verify_archive(..., probe_local_swift_workers=True)` freshly extracted and
+verified each ZIP, then started **16 packaged Worker instances** (four in each
+unified archive and one in each diagnostic archive). Each returned the selected
+module and supported protocol in `hello` and exited successfully within the
+2-second wait after stdin closed. It received no other request.
+
+For the Host check, all **10 signed Apps** opened a main window from a separate
+fresh extraction in a disposable home. Each kept its expected initially selected
+Worker running (Hades II for the unified App; the selected module for each
+diagnostic App) and returned exit code 0 after a normal macOS quit. No selected
+Worker remained after quit; all temporary case homes were removed. No game
+was running during the checks. The recorded load metadata differences did not
+prevent these offline starts and exits. They remain differences, not evidence
+of live-game, Developer ID, notarization or byte-for-byte equivalence.
+
+The separate [historical hosted App receipt](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50695905811/job/156433714030)
+verified only a four-module **direct** ZIP on SDK 27.2. The macOS CI App job now
+requires the SwiftPM build phase and strictly verifies fresh extractions with a
+Worker hello/exit check for the unified App and every planned diagnostic. A
+`build.sh` pull request plans all four diagnostics with the unified App.
 [Issue #1744](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1744)
-remains open. Runtime acceptance for the SwiftPM packages has not been run,
-the link metadata differences remain to be resolved or explicitly accepted,
-and the default is still the direct builder. This comparison does not retire
-the remaining custom compiler paths or establish CI time savings.
+remains open for remaining custom compiler/test paths. This comparison does
+not establish CI time savings.
 
 ## Reproduce the offline run
 

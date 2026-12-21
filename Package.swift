@@ -31,7 +31,10 @@ func read<T: Decodable>(_ path: String) throws -> T {
 let config: ProductConfig = try read("app.json")
 let environment = ProcessInfo.processInfo.environment
 let selection = environment["MGT_SWIFTPM_MODULES"]?.components(separatedBy: ",")
-let includeReference = selection == nil || selection == ["reference_fixture"]
+// An indexed packaging selection names an installed module. The same ID without
+// packaging inputs still selects the built-in portable Reference test slice.
+let portableReference = selection == ["reference_fixture"] && environment["MGT_SWIFTPM_SOURCES"] == nil
+let includeReference = (selection == nil && !config.modules.contains("reference_fixture")) || portableReference
 // Dedicated offline contract selection; the colon cannot name a product module.
 let includeHades2PreferenceTests = selection == [":test-hades2-preferences"]
 let includeHadesPreferenceTests = selection == [":test-hades-preferences"]
@@ -39,7 +42,7 @@ let includeDeadCellsPreferenceTests = selection == [":test-deadcells-preferences
 let includeDaveOfflineSaveTests = selection == [":test-dave-offline-saves"]
 let offlineModuleTests = includeHadesPreferenceTests || includeHades2PreferenceTests
     || includeDeadCellsPreferenceTests || includeDaveOfflineSaveTests
-let ids = selection == ["reference_fixture"] || offlineModuleTests ? [] : (selection ?? config.modules)
+let ids = portableReference || offlineModuleTests ? [] : (selection ?? config.modules)
 let games: [Game] = try ids.map { id in
     // The packaging wrapper can build any valid standalone module, not only the unified selection.
     precondition(id.range(of: #"\A[a-z][a-z0-9_]{0,63}\z"#, options: .regularExpression) != nil,
