@@ -13,13 +13,17 @@ static struct {
     bool bound;
     Class *dataManager;
     Class *drItems, *drIngredients, *drFarmCrop, *ingredientsSave;
+    Class *ingStorage, *ingData;
     size_t dmIngDic, dmItemDic, dmCropDic, dmTextDic, dmPreTextDic;
     size_t ingTid, ingType, ingNameId, ingIsUse;
     size_t itemTid, itemTextId, itemType, itemCat, itemDataId, itemMaxStack, itemDlc;
     size_t cropIngId;
+    size_t storageDicOff, ingDataMaskOff;
     const Method *saveIngDic;
     const Method *saveInvCount, *saveInvAdd, *saveInvRemove;
     const Method *ingGetCount, *ingSetCount;
+    const Method *storageAdd, *ingDataGetCount, *ingDataSetCount, *ingDataUpdateSave;
+    int32_t placeMain;
 } daveLiveItems;
 
 static bool daveFieldOffset(Class *cls, const char *name, size_t *out) {
@@ -46,10 +50,23 @@ static const Method *daveFindMethodByNameAndArity(Class *owner, const char *name
     return NULL;
 }
 
-static Object *daveDataManagerInstance(void) {
-    if (!daveLiveItems.dataManager || !engine.class_get_parent || !engine.field_static_get_value) return NULL;
-    Class *parent = engine.class_get_parent(daveLiveItems.dataManager);
+static Object *daveSingletonInstance(Class *cls) {
+    if (!cls || !engine.class_get_parent) return NULL;
+    Class *parent = engine.class_get_parent(cls);
     if (!parent) return NULL;
+    // Try get_Instance / get_instance property first (supports Singleton<T> and SingletonNoMono<T>).
+    const Method *hasInst = daveFindMethodByNameAndArity(parent, "get_hasInstance", true, 0, NULL);
+    bool canCall = true;
+    if (hasInst) canCall = flag(NULL, hasInst, true);
+    if (canCall) {
+        const Method *getter = daveFindMethodByNameAndArity(parent, "get_Instance", true, 0, NULL);
+        if (!getter) getter = daveFindMethodByNameAndArity(parent, "get_instance", true, 0, NULL);
+        if (getter) {
+            Object *inst = call(getter, NULL, NULL);
+            if (inst) return inst;
+        }
+    }
+    if (!engine.field_static_get_value) return NULL;
     static const char *const names[] = {"instance", "_instance", "m_Instance", "s_Instance", "Instance", NULL};
     for (int i = 0; names[i]; ++i) {
         Field *f = engine.class_get_field_from_name(parent, names[i]);
@@ -60,6 +77,14 @@ static Object *daveDataManagerInstance(void) {
         }
     }
     return NULL;
+}
+
+static Object *daveDataManagerInstance(void) {
+    return daveSingletonInstance(daveLiveItems.dataManager);
+}
+
+static Object *daveIngredientsStorageInstance(void) {
+    return daveSingletonInstance(daveLiveItems.ingStorage);
 }
 
 static Object *daveLiveSaveData(void) {
@@ -297,6 +322,49 @@ static bool daveCaseContains(const char *haystack, const char *needle) {
     return false;
 }
 
+static Object *daveFindStorageIngredientEntry(Object *storage, int32_t ingId) {
+    if (!storage || !daveLiveItems.storageDicOff) return NULL;
+    void *dict = daveReadPtr(storage, daveLiveItems.storageDicOff);
+    const uint8_t *base = NULL;
+    int32_t arrLen = 0, count = 0;
+    if (!daveDictLayout(dict, &base, &arrLen, &count)) return NULL;
+    int seen = 0;
+    for (int32_t i = 0; i < arrLen && seen < count; ++i) {
+        const uint8_t *entry = base + (size_t)i * 24;
+        int32_t hc = daveReadI32(entry, 0);
+        int32_t key = daveReadI32(entry, 8);
+        void *val = daveReadPtr(entry, 16);
+        if (hc >= 0 && val) {
+            ++seen;
+            if (key == ingId) {
+                Object *obj = (Object *)val;
+                return (daveLiveItems.ingData && engine.object_get_class(obj) == daveLiveItems.ingData)
+                    ? obj : NULL;
+            }
+        }
+    }
+    return NULL;
+}
+
+static bool daveInvokeIngDataGetCount(Object *ingData, int32_t place, int32_t *out) {
+    if (!ingData || !daveLiveItems.ingDataGetCount || !out) return false;
+    void *args[] = {&place};
+    Exception *ex = NULL;
+    Object *box = engine.runtime_invoke(daveLiveItems.ingDataGetCount, ingData, args, &ex);
+    void *raw = (!ex && box) ? engine.object_unbox(box) : NULL;
+    if (!raw) return false;
+    memcpy(out, raw, sizeof(*out));
+    return true;
+}
+
+static bool daveInvokeIngDataSetCount(Object *ingData, int32_t place, int32_t count) {
+    if (!ingData || !daveLiveItems.ingDataSetCount) return false;
+    void *args[] = {&place, &count};
+    Exception *ex = NULL;
+    engine.runtime_invoke(daveLiveItems.ingDataSetCount, ingData, args, &ex);
+    return ex == NULL;
+}
+
 static Object *daveFindIngredientEntry(Object *save, int32_t ingId) {
     if (!save || !daveLiveItems.saveIngDic) return NULL;
     Object *dict = call(daveLiveItems.saveIngDic, save, NULL);
@@ -373,7 +441,7 @@ static int daveLiveListItems(const char *groupFilter, const char *searchFilter,
     }
 
     // 2. Scan genuine DR.Items once to build ItemDataID -> ItemTextID (preferring ItemType==4).
-    enum { MAX_NAME_MAP = 1024 };
+    enum { MAX_NAME_MAP = 2048 };
     DaveNameMap *nameMap = calloc(MAX_NAME_MAP, sizeof(*nameMap));
     int nameCount = 0;
     if (!nameMap) { free(textTable); return -1; }
@@ -413,8 +481,9 @@ static int daveLiveListItems(const char *groupFilter, const char *searchFilter,
     }
 
     // 3. Emit ingredients with resolved names and live counts.
+    Object *storage = daveIngredientsStorageInstance();
     int written = 0;
-    int32_t linkedIngIds[1024];
+    int32_t linkedIngIds[2048];
     int linkedIngCount = 0;
     if (daveDictLayout(ingDic, &base, &arrLen, &count)) {
         int seen = 0;
@@ -427,9 +496,11 @@ static int daveLiveListItems(const char *groupFilter, const char *searchFilter,
             int32_t tid = daveReadI32(val, daveLiveItems.ingTid);
             int32_t itype = daveReadI32(val, daveLiveItems.ingType);
             bool isUse = daveReadBool(val, daveLiveItems.ingIsUse);
+            if (linkedIngCount < 2048) linkedIngIds[linkedIngCount++] = tid;
+            // IngredientsStorage.Add itself rejects ingredients where IsUse != 1.
+            if (!isUse) continue;
             bool isDlc = tid >= 400000000;
             bool hasCrop = daveContainsInt(cropIngIds, cropCount, tid);
-            if (linkedIngCount < 1024) linkedIngIds[linkedIngCount++] = tid;
 
             const char *textId = NULL;
             void *textObj = NULL;
@@ -440,12 +511,25 @@ static int daveLiveListItems(const char *groupFilter, const char *searchFilter,
                 textObj = daveReadPtr(val, daveLiveItems.ingNameId);
                 textId = daveReadIl2CppString(textObj, textArena, sizeof(textArena), &arenaPos);
             }
-            const char *grp = daveIngredientGroup(itype, isDlc, hasCrop, textId);
-            if (groupFilter && strcmp(grp, groupFilter) != 0) continue;
             const char *nameEn = "", *nameZh = "";
             daveResolveBilingualNames(textTable, textClassCache, &textClassCount, 64,
                                       textId, textArena, sizeof(textArena), &arenaPos,
                                       &nameEn, &nameZh);
+            // If DR.Items text ID had no localized text, fall back to DR.Ingredients.NameID.
+            if (!nameEn[0] && !nameZh[0]) {
+                void *ingNameObj = daveReadPtr(val, daveLiveItems.ingNameId);
+                const char *ingTextId = daveReadIl2CppString(ingNameObj, textArena, sizeof(textArena), &arenaPos);
+                if (ingTextId[0] && (!textId || strcmp(ingTextId, textId) != 0)) {
+                    daveResolveBilingualNames(textTable, textClassCache, &textClassCount, 64,
+                                              ingTextId, textArena, sizeof(textArena), &arenaPos,
+                                              &nameEn, &nameZh);
+                    if (nameEn[0] || nameZh[0]) textId = ingTextId;
+                }
+            }
+            // Skip unnamed internal/placeholder rows with no text ID or localized name.
+            if (!nameEn[0] && !nameZh[0] && (!textId || !textId[0])) continue;
+            const char *grp = daveIngredientGroup(itype, isDlc, hasCrop, textId);
+            if (groupFilter && strcmp(grp, groupFilter) != 0) continue;
             if (searchFilter && !daveCaseContains(nameEn, searchFilter) &&
                 !daveCaseContains(nameZh, searchFilter) && !daveCaseContains(textId, searchFilter)) {
                 char idBuf[24];
@@ -453,9 +537,14 @@ static int daveLiveListItems(const char *groupFilter, const char *searchFilter,
                 if (!strstr(idBuf, searchFilter)) continue;
             }
             int32_t liveCount = 0;
-            Object *ingEntry = daveFindIngredientEntry(save, tid);
-            if (ingEntry && daveLiveItems.ingGetCount) {
-                integerProperty(ingEntry, daveLiveItems.ingGetCount, &liveCount);
+            Object *storageEntry = storage ? daveFindStorageIngredientEntry(storage, tid) : NULL;
+            if (storageEntry && daveInvokeIngDataGetCount(storageEntry, daveLiveItems.placeMain, &liveCount)) {
+                // Live Main Store inventory count from IngredientsStorage.
+            } else {
+                Object *ingEntry = daveFindIngredientEntry(save, tid);
+                if (ingEntry && daveLiveItems.ingGetCount) {
+                    integerProperty(ingEntry, daveLiveItems.ingGetCount, &liveCount);
+                }
             }
             out[written++] = (DaveItemEntry){
                 .item_id = tid,
@@ -498,6 +587,8 @@ static int daveLiveListItems(const char *groupFilter, const char *searchFilter,
             daveResolveBilingualNames(textTable, textClassCache, &textClassCount, 64,
                                       textId, textArena, sizeof(textArena), &arenaPos,
                                       &nameEn, &nameZh);
+            // Skip unnamed internal/placeholder rows with no text ID or localized name.
+            if (!nameEn[0] && !nameZh[0] && (!textId || !textId[0])) continue;
             if (searchFilter && !daveCaseContains(nameEn, searchFilter) &&
                 !daveCaseContains(nameZh, searchFilter) && !daveCaseContains(textId, searchFilter)) {
                 char idBuf[24];
@@ -536,6 +627,45 @@ static int daveLiveSetItemCount(int32_t itemId, DaveItemKind kind, int32_t targe
     if (!save) return -1;
 
     if (kind == DAVE_ITEM_KIND_INGREDIENT) {
+        Object *storage = daveIngredientsStorageInstance();
+        int32_t place = daveLiveItems.placeMain;
+        if (storage && daveLiveItems.storageDicOff &&
+            daveLiveItems.ingDataGetCount && daveLiveItems.ingDataSetCount) {
+            Object *ingData = daveFindStorageIngredientEntry(storage, itemId);
+            int32_t prev = 0, applied = 0;
+            if (!ingData) {
+                if (targetCount == 0) {
+                    *previousOut = 0;
+                    *newOut = 0;
+                    return 0;
+                }
+                if (!daveLiveItems.storageAdd) return -1;
+                // Add with count=0 so the itemMultiplier detour on IngredientsStorage.Add does not
+                // distort the requested exact count; Add also registers SaveData & notifications.
+                int32_t parentId = 0, rank = 1, grade = 0, zero = 0;
+                void *addArgs[] = {&itemId, &parentId, &rank, &grade, &zero, &place};
+                Exception *ex = NULL;
+                engine.runtime_invoke(daveLiveItems.storageAdd, storage, addArgs, &ex);
+                if (ex) return -1;
+                ingData = daveFindStorageIngredientEntry(storage, itemId);
+                if (!ingData) return 1; // Rejected by game (e.g. IsUse != 1 or unknown TID).
+            }
+            if (!daveInvokeIngDataGetCount(ingData, place, &prev)) return -1;
+            if (!daveInvokeIngDataSetCount(ingData, place, targetCount)) return -1;
+            if (targetCount > 0 && daveLiveItems.ingDataMaskOff) {
+                int32_t mask = daveReadI32(ingData, daveLiveItems.ingDataMaskOff);
+                mask |= (1 << place);
+                memcpy((uint8_t *)ingData + daveLiveItems.ingDataMaskOff, &mask, sizeof(mask));
+            }
+            if (daveLiveItems.ingDataUpdateSave) {
+                (void)call(daveLiveItems.ingDataUpdateSave, ingData, NULL);
+            }
+            if (!daveInvokeIngDataGetCount(ingData, place, &applied)) return -1;
+            *previousOut = prev;
+            *newOut = applied;
+            return 0;
+        }
+        // Fallback only if IngredientsStorage singleton is unavailable.
         Object *entry = daveFindIngredientEntry(save, itemId);
         if (!entry || !daveLiveItems.ingGetCount || !daveLiveItems.ingSetCount) return 1;
         int32_t prev = 0, applied = 0;
@@ -625,6 +755,30 @@ static void bindLiveItems(const Image *game, const Image *core) {
     daveLiveItems.ingSetCount = daveFindMethodByNameAndArity(ingSaveCls, "set_Count", false, 1, gameAPI.balance);
     (void)daveFieldOffset(daveLiveItems.dataManager, "<TextDataDic>k__BackingField", &daveLiveItems.dmTextDic);
     (void)daveFieldOffset(daveLiveItems.dataManager, "<PreTextDataDic>k__BackingField", &daveLiveItems.dmPreTextDic);
+
+    daveLiveItems.ingStorage = engine.class_from_name(game, "", "IngredientsStorage");
+    daveLiveItems.ingData = engine.class_from_name(game, "", "IngredientsData");
+    daveLiveItems.placeMain = 0;
+    if (gameAPI.place) {
+        int32_t mainVal = 0;
+        if (enumValue(gameAPI.place, "Main", &mainVal)) daveLiveItems.placeMain = mainVal;
+    }
+    if (daveLiveItems.ingStorage) {
+        if (!daveFieldOffset(daveLiveItems.ingStorage, "m_Dic", &daveLiveItems.storageDicOff) &&
+            !daveFieldOffset(daveLiveItems.ingStorage, "m_Ingredients", &daveLiveItems.storageDicOff)) {
+            daveLiveItems.storageDicOff = 0x10; // Verified from v1.0.6.790.mac disassembly.
+        }
+        daveLiveItems.storageAdd = daveFindMethodByNameAndArity(daveLiveItems.ingStorage, "Add", false, 6, intClass);
+    }
+    if (daveLiveItems.ingData) {
+        if (!daveFieldOffset(daveLiveItems.ingData, "PlaceTagMask", &daveLiveItems.ingDataMaskOff) &&
+            !daveFieldOffset(daveLiveItems.ingData, "m_PlaceTagMask", &daveLiveItems.ingDataMaskOff)) {
+            daveLiveItems.ingDataMaskOff = 0x48; // Verified from MoveBranch (0x21bb644).
+        }
+        daveLiveItems.ingDataGetCount = daveFindMethodByNameAndArity(daveLiveItems.ingData, "GetCount", false, 1, NULL);
+        daveLiveItems.ingDataSetCount = daveFindMethodByNameAndArity(daveLiveItems.ingData, "SetCount", false, 2, NULL);
+        daveLiveItems.ingDataUpdateSave = daveFindMethodByNameAndArity(daveLiveItems.ingData, "UpdateSaveData", false, 0, NULL);
+    }
 
     daveLiveItems.bound = true;
     daveItemRuntime.listItems = daveLiveListItems;

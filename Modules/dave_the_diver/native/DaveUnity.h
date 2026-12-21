@@ -220,13 +220,11 @@ static DaveFrame sample(Scene *scene) {
     DaveFrame frame = {0};
     if (!pthread_main_np() || !engine.thread_current() || !engine.domain_get()) return frame;
     DaveRegion room = currentRoom();
-    if (room == RESTAURANT || room == BOAT) {
-        frame.region = room;
-        if (room == RESTAURANT) readRestaurant(scene, &frame);
-        readBalances(scene, &frame);
-        readEconomy(scene, &frame);
-        if (!frame.actor && frame.profile) frame.actor = frame.profile;
-    } else if (room != NONE) {
+    if (room == NONE) {
+        readGameTime(&frame);
+        return frame;
+    }
+    if (room == DIVING) {
         frame = sampleDive(scene);
         if (frame.actor && frame.actor == actor && active &&
             (frame.protected == PROTECTION || (active & DAVE_HARPOON)))
@@ -241,14 +239,18 @@ static DaveFrame sample(Scene *scene) {
                 frame.removedStops = removedStops;
                 if (effects.mask & DAVE_FREEZE) frame.frozenFish = (uint32_t)frozenCount;
             }
-        } else {
-            // Non-dive scenes (Farm, Village, Yacht, Boat exterior, etc.) still have a loaded save/profile.
-            frame.region = BOAT;
-            readBalances(scene, &frame);
-            readEconomy(scene, &frame);
-            if (!frame.actor && frame.profile) frame.actor = frame.profile;
+            readGameTime(&frame);
+            return frame;
         }
+        // Not actively diving (Farm, Village, Yacht, Boat exterior, Branch, DLC hub,
+        // or scene transition): fall through to continuous global save readback.
+        frame = (DaveFrame){0};
     }
+    frame.region = room == RESTAURANT ? RESTAURANT : BOAT;
+    if (frame.region == RESTAURANT) readRestaurant(scene, &frame);
+    readBalances(scene, &frame);
+    readEconomy(scene, &frame);
+    if (!frame.actor && frame.profile) frame.actor = frame.profile;
     readGameTime(&frame);
     return frame;
 }

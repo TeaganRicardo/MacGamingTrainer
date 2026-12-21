@@ -51,15 +51,20 @@ struct DaveLiveItem: Identifiable, Equatable {
               let maxCount = dictionary["max_count"] as? Int else {
             return nil
         }
+        let nameEN = dictionary["name_en"] as? String ?? ""
+        let nameZH = dictionary["name_zh"] as? String ?? ""
+        let isUse = dictionary["is_use"] as? Bool ?? true
+        if kind == "ingredient" && !isUse { return nil }
+        if nameEN.isEmpty && nameZH.isEmpty && textID.isEmpty { return nil }
         self.itemID = itemID
         self.kind = kind
         self.group = group
         self.textID = textID
-        self.nameEN = dictionary["name_en"] as? String ?? ""
-        self.nameZH = dictionary["name_zh"] as? String ?? ""
+        self.nameEN = nameEN
+        self.nameZH = nameZH
         self.count = count
         self.maxCount = maxCount
-        self.isUse = dictionary["is_use"] as? Bool ?? true
+        self.isUse = isUse
     }
 
     func displayName(for language: TrainerPresentationLanguage) -> String {
