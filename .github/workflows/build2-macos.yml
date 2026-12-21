@@ -107,11 +107,37 @@ jobs:
         name: Install Lua 5.2
         run: bash Tools/ci_prerequisites/lua52.sh
 
+      - &configure_app_assets
+        name: Identify App asset compiler and SDK
+        id: app-asset-toolchain
+        shell: bash
+        run: |
+          key="$(python3 - <<'PYCODE'
+          import hashlib, os, plistlib
+          from pathlib import Path
+          dev = Path(os.environ["DEVELOPER_DIR"]).resolve(strict=True)
+          sdk = dev / "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+          plists = (dev.parent / "version.plist", sdk / "System/Library/CoreServices/SystemVersion.plist")
+          build_ids = [plistlib.loads(p.read_bytes())["ProductBuildVersion"] for p in plists]
+          print(hashlib.sha256("\n".join(build_ids).encode()).hexdigest()[:16])
+          PYCODE
+          )"
+          echo "id=$key" >> "$GITHUB_OUTPUT"
+          echo "MGT_BUILD_APP_ASSET_TOOLCHAIN=$key" >> "$GITHUB_ENV"
+          echo "MGT_BUILD_APP_ASSET_CACHE_DIR=$RUNNER_TEMP/app-asset-cache" >> "$GITHUB_ENV"
+
+      - &restore_app_assets
+        name: Restore compiled App assets
+        id: app-assets
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/app-asset-cache
+          key: &app_asset_key mgt-app-assets-v2-${{ runner.arch }}-${{ steps.app-asset-toolchain.outputs.id }}-${{ hashFiles('Resources/Assets.xcassets/**', 'Tools/app_asset_catalog.py', 'app.json', 'Modules/*/module.json', 'build.sh') }}
+
       - name: Build unified and planned diagnostic Apps
         shell: bash
         run: |
           started=$SECONDS
-          export MGT_BUILD_APP_ASSET_CACHE_DIR="$RUNNER_TEMP/app-asset-cache"
           trap 'echo "App build(s), verification and archive: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           MGT_SWIFTPM_BATCH_SCRATCH_DIR="$(mktemp -d "$RUNNER_TEMP/app-swiftpm-scratch.XXXXXXXX")"
           export MGT_SWIFTPM_BATCH_SCRATCH_DIR
@@ -132,6 +158,13 @@ jobs:
             echo "==> Diagnostic App ($game)"
             build_and_verify "$game" "$RUNNER_TEMP/MacGamingTrainer-$game.zip"
           done
+
+      - name: Save compiled App assets
+        if: github.ref == 'refs/heads/main' && steps.app-assets.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/app-asset-cache
+          key: *app_asset_key
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.event_name == 'push' || env.MGT_CI_FULL == '1'
@@ -157,6 +190,8 @@ jobs:
       - *python
       - *restore_lua
       - *install_lua
+      - *configure_app_assets
+      - *restore_app_assets
       - name: Build and verify diagnostic App
         shell: bash
         run: |
