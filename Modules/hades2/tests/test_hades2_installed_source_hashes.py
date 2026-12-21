@@ -16,7 +16,7 @@ sys.path[:0] = [str(TESTS), str(ROOT / "Tools"), str(ROOT / "tests")]
 from hades2_raw_corpus import _lua_table, _lua_text, container, literal_lz4
 from macos_fixture_policy import launch_fixture
 from supported_build import supported_reference_directory
-from swift_test_compiler import compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
 
 SNAPSHOT = supported_reference_directory("hades2") / "installed_source_hashes.json"
 SOURCE = "StoryResetData.lua"
@@ -140,7 +140,7 @@ def main():
         root = Path(directory)
         harness, binary = root / "main.swift", root / "evidence"
         harness.write_text("try installedSourceHashes()\n")
-        compile_swift_test(modules=[], flags=flags, output=binary, harness_sources=[*native_sources(False), harness])
+        build_offline_fixture("hades2_installed_source_hashes", modules=[], flags=flags, output=binary, harness_sources=[*native_sources(False), harness])
         exercise(binary)
 
 

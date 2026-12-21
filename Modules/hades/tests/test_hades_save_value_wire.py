@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).parent / "fixtures"))
 
 from hades_save import Entries, RawNumber
 from hades_save_deep_details import HARNESS as DEEP_DETAILS, run_deep_details, wire
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
 
 SWIFTC = shutil.which('swiftc')
 if not SWIFTC:
@@ -151,7 +152,7 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-save-value-wire-') as tempora
         + indent(DEEP_DETAILS.removeprefix('\nimport Foundation\n'), '    ')
         + '}\n'
     )
-    compile_swift_test(
+    build_offline_fixture("hades_save_value_wire",
         modules=[SwiftModule(SWIFT_CORE_MODULE, [ROOT / 'Sources/Core/Runtime/TrainerJSON.swift',
                                                  ROOT / 'Sources/Core/Input/TrainerJSONNumericInput.swift']),
                  SwiftModule('Hades', [values_file], (SWIFT_CORE_MODULE,))],

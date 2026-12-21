@@ -16,7 +16,8 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(MODULE / "tests/fi
 from build_inputs import source_tree_entries
 from hades_save import build_save, container, lua
 from macos_fixture_policy import launch_fixture
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
 
 HARNESS = r'''
 import Foundation
@@ -94,7 +95,7 @@ if __name__ == "__main__":
         harness, binary = directory / "main.swift", directory / "save-error-presentation"
         harness.write_text(HARNESS, encoding="utf-8")
         core = [path for path in source_tree_entries(ROOT, ROOT / "Sources/Core") if path.suffix == ".swift"]
-        compile_swift_test(
+        build_offline_fixture("hades_save_error_presentation",
             modules=[SwiftModule(SWIFT_CORE_MODULE, core)],
             harness_sources=[
                 ROOT / "Sources/Backend/Save/SaveFiles.swift",

@@ -18,7 +18,8 @@ MGT_NATIVE_NUMERIC_COVERAGE = (
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from swift_test_compiler import compile_swift_test, harness_layout
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import harness_layout
 
 MODULE = ROOT / "Modules/deadcells"
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -64,7 +65,7 @@ def check_native_offline_percent(directory):
     tables.mkdir(parents=True)
     for locale in (MODULE / "frontend/Presentation/Localization").glob("deadcells.*.json"):
         shutil.copyfile(locale, tables / locale.name)
-    binary = compile_swift_test(
+    binary = build_offline_fixture("deadcells_workbench_percent",
         modules=harness_layout(("deadcells",), directory / "generated"), output=directory / "offline-percent",
         cwd=ROOT, harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",

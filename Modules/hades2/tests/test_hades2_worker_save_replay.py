@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 
 from macos_fixture_policy import launch_fixture
-from swift_test_compiler import compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
 from test_hades2_installed_source_hashes import exercise as source_evidence, native_sources
 
 
@@ -23,7 +23,7 @@ def main():
 if CommandLine.arguments.count == 2 { try saveDocument() }
 else { try installedSourceHashes() }
 """)
-        compile_swift_test(modules=[], flags=["-D", "NATIVE_SAVE_PROJECTION"], output=binary, harness_sources=[
+        build_offline_fixture("hades2_worker_save_replay", modules=[], flags=["-D", "NATIVE_SAVE_PROJECTION"], output=binary, harness_sources=[
             *native_sources(True), fixtures / "SaveDocumentProbe.swift", harness,
         ])
         corpus = shutil.copy2(Path(__file__).with_name("hades2_raw_corpus.py"), root / "raw_corpus.py")

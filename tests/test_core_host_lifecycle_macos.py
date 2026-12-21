@@ -4,7 +4,7 @@ MGT_PLATFORM = "macos"
 
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import launch_fixture, FixtureWorker
-from swift_test_compiler import compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
 import os
 from pathlib import Path
 import shutil
@@ -1598,7 +1598,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
     harness_swift = temp / "CoreHostLifecycleHarness.swift"
     harness_swift.write_text(HARNESS, encoding="utf-8")
     executable = temp / "core-host-lifecycle"
-    compile_swift_test(
+    build_offline_fixture("core_host_lifecycle_macos",
         harness_sources=[
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
