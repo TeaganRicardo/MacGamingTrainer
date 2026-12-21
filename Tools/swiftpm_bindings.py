@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-from build_swift_worker import shared_worker_sources, worker_binding
+from swift_worker_sources import shared_worker_sources, worker_binding
 from command_metadata import parse_command_contract
 from generate_game_binding import binding_source, catalog_source
 from generate_module_commands import render_manifest_commands

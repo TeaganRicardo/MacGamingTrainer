@@ -18,7 +18,7 @@ def main():
         root = Path(tmp).resolve()
         target, _ = prepare(root, process_name="mgt-h1-peer")
         worker, unavailable, variant = root / "worker", root / "unavailable", root / "variant"
-        build_swift_worker.build_worker("hades", worker, optimize=False)
+        build_swift_worker.build_worker("hades", worker, optimize=False, direct=True)
         # The same worker on a Mac without Rosetta's debugserver.
         source = (ROOT / "Sources/Backend/Direct/RosettaDebugserver.swift").read_text()
         installed = "/Library/Apple/usr/libexec/oah/debugserver"

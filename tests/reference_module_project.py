@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
-from swiftpm_offline_fixture import _driver
-from build_inputs import runtime_source_files
+from swift_fixture_layout import ROOT
+from swiftpm_worker_build import build_swiftpm_worker
 
 
-ROOT = Path(__file__).resolve().parents[1]
 MODULE_ID = "reference_fixture"
 TEMPLATE = ROOT / "ContractFixtures/reference_module"
 
@@ -42,26 +40,8 @@ def build_reference_worker(
     plugins = checkout / "Plugins/GenerateBindings"
     if not plugins.exists():
         shutil.copytree(ROOT / "Plugins/GenerateBindings", plugins)
-    installed_sources = {
-        worker_path.as_posix(): [
-            path.relative_to(checkout / worker_path).as_posix()
-            for path in runtime_source_files(checkout, checkout / worker_path) if path.suffix == ".swift"
-        ],
-    }
-    swift, env, sdk = _driver(None)
-    env.update(MGT_SWIFTPM_MODULES=game_id, MGT_SWIFTPM_SOURCES=json.dumps(installed_sources))
-    command = [
-        str(swift), "build", "--build-system", "native", "--package-path", str(checkout),
-        "--scratch-path", str(checkout / ".build" / "reference-fixture"),
-        "--manifest-cache", "none", "--configuration", "release" if optimize else "debug",
-        "--disable-index-store",
-    ]
-    if sdk:
-        command += ["--sdk", sdk]
-    product = f"{game_id}-worker"
-    subprocess.run([*command, "--product", product], cwd=checkout, env=env, check=True)
-    bin_path = subprocess.check_output([*command, "--show-bin-path"], cwd=checkout, env=env, text=True)
-    shutil.copy2(Path(bin_path.strip()) / product, output)
+    build_swiftpm_worker(checkout, worker_path, game_id, output, optimize=optimize,
+                         scratch=checkout / ".build" / "reference-fixture")
 
 
 def swift_source(module: Path, declaration: str) -> Path:

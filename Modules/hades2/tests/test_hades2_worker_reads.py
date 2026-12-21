@@ -90,7 +90,7 @@ def build(root, optimize=False):
             yield FIXTURES / "Hades2RecordedReads.swift" if path.name == "Hades2WorkerEntry.swift" else path
 
     with patch.object(build_swift_worker, "runtime_source_files", files):
-        build_swift_worker.build_worker("hades2", root / "worker", optimize=optimize)
+        build_swift_worker.build_worker("hades2", root / "worker", optimize=optimize, direct=True)
     main = root / "main.swift"
     main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
     build_offline_fixture("hades2_recorded_reads_host", modules=[portable_runtime_core_module(ROOT)],

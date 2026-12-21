@@ -9,7 +9,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
-from build_swift_worker import trusted_diagnostic_worker_cache  # noqa: E402
 from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
     check_command_contract_codegen,
@@ -85,26 +84,5 @@ assert not check_module_test_isolation(ROOT, "deadcells"), check_module_test_iso
 assert not check_single_module_production_isolation(ROOT, "deadcells"), (
     check_single_module_production_isolation(ROOT, "deadcells")
 )
-
-# 5. Only a main-push App job can pass the diagnostic worker cache to Dead Cells.
-cache = Path("/ci-fixture/main-diagnostic-swift-cache")
-trusted_env = {
-    "MGT_MAIN_DIAGNOSTIC_SWIFT_CACHE": str(cache),
-    "GITHUB_ACTIONS": "true",
-    "GITHUB_EVENT_NAME": "push",
-    "GITHUB_REF": "refs/heads/main",
-}
-assert trusted_diagnostic_worker_cache("deadcells", trusted_env) == cache
-assert trusted_diagnostic_worker_cache("other_game", trusted_env) is None
-for field, value in (
-    ("MGT_MAIN_DIAGNOSTIC_SWIFT_CACHE", ""),
-    ("GITHUB_ACTIONS", ""),
-    ("GITHUB_EVENT_NAME", "pull_request"),
-    ("GITHUB_EVENT_NAME", "pull_request_target"),
-    ("GITHUB_EVENT_NAME", "workflow_dispatch"),
-    ("GITHUB_REF", "refs/heads/untrusted"),
-    ("GITHUB_REF", "refs/pull/123/merge"),
-):
-    assert trusted_diagnostic_worker_cache("deadcells", {**trusted_env, field: value}) is None, (field, value)
 
 print("deadcells_module_contracts_ok")

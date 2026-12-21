@@ -20,7 +20,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="dc-", dir="/tmp") as tmp:
         root = Path(tmp).resolve()
         target = prepare(root)
-        build_swift_worker.build_worker("deadcells", root / "worker", optimize=False)
+        build_swift_worker.build_worker("deadcells", root / "worker", optimize=False, direct=True)
         launch_fixture([sys.executable, __file__, "--owned", str(root), str(target)],
                        journey="deadcells.direct_session", provisional=True, check=True)
 

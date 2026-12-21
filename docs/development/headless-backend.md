@@ -28,6 +28,11 @@ Installed offline replay cases select their own worker: use `--scenario NAME` al
 
 ## A module example (macOS)
 
+In a full checkout, the standard worker command builds its SwiftPM product and
+reuses the SwiftPM build directory. Module-only exports like the Reference
+project above still compile directly; `--direct` selects that compiler path in
+a full checkout too. `--development` remains the per-checkout incremental workflow.
+
 ```sh
 scratch=$(mktemp -d)
 python3 Tools/build_swift_worker.py deadcells --output "$scratch/worker"

@@ -32,7 +32,7 @@ After creating `$work` above, edit its copy of the adapter and repeat:
 python3 "$work/Tools/build_swift_worker.py" reference_fixture --development --output "$work/DevWorker"
 ```
 
-Pass that stable output path to an offline runner. For an installed source module, use the checkout's builder and its module ID instead. In Git, stage new and removed sources so both builds see the same inputs. Omit `--development` for the usual clean optimized build. Neither mode builds the Host or switches a running session.
+Pass that stable output path to an offline runner. For an installed source module, use the checkout's builder and its module ID instead. In Git, stage new and removed sources so both builds see the same inputs. Omit `--development` for the optimized build. A module-only export builds directly; a full checkout reuses its SwiftPM Worker build directory unless you pass `--direct`. Neither mode builds the Host or switches a running session.
 
 The development path keeps Swift's dependency graph and per-file objects under `.build/swift-worker/<id>/` in this checkout. The JSON report names the executed compile jobs, whether the builder linked, and the published path. An unchanged build skips both compilation and linking. A module body edit can rebuild one file; shared interfaces invalidate their callers. Manifest and command changes feed the same generated binding as the optimized build. Source-list, toolchain, SDK, native-header or build-configuration changes start cold. Use `--development --clean` to force this. A failed compile or link leaves the previous executable in place.
 

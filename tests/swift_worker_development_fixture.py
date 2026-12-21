@@ -20,6 +20,37 @@ MGT_PLATFORM = "both"
 BUILDER = "build_swift_worker.py"
 
 
+def with_gold_increment(source: str, amount: int) -> str:
+    anchor = "gold = Int(amount)"
+    assert source.count(anchor) == 1
+    return source.replace(anchor, f"{anchor} + {amount}")
+
+
+def with_reply_probe(source: str, value: int) -> str:
+    """Add a defaulted reply parameter so both Worker callers must rebuild."""
+    start = source.index("private enum BackendResultKey: String, CodingKey {")
+    end = source.index("/// Shared Core Save reply shape.", start)
+    result = source[start:end]
+    label = f"workerBuildProbe{value}"
+    edits = (
+        ("targetScope, result, state, error", "targetScope, result, state, error, workerBuildProbe"),
+        ("    let outcome: Outcome", "    let outcome: Outcome\n    let workerBuildProbe: Int"),
+        ("         state: BackendFields? = nil, outcome: Outcome) {",
+         f"         state: BackendFields? = nil, outcome: Outcome, {label}: Int = {value}) {{"),
+        ("        self.outcome = outcome", f"        self.outcome = outcome\n        self.workerBuildProbe = {label}"),
+        ("        let fields = try decoder.container(keyedBy: Keys.self)",
+         "        let fields = try decoder.container(keyedBy: Keys.self)\n"
+         "        workerBuildProbe = try fields.decode(Int.self, forKey: .workerBuildProbe)"),
+        ("        try fields.encode(id, forKey: .id)",
+         "        try fields.encode(id, forKey: .id)\n"
+         "        try fields.encode(workerBuildProbe, forKey: .workerBuildProbe)"),
+    )
+    for before, after in edits:
+        assert result.count(before) == 1, before
+        result = result.replace(before, after)
+    return source[:start] + result + source[end:]
+
+
 def build(project, *options):
     output = project / "reference-worker"
     result = tool(project, BUILDER, MODULE_ID, "--development", "--output", output, *options)
@@ -61,7 +92,10 @@ def compile_then_edit(command):
     compiled = compile_objects(command)
     if edit.suffix == ".swift":
         assert not compiled
-        edit.write_text(edit.read_text().replace("gold = amount", "gold = amount + 1"))
+        source = edit.read_text()
+        anchor = "gold = Int(amount)"
+        assert source.count(anchor) == 1
+        edit.write_text(source.replace(anchor, anchor + " + 1"))
     else:
         assert compiled
         with edit.open("a") as header:
@@ -121,7 +155,7 @@ def run(project, repeats):
     assert build(project)["action"] == "relink" and exercise(project) == expected
     samples = []
     for n in range(1, repeats + 1):
-        adapter.write_text(original.replace("gold = amount", f"gold = amount + {n}"))
+        adapter.write_text(with_gold_increment(original, n))
         edit = build(project)
         assert edit["action"] == "incremental" and edit["compiled"] == {adapter.name}
         assert exercise(project)[-1]["result"]["gold"] == 17 + n
@@ -133,10 +167,9 @@ def run(project, repeats):
 
     # A new default parameter changes the shared ABI. Its caller must recompile.
     wire = project / "Sources/Core/Runtime/BackendWire.swift"
-    wire.write_text(wire.read_text().replace("ok: Bool)", "ok: Bool, marker: Bool = true)", 1)
-                    .replace('"ok": ok,', '"ok": ok, "marker": marker,', 1))
+    wire.write_text(with_reply_probe(wire.read_text(), 1))
     assert {wire.name, "WorkerRouter.swift"} <= build(project)["compiled"]
-    assert all(row["marker"] for row in exercise(project))
+    assert all(row["workerBuildProbe"] == 1 for row in exercise(project))
 
     manifest = module / "module.json"
     spec = json.loads(manifest.read_text())
@@ -166,7 +199,7 @@ def run(project, repeats):
 
     # Same timestamp, different bytes: the driver's timestamp check alone would skip it.
     stamp = adapter.stat().st_mtime_ns
-    adapter.write_text(original.replace("gold = amount", "gold = amount + 9"))
+    adapter.write_text(with_gold_increment(original, 9))
     os.utime(adapter, ns=(stamp, stamp))
     assert build(project)["compiled"] == {adapter.name}
     assert exercise(project)[-1]["result"]["gold"] == 26
@@ -182,7 +215,7 @@ def run(project, repeats):
         b = pool.submit(build, second)
         assert a.result()["action"] == b.result()["action"] == "cold"
         assert a.result()["cache"] != b.result()["cache"]
-    assert exercise(second) == expected and exercise(project)[-1]["marker"]
+    assert exercise(second) == expected and exercise(project)[-1]["workerBuildProbe"] == 1
     check_mid_build_edits(second)
 
 

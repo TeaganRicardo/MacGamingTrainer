@@ -246,10 +246,10 @@ jobs:
       - name: Configure Swift test cache
         id: swift-cache
         env:
-          CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'Sources/Backend/**', 'Native/CommandMailbox/**', 'Native/ProcessTimeWarp/**', 'tests/fixtures/**', 'Info.plist', 'Tools/build_inputs.py', 'Tools/build_swift_worker.py', 'Tools/command_metadata.py', 'Tools/generate_game_binding.py', 'Tools/generate_module_commands.py', 'Tools/product_support.py', 'Tools/swift_build_cache.py', 'Tools/swift_module_layout.py', 'tests/swift_test_compiler.py', 'tests/swift_test_toolchain.py') }}
+          CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'Sources/Backend/**', 'Native/CommandMailbox/**', 'Native/ProcessTimeWarp/**', 'tests/fixtures/**', 'Info.plist', 'Tools/build_inputs.py', 'Tools/build_swift_worker.py', 'Tools/command_metadata.py', 'Tools/generate_game_binding.py', 'Tools/generate_module_commands.py', 'Tools/product_support.py', 'Package.swift', 'Plugins/GenerateBindings/**', 'Tools/swiftpm_bindings.py', 'Tools/swiftpm_worker_build.py', 'Tools/swift_worker_sources.py', 'Tools/swift_module_layout.py', 'tests/swift_test_compiler.py', 'tests/swift_test_toolchain.py') }}
         run: |
           echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache/modules" >> "$GITHUB_ENV"
-          echo "MGT_SWIFT_TEST_WORKER_CACHE_DIR=$RUNNER_TEMP/swift-test-cache/workers" >> "$GITHUB_ENV"
+          echo "MGT_SWIFTPM_WORKER_SCRATCH_DIR=$RUNNER_TEMP/swift-test-cache/worker-swiftpm" >> "$GITHUB_ENV"
           echo "core=$CORE_INPUTS" >> "$GITHUB_OUTPUT"
           snapshot="$(PYTHONPATH=tests python3 -c 'import json; from swift_test_toolchain import job_toolchain_snapshot; print(json.dumps(job_toolchain_snapshot()))')"
           version="$(jq -r '.identity.swiftc_version' <<< "$snapshot")"
@@ -258,8 +258,6 @@ jobs:
           {
             echo "MGT_SWIFT_TEST_JOB_TOOLCHAIN=$snapshot"
             echo "MGT_SWIFT_TEST_WORKER_SDK=$sdk"
-            echo "MGT_SWIFT_BUILD_SDK_VERSION=$sdk_build"
-            printf 'MGT_SWIFT_BUILD_COMPILER_VERSION<<MGT_SWIFT_VERSION\n%s\nMGT_SWIFT_VERSION\n' "$version"
           } >> "$GITHUB_ENV"
           toolchain="$(printf '%s\n%s\n' "$version" "$sdk_build" | shasum -a 256 | cut -c1-16)"
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
@@ -287,11 +285,11 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/swift-test-cache
-          key: mgt-swift-tests-v5-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
+          key: mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
           restore-keys: |
-            mgt-swift-tests-v5-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-
-            mgt-swift-tests-v5-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-
-            mgt-swift-tests-v5-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-
+            mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-
+            mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-
+            mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-
 
       - name: Restore Lua 5.2
         if: toJSON(matrix.job.scopes) != '["core"]'
@@ -307,7 +305,6 @@ jobs:
 
       - name: Run macOS tests (${{ matrix.job.name }})
         run: |
-          touch "$RUNNER_TEMP/tests-started"
           result=0
           while IFS= read -r scope; do
             started=$SECONDS
@@ -321,19 +318,12 @@ jobs:
           done < <(jq -er '.[]' <<< "$LANE_SCOPES")
           exit "$result"
 
-      - name: Drop unused cached Swift test workers
-        if: github.ref == 'refs/heads/main' && steps.swift-restore.outputs.cache-hit != 'true'
-        run: |
-          if [ -d "$MGT_SWIFT_TEST_WORKER_CACHE_DIR" ]; then
-            find "$MGT_SWIFT_TEST_WORKER_CACHE_DIR" -mindepth 1 -maxdepth 1 ! -name '.locks' ! -newer "$RUNNER_TEMP/tests-started" -exec rm -rf {} +
-          fi
-
       - name: Save compiled Swift test modules and workers
         if: github.ref == 'refs/heads/main' && steps.swift-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/swift-test-cache
-          key: mgt-swift-tests-v5-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
+          key: mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
 
       - name: Report test cache restores
         if: always()
