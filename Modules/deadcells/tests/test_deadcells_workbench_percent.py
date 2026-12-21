@@ -11,6 +11,10 @@ import sys
 import tempfile
 
 MGT_PLATFORM = "both"
+MGT_NATIVE_NUMERIC_COVERAGE = (
+    "deadcells.offline_workbench_percent",
+    "deadcells_multiplier_clears_pending_receipts_diagnostics_bilingual_ok",
+)
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from macos_fixture_policy import FixtureWorker, launch_fixture
@@ -77,7 +81,8 @@ def check_native_offline_percent(directory):
         [str(binary), FixtureWorker(sys.executable), str(worker)], cwd=directory,
         env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), MGT_MODULE_RESOURCES_ROOT=str(directory),
                  MGT_FIXTURE_HOST_PROTOCOL="6", MGT_FIXTURE_MODULE_PROTOCOL=str(manifest["protocolVersion"])),
-        journey="deadcells.offline_workbench_percent", provisional=True, text=True, capture_output=True,
+        journey=MGT_NATIVE_NUMERIC_COVERAGE[0], native_completion=MGT_NATIVE_NUMERIC_COVERAGE[1],
+        provisional=True, text=True, capture_output=True,
     )
     assert result.returncode == 0 and "deadcells_native_offline_numeric_no_write_ok" in result.stdout.splitlines(), (
         result.stdout, result.stderr, (directory / "numeric-requests.jsonl").read_text()

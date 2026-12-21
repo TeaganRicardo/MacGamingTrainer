@@ -290,6 +290,27 @@ let title = "6 × 4"
         "Authored.swift: TrainerNumberField: shared numeric editor inventory expected 1, got 2"
         in rejected.stderr
     ), rejected
+    # Reusing an already declared percentage field in a new typed renderer
+    # must still be reviewed. No new TrainerPercentField is authored below.
+    newline = chr(10)
+    existing_line = 'let countEditor = TrainerCore.TrainerNumberField()' + newline
+    for renderer in ("TrainerCheatMultiplierCard", "TrainerCheatMultiplierRow"):
+        authored.write_text(existing_line + newline.join((
+            f'let multiplier = TrainerCore.{renderer}(field: Existing.percentField)',
+            f'let label = "{renderer}(150%)" // not a second editor',
+            "",
+        )), encoding="utf-8")
+        inventory = product["commandContract"]["sharedNumericEditorInventory"]["Authored.swift"]
+        rejected = linux_runner("product")
+        assert rejected.returncode == 1 and (
+            f"Authored.swift: {renderer}: shared numeric editor inventory expected 0, got 1"
+            in rejected.stderr
+        ), rejected
+        inventory[renderer] = 1
+        product_manifest.write_text(json.dumps(product), encoding="utf-8")
+        assert linux_runner("product").returncode == 0
+        del inventory[renderer]
+        product_manifest.write_text(json.dumps(product), encoding="utf-8")
     authored.unlink()
 
     # Scope selection must not hide a newly added editor in a shipped module.
@@ -356,6 +377,10 @@ let title = "6 × 4"
         custom.write_text(source + "\n")
         result = linux_runner("unbundled")
         assert result.returncode == 1 and "Custom.swift: TrainerNumberField: expected" in result.stderr, result
+    for renderer in ("TrainerCheatMultiplierCard", "TrainerCheatMultiplierRow"):
+        custom.write_text(f"let editor = {renderer}(field: Existing.percentField)" + newline, encoding="utf-8")
+        result = linux_runner("unbundled")
+        assert result.returncode == 1 and f"Custom.swift: {renderer}: expected" in result.stderr, result
     custom.write_text("// no numeric editor in the rest of this fixture\n", encoding="utf-8")
     declare("Modules/unbundled", "unbundled", non_numeric, portable_test=fixture)
     result = linux_runner("unbundled")

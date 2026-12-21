@@ -66,6 +66,8 @@ Edit the existing control rows in `commands.json`.
 | `frontend/ReferenceFixtureCheats.swift` and Views | Choose icons, grouping and the shared metric or toggle renderer. Use the generated label, ID, payload and bounds for the row, search, shortcut and send path. Preset choices remain explicit module policy. |
 | Model and adapters | Keep admission, pending intent, observed state and persistence explicit. Gold is not a profile setting and has no visible value before connection. The toggle keeps profile key `enabled` and shortcut `toggleFeature`; Disable All always turns it off, regardless of its initial value. |
 
+Record authored multiplier cards and rows under `commandContract.sharedNumericEditorInventory` in `module.json`, even when they reuse a generated field. The [module standard](../../docs/development/game-module-standard.md#11-test-harness--ci-tribal-knowledge) explains the independent portable and native fixtures. Run `python3 Tools/generate_module_commands.py --check --scope core --require-portable-numeric` to check Reference from the full repository.
+
 After editing a control in `commands.json`, regenerate the Host file and rebuild the worker:
 
 ```sh

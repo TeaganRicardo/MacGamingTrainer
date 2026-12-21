@@ -1,6 +1,7 @@
 """Hades I frontend model, workbench control, and native Save Editor journeys."""
 
 MGT_PLATFORM = "macos"
+MGT_NATIVE_NUMERIC_COVERAGE = ("hades.speed_transition", "hades_speed_shortcut_receipt_feedback_bilingual_ok")
 
 import json
 import os
@@ -4114,6 +4115,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
             proc = launch_fixture(
                 [str(binary), str(case_folder), FixtureWorker(sys.executable), journey],
                 journey=JOURNEY_IDS[journey],
+                native_completion=MGT_NATIVE_NUMERIC_COVERAGE[1]
+                if JOURNEY_IDS[journey] == MGT_NATIVE_NUMERIC_COVERAGE[0] else None,
                 budgets=JOURNEY_BUDGETS,
                 phase_file=case_folder / "native-phase.txt",
                 diagnostics=(case_folder / "commands.jsonl", case_folder / "replies.jsonl", case_folder / "trainer.log"),
