@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
-from swift_test_compiler import compile_swift_test, main_actor_entrypoint  # noqa: E402
+from swift_fixture_layout import main_actor_entrypoint  # noqa: E402
+from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
 
 
 WORKER = r"""
@@ -1317,7 +1318,8 @@ def main() -> None:
         tables.mkdir(parents=True)
         for table in (ROOT / "Modules/deadcells/frontend/Presentation/Localization").glob("deadcells.*.json"):
             shutil.copyfile(table, tables / table.name)
-        compile_swift_test(
+        build_offline_fixture(
+            "deadcells_host_lifecycle",
             games=("deadcells",),
             harness_sources=[
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",

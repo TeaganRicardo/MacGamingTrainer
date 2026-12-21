@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
-from swift_test_compiler import compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
 
 HARNESS = r'''
 import Foundation
@@ -183,9 +183,9 @@ def main():
         fixture = Path(temporary) / "main.swift"
         fixture.write_text(HARNESS)
         binary = Path(temporary) / "observe"
-        compile_swift_test(modules=[], flags=(), output=binary,
-                           harness_sources=[ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift",
-                                            ROOT / "Modules/hades2/worker/Hades2PublishedState.swift", fixture])
+        build_offline_fixture("hades2_observation_decoder", modules=[], flags=(), output=binary,
+                              harness_sources=[ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift",
+                                               ROOT / "Modules/hades2/worker/Hades2PublishedState.swift", fixture])
         names, inputs, expected = zip(*fixtures())
         actual = json.loads(subprocess.check_output([binary], input=json.dumps(inputs, ensure_ascii=False).encode()))
         assert len(actual) == len(expected)

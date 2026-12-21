@@ -17,7 +17,7 @@ WORKER = ROOT / "Modules/deadcells/worker"
 WORKSHOP = WORKER / "Workshop"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from offline_contract import translations_mo  # noqa: E402
-from swift_test_compiler import compile_swift_test  # noqa: E402
+from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
 
 HARNESS = r"""
 import Foundation
@@ -497,7 +497,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
             "CastleDatabase.swift", "WorkshopRule.swift",
         )]
         sources += [WORKER / "DeadCellsJSON.swift"]
-    compile_swift_test(modules=[], flags=(), harness_sources=[main, *sources], output=binary)
+    build_offline_fixture("deadcells_observation_decoder", modules=[], flags=(),
+                          harness_sources=[main, *sources], output=binary)
 
     check_affix_descriptor_deduplication(binary, work)
 

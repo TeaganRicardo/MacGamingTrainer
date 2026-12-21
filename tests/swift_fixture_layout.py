@@ -4,11 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import textwrap
 from typing import Mapping, Sequence
+
+from swift_test_toolchain import resolve_swiftc
 
 ROOT = Path(__file__).resolve().parents[1]
 _TOOLS = ROOT / "Tools"
@@ -115,14 +116,6 @@ def _patch_modules(
     if unknown:
         raise SwiftCompilerError(f"instrumented modules are not compiled by this harness: {sorted(unknown)}")
     return tuple(result)
-
-
-def resolve_swiftc(swiftc: str | None = None) -> str:
-    """Return a working swiftc executable path or abort cleanly."""
-    candidate = swiftc or shutil.which("swiftc")
-    if not candidate:
-        raise SystemExit("swiftc required")
-    return candidate
 
 
 def portable_runtime_core_module(root: Path = ROOT) -> SwiftModule:
