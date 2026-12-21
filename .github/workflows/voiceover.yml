@@ -36,15 +36,20 @@ jobs:
             -only-testing:VoiceOverTests/VoiceOverSpeechTests/testHintCannotSupplyCurrentValue \
             -only-testing:VoiceOverTests/VoiceOverSpeechTests/testHostedSpeechService test
           python3 tests/voiceover/prepare_workbench.py "$RUNNER_TEMP/mgt-voiceover"
+          preview_status=0
+          xcodebuild "${common[@]}" -resultBundlePath "$RUNNER_TEMP/mgt-native-preview.xcresult" \
+            -only-testing:VoiceOverTests/VoiceOverSpeechTests/testBilingualHostedSpeedPreviews test-without-building || preview_status=$?
+          speech_status=0
           xcodebuild "${common[@]}" -resultBundlePath "$RUNNER_TEMP/mgt-voiceover.xcresult" \
-            -only-testing:VoiceOverTests/VoiceOverSpeechTests/testBilingualWorkbenchUtterances \
-            -only-testing:VoiceOverTests/VoiceOverSpeechTests/testBilingualHostedSpeedPreviews test-without-building
+            -only-testing:VoiceOverTests/VoiceOverSpeechTests/testBilingualWorkbenchUtterances test-without-building || speech_status=$?
+          if (( preview_status != 0 || speech_status != 0 )); then exit 1; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: voiceover-speech-xcresult
           path: |
             ${{ runner.temp }}/mgt-voiceover-smoke.xcresult
+            ${{ runner.temp }}/mgt-native-preview.xcresult
             ${{ runner.temp }}/mgt-voiceover.xcresult
           if-no-files-found: ignore
           retention-days: 14

@@ -42,6 +42,7 @@ final class HostedSpeedPreview {
     private var away: Snapshot?
     private var returned: Snapshot?
     private var statusBefore = 0
+    private var eventNumber = 0
 
     init(window: NSWindow, field: @escaping () -> NSTextField?, slider: @escaping () -> NativeAccessibilityControl?,
          target: HostedSpeedPreviewTarget, output: URL) {
@@ -70,12 +71,37 @@ final class HostedSpeedPreview {
         origin = snapshot()
         print("HOSTED_SPEED_PREVIEW_DELIVERY window=\(window.windowNumber) active=\(NSApp.isActive) key=\(window.isKeyWindow) down=\(down) away=\(moved)")
         post(.leftMouseDown, down)
-        after(0.12) { self.post(.leftMouseDragged, moved) }
-        after(0.50) { self.away = self.snapshot() }
-        after(0.70) { self.post(.leftMouseDragged, down) }
-        after(1.00) { self.returned = self.snapshot() }
-        after(1.19) { self.post(.leftMouseUp, down) }
-        after(1.45) {
+        after(0.12) { self.move(from: down, to: moved, returning: false) }
+    }
+
+    private func move(from start: NSPoint, to destination: NSPoint, returning: Bool) {
+        post(.leftMouseDragged, destination)
+        after(0.10) {
+            self.observeMovement(from: start, to: destination, returning: returning, remaining: 24)
+        }
+    }
+
+    private func observeMovement(from start: NSPoint, to destination: NSPoint, returning: Bool, remaining: Int) {
+        let current = snapshot()
+        let expected = TrainerPercentField.gameSpeed.editable(returning ? target.start : target.away)
+        let observed = current.text == expected && current.accessibility == expected + "%"
+        if !observed && remaining > 0 {
+            // Keep the pointer at the same destination if AppKit coalesces a
+            // local drag update. Never use the mouse-up as a return witness.
+            if remaining.isMultiple(of: 6) { post(.leftMouseDragged, destination) }
+            after(0.10) {
+                self.observeMovement(from: start, to: destination, returning: returning, remaining: remaining - 1)
+            }
+            return
+        }
+        if !returning {
+            away = current
+            move(from: start, to: start, returning: true)
+            return
+        }
+        returned = current
+        post(.leftMouseUp, start)
+        after(0.25) {
             self.statusBefore = self.requests().filter { $0["command"] as? String == "status" }.count
             self.target.refresh()
             self.finish(remaining: 40)
@@ -91,9 +117,10 @@ final class HostedSpeedPreview {
     }
 
     private func post(_ type: NSEvent.EventType, _ point: NSPoint) {
+        eventNumber += 1
         let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            context: nil, eventNumber: eventNumber, clickCount: 1, pressure: 1)!
         NSApp.postEvent(event, atStart: false)
     }
 
