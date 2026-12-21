@@ -126,6 +126,89 @@ import SwiftUI
             field("enemyProjectileSpeed").stringValue == "65" && model.values.observedStatPercents["moveSpeed"] == 130
         }
         check(commands("set_stat").count == beforeIncoming, "incoming readback or unchanged blur sent a write")
+        // One passive report changes all five independent game percentages.
+        // Each readout follows its own report; targets, locks and edits do not move.
+        let passivePercents: [(String, Double)] = [
+            ("moveSpeed", 141.5), ("sprintSpeed", 122), ("dashSpeed", 137.25),
+            ("attackSpeed", 118), ("castRadius", 162.5),
+        ]
+        // Stats arrive as one snapshot, so a report repeats the rows it leaves alone.
+        let unchangedRows: [String: Any] = [
+            "enemyProjectileSpeed": ["value": 65, "target": 42] as [String: Any],
+            "manaCost": ["value": 80.1234, "target": 80.1234] as [String: Any],
+            "grasp": ["value": 50] as [String: Any],
+        ]
+        func passiveStats(_ rows: [String: Any]) -> [String: Any] {
+            unchangedRows.merging(rows) { _, row in row }
+        }
+        let statWritesBeforePassive = commands("set_stat").count
+        let desiredWritesBeforePassive = commands("set_desired").count
+        let targetsBeforePassive = model.values.observedStatTargets
+        let locksBeforePassive = model.values.desiredLocks
+        var measuredRows: [String: Any] = [:]
+        for (id, percent) in passivePercents {
+            measuredRows[id] = ["value": 100, "observedPercent": percent] as [String: Any]
+        }
+        model.applyBackendPayload(["stats": passiveStats(measuredRows)])
+        wait("passive report did not update every independent percentage") {
+            passivePercents.allSatisfy { id, percent in
+                let reading: String = Hades2DraftText.compactNumber(percent) + "%"
+                let expected = TrainerValueReadback.target(measured: reading)
+                let readback = model.statReadback(id)
+                return model.values.observedStatPercents[id] == percent && field(id).stringValue == "100"
+                    && readback == expected
+            } && field("grasp").stringValue == "50"
+        }
+        let targetsKept = model.values.observedStatTargets == targetsBeforePassive
+        let locksKept = model.values.desiredLocks == locksBeforePassive
+        check(targetsKept && locksKept && passivePercents.allSatisfy { id, _ in !model.isStatLocked(id) },
+              "a passive measurement replaced a target or lock")
+        check(commands("set_stat").count == statWritesBeforePassive
+              && commands("set_desired").count == desiredWritesBeforePassive,
+              "a passive measurement sent a write")
+        print("hades2_passive_five_percentages_ok")
+
+        // Explicit nulls withdraw the measurement half of move speed, the whole
+        // sprint speed row and the grasp sample; dash speed keeps its reading.
+        measuredRows["moveSpeed"] = ["value": 100, "observedPercent": NSNull()] as [String: Any]
+        measuredRows["sprintSpeed"] = NSNull()
+        measuredRows["grasp"] = ["value": NSNull()] as [String: Any]
+        model.applyBackendPayload(["stats": passiveStats(measuredRows)])
+        wait("withdrawn measurements did not clear to a dash") {
+            let moveTargetOnly = model.statReadback("moveSpeed") == TrainerValueReadback.target(measured: nil)
+            let sprintGone = model.statReadback("sprintSpeed") == TrainerValueReadback.unavailable
+            let graspGone = model.statReadback("grasp") == TrainerValueReadback.unavailable
+            let moveKept = field("moveSpeed").stringValue == "100" && model.statMeasurement("moveSpeed") == nil
+            let dashKept = model.values.observedStatPercents["dashSpeed"] == 137.25
+            return moveTargetOnly && sprintGone && graspGone && moveKept && dashKept
+                && field("sprintSpeed").stringValue.isEmpty && field("grasp").stringValue.isEmpty
+        }
+        refreshObservation()
+        wait("fixture refresh did not restore the withdrawn readings") {
+            field("grasp").stringValue == "50" && field("sprintSpeed").stringValue == "100"
+                && model.values.observedStatPercents["moveSpeed"] == 130
+                && model.values.observedStatPercents["sprintSpeed"] == 120
+                && model.statReadback("grasp") == TrainerValueReadback.sample
+        }
+
+        // A focused draft whose field is withdrawn is discarded, not kept for
+        // the next report and not written.
+        let withdrawnGrasp = type("75", at: "grasp")
+        model.applyBackendPayload(["stats": passiveStats(["grasp": ["value": NSNull()] as [String: Any]])])
+        wait("withdrawing the focused grasp value kept its draft") {
+            let graspGone = model.statReadback("grasp") == TrainerValueReadback.unavailable
+            return graspGone && model.values.graspValue == nil && field("grasp").stringValue.isEmpty
+                && field("grasp").currentEditor() == nil
+        }
+        withdrawnGrasp.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        refreshObservation()
+        wait("a discarded grasp draft hid the returning report") {
+            field("grasp").stringValue == "50" && field("grasp").currentEditor() == nil
+        }
+        check(commands("set_stat").count == statWritesBeforePassive
+              && commands("set_desired").count == desiredWritesBeforePassive,
+              "a withdrawn measurement or its discarded draft sent a write")
+        print("hades2_withdrawn_readback_discards_draft_ok")
         for (lang, damageLabel, bonusLabel, moveLabel, correction) in [
             (TrainerPresentationLanguage.en, "Damage Multiplier, percent", "Final Critical Chance, percent",
              "Move Speed Multiplier, percent", "Enter 150% instead of a multiplication factor."),
@@ -219,6 +302,13 @@ import SwiftUI
         check(Hades2TrainerModel.readback("enemyProjectileSpeed", measurement: nil, locked: true) == .setting
                && Hades2TrainerModel.readback("enemyProjectileSpeed", measurement: nil, locked: false) == .coefficient,
               "enemyProjectileSpeed did not distinguish locked target from unlocked trait coefficient")
+        for id in ["grasp", "castDuration", "dashInterval", "dodge", "crit", "enemyProjectileSpeed"] {
+            check(Hades2TrainerModel.readback(id, measurement: nil, observed: false) == .unavailable,
+                  "\(id) without a value was announced as a report")
+        }
+        check(Hades2TrainerModel.readback("moveSpeed", measurement: nil, observed: false) == .unavailable
+               && Hades2TrainerModel.readback("moveSpeed", measurement: "137%", observed: false) == .target(measured: "137%"),
+              "a relative stat without either report was announced as a target")
         for (id, reading) in native {
             check(Hades2TrainerModel.readback(id, measurement: nil) == .target(measured: nil)
                    && Hades2TrainerModel.readback(id, measurement: "137%") == .target(measured: "137%"),
@@ -295,6 +385,13 @@ import SwiftUI
         wait("disconnect did not remove the stat observation") {
             !model.connected && !model.busy && field("manaCost").stringValue.isEmpty
         }
+        wait("disconnect kept an independent percentage") {
+            native.allSatisfy { id, _ in
+                let gone = model.statReadback(id) == TrainerValueReadback.unavailable
+                return gone && field(id).stringValue.isEmpty && model.statMeasurement(id) == nil
+            }
+        }
+        check(model.sampleReadback(observed: true) == .unavailable, "a disconnected value was announced as a game sample")
         check(model.hostCurrentIssues.contains { $0.id == "pendingLock.stat.manaCost" && $0.text.arguments == ["80.1234%"] },
               "pending diagnostic dropped percent precision or claimed confirmation")
         model.connectFromHost(reason: .manual)
