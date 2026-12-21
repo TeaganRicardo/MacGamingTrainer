@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 @testable import DeadCells
@@ -223,17 +224,33 @@ import SwiftUI
         precondition(speedWrites() == beforeRepeats)
         // Simulate already-delivered shortcut callbacks, with the first
         // worker receipt still withheld, without registering OS hotkeys.
+        let feedbackView = SpeedFeedbackFixture(model.feedbackCenter, localization: localization)
+        defer { feedbackView.window.close() }
+        var reportedSpeeds: [[String]] = []
+        let feedbackTap = model.feedbackCenter.$notice.compactMap { $0 }.sink {
+            if $0.text.key == "deadcells.shortcut.speedTarget" { reportedSpeeds.append($0.text.arguments) }
+        }
+        defer { feedbackTap.cancel() }
         let holdSpeed = worker.deletingLastPathComponent().appendingPathComponent("hold-speed")
         try Data().write(to: holdSpeed)
         for _ in 0..<3 { model.performShortcut(DeadCellsShortcutAction.increaseGameSpeed.rawValue) }
         wait("three delivered repeats must be queued ahead of the first receipt") {
             model.busy && model.settings.acknowledgedGameSpeed == 2
                 && speedDescription() == "230%" && speedWrites() == beforeRepeats + [2.1]
+                && reportedSpeeds.isEmpty
         }
         try FileManager.default.removeItem(at: holdSpeed)
         wait("all three queued ten-point steps must reach the worker once") {
             !model.busy && model.settings.acknowledgedGameSpeed == 2.3 && speedDescription() == "230%"
                 && speedWrites() == beforeRepeats + [2.1, 2.2, 2.3]
+                && reportedSpeeds == [["210%"], ["220%"], ["230%"]]
+        }
+        for (language, text) in [(TrainerPresentationLanguage.en, "Game speed target: 230%"),
+                                 (.zhCN, "游戏速度目标：230%")] {
+            localization.language = language
+            wait("mounted Dead Cells shortcut feedback must use the receipt in \(language.rawValue)") {
+                feedbackView.contains(text)
+            }
         }
         refresh()
         precondition(speedDescription() == "230%" && speedWrites() == beforeRepeats + [2.1, 2.2, 2.3])
@@ -272,6 +289,63 @@ import SwiftUI
                      && speedWrites() == atMaximum && writes().count == desiredAtMaximum,
                      "readback or rejection rewrote the confirmed 300%")
         print("deadcells_native_speed_max_bilingual_rejection_ok")
+        let diagnosticWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 450),
+                                        styleMask: [.titled], backing: .buffered, defer: false)
+        diagnosticWindow.isReleasedWhenClosed = false
+        let diagnosticHost = NSHostingView(rootView: DeadCellsDiagnosticsView(model: model)
+            .environmentObject(localization).trainerTheme(theme))
+        diagnosticWindow.contentView = diagnosticHost
+        defer { diagnosticWindow.close() }
+        model.runDiagnostics()
+        for (language, text) in [
+            (TrainerPresentationLanguage.en, "Launch Dead Cells or connect to a running game, then continue a run. · Game speed target 300%"),
+            (.zhCN, "启动《死亡细胞》或连接运行中的游戏，然后进入一局。 · 游戏速度目标 300%"),
+        ] {
+            localization.language = language
+            wait("existing Dead Cells detail must label the target in \(language.rawValue)") {
+                diagnosticHost.layoutSubtreeIfNeeded()
+                return !model.busy && model.management.diagnostics.map(\.id) == ["game_connection"]
+                    && nativeAccessibilityControls(diagnosticHost).contains { $0.text == text || $0.valueText == text }
+            }
+        }
+        precondition(writes().count == desiredAtMaximum, "opening diagnostics wrote the speed")
+
+        // Independent durable writes still settle after a target change. The
+        // old target's operation must not therefore present a current toast.
+        model.feedbackCenter.clearNotice()
+        try Data().write(to: holdSpeed)
+        var staleOutcome: Bool?
+        model.performShortcut(DeadCellsShortcutAction.decreaseGameSpeed.rawValue,
+                              speedReceipt: { staleOutcome = $0 })
+        wait("the old detached speed request must already be on the wire") {
+            model.busy && speedWrites() == atMaximum + [2.9] && model.settings.acknowledgedGameSpeed == 3
+                && staleOutcome == nil
+        }
+        session.invalidateTargetObservation()
+        try FileManager.default.removeItem(at: holdSpeed)
+        wait("stale independent success settles the durable target without a current notice") {
+            !model.busy && staleOutcome == true && model.settings.acknowledgedGameSpeed == 2.9
+                && reportedSpeeds == [["210%"], ["220%"], ["230%"]]
+                && model.feedbackCenter.notice?.tone != .success
+        }
+        print("deadcells_stale_independent_speed_feedback_suppressed_ok")
+
+        let folder = worker.deletingLastPathComponent()
+        for flag in ["refuse-speed-receipt", "unknown-speed-receipt"] {
+            model.feedbackCenter.clearNotice()
+            let marker = folder.appendingPathComponent(flag)
+            try Data().write(to: marker)
+            let writesBeforeFailure = speedWrites().count
+            var outcome: Bool?
+            model.performShortcut(DeadCellsShortcutAction.decreaseGameSpeed.rawValue, speedReceipt: { outcome = $0 })
+            wait("Dead Cells \(flag) must finish without a new success notice") {
+                !model.busy && outcome == false && reportedSpeeds == [["210%"], ["220%"], ["230%"]]
+                    && speedWrites().count == writesBeforeFailure + 1
+                    && model.feedbackCenter.notice?.tone != .success
+            }
+            try FileManager.default.removeItem(at: marker)
+        }
+        print("deadcells_speed_receipt_feedback_and_diagnostic_bilingual_ok")
         print("deadcells_native_game_speed_percent_ok")
         precondition(requests("restore_desired").isEmpty, "offline reads silently restored state")
         print("deadcells_native_offline_numeric_no_write_ok")

@@ -7,7 +7,7 @@
     "metadata": "commands.json",
     "portableNumericTest": "test_hades2_workbench_percent.py",
     "sharedNumericEditorInventory": {
-      "Sections/Hades2Management.swift": {"TrainerPercentField": 1},
+      "Sections/Hades2Management.swift": {"TrainerPercentField": 7},
       "Sections/Hades2Values.swift": {"TrainerPercentField": 5},
       "Sections/Hades2WorkbenchPercent.swift": {"TrainerPercentField": 4},
       "Views/Hades2BoonAcquisitionPanel.swift": {"TrainerNumberField": 1},

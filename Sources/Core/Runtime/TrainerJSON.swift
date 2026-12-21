@@ -24,10 +24,146 @@ package enum TrainerJSON {
         try object(with: data, number: wireNumber)
     }
 
-    // Foundation's object parser and JSONDecoder can choose different
-    // members when a key occurs twice. Replies are interpreted by both.
-    package static func receipt(with data: Data) throws -> Any {
-        try object(with: data, uniqueKeys: true, number: wireNumber)
+    /// Decode a worker receipt with Codable. Keep numeric spellings in the
+    /// existing tokenizer so 64-bit integers and signed zero reach the same
+    /// Foundation values at the module compatibility boundary.
+    static func receipt(with data: Data) throws -> Receipt? {
+        var numbers: [NSNumber] = []
+        let indexed = try rewriteNumbers(data, rejectTrailingCommas: false, uniqueKeys: true,
+                                         mode: .bareIndices) { token, _ in
+            guard let number = wireNumber(token) else {
+                throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
+            }
+            let ordinal = numbers.count
+            numbers.append(number)
+            return ordinal
+        }
+        let tree = try JSONDecoder().decode(Receipt.Tree.self, from: indexed)
+        guard case .object(let root) = tree.nodes[0] else { return nil }
+        return Receipt(root: root, tree: tree, numbers: numbers)
+    }
+
+    struct Receipt {
+        fileprivate let root: [String: Int]
+        fileprivate let tree: Tree
+        fileprivate let numbers: [NSNumber]
+
+        var id: String? { string("id") }
+        var type: String? { string("type") }
+
+        private func string(_ key: String) -> String? {
+            guard let slot = root[key], case .string(let value) = tree.nodes[slot] else { return nil }
+            return value
+        }
+
+        // Existing game models still consume these open data bags. Project
+        // only after decoding, without re-parsing or re-encoding their values.
+        func object(_ key: String) -> [String: Any]? {
+            guard let slot = root[key], case .object(let fields) = tree.nodes[slot] else { return nil }
+            return fields.mapValues(materialize)
+        }
+
+        var legacyObject: [String: Any] { root.mapValues(materialize) }
+
+        fileprivate struct Tree: Decodable {
+            enum Node {
+                case null, bool(Bool), string(String), number(Int)
+                case object([String: Int]), array([Int])
+            }
+
+            private struct Key: CodingKey {
+                let stringValue: String
+                let intValue: Int? = nil
+                init(stringValue: String) { self.stringValue = stringValue }
+                init?(intValue: Int) { return nil }
+            }
+
+            let nodes: [Node]
+
+            init(from decoder: Decoder) throws {
+                var nodes: [Node] = [.null]
+                var pending = [(decoder, 0)]
+                func append(_ child: Decoder) -> Int {
+                    let slot = nodes.count
+                    nodes.append(.null)
+                    pending.append((child, slot))
+                    return slot
+                }
+                // Deep Save Editor payloads already support approximately
+                // 500 nested JSON containers. Do not recurse on the read queue.
+                while let (child, slot) = pending.popLast() {
+                    if let fields = try? child.container(keyedBy: Key.self) {
+                        var members: [String: Int] = [:]
+                        for key in fields.allKeys {
+                            members[key.stringValue] = append(try fields.superDecoder(forKey: key))
+                        }
+                        nodes[slot] = .object(members)
+                    } else if var items = try? child.unkeyedContainer() {
+                        var elements: [Int] = []
+                        while !items.isAtEnd { elements.append(append(try items.superDecoder())) }
+                        nodes[slot] = .array(elements)
+                    } else {
+                        let scalar = try child.singleValueContainer()
+                        if scalar.decodeNil() { nodes[slot] = .null }
+                        else if let ordinal = try? scalar.decode(Int.self) { nodes[slot] = .number(ordinal) }
+                        else if let flag = try? scalar.decode(Bool.self) { nodes[slot] = .bool(flag) }
+                        else { nodes[slot] = .string(try scalar.decode(String.self)) }
+                    }
+                }
+                self.nodes = nodes
+            }
+        }
+
+        private func materialize(_ first: Int) -> Any {
+            struct Frame {
+                let keys: [String]?
+                let children: [Int]
+                var values: [Any] = []
+            }
+
+            var frames: [Frame] = []
+            var next = first
+            while true {
+                var value: Any
+                switch tree.nodes[next] {
+                case .null: value = NSNull()
+                case .bool(let flag): value = NSNumber(value: flag)
+                case .string(let text): value = text
+                case .number(let slot): value = numbers[slot]
+                case .array(let children):
+                    if let child = children.first {
+                        frames.append(Frame(keys: nil, children: children))
+                        next = child
+                        continue
+                    }
+                    value = [Any]()
+                case .object(let fields):
+                    if !fields.isEmpty {
+                        let pairs = Array(fields)
+                        let children = pairs.map(\.value)
+                        frames.append(Frame(keys: pairs.map(\.key), children: children))
+                        next = children[0]
+                        continue
+                    }
+                    value = [String: Any]()
+                }
+                while true {
+                    guard let last = frames.indices.last else { return value }
+                    frames[last].values.append(value)
+                    let count = frames[last].values.count
+                    if count < frames[last].children.count {
+                        next = frames[last].children[count]
+                        break
+                    }
+                    let frame = frames.removeLast()
+                    if let keys = frame.keys {
+                        value = Dictionary(uniqueKeysWithValues: zip(keys, frame.values))
+                    } else {
+                        value = frame.values
+                    }
+                }
+            }
+        }
     }
 
     /// Request parity with Python: an integer -0 is 0, whereas floating

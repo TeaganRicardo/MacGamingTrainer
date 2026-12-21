@@ -137,6 +137,20 @@ def settings(worker, manifest, home):
     assert unchanged["desiredLocks"] == after_rerolls
     assert json.loads(preferences.read_bytes())["infiniteMoney"] is False  # A cached receipt did not reapply the edit.
 
+    before, explicit, legacy, other = replies(
+        worker, manifest, home,
+        request("speed-baseline", "reload_preferences"),
+        request("speed-receipt", "set_desired", feature="gameSpeed", value=1.5, includeSpeedReceipt=True),
+        setting("speed-legacy", "gameSpeed", 1.5),
+        request("other-setting", "set_desired", feature="infiniteMoney", value=False, includeSpeedReceipt=True),
+    )
+    assert result(before)["gameSpeed"] == 1.5
+    assert result(explicit) == {
+        "connected": False, "gameSpeed": 1.5, "featureErrorPresentations": {}, "runtimeDiagnostics": None,
+    }
+    assert result(legacy) == result(other) == {}
+    print("hades2_detached_speed_receipt_opt_in_ok")
+
     reopened, loaded, restored = replies(
         worker,
         manifest,
@@ -179,7 +193,7 @@ def settings(worker, manifest, home):
     assert reset_state["desiredLocks"] == dict(locks, resources={}, rerolls=None)
     assert json.loads(preferences.read_bytes())["gameSpeed"] == 1
     assert json.loads(profile_path.read_bytes()) == preset
-    return len(batch) + 6
+    return len(batch) + 10
 
 
 def receipt(worker, manifest, home, outcome):

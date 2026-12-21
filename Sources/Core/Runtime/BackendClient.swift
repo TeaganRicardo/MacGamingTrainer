@@ -387,8 +387,8 @@ final class BackendClient {
             operation: TrainerTextToken(key: request.operation, arguments: request.operationArguments),
             announceSuccess: request.announceSuccess,
             success: success,
-            result: received.fields["result"] as? [String: Any],
-            state: received.fields["state"] as? [String: Any],
+            result: received.result,
+            state: received.state,
             failure: failure,
             targetScope: envelope.targetScope,
             hello: success && request.command == "hello"

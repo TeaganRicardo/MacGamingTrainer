@@ -142,6 +142,8 @@
     "hades.chaosGate.unavailable.room": "该房间类型在无原生强制效果时不会自然生成混沌之门。",
     "hades.chaosGate.unavailable.spacing": "距离上次出现混沌之门的房间数量不足。",
     "hades.chaosGate.unavailable.progression": "当前房间不符合原生混沌之门出现条件。",
+    "hades.shortcut.speedApplied": "游戏速度已应用：{0}",
+    "hades.shortcut.speedTarget": "游戏速度目标：{0}",
     "hades.spawnReward": "生成奖励",
     "hades.spawn.olympianBoons": "奥林匹斯祝福",
     "hades.spawn.pickupRewards": "资源与常规掉落",

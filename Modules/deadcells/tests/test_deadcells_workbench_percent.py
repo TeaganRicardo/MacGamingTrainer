@@ -66,6 +66,7 @@ def check_native_offline_percent(directory):
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+            ROOT / "tests/fixtures/swift/SpeedFeedbackFixture.swift",
             FIXTURES / "OfflineWorkbenchPercentJourney.swift",
         ],
     )

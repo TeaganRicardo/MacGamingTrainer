@@ -50,7 +50,8 @@ struct Hades2DiagnosticsView: View {
             labels: .init(title: text("hades2.diagnostics.title"), explanation: text("hades2.diagnostics.explanation"),
                 refresh: text("hades2.diagnostics.rerun"), export: text("hades2.diagnostics.export")),
             checks: model.management.diagnostics.map {
-                TrainerDiagnosticEntry(check: $0, localization: localization)
+                TrainerDiagnosticEntry(check: $0, localization: localization,
+                                       replacesNativeDetailOnChange: $0.id == "featureSupport.gameSpeed")
             },
             busy: model.busy, canRefresh: enabled, canExport: enabled,
             error: hades2ManagementError(model, localization: localization),
