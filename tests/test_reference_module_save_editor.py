@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import sys
 
-from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool
+from reference_module_project import MODULE_ID, build_reference_worker, create_swift_project, stage_project
 from reference_save_conformance import request
 from reference_save_data import ORIGINAL, UPDATED
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -36,7 +36,7 @@ def main():
         manifest = resources / "Modules" / MODULE_ID / "module.json"
         assert (manifest.parent / "reference_fixture.en.json").is_file()
         worker = root / "worker"
-        tool(checkout, "build_swift_worker.py", MODULE_ID, "--development", "--output", worker)
+        build_reference_worker(checkout, worker)
         home = root / "home"
         slot = home / "ReferenceFixture/Saves/Slot1.json"
         slot.parent.mkdir(parents=True)

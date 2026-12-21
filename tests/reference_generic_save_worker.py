@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import shutil
 
-from reference_module_project import MODULE_ID, ROOT, create_swift_project, tool
+from reference_module_project import ROOT, build_reference_worker, create_swift_project
 
 
 def prepare_generic_save_worker(base: Path) -> tuple[Path, Path]:
@@ -37,5 +37,5 @@ def prepare_generic_save_worker(base: Path) -> tuple[Path, Path]:
     for name, document in (("Slot1.json", slot1), ("Slot2.json", slot2)):
         (saves / name).write_text(json.dumps(document, sort_keys=True), encoding="utf-8")
     worker = base / "generic-save-worker"
-    tool(checkout, "build_swift_worker.py", MODULE_ID, "--development", "--output", worker)
+    build_reference_worker(checkout, worker)
     return worker, manifest

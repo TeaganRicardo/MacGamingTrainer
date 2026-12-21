@@ -14,7 +14,7 @@ from macos_fixture_policy import FixtureWorker, launch_fixture
 from module_contract_helpers import LANGUAGES, load_strings_table
 from portable_worker_fixture import launch_worker_fixture, worker_exchange
 from reference_percent_profile import check_reference_percent_profile
-from reference_module_project import MODULE_ID, create_swift_project, tool
+from reference_module_project import MODULE_ID, build_reference_worker, create_swift_project
 from swiftpm_offline_fixture import build_offline_fixture
 from swift_fixture_layout import main_actor_entrypoint, portable_runtime_core_module
 
@@ -363,7 +363,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
 }
 """)
     worker = root / "SwiftWorker"
-    tool(checkout, "build_swift_worker.py", MODULE_ID, "--output", worker)
+    build_reference_worker(checkout, worker, optimize=True)
     home = root / "home"
     home.mkdir()
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
