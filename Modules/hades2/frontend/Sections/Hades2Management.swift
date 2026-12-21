@@ -117,12 +117,30 @@ extension Hades2TrainerModel {
         TrainerHotkeyFeedbackPlayer.play(.rejected)
     }
 
+    private func heldSpeedShortcut(_ action: ShortcutAction) -> TrainerHeldHotkey? {
+        guard action.isSpeedAdjustment else { return nil }
+        return TrainerHeldHotkey(owner: { [weak self] in
+            guard let self, !self.exiting, self.canEditDesired,
+                  (!self.connected || self.settings.featureSupport["gameSpeed"] == true),
+                  self.speedShortcutTarget(action) != self.settings.gameSpeed else { return nil }
+            return self.editGeneration
+        }, step: { [weak self] receipt in
+            guard let self else { receipt(false); return }
+            self.performShortcut(action, speedReceipt: receipt)
+        })
+    }
+
+    private func speedShortcutTarget(_ action: ShortcutAction) -> Double {
+        TrainerPercentField.gameSpeed.offset(settings.gameSpeed, by: action == .decreaseGameSpeed ? -10 : 10)
+    }
+
     // Also used by synthetic Model -> Backend tests. Registration and event
     // delivery stay in the generic GlobalHotkeys adapter.
-    func performShortcut(_ action: ShortcutAction) {
+    func performShortcut(_ action: ShortcutAction, speedReceipt: ((Bool) -> Void)? = nil) {
         appendLog("shortcut.received action=\(action.rawValue)")
         guard !exiting else {
             rejectShortcut(action)
+            speedReceipt?(false)
             return
         }
         if action == .disableAll {
@@ -178,12 +196,16 @@ extension Hades2TrainerModel {
                 return
             }
         case .decreaseGameSpeed, .increaseGameSpeed:
-            let next = TrainerPercentField.gameSpeed.offset(settings.gameSpeed, by: action == .decreaseGameSpeed ? -10 : 10)
-            guard canEditDesired, settings.gameSpeed != next else {
+            let next = speedShortcutTarget(action)
+            guard canEditDesired, (!connected || settings.featureSupport["gameSpeed"] == true), settings.gameSpeed != next else {
                 rejectShortcut(action)
+                speedReceipt?(false)
                 return
             }
-            setGameSpeedValue(next, completion: Self.playOneShotShortcutResult)
+            setGameSpeedValue(next) { success in
+                Self.playOneShotShortcutResult(success)
+                speedReceipt?(success)
+            }
         case .spawnOlympian:
             guard !boonCatalog.selectedOlympianReward.isEmpty,
                   spawnBoon(boonCatalog.selectedOlympianReward, completion: Self.playOneShotShortcutResult) else {
@@ -237,7 +259,7 @@ extension Hades2TrainerModel {
             self.performShortcut(action)
         }
         let bindings = ShortcutAction.allCases.map { action in
-            HotkeyBinding(actionID: action.rawValue, chord: shortcutChord(action))
+            HotkeyBinding(actionID: action.rawValue, chord: shortcutChord(action), hold: heldSpeedShortcut(action))
         }
         instance.register(bindings)
         management.hotkeys = instance

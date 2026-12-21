@@ -394,7 +394,10 @@ final class HadesModel: TrainerHostModel {
     }
 
     func installShortcuts() {
-        hotkeys.register(HadesWorkbenchCatalog.orderedShortcutActions.map { HotkeyBinding(actionID: $0.rawValue, chord: management.shortcuts.chord($0)) })
+        hotkeys.register(HadesWorkbenchCatalog.orderedShortcutActions.map { action in
+            HotkeyBinding(actionID: action.rawValue, chord: management.shortcuts.chord(action),
+                          hold: heldSpeedShortcut(action))
+        })
     }
 
     func prepareForTermination(completion: @escaping () -> Void) {
