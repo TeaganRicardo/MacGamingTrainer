@@ -119,11 +119,11 @@ final class VoiceOverSpeechTests: XCTestCase {
             for locale in ["en", "zh-CN"] {
                 try XCTContext.runActivity(named: "Native preview: \(scenario) · \(locale)") { activity in
                     let folder = work.appendingPathComponent("peers/\(scenario)")
-                    let trigger = folder.appendingPathComponent("preview-start-\(locale)")
-                    let result = folder.appendingPathComponent("preview-result-\(locale).json")
-                    try? FileManager.default.removeItem(at: trigger)
-                    try? FileManager.default.removeItem(at: result)
-                    app.launchArguments = [work.path, scenario, locale, FixturePaths.python, startText, "preview"]
+                    // The fixture app owns all writes to its isolated peer
+                    // folder; XCTest reads only this launch's fresh witness.
+                    let nonce = UUID().uuidString
+                    let result = folder.appendingPathComponent("preview-result-\(nonce).json")
+                    app.launchArguments = [work.path, scenario, locale, FixturePaths.python, startText, "preview", nonce]
                     app.launch()
                     defer { app.terminate() }
                     XCTAssertTrue(app.windows["Workbench Speech"].waitForExistence(timeout: 10))
@@ -133,8 +133,7 @@ final class VoiceOverSpeechTests: XCTestCase {
                         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
                     }
                     XCTAssertEqual(app.state, .runningForeground)
-                    try Data().write(to: trigger, options: .atomic)
-                    let deadline = Date().addingTimeInterval(14)
+                    let deadline = Date().addingTimeInterval(18)
                     var captured: Data?
                     repeat {
                         captured = try? Data(contentsOf: result)

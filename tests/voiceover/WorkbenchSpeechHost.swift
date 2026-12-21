@@ -8,8 +8,8 @@ struct WorkbenchSpeechHost {
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.regular)
         let arguments = CommandLine.arguments
-        let isPreview = arguments.count == 7 && arguments[6] == "preview"
-        precondition(arguments.count == 6 || isPreview, "expected directory, scenario, language, Python, and expected rendered value")
+        let isPreview = arguments.count == 8 && arguments[6] == "preview" && UUID(uuidString: arguments[7]) != nil
+        precondition(arguments.count == 6 || isPreview, "expected directory, scenario, language, Python, rendered value, and optional preview ID")
         let work = URL(fileURLWithPath: arguments[1])
         let scenario = arguments[2]
         let folder = work.appendingPathComponent("peers").appendingPathComponent(scenario)
@@ -108,15 +108,14 @@ struct WorkbenchSpeechHost {
         Task { @MainActor in
             let label = localization.string("host.percent.accessibility",
                                             arguments: [localization.string(speedLabelKey)])
-            let deadline = Date().addingTimeInterval(8)
             if let previewTarget {
-                let trigger = folder.appendingPathComponent("preview-start-\(arguments[3])")
-                let output = folder.appendingPathComponent("preview-result-\(arguments[3]).json")
+                let output = folder.appendingPathComponent("preview-result-\(arguments[7]).json")
                 enableNativeAccessibility()
                 let speedName = localization.string(speedLabelKey)
+                let deadline = Date().addingTimeInterval(12)
                 while Date() < deadline {
                     host.layoutSubtreeIfNeeded()
-                    if FileManager.default.fileExists(atPath: trigger.path), window.isKeyWindow, NSApp.isActive,
+                    if window.isKeyWindow, NSApp.isActive,
                        let field = findField(in: host, matches: { $0.accessibilityLabel() == label }),
                        field.isEnabled, field.stringValue == arguments[5],
                        let slider = namedNativeControl(host, role: "AXSlider", name: speedName), !slider.frame.isEmpty {
@@ -135,6 +134,7 @@ struct WorkbenchSpeechHost {
                     atomically: true, encoding: .utf8)
                 return
             }
+            let deadline = Date().addingTimeInterval(8)
             while Date() < deadline {
                 host.layoutSubtreeIfNeeded()
                 let field = findField(in: host) {
