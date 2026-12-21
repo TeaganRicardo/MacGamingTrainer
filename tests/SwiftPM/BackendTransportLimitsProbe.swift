@@ -87,7 +87,8 @@ func checkLargeMessageLifecycle(args: [String]) throws {
                 reply: { reply in
                     check(reply.result?["payload"] as? String == large, "large request/reply lost bytes")
                     check(reply.result?["calls"] as? Int == 1, "large request executed more than once")
-                    checkNumbers(reply.result, "file payload")
+                    checkNumbers(reply.result, "file result")
+                    checkNumbers(reply.state, "file state")
                 }, completion: { largeDone = $0 })
     wait("large message did not finish", seconds: 18) { largeDone != nil }
     check(largeDone == true && client.isRunning && terminalErrors == 0, "legal large edit terminated its worker")
@@ -101,7 +102,8 @@ func checkLargeMessageLifecycle(args: [String]) throws {
     client.send("invalid", body: .legacy(["value": Double.nan]), operation: "invalid", completion: { invalidDone = $0 })
     client.send("after-invalid", body: .legacy(["numbers": numbers, "integerMetadata": integerMetadata]), operation: "after-invalid", reply: { reply in
         check(reply.result?["calls"] as? Int == 2, "invalid encoding crossed the request boundary or worker restarted")
-        checkNumbers(reply.result, "inline payload")
+        checkNumbers(reply.result, "inline result")
+        checkNumbers(reply.state, "inline state")
     }, completion: { followingDone = $0 })
     wait("known admission failure did not release the queue") { invalidDone != nil && followingDone != nil }
     check(invalidDone == false && followingDone == true && admissionErrors == 1 && terminalErrors == 0,
