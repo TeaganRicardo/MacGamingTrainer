@@ -213,3 +213,47 @@ private struct DaveGameSpeedRow: View {
         }
     }
 }
+
+struct DaveTheDiverSlice3Section: View {
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    let model: DaveTheDiverModel
+
+    var body: some View {
+        let section = DaveTheDiverGameModule.slice3
+        let enabled = model.slice3UnavailableReason == nil
+        TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    actionButton("daveTheDiver.slice3.farmWaterAll", enabled: enabled) {
+                        model.runSlice3Action("farm_water_all")
+                    }
+                    actionButton("daveTheDiver.slice3.farmInstantRipe", enabled: enabled) {
+                        model.runSlice3Action("farm_instant_ripe")
+                    }
+                    actionButton("daveTheDiver.slice3.fishFarmBreedHatch", enabled: enabled) {
+                        model.runSlice3Action("fishfarm_breed_hatch")
+                    }
+                }
+                Toggle(
+                    localization.string("daveTheDiver.slice3.fishFarmIgnoreDensity"),
+                    isOn: Binding(
+                        get: { model.fishFarmIgnoreDensityEnabled },
+                        set: { model.setFishFarmIgnoreDensity($0) }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(!enabled)
+                .accessibilityIdentifier("daveTheDiver.slice3.fishFarmIgnoreDensity")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
+            }
+        }
+        .trainerSectionTarget(section.id)
+    }
+
+    private func actionButton(_ titleKey: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        TrainerSecondaryActionButton(title: localization.string(titleKey), enabled: enabled, action: action)
+            .accessibilityIdentifier(titleKey)
+    }
+}

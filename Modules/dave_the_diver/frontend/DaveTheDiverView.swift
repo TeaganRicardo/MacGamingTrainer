@@ -16,6 +16,7 @@ struct DaveTheDiverView: View {
                                      toggles: DaveTheDiverCheats.fishingToggles)
             DaveTheDiverToggleSection(model: model, section: DaveTheDiverGameModule.restaurant,
                                      toggles: DaveTheDiverCheats.restaurantToggles)
+            DaveTheDiverSlice3Section(model: model)
             DaveTheDiverItemsSection(model: model)
             DaveTheDiverManagement()
         }

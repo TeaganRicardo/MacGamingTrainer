@@ -57,12 +57,17 @@ typedef int32_t (*RemoveInventoryItemIntFn)(void *self, int32_t itemID, int32_t 
 typedef void (*SNSAddLikeCountFn)(void *self, int32_t count, const void *method);
 typedef void (*LootBoxAddImplFn)(void *self, int32_t itemID, int32_t count, int32_t a3, int32_t a4, int32_t a5, int32_t a6, const void *method);
 typedef void (*MVInventoryUpsertFn)(void *self, int32_t itemID, int32_t delta, const void *method);
+typedef void (*JungleIngredientsAddFn)(void *self, int32_t id, int32_t count, const void *method);
+typedef int32_t (*FishFarmGetCurDensityFn)(void *self, const void *method);
 typedef void *(*DataManagerGetIntegratedItemFn)(void *self, int32_t itemID, const void *method);
 
 static uintptr_t daveGameBase;
+static _Atomic bool daveFishFarmIgnoreDensity;
 static AddPlayerGoodsFn origAddPlayerGoods;
 static AddPlayerGoodsFn origJungleAddPlayerGoods;
 static IngredientsAddFn origIngredientsAdd;
+static JungleIngredientsAddFn origJungleIngredientsAdd;
+static FishFarmGetCurDensityFn origFishFarmGetCurDensity;
 static AddInventoryItemSaveDataFn origAddInventoryItemSaveData;
 static IngredientsDecreaseGradeFn origIngredientsDecreaseGrade;
 static IngredientsDecreaseFn origIngredientsDecrease;
@@ -97,8 +102,11 @@ static void detourAddPlayerGoods(int32_t type, int32_t value, int32_t max, bool 
 }
 
 static void detourJungleAddPlayerGoods(int32_t type, int32_t value, int32_t max, bool doNotUpdateHUD, const void *method) {
-    if (value > 0 && (type == 1 || type == 3))
+    // Only scale positive Jungle Gold (type == 1); JungleChiefFlame (2), Bei (3), and negative spend calls pass through.
+    if (value > 0 && type == 1) {
         value = scalePositiveInt(value, atomic_load_explicit(&economy.moneyRate, memory_order_acquire));
+        if (max > 0 && value > max) value = max;
+    }
     origJungleAddPlayerGoods(type, value, max, doNotUpdateHUD, method);
 }
 
@@ -199,6 +207,22 @@ static void detourIngredientsAdd(void *self, int32_t id, int32_t parentID, int32
     if (!daveInEditorWrite && count > 0)
         count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
     origIngredientsAdd(self, id, parentID, rank, grade, count, place, method);
+}
+
+static void detourJungleIngredientsAdd(void *self, int32_t id, int32_t count, const void *method) {
+    if (!daveInEditorWrite && count > 0)
+        count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
+    origJungleIngredientsAdd(self, id, count, method);
+}
+
+static int32_t detourFishFarmGetCurDensity(void *self, const void *method) {
+    if (atomic_load_explicit(&daveFishFarmIgnoreDensity, memory_order_acquire)) {
+        // Density-cap enforcement callers only; keep UI display (get_DensityRate at 0x019af500) real.
+        uintptr_t caller = callerOffset(__builtin_return_address(0));
+        if (caller == 0x01872accu || caller == 0x019ae734u)
+            return 0;
+    }
+    return origFishFarmGetCurDensity(self, method);
 }
 
 static void detourMVInventoryUpsert(void *self, int32_t itemID, int32_t delta, const void *method) {
@@ -399,6 +423,8 @@ static void bindEconomy(const Image *game) {
     }
 
     static const uint32_t ingAddPrologue[4] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa90357f6u};
+    static const uint32_t jungleIngAddPrologue[4] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa90357f6u};
+    static const uint32_t fishFarmDensityPrologue[4] = {0xa9bb67fau, 0xa9015ff8u, 0xa90257f6u, 0xa9034ff4u};
     static const uint32_t lootBoxAddImplPrologue[4] = {0xd104c3ffu, 0x6d0b2bebu, 0x6d0c23e9u, 0xa90d6ffcu};
     static const uint32_t mvUpsertPrologue[4] = {0xd10143ffu, 0xa9015ff8u, 0xa90257f6u, 0xa9034ff4u};
     static const uint32_t addInvPrologue[4] = {0xd10343ffu, 0xa9076ffcu, 0xa90867fau, 0xa9095ff8u};
@@ -415,7 +441,21 @@ static void bindEconomy(const Image *game) {
     bool i2 = installDetour(h, text, size, 0x1f67470u, lootBoxAddImplPrologue, (void *)detourLootBoxAddImpl, (void **)&origLootBoxAddImpl);
     bool i3 = installDetour(h, text, size, 0x186b884u, addInvPrologue, (void *)detourAddInventoryItemSaveData, (void **)&origAddInventoryItemSaveData);
     bool i4 = installDetour(h, text, size, 0x1c07fe4u, mvUpsertPrologue, (void *)detourMVInventoryUpsert, (void **)&origMVInventoryUpsert);
-    economy.itemHooked = i1 && i2 && i3 && i4;
+    (void)installDetour(h, text, size, 0x019ae900u, fishFarmDensityPrologue, (void *)detourFishFarmGetCurDensity, (void **)&origFishFarmGetCurDensity);
+    // Only hook JDLC.JungleIngredientStorage.Add with 2-arg detour when verified at runtime.
+    bool i6 = true;
+    Class *jIngCls = engine.class_from_name(game, "JDLC", "JungleIngredientStorage");
+    if (jIngCls && engine.class_get_methods && engine.method_get_name && engine.method_get_param_count) {
+        void *cursor = NULL;
+        const Method *m;
+        while ((m = engine.class_get_methods(jIngCls, &cursor))) {
+            if (strcmp(engine.method_get_name(m), "Add") == 0 && engine.method_get_param_count(m) == 2) {
+                i6 = installDetour(h, text, size, 0x16a003cu, jungleIngAddPrologue, (void *)detourJungleIngredientsAdd, (void **)&origJungleIngredientsAdd);
+                break;
+            }
+        }
+    }
+    economy.itemHooked = i1 && i2 && i3 && i4 && i6;
     bool d1 = installDetour(h, text, size, 0x21bbc20u, ingDecGradePrologue, (void *)detourIngredientsDecreaseGrade, (void **)&origIngredientsDecreaseGrade);
     bool d2 = installDetour(h, text, size, 0x21bbd94u, ingDecPrologue, (void *)detourIngredientsDecrease, (void **)&origIngredientsDecrease);
     bool d3 = installDetour(h, text, size, 0x187569cu, remInvVoidPrologue, (void *)detourRemoveInventoryItemVoid, (void **)&origRemoveInventoryItemVoid);

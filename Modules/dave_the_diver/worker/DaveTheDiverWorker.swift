@@ -24,7 +24,7 @@ final class DaveTheDiverWorker: WorkerAdapter {
                 return WorkerReply(try saves.managementResult(command, fields: params.mapValues(BackendValue.init)))
             }
             guard let action = SelectedWorkerCommand(rawValue: command),
-                  params.isEmpty || [.setFeature, .setValue, .setLock, .setGameSpeed, .listItems, .setItemCount].contains(action) else {
+                  params.isEmpty || [.setFeature, .setValue, .setLock, .setGameSpeed, .listItems, .setItemCount, .slice3Action].contains(action) else {
                 throw WorkerFailure.invalid("Unsupported command or parameters.")
             }
             switch action {
@@ -35,6 +35,7 @@ final class DaveTheDiverWorker: WorkerAdapter {
             case .resetDesired: return try live.resetDesired()
             case .listItems: return try live.listItems(params: params)
             case .setItemCount: return try live.setItemCount(params: params)
+            case .slice3Action: return try live.slice3Action(params: params)
             case .disconnect, .disableAll, .setFeature, .setValue, .setLock, .setGameSpeed:
                 return try live.change(action, params: params, requestID: requestID)
             case .status, .diagnostics:

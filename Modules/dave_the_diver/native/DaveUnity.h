@@ -49,6 +49,7 @@ static void bindUnityUI(const Image *unity, Class *object, Class *type);
 static void bindGameTime(const Image *game, const Image *core, const Image *unity);
 static void bindActivities(const Image *game, const Image *core, Class *object, Class *type);
 static void bindLiveItems(const Image *game, const Image *core);
+static void bindSlice3(const Image *game, const Image *core);
 
 static bool bindDive(char *error, size_t size) {
     Domain *domain = engine.domain_get();
@@ -139,11 +140,15 @@ static bool bindDive(char *error, size_t size) {
     bindGameTime(game, core, unity);
     bindUnityUI(unity, object, type);
     bindLiveItems(game, core);
+    bindSlice3(game, core);
     return true;
 }
 
 #include "DaveActivities.h"
 #include "DaveItemsLive.h"
+#define MGT_DAVE_SLICE3_LIVE 1
+#include "DaveSlice3.h"
+#undef MGT_DAVE_SLICE3_LIVE
 
 static void bindUnityUI(const Image *unity, Class *object, Class *type) {
     Class *inactive = engine.class_from_name(unity, "UnityEngine", "FindObjectsInactive");

@@ -337,4 +337,34 @@ final class DaveLive {
             "new_count": newCount
         ], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
     }
+
+    private static let slice3Commands: Set<String> = [
+        "farm_water_all", "farm_instant_ripe",
+        "fishfarm_breed_hatch", "fishfarm_ignore_density"
+    ]
+
+    func slice3Action(params: [String: Any]) throws -> WorkerReply {
+        guard let cmd = params["cmd"] as? String, Self.slice3Commands.contains(cmd) else {
+            throw WorkerFailure.invalid("Invalid slice3_action command.")
+        }
+        var payload: [String: Any] = ["cmd": cmd]
+        if cmd == "fishfarm_ignore_density" {
+            guard let enabled = params["enabled"] as? Bool, params.count == 2 else {
+                throw WorkerFailure.invalid("Invalid fishfarm_ignore_density parameters.")
+            }
+            payload["enabled"] = enabled
+        } else if params.count != 1 {
+            throw WorkerFailure.invalid("Unexpected slice3_action parameters.")
+        }
+        guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
+              target.lifetime.same(owner.lifetime) else { throw Self.unavailable }
+        guard session.ready else { throw Self.unknown }
+        let response = try direct.exchangeJSON(payload)
+        guard response["ok"] as? Bool == true else {
+            let code = response["error"] as? String ?? "not_ready"
+            if code == "not_ready" { throw WorkerFailure("not_ready", "daveTheDiver.status.waiting") }
+            throw WorkerFailure.invalid("Slice 3 action rejected.")
+        }
+        return WorkerReply(response, target: ["kind": "process", "pid": Int(target.lifetime.pid)])
+    }
 }

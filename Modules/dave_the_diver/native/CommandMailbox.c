@@ -15,6 +15,7 @@ typedef struct {
 
 #include "DaveControls.h"
 #include "DaveItems.h"
+#include "DaveSlice3.h"
 
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) { return status == INVALID_PACKET; }
 static int mgtMailboxIsReady(void) { return runtime.read != NULL; }
@@ -23,7 +24,11 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     if (request->length > 0 && request->source[0] == '{') {
         static char jsonReply[MGT_MAILBOX_RESULT_CAPACITY];
         size_t jsonLength = 0;
-        if (daveItemCommand((const uint8_t *)request->source, request->length,
+        int s3 = daveSlice3Command((const uint8_t *)request->source, request->length,
+                                   jsonReply, sizeof(jsonReply), &jsonLength);
+        if (s3 == 0) {
+            finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, jsonReply, jsonLength, started);
+        } else if (s3 == 1 && daveItemCommand((const uint8_t *)request->source, request->length,
                             jsonReply, sizeof(jsonReply), &jsonLength) == 0) {
             finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, jsonReply, jsonLength, started);
         } else {

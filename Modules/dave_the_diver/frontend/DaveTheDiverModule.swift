@@ -33,6 +33,9 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     static let restaurant = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-restaurant", titleKey: "daveTheDiver.section.restaurant", icon: .fork
     )
+    static let slice3 = TrainerWorkbenchSectionItem(
+        id: "\(descriptor.id)-workbench-slice3", titleKey: "daveTheDiver.section.slice3", icon: .sprout
+    )
     static let items = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-items", titleKey: "daveTheDiver.section.items", icon: .archive
     )
@@ -42,7 +45,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     )
 
     static func workbenchSections(model: DaveTheDiverModel) -> [TrainerWorkbenchSectionItem] {
-        [values, common, fishing, restaurant, items, management]
+        [values, common, fishing, restaurant, slice3, items, management]
     }
 
     static func workbenchSearch(model: DaveTheDiverModel) -> TrainerWorkbenchSearchCatalog? {

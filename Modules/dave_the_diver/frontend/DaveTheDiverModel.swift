@@ -395,6 +395,38 @@ final class DaveTheDiverModel: TrainerHostModel {
         )
     }
 
+    var fishFarmIgnoreDensityEnabled: Bool = false
+
+    var slice3UnavailableReason: TrainerTextToken? {
+        if !connected { return .init(key: "daveTheDiver.status.unavailable") }
+        return unavailableReason(.slice3Action)
+    }
+
+    func runSlice3Action(_ cmd: String) {
+        guard slice3UnavailableReason == nil else { return }
+        services.session.send(
+            DaveTheDiverCommand.slice3Action, connected: true,
+            params: ["cmd": cmd], operation: "daveTheDiver.slice3.\(cmd)", announceSuccess: true,
+            reply: { _ in }
+        )
+    }
+
+    func setFishFarmIgnoreDensity(_ enabled: Bool) {
+        guard slice3UnavailableReason == nil else { return }
+        fishFarmIgnoreDensityEnabled = enabled
+        services.session.send(
+            DaveTheDiverCommand.slice3Action, connected: true,
+            params: ["cmd": "fishfarm_ignore_density", "enabled": enabled],
+            operation: "daveTheDiver.slice3.fishFarmIgnoreDensity", announceSuccess: true,
+            reply: { [weak self] reply in
+                guard let self else { return }
+                if let confirmed = reply.result?["enabled"] as? Bool {
+                    self.fishFarmIgnoreDensityEnabled = confirmed
+                }
+            }
+        )
+    }
+
     func toggleLock(_ key: DaveValue) {
         guard connected, let scene, scene.ready, valueReason(key) == nil, unavailableReason(.setLock) == nil else { return }
         send(.setLock, operation: key.definition.label.rawKey,
