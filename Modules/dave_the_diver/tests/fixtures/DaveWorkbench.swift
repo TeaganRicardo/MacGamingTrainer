@@ -71,7 +71,7 @@ struct DaveWorkbenchFixture {
             let speedIndex = fields.firstIndex { $0.id == "daveTheDiver.search.gameSpeed" }!
             let prefix = "daveTheDiver.search."
             precondition(fields.filter { $0.sectionID == DaveTheDiverGameModule.common.id }.map(\.id)
-                == (quick + ["infiniteBattery", "infiniteItems", "gameSpeed"]).map { prefix + $0 })
+                == (quick + ["gameSpeed"]).map { prefix + $0 })
             precondition(fields.filter { $0.sectionID == DaveTheDiverGameModule.fishing.id }.map(\.id)
                 == fishing.map { prefix + $0 })
             precondition(fields[speedIndex + 1].id == prefix + fishing[0])
@@ -288,7 +288,21 @@ struct DaveWorkbenchFixture {
                 section.layoutSubtreeIfNeeded()
                 let nodes = nativeAccessibilityControls(section)
                 let labels = nodes.filter { $0.role == "AXButton" }.compactMap(\.label)
-                let mergedTitle = strings.string("daveTheDiver.feature.infiniteToolCharges")
+                let mergedKey = "daveTheDiver.feature.infiniteToolCharges"
+                let mergedTitle = strings.string(mergedKey)
+                precondition(mergedTitle != mergedKey, "Unresolved localization key: \(mergedKey)")
+                for id in features {
+                    let key = "daveTheDiver.feature." + id
+                    precondition(strings.string(key) != key, "Unresolved localization key: \(key)")
+                }
+                for action in DaveTheDiverShortcutStore.orderedActions where action != .disableAll {
+                    let feature = DaveTheDiverCheats.catalog.definition(id: action.rawValue)
+                        ?? (action == .infiniteToolCharges ? DaveTheDiverCheats.infiniteToolCharges : nil)
+                    let speed = action == .decreaseGameSpeed || action == .increaseGameSpeed
+                    let key = feature?.label.rawKey ?? (speed ? "daveTheDiver.shortcut." + action.rawValue : "host.disableAll")
+                    precondition(key != "host.disableAll", "Shortcut \(action.rawValue) fell back to host.disableAll")
+                    precondition(strings.string(key) != key, "Unresolved shortcut label key: \(key)")
+                }
                 let titles = features.map { strings.string("daveTheDiver.feature." + $0) } + amounts.map {
                     strings.string("host.lockValue", arguments: [$0.definition.label.resolve(using: strings)])
                 }

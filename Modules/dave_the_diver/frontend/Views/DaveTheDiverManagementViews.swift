@@ -43,6 +43,7 @@ struct DaveTheDiverShortcutSettings: View {
             isPresented: Bindable(model).showShortcuts,
             entries: DaveTheDiverShortcutStore.orderedActions.map { action in
                 let feature = DaveTheDiverCheats.catalog.definition(id: action.rawValue)
+                    ?? (action == .infiniteToolCharges ? DaveTheDiverCheats.infiniteToolCharges : nil)
                 let speed = action == .decreaseGameSpeed || action == .increaseGameSpeed
                 let key = speed ? "daveTheDiver.shortcut." + action.rawValue : "host.disableAll"
                 return TrainerShortcutSettingsEntry(

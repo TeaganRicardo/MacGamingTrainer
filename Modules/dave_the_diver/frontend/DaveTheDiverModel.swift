@@ -17,7 +17,6 @@ final class DaveTheDiverModel: TrainerHostModel {
     private(set) var settingsAvailable = true
     @ObservationIgnored private var runtimeLog = DaveRuntimeLog()
     var numericControlsExpanded = false
-    var itemsExpanded = false
     var selectedItemGroup = ""
     var itemSearchQuery = ""
     private(set) var liveItems: [DaveLiveItem] = []

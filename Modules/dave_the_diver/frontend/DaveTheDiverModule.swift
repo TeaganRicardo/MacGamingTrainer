@@ -69,14 +69,13 @@ struct DaveTheDiverGameModule: TrainerGameModule {
                           reason: model.featureReason($0.id))
                 }
             }
-            let commonControls = toggles(DaveTheDiverCheats.commonToggles + DaveTheDiverCheats.toggles.filter {
-                $0.id == DaveShortcut.infiniteBattery.rawValue || $0.id == DaveShortcut.infiniteItems.rawValue
-            }, in: common)
+            let commonControls = toggles(DaveTheDiverCheats.commonToggles, in: common)
             let fishingControls = toggles(DaveTheDiverCheats.fishingToggles, in: fishing)
             let restaurantControls = toggles(DaveTheDiverCheats.restaurantToggles, in: restaurant)
             let speed = entry(DaveValue.gameSpeed.definition.label.rawKey, common, DaveValue.gameSpeed.icon,
                               id: "daveTheDiver.search.gameSpeed", reason: model.valueReason(.gameSpeed))
-            let entries = numeric + commonControls + [speed] + fishingControls + restaurantControls + [
+            let liveItems = entry(items.titleKey, items, items.icon, id: "daveTheDiver.search.liveItems")
+            let entries = numeric + commonControls + [speed] + fishingControls + restaurantControls + [liveItems] + [
                 entry("host.saveManagement", management, .archive,
                       reason: model.admission.issue(for: DaveTheDiverCommand.status, connected: false)),
                 entry("host.refreshStatus", management, .refresh, reason: model.unavailableReason(.status)),
@@ -122,7 +121,9 @@ struct DaveTheDiverGameModule: TrainerGameModule {
             return ["daveTheDiver.search.harpoon"]
         case "freezeFish":
             return ["daveTheDiver.search.freeze"]
-        case "infiniteItems", "itemCount":
+        case "infiniteToolCharges":
+            return ["daveTheDiver.search.items", "daveTheDiver.feature.infiniteBattery", "daveTheDiver.feature.infiniteItems"]
+        case "itemCount":
             return ["daveTheDiver.search.items"]
         case "perfectCatch":
             return ["daveTheDiver.search.threeStars"]

@@ -337,7 +337,12 @@ model.applyBackendPayload(["connected": false, "liveAvailable": false, "directSt
                            "preparation": "missing", "canLaunch": false])
 precondition(model.launchActionFromHost == nil && !model.liveAvailable)
 let search = DaveTheDiverGameModule.workbenchSearch(model: model)!
-verifyCheatCatalog(searchIDs: search.search("", localization).map(\.id))
+let rawSearchIDs = search.search("", localization).map(\.id)
+precondition(rawSearchIDs.contains("daveTheDiver.search.infiniteToolCharges"), "Missing merged tool charges search")
+precondition(rawSearchIDs.contains("daveTheDiver.search.liveItems"), "Missing live items search")
+precondition(!rawSearchIDs.contains("daveTheDiver.search.infiniteBattery"), "Hidden infiniteBattery should not appear in search")
+precondition(!rawSearchIDs.contains("daveTheDiver.search.infiniteItems"), "Hidden infiniteItems should not appear in search")
+verifyCheatCatalog(searchIDs: rawSearchIDs + ["daveTheDiver.search.infiniteBattery", "daveTheDiver.search.infiniteItems"])
 for (alias, feature) in [("currency", "gold"), ("currency", "bei"), ("threeStars", "perfectCatch"),
                          ("condiment", "infiniteWasabi")] {
     let query = localization.string("daveTheDiver.search." + alias)

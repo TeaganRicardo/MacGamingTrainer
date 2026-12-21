@@ -1,6 +1,5 @@
 {
-    "daveTheDiver.feature.infiniteToolCharges": "无限工具电量与次数",
-    "daveTheDiver.feature.infiniteToolCharges.help": "同时维持当前潜水工具的剩余电量与至少两次使用次数。切换工具后以新工具为准。",
+    "schemaVersion": 1,
     "entries": {
         "daveTheDiver.action.busy": "请等待当前操作完成。",
         "daveTheDiver.diagnostics.explanation": "检查本地存档和 Steam 缓存。导出的报告还包含游戏连接状态。",
@@ -27,6 +26,8 @@
         "daveTheDiver.feature.infiniteItems.help": "维持当前消耗型工具的使用次数。开启时至少保留两次，换工具后按新工具的次数锁定。",
         "daveTheDiver.feature.infiniteStamina": "无限体力",
         "daveTheDiver.feature.infiniteStamina.help": "维持戴夫在餐厅冲刺时的体力。",
+        "daveTheDiver.feature.infiniteToolCharges": "无限工具电量与次数",
+        "daveTheDiver.feature.infiniteToolCharges.help": "同时维持当前潜水工具的剩余电量与至少两次使用次数。切换工具后以新工具为准。",
         "daveTheDiver.feature.infiniteTraps": "无限蟹笼",
         "daveTheDiver.feature.infiniteTraps.help": "维持本次潜水的剩余蟹笼数量。",
         "daveTheDiver.feature.infiniteWasabi": "无限芥末",
@@ -106,7 +107,7 @@
         "daveTheDiver.metric.hitGrace": "受伤无敌时间",
         "daveTheDiver.metric.hitGrace.help": "受伤后短暂无敌的秒数。",
         "daveTheDiver.metric.itemCount": "工具次数",
-        "daveTheDiver.metric.itemCount.help": "当前工具的剩余次数，范围为 1 至 99。开启无限工具次数时最少为 2。",
+        "daveTheDiver.metric.itemCount.help": "当前工具的剩余次数，范围为 1 至 99。开启无限工具电量与次数时最少为 2。",
         "daveTheDiver.metric.itemMultiplier": "物品倍率",
         "daveTheDiver.metric.itemMultiplier.help": "按倍率放大常规游戏获得的食材与可堆叠物品；设为 100% 恢复。",
         "daveTheDiver.metric.likes": "本场点赞数",
@@ -193,6 +194,5 @@
         "daveTheDiver.status.unsupported": "需要原生 ARM64 游戏",
         "daveTheDiver.status.verified": "等待游戏就绪",
         "daveTheDiver.status.waiting": "等待游戏就绪"
-    },
-    "schemaVersion": 1
+    }
 }

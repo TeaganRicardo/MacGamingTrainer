@@ -9,12 +9,13 @@ extension DaveTheDiverModel {
            let battery = switches[DaveShortcut.infiniteBattery.rawValue],
            let items = switches[DaveShortcut.infiniteItems.rawValue] {
             let desired = battery.enabled || items.enabled
-            let ack = battery.desired || items.desired
             let obsActive = battery.active || items.active
             let canActivate = battery.available || items.available
+            let pending = battery.isPending || items.isPending
             return TrainerFeaturePresentation(
-                acknowledged: ack, pending: nil, connected: connected, observedActive: obsActive,
-                dormant: desired && !obsActive, canActivate: canActivate, unavailableReason: issue)
+                enabled: desired, supported: true, connected: connected, active: connected && obsActive,
+                dormant: desired && !obsActive, activationPending: pending, canActivate: canActivate,
+                canEditDesired: issue == nil, unavailableReason: issue)
         }
         return switches[feature.id]!.presentation(connected: connected, issue: issue)
     }
@@ -44,6 +45,7 @@ final class DaveSwitch {
     private(set) var active = false
     private(set) var available = false
     private var pending: TrainerDesiredIntents<Bool>?
+    var isPending: Bool { pending != nil }
     var enabled: Bool { pending?.visible ?? desired }
 
     func observe(desired: Bool?, available: Bool, active: Bool) {
