@@ -28,13 +28,31 @@ extension HotkeyChord {
     }
 }
 
+/// A repeatable registered shortcut advances only after a successful receipt.
+/// The owner becomes nil when the action is no longer eligible to repeat.
+package struct TrainerHeldHotkey {
+    let owner: @MainActor () -> UInt64?
+    let ready: @MainActor () -> Bool
+    let step: @MainActor (@escaping (Bool) -> Void) -> Void
+
+    package init(owner: @escaping @MainActor () -> UInt64?,
+                 ready: @escaping @MainActor () -> Bool = { true },
+                 step: @escaping @MainActor (@escaping (Bool) -> Void) -> Void) {
+        self.owner = owner
+        self.ready = ready
+        self.step = step
+    }
+}
+
 package struct HotkeyBinding {
     let actionID: String
     let chord: HotkeyChord
+    let hold: TrainerHeldHotkey?
 
-    package init(actionID: String, chord: HotkeyChord) {
+    package init(actionID: String, chord: HotkeyChord, hold: TrainerHeldHotkey? = nil) {
         self.actionID = actionID
         self.chord = chord
+        self.hold = hold
     }
 }
 
@@ -49,14 +67,136 @@ package enum TrainerHotkeyRegistrationFailure: Equatable {
     case registrationConflicts([TrainerHotkeyRegistrationConflict])
 }
 
+/// Receives only Carbon edges for this application's registered hotkey IDs.
+/// Registration and event delivery are separate so the native fixture can
+/// exercise this handler using its own app target without reserving any keys.
+@MainActor
+final class TrainerHotkeyDelivery {
+    typealias Timing = (delay: Duration, interval: Duration)
+
+    private struct Binding {
+        let action: @MainActor () -> Void
+        let hold: TrainerHeldHotkey?
+    }
+
+    @MainActor
+    private final class Press {
+        var waiting = false
+        var accepted = true
+        var task: Task<Void, Never>?
+    }
+
+    private let signature: OSType
+    private let timing: @MainActor () -> Timing?
+    private var handler: EventHandlerRef?
+    private(set) var installStatus: OSStatus = noErr
+    private var bindings: [UInt32: Binding] = [:]
+    private var presses: [UInt32: Press] = [:]
+
+    init(target: EventTargetRef?, signature: OSType, timing: @escaping @MainActor () -> Timing?) {
+        self.signature = signature
+        self.timing = timing
+        var types = [
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased)),
+        ]
+        installStatus = InstallEventHandler(target, { _, event, context -> OSStatus in
+            guard let context, let event else { return OSStatus(eventNotHandledErr) }
+            var identity = EventHotKeyID()
+            let result = GetEventParameter(
+                event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                nil, MemoryLayout<EventHotKeyID>.size, nil, &identity
+            )
+            guard result == noErr else { return result }
+            let kind = GetEventKind(event)
+            let id = identity.id
+            // Carbon delivers application-target hotkeys on the main event loop.
+            return MainActor.assumeIsolated {
+                let delivery = Unmanaged<TrainerHotkeyDelivery>.fromOpaque(context).takeUnretainedValue()
+                guard identity.signature == delivery.signature, let binding = delivery.bindings[id] else {
+                    return OSStatus(eventNotHandledErr)
+                }
+                if binding.hold == nil {
+                    guard kind == UInt32(kEventHotKeyPressed) else { return OSStatus(eventNotHandledErr) }
+                    DispatchQueue.main.async { binding.action() }
+                } else if kind == UInt32(kEventHotKeyPressed) {
+                    delivery.press(id)
+                } else {
+                    delivery.release(id)
+                }
+                return noErr
+            }
+        }, types.count, &types, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    }
+
+    static func systemTiming() -> Timing? {
+        let delay = NSEvent.keyRepeatDelay, interval = NSEvent.keyRepeatInterval
+        guard delay.isFinite, interval.isFinite, delay > 0, interval > 0 else { return nil }
+        return (.seconds(delay), .seconds(interval))
+    }
+
+    func add(_ id: UInt32, action: @escaping @MainActor () -> Void, hold: TrainerHeldHotkey?) {
+        bindings[id] = Binding(action: action, hold: hold)
+    }
+
+    func remove(_ id: UInt32) {
+        release(id)
+        bindings.removeValue(forKey: id)
+    }
+
+    private func press(_ id: UInt32) {
+        guard presses[id] == nil, let hold = bindings[id]?.hold else { return }
+        let press = Press()
+        presses[id] = press
+        let generation = hold.owner()
+        DispatchQueue.main.async { [weak self, press] in
+            // Even a quick down/up is one tap. If the binding/owner changed
+            // before dispatch, do not hand that old press to its replacement.
+            guard let self, self.bindings[id] != nil, hold.owner() == generation else { return }
+            self.send(hold, for: press)
+            guard self.presses[id] === press, let generation,
+                  let timing = self.timing(), press.accepted else { return }
+            press.task = Task { @MainActor [weak self, weak press] in
+                do {
+                    try await Task.sleep(for: timing.delay)
+                    while let press, !Task.isCancelled, press.accepted, hold.owner() == generation {
+                        if !press.waiting && hold.ready() { self?.send(hold, for: press) }
+                        try await Task.sleep(for: timing.interval)
+                    }
+                } catch {
+                    // Key-up, rebound shortcut or page switch cancels the timer.
+                }
+            }
+        }
+    }
+
+    private func send(_ hold: TrainerHeldHotkey, for press: Press) {
+        press.waiting = true
+        hold.step { [weak press] accepted in
+            press?.waiting = false
+            press?.accepted = accepted
+        }
+    }
+
+    private func release(_ id: UInt32) {
+        presses.removeValue(forKey: id)?.task?.cancel()
+    }
+
+    isolated deinit {
+        for press in presses.values { press.task?.cancel() }
+        if let handler { RemoveEventHandler(handler) }
+    }
+}
+
 @MainActor
 private final class TrainerGlobalHotkeyRegistry {
     static let shared = TrainerGlobalHotkeyRegistry()
-    private let signature: OSType = 0x4D475452
-    private var handler: EventHandlerRef?
-    private(set) var handlerInstallStatus: OSStatus = noErr
+    private static let signature: OSType = 0x4D475452
+    private let delivery = TrainerHotkeyDelivery(target: GetApplicationEventTarget(),
+                                                 signature: TrainerGlobalHotkeyRegistry.signature,
+                                                 timing: TrainerHotkeyDelivery.systemTiming)
+    var handlerInstallStatus: OSStatus { delivery.installStatus }
     private var nextEventID: UInt32 = 0
-    private var actions: [UInt32: @MainActor () -> Void] = [:]
     private var references: [UInt32: EventHotKeyRef] = [:]
     private(set) var selectedGameID: String?
     private var owners: [UUID: WeakOwner] = [:]
@@ -96,45 +236,25 @@ private final class TrainerGlobalHotkeyRegistry {
         for owner in current { owner.updateRegistration() }
     }
 
-    private init() {
-        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        handlerInstallStatus = InstallEventHandler(GetApplicationEventTarget(), { _, event, context -> OSStatus in
-            guard let context, let event else { return OSStatus(eventNotHandledErr) }
-            var identity = EventHotKeyID()
-            let result = GetEventParameter(
-                event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
-                nil, MemoryLayout<EventHotKeyID>.size, nil, &identity
-            )
-            guard result == noErr else { return result }
-            // Carbon delivers application-target hotkeys on the main event loop.
-            return MainActor.assumeIsolated {
-                let registry = Unmanaged<TrainerGlobalHotkeyRegistry>.fromOpaque(context).takeUnretainedValue()
-                guard identity.signature == registry.signature,
-                      let action = registry.actions[identity.id] else { return OSStatus(eventNotHandledErr) }
-                DispatchQueue.main.async { action() }
-                return noErr
-            }
-        }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
-    }
-
-    func register(_ chord: HotkeyChord, action: @escaping @MainActor () -> Void) -> (UInt32?, OSStatus) {
+    func register(_ chord: HotkeyChord, hold: TrainerHeldHotkey?,
+                  action: @escaping @MainActor () -> Void) -> (UInt32?, OSStatus) {
         nextEventID += 1
         let id = nextEventID
         var reference: EventHotKeyRef?
         let status = RegisterEventHotKey(
-            chord.keyCode, chord.modifiers, EventHotKeyID(signature: signature, id: id),
+            chord.keyCode, chord.modifiers, EventHotKeyID(signature: Self.signature, id: id),
             GetApplicationEventTarget(), 0, &reference
         )
         guard status == noErr, let reference else { return (nil, status) }
         references[id] = reference
-        actions[id] = action
+        delivery.add(id, action: action, hold: hold)
         return (id, noErr)
     }
 
     func unregister(_ ids: [UInt32]) {
         for id in ids {
             if let reference = references.removeValue(forKey: id) { UnregisterEventHotKey(reference) }
-            actions.removeValue(forKey: id)
+            delivery.remove(id)
         }
     }
 }
@@ -187,7 +307,7 @@ package final class GlobalHotkeys {
         let perform = action
         let scope = gameID
         for binding in bindings {
-            let (id, status) = registry.register(binding.chord) { [weak registry] in
+            let (id, status) = registry.register(binding.chord, hold: binding.hold) { [weak registry] in
                 guard registry?.selectedGameID == scope, registry?.isCapturingShortcut == false else { return }
                 perform(binding.actionID)
             }
