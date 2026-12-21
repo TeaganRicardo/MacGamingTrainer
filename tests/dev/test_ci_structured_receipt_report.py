@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import sys
+from time import monotonic
 import unittest
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -284,6 +285,19 @@ class Checks(unittest.TestCase):
         with self.assertRaisesRegex(NotEquivalent, "download exceeds"):
             read_download(command, limit=64)
         self.assertEqual(read_download([sys.executable, "-c", "print('ok')"], limit=16), b"ok\n")
+
+    def test_download_bound_survives_inherited_pipe_and_close_before_exit(self):
+        held = (
+            "import subprocess,sys; "
+            "subprocess.Popen([sys.executable,'-c','import time; time.sleep(5)']); print('ok',flush=True)"
+        )
+        closed = "import os,time; os.close(1); time.sleep(5)"
+        for command in (held, closed):
+            with self.subTest(command=command):
+                start = monotonic()
+                with self.assertRaisesRegex(NotEquivalent, "download timed out"):
+                    read_download([sys.executable, "-c", command], limit=16, timeout=0.20)
+                self.assertLess(monotonic() - start, 2)
 
     def test_api_known_oversize_refused_before_fetch(self):
         api = APIs()
