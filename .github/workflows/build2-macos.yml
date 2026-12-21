@@ -261,6 +261,8 @@ jobs:
           } >> "$GITHUB_ENV"
           toolchain="$(printf '%s\n%s\n' "$version" "$sdk_build" | shasum -a 256 | cut -c1-16)"
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+          graph_location="$(printf '%s\n%s\n%s\n%s\n' "$(pwd -P)" "${DEVELOPER_DIR:-}" "$sdk" "${ImageVersion:-}" | shasum -a 256 | cut -c1-20)"
+          echo "graph-location=$graph_location" >> "$GITHUB_OUTPUT"
           scopes_hash="$(python3 -c '
           import hashlib, json, os, pathlib
           digest = hashlib.sha256()
@@ -290,6 +292,18 @@ jobs:
             mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-
             mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-
             mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-
+
+      # The staged SwiftPM graph is workspace-bound, unlike the Worker cache.
+      # Reuse only the exact recipe on the Core-bearing shard; SwiftPM still
+      # evaluates and builds each requested fixture before its normal test runs.
+      # Cache bare 20-hex executable graphs, not the separate xctest-* graphs.
+      - name: Restore Core-shard SwiftPM fixture graphs
+        if: contains(matrix.job.scopes, 'core')
+        id: fixture-graph-restore
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: &fixture_graph_path ${{ github.workspace }}/.build/offline-fixtures/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
+          key: &fixture_graph_key mgt-mac-swiftpm-fixture-graphs-v2-${{ runner.arch }}-${{ steps.swift-cache.outputs.toolchain }}-${{ steps.swift-cache.outputs.graph-location }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}-${{ hashFiles('app.json', 'tests/**/*.py') }}
 
       - name: Restore Lua 5.2
         if: toJSON(matrix.job.scopes) != '["core"]'
@@ -324,6 +338,13 @@ jobs:
         with:
           path: ${{ runner.temp }}/swift-test-cache
           key: mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
+
+      - name: Save Core-shard SwiftPM fixture graphs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(matrix.job.scopes, 'core') && steps.fixture-graph-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: *fixture_graph_path
+          key: *fixture_graph_key
 
       - name: Report test cache restores
         if: always()
