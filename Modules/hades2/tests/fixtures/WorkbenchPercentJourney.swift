@@ -10,7 +10,6 @@ import SwiftUI
         let worker = URL(fileURLWithPath: CommandLine.arguments[2])
         let folder = worker.deletingLastPathComponent()
         NSApplication.shared.setActivationPolicy(.prohibited)
-        NSApplication.shared.finishLaunching()
         enableNativeAccessibility()
         let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
             executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.1
@@ -438,43 +437,6 @@ import SwiftUI
         RunLoop.main.run(until: Date().addingTimeInterval(0.12))
         check(model.settings.gameSpeed == 2 && speedWrites() == expectedSpeedWrites,
               "the retired speed editor wrote into a different profile")
-
-        if canActivateHostedSpeedFixture {
-            let originalSpeedSize = speedHost.bounds.size
-            speedWindow.setContentSize(NSSize(width: viewport, height: originalSpeedSize.height))
-            for language in [TrainerPresentationLanguage.zhCN, .en] {
-                localization.language = language
-                wait("200% speed did not mount in \(language.rawValue)") {
-                    speedField()?.stringValue == "200" && speedDescription() == "200%"
-                }
-                let mapping = TrainerTimeWarpRow.defaultMapping
-                previewNativeSpeedDrag(in: speedWindow, sliderFrame: { speedSlider()?.frame ?? .zero },
-                    from: mapping.position(for: 2), to: mapping.position(for: 1),
-                    describe: {
-                        "locale=\(language.rawValue) input=\(speedField()?.stringValue ?? "nil") AX=\(speedDescription() ?? "nil") observed=\(model.settings.gameSpeed) wire=\(speedWrites())"
-                    },
-                    verifyAway: {
-                        wait("native 100% speed preview missing in \(language.rawValue)") {
-                            speedField()?.stringValue == "100" && speedDescription() == "100%"
-                        }
-                        check(!model.busy && model.settings.gameSpeed == 2 && speedWrites() == expectedSpeedWrites,
-                              "Hades II wrote before releasing the speed preview")
-                    },
-                    verifyReturn: {
-                        wait("native Hades II speed drag did not return to its 200% start") {
-                            speedField()?.stringValue == "200" && speedDescription() == "200%"
-                        }
-                    })
-                refreshObservation()
-                check(model.settings.gameSpeed == 2 && speedWrites() == expectedSpeedWrites,
-                      "releasing at the starting point wrote Hades II speed")
-            }
-            speedWindow.setContentSize(originalSpeedSize)
-            print("hades2_native_speed_preview_return_no_write_ok")
-        } else {
-            print("native_speed_preview_not_run_outside_hosted_fixture")
-        }
-
         // Retain the same generation-bound binding used by the mounted row.
         // Deliver a late pointer-up directly, whether or not SwiftUI removed
         // the old gesture recognizer when it replaced the view.

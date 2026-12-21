@@ -8,7 +8,8 @@ struct WorkbenchSpeechHost {
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.regular)
         let arguments = CommandLine.arguments
-        precondition(arguments.count == 6, "expected directory, scenario, language, Python, and expected rendered value")
+        let isPreview = arguments.count == 7 && arguments[6] == "preview"
+        precondition(arguments.count == 6 || isPreview, "expected directory, scenario, language, Python, and expected rendered value")
         let work = URL(fileURLWithPath: arguments[1])
         let scenario = arguments[2]
         let folder = work.appendingPathComponent("peers").appendingPathComponent(scenario)
@@ -23,6 +24,7 @@ struct WorkbenchSpeechHost {
 
         let content: AnyView
         let speedLabelKey: String
+        var previewTarget: HostedSpeedPreviewTarget? = nil
         switch scenario {
         case "hades":
             localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix,
@@ -32,7 +34,7 @@ struct WorkbenchSpeechHost {
             }
             speedLabelKey = "hades.gameSpeed"
             content = AnyView(HadesCommonControlsSection(model: model))
-        case "hades2", "hades2-positive", "hades2-wide", "hades2-limit":
+        case "hades2", "hades2-positive", "hades2-preview", "hades2-wide", "hades2-limit":
             localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
                 Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
             }
@@ -41,8 +43,13 @@ struct WorkbenchSpeechHost {
             }
             speedLabelKey = "hades2.gameSpeed.a11y"
             model.values.numericControlsExpanded = true
-            content = (scenario == "hades2" || scenario == "hades2-positive") ? AnyView(Hades2CommonControlsSection(model: model))
-                                          : AnyView(Hades2ValuesSection(model: model))
+            content = ["hades2", "hades2-positive", "hades2-preview"].contains(scenario)
+                ? AnyView(Hades2CommonControlsSection(model: model)) : AnyView(Hades2ValuesSection(model: model))
+            if isPreview {
+                previewTarget = .init(mapping: TrainerTimeWarpRow.defaultMapping, start: 2, away: 1,
+                    ledger: folder.appendingPathComponent("percent-commands.jsonl"),
+                    observe: { model.settings.gameSpeed }, busy: { model.busy }, refresh: { model.refreshFromHost() })
+            }
         case "deadcells":
             localization.registerModulePresentation(prefix: DeadCellsGameModule.presentationKeyPrefix) {
                 DeadCellsGameModule.presentationText(key: $0, arguments: $1, language: $2)
@@ -52,6 +59,11 @@ struct WorkbenchSpeechHost {
             }
             speedLabelKey = "deadcells.feature.gameSpeed"
             content = AnyView(DeadCellsCommonControlsSection(model: model))
+            if isPreview {
+                previewTarget = .init(mapping: .wholeGameSpeed, start: 0.25, away: 0.5,
+                    ledger: folder.appendingPathComponent("numeric-requests.jsonl"),
+                    observe: { model.settings.acknowledgedGameSpeed }, busy: { model.busy }, refresh: { model.refreshFromHost() })
+            }
         case "dave":
             localization.registerModulePresentation(prefix: DaveTheDiverGameModule.presentationKeyPrefix) {
                 DaveTheDiverGameModule.presentationText(key: $0, arguments: $1, language: $2)
@@ -97,6 +109,28 @@ struct WorkbenchSpeechHost {
             let label = localization.string("host.percent.accessibility",
                                             arguments: [localization.string(speedLabelKey)])
             let deadline = Date().addingTimeInterval(8)
+            if let previewTarget {
+                let trigger = folder.appendingPathComponent("preview-start-\(arguments[3])")
+                let output = folder.appendingPathComponent("preview-result-\(arguments[3]).json")
+                enableNativeAccessibility()
+                let speedName = localization.string(speedLabelKey)
+                while Date() < deadline {
+                    host.layoutSubtreeIfNeeded()
+                    if FileManager.default.fileExists(atPath: trigger.path), window.isKeyWindow, NSApp.isActive,
+                       let field = findField(in: host, matches: { $0.accessibilityLabel() == label }),
+                       field.isEnabled, field.stringValue == arguments[5],
+                       let slider = namedNativeControl(host, role: "AXSlider", name: speedName), !slider.frame.isEmpty {
+                        _ = window.makeFirstResponder(nil)
+                        HostedSpeedPreview(window: window, field: field, slider: slider,
+                                           target: previewTarget, output: output).run()
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                try? "ERROR: XCTest did not activate the fixture and expose the speed control".write(to: output,
+                    atomically: true, encoding: .utf8)
+                return
+            }
             while Date() < deadline {
                 host.layoutSubtreeIfNeeded()
                 let field = findField(in: host) {

@@ -143,7 +143,6 @@ def check_native_offline_percent(directory):
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-            ROOT / "tests/fixtures/swift/NativeSpeedDrag.swift",
             FIXTURES / "OfflineWorkbenchPercentJourney.swift",
         ],
     )
@@ -160,8 +159,6 @@ def check_native_offline_percent(directory):
         result.stdout, result.stderr, (directory / "numeric-requests.jsonl").read_text()
         if (directory / "numeric-requests.jsonl").exists() else "",
     )
-    if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
-        assert "deadcells_native_speed_preview_return_no_write_ok" in result.stdout.splitlines(), result.stdout
     print(result.stdout.strip())
 
 

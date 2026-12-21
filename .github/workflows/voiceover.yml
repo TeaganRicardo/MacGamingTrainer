@@ -37,7 +37,8 @@ jobs:
             -only-testing:VoiceOverTests/VoiceOverSpeechTests/testHostedSpeechService test
           python3 tests/voiceover/prepare_workbench.py "$RUNNER_TEMP/mgt-voiceover"
           xcodebuild "${common[@]}" -resultBundlePath "$RUNNER_TEMP/mgt-voiceover.xcresult" \
-            -only-testing:VoiceOverTests/VoiceOverSpeechTests/testBilingualWorkbenchUtterances test-without-building
+            -only-testing:VoiceOverTests/VoiceOverSpeechTests/testBilingualWorkbenchUtterances \
+            -only-testing:VoiceOverTests/VoiceOverSpeechTests/testBilingualHostedSpeedPreviews test-without-building
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
