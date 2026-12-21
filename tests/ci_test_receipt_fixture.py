@@ -43,7 +43,8 @@ def check_test_receipts(work: Path) -> None:
     (root / "Tools/test_platform.py").write_text(
         'import os, sys\n'
         'if "--native-numeric-coverage" in sys.argv:\n'
-        f'    print("{FIRST}\\treceipt.probe\\treceipt_fixture_marker")\n'
+        '    if os.getenv("RECEIPT_CASE") != "no-native":\n'
+        f'        print("{FIRST}\\treceipt.probe\\treceipt_fixture_marker")\n'
         'elif os.getenv("RECEIPT_CASE") != "empty":\n'
         f'    print("{FIRST}")\n'
     )
@@ -100,6 +101,11 @@ def check_test_receipts(work: Path) -> None:
         result = run_runner(plat, "empty", empty_dir)
         assert result.returncode == 0 and "executed 0 of 0 scheduled" in result.stdout and not empty_dir.exists()
         if plat == "macos":
+            undeclared = work / "macos-no-native-requirement"
+            result = run_runner("macos", "no-native", undeclared)
+            assert result.returncode == 0, result.stdout + result.stderr
+            undeclared_scope = json.loads((undeclared / "core.json").read_text())
+            assert undeclared_scope["plan"] == [FIRST] and undeclared_scope["native_requirements"] == {}
             missing_dir = work / "macos-missing-marker"
             result = run_runner("macos", "missing-marker", missing_dir)
             assert result.returncode == 0 and "native_completion=receipt_fixture_marker" in result.stdout
