@@ -28,10 +28,12 @@ No production target or app package is added to these fixture graphs.
 | Hades II | `test_hades2_worker_observation.py` | 29 scripted observation/page vectors; speed receipt delta |
 | Hades II | `test_hades2_worker_text_labels.py` | Label cleanup, bilingual SJSON and structured refusals |
 | Dead Cells | `test_deadcells_launch_request.py` | Launch-request state machine; no process launch |
+| Dead Cells | `test_deadcells_offline_catalog.py` | Decoded table projection and blueprint eligibility; original PAK reads and Python picker oracle remain independent. |
+| Dead Cells | `test_deadcells_live_observation.py` | In-memory receipt projection/rejection and affix deduplication; original formatted reply oracle and macOS PAK subprocess remain. |
 | Dave the Diver | `test_dave_the_diver_settings.py` | Versioned preferences and in-memory snapshots |
 | Dave the Diver | `test_dave_the_diver_workbench.py` | Portable numeric matrix, including both malformed-matrix checks |
 
-All fourteen listed adapters select once in each platform plan. Eleven previously
+All sixteen listed adapters select once in each platform plan. Thirteen previously
 Linux-only entries and the newly separated Core admission adapter run on macOS; the existing
 both-platform Dave Workbench entry also runs its portable case on macOS before
 the existing mounted journey. The Dave Settings adapter keeps the independent
@@ -50,9 +52,13 @@ the staging lease is held through test execution.
   diagnostics, real toolchain probes, ZIP layout/signing, and product launch
   receipts. Keep the existing compilers or subprocess boundaries for the
   part of the contract actually under test.
-- **Not a blanket conversion claim:** installed-source authority and native
-  Save replay, Dead Cells archive/catalog, receipt/presenter and Workshop file
-  compatibility, as well as the Hades I Save decoder-to-localization delivery,
-  still have their separately orchestrated fixture entry points. These check
-  external file or format boundaries beyond the migrated native methods.
-  Neither these results nor native fixture tests are live-game acceptance.
+- **Separate file and format gates:** Hades II installed-source authority and
+  native Save replay; Hades I Save decoder-to-localization delivery; Dead Cells
+  PAK versions/invalid archives and Workshop publish/collision. The two mixed
+  Dead Cells adapters retain the original independent archive subprocesses
+  (15 and 20 seconds respectively); the decoded vectors no longer launch
+  those executables. Their independent Python report oracles remain exact.
+- **Closure gate:** Check both required hosted lanes on the final PR head,
+  confirm the new XCTest methods and retained external journeys actually ran,
+  and reconcile the native test inventory with #1744's original acceptance.
+  Offline fixtures are not evidence of live-game acceptance.

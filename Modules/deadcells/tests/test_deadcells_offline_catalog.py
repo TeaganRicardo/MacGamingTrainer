@@ -1,5 +1,7 @@
 """Independent, generated CastleDB vectors for the Swift picker catalog."""
 
+MGT_PLATFORM = "both"
+
 import json
 from pathlib import Path
 import struct
@@ -13,9 +15,10 @@ WORKER = ROOT / "Modules/deadcells/worker"
 WORKSHOP = WORKER / "Workshop"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from offline_contract import translations_mo  # noqa: E402
+from offline_xctest import run_offline_xctest  # noqa: E402
 from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
 
-HARNESS = r"""
+PROJECTION = r"""
 import Foundation
 
 func projection(_ catalog: DeadCellsLiveCatalog) throws -> Data {
@@ -56,6 +59,9 @@ func projection(_ catalog: DeadCellsLiveCatalog) throws -> Data {
     ))
 }
 
+"""
+
+ARCHIVE_HARNESS = PROJECTION + r"""
 let input = URL(fileURLWithPath: CommandLine.arguments[1])
 do {
     let catalog: DeadCellsLiveCatalog
@@ -69,6 +75,39 @@ do {
     FileHandle.standardOutput.write(try projection(catalog))
 } catch {
     FileHandle.standardOutput.write(try JSONEncoder().encode(["error": String(describing: error)]))
+}
+"""
+
+
+NATIVE_CASES = PROJECTION + r"""
+import XCTest
+
+final class FixtureContracts: XCTestCase {
+    private func checkCatalog(_ name: String, choiceList: String) throws {
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_DIRECTORY"])
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        let source = directory.appendingPathComponent(name + ".json")
+        let before = try Data(contentsOf: source)
+        let raw = try XCTUnwrap(JSONSerialization.jsonObject(with: before) as? [String: Any])
+        let rows = try XCTUnwrap(raw["rows"] as? DeadCellsLiveCatalog.Rows)
+        let names = try XCTUnwrap(raw["names"] as? DeadCellsLiveCatalog.Languages)
+        let result = try projection(DeadCellsLiveCatalog(rows: rows, names: names))
+        let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: result) as? [String: Any])
+        let choices = try XCTUnwrap(envelope[choiceList] as? [[String: Any]])
+        let ids = try choices.map { try XCTUnwrap($0["id"] as? String) }
+        let gold = try JSONDecoder().decode([String: [String]].self,
+            from: Data(contentsOf: directory.appendingPathComponent("expected.json")))
+        XCTAssertEqual(ids, try XCTUnwrap(gold[name]), name)
+        XCTAssertEqual(try Data(contentsOf: source), before, name)
+        try result.write(to: directory.appendingPathComponent(name + ".result.json"))
+    }
+
+    func testDecodedPickerCatalog() throws { try checkCatalog("tables", choiceList: "exits") }
+
+    func testBlueprintEligibility() throws {
+        try checkCatalog("pinned", choiceList: "blueprintChoices")
+        try checkCatalog("restricted", choiceList: "blueprintChoices")
+    }
 }
 """
 
@@ -214,7 +253,7 @@ def verify(result):
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
     work = Path(path)
     main = work / "main.swift"
-    main.write_text(HARNESS)
+    main.write_text(ARCHIVE_HARNESS)
     binary = work / "catalog"
     sources = [WORKSHOP / "DeadCellsLiveCatalog.swift"]
     sources += [WORKSHOP / name for name in (
@@ -224,17 +263,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
     sources += [WORKER / "DeadCellsJSON.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
                 ROOT / "Sources/Core/Runtime/TrainerJSON.swift"]
     flags = ("-I", ROOT / "Native/LinuxWorker") if sys.platform == "linux" else ()
-    build_offline_fixture("deadcells_offline_catalog", modules=[], flags=flags, harness_sources=[main, *sources], output=binary)
-
-    def read(name, data):
-        file = work / name
-        file.write_bytes(data)
-        reply = subprocess.run([binary, file], check=True, capture_output=True, timeout=15)
-        assert file.read_bytes() == data
-        return json.loads(reply.stdout)
-
-    direct = read("tables.json", json.dumps({"rows": rows, "names": names}).encode())
-    verify(direct)
+    (work / "tables.json").write_text(json.dumps({"rows": rows, "names": names}))
     pinned_gear = [
         "Anathema", "BarrelLauncher", "CupidityDagger", "HeavyAxe", "IceShield", "Misericord",
         "MoneyShooter", "OilSword", "SpikedBoots", "Tombstone", "Whip",
@@ -247,9 +276,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
         "blueprintDrop": [{"id": "Rare", "chance": 0.004}],
         "skin": [skin(id) for id in reversed(pinned_outfits)],
     }
-    assert ids(read("pinned.json", json.dumps({"rows": full, "names": {}}).encode())["blueprintChoices"]) == (
-        pinned_gear + pinned_outfits
-    )
+    (work / "pinned.json").write_text(json.dumps({"rows": full, "names": {}}))
     # Alter eligible rows one condition at a time. In particular, a paid
     # enemy cannot supply a stock item and an outfit needs its own skin row.
     denied = {"BarrelLauncher", "CupidityDagger", "OilSword", "PrisonerSkeleton", "PrisonerCrossbowMan"}
@@ -264,8 +291,33 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
     enemy = full["mob"][0]
     enemy["blueprints"] = [row for row in enemy["blueprints"] if row["item"] != "BarrelLauncher"]
     full["mob"].append({**enemy, "dlc": "Paid", "blueprints": [drop("BarrelLauncher")]})
-    restricted = read("restricted.json", json.dumps({"rows": full, "names": {}}).encode())
-    assert ids(restricted["blueprintChoices"]) == [i for i in pinned_gear + pinned_outfits if i not in denied]
+    (work / "restricted.json").write_text(json.dumps({"rows": full, "names": {}}))
+    expected = {
+        "tables": ["Free"], "pinned": pinned_gear + pinned_outfits,
+        "restricted": [i for i in pinned_gear + pinned_outfits if i not in denied],
+    }
+    (work / "expected.json").write_text(json.dumps(expected))
+    tests = work / "PickerCatalogTests.swift"
+    tests.write_text(NATIVE_CASES)
+    run_offline_xctest("deadcells_decoded_picker_catalog", methods=["testDecodedPickerCatalog", "testBlueprintEligibility"],
+                      test_sources=[WORKSHOP / "DeadCellsLiveCatalog.swift", tests], inputs={"DIRECTORY": work})
+
+    direct = json.loads((work / "tables.result.json").read_bytes())
+    verify(direct)
+    for name in ("pinned", "restricted"):
+        result = json.loads((work / f"{name}.result.json").read_bytes())
+        assert ids(result["blueprintChoices"]) == expected[name]
+
+    # Keep the independently generated PAK reads, original 15-second process
+    # bound, and input-byte checks on the separate archive executable.
+    build_offline_fixture("deadcells_offline_catalog", modules=[], flags=flags, harness_sources=[main, *sources], output=binary)
+
+    def read(name, data):
+        file = work / name
+        file.write_bytes(data)
+        reply = subprocess.run([binary, file], check=True, capture_output=True, timeout=15)
+        assert file.read_bytes() == data
+        return json.loads(reply.stdout)
 
     for version in (0, 1):
         result = read(f"v{version}.pak", archive(rows, names, version))
