@@ -44,13 +44,13 @@ final class Hades2Worker: WorkerAdapter {
 
     // Keep the published snapshot by value. Untouched collections share the resident's
     // immutable storage. A replay is not a fresh baseline for the next patch.
-    private func publish(_ reply: WorkerReply, full: Bool) -> WorkerReply {
+    private func publish(_ reply: WorkerReply, full: Bool, retaining: Set<String> = []) -> WorkerReply {
         if reply.payload["connected"] == nil { previous = nil; return reply }
         defer { previous = reply.payload }
         guard !full, let previous else { return reply }
         var changed = Object()
         for (key, value) in reply.payload {
-            if Self.actionFields.contains(key) || (key == "lastAction" && value is Object)
+            if Self.actionFields.contains(key) || retaining.contains(key) || (key == "lastAction" && value is Object)
                 || (previous[key] as? NSObject)?.isEqual(value) != true {
                 changed[key] = value
             }
@@ -520,6 +520,11 @@ final class Hades2Worker: WorkerAdapter {
             }
             return publish(profiles.observation(), full: true)
         case .setDesired, .setBoonRarityDesired, .setGatheringDesired, .setChaosGateDesired:
+            let speedReceipt = action == .setDesired && params["feature"] as? String == "gameSpeed"
+            // A successful speed receipt must keep its own target and applied
+            // coefficient even when the normal state delta omits these keys.
+            let speedReceiptKeys: Set<String> = speedReceipt
+                ? ["gameSpeed", "connected", "runtimeDiagnostics", "featureErrorPresentations", "preferenceApplyError"] : []
             guard let reader else {
                 if case .waiting(let candidate) = session, let profiles {
                     let next = try Hades2Preferences.applying(action, params, to: profiles.values)
@@ -527,9 +532,9 @@ final class Hades2Worker: WorkerAdapter {
                     profiles.runtimeDirty = true
                     let waiting = WorkerReply(Hades2Presence.waiting(candidate.owner),
                                               target: ["kind": "process", "pid": candidate.owner.pid])
-                    return publish(projectConnected(waiting, owner: candidate.owner), full: false)
+                    return publish(projectConnected(waiting, owner: candidate.owner), full: false, retaining: speedReceiptKeys)
                 }
-                return try publish(configuration(action, params), full: false)
+                return try publish(configuration(action, params), full: false, retaining: speedReceiptKeys)
             }
             guard let profiles else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
             let wasDirty = profiles.runtimeDirty
@@ -546,7 +551,7 @@ final class Hades2Worker: WorkerAdapter {
             }
             profiles.runtimeDirty = true
             let pid = reader.latest.owner.pid
-            if action == .setDesired, params["feature"] as? String == "gameSpeed" {
+            if speedReceipt {
                 let targetSpeed = desiredGameSpeed
                 if reader.supportsTimeWarp && reader.allowsTimeWarp {
                     do {
@@ -563,7 +568,8 @@ final class Hades2Worker: WorkerAdapter {
                     }
                 }
                 let base = reader.lastRawState ?? Hades2Presence.waiting(reader.latest.owner)
-                return publish(projectConnected(WorkerReply(base, target: ["kind": "process", "pid": pid]), owner: reader.latest.owner), full: false)
+                return publish(projectConnected(WorkerReply(base, target: ["kind": "process", "pid": pid]),
+                                                owner: reader.latest.owner), full: false, retaining: speedReceiptKeys)
             }
             guard (reader.latestCapabilities["setFeature"] as? NSNumber) === kCFBooleanTrue else {
                 let base = reader.lastRawState ?? Hades2Presence.waiting(reader.latest.owner)

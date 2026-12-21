@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 @testable import Hades2
@@ -537,22 +538,82 @@ import SwiftUI
 
         // Deliver the repeated callbacks before the first synthetic receipt.
         // This exercises the real shortcut action/queue, not OS key repeat.
+        let feedbackView = SpeedFeedbackFixture(model.feedbackCenter, localization: localization)
+        defer { feedbackView.window.close() }
+        var reportedSpeeds: [[String]] = []
+        let feedbackTap = model.feedbackCenter.$notice.compactMap { $0 }.sink {
+            if $0.text.key == "hades2.shortcut.speedApplied" { reportedSpeeds.append($0.text.arguments) }
+        }
+        defer { feedbackTap.cancel() }
         let holdSpeed = folder.appendingPathComponent("hold-factor")
         try Data().write(to: holdSpeed)
         for _ in 0..<3 { model.performShortcut(.increaseGameSpeed) }
         wait("three delivered repeats must remain staged while the first receipt is held") {
             model.busy && speedDescription() == "530%" && speedWrites() == expectedSpeedWrites + [5.1]
+                && reportedSpeeds.isEmpty
         }
         try FileManager.default.removeItem(at: holdSpeed)
         expectedSpeedWrites += [5.1, 5.2, 5.3]
         wait("held speed repeats must deliver all ten-point steps outside the slider range") {
             !model.busy && model.settings.gameSpeed == 5.3
                 && speedDescription() == "530%" && speedWrites() == expectedSpeedWrites
+                && reportedSpeeds == [["510%"], ["520%"], ["530%"]]
+        }
+        for (language, text) in [(TrainerPresentationLanguage.en, "Game speed applied: 530%"),
+                                 (.zhCN, "游戏速度已应用：530%")] {
+            localization.language = language
+            wait("mounted Hades II shortcut feedback must use the receipt in \(language.rawValue)") {
+                feedbackView.contains(text)
+            }
         }
         refreshObservation()
         check(speedDescription() == "530%" && speedWrites() == expectedSpeedWrites,
               "passive readback rewrote or lost the final shortcut value")
         print("hades2_speed_queued_repeats_ok")
+        let diagnosticWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 450),
+                                        styleMask: [.titled], backing: .buffered, defer: false)
+        diagnosticWindow.isReleasedWhenClosed = false
+        let diagnosticHost = NSHostingView(rootView: Hades2DiagnosticsView(model: model, isPresented: .constant(true))
+            .environmentObject(localization).trainerTheme(theme))
+        diagnosticWindow.contentView = diagnosticHost
+        defer { diagnosticWindow.close() }
+        func diagnosticTexts() -> [String] {
+            diagnosticHost.layoutSubtreeIfNeeded()
+            return nativeAccessibilityControls(diagnosticHost).flatMap { [$0.text, $0.valueText].compactMap { $0 } }
+        }
+        let desiredBeforeDiagnostics = speedWrites()
+        model.runDiagnostics()
+        for (language, text) in [(TrainerPresentationLanguage.en, "Supported · Applied 112.5%"),
+                                 (.zhCN, "支持 · 已应用 112.5%")] {
+            localization.language = language
+            wait("existing Hades II row must label the applied diagnostic in \(language.rawValue)") {
+                !model.busy && model.management.diagnostics.map(\.id) == ["featureSupport.gameSpeed"]
+                    && diagnosticTexts().contains(text) && !diagnosticTexts().contains(where: { $0.contains("530%") })
+            }
+        }
+        try Data().write(to: folder.appendingPathComponent("missing-diagnostic-speed"))
+        model.runDiagnostics()
+        wait("unknown applied value must not retain the previous speed") {
+            !model.busy && diagnosticTexts().contains("支持")
+                && !diagnosticTexts().contains(where: { $0.contains("112.5%") }) && speedWrites() == desiredBeforeDiagnostics
+        }
+
+        for flag in ["refuse-factor", "unknown-speed-receipt"] {
+            model.feedbackCenter.clearNotice()
+            try Data().write(to: folder.appendingPathComponent(flag))
+            let writesBeforeFailure = speedWrites().count
+            var outcome: Bool?
+            model.performShortcut(.increaseGameSpeed, speedReceipt: { outcome = $0 })
+            wait("Hades II \(flag) must finish without a new success notice") {
+                let key = model.feedbackNotice?.text.key
+                return !model.busy && outcome == false && reportedSpeeds == [["510%"], ["520%"], ["530%"]]
+                    && speedWrites().count == writesBeforeFailure + 1
+                    && key != "hades2.shortcut.speedApplied" && key != "hades2.shortcut.speedTarget"
+                    && model.feedbackNotice?.tone != .success
+            }
+            try FileManager.default.removeItem(at: folder.appendingPathComponent(flag))
+        }
+        print("hades2_speed_receipt_feedback_and_diagnostic_bilingual_ok")
         print("hades2_native_speed_percent_ok")
         print("hades2_native_workbench_percent_ok")
     }

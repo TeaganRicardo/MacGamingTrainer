@@ -191,7 +191,23 @@ extension HadesModel {
                 return
             }
             let feedback = makeOneShotShortcutResult()
-            setFeature(.gameSpeed, value: next) { success in
+            setFeature(.gameSpeed, value: next, announceSuccess: false, reply: { [weak self] receipt in
+                guard let self, receipt.success, receipt.isForCurrentTarget, let result = receipt.result,
+                      let features = result["features"] as? [String: Any],
+                      let speed = features["gameSpeed"] as? [String: Any],
+                      speed["errorPresentation"] as? String == nil,
+                      let connected = result["connected"] as? Bool,
+                      let desired = TrainerPercentField.gameSpeed.receiptFactor(speed["desired"]) else { return }
+                let actual = TrainerPercentField.gameSpeed.receiptFactor(speed["actual"])
+                if connected {
+                    guard actual == desired else { return }
+                    self.presentFeedback(.init(key: "hades.shortcut.speedApplied",
+                        arguments: [TrainerPercentField.gameSpeed.display(desired)]), tone: .success)
+                } else {
+                    self.presentFeedback(.init(key: "hades.shortcut.speedTarget",
+                        arguments: [TrainerPercentField.gameSpeed.display(desired)]), tone: .success)
+                }
+            }) { success in
                 feedback(success)
                 speedReceipt?(success)
             }

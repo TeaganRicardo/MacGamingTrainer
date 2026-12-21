@@ -142,6 +142,8 @@
     "hades.chaosGate.unavailable.room": "Chaos Gates cannot naturally spawn in this chamber type without a native forcing effect.",
     "hades.chaosGate.unavailable.spacing": "Too few chambers have passed since the previous Chaos Gate.",
     "hades.chaosGate.unavailable.progression": "This chamber does not meet native Chaos Gate eligibility requirements.",
+    "hades.shortcut.speedApplied": "Game speed applied: {0}",
+    "hades.shortcut.speedTarget": "Game speed target: {0}",
     "hades.spawnReward": "Generate Reward",
     "hades.spawn.olympianBoons": "Olympian Boons",
     "hades.spawn.pickupRewards": "Resources & Standard Drops",

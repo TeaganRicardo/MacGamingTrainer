@@ -12,13 +12,24 @@ final class DeadCellsManagement {
 
     func clearDiagnostics() { diagnostics = [] }
 
-    func apply(_ summary: BackendDiagnosticSummary) {
-        diagnostics = summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
+    func apply(_ summary: BackendDiagnosticSummary, desired: [String: Any]?) {
+        install(summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)), desired: desired)
     }
 
-    func apply(_ report: Any?) {
+    func apply(_ report: Any?, desired: [String: Any]?) {
         guard let report = report as? [String: Any], let checks = report["checks"] as? [[String: Any]] else { return }
-        diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
+        install(checks.compactMap(TrainerDiagnosticCheck.decode), desired: desired)
+    }
+
+    private func install(_ checks: [TrainerDiagnosticCheck], desired: [String: Any]?) {
+        let factor = TrainerPercentField.wholeGameSpeed.receiptFactor(desired?["gameSpeed"])
+        diagnostics = checks.map { check in
+            guard check.id == "game_connection", check.detail.arguments.isEmpty, let factor else { return check }
+            return .init(id: check.id, name: check.name, ok: check.ok,
+                         detail: .init(key: "deadcells.diagnostics.connection.speedTarget",
+                                       arguments: [check.detail.key, TrainerPercentField.wholeGameSpeed.display(factor)]),
+                         status: check.status)
+        }
     }
 }
 
@@ -158,7 +169,13 @@ extension DeadCellsModel {
             guard desiredUnavailableReason == nil else { return }
             setInfiniteHealth(!infiniteHealthEnabled)
         case .decreaseGameSpeed, .increaseGameSpeed:
-            if !setGameSpeed(speedShortcutTarget(action), completion: speedReceipt) { speedReceipt?(false) }
+            if !setGameSpeed(speedShortcutTarget(action), reply: { [weak self] receipt in
+                guard let self, receipt.success, receipt.isForCurrentTarget,
+                      let desired = receipt.result?["desired"] as? [String: Any],
+                      let speed = TrainerPercentField.wholeGameSpeed.receiptFactor(desired["gameSpeed"]) else { return }
+                self.feedbackCenter.present("deadcells.shortcut.speedTarget",
+                    arguments: [TrainerPercentField.wholeGameSpeed.display(speed)], tone: .success)
+            }, completion: speedReceipt) { speedReceipt?(false) }
         case .disableAll:
             disableAll()
         case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .revealHidden, .freeMovement, .ignoreDoorConditions, .noSkillCooldowns, .noKnockback,

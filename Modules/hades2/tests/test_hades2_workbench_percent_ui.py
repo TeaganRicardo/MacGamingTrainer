@@ -53,6 +53,16 @@ for raw in sys.stdin:
         log.write(raw)
     result = {"type": "result", "id": request["id"], "protocolVersion": __HOST__,
               "moduleProtocolVersion": __MODULE__, "gameID": arguments.game, "ok": True}
+    if cmd == "diagnostics":
+        applied = None if (folder / "missing-diagnostic-speed").exists() else 1.125
+        result["result"] = {
+            "checks": [{"id": "featureSupport.gameSpeed", "name": "hades2.diagnostics.check.featureSupport",
+                        "nameArguments": ["hades2.gameSpeed.title"], "status": "passed", "ok": True,
+                        "detail": "hades2.diagnostics.detail.supported"}],
+            "state": {"connected": True, "runtimeDiagnostics": {"gameSpeedAppliedValue": applied}},
+        }
+        print(json.dumps(result), flush=True)
+        continue
     if cmd == "set_desired":
         feature = params["feature"]
         pause = folder / "hold-factor"
@@ -60,7 +70,10 @@ for raw in sys.stdin:
         while pause.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert not pause.exists(), "percent fixture timed out waiting for acknowledgment"
-        if (folder / "refuse-factor").exists():
+        if feature == "gameSpeed" and (folder / "unknown-speed-receipt").exists():
+            result.update(ok=False, error={"code": "outcome_unknown", "presentation": "hades2.error.multiplierRange",
+                                           "outcomeUnknown": True})
+        elif (folder / "refuse-factor").exists():
             result.update(ok=False, error={"code": "fixture_percent_refusal", "presentation": "hades2.error.multiplierRange"})
         elif feature in factors:
             factors[feature] = params["value"]
@@ -108,6 +121,7 @@ for raw in sys.stdin:
         "status": "ready" if connected else "disconnected", "connected": connected,
         "scene": "run" if connected else "unknown",
         "featureSupport": {"gameSpeed": not (folder / "disable-speed-support").exists(), **dict.fromkeys(toggles, True)},
+        "runtimeDiagnostics": {"gameSpeedAppliedValue": factors["gameSpeed"] if connected else None},
         "capabilities": {"setStats": connected, "setFeature": connected},
         "statSupport": dict.fromkeys(stats, True), "statAvailable": dict.fromkeys(stats, connected),
         "stats": stats if connected else {}, "boonRarity": {"target": "Heroic", "multiplier": 100},
@@ -142,6 +156,7 @@ def main():
                 ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                 ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+                ROOT / "tests/fixtures/swift/SpeedFeedbackFixture.swift",
                 FIXTURES / "WorkbenchPercentJourney.swift",
             ],
         )
