@@ -12,7 +12,7 @@ import tempfile
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from reference_module_project import stage_project, tool
-from swift_test_compiler import compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
 
 if sys.platform != "darwin":
     raise SystemExit("macOS-only shared module context harness")
@@ -555,7 +555,8 @@ def run_context_journey(*, state_only=True):
         main = project / "Harness.swift"
         main.write_text(HARNESS)
         binary = project / "test"
-        compile_swift_test(
+        build_offline_fixture(
+            "multi_game_context_state",
             games=modules,
             checkout=project,
             harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift", main],

@@ -11,7 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 from manifest_contract import HOST_PROTOCOL_VERSION
-from swift_test_compiler import compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
 
 HOSTS = json.loads(Path(__file__).with_name("fixture_scenarios.json").read_text())
 
@@ -76,7 +76,7 @@ def prepare(work):
     # The shared compiler stages game data alongside its binary for ordinary
     # CLI fixtures. A signed .app may only keep executable code in MacOS/.
     test_binary = staging / executable.name
-    compile_swift_test(games=games, output=test_binary, harness_sources=[
+    build_offline_fixture("voiceover_workbench", games=games, output=test_binary, harness_sources=[
         ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
         ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
         ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
