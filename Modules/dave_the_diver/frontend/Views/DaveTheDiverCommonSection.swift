@@ -88,7 +88,7 @@ private struct DaveGameSpeedRow: View {
                 model.setValue(.gameSpeed, value)
             }),
             placeholder: field.editable(1),
-            readback: .configured(reportedCoefficient: model.values[.gameSpeed].map(field.display)),
+            readback: model.gameSpeedReadback,
             accessibilityLabel: title, accessibilityHint: help, enabled: enabled, emphasized: enabled,
             decreaseShortcut: model.shortcutText("decreaseGameSpeed"),
             increaseShortcut: model.shortcutText("increaseGameSpeed"),

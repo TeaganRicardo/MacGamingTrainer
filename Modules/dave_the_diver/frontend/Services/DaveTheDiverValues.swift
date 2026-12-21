@@ -12,6 +12,27 @@ extension DaveTheDiverModel {
         key == .gameSpeed ? DaveWorkbenchPercent.gameSpeed.editable(desiredSpeed) : observedText(key)
     }
 
+    // A field without a report in the current scene shows a dash, so its
+    // readback must not claim a game sample or coefficient. These snapshots
+    // report coefficients, not final damage, velocity or prices.
+    // damageMultiplier reports the trainer's own recorded damage.rate (or 1),
+    // not an in-game attack buff coefficient.
+    func readback(_ key: DaveValue) -> TrainerValueReadback {
+        guard values[key] != nil else { return .unavailable }
+        if key == .damageMultiplier { return .setting }
+        return key.isCoefficient ? .coefficient : .sample
+    }
+
+    func vitalReadback(_ key: DaveValue, _ maximum: DaveValue) -> TrainerValueReadback {
+        values[key] == nil && values[maximum] == nil ? .unavailable : .sample
+    }
+
+    // The desired speed is the editable setting. The reported time-controller
+    // coefficient stays separate and is a dash when the scene omits it.
+    var gameSpeedReadback: TrainerValueReadback {
+        .configured(reportedCoefficient: values[.gameSpeed].map(DaveWorkbenchPercent.gameSpeed.display))
+    }
+
     static func numberText(_ value: Double) -> String {
         if let integer = Int(exactly: value) { return String(integer) }
         return String(value)
