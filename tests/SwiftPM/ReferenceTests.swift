@@ -46,6 +46,78 @@ final class ReferenceTests: XCTestCase {
         XCTAssertTrue(String(decoding: deepBytes, as: UTF8.self).contains("37.0"))
     }
 
+    func testTypedWorkerRequestsMatchLegacyAdmission() throws {
+        let legacyCompatible = [
+            #"{"id":"first","\u0069d":"late","command":"old","command":"status","params":{"a":true,"x":0,"\u0078":9007199254740993,"ñ":"\u0301","\u0301key":{"n":"0","s:n":"{\"n\":\"0\"}","0:name":[false,null,1.0,-0,-0.0,1e0]},"length":18446744073709551615}}"#,
+            #"{"id":"e\u0301","command":"status","params":{"n":1,"2:name":"☕️","space":" , } ","":"empty"}}"#,
+            "\u{FEFF}" + #"{"id":"bom","command":"status","params":{"v":-9223372036854775808}}"#,
+            #"{"id":0,"command":"status","params":false,"extra":"retained"}"#,
+            #"{"id":"x","command":"status","params":null}"#,
+            #"{"id":"x","command":"status"}"#,
+            #"[{"id":"no-envelope","command":"status"}]"#, "true", "null", #""string""#,
+        ]
+        for raw in legacyCompatible {
+            let data = Data(raw.utf8)
+            let old = try (TrainerCore.TrainerJSON.request(with: data) as? [String: Any])?.mapValues(BackendValue.init)
+            let typed = try BackendInboundRequest.parse(data)
+            XCTAssertEqual(typed?.fields, old, raw)
+        }
+        let retained = try XCTUnwrap(BackendInboundRequest.parse(Data(legacyCompatible[0].utf8)))
+        #if canImport(Darwin)
+        XCTAssertEqual(retained.id, "first")
+        XCTAssertEqual(retained.command, "old")
+        XCTAssertEqual(retained.parameters?["x"], .integer(0))
+        #else
+        XCTAssertEqual(retained.id, "late")
+        XCTAssertEqual(retained.command, "status")
+        XCTAssertEqual(retained.parameters?["x"], .integer(9_007_199_254_740_993))
+        #endif
+        XCTAssertEqual(retained.parameters?["length"], .unsigned(UInt64.max))
+
+        // Swift treats these distinct UTF-8 keys as one String. Darwin's old
+        // NSDictionary bridge did not choose a stable winner for this case.
+        let aliased = [
+            #"{"id":"alias","command":"status","params":{"é":1,"é":2}}"#,
+            #"{"id":"alias","command":"status","params":{"é":2,"é":1}}"#,
+        ]
+        #if canImport(Darwin)
+        let expected: [Int64] = [1, 2]
+        #else
+        let expected: [Int64] = [2, 1]
+        #endif
+        for (raw, value) in zip(aliased, expected) {
+            let alias = try XCTUnwrap(BackendInboundRequest.parse(Data(raw.utf8))?.parameters)
+            XCTAssertEqual(alias.count, 1)
+            XCTAssertEqual(alias["é"], .integer(value))
+        }
+
+        let invalid: [Data] = [#"{"id":"x","params":{"discarded":"\uZZZZ","discarded":null}}"#,
+            #"{"id":"x","params":{"v":00}}"#, #"{"id":"x","params":[1, ]}"#,
+            #"{"id":"x","params":{},"junk":1e309}"#, #"{"id":"x","params":{}}true"#,
+            #"{"id":"x","params":{"a":2 "b":3}}"#, #"{"id":"x","params":{"bad":"\uD800"}}"#
+        ].map { Data($0.utf8) } + [Data([123, 34, 107, 34, 58, 34, 0xff, 34, 125])]
+        for data in invalid {
+            switch (Result { try BackendInboundRequest.parse(data) },
+                    Result { try TrainerCore.TrainerJSON.request(with: data) }) {
+            case let (.failure(current), .failure(legacy)):
+                XCTAssertEqual(TrainerCore.BackendDiagnostic.detail(for: current),
+                               TrainerCore.BackendDiagnostic.detail(for: legacy))
+            default: XCTFail("Admission changed for: " + String(decoding: data, as: UTF8.self))
+            }
+        }
+
+        let body = String(repeating: #"{"entries":["#, count: 250) + "1.0" + String(repeating: "]}", count: 250)
+        let deepest = try XCTUnwrap(BackendInboundRequest.parse(Data(("{\"id\":\"depth\",\"command\":\"status\",\"params\":{\"value\":" + body + "}}").utf8)))
+        var leaf = deepest.parameters?["value"]
+        for _ in 0..<250 {
+            guard case .object(let fields) = leaf, case .array(let values) = fields["entries"] else {
+                return XCTFail("Worker lost a nested table")
+            }
+            leaf = values.first
+        }
+        XCTAssertEqual(leaf, .real(1))
+    }
+
     func testLegacySaveIntegerSpellingsKeepExactRangesAndReplayPositions() throws {
         func request(_ json: String) throws -> BackendInboundRequest {
             try XCTUnwrap(BackendInboundRequest.parse(Data(json.utf8)))
