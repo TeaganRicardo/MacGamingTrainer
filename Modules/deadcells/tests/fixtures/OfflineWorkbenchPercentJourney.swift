@@ -461,6 +461,10 @@ import SwiftUI
         print("deadcells_native_game_speed_percent_ok")
         precondition(requests("restore_desired").isEmpty, "offline reads silently restored state")
         let initialWrites = writes().count
+        let detachedPresets = [movement, damage, cells].map { field($0).stringValue }
+        let detachedSpeed = model.gameSpeedEditorText
+        precondition(detachedPresets.allSatisfy { !$0.isEmpty } && !detachedSpeed.isEmpty,
+                     "detached presets were not shown before the owned run")
         model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 33, processIdentifier: 3737))
         func observe(_ phase: String, _ values: [String: Double]) {
             let rows = values.map { ["id": $0.key, "value": $0.value] as [String: Any] }
@@ -486,6 +490,130 @@ import SwiftUI
         }
         precondition(model.gameSpeedEditorText.isEmpty)
         precondition(!model.numericObservationDelayed && writes().count == initialWrites && requests("live_set").isEmpty)
+
+        // #1967: snapshot rows of one owned run, then its retirement. Every
+        // step is an incoming report only; none may edit, write or poll.
+        localization.language = .en
+        func report(_ phase: String, pid: Int? = 3737, runId: Int? = 33, _ values: [String: Double] = [:],
+                    ammo: [String: Int]? = nil) {
+            var live: [String: Any] = ["phase": phase, "rows": values.map { ["id": $0.key, "value": $0.value] as [String: Any] }]
+            if let pid { live["pid"] = pid }
+            if let runId { live["runId"] = runId }
+            if let ammo { live["ammunition"] = ["weapon1": ammo] }
+            model.applyBackendPayload(["live": live])
+        }
+        func noWrites(_ step: String) {
+            precondition(writes().count == initialWrites && requests("live_set").isEmpty
+                         && requests("live_state").isEmpty && requests("live_apply_preferences").isEmpty
+                         && requests("live_disable").isEmpty,
+                         "incoming readback wrote or polled at \(step): \(writes())")
+        }
+        let health = localization.localized("host.input.currentValue",
+                                            arguments: [localization.string("deadcells.vital.health")])
+        let snapshotLabels = [health, localization.string("deadcells.metric.cells"),
+                              localization.string("deadcells.metric.gold"), localization.string("deadcells.metric.ammo.primary")]
+        func snapshot() -> [String] {
+            snapshotLabels.map { label in
+                nativeFields(host).first { $0.accessibilityLabel() == label }?.stringValue ?? "<missing \(label)>"
+            }
+        }
+        func dashed(_ label: String) -> Bool {
+            nativeFields(host).first { $0.accessibilityLabel() == label }
+                .map { $0.stringValue.isEmpty && $0.placeholderString == "—" } == true
+        }
+        // Life, cells and gold rows, then a row that the reports never carry.
+        func readbacks() -> [TrainerValueReadback] {
+            ["life", "cells", "money", "curseCounter"].map { model.liveValueReadback($0) }
+        }
+        func labeled(_ expected: TrainerValueReadback...) -> Bool { readbacks() == expected }
+        func ammoReadback() -> TrainerValueReadback {
+            model.liveReadback(observed: model.liveReady && model.live?.ammunition?["weapon1"] != nil)
+        }
+        func showsDetachedPresets() -> Bool {
+            [movement, damage, cells].map { field($0).stringValue } == detachedPresets
+                && model.gameSpeedEditorText == detachedSpeed
+        }
+
+        let snapshotRows: [String: Double] = ["life": 120, "maxLife": 200, "cells": 45, "money": 0]
+        report("ready", snapshotRows, ammo: ["current": 3, "capacity": 5, "token": 7])
+        wait("a ready snapshot did not show its rows, including a genuine zero") {
+            snapshot() == ["120", "45", "0", "3"]
+        }
+        precondition(model.liveReady && labeled(.sample, .sample, .sample, .unavailable) && ammoReadback() == .sample,
+                     "current snapshot rows were not labeled as game samples: \(readbacks())")
+        noWrites("first snapshot")
+
+        let sameRun = model.editGeneration
+        report("ready", ["life": 95, "maxLife": 200, "cells": 46, "money": 1250],
+               ammo: ["current": 2, "capacity": 5, "token": 7])
+        wait("a newer report from the same run did not update the readout") {
+            snapshot() == ["95", "46", "1250", "2"]
+        }
+        precondition(model.editGeneration == sameRun && labeled(.sample, .sample, .sample, .unavailable))
+        noWrites("same-run update")
+
+        report("stale", runId: 32)
+        precondition(!model.numericObservationDelayed, "a stale report for a retired run delayed the current one")
+        report("stale")
+        wait("a delayed report did not keep the previous snapshot") { snapshot() == ["95", "46", "1250", "2"] }
+        precondition(model.numericObservationDelayed && labeled(.previous, .previous, .previous, .unavailable)
+                     && ammoReadback() == .previous,
+                     "a delayed snapshot was not labeled as the last sample: \(readbacks())")
+        noWrites("stale snapshot")
+
+        report("ready", ["life": 90, "maxLife": 200])
+        wait("withdrawn snapshot rows did not clear to a dash") {
+            snapshot() == ["90", "", "", ""] && snapshotLabels.dropFirst().allSatisfy(dashed)
+        }
+        precondition(!model.numericObservationDelayed && model.editGeneration == sameRun
+                     && labeled(.sample, .unavailable, .unavailable, .unavailable) && ammoReadback() == .unavailable,
+                     "withdrawn rows were labeled as samples: \(readbacks())")
+        report("stale")
+        precondition(model.numericObservationDelayed && labeled(.previous, .unavailable, .unavailable, .unavailable),
+                     "a delayed report labeled a dash as the last sample: \(readbacks())")
+        report("ready", ["life": 90, "maxLife": 200])
+        precondition(!model.numericObservationDelayed)
+        noWrites("withdrawn snapshot")
+
+        // A new target lifetime retires the owned run. A late ready report
+        // from the old process must not replace the detached presets.
+        model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 34, processIdentifier: 4848))
+        precondition(!model.liveReady && model.live == nil, "the retired run stayed owned")
+        wait("retiring the run did not restore detached presets and clear its snapshot") {
+            showsDetachedPresets() && snapshot() == ["", "", "", ""] && snapshotLabels.allSatisfy(dashed)
+        }
+        report("ready", ["life": 120, "cells": 45, "money": 0, "movementSpeed": 1.75, "damageMultiplier": 2.5,
+                         "cellsMultiplier": 3, "gameSpeed": 1.3], ammo: ["current": 3, "capacity": 5, "token": 7])
+        precondition(!model.liveReady && model.live == nil
+                     && labeled(.unavailable, .unavailable, .unavailable, .unavailable),
+                     "a ready report from the retired process was accepted")
+        wait("a retired process's report replaced the detached presets") {
+            showsDetachedPresets() && snapshot() == ["", "", "", ""]
+        }
+        noWrites("retired process report")
+
+        report("ready", pid: 4848, runId: 1, ["life": 60, "maxLife": 100, "cells": 7, "money": 30, "movementSpeed": 1.5])
+        wait("the new process's ready report was not shown") {
+            model.liveReady && snapshot() == ["60", "7", "30", ""] && field(movement).stringValue == "150"
+        }
+        report("ready", ["life": 120, "cells": 45, "money": 0, "movementSpeed": 1.75])
+        precondition(model.live?.pid == 4848 && model.live?.runId == 1 && model.liveValue("life") == 60,
+                     "the retired process's report replaced the new run's snapshot")
+        noWrites("new process snapshot")
+
+        // Between runs the worker reports waiting, and a quit reports stopped.
+        // Check the waiting state synchronously, before its run probe could poll.
+        report("waiting", pid: 4848, runId: nil)
+        precondition(!model.liveReady && model.liveValue("life") == nil && model.statusTitle.key == "deadcells.status.waiting"
+                     && model.gameSpeedEditorText == detachedSpeed
+                     && labeled(.unavailable, .unavailable, .unavailable, .unavailable),
+                     "a waiting report kept the previous run's snapshot")
+        report("stopped", pid: nil, runId: nil)
+        wait("a stopped report did not show the detached presets") {
+            !model.liveReady && model.live == nil && showsDetachedPresets() && snapshot() == ["", "", "", ""]
+        }
+        noWrites("waiting and stopped")
+        print("deadcells_native_readback_lifetime_ok")
         print("deadcells_native_offline_numeric_no_write_ok")
     }
 }
