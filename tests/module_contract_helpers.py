@@ -311,28 +311,32 @@ def _fixture_arguments(source: str, constructor: str, label: str) -> list[str]:
 def verify_command_swift_flags(
     swift_module_name: str, swift_sources: list[Path], checks_swift: str, *, root: Path = ROOT
 ) -> None:
+    from textwrap import indent
+    from offline_xctest import run_offline_xctest
     from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule, portable_runtime_core_module, resolve_swiftc
-    from swiftpm_offline_fixture import build_offline_fixture
 
     swiftc = resolve_swiftc()
+    header, body = checks_swift.strip().split("\n", 1)
+    assert header == "import Foundation"
     with tempfile.TemporaryDirectory(prefix="mgt-cmd-swift-") as tmp:
-        work = Path(tmp)
-        main = work / "main.swift"
-        main.write_text(checks_swift, encoding="utf-8")
-        binary = work / "cmd-contract-check"
-        build_offline_fixture(
+        main = Path(tmp) / "CommandFlagTests.swift"
+        main.write_text(
+            header + "\nimport XCTest\n\nfinal class FixtureContracts: XCTestCase {\n"
+            "    func testCommandFlags() throws {\n" +
+            indent(body.replace("precondition(", "XCTAssertTrue("), "        ") + "\n    }\n}\n",
+            encoding="utf-8",
+        )
+        run_offline_xctest(
             "command_swift_flags",
             modules=[
                 portable_runtime_core_module(root),
                 SwiftModule(swift_module_name, swift_sources, (SWIFT_CORE_MODULE,)),
             ],
-            harness_sources=[main],
-            output=binary,
-            flags=(),
+            test_sources=[main],
+            methods=["testCommandFlags"],
             swiftc=swiftc,
             cwd=root,
         )
-        subprocess.run([str(binary)], check=True)
 
 
 def assert_no_global_defaults_mutation(directory: Path, *, exempt: tuple[str, ...] = ()) -> None:

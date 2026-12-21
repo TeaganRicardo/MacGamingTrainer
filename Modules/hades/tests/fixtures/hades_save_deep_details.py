@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 
 from hades_save import Entries, RawNumber, build_save, check_edited_save, root_state, roots
@@ -16,23 +15,22 @@ HARNESS = r'''
 import Foundation
 
 struct Detail: Decodable { let row: HadesSaveEditorRow }
-let directory = URL(fileURLWithPath: CommandLine.arguments[1])
 for depth in [169, 170, 171, 200, 249] {
     let input = try String(contentsOf: directory.appendingPathComponent("\(depth).json"), encoding: .utf8)
     guard let envelope = try TrainerJSON.object(with: Data(input.utf8)) as? [String: Any],
-          let result = envelope["result"] as? [String: Any] else { fatalError("wire depth \(depth)") }
+          let result = envelope["result"] as? [String: Any] else { XCTFail("wire depth \(depth)"); continue }
     // The details consumer reserializes the decoded result before Decodable.
     let data = try JSONSerialization.data(withJSONObject: result)
     let detail = try JSONDecoder().decode(Detail.self, from: data)
     guard let value = detail.row.typedValue,
           let unchanged = HadesSaveValue.inputJSON(value.json), unchanged == value,
           let changed = HadesSaveValue.inputJSON(value.json.replacingOccurrences(of: "edit-me", with: "edited"))
-    else { fatalError("typed prefill/edit depth \(depth)") }
+    else { XCTFail("typed prefill/edit depth \(depth)"); continue }
     let request: [String: Any] = ["command": "save_editor_stage", "params": [
         "entryId": detail.row.id, "baselineGeneration": detail.row.baselineGeneration,
         "operation": "set", "value": changed.object]]
     let output: [String: Any] = ["depth": depth, "unchanged": unchanged.object, "request": request]
-    print(String(data: try JSONSerialization.data(withJSONObject: output), encoding: .utf8)!)
+    results.append(try JSONSerialization.data(withJSONObject: output))
 }
 '''
 
@@ -71,28 +69,27 @@ def deep_value(depth, label="edit-me"):
     return node
 
 
-def run_deep_details(binary):
-    with tempfile.TemporaryDirectory(prefix="mgt-hades-deep-details-") as temporary:
-        base = Path(temporary)
-        for depth in DEPTHS:
-            row = {"id": "p:fixture:1", "baselineGeneration": "fixture", "name": "Saved globals",
-                   "englishName": "Saved globals", "group": "Global state", "groupId": "root:1",
-                   "owner": "", "ownerId": "root:1", "valueType": "table", "displayValue": "1 entries",
-                   "typedValue": wire(deep_value(depth)), "hasChildren": True, "editable": True, "operations": ["set"]}
-            (base / f"{depth}.json").write_text(json.dumps({"ok": True, "result": {"row": row}}))
+def write_deep_details(base):
+    for depth in DEPTHS:
+        row = {"id": "p:fixture:1", "baselineGeneration": "fixture", "name": "Saved globals",
+               "englishName": "Saved globals", "group": "Global state", "groupId": "root:1",
+               "owner": "", "ownerId": "root:1", "valueType": "table", "displayValue": "1 entries",
+               "typedValue": wire(deep_value(depth)), "hasChildren": True, "editable": True, "operations": ["set"]}
+        (base / f"{depth}.json").write_text(json.dumps({"ok": True, "result": {"row": row}}))
 
-        output = subprocess.check_output([str(binary), str(base)], text=True)
-        results = [json.loads(line) for line in output.splitlines()]
-        assert [result["depth"] for result in results] == list(DEPTHS)
-        for result in results:
-            depth = result["depth"]
-            assert result["unchanged"] == wire(deep_value(depth)), depth
-            assert result["request"] == {
-                "command": "save_editor_stage", "params": {
-                    "entryId": "p:fixture:1", "baselineGeneration": "fixture", "operation": "set",
-                    "value": wire(deep_value(depth, "edited")),
-                }
-            }, depth
+
+def verify_deep_details(output):
+    results = [json.loads(line) for line in output.splitlines()]
+    assert [result["depth"] for result in results] == list(DEPTHS)
+    for result in results:
+        depth = result["depth"]
+        assert result["unchanged"] == wire(deep_value(depth)), depth
+        assert result["request"] == {
+            "command": "save_editor_stage", "params": {
+                "entryId": "p:fixture:1", "baselineGeneration": "fixture", "operation": "set",
+                "value": wire(deep_value(depth, "edited")),
+            }
+        }, depth
     print("hades_deep_details_swift_edit_wire_ok")
 
 
