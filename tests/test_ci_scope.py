@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
 from ci_scope import artifact_plan, ci_plan, documentation_only, proposed_tests
+from ci_test_receipt_fixture import check_test_receipts
 from module_inventory import ModuleInventoryError
 from test_platform import estimated_seconds, platform_for_test, select_tests, tracked_tests
 
@@ -742,6 +743,9 @@ except Exception:
 else:
     print("ci_scope_shared_inputs_ok")
 
+
+with tempfile.TemporaryDirectory(prefix="mgt-ci-test-receipts-") as temporary:
+    check_test_receipts(Path(temporary))
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-offline-slot-") as temporary:
     check_macos_offline_slot(Path(temporary))
