@@ -55,24 +55,7 @@ verify_command_swift_flags(
         ROOT / "Modules/hades/frontend/HadesAPI.swift",
         ROOT / "Modules/hades/frontend/Generated/HadesCommand.generated.swift",
     ],
-    """
-import Foundation
-
-precondition(HadesCommand.setFeature.offlineIntent(connected: false))
-precondition(!HadesCommand.setFeature.offlineIntent(connected: true))
-precondition(!HadesCommand.setFeature.requiresTrustedTarget(connected: false))
-precondition(HadesCommand.setFeature.requiresTrustedTarget(connected: true))
-precondition(!HadesCommand.catalog.requiresTrustedTarget(connected: true))
-precondition(!HadesCommand.saveEditorOpen.requiresTrustedTarget(connected: true))
-precondition(HadesCommand.addTrait.requiresTrustedTarget(connected: false))
-precondition(HadesCommand.connect.timeout == 190.0)
-precondition(HadesCommand.loadProfile.timeout == 120.0)
-precondition(HadesCommand.setFeature.timeout == 55.0)
-precondition(HadesCommand.launch.timeout > 32.0)
-precondition(HadesCommand.launch.requiresTargetOwnership && HadesCommand.reloadPreferences.requiresTargetOwnership)
-precondition(HadesCommand.setFeature.requiresTargetOwnership && HadesCommand.loadProfile.requiresTargetOwnership)
-precondition(!HadesCommand.diagnostics.requiresTargetOwnership && !HadesCommand.addTrait.requiresTargetOwnership)
-""",
+    ROOT / "Modules/hades/tests/fixtures/HadesCommandFlagTests.swift",
 )
 
 # 5. Fixture preference isolation and module boundaries.
