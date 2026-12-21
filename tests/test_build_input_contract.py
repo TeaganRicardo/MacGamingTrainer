@@ -16,6 +16,7 @@ from reference_module_project import MODULE_ID, create_swift_project, stage_proj
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from package_app import app_build_identity, build_swift_workers, build_swiftpm_products
+from verify_module_build import _verify_linked_host_modules
 
 
 def test_swiftpm_selected_products():
@@ -45,16 +46,21 @@ else:
     assert sys.argv[1:3] == ["swift", "build"] and option("--configuration") == "release"
     assert Path(option("--package-path")) == Path(__file__).parent
     assert option("--manifest-cache") == "none"
-    assert os.environ["MGT_SWIFTPM_MINIMUM_MACOS"] == "27.0"
+    minimum = os.environ["MGT_SWIFTPM_MINIMUM_MACOS"]
+    assert minimum in ("27.0", "27.1")
     assert Path(option("--sdk")) == Path(__file__).parent / "Mac OS.sdk"
     assert sys.argv[sys.argv.index("-Xswiftc"):][:4] == [
         "-Xswiftc", "-Xclang-linker", "-Xswiftc", "-isysroot" + option("--sdk")]
-    products = Path(option("--scratch-path")) / "build output"
+    scratch = Path(option("--scratch-path"))
+    selection = os.environ["MGT_SWIFTPM_MODULES"]
+    batch = os.environ["MGT_SWIFTPM_BATCH_SCRATCH_DIR"]
+    expected = Path(batch) / minimum if batch else Path(__file__).parent / ".build" / "packaging" / selection
+    assert scratch == expected / option("--arch")
+    products = scratch / "build output"
     if "--show-bin-path" in sys.argv:
         print(products)
     else:
-        products.mkdir(parents=True)
-        selection = os.environ["MGT_SWIFTPM_MODULES"]
+        products.mkdir(parents=True, exist_ok=True)
         paths = ["Sources/Core"] + [f"Modules/{game}/{part}" for game in selection.split(",")
                                     for part in ("frontend", "worker")]
         assert json.loads(os.environ["MGT_SWIFTPM_SOURCES"]) == {path: ["Nested/Input.swift"] for path in paths}
@@ -62,18 +68,28 @@ else:
             (products / name).write_text(f"{selection}/{option('--arch')}/{name}\\n")
 """)
         xcrun.chmod(0o755)
-        for ids, arches in ((["a", "b"], ["arm64", "x86_64"]), (["b"], ["arm64"])):
+        batch = str(root / "shared build")
+        cases = (
+            (["a", "b"], ["arm64", "x86_64"], "27.0", ""),
+            (["b"], ["arm64"], "27.0", ""),
+            (["a", "b"], ["arm64", "x86_64"], "27.0", batch),
+            (["b"], ["arm64"], "27.0", batch),
+            (["a"], ["arm64"], "27.1", batch),
+            (["a", "b"], ["arm64", "x86_64"], "27.0", batch),
+        )
+        for i, (ids, arches, minimum, batch_dir) in enumerate(cases):
             targets = [{"role": "core", "sources": ["Sources/Core"]}]
             targets.extend({"role": "game", "sources": [f"Modules/{game}/frontend"]} for game in ids)
             targets.append({"role": "app", "sources": ["Sources/App.swift"]})
             selection = {"moduleIDs": ids, "swiftWorkerIDs": ids,
                          "modules": [{"moduleDirectory": f"Modules/{game}"} for game in ids],
-                         "frontend": {"architectures": arches, "minimumMacOS": "27.0",
+                         "frontend": {"architectures": arches, "minimumMacOS": minimum,
                                      "swift": {"modules": targets}},
                          "app": {"executable": "Selected App"}}
-            contents = root / ",".join(ids) / "Contents"
+            contents = root / f"stage-{i}" / "Contents"
             with patch.dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
-                            MGT_SWIFTPM_MODULES="unrelated", MGT_SWIFTPM_MINIMUM_MACOS="99.0"):
+                            MGT_SWIFTPM_MODULES="unrelated", MGT_SWIFTPM_MINIMUM_MACOS="99.0",
+                            MGT_SWIFTPM_BATCH_SCRATCH_DIR=batch_dir):
                 build_swiftpm_products(selection, contents, root, str(root / "Mac OS.sdk"))
             helpers = contents / "Helpers"
             assert {p.name for p in helpers.iterdir()} == {f"{game}-worker" for game in ids}
@@ -82,6 +98,27 @@ else:
                 product = "TrainerApp" if path == host else path.name
                 assert path.read_text() == "".join(f"{','.join(ids)}/{arch}/{product}\n" for arch in arches)
                 assert os.access(path, os.X_OK)
+
+
+def test_linked_host_modules():
+    def check_output(command, *, text, input=None):
+        if command[1] == "nm":
+            assert command == ["xcrun", "nm", "-arch", command[3], "-gUj", "Host"]
+            return command[3]
+        assert command == ["xcrun", "swift-demangle", "--compact"] and text
+        names = ["ExampleA", "ExampleB"] if input == "x86_64" else ["ExampleA"]
+        return "\n".join(f"nominal type descriptor for {name}.{name}GameModuleBinding" for name in names)
+
+    with patch("verify_module_build.subprocess.check_output", side_effect=check_output):
+        _verify_linked_host_modules(Path("Host"), ["arm64"], {"ExampleA"})
+        _verify_linked_host_modules(Path("Host"), ["x86_64"], {"ExampleA", "ExampleB"})
+        for arch, expected in (("x86_64", {"ExampleA"}), ("arm64", {"ExampleA", "ExampleB"})):
+            try:
+                _verify_linked_host_modules(Path("Host"), [arch], expected)
+            except ValueError as error:
+                assert f"Host module selection mismatch ({arch})" in str(error)
+            else:
+                raise AssertionError(f"Accepted an incorrect linked Host selection for {arch}")
 
 
 def test_swiftpm_manifest_standalone_and_deployment():
@@ -505,6 +542,7 @@ def test_command_codegen_without_legacy_backend() -> None:
 
 if __name__ == "__main__":
     test_swiftpm_selected_products()
+    test_linked_host_modules()
     test_swiftpm_manifest_standalone_and_deployment()
     test_packaged_worker_build_slots()
     test_app_asset_catalog_reuse()

@@ -88,9 +88,15 @@ def build_swiftpm_products(selection: dict, contents: Path, root: Path, sdk: str
     environment = dict(os.environ, MGT_SWIFTPM_MODULES=modules, MGT_SWIFTPM_SOURCES=json.dumps(inputs),
                        MGT_SWIFTPM_MINIMUM_MACOS=selection["frontend"]["minimumMacOS"])
     directories = []
+    batch = os.environ.get("MGT_SWIFTPM_BATCH_SCRATCH_DIR")
     for arch in selection["frontend"]["architectures"]:
-        # The selected catalog changes the App even when its product name is unchanged.
-        scratch = root / ".build" / "packaging" / modules / arch
+        if batch:
+            # Only a fresh, serial CI batch supplies this directory, with one
+            # selected SDK/toolchain. Share compatible objects, not the App
+            # catalog: SwiftPM still gets the selected inputs and a fresh manifest.
+            scratch = Path(batch) / selection["frontend"]["minimumMacOS"] / arch
+        else:
+            scratch = root / ".build" / "packaging" / modules / arch
         # Swift Build can drop SDKROOT from the final Clang invocation. Give
         # Clang the same SDK as Swift so it reads the linked SDK from SDKSettings.
         # Package.swift also reads app.json and module.json, which SwiftPM's

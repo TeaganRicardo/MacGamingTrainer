@@ -113,6 +113,8 @@ jobs:
           started=$SECONDS
           export MGT_BUILD_APP_ASSET_CACHE_DIR="$RUNNER_TEMP/app-asset-cache"
           trap 'echo "App build(s), verification and archive: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          MGT_SWIFTPM_BATCH_SCRATCH_DIR="$(mktemp -d "$RUNNER_TEMP/app-swiftpm-scratch.XXXXXXXX")"
+          export MGT_SWIFTPM_BATCH_SCRATCH_DIR
           build_and_verify() {
             local selection="$1" archive="$2" build_log="$RUNNER_TEMP/app-build-$1.log"
             if [ "$selection" = all ]; then
@@ -122,7 +124,7 @@ jobs:
             fi
             grep -F "MGT_BUILD_TIMING mode=swiftpm selection=$selection phase=swift-optimized-frontend " "$build_log"
             # Verify a fresh extraction of the ZIP; the upload uses this file unchanged.
-            python3 Tools/verify_module_build.py "$selection" --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
+            python3 Tools/verify_module_build.py "$selection" --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --verify-host-selection --probe-local-swift-workers --require-python-free --require-lldb-free
             shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
           }
           build_and_verify all "$RUNNER_TEMP/MacGamingTrainer.zip"

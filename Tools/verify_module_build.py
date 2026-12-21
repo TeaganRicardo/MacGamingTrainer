@@ -477,9 +477,22 @@ def _probe_local_workers(app, selection):
         print(f'{module.id} (Swift, local slice): extracted worker hello and shutdown verified')
 
 
+def _verify_linked_host_modules(executable, architectures, expected):
+    binding = re.compile(r"nominal type descriptor for ([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z0-9_]*GameModuleBinding")
+    for arch in architectures:
+        symbols = subprocess.check_output(
+            ["xcrun", "nm", "-arch", arch, "-gUj", str(executable)], text=True,
+        )
+        names = subprocess.check_output(["xcrun", "swift-demangle", "--compact"], input=symbols, text=True)
+        linked = {match[1] for line in names.splitlines() if (match := binding.fullmatch(line))}
+        if linked != expected:
+            raise ValueError(f"Host module selection mismatch ({arch}): expected {sorted(expected)}, "
+                             f"linked {sorted(linked)}")
+
+
 def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=False,
                    probe_local_swift_workers=False, swift_worker=None,
-                   require_python_free=False, require_lldb_free=False):
+                   require_python_free=False, require_lldb_free=False, verify_host_selection=False):
     """Verify the App that a fresh extraction of the delivered ZIP yields."""
     with tempfile.TemporaryDirectory(prefix='mgt-delivered-') as extraction:
         subprocess.run(['ditto', '-x', '-k', str(archive), extraction], check=True)
@@ -490,9 +503,15 @@ def verify_archive(game_id, archive, *, linked_sdk=None, probe_local_workers=Fal
         if signature.returncode:
             raise ValueError(f'Delivered App failed strict signature verification: {archive}\n'
                              f'{signature.stderr.strip()}')
-        if probe_local_workers or probe_local_swift_workers:
+        if verify_host_selection or probe_local_workers or probe_local_swift_workers:
             selection = load_selection(game_id, swift_worker=swift_worker)
-            _probe_local_workers(app, selection)
+            if verify_host_selection:
+                frontend = selection.normalized()["frontend"]
+                executable = app / "Contents" / "MacOS" / selection.app.executable
+                expected = {module["name"] for module in frontend["swift"]["modules"] if module["role"] == "game"}
+                _verify_linked_host_modules(executable, frontend["architectures"], expected)
+            if probe_local_workers or probe_local_swift_workers:
+                _probe_local_workers(app, selection)
 
 
 def _archive_destination_permissions(archive):
@@ -517,6 +536,8 @@ def main(argv=None):
     parser.add_argument('--archive', type=Path,
                         help='verify a fresh ZIP extraction, including its strict code signature, '
                              'then write the verified ZIP to this path')
+    parser.add_argument('--verify-host-selection', action='store_true',
+                        help='with --archive, verify the exact linked Swift game modules in each Host slice')
     probes = parser.add_mutually_exclusive_group()
     probes.add_argument('--probe-local-workers', action='store_true',
                         help='with --archive, run an offline hello using each extracted worker. '
@@ -526,6 +547,8 @@ def main(argv=None):
                              'on the local slice. Only for your own trusted local builds.')
     parser.add_argument('--linked-sdk', help='require this linked macOS SDK and the declared minimum OS in every slice')
     args = parser.parse_args(argv)
+    if args.verify_host_selection and not args.archive:
+        parser.error('--verify-host-selection requires --archive')
     if args.probe_local_workers and not args.archive:
         parser.error('--probe-local-workers requires --archive')
     if args.probe_local_swift_workers and not args.archive:
@@ -544,7 +567,8 @@ def main(argv=None):
                 verify_archive(args.game_id, candidate, linked_sdk=args.linked_sdk,
                                probe_local_workers=args.probe_local_workers,
                                probe_local_swift_workers=args.probe_local_swift_workers, swift_worker=args.swift_worker,
-                               require_python_free=args.require_python_free, require_lldb_free=args.require_lldb_free)
+                               require_python_free=args.require_python_free, require_lldb_free=args.require_lldb_free,
+                               verify_host_selection=args.verify_host_selection)
                 permissions = _archive_destination_permissions(args.archive)
                 if permissions is not None:
                     candidate.chmod(permissions)
