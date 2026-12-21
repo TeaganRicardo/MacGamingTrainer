@@ -106,6 +106,8 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
     let focus: Binding<FocusValue?>
     let focusValue: FocusValue
     private let meaning: TrainerPercentField.Meaning
+    private let placeholder: String
+    private let fieldHelp: String?
 
     let editable: Bool
     let reset: (label: String, enabled: Bool, action: () -> Void)?
@@ -119,6 +121,8 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
         focusValue: FocusValue,
         field: TrainerPercentField,
         editable: Bool,
+        placeholder: String = "—",
+        fieldHelp: String? = nil,
         reset: (label: String, enabled: Bool, action: () -> Void)? = nil,
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
     ) {
@@ -129,6 +133,8 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
         self.focus = focus
         self.focusValue = focusValue
         self.meaning = field.meaning
+        self.placeholder = placeholder
+        self.fieldHelp = fieldHelp
         self.editable = editable
         self.reset = reset
         self.onCommit = onCommit
@@ -146,6 +152,8 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
             meaning: meaning,
             accessibilityIdentifier: definition.id,
             editable: editable,
+            placeholder: placeholder,
+            fieldHelp: fieldHelp,
             reset: reset,
             onCommit: onCommit
         )

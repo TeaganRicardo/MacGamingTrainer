@@ -200,6 +200,7 @@ struct DeadCellsValuesSection: View {
         let function = DeadCellsCheats.cellsMultiplier
         let generation = model.editGeneration
         let unavailable = model.cellsMultiplierUnavailableReason
+        let clearHelp = text(DeadCellsWorkbenchMultiplier.cellsMultiplier.helpKey)
         return TrainerCheatMultiplierCard(
             definition: function,
             tint: theme.accent,
@@ -208,6 +209,8 @@ struct DeadCellsValuesSection: View {
             focusValue: .cellsMultiplier,
             field: cellScale,
             editable: unavailable == nil || keepingDraft(.cellsMultiplier),
+            placeholder: cellScale.editable(1),
+            fieldHelp: clearHelp,
             onCommit: { input in
                 guard input.changed else { return input.text }
                 let current = cellScale.editable(Double(model.cellsMultiplier))
@@ -226,7 +229,7 @@ struct DeadCellsValuesSection: View {
                 return cellScale.editable(Double(model.cellsMultiplier))
             }
         )
-        .help(text("deadcells.cellsMultiplier.help"))
+        .help(clearHelp)
         .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
     }
 
@@ -235,14 +238,18 @@ struct DeadCellsValuesSection: View {
     ) -> some View {
         let generation = model.editGeneration
         let unavailable = model.localMultiplierUnavailableReason(field)
+        let scale = localScale(field)
+        let clearHelp = text(DeadCellsWorkbenchMultiplier(field).helpKey)
         return TrainerCheatMultiplierCard(
             definition: function,
             tint: tint,
             text: $drafts.binding(.multiplier(field), default: localScale(field).editable(model.localMultiplier(field))),
             focus: $focusedField,
             focusValue: .multiplier(field),
-            field: localScale(field),
+            field: scale,
             editable: unavailable == nil || keepingDraft(.multiplier(field)),
+            placeholder: scale.editable(1),
+            fieldHelp: clearHelp,
             onCommit: { input in
                 guard input.changed else { return input.text }
                 guard generation == model.editGeneration,
@@ -261,7 +268,7 @@ struct DeadCellsValuesSection: View {
                 return localScale(field).editable(model.localMultiplier(field))
             }
         )
-        .help(text("deadcells.\(field.rawValue).help"))
+        .help(clearHelp)
         .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
     }
 

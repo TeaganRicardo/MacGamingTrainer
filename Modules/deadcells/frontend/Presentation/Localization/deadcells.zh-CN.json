@@ -1,6 +1,10 @@
 {
   "schemaVersion": 1,
   "entries": {
+    "deadcells.multiplierReceipt.waiting": "等待确认{0}：{1}",
+    "deadcells.multiplierReceipt.saved": "{0}目标已保存：{1}",
+    "deadcells.multiplierReceipt.applied": "{0}已应用：{1}",
+    "deadcells.diagnostics.profileStore.multiplierTargets": "已发现 {0} 个已保存配置 · 目标：移动 {1}、伤害 {2}、敌人掉落细胞 {3}",
     "deadcells.diagnostics.connection.speedTarget": "{0} · 游戏速度目标 {1}",
     "deadcells.section.values": "数值调整",
     "deadcells.section.common": "常用功能",
