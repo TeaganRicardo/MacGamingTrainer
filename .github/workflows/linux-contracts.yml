@@ -128,7 +128,7 @@ jobs:
           echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache" >> "$GITHUB_ENV"
           version=none
           if command -v swiftc >/dev/null 2>&1 &&
-            snapshot="$(PYTHONPATH=tests python3 -c 'import json; from swift_test_compiler import job_toolchain_snapshot; print(json.dumps(job_toolchain_snapshot()))')"; then
+            snapshot="$(PYTHONPATH=tests python3 -c 'import json; from swift_test_toolchain import job_toolchain_snapshot; print(json.dumps(job_toolchain_snapshot()))')"; then
             version="$(jq -r '.identity.swiftc_version' <<< "$snapshot")"
             echo "MGT_SWIFT_TEST_JOB_TOOLCHAIN=$snapshot" >> "$GITHUB_ENV"
           fi
@@ -142,6 +142,7 @@ jobs:
 
           inputs = [
               Path("tests/swift_test_compiler.py"),
+              Path("tests/swift_test_toolchain.py"),
               Path("tests/fixtures/swift/GameModuleDescriptorStub.swift"),
               *Path("Sources/Core").rglob("*.swift"),
           ]

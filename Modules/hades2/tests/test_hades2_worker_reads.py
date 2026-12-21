@@ -18,7 +18,8 @@ import build_swift_worker
 from build_inputs import runtime_source_files
 from hades2_session_contract import fixture_text, run
 from hades2_worker_scenes import DATA_DIR
-from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module
+from swift_fixture_layout import main_actor_entrypoint, portable_runtime_core_module
+from swiftpm_offline_fixture import build_offline_fixture
 
 _PROTOCOL_HEADER = (ROOT / "Native/CommandMailbox/MailboxProtocol.h").read_text(encoding="utf-8")
 LUA_TRANSPORT_RESULT_LIMIT_BYTES = int(
@@ -92,7 +93,8 @@ def build(root, optimize=False):
         build_swift_worker.build_worker("hades2", root / "worker", optimize=optimize)
     main = root / "main.swift"
     main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
-    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
+    build_offline_fixture("hades2_recorded_reads_host", modules=[portable_runtime_core_module(ROOT)],
+                          harness_sources=[main], output=root / "host")
     shutil.copyfile(MODULE / "module.json", root / "module.json")
     manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
     reference_dir = MODULE / manifest["supportedBuild"]["referenceDirectory"]
