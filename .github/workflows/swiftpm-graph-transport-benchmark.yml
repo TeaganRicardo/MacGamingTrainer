@@ -1,0 +1,90 @@
+name: SwiftPM graph transport A/B
+
+on:
+  push:
+    branches: [dot/1770-swiftpm-graph-transport-20261221]
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  MGT_MACOS_RUNNER_LABEL: xcode-27
+
+jobs:
+  cold:
+    if: github.repository == 'TeaganRicardo/MacGamingTrainer'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - &python
+        uses: ./.github/actions/macos-python
+
+      - &prepare
+        name: Use the standard hosted fixture environment
+        if: runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          defaults write NSGlobalDomain AppleLanguages -array en
+          defaults write NSGlobalDomain AppleLocale -string en_US
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-build-version
+          bash Tools/ci_prerequisites/lua52.sh
+          echo "MGT_SWIFT_TEST_JOB_TOOLCHAIN=$(PYTHONPATH=tests python3 -c 'import json; from swift_test_toolchain import job_toolchain_snapshot; print(json.dumps(job_toolchain_snapshot()))')" >> "$GITHUB_ENV"
+
+      - &key
+        name: Identify the fixture cache key
+        id: graph-toolchain
+        shell: bash
+        run: |
+          identity="$(jq -c .identity <<< "$MGT_SWIFT_TEST_JOB_TOOLCHAIN")"
+          key="$(printf '%s\n%s\n%s\n%s\n' "$identity" "$(pwd -P)" "$(xcrun --sdk macosx --show-sdk-build-version)" "${ImageVersion:-}" | shasum -a 256 | cut -c1-20)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - &restore
+        name: Restore the graph archive
+        id: graph
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ github.workspace }}/.build/offline-fixtures
+          key: &graph_key mgt-graph-ab-${{ github.run_id }}-${{ github.sha }}-${{ runner.arch }}-${{ steps.graph-toolchain.outputs.key }}
+
+      - name: Execute fixture group
+        shell: bash
+        env:
+          EXACT_HIT: ${{ steps.graph.outputs.cache-hit }}
+        run: |
+          test "$EXACT_HIT" != true
+          test ! -e .build/offline-fixtures
+          python3 .github/benchmarks/graph_transport.py cold
+
+      - name: Save the graph archive
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ github.workspace }}/.build/offline-fixtures
+          key: *graph_key
+
+  warm:
+    needs: cold
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *python
+      - *prepare
+      - *key
+      - *restore
+
+      - name: Execute fixture group
+        shell: bash
+        env:
+          EXACT_HIT: ${{ steps.graph.outputs.cache-hit }}
+        run: |
+          test "$EXACT_HIT" = true
+          test -d .build/offline-fixtures
+          python3 .github/benchmarks/graph_transport.py warm
