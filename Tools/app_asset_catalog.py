@@ -1,4 +1,4 @@
-"""Compile the App catalog, optionally reusing its outputs within one CI job."""
+"""Compile the App catalog, optionally reusing verified outputs."""
 
 from __future__ import annotations
 
@@ -41,27 +41,42 @@ def compile_app_assets(
         compile_to(resources, info)
         return
 
-    # The cache is private to the serial App build step, not saved across jobs.
-    # Only temporary input/output roots may differ between otherwise equal calls.
+    # Use the same entry across staging roots. CI salts it with the published
+    # Xcode and SDK build identities so an image update cannot reuse old output.
     inputs = [
         (path.relative_to(catalog).as_posix(), hashlib.sha256(path.read_bytes()).hexdigest())
         for path in sorted(catalog.rglob("*")) if path.is_file()
     ]
     key = hashlib.sha256(json.dumps([
-        catalog.name, str(actool.resolve()), str(sdk.resolve()), settings, inputs,
+        2, catalog.name, str(actool.resolve()), hashlib.sha256(actool.read_bytes()).hexdigest(),
+        str(sdk.resolve()), os.environ.get("MGT_BUILD_APP_ASSET_TOOLCHAIN", ""), settings, inputs,
     ]).encode()).hexdigest()
     cache.mkdir(parents=True, exist_ok=True)
     entry = cache / key
-    hit = entry.is_dir()
+    compiled, plist = entry / "resources", entry / "info.plist"
+
+    def receipt(source: Path) -> dict[str, str]:
+        return {
+            path.relative_to(source).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in [source / "info.plist", *sorted((source / "resources").rglob("*"))]
+            if path.is_file()
+        }
+
+    try:
+        validate(compiled, plist)
+        hit = json.loads((entry / "receipt.json").read_text()) == receipt(entry)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        hit = False
     if not hit:
+        if entry.exists():
+            shutil.rmtree(entry)
         with tempfile.TemporaryDirectory(prefix=".asset-", dir=cache) as staging:
             staged = Path(staging) / "entry"
             outputs = staged / "resources"
             outputs.mkdir(parents=True)
             compile_to(outputs, staged / "info.plist")
+            (staged / "receipt.json").write_text(json.dumps(receipt(staged), sort_keys=True))
             staged.rename(entry)
-    compiled, plist = entry / "resources", entry / "info.plist"
-    validate(compiled, plist)
     shutil.copytree(compiled, resources, dirs_exist_ok=True)
     shutil.copy2(plist, info)
     print(f"MGT_APP_ASSET_CACHE {'hit' if hit else 'miss'}", flush=True)
