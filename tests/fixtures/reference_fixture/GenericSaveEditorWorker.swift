@@ -210,6 +210,10 @@ final class GenericSaveEditorWorker: WorkerAdapter {
         try log.seekToEnd()
     }
 
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+    }
+
     func dispatch(_ command: String, params: SaveObject, requestID: String) throws -> WorkerReply {
         try log.write(contentsOf: JSONSerialization.data(withJSONObject: ["command": command, "params": params]) + Data([10]))
         if command == "status" { return WorkerReply(["connected": false]) }

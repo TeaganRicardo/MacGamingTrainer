@@ -44,6 +44,10 @@ final class ReplayAdapter: WorkerAdapter {
         try BackendFiles.write(JSONEncoder().encode(target), to: file)
     }
 
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+    }
+
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         guard ["connect", "status", "set_gold"].contains(command), let now = params["tickMs"] as? Int else {
             throw WorkerFailure.invalid("unknown replay step")

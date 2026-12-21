@@ -452,7 +452,7 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
         guard reply.command == BackendManagementCommand.diagnostics.rawValue, reply.isForCurrentTarget,
-              let payload = reply.result, payload["connected"] as? Bool == false,
+              let payload = reply.result,
               let decoded = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) else { return false }
         applyBackendPayload(payload, diagnosticSummary: decoded.diagnostics)
         return true

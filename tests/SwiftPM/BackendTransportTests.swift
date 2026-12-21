@@ -156,6 +156,37 @@ final class BackendTransportTests: XCTestCase {
     }
 
     @MainActor
+    func testMixedProfileMetadataKeepsOpaqueObservationAndLegacyFallback() async throws {
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        for form in ["typed", "legacy"] {
+            let probe = try Probe(worker: worker, game: "mixed-profile-\(form)")
+            var receipt: BackendReply?
+            probe.client.send("load_profile", operation: "load_profile", reply: { receipt = $0 })
+            let completed = await transportWait(transportWaitBudget) { receipt != nil }
+            await probe.stopAndWait()
+            XCTAssertTrue(completed)
+            let reply = try XCTUnwrap(receipt)
+            XCTAssertTrue(reply.success)
+            guard case .process(42) = reply.targetScope else { return XCTFail("Profile load lost its target scope") }
+            let payload = try XCTUnwrap(reply.result)
+            XCTAssertEqual(payload["connected"] as? Bool, true)
+            XCTAssertEqual(((payload["opaque"] as? [String: Any])?["value"] as? NSNumber)?.stringValue, "9007199254740993")
+            let metadata = reply.decodeManagementResult(BackendProfileLoadMetadata.self)
+            if form == "legacy" {
+                XCTAssertNil(metadata, "An older shortcut shape must continue through the legacy display path")
+                XCTAssertEqual(payload["shortcuts"] as? String, "older uninterpreted shortcut value")
+            } else {
+                XCTAssertEqual(metadata?.profiles?.map(\.id), ["", "fixture"])
+                let future = try XCTUnwrap(metadata?.shortcutPayload(from: payload)?["future"] as? [Any])
+                XCTAssertEqual((future.first as? NSNumber)?.stringValue, "18446744073709551615")
+                XCTAssertEqual(future.count, 3)
+                XCTAssertTrue(future.dropFirst().first is NSNull)
+                XCTAssertEqual((future.last as? NSNumber)?.doubleValue.bitPattern, (-0.0 as Double).bitPattern)
+            }
+        }
+    }
+
+    @MainActor
     func testDevelopmentGreetingChecksLegacyVersionOneBody() async throws {
         // A valid envelope alone cannot establish compatibility.
         let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))

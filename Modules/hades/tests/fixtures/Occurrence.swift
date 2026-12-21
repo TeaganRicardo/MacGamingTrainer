@@ -18,6 +18,10 @@ final class OccurrenceAdapter: WorkerAdapter {
         connection = HadesColdConnect(journal: journal)
     }
 
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+    }
+
     func dispatch(_ command: String, params: Row, requestID: String) throws -> WorkerReply {
         let until = ContinuousClock.now.advanced(by: .seconds(5))
         func reply(_ nonce: String, _ arguments: Row) throws -> HadesColdConnect.Receipt {
@@ -101,11 +105,11 @@ enum Occurrence {
                 let request = step["request"] as! [String: Any]
                 let acks = adapter.acknowledgements
                 let sends = adapter.trace.count
-                let bytes = try router.route(request)
+                let bytes = try fixtureRoute(router, request)
                 let decoded = try BackendFiles.json(bytes)
                 // Conflicts are fresh errors, not cached receipts.
                 if (decoded["error"] as? [String: Any])?["code"] as? String != "duplicate_conflict" {
-                    let duplicate = try router.route(request)
+                    let duplicate = try fixtureRoute(router, request)
                     precondition(duplicate == bytes)
                 }
                 if (decoded["error"] as? [String: Any])?["code"] as? String == "outcome_unknown" {
@@ -124,7 +128,7 @@ enum Occurrence {
             adapter.close()
             if let saved {
                 let replacement = try OccurrenceAdapter(dataDirectory: directory)
-                let retry = try WorkerRouter(adapter: replacement).route(["id": "new-owner-check", "command": "connect"])
+                let retry = try fixtureRoute(WorkerRouter(adapter: replacement), ["id": "new-owner-check", "command": "connect"])
                 let error = try BackendFiles.json(retry)["error"] as! [String: Any]
                 let after = try Data(contentsOf: adapter.journal.path)
                 precondition(error["code"] as? String == "restart_required" && replacement.trace.isEmpty && after == saved)
@@ -133,4 +137,9 @@ enum Occurrence {
                          as: UTF8.self))
         }
     }
+}
+
+
+private func fixtureRoute(_ router: WorkerRouter, _ fields: [String: Any]) throws -> Data {
+    try router.route(BackendInboundRequest(fields: fields.mapValues(BackendValue.init)))
 }

@@ -20,6 +20,10 @@ final class RecordedScenes: WorkerAdapter {
         catalog = try HadesCatalog(directory: URL(fileURLWithPath: CommandLine.arguments[2]))
     }
 
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+    }
+
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         func next(_ id: String) throws -> HadesColdConnect.Receipt {
@@ -69,7 +73,7 @@ enum ResidentScene {
         let source = try RecordedScenes(dataDirectory: directory)
         let router = try WorkerRouter(adapter: source)
         func route(_ command: String, _ id: String, _ params: [String: Any] = [:]) throws -> [String: Any] {
-            try BackendFiles.json(router.route(["id": id, "command": command, "params": params]))
+            try BackendFiles.json(fixtureRoute(router, ["id": id, "command": command, "params": params]))
         }
         func emit(_ row: [String: Any]) throws {
             print(String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self))
@@ -97,8 +101,8 @@ enum ResidentScene {
                 request["params"] = ["field": "money", "value": 71,
                                      "target": ["heroId": source.connection.observed!.heroID]] as [String: Any]
             }
-            let bytes = try router.route(request)
-            let repeated = try router.route(request)
+            let bytes = try fixtureRoute(router, request)
+            let repeated = try fixtureRoute(router, request)
             precondition(bytes == repeated)
             let reply = try BackendFiles.json(bytes)
             if reply["ok"] as? Bool != true {
@@ -114,7 +118,7 @@ enum ResidentScene {
                 // The serial router must return the frozen House receipt without another write.
                 precondition(observed.heroID != houseEdit.hero && observed.fields["money"] as? Int == 0)
                 let count = source.sequence
-                let replayed = try router.route(houseEdit.request)
+                let replayed = try fixtureRoute(router, houseEdit.request)
                 precondition(replayed == houseEdit.receipt && source.sequence == count)
                 precondition(source.connection.observed?.heroID == observed.heroID &&
                              source.connection.observed?.fields["money"] as? Int == 0)
@@ -140,7 +144,7 @@ enum ResidentScene {
         source.close()
         let restarted = try RecordedScenes(dataDirectory: directory)
         let fresh = try WorkerRouter(adapter: restarted)
-        let refusal = try BackendFiles.json(fresh.route(["id": "fresh", "command": "status"]))
+        let refusal = try BackendFiles.json(fixtureRoute(fresh, ["id": "fresh", "command": "status"]))
         precondition(restarted.connection.observed == nil && restarted.trace.isEmpty)
         try emit(["trace": source.trace, "restart": refusal, "houseEditReplayed": houseEditReplayed])
     }
@@ -186,4 +190,9 @@ enum ResidentScene {
             fatalError("Accepted negative remaining uses")
         } catch let error as WorkerFailure { precondition(error.code == "invalid_value") }
     }
+}
+
+
+private func fixtureRoute(_ router: WorkerRouter, _ fields: [String: Any]) throws -> Data {
+    try router.route(BackendInboundRequest(fields: fields.mapValues(BackendValue.init)))
 }

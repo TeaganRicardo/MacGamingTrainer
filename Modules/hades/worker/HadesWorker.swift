@@ -44,15 +44,17 @@ final class HadesWorker: WorkerAdapter {
         }
     }
 
-    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
         }
-        let reply = try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+        let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
             return OfflineProfileMetadataResponse(reply: reply)
-        default: return reply
+        case .loadProfile: return MixedWorkerManagementResponse(reply: reply, layout: .profileLoad)
+        case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .nestedDiagnostics)
+        default: return reply.wireResponse
         }
     }
 
@@ -319,7 +321,9 @@ final class HadesWorker: WorkerAdapter {
         } catch { return ["outcome": "unavailable", "presentation": "hades.error.recoveryFailed"] }
     }
 
-    func stateForError() -> WorkerReply? {
+    func stateForError() -> WorkerErrorObservation? { moduleErrorState()?.errorObservation }
+
+    private func moduleErrorState() -> WorkerReply? {
         let reply = failureState()
         guard let shortcuts = committedShortcuts else { return reply }
         committedShortcuts = nil

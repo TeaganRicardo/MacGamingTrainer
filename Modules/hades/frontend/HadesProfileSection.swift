@@ -29,12 +29,13 @@ final class HadesProfileSection {
     func applyReply(
         _ payload: [String: Any],
         profileEntries: [TrainerProfileEntry]? = nil,
+        profileShortcuts: [String: Any]? = nil,
         applyShortcuts: ([String: Any]) -> TrainerShortcutProfileApplyResult,
         installShortcuts: () -> Void
     ) throws {
         let decoded = try profileEntries ?? payload["profiles"].map(Self.decodeEntries)
         if let decoded, entries != decoded { entries = decoded }
-        if let shortcuts = payload["shortcuts"] as? [String: Any] {
+        if let shortcuts = profileShortcuts ?? (payload["shortcuts"] as? [String: Any]) {
             let result = applyShortcuts(shortcuts)
             warning = Self.shortcutWarning(result)
             if result == .applied { installShortcuts() }

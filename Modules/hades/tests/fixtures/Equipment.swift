@@ -21,6 +21,10 @@ private final class EquipmentReplay: WorkerAdapter {
         catalog = try HadesCatalog(directory: URL(fileURLWithPath: CommandLine.arguments[2]))
     }
 
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+    }
+
     func dispatch(_ command: String, params: Row, requestID: String) throws -> WorkerReply {
         let action = SelectedWorkerCommand(rawValue: command)!
         let deadline = ContinuousClock.now.advanced(by: .seconds(action.timeout))
@@ -290,7 +294,7 @@ enum Equipment {
                     for (k, v): (String, Any) in [("level", true), ("trait", "Unknown"), ("level", 2), ("rarity", "Missing")] {
                         var bad = input
                         bad[k] = v
-                        let check = try BackendFiles.json(router.route(["id": "invalid-\(k)-\(v)", "command": action.rawValue, "params": bad]))
+                        let check = try BackendFiles.json(fixtureRoute(router, ["id": "invalid-\(k)-\(v)", "command": action.rawValue, "params": bad]))
                         precondition((check["error"] as? Row)?["code"] as? String == "invalid_value")
                     }
                 }
@@ -298,7 +302,7 @@ enum Equipment {
                     for hero in ["", "stale"] {
                         var invalid = request["params"] as! Row
                         invalid["target"] = ["heroId": hero]
-                        let stale = try BackendFiles.json(router.route(["id": "bad-\(i)-\(hero)", "command": action.rawValue,
+                        let stale = try BackendFiles.json(fixtureRoute(router, ["id": "bad-\(i)-\(hero)", "command": action.rawValue,
                                                                        "params": invalid]))
                         let error = stale["error"] as! Row
                         precondition(error["code"] as? String == (hero.isEmpty ? "stale_target" : "runtime_not_ready"))
@@ -310,21 +314,21 @@ enum Equipment {
                     let current = request["params"] as! Row
                     var wrongHero = current
                     wrongHero["target"] = run["target"]
-                    let old = try BackendFiles.json(router.route(["id": "retiredHero", "command": action.rawValue, "params": wrongHero]))
+                    let old = try BackendFiles.json(fixtureRoute(router, ["id": "retiredHero", "command": action.rawValue, "params": wrongHero]))
                     precondition((old["error"] as? Row)?["presentation"] as? String == "hades.error.staleTarget")
                     let id = (run["traits"] as! [Row]).first!["instanceId"]!
                     let retired: Row = ["instanceId": id, "target": current["target"]!]
-                    let stale = try BackendFiles.json(router.route(["id": "oldInstance", "command": "remove_trait", "params": retired]))
+                    let stale = try BackendFiles.json(fixtureRoute(router, ["id": "oldInstance", "command": "remove_trait", "params": retired]))
                     precondition((stale["error"] as? Row)?["presentation"] as? String == "hades.error.staleTrait")
                 }
                 if i == 10 {
                     let retired = (rows[9]["request"] as! Row)["params"] as! Row
-                    let stale = try BackendFiles.json(router.route(["id": "retired", "command": action.rawValue, "params": retired]))
+                    let stale = try BackendFiles.json(fixtureRoute(router, ["id": "retired", "command": action.rawValue, "params": retired]))
                     precondition((stale["error"] as? Row)?["presentation"] as? String == "hades.error.staleTrait")
                 }
                 if mode == "normal", let invalid = row["invalid"] as? [Row] {
                     for sample in invalid {
-                        let check = try BackendFiles.json(router.route(sample["request"] as! Row))
+                        let check = try BackendFiles.json(fixtureRoute(router, sample["request"] as! Row))
                         let got = check["error"] as! Row
                         let expected = sample["error"] as! Row
                         precondition(got["code"] as? String == expected["code"] as? String)
@@ -337,8 +341,8 @@ enum Equipment {
                     let stale = rows.last!["refusal"] as! Row
                     fixture.frames = stale["frames"] as! [Row]
                 }
-                let raw = try router.route(request)
-                let repeated = try router.route(request)
+                let raw = try fixtureRoute(router, request)
+                let repeated = try fixtureRoute(router, request)
                 precondition(raw == repeated)
                 if mode == "badPending" && i == index {
                     precondition(fixture.frames.count == 1)
@@ -346,7 +350,7 @@ enum Equipment {
                 if action != .connect && action != .status {
                     var changed = request
                     changed["params"] = ["target": ["heroId": "conflict"]]
-                    let collision = try BackendFiles.json(router.route(changed))
+                    let collision = try BackendFiles.json(fixtureRoute(router, changed))
                     precondition((collision["error"] as? Row)?["code"] as? String == "duplicate_conflict")
                 }
                 let reply = try BackendFiles.json(raw)
@@ -363,7 +367,7 @@ enum Equipment {
                     precondition(!fixture.session.ready && fixture.session.observed == nil)
                     let fresh = try EquipmentReplay(dataDirectory: folder.appendingPathComponent(label))
                     let restarted = try WorkerRouter(adapter: fresh)
-                    let refused = try BackendFiles.json(restarted.route(rows[0]["request"] as! Row))
+                    let refused = try BackendFiles.json(fixtureRoute(restarted, rows[0]["request"] as! Row))
                     precondition((refused["error"] as? Row)?["code"] as? String == "restart_required")
                     precondition(fresh.sequence == 0 && fresh.sends == 0)
                     break
@@ -378,8 +382,8 @@ enum Equipment {
                 if mode == "normal", let rejected = row["refusal"] as? Row {
                     fixture.frames = rejected["frames"] as! [Row]
                     let original = rejected["request"] as! Row
-                    let bytes = try router.route(original)
-                    let again = try router.route(original)
+                    let bytes = try fixtureRoute(router, original)
+                    let again = try fixtureRoute(router, original)
                     let failure = try BackendFiles.json(bytes)["error"] as! Row
                     let expected = rejected["error"] as! Row
                     precondition(failure["code"] as? String == expected["code"] as? String)
@@ -395,4 +399,9 @@ enum Equipment {
         }
         try "complete".write(to: phaseFile, atomically: true, encoding: .utf8)
     }
+}
+
+
+private func fixtureRoute(_ router: WorkerRouter, _ fields: [String: Any]) throws -> Data {
+    try router.route(BackendInboundRequest(fields: fields.mapValues(BackendValue.init)))
 }

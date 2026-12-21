@@ -40,6 +40,10 @@ final class RetentionWorker: WorkerAdapter {
         _ = try service.replace([key: edited], expectedPaths: [key: try service.live(key).physicalPath], verify: {})
     }
 
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+    }
+
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         let request = ["id": requestID, "command": command, "params": params] as [String: Any]
         try trace.write(contentsOf: JSONSerialization.data(withJSONObject: request) + Data([10]))

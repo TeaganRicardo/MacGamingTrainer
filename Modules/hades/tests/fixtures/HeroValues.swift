@@ -18,8 +18,12 @@ final class ValuePeer: WorkerAdapter {
         connection = HadesColdConnect(journal: journal)
     }
 
-    func stateForError() -> WorkerReply? { connection.observed?.sceneReply() }
+    func stateForError() -> WorkerErrorObservation? { connection.observed?.sceneReply().errorObservation }
     func close() { connection.detach() }
+
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+    }
 
     func dispatch(_ command: String, params: Row, requestID: String) throws -> WorkerReply {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
@@ -116,9 +120,9 @@ enum HeroValues {
                 let request = step["request"] as! ValuePeer.Row
                 let start = source.trace.count
                 let before = source.acknowledgements
-                let bytes = try router.route(request)
+                let bytes = try fixtureRoute(router, request)
                 let count = source.trace.count
-                let duplicate = try router.route(request)
+                let duplicate = try fixtureRoute(router, request)
                 let reply = try BackendFiles.json(bytes)
                 if bytes != duplicate {
                     // Conflicts are freshly encoded, not inserted into the replay window.
@@ -138,11 +142,16 @@ enum HeroValues {
             source.close()
             if let outstanding = try BackendFiles.read(source.journal.path) {
                 let replacement = try ValuePeer(dataDirectory: directory)
-                let bytes = try WorkerRouter(adapter: replacement).route(["id": "fresh", "command": "connect"])
+                let bytes = try fixtureRoute(WorkerRouter(adapter: replacement), ["id": "fresh", "command": "connect"])
                 let error = try BackendFiles.json(bytes)["error"] as! ValuePeer.Row
                 let after = try Data(contentsOf: source.journal.path)
                 precondition(error["code"] as? String == "restart_required" && replacement.trace.isEmpty && after == outstanding)
             }
         }
     }
+}
+
+
+private func fixtureRoute(_ router: WorkerRouter, _ fields: [String: Any]) throws -> Data {
+    try router.route(BackendInboundRequest(fields: fields.mapValues(BackendValue.init)))
 }
