@@ -30,7 +30,7 @@ package enum TrainerJSON {
     static func receipt(with data: Data) throws -> Receipt? {
         var numbers: [NSNumber] = []
         let indexed = try rewriteNumbers(data, rejectTrailingCommas: false, uniqueKeys: true,
-                                         bareIndices: true) { token, _ in
+                                         mode: .bareIndices) { token, _ in
             guard let number = wireNumber(token) else {
                 throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
             }
@@ -182,25 +182,14 @@ package enum TrainerJSON {
         package let rounded: Double
     }
 
-    package static func requestPreservingWideNumbers(with data: Data) throws -> Any {
-        try materialize(data, rejectTrailingCommas: true, uniqueKeys: false) { token in
-            if token == "-0" { return NSNumber(value: 0) }
-            if let value = Int64(token) { return NSNumber(value: value) }
-            if let value = UInt64(token) { return NSNumber(value: value) }
-            guard let rounded = Double(token), rounded.isFinite else { return nil }
-            if token.contains(where: { ".eE".contains($0) }) { return NSNumber(value: rounded) }
-            return WideIntegerLiteral(text: token, rounded: rounded)
-        }
-    }
-
     package static func object(with data: Data, rejectTrailingCommas: Bool = false,
                        uniqueKeys: Bool = false, number: (String) -> NSNumber?) throws -> Any {
         try materialize(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: uniqueKeys) { number($0) }
     }
 
     private static func materialize(_ data: Data, rejectTrailingCommas: Bool, uniqueKeys: Bool,
-                                    number: (String) -> Any?) throws -> Any {
-        var numbers = [Any]()
+                                    number: (String) -> NSNumber?) throws -> Any {
+        var numbers = [NSNumber]()
         let rewritten = try rewriteNumbers(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: uniqueKeys) { token, _ in
             guard let value = number(token) else {
                 throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
@@ -269,7 +258,7 @@ package enum TrainerJSON {
     /// this temporary document are token ordinals, not the original numbers.
     package struct NumberIndex: Decodable {
         package enum Node {
-            case number(Int), object([String: Int]), array([Int]), scalar
+            case number(Int), object([String: Int]), array([Int]), scalar, bool(Bool), string(String)
         }
 
         package let nodes: [Node]
@@ -281,7 +270,9 @@ package enum TrainerJSON {
             init?(intValue: Int) { return nil }
         }
 
-        package init(from decoder: Decoder) throws {
+        package init(from decoder: Decoder) throws { try self.init(decoder, orderedRequest: false) }
+
+        fileprivate init(_ decoder: Decoder, orderedRequest: Bool) throws {
             // Deep save requests must also work on the bounded writer stack.
             // Decode each child through an iterative worklist, not recursively.
             var nodes: [Node] = [.scalar]
@@ -299,12 +290,44 @@ package enum TrainerJSON {
                 } else if let object = try? current.container(keyedBy: Key.self) {
                     let keys = object.allKeys
                     var children = [String: Int](minimumCapacity: keys.count)
-                    for key in keys { children[key.stringValue] = addNode(try object.superDecoder(forKey: key)) }
+                    if orderedRequest {
+                        var members: [(order: Int, name: String, child: Int)] = []
+                        members.reserveCapacity(keys.count)
+                        for key in keys {
+                            let spelling = key.stringValue.utf8
+                            guard let colon = spelling.firstIndex(of: 58),
+                                  let ordinal = Int(String(decoding: spelling[..<colon], as: UTF8.self)) else {
+                                throw DecodingError.dataCorruptedError(forKey: key, in: object,
+                                                                       debugDescription: "Missing request member ordinal.")
+                            }
+                            let name = String(decoding: spelling[spelling.index(after: colon)...], as: UTF8.self)
+                            let child = addNode(try object.superDecoder(forKey: key))
+                            // Decode discarded values too; malformed content is
+                            // still invalid even when a later member wins.
+                            members.append((ordinal, name, child))
+                        }
+                        for member in members.sorted(by: { $0.order < $1.order }) {
+                            #if canImport(Darwin)
+                            // Darwin JSONSerialization kept the first exact
+                            // member; Corelibs kept the last. Give UTF-8 aliases
+                            // of the same Swift String that same stable policy
+                            // instead of Darwin's old dictionary-order tie.
+                            if children[member.name] == nil { children[member.name] = member.child }
+                            #else
+                            children[member.name] = member.child
+                            #endif
+                        }
+                    } else {
+                        for key in keys { children[key.stringValue] = addNode(try object.superDecoder(forKey: key)) }
+                    }
                     nodes[slot] = .object(children)
                 } else if var array = try? current.unkeyedContainer() {
                     var children = [Int]()
                     while !array.isAtEnd { children.append(addNode(try array.superDecoder())) }
                     nodes[slot] = .array(children)
+                } else if orderedRequest, !scalar.decodeNil() {
+                    if let flag = try? scalar.decode(Bool.self) { nodes[slot] = .bool(flag) }
+                    else { nodes[slot] = .string(try scalar.decode(String.self)) }
                 }
             }
             self.nodes = nodes
@@ -313,7 +336,7 @@ package enum TrainerJSON {
 
     package static func indexEncodedNumbers(_ data: Data) throws -> (root: NumberIndex, ranges: [Range<Int>]) {
         var ranges = [Range<Int>]()
-        let indexed = try rewriteNumbers(data, rejectTrailingCommas: true, uniqueKeys: false, bareIndices: true) { _, range in
+        let indexed = try rewriteNumbers(data, rejectTrailingCommas: true, uniqueKeys: false, mode: .bareIndices) { _, range in
             let slot = ranges.count
             ranges.append(range)
             return slot
@@ -321,8 +344,50 @@ package enum TrainerJSON {
         return (try JSONDecoder().decode(NumberIndex.self, from: indexed), ranges)
     }
 
+    package enum RequestNumber {
+        case integer(Int64), unsigned(UInt64), real(Double), wide(WideIntegerLiteral)
+
+        fileprivate init?(_ token: String) {
+            if token == "-0" { self = .integer(0) }
+            else if let value = Int64(token) { self = .integer(value) }
+            else if let value = UInt64(token) { self = .unsigned(value) }
+            else {
+                guard let rounded = Double(token), rounded.isFinite else { return nil }
+                if token.contains(where: { ".eE".contains($0) }) { self = .real(rounded) }
+                else { self = .wide(WideIntegerLiteral(text: token, rounded: rounded)) }
+            }
+        }
+    }
+
+    private struct OrderedRequestIndex: Decodable {
+        let index: NumberIndex
+        init(from decoder: Decoder) throws { index = try NumberIndex(decoder, orderedRequest: true) }
+    }
+
+    package static func indexRequest(_ data: Data) throws -> (nodes: [NumberIndex.Node], numbers: [RequestNumber]) {
+        var numbers = [RequestNumber]()
+        let indexed = try rewriteNumbers(data, rejectTrailingCommas: true, uniqueKeys: false, mode: .request) { token, _ in
+            guard let value = RequestNumber(token) else {
+                throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
+            }
+            let slot = numbers.count
+            numbers.append(value)
+            return slot
+        }
+        do {
+            let request = try JSONDecoder().decode(OrderedRequestIndex.self, from: indexed)
+            return (request.index.nodes, numbers)
+        } catch {
+            // Preserve the existing Worker diagnostic domain/code for a
+            // malformed body; the decoder's presentation is not on the wire.
+            throw NSError(domain: NSCocoaErrorDomain, code: 3840)
+        }
+    }
+
+    private enum RewriteMode { case witness, bareIndices, request }
+
     private static func rewriteNumbers(_ data: Data, rejectTrailingCommas: Bool, uniqueKeys: Bool,
-                                       bareIndices: Bool = false,
+                                       mode: RewriteMode = .witness,
                                        indexNumber: (String, Range<Int>) throws -> Int) throws -> Data {
         let bytes = Array(data)
         var result: [UInt8] = []
@@ -331,6 +396,8 @@ package enum TrainerJSON {
         var stringStart = 0
         var keyHasEscape = false
         var scopes = [Set<String>?]()
+        var keyStates = [Bool?]()
+        var keyOrdinal = 0
         while index < bytes.count {
             let byte = bytes[index]
             if inString {
@@ -356,11 +423,19 @@ package enum TrainerJSON {
                     }
                 }
             } else if byte == 34 {
-                // Every original string/key gets a prefix, so the unprefixed
-                // numeric witness key cannot collide with user content.
                 stringStart = index; keyHasEscape = false
                 inString = true; result.append(34)
-                if !bareIndices { result.append(contentsOf: [115, 58]) }
+                if mode == .witness {
+                    // The unprefixed numeric witness key cannot collide with
+                    // an original string/key in the Foundation bridge.
+                    result.append(contentsOf: [115, 58])
+                } else if mode == .request, let top = keyStates.indices.last, keyStates[top] == true {
+                    // Distinguish repeated members before the decoder's
+                    // dictionary chooses how to handle duplicate keys.
+                    result.append(contentsOf: "\(keyOrdinal):".utf8)
+                    keyOrdinal += 1
+                    keyStates[top] = false
+                }
                 index += 1
             } else if byte == 45 || (48...57).contains(byte) {
                 let start = index
@@ -375,14 +450,24 @@ package enum TrainerJSON {
                     throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
                 }
                 let slot = try indexNumber(token, start..<index)
-                if bareIndices { result.append(contentsOf: String(slot).utf8) }
-                else { result.append(contentsOf: "{\"n\":\"\(slot)\"}".utf8) }
+                if mode == .witness { result.append(contentsOf: "{\"n\":\"\(slot)\"}".utf8) }
+                else { result.append(contentsOf: String(slot).utf8) }
             } else {
                 if uniqueKeys {
                     switch byte {
                     case 123: scopes.append([])  // object
                     case 91: scopes.append(nil)  // array
                     case 125, 93: _ = scopes.popLast()
+                    default: break
+                    }
+                }
+                if mode == .request {
+                    switch byte {
+                    case 123: keyStates.append(true)  // object
+                    case 91: keyStates.append(nil)    // array
+                    case 125, 93: _ = keyStates.popLast()
+                    case 44:
+                        if let top = keyStates.indices.last, keyStates[top] != nil { keyStates[top] = true }
                     default: break
                     }
                 }

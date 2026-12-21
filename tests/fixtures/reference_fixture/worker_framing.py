@@ -82,6 +82,44 @@ def check(root, worker, manifest):
     assert not list(session.glob("payload-*.json"))
 
 
+def check_request_member_replay(root, worker, manifest):
+    """The Worker preserves the legacy winner and freezes its normalized receipt."""
+    session = root / "request-member-session"
+    session.mkdir(mode=0o700)
+    (session / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=4096, hostPID=os.getpid())))
+    identity = json.loads(manifest.read_bytes())["id"]
+    env = dict(PATH=os.defpath, HOME=str(root), CFFIXED_USER_HOME=str(root), TMPDIR=str(root),
+               MGT_JSONL_SESSION_V1=str(session))
+    repeated = (
+        br'{"id":"first","\u0069d":"last","command":"status","params":'
+        br'{"probe":"echo","text":12,"\u0074ext":9007199254740993},"unknown":"one","unknown":"two"}'
+    )
+    # Darwin Foundation historically kept the first exact key, whereas
+    # Corelibs Foundation kept the last. Test both the value and replay stamp.
+    legacy_first = sys.platform == "darwin"
+    request_id = "first" if legacy_first else "last"
+    echo = 12 if legacy_first else 9007199254740993
+    effective = dict(id=request_id, command="status", params=dict(probe="echo", text=echo),
+                     unknown="one" if legacy_first else "two")
+    payload = json.dumps(effective).encode().ljust(4500)
+    name = "payload-" + "c" * 32 + ".json"
+    path = session / name
+    path.write_bytes(payload)
+    control = json.dumps(dict(type="mgt.file", id=request_id, file=name, bytes=len(payload))).encode()
+    effective["unknown"] = "changed"
+    conflict = json.dumps(effective).encode()
+    run = subprocess.run([worker, manifest, "--game", identity], env=env, cwd=root,
+                         input=b"\n".join([repeated, control, conflict]) + b"\n",
+                         capture_output=True, check=True, timeout=12)
+    lines = run.stdout.splitlines()
+    assert len(lines) == 3 and lines[0] == lines[1], lines
+    first, _, refused = map(json.loads, lines)
+    assert first["ok"] and first["id"] == request_id and first["result"] == {"echo": echo}, first
+    assert not refused["ok"] and refused["id"] == request_id
+    assert refused["error"]["code"] == "duplicate_conflict", refused
+    assert not path.exists()
+
+
 def check_descriptors(root, worker, manifest):
     """Only an exact v1 file control can consume its file and dispatch."""
     session = root / "descriptor-session"
@@ -180,6 +218,7 @@ if __name__ == "__main__":
         root = Path(folder).resolve()
         worker, manifest = (Path(arg).resolve() for arg in sys.argv[1:3])
         check(root, worker, manifest)
+        check_request_member_replay(root, worker, manifest)
         check_session_record(root, worker, manifest)
         check_descriptors(root, worker, manifest)
         if len(sys.argv) == 4:

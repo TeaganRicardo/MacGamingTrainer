@@ -111,11 +111,29 @@ struct BackendInboundRequest: Codable {
     static func parse(_ data: Data) throws -> BackendInboundRequest? {
         // JSONDecoder alone would accept 1.0 as Int. Keep token kinds and the
         // narrow Save Editor witness in the same authoritative parse.
-        let value = try TrainerJSON.requestPreservingWideNumbers(with: data)
-        guard let object = value as? [String: Any] else { return nil }
-        let witness = BackendSaveIntegerWitness(command: object[Key.command.rawValue] as? String,
-                                                params: object[Key.params.rawValue] as? [String: Any])
-        return BackendInboundRequest(fields: try object.mapValues(BackendValue.init), saveIntegerWitness: witness)
+        let index = try TrainerJSON.indexRequest(data)
+        guard case .object(let object) = index.nodes[0] else { return nil }
+        let witness = BackendSaveIntegerWitness(nodes: index.nodes, numbers: index.numbers,
+                                               command: object[Key.command.rawValue], params: object[Key.params.rawValue])
+        var values = [BackendValue](repeating: .null, count: index.nodes.count)
+        for slot in index.nodes.indices.reversed() {
+            switch index.nodes[slot] {
+            case .scalar: break   // JSON null on the request path
+            case .bool(let flag): values[slot] = .bool(flag)
+            case .string(let text): values[slot] = .string(text)
+            case .array(let children): values[slot] = .array(children.map { values[$0] })
+            case .object(let children): values[slot] = .object(children.mapValues { values[$0] })
+            case .number(let token):
+                switch index.numbers[token] {
+                case .integer(let value): values[slot] = .integer(value)
+                case .unsigned(let value): values[slot] = .unsigned(value)
+                case .real(let value): values[slot] = .real(value)
+                case .wide(let literal): values[slot] = .real(literal.rounded)
+                }
+            }
+        }
+        guard case .object(let fields) = values[0] else { return nil }
+        return BackendInboundRequest(fields: fields, saveIntegerWitness: witness)
     }
 }
 
@@ -127,45 +145,51 @@ struct BackendSaveIntegerWitness {
     let exact: Bool
     let query: Bool
 
-    init?(command: String?, params: [String: Any]?) {
-        query = command == "save_editor_query" && params?["domain"] as? String == "advanced"
-        guard query || command == "save_editor_stage" else { return nil }
+    fileprivate init?(nodes: [TrainerJSON.NumberIndex.Node], numbers: [TrainerJSON.RequestNumber],
+                      command: Int?, params: Int?) {
+        func node(_ slot: Int?) -> TrainerJSON.NumberIndex.Node? { slot.map { nodes[$0] } }
+        guard case .string(let commandName) = node(command), case .object(let params) = node(params) else { return nil }
+        if commandName == "save_editor_query", case .string("advanced") = node(params["domain"]) {
+            query = true
+        } else if commandName == "save_editor_stage" { query = false }
+        else { return nil }
+
         var position = 0
         var integers = [String]()
         var valid = true
-
-        func number(_ value: Any?) -> Bool {
-            if let literal = value as? TrainerJSON.WideIntegerLiteral {
-                integers.append("\(position):\(literal.text)")
-                if TrainerJSON.exactIntegerDecimal(literal.rounded) != literal.text { valid = false }
-            } else if !(value is NSNumber) {
-                return false
+        func number(_ slot: Int?) -> Bool {
+            switch node(slot) {
+            case .number(let index):
+                if case .wide(let literal) = numbers[index] {
+                    integers.append("\(position):\(literal.text)")
+                    if TrainerJSON.exactIntegerDecimal(literal.rounded) != literal.text { valid = false }
+                }
+            case .bool: break   // The legacy witness counted NSNumber booleans.
+            default: return false
             }
             position += 1
             return true
         }
 
-        func visit(_ item: Any?) {
-            if let node = item as? [String: Any] {
-                _ = number(node["value"])
-                if let entries = node["entries"] as? [[String: Any]] {
-                    for entry in entries {
-                        visit(entry["key"])
-                        visit(entry["value"])
+        if query, case .array(let path) = node(params["path"]) {
+            for item in path {
+                if !number(item), case .object(let fields) = nodes[item] { _ = number(fields["value"]) }
+            }
+        } else if !query, let value = params["value"] {
+            var pending = [value]
+            while let item = pending.popLast() {
+                if case .object(let fields) = nodes[item] {
+                    _ = number(fields["value"])
+                    if case .array(let entries) = node(fields["entries"]),
+                       entries.allSatisfy({ if case .object = nodes[$0] { return true }; return false }) {
+                        for entry in entries.reversed() {
+                            guard case .object(let pair) = nodes[entry] else { continue }
+                            if let value = pair["value"] { pending.append(value) }
+                            if let key = pair["key"] { pending.append(key) }
+                        }
                     }
-                }
-            } else {
-                _ = number(item)
+                } else { _ = number(item) }
             }
-        }
-
-        if query {
-            // A path key may be a bare number or a typed Lua scalar.
-            for item in params?["path"] as? [Any] ?? [] {
-                if !number(item) { _ = number((item as? [String: Any])?["value"]) }
-            }
-        } else {
-            visit(params?["value"])
         }
         guard !integers.isEmpty else { return nil }
         replayKey = integers.joined(separator: ",")
@@ -281,7 +305,6 @@ enum BackendValue: Codable, Equatable {
     init(_ field: Any) throws {
         switch field {
         case is NSNull: self = .null
-        case let literal as TrainerJSON.WideIntegerLiteral: self = .real(literal.rounded)
         case let decimal as NSDecimalNumber:
             let token = decimal.stringValue
             if let value = Int64(token) { self = .integer(value) }
