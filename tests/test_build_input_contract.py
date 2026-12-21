@@ -213,8 +213,8 @@ def test_packaged_worker_build_slots():
             lock = threading.Lock()
             main_thread = threading.get_ident()
 
-            def fake_worker(game_id, output, *, target, typecheck, compiler, cache):
-                assert target == "arm64-apple-macosx26.0" and compiler == "fixture-swiftc"
+            def fake_worker(game_id, output, *, target, typecheck, compiler, direct):
+                assert direct and target == "arm64-apple-macosx26.0" and compiler == "fixture-swiftc"
                 assert output.name == f"{game_id}-worker.arm64"
                 with lock:
                     calls.append((game_id, output.parent, threading.get_ident()))

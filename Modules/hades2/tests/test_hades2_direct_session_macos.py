@@ -264,7 +264,7 @@ def _compile_fixture(root: Path) -> dict[str, Any]:
     no_app_id_manifest_path.write_text(json.dumps(no_app_id_manifest), encoding="utf-8")
 
     worker = root / "hades2-worker"
-    build_swift_worker.build_worker("hades2", worker, optimize=False)
+    build_swift_worker.build_worker("hades2", worker, optimize=False, direct=True)
     subprocess.run(
         [
             "codesign",

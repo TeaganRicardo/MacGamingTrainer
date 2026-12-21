@@ -146,11 +146,6 @@ if [[ "$BUILD_MODE" != "swiftpm" ]]; then
     grep -q "enum TrainerGameCatalog" "$GENERATED_SWIFT_DIR"/*/TrainerGameCatalog.generated.swift || {
         echo "Generated game catalog is invalid." >&2; exit 1;
     }
-    if [[ -n "${MGT_BUILD_SWIFT_CACHE_DIR:-}" ]]; then
-        MGT_SWIFT_BUILD_COMPILER_VERSION="$("$SWIFTC" --version 2>&1)"
-        MGT_SWIFT_BUILD_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-build-version)"
-        export MGT_SWIFT_BUILD_COMPILER_VERSION MGT_SWIFT_BUILD_SDK_VERSION
-    fi
 fi
 
 record_build_timing "product-frontend-inputs"
@@ -226,10 +221,6 @@ compile_swift_modules() {
             # Load every object so runtime conformance lookup sees the whole module.
             archives+=(-Xlinker -force_load -Xlinker "$module_dir/lib$name.a")
         fi
-        if [[ "$role" != "app" && -n "${MGT_BUILD_SWIFT_CACHE_DIR:-}" ]]; then
-            command=("$PYTHON" "$ROOT/Tools/swift_build_cache.py" "$name" "$mode"
-                "$module_dir" "$GENERATED_SWIFT_DIR" "${#sources[@]}" "${command[@]}")
-        fi
         # TrainerCore has finished by the time its independent games start.
         if [[ "$role" == "game" && "$parallel_games" == 1 ]]; then
             "${command[@]}" &
@@ -240,14 +231,13 @@ compile_swift_modules() {
     done < "$SWIFT_MODULE_ORDER"
 }
 
-# A cached full CI build checks worker inputs in its optimized compile.
-# Preserve the standalone typecheck and the cold Release build path.
+# The explicit direct builds retain their Swift compiler preflight.
 if [[ "$BUILD_MODE" == "typecheck" ]]; then
     for arch in "${ARCHITECTURES[@]}"; do
         compile_swift_modules typecheck "$arch"
     done
 fi
-if [[ "$BUILD_MODE" == "typecheck" || ( "$BUILD_MODE" == "full" && -z "${MGT_BUILD_SWIFT_CACHE_DIR:-}" ) ]]; then
+if [[ "$BUILD_MODE" == "typecheck" || "$BUILD_MODE" == "full" ]]; then
     "$PYTHON" "$PACKAGE_APP" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC" --typecheck
     record_build_timing "swift-typecheck"
 fi

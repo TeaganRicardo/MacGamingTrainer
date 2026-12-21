@@ -328,7 +328,7 @@ def _prepare(root: Path) -> dict[str, Any]:
 
     unsigned_worker = root / "hades2-worker-unsigned"
     signed_worker = root / "hades2-worker-signed"
-    build_swift_worker.build_worker("hades2", unsigned_worker, optimize=False)
+    build_swift_worker.build_worker("hades2", unsigned_worker, optimize=False, direct=True)
     shutil.copy2(unsigned_worker, signed_worker)
     subprocess.run(
         [
