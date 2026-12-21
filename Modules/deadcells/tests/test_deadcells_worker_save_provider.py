@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/deadcells"
 sys.path.insert(0, str(ROOT / "tests"))
 from macos_fixture_policy import launch_fixture  # noqa: E402
-from swift_test_compiler import compile_swift_test  # noqa: E402
+from offline_save_provider_build import build_offline_save_provider  # noqa: E402
 
 
 def check_save_numeric_inventory(metadata):
@@ -52,25 +52,7 @@ class DeadCellsOfflineSaveTests(unittest.TestCase):
     def setUpClass(cls):
         scratch = tempfile.TemporaryDirectory(prefix="mgt-deadcells-save-probe-")
         cls.addClassCleanup(scratch.cleanup)
-        cls.binary = Path(scratch.name) / "save-probe"
-        worker = MODULE / "worker"
-        linux = sys.platform == "linux"
-        compile_swift_test(
-            modules=[],
-            flags=("-I", ROOT / "Native/LinuxWorker") if linux else (),
-            output=cls.binary,
-            harness_sources=[
-                ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
-                ROOT / "Sources/Backend/State/BackendFiles.swift",
-                *([ROOT / "Sources/Backend/State/LinuxSHA256.swift"] if linux else []),
-                ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
-                *sorted((ROOT / "Sources/Backend/Save").glob("*.swift")),
-                *sorted((worker / "Save").glob("*.swift")),
-                worker / "DeadCellsJSON.swift",
-                worker / "DeadCellsSaveProvider.swift",
-                Path(__file__).with_name("fixtures") / "OfflineSaveProbe.swift",
-            ],
-        )
+        cls.binary = build_offline_save_provider("DeadCellsOfflineSaveProvider", Path(scratch.name) / "swiftpm")
 
     def test_codec(self):
         driver = Path(__file__).with_name("deadcells_save_vectors.py")

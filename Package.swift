@@ -40,8 +40,9 @@ let includeHades2PreferenceTests = selection == [":test-hades2-preferences"]
 let includeHadesPreferenceTests = selection == [":test-hades-preferences"]
 let includeDeadCellsPreferenceTests = selection == [":test-deadcells-preferences"]
 let includeDaveOfflineSaveTests = selection == [":test-dave-offline-saves"]
+let includeOfflineSaveProviders = selection == [":test-offline-save-providers"]
 let offlineModuleTests = includeHadesPreferenceTests || includeHades2PreferenceTests
-    || includeDeadCellsPreferenceTests || includeDaveOfflineSaveTests
+    || includeDeadCellsPreferenceTests || includeDaveOfflineSaveTests || includeOfflineSaveProviders
 let ids = portableReference || offlineModuleTests ? [] : (selection ?? config.modules)
 let games: [Game] = try ids.map { id in
     // The packaging wrapper can build any valid standalone module, not only the unified selection.
@@ -233,6 +234,25 @@ if includeDaveOfflineSaveTests {
                            path: "Modules/dave_the_diver/tests/SwiftPMPlugins/OfflineSaveSources"))
     targets.append(.testTarget(name: "DaveOfflineSaveTests", dependencies: dependencies,
                                path: "Modules/dave_the_diver/tests/SwiftPM", plugins: [.plugin(name: "DaveOfflineSaveSources")]))
+}
+
+if includeOfflineSaveProviders {
+    #if os(macOS)
+    let dependencies: [Target.Dependency] = []
+    #else
+    let dependencies: [Target.Dependency] = [.target(name: native)]
+    #endif
+    let plugin = "OfflineSaveProviderSources"
+    targets.append(.plugin(name: plugin, capability: .buildTool(),
+                           path: "tests/SwiftPMPlugins/OfflineSaveProviderSources"))
+    for (product, module) in [("HadesOfflineSaveProvider", "hades"),
+                              ("Hades2OfflineSaveProvider", "hades2"),
+                              ("DeadCellsOfflineSaveProvider", "deadcells")] {
+        products.append(.executable(name: product, targets: [product]))
+        targets.append(.executableTarget(name: product, dependencies: dependencies,
+                                         path: "Modules/\(module)/tests/SwiftPMOfflineSave",
+                                         plugins: [.plugin(name: plugin)]))
+    }
 }
 
 let package = Package(name: "MacGamingTrainer", platforms: [.macOS(minimum)],
