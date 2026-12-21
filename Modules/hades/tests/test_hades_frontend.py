@@ -1872,6 +1872,19 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             // Mount the real diagnostics view with tokens delivered by the
             // synthetic worker. Desired and observed factors deliberately differ.
             do {
+                // Production Refresh replaces the report in the same
+                // mounted Diagnostics view (the sheet stays presented).
+                let diagnosticHost = NSHostingView(rootView: HadesDiagnosticsView(model: model)
+                    .environmentObject(locale).trainerTheme(theme)
+                    .transaction { $0.disablesAnimations = true; $0.animation = nil })
+                let diagnosticWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 620),
+                                                styleMask: [.titled], backing: .buffered, defer: false)
+                diagnosticWindow.isReleasedWhenClosed = false
+                diagnosticWindow.contentView = diagnosticHost
+                diagnosticWindow.orderBack(nil)
+                diagnosticWindow.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+                defer { diagnosticWindow.contentView = nil; diagnosticWindow.close() }
+
                 let readStart = commands().count
                 let speedBefore = speedWrites()
                 let cases: [(kind: String, key: String, values: [String], en: String, zh: String)] = [
@@ -1889,19 +1902,6 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                             && speedChecks.first?.detail.arguments == test.values
                             && speedChecks.first?.status == (test.kind == "observed" ? .passed : .unknown)
                     }
-                    // Each report opens the same production view afresh, as
-                    // when reopening Diagnostics. The model and worker stay
-                    // mounted, and only the real reply can replace the old row.
-                    let diagnosticHost = NSHostingView(rootView: HadesDiagnosticsView(model: model)
-                        .environmentObject(locale).trainerTheme(theme)
-                        .transaction { $0.disablesAnimations = true; $0.animation = nil })
-                    let diagnosticWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 700, height: 620),
-                                                    styleMask: [.titled], backing: .buffered, defer: false)
-                    diagnosticWindow.isReleasedWhenClosed = false
-                    diagnosticWindow.contentView = diagnosticHost
-                    diagnosticWindow.orderBack(nil)
-                    diagnosticWindow.setFrameOrigin(NSPoint(x: -10000, y: -10000))
-                    defer { diagnosticWindow.contentView = nil; diagnosticWindow.close() }
                     for (language, expected) in [(TrainerPresentationLanguage.en, test.en), (.zhCN, test.zh)] {
                         locale.language = language
                         var lastSpeedTexts: [String]?
@@ -1915,8 +1915,12 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                             if speedTexts != lastSpeedTexts {
                                 let rendered = locale.string(test.key + "Percent", arguments: test.kind == "observed"
                                     ? ["112.5%", "800%"] : ["112.5%"])
+                                let nodes = controls.compactMap { node -> String? in
+                                    guard let text = node.text ?? node.valueText, !text.isEmpty else { return nil }
+                                    return "\(node.role ?? "?"): \(text)"
+                                }
                                 let message = "hades_speed_diagnostic_fixture_ax \(language.rawValue) \(test.kind): "
-                                    + "\(speedTexts); production localization: \(rendered)\n"
+                                    + "\(nodes); production localization: \(rendered)\n"
                                 FileHandle.standardError.write(Data(message.utf8))
                                 lastSpeedTexts = speedTexts
                             }
