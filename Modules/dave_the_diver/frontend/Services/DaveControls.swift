@@ -4,7 +4,19 @@ import TrainerCore
 
 extension DaveTheDiverModel {
     func featurePresentation(_ feature: TrainerCheatDefinition) -> TrainerFeaturePresentation {
-        switches[feature.id]!.presentation(connected: connected, issue: featureReason(feature.id))
+        let issue = featureReason(feature.id)
+        if feature.id == DaveShortcut.infiniteToolCharges.rawValue,
+           let battery = switches[DaveShortcut.infiniteBattery.rawValue],
+           let items = switches[DaveShortcut.infiniteItems.rawValue] {
+            let desired = battery.enabled || items.enabled
+            let ack = battery.desired || items.desired
+            let obsActive = battery.active || items.active
+            let canActivate = battery.available || items.available
+            return TrainerFeaturePresentation(
+                acknowledged: ack, pending: nil, connected: connected, observedActive: obsActive,
+                dormant: desired && !obsActive, canActivate: canActivate, unavailableReason: issue)
+        }
+        return switches[feature.id]!.presentation(connected: connected, issue: issue)
     }
 }
 

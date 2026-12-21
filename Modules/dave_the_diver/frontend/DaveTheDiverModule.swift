@@ -69,7 +69,9 @@ struct DaveTheDiverGameModule: TrainerGameModule {
                           reason: model.featureReason($0.id))
                 }
             }
-            let commonControls = toggles(DaveTheDiverCheats.commonToggles, in: common)
+            let commonControls = toggles(DaveTheDiverCheats.commonToggles + DaveTheDiverCheats.toggles.filter {
+                $0.id == DaveShortcut.infiniteBattery.rawValue || $0.id == DaveShortcut.infiniteItems.rawValue
+            }, in: common)
             let fishingControls = toggles(DaveTheDiverCheats.fishingToggles, in: fishing)
             let restaurantControls = toggles(DaveTheDiverCheats.restaurantToggles, in: restaurant)
             let speed = entry(DaveValue.gameSpeed.definition.label.rawKey, common, DaveValue.gameSpeed.icon,

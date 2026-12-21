@@ -38,7 +38,8 @@ extension DaveValue {
         .init(id: rawValue, kind: .value, label: .key("daveTheDiver.metric.\(rawValue)"),
               help: .key("daveTheDiver.metric.\(rawValue).help"), icon: icon,
               action: .init(command: (self == .gameSpeed ? DaveTheDiverCommand.setGameSpeed : .setValue).rawValue,
-                            valueParam: "value"))
+                            valueParam: "value"),
+              shortcutID: (self == .moneyMultiplier || self == .itemMultiplier) ? rawValue : nil)
     }
 }
 
@@ -67,7 +68,12 @@ enum DaveTheDiverCheats {
         DaveShortcut.autoHarpoon.rawValue,
         DaveShortcut.freezeFish.rawValue,
     ]
-    static let commonToggles = diveToggles.filter { !fishingIDs.contains($0.id) }
+    static let infiniteToolCharges = feature(.infiniteToolCharges, .bolt)
+    static let commonToggles = diveToggles.compactMap { item -> TrainerCheatDefinition? in
+        if fishingIDs.contains(item.id) || item.id == DaveShortcut.infiniteItems.rawValue { return nil }
+        if item.id == DaveShortcut.infiniteBattery.rawValue { return infiniteToolCharges }
+        return item
+    }
     static let fishingToggles = diveToggles.filter { fishingIDs.contains($0.id) }
     // Keep the original catalog order: it allocates default shortcut chords.
     static let toggles = diveToggles + restaurantToggles
@@ -77,6 +83,7 @@ enum DaveTheDiverCheats {
         let id = action.rawValue
         return .init(id: id, kind: .toggle, label: .key("daveTheDiver.feature.\(id)"),
                      help: .key("daveTheDiver.feature.\(id).help"), icon: icon,
-                     action: .init(command: DaveTheDiverCommand.setFeature.rawValue), shortcutID: id)
+                     action: .init(command: DaveTheDiverCommand.setFeature.rawValue),
+                     shortcutID: (action == .infiniteBattery || action == .infiniteItems) ? nil : id)
     }
 }

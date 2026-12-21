@@ -4,18 +4,18 @@ import TrainerCore
 enum DaveShortcut: String {
     case oxygen, damage, ammo, infiniteDrones, infiniteTraps, weightless, stealth, perfectCatch, infiniteBattery
     case infiniteWasabi, infiniteStamina, patientCustomers, perfectServiceResult
-    case autoHarpoon, freezeFish, infiniteItems, noMaterialConsume
+    case autoHarpoon, freezeFish, infiniteItems, infiniteToolCharges, noMaterialConsume
+    case moneyMultiplier, itemMultiplier
     case decreaseGameSpeed, increaseGameSpeed, disableAll
 }
 
 enum DaveTheDiverShortcutStore {
     static let orderedActions = (
-        DaveTheDiverCheats.commonToggles
-        + DaveTheDiverCheats.fishingToggles
-        + DaveTheDiverCheats.restaurantToggles
-    ).compactMap {
-        $0.shortcutID.flatMap(DaveShortcut.init(rawValue:))
-    } + [.decreaseGameSpeed, .increaseGameSpeed, .disableAll]
+        DaveTheDiverCheats.commonToggles.compactMap { $0.shortcutID.flatMap(DaveShortcut.init(rawValue:)) }
+        + [.moneyMultiplier, .itemMultiplier]
+        + DaveTheDiverCheats.fishingToggles.compactMap { $0.shortcutID.flatMap(DaveShortcut.init(rawValue:)) }
+        + DaveTheDiverCheats.restaurantToggles.compactMap { $0.shortcutID.flatMap(DaveShortcut.init(rawValue:)) }
+    ) + [.decreaseGameSpeed, .increaseGameSpeed, .disableAll]
 
     static func make(defaults: UserDefaults = .standard) -> TrainerShortcutStore<DaveShortcut> {
         let modifiers = HotkeyChord.controlModifier | HotkeyChord.optionModifier
@@ -49,6 +49,18 @@ extension DaveTheDiverModel {
         if action == .decreaseGameSpeed || action == .increaseGameSpeed {
             let points = action == .decreaseGameSpeed ? -10 : 10
             setValue(.gameSpeed, DaveWorkbenchPercent.gameSpeed.offset(desiredSpeed, by: points))
+            return
+        }
+        if action == .infiniteToolCharges {
+            toggle(DaveTheDiverCheats.infiniteToolCharges)
+            return
+        }
+        if action == .moneyMultiplier {
+            toggleMultiplier(.moneyMultiplier)
+            return
+        }
+        if action == .itemMultiplier {
+            toggleMultiplier(.itemMultiplier)
             return
         }
         if let feature = DaveTheDiverCheats.catalog.definition(id: action.rawValue) { toggle(feature) }

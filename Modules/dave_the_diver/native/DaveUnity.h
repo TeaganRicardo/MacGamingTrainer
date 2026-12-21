@@ -241,6 +241,12 @@ static DaveFrame sample(Scene *scene) {
                 frame.removedStops = removedStops;
                 if (effects.mask & DAVE_FREEZE) frame.frozenFish = (uint32_t)frozenCount;
             }
+        } else {
+            // Non-dive scenes (Farm, Village, Yacht, Boat exterior, etc.) still have a loaded save/profile.
+            frame.region = BOAT;
+            readBalances(scene, &frame);
+            readEconomy(scene, &frame);
+            if (!frame.actor && frame.profile) frame.actor = frame.profile;
         }
     }
     readGameTime(&frame);

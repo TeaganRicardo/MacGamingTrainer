@@ -8,8 +8,7 @@ struct DaveTheDiverCommonSection: View {
     var body: some View {
         let section = DaveTheDiverGameModule.common
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
-            DaveToggleGroup(model: model, definitions: DaveTheDiverCheats.commonToggles)
-            DaveMultiplierGroup(model: model)
+            DaveCommonQuickGroup(model: model, definitions: DaveTheDiverCheats.commonToggles)
             DaveGameSpeedRow(model: model)
         }
         .trainerSectionTarget(section.id)
@@ -28,6 +27,105 @@ struct DaveTheDiverToggleSection: View {
             DaveToggleGroup(model: model, definitions: toggles)
         }
         .trainerSectionTarget(section.id)
+    }
+}
+
+private struct DaveCommonQuickGroup: View {
+    let model: DaveTheDiverModel
+    let definitions: [TrainerCheatDefinition]
+    @Environment(\.trainerTheme) private var theme
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @State private var focused: DaveValue?
+    @State private var drafts = TrainerObservedDrafts<DaveValue>()
+
+    private static let multiplierKeys: [DaveValue] = [.moneyMultiplier, .itemMultiplier]
+
+    var body: some View {
+        let badgeIDs = definitions.map(\.id) + Self.multiplierKeys.map(\.rawValue)
+        VStack(spacing: 1) {
+            ForEach(definitions) { feature in
+                DaveToggleRow(model: model, feature: feature)
+            }
+            ForEach(Self.multiplierKeys, id: \.self) { key in
+                multiplierRow(key)
+            }
+        }
+        .trainerShortcutBadgeLane(badgeIDs.map { model.shortcutText($0) })
+        .trainerGroupedRows()
+        .trainerObservedDrafts($drafts, observed: readings, focused: focused)
+        .environment(\.trainerDraftGeneration, model.editGeneration)
+        .trainerResetDrafts($drafts, focus: $focused, on: model.editGeneration, to: readings)
+    }
+
+    private var readings: [DaveValue: String] {
+        Dictionary(uniqueKeysWithValues: Self.multiplierKeys.map { ($0, model.multiplierDisplayText($0)) })
+    }
+
+    private func multiplierRow(_ key: DaveValue) -> some View {
+        let definition = key.definition
+        let field = DaveWorkbenchPercent.field(key, active: model.active)!
+        let issue = model.valueReason(key)
+        let armable = model.connected && model.unavailableReason(.setValue) == nil && !model.readOnly.contains(key)
+        let interactive = issue == nil || armable
+        let enabled = model.multiplierEnabled(key)
+        let state = TrainerFeatureControlState(
+            isOn: enabled,
+            isInteractive: interactive,
+            canEditValue: interactive,
+            opacity: interactive ? 1.0 : 0.45,
+            indicatorColor: enabled ? theme.accent : theme.inactive,
+            helpText: interactive ? (definition.help?.resolve(using: localization) ?? "") : (issue.map { localization.string($0) } ?? ""),
+            isWarning: false
+        )
+        let generation = model.editGeneration
+        let toggleID = "\(definition.id)Toggle"
+        let toggleDefinition = TrainerCheatDefinition(
+            id: toggleID,
+            kind: .toggle,
+            label: definition.label,
+            help: definition.help,
+            icon: definition.icon,
+            action: definition.action
+        )
+        let boundField = TrainerPercentField(
+            field.meaning,
+            encodedAs: field.unit,
+            basis: field.basis,
+            percent: field.bounds,
+            step: field.step,
+            reset: field.reset,
+            binding: .init(valueID: definition.id, toggleID: toggleID)
+        )
+        let preset = model.rememberedMultipliers[key] ?? 2.0
+        return TrainerCheatMultiplierRow(
+            definition: toggleDefinition,
+            valueDefinition: definition,
+            field: boundField,
+            preset: preset,
+            state: state,
+            text: $drafts.binding(key, default: model.multiplierDisplayText(key)),
+            onCommit: { completion in
+                if let parsed = try? field.parse(completion.text), parsed >= 1.0 {
+                    if parsed > 1.0 {
+                        model.rememberedMultipliers[key] = parsed
+                    }
+                    if model.valueReason(key) != nil && armable {
+                        if parsed > 1.0 { model.toggleMultiplier(key) }
+                        return field.editable(parsed > 1.0 ? parsed : (model.rememberedMultipliers[key] ?? 2.0))
+                    }
+                }
+                let result = model.finishEdit(key, generation: generation, input: completion, localization: localization)
+                if let value = try? field.parse(result), value > 1.0 {
+                    model.rememberedMultipliers[key] = value
+                }
+                return enabled ? result : field.editable(model.rememberedMultipliers[key] ?? 2.0)
+            },
+            onEditingChanged: TrainerTextField.editingTracker($focused, equals: key),
+            shortcutText: model.shortcutText(key.rawValue)
+        ) {
+            guard generation == model.editGeneration, interactive else { return }
+            model.toggleMultiplier(key)
+        }
     }
 }
 
@@ -58,97 +156,6 @@ private struct DaveToggleRow: View {
             definition: feature, state: state.trainerControlState(using: theme, localization: localization),
             shortcutText: model.shortcutText(feature.id)
         ) { model.toggle(feature) }
-    }
-}
-
-private struct DaveMultiplierGroup: View {
-    let model: DaveTheDiverModel
-    @Environment(\.trainerTheme) private var theme
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    @State private var focused: DaveValue?
-    @State private var drafts = TrainerObservedDrafts<DaveValue>()
-    @State private var rememberedRates: [DaveValue: Double] = [
-        .moneyMultiplier: 2.0,
-        .itemMultiplier: 2.0
-    ]
-
-    private static let keys: [DaveValue] = [.moneyMultiplier, .itemMultiplier]
-
-    var body: some View {
-        VStack(spacing: 1) {
-            ForEach(Self.keys, id: \.self) { key in
-                row(key)
-            }
-        }
-        .trainerGroupedRows()
-        .trainerObservedDrafts($drafts, observed: readings, focused: focused)
-        .environment(\.trainerDraftGeneration, model.editGeneration)
-        .trainerResetDrafts($drafts, focus: $focused, on: model.editGeneration, to: readings)
-    }
-
-    private var readings: [DaveValue: String] {
-        Dictionary(uniqueKeysWithValues: Self.keys.map { ($0, model.observedText($0)) })
-    }
-
-    private func row(_ key: DaveValue) -> some View {
-        let definition = key.definition
-        let field = DaveWorkbenchPercent.field(key, active: model.active)!
-        let issue = model.valueReason(key)
-        let current = model.values[key] ?? 1.0
-        let enabled = issue == nil && current > 1.0
-        let state = TrainerFeatureControlState(
-            isOn: enabled,
-            isInteractive: issue == nil,
-            canEditValue: issue == nil,
-            opacity: issue == nil ? 1.0 : 0.45,
-            indicatorColor: enabled ? theme.accent : theme.inactive,
-            helpText: issue.map { localization.string($0) } ?? (definition.help?.resolve(using: localization) ?? ""),
-            isWarning: false
-        )
-        let generation = model.editGeneration
-        let toggleID = "\(definition.id)Toggle"
-        let toggleDefinition = TrainerCheatDefinition(
-            id: toggleID,
-            kind: .toggle,
-            label: definition.label,
-            help: definition.help,
-            icon: definition.icon,
-            action: definition.action
-        )
-        let boundField = TrainerPercentField(
-            field.meaning,
-            encodedAs: field.unit,
-            basis: field.basis,
-            percent: field.bounds,
-            step: field.step,
-            reset: field.reset,
-            binding: .init(valueID: definition.id, toggleID: toggleID)
-        )
-        return TrainerCheatMultiplierRow(
-            definition: toggleDefinition,
-            valueDefinition: definition,
-            field: boundField,
-            preset: rememberedRates[key] ?? 2.0,
-            state: state,
-            text: $drafts.binding(key, default: model.observedText(key)),
-            onCommit: { completion in
-                let result = model.finishEdit(key, generation: generation, input: completion, localization: localization)
-                if let value = try? field.parse(result), value > 1.0 {
-                    rememberedRates[key] = value
-                }
-                return result
-            },
-            onEditingChanged: TrainerTextField.editingTracker($focused, equals: key),
-            shortcutText: nil
-        ) {
-            guard generation == model.editGeneration, model.valueReason(key) == nil else { return }
-            if current > 1.0 {
-                rememberedRates[key] = current
-                model.setValue(key, 1.0)
-            } else {
-                model.setValue(key, max(2.0, rememberedRates[key] ?? 2.0))
-            }
-        }
     }
 }
 

@@ -783,18 +783,19 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     manifest.write_text(json.dumps(declaration))
     harness = directory / "main.swift"
     catalog = catalog_rows_contract(
-        [[key, "toggle", "set_feature", "", key] for key in (
+        [[key, "toggle", "set_feature", "", key if key not in ("infiniteBattery", "infiniteItems") else ""] for key in (
             "oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps", "weightless", "stealth",
             "perfectCatch", "infiniteBattery", "autoHarpoon", "freezeFish", "infiniteItems", "noMaterialConsume",
             "infiniteWasabi", "infiniteStamina", "patientCustomers", "perfectServiceResult",
         )]
-        + [[key, "value", "set_game_speed" if key == "gameSpeed" else "set_value", "value", ""] for key in (
+        + [[key, "value", "set_game_speed" if key == "gameSpeed" else "set_value", "value",
+            key if key in ("moneyMultiplier", "itemMultiplier") else ""] for key in (
             "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "swimSpeed", "drones", "traps",
             "depthBonus", "hitGrace", "breathTime", "gameSpeed", "carryCapacity", "gold", "bei", "chefFlame",
             "followers", "wasabi", "stamina", "lootPrice", "cargoPrice", "research", "trust", "serving", "likes",
             "charm", "tips", "otherSales", "battery", "damageMultiplier", "itemCount", "moneyMultiplier", "itemMultiplier",
         )],
-        "DaveTheDiver", "daveTheDiver", ["decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
+        "DaveTheDiver", "daveTheDiver", ["infiniteToolCharges", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
     )
     harness.write_text(HARNESS + catalog + main_actor_entrypoint(LIVE + JOURNEY))
     binary = directory / "DaveHost"

@@ -51,10 +51,10 @@ struct DaveWorkbenchFixture {
         let restored = model.finishEdit(.swimSpeed, generation: initial, input: stale, localization: strings)
         precondition(restored == "112.5" && stale.validationMessage == nil)
         let command = DaveTheDiverShortcutStore.orderedActions
-        let quick = ["oxygen", "damage", "ammo", "weightless", "infiniteBattery", "infiniteItems", "noMaterialConsume"]
+        let quick = ["oxygen", "damage", "ammo", "weightless", "infiniteToolCharges", "noMaterialConsume"]
         let fishing = ["infiniteDrones", "infiniteTraps", "stealth", "perfectCatch", "autoHarpoon", "freezeFish"]
         let restaurant = DaveTheDiverCheats.restaurantToggles.map(\.id)
-        let visible = quick + fishing + restaurant
+        let visible = quick + ["moneyMultiplier", "itemMultiplier"] + fishing + restaurant
         precondition(DaveTheDiverCheats.commonToggles.map(\.id) == quick)
         precondition(DaveTheDiverCheats.fishingToggles.map(\.id) == fishing)
         precondition(Set(command.prefix(visible.count).map(\.rawValue)) == Set(visible))
@@ -71,7 +71,7 @@ struct DaveWorkbenchFixture {
             let speedIndex = fields.firstIndex { $0.id == "daveTheDiver.search.gameSpeed" }!
             let prefix = "daveTheDiver.search."
             precondition(fields.filter { $0.sectionID == DaveTheDiverGameModule.common.id }.map(\.id)
-                == (quick + ["gameSpeed"]).map { prefix + $0 })
+                == (quick + ["infiniteBattery", "infiniteItems", "gameSpeed"]).map { prefix + $0 })
             precondition(fields.filter { $0.sectionID == DaveTheDiverGameModule.fishing.id }.map(\.id)
                 == fishing.map { prefix + $0 })
             precondition(fields[speedIndex + 1].id == prefix + fishing[0])
@@ -277,8 +277,8 @@ struct DaveWorkbenchFixture {
             let title = strings.string("daveTheDiver.feature." + id)
             return namedNativeControl(section, role: "AXButton", name: title)
         }
-        let features = ["oxygen", "ammo", "infiniteBattery", "infiniteDrones", "infiniteTraps",
-                        "infiniteWasabi", "infiniteStamina", "infiniteItems"]
+        let features = ["oxygen", "ammo", "infiniteToolCharges", "infiniteDrones", "infiniteTraps",
+                        "infiniteWasabi", "infiniteStamina"]
         let amounts: [DaveValue] = [.carryCapacity, .gold, .bei, .chefFlame, .followers, .research, .trust,
                                    .likes, .tips, .otherSales, .serving, .charm, .damageMultiplier, .swimSpeed,
                                    .depthBonus, .hitGrace, .breathTime, .lootPrice, .cargoPrice]
@@ -288,10 +288,13 @@ struct DaveWorkbenchFixture {
                 section.layoutSubtreeIfNeeded()
                 let nodes = nativeAccessibilityControls(section)
                 let labels = nodes.filter { $0.role == "AXButton" }.compactMap(\.label)
+                let mergedTitle = strings.string("daveTheDiver.feature.infiniteToolCharges")
                 let titles = features.map { strings.string("daveTheDiver.feature." + $0) } + amounts.map {
                     strings.string("host.lockValue", arguments: [$0.definition.label.resolve(using: strings)])
                 }
-                return titles.allSatisfy { title in labels.filter { $0 == title }.count == 1 }
+                return titles.allSatisfy { title in
+                    labels.filter { $0 == title }.count == (title == mergedTitle ? 2 : 1)
+                }
                     && !nodes.contains { $0.role == "AXCheckBox" }
             }
             for id in features {

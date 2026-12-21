@@ -24,6 +24,8 @@ final class DaveTheDiverModel: TrainerHostModel {
     private(set) var itemsLoading = false
     @ObservationIgnored private var itemsRequestGeneration: UInt64 = 0
     private(set) var values: [DaveValue: Double] = [:]
+    var rememberedMultipliers: [DaveValue: Double] = [.moneyMultiplier: 2.0, .itemMultiplier: 2.0]
+    private(set) var armedMultipliers: Set<DaveValue> = []
     private(set) var maxWasabi = 0.0
     private(set) var baseRounds: Double = 0
     private(set) var editGeneration: UInt64 = 0
@@ -402,7 +404,42 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     func disableAll() {
         guard disableAllReason == nil else { return }
+        armedMultipliers.removeAll()
         send(.disableAll, operation: "host.disableAll")
+    }
+
+    func multiplierEnabled(_ key: DaveValue) -> Bool {
+        if armedMultipliers.contains(key) { return true }
+        return (values[key] ?? 1.0) > 1.0
+    }
+
+    func multiplierDisplayText(_ key: DaveValue) -> String {
+        guard let field = DaveWorkbenchPercent.field(key, active: active) else { return observedText(key) }
+        if let current = values[key], current > 1.0 { return field.editable(current) }
+        return field.editable(rememberedMultipliers[key] ?? 2.0)
+    }
+
+    func toggleMultiplier(_ key: DaveValue) {
+        guard key == .moneyMultiplier || key == .itemMultiplier else { return }
+        guard connected, unavailableReason(.setValue) == nil, !readOnly.contains(key) else { return }
+        if multiplierEnabled(key) {
+            if let current = values[key], current > 1.0 {
+                rememberedMultipliers[key] = current
+            }
+            armedMultipliers.remove(key)
+            if let scene, scene.ready, values[key] != nil, (values[key] ?? 1.0) > 1.0 {
+                send(.setValue, operation: key.definition.label.rawKey,
+                     params: ["field": key.rawValue, "value": 1.0, "generation": scene.generation])
+            }
+        } else {
+            let target = max(2.0, rememberedMultipliers[key] ?? 2.0)
+            rememberedMultipliers[key] = target
+            armedMultipliers.insert(key)
+            if let scene, scene.ready, values[key] != nil {
+                send(.setValue, operation: key.definition.label.rawKey,
+                     params: ["field": key.rawValue, "value": target, "generation": scene.generation])
+            }
+        }
     }
 
     func setValue(_ key: DaveValue, _ value: Double) {
@@ -422,7 +459,22 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     func toggle(_ feature: TrainerCheatDefinition) {
-        guard feature.kind == .toggle, let control = switches[feature.id], featureReason(feature.id) == nil else { return }
+        guard feature.kind == .toggle, featureReason(feature.id) == nil else { return }
+        if feature.id == DaveShortcut.infiniteToolCharges.rawValue {
+            guard let battery = switches[DaveShortcut.infiniteBattery.rawValue],
+                  let items = switches[DaveShortcut.infiniteItems.rawValue] else { return }
+            let next = !(battery.enabled || items.enabled)
+            let bID = battery.enqueue(next)
+            send(.setFeature, operation: feature.label.rawKey, params: ["feature": DaveShortcut.infiniteBattery.rawValue, "enabled": next]) {
+                battery.settle(bID)
+            }
+            let iID = items.enqueue(next)
+            send(.setFeature, operation: feature.label.rawKey, params: ["feature": DaveShortcut.infiniteItems.rawValue, "enabled": next]) {
+                items.settle(iID)
+            }
+            return
+        }
+        guard let control = switches[feature.id] else { return }
         let next = !control.enabled
         let id = control.enqueue(next)
         send(.setFeature, operation: feature.label.rawKey, params: ["feature": feature.id, "enabled": next]) {
@@ -592,6 +644,15 @@ final class DaveTheDiverModel: TrainerHostModel {
                 }
             }
             if values != next { values = next }
+            if nextScene?.ready == true, let generation = nextScene?.generation {
+                for key in armedMultipliers where next[key] != nil {
+                    let target = max(2.0, rememberedMultipliers[key] ?? 2.0)
+                    if let current = next[key], abs(current - target) > 0.001, unavailableReason(.setValue) == nil {
+                        send(.setValue, operation: key.definition.label.rawKey,
+                             params: ["field": key.rawValue, "value": target, "generation": generation])
+                    }
+                }
+            }
             func fields(_ key: String) -> Set<DaveValue> {
                 Set((payload[key] as? [String] ?? []).compactMap(DaveValue.init(rawValue:))).intersection(next.keys)
             }

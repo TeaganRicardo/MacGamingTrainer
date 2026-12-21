@@ -106,9 +106,33 @@ static void detourSaveGatheringLoots(void *self, void *onComplete, const void *m
     --gatheringLootDepth;
 }
 
+static SaveGatheringLootsFn origSaveGatheringLootsJungle;
+
+static void detourSaveGatheringLootsJungle(void *self, void *onComplete, const void *method) {
+    ++gatheringLootDepth;
+    origSaveGatheringLootsJungle(self, onComplete, method);
+    --gatheringLootDepth;
+}
+
 static void detourAddInventoryItemSaveData(void *self, int32_t itemID, int32_t count, void *onAdded, const void *method) {
-    if (gatheringLootDepth > 0 && count > 0)
-        count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
+    if (count > 0) {
+        bool allow = gatheringLootDepth > 0;
+        if (!allow) {
+            // Strict allowlist for stackable item/reward/scrap gains excluding outfits, setup, and debug cheats.
+            switch (callerOffset(__builtin_return_address(0))) {
+            case 0x211fe9cu: // RewardManager.Reward
+            case 0x1edfc04u: // <IdentifyingSequence>d__16.MoveNext
+            case 0xff7ed8u:  // <Success_Impl>d__33.MoveNext
+            case 0x221d93cu: // BuffPotionResultPopup.OnOK
+                allow = true;
+                break;
+            default:
+                break;
+            }
+        }
+        if (allow)
+            count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
+    }
     origAddInventoryItemSaveData(self, itemID, count, onAdded, method);
 }
 
@@ -293,7 +317,10 @@ static void bindEconomy(const Image *game) {
     bool g2 = installDetour(h, text, size, 0x15a86dcu, jungleGoodsPrologue, (void *)detourJungleAddPlayerGoods, (void **)&origJungleAddPlayerGoods);
     economy.moneyHooked = g1 && g2;
     economy.itemHooked = installDetour(h, text, size, 0x21bb338u, ingAddPrologue, (void *)detourIngredientsAdd, (void **)&origIngredientsAdd);
-    if (installDetour(h, text, size, 0x1f6c808u, saveGatherPrologue, (void *)detourSaveGatheringLoots, (void **)&origSaveGatheringLoots)) {
+    static const uint32_t saveGatherJunglePrologue[4] = {0xd10343ffu, 0xa9076ffcu, 0xa90867fau, 0xa9095ff8u};
+    bool s1 = installDetour(h, text, size, 0x1f6c808u, saveGatherPrologue, (void *)detourSaveGatheringLoots, (void **)&origSaveGatheringLoots);
+    bool s2 = installDetour(h, text, size, 0x1f6e840u, saveGatherJunglePrologue, (void *)detourSaveGatheringLootsJungle, (void **)&origSaveGatheringLootsJungle);
+    if (s1 || s2) {
         (void)installDetour(h, text, size, 0x186b884u, addInvPrologue, (void *)detourAddInventoryItemSaveData, (void **)&origAddInventoryItemSaveData);
     }
     bool d1 = installDetour(h, text, size, 0x21bbc20u, ingDecGradePrologue, (void *)detourIngredientsDecreaseGrade, (void **)&origIngredientsDecreaseGrade);
