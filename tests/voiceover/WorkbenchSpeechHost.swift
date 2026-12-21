@@ -37,8 +37,11 @@ struct WorkbenchSpeechHost {
             if isPreview && scenario == "hades-preview" {
                 previewTarget = .init(mapping: TrainerTimeWarpRow.defaultMapping, start: 2, away: 1,
                     ledger: folder.appendingPathComponent("commands.jsonl"),
-                    observe: { model.settings.number(.gameSpeed) }, busy: { model.busy },
-                    refresh: { model.refreshFromHost() }, speedCommand: "set_feature")
+                    observe: {
+                        guard model.settings.pendingGameSpeedIntents.isEmpty else { return -1 }
+                        return model.settings.observedFeature(.gameSpeed)?.actualNumber ?? -1
+                    },
+                    busy: { model.busy }, refresh: { model.refreshFromHost() }, speedCommand: "set_feature")
             }
         case "hades2", "hades2-positive", "hades2-preview", "hades2-wide", "hades2-limit":
             localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
