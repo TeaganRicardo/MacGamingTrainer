@@ -20,6 +20,11 @@ struct ProcessLifetime: Equatable {
         return value.contains(" ") ? nil : value
     }
 
+    var nativeReceiptStartToken: String? {
+        guard pid > 0, let start, (1...512).contains(start.utf8.count) else { return nil }
+        return start
+    }
+
     func same(_ previous: Self) -> Bool {
         guard let start else { return false }
         return pid == previous.pid && start == previous.start
@@ -37,6 +42,54 @@ enum RecoveryFailure: Error, Equatable {
 
 enum RecoveryOutcome: String {
     case unknown, confirmed
+}
+
+/// The native owner binds an exact request byte sequence to a sequence in
+/// one lease generation. A visually equal Unicode string is not evidence.
+struct OwnedMailboxReceiptKey: Equatable {
+    let generationHigh: UInt64
+    let generationLow: UInt64
+    let sequence: UInt64
+    let requestID: String
+
+    init?(generationHigh: UInt64, generationLow: UInt64, sequence: UInt64, requestID: String) {
+        guard generationHigh != 0 || generationLow != 0, sequence != 0,
+              (1...512).contains(requestID.utf8.count) else { return nil }
+        self.generationHigh = generationHigh
+        self.generationLow = generationLow
+        self.sequence = sequence
+        self.requestID = requestID
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.generationHigh == rhs.generationHigh && lhs.generationLow == rhs.generationLow &&
+            lhs.sequence == rhs.sequence && lhs.requestID.utf8.elementsEqual(rhs.requestID.utf8)
+    }
+
+    var storedGeneration: [String: String] {
+        ["generationHigh": String(generationHigh), "generationLow": String(generationLow), "sequence": String(sequence)]
+    }
+
+    init?(storedGeneration: Any, requestID: String?) {
+        guard let values = storedGeneration as? [String: String],
+              Set(values.keys) == ["generationHigh", "generationLow", "sequence"],
+              let high = Self.storedUInt64(values["generationHigh"]),
+              let low = Self.storedUInt64(values["generationLow"]),
+              let sequence = Self.storedUInt64(values["sequence"]), let requestID else { return nil }
+        self.init(generationHigh: high, generationLow: low, sequence: sequence, requestID: requestID)
+    }
+
+    private static func storedUInt64(_ string: String?) -> UInt64? {
+        guard let string, let number = UInt64(string), String(number) == string else { return nil }
+        return number
+    }
+}
+
+enum OwnedMailboxReceipt: Equatable {
+    case completedOK(Data)
+    case completedError(status: Int32, detail: Data)
+    case notClaimedProven
+    case inFlightOrUnknown
 }
 
 /// Session progress and recovery evidence answer different questions. A
@@ -89,6 +142,7 @@ struct RecoveryDocument {
         let requestID: String?
         var outcome: RecoveryOutcome
         var receipt: [String: Any]?
+        var ownedMailbox: OwnedMailboxReceiptKey?
 
         var payload: [String: Any] {
             ["method": method, "requestId": requestID as Any, "outcome": outcome.rawValue, "receipt": receipt as Any]
@@ -100,8 +154,13 @@ struct RecoveryDocument {
 
 protocol RecoveryCodec {
     var exclusive: Bool { get }
+    var supportsOwnedMailbox: Bool { get }
     func decode(_ document: [String: Any]) throws -> RecoveryDocument
     func encode(_ document: RecoveryDocument) -> [String: Any]
+}
+
+extension RecoveryCodec {
+    var supportsOwnedMailbox: Bool { false }
 }
 
 /// A durable receipt is never a replay queue. A request is unknown before
@@ -169,16 +228,67 @@ final class RuntimeRecoveryJournal {
     func begin(
         _ lifetime: ProcessLifetime, method: String, requestID: String? = nil, allowConfirmed: Bool = false
     ) throws -> RecoveryRequest {
+        try begin(lifetime, method: method, requestID: requestID, allowConfirmed: allowConfirmed, ownedMailbox: nil)
+    }
+
+    /// Persist the binding before the application-owned native peer admits
+    /// the request. Legacy and bootstrap reservations never have this key.
+    func beginOwnedMailbox(
+        _ lifetime: ProcessLifetime, method: String, key: OwnedMailboxReceiptKey
+    ) throws -> RecoveryRequest {
+        guard codec.supportsOwnedMailbox, !codec.exclusive, lifetime.nativeReceiptStartToken != nil,
+              !method.isEmpty else {
+            throw RecoveryFailure.unknown
+        }
+        return try begin(lifetime, method: method, requestID: key.requestID, allowConfirmed: false, ownedMailbox: key)
+    }
+
+    private func begin(
+        _ lifetime: ProcessLifetime, method: String, requestID: String?, allowConfirmed: Bool,
+        ownedMailbox: OwnedMailboxReceiptKey?
+    ) throws -> RecoveryRequest {
         try locked {
             let previous = codec.exclusive ? nil : try read()
             try check(previous, lifetime, allowConfirmed)
             var document = previous ?? RecoveryDocument(lifetime: lifetime, requests: [])
             let id = codec.exclusive ? method : UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-            document.requests.append(.init(id: id, method: method, requestID: requestID, outcome: .unknown))
+            document.requests.append(.init(id: id, method: method, requestID: requestID,
+                                           outcome: .unknown, ownedMailbox: ownedMailbox))
             let request = RecoveryRequest(lifetime: document.lifetime, identifier: id)
             try write(document, owner: request.dispatchID, exclusive: codec.exclusive)
             return request
         }
+    }
+
+    /// Observe only a matching pending row, without settling it or lifting the
+    /// fence. A successful probe of an old/replaced reservation is not usable.
+    /// Both snapshots use the journal’s atomic publication, and need no write
+    /// or lock-file creation. The native query may be called after reconnect.
+    func queryOwnedMailbox(
+        _ lifetime: ProcessLifetime, requestID: String,
+        query: (OwnedMailboxReceiptKey, ProcessLifetime) throws -> OwnedMailboxReceipt
+    ) throws -> OwnedMailboxReceipt {
+        guard codec.supportsOwnedMailbox, let observedToken = lifetime.nativeReceiptStartToken else {
+            return .inFlightOrUnknown
+        }
+
+        func pending() throws -> RecoveryDocument.Entry? {
+            guard let document = try read(), document.lifetime.pid == lifetime.pid,
+                  let storedToken = document.lifetime.nativeReceiptStartToken,
+                  storedToken.utf8.elementsEqual(observedToken.utf8) else { return nil }
+            let matches = document.requests.filter { $0.requestID?.utf8.elementsEqual(requestID.utf8) == true }
+            guard matches.count == 1, let entry = matches.first, entry.outcome == .unknown,
+                  entry.receipt == nil, entry.ownedMailbox != nil else { return nil }
+            return entry
+        }
+
+        guard let before = try pending(), let key = before.ownedMailbox else { return .inFlightOrUnknown }
+        let observed = try query(key, lifetime)
+        guard observed != .inFlightOrUnknown,
+              let after = try pending(), after.id == before.id, after.ownedMailbox == key else {
+            return .inFlightOrUnknown
+        }
+        return observed
     }
 
     private func ownedRow(_ request: RecoveryRequest) throws -> (RecoveryDocument, Int)? {

@@ -1,0 +1,4 @@
+module MGTOwnedMailbox [system] {
+    header "OwnedMailbox.h"
+    export *
+}

@@ -5,9 +5,15 @@ import Foundation
 enum JournalFormat: RecoveryCodec {
     case singleRequest(version: Int)
     case receipts(version: Int)
+    case ownedMailboxReceipts(version: Int)
 
     var exclusive: Bool {
         if case .singleRequest = self { return true }
+        return false
+    }
+
+    var supportsOwnedMailbox: Bool {
+        if case .ownedMailboxReceipts = self { return true }
         return false
     }
 
@@ -39,7 +45,7 @@ enum JournalFormat: RecoveryCodec {
                 rows = [.init(id: method, method: method, requestID: receipt?["requestId"] as? String,
                               outcome: outcome, receipt: receipt)]
             }
-        case .receipts(let current):
+        case .receipts(let current), .ownedMailboxReceipts(let current):
             guard version == current else { throw BackendStorageError.unsupportedVersion(version) }
             guard Set(document.keys) == ["schemaVersion", "pid", "identity", "requests"],
                   let requests = document["requests"] as? [[String: Any]], !requests.isEmpty else {
@@ -47,7 +53,9 @@ enum JournalFormat: RecoveryCodec {
             }
             var ids = Set<String>()
             rows = try requests.map { row in
-                guard Set(row.keys) == ["id", "method", "requestId", "outcome", "receipt"],
+                let fields: Set<String> = ["id", "method", "requestId", "outcome", "receipt"]
+                let withMailbox = supportsOwnedMailbox && row["ownedMailbox"] != nil
+                guard Set(row.keys) == (withMailbox ? fields.union(["ownedMailbox"]) : fields),
                       let id = row["id"] as? String, !id.isEmpty, ids.insert(id).inserted,
                       let method = row["method"] as? String, !method.isEmpty,
                       row["requestId"] is String || row["requestId"] is NSNull,
@@ -55,8 +63,18 @@ enum JournalFormat: RecoveryCodec {
                       let outcome = (row["outcome"] as? String).flatMap(RecoveryOutcome.init) else {
                     throw BackendStorageError.malformed
                 }
-                return .init(id: id, method: method, requestID: row["requestId"] as? String,
-                             outcome: outcome, receipt: row["receipt"] as? [String: Any])
+                let requestID = row["requestId"] as? String
+                let ownedMailbox: OwnedMailboxReceiptKey?
+                if withMailbox {
+                    guard let stored = row["ownedMailbox"],
+                          let key = OwnedMailboxReceiptKey(storedGeneration: stored,
+                                                         requestID: requestID) else {
+                        throw BackendStorageError.malformed
+                    }
+                    ownedMailbox = key
+                } else { ownedMailbox = nil }
+                return .init(id: id, method: method, requestID: requestID,
+                             outcome: outcome, receipt: row["receipt"] as? [String: Any], ownedMailbox: ownedMailbox)
             }
         }
         return RecoveryDocument(lifetime: lifetime, requests: rows)
@@ -73,11 +91,12 @@ enum JournalFormat: RecoveryCodec {
                 raw["outcome"] = row.outcome.rawValue
                 raw["receipt"] = row.receipt as Any
             }
-        case .receipts(let version):
+        case .receipts(let version), .ownedMailboxReceipts(let version):
             raw["schemaVersion"] = version
             raw["requests"] = document.requests.map { row in
                 var value = row.payload
                 value["id"] = row.id
+                if supportsOwnedMailbox { value["ownedMailbox"] = row.ownedMailbox?.storedGeneration }
                 return value
             }
         }
