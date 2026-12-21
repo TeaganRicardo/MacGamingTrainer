@@ -214,9 +214,11 @@ def build_offline_fixture(
                 if sdk:
                     # The mounted macOS API produces external declaration notes.
                     verifier_flags += ["-Xfrontend", "-verify-ignore-unrelated"]
+                # SwiftPM derives the package identity from the lowercased
+                # package directory, not the display name in the manifest.
                 subprocess.run([
                     str(swift.with_name("swiftc")), *(["-sdk", sdk] if sdk else ()),
-                    "-package-name", SWIFT_PACKAGE_NAME, "-typecheck", *verifier_flags,
+                    "-package-name", package.name.lower(), "-typecheck", *verifier_flags,
                     "-I", str(output_root / "Modules"), str(diagnostic_fixture),
                 ], check=True, env=env, cwd=cwd)
             output = Path(output)
