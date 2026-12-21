@@ -593,7 +593,10 @@ def ci_plan(base: str, root: Path = ROOT, *, macos: bool = False) -> dict:
         except _SCOPE_ERRORS as error:
             scopes, reason = all_scopes, f"full suite because scope could not be determined ({error})"
     artifacts = artifact_plan(base, root, paths=artifacts_paths)
-    if macos and not full_run and os.environ.get("GITHUB_EVENT_NAME") == "pull_request" and artifacts["app"]:
+    # Wrapper changes can affect every product selection. Verify the unified
+    # and diagnostic invocations together, without requiring a full-ci upload.
+    if (macos and not full_run and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+            and artifacts["app"] and "build.sh" not in paths):
         artifacts["diagnostics"] = []
     macos_jobs = _macos_test_lanes(scopes, root)
     return {

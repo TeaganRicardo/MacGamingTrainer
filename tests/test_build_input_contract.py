@@ -106,8 +106,10 @@ def test_swiftpm_manifest_standalone_and_deployment():
                 "frontend": {"swiftModule": name, "sourceDirectory": "frontend", "minimumMacOS": "26.0"},
             }))
 
-        def plan(selection=None, minimum=None):
+        def plan(selection=None, minimum=None, source_index=None):
             env = {k: v for k, v in os.environ.items() if not k.startswith("MGT_SWIFTPM_")}
+            if source_index is not None:
+                env["MGT_SWIFTPM_SOURCES"] = json.dumps(source_index)
             if selection is not None:
                 env["MGT_SWIFTPM_MODULES"] = selection
             if minimum is not None:
@@ -118,17 +120,42 @@ def test_swiftpm_manifest_standalone_and_deployment():
             )
             assert run.returncode == 0, run.stderr
             package = json.loads(run.stdout)
-            return {p["name"] for p in package["products"]}, package["platforms"][0]["version"]
+            return ({p["name"] for p in package["products"]}, package["platforms"][0]["version"],
+                    {t["name"]: t.get("path") for t in package["targets"]})
 
-        diagnostic, minimum = plan("standalone_fixture")
+        diagnostic, minimum, _ = plan("standalone_fixture")
         assert {p for p in diagnostic if p.endswith("-worker")} == {"standalone_fixture-worker"}
         assert minimum == "26.0", minimum
-        selected, minimum = plan("bundled", "27.0")
+        selected, minimum, _ = plan("bundled", "27.0")
         assert {p for p in selected if p.endswith("-worker")} == {"bundled-worker"}
         assert minimum == "27.0", minimum
-        defaults, minimum = plan()
+        defaults, minimum, _ = plan()
         assert {p for p in defaults if p.endswith("-worker")} == {"bundled-worker", "reference_fixture-worker"}
         assert minimum == "27.0", minimum
+
+        installed = root / "Modules" / MODULE_ID
+        shutil.copytree(root / "ContractFixtures" / "reference_module", installed)
+        fixture, minimum, targets = plan(MODULE_ID)
+        assert fixture == {"reference_fixture-worker"} and minimum == "27.0"
+        assert targets["ReferenceFixtureWorker"] == "ContractFixtures/reference_module/worker"
+        assert "ReferenceTests" in targets and "TrainerApp" not in targets
+
+        module_path = f"Modules/{MODULE_ID}"
+        product, minimum, targets = plan(MODULE_ID, "26.0", {
+            "Sources/Core": [], f"{module_path}/frontend": [], f"{module_path}/worker": [],
+        })
+        assert minimum == "26.0"
+        assert "reference_fixture-worker" in product and "bundled-worker" not in product
+        assert ("TrainerApp" in product) == (sys.platform == "darwin")
+        assert targets["ReferenceFixtureWorker"] == f"{module_path}/worker"
+        assert "ReferenceTests" not in targets
+
+        # A developer opening a checkout with the installed fixture registered
+        # in app.json gets its one product target, not a second built-in target.
+        (root / "app.json").write_text(json.dumps({"modules": [MODULE_ID], "minimumMacOS": "26.0"}))
+        product, minimum, targets = plan()
+        assert {"reference_fixture-worker"} <= product and "ReferenceTests" not in targets
+        assert targets["ReferenceFixtureWorker"] == f"{module_path}/worker"
 
 
 def test_packaged_worker_build_slots():
