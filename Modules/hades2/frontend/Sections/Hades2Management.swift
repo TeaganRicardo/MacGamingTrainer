@@ -51,7 +51,9 @@ extension Hades2TrainerModel {
     func installDiagnostics(_ checks: [TrainerDiagnosticCheck], report: [String: Any]?) {
         let state = report?["state"] as? [String: Any]
         let diagnostics = state?["runtimeDiagnostics"] as? [String: Any]
-        let factor = state?["connected"] as? Bool == true
+        let errors = state?["featureErrorPresentations"] as? [String: Any]
+        let factor = state?["connected"] as? Bool == true && errors?["gameSpeed"] == nil
+            && state?["preferenceApplyError"] as? String == nil
             ? TrainerPercentField.gameSpeed.receiptFactor(diagnostics?["gameSpeedAppliedValue"]) : nil
         management.diagnostics = checks.map { check in
             guard check.id == "featureSupport.gameSpeed", check.status == .passed, let factor else { return check }
@@ -215,8 +217,10 @@ extension Hades2TrainerModel {
                 speedReceipt?(false)
                 return
             }
+            var reportedReceipt = false
             setGameSpeedValue(next, onReply: { [weak self] receipt in
-                guard let self, receipt.success, receipt.isForCurrentTarget, let result = receipt.result,
+                guard let self, receipt.success, self.backendSession.acceptsCurrentReply(receipt),
+                      let result = receipt.result,
                       let connected = result["connected"] as? Bool,
                       let desired = TrainerPercentField.gameSpeed.receiptFactor(result["gameSpeed"]) else { return }
                 if connected {
@@ -232,8 +236,9 @@ extension Hades2TrainerModel {
                     self.presentFeedback(.init(key: "hades2.shortcut.speedTarget",
                         arguments: [TrainerPercentField.gameSpeed.display(desired)]), tone: .success)
                 }
+                reportedReceipt = true
             }) { success in
-                Self.playOneShotShortcutResult(success)
+                if !success || reportedReceipt { Self.playOneShotShortcutResult(success) }
                 speedReceipt?(success)
             }
         case .spawnOlympian:

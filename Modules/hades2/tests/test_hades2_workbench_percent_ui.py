@@ -55,11 +55,13 @@ for raw in sys.stdin:
               "moduleProtocolVersion": __MODULE__, "gameID": arguments.game, "ok": True}
     if cmd == "diagnostics":
         applied = None if (folder / "missing-diagnostic-speed").exists() else 1.125
+        errors = {"gameSpeed": {"presentation": "hades2.error.outcomeUnknown"}} if (folder / "diagnostic-speed-error").exists() else {}
         result["result"] = {
             "checks": [{"id": "featureSupport.gameSpeed", "name": "hades2.diagnostics.check.featureSupport",
                         "nameArguments": ["hades2.gameSpeed.title"], "status": "passed", "ok": True,
                         "detail": "hades2.diagnostics.detail.supported"}],
-            "state": {"connected": True, "runtimeDiagnostics": {"gameSpeedAppliedValue": applied}},
+            "state": {"connected": True, "runtimeDiagnostics": {"gameSpeedAppliedValue": applied},
+                      "featureErrorPresentations": errors},
         }
         print(json.dumps(result), flush=True)
         continue

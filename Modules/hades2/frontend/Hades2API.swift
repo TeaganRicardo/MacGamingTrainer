@@ -9,7 +9,7 @@ enum Hades2Request {
     case disableAllOnQuit(attachedPID: Int)
     case catalog(generation: String)
     case connect(probeRuntime: Bool, recoverLostAttach: Bool)
-    case setDesired(feature: String, value: Any)
+    case setDesired(feature: String, value: Any, includeSpeedReceipt: Bool = false)
     case setVital(vital: String, field: String, value: Double)
     case setCounter(counter: String, value: Double)
     case lockVital(vital: String, locked: Bool)
@@ -158,8 +158,10 @@ enum Hades2Request {
         case .catalog(let generation): return ["generation": generation]
         case .connect(let probeRuntime, let recoverLostAttach):
             return ["probeRuntime": probeRuntime, "recoverLostAttach": recoverLostAttach]
-        case .setDesired(let feature, let value):
-            return ["feature": feature, "value": value]
+        case .setDesired(let feature, let value, let includeSpeedReceipt):
+            var params: [String: Any] = ["feature": feature, "value": value]
+            if includeSpeedReceipt { params["includeSpeedReceipt"] = true }
+            return params
         case .setVital(let vital, let field, let value):
             return ["vital": vital, "field": field, "value": value]
         case .setCounter(let counter, let value):

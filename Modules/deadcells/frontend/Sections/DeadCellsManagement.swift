@@ -170,7 +170,7 @@ extension DeadCellsModel {
             setInfiniteHealth(!infiniteHealthEnabled)
         case .decreaseGameSpeed, .increaseGameSpeed:
             if !setGameSpeed(speedShortcutTarget(action), reply: { [weak self] receipt in
-                guard let self, receipt.success, receipt.isForCurrentTarget,
+                guard let self, receipt.success, self.backendSession.acceptsCurrentReply(receipt),
                       let desired = receipt.result?["desired"] as? [String: Any],
                       let speed = TrainerPercentField.wholeGameSpeed.receiptFactor(desired["gameSpeed"]) else { return }
                 self.feedbackCenter.present("deadcells.shortcut.speedTarget",

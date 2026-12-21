@@ -14,6 +14,24 @@ HARNESS = r'''
 import Foundation
 
 typealias Object = [String: Any]
+
+// Exercise the production Host-delta builder with a previously applied
+// coefficient equal to this receipt's value, not a synthetic full reply.
+let applied = try JSONSerialization.jsonObject(with: Data("""
+{"connected":true,"gameSpeed":1.125,"runGold":21,"runtimeDiagnostics":{"gameSpeedAppliedValue":1.125},
+ "featureErrorPresentations":{},"preferenceApplyError":null}
+""".utf8)) as! Object
+let receipt = Hades2PublishedState.delta(applied, previous: applied, retainsSpeedReceipt: true)
+precondition(Set(receipt.keys) == ["connected", "gameSpeed", "runtimeDiagnostics",
+                                  "featureErrorPresentations", "preferenceApplyError"])
+precondition(receipt["connected"] as? Bool == true && receipt["gameSpeed"] as? Double == 1.125)
+precondition((receipt["runtimeDiagnostics"] as? Object)?["gameSpeedAppliedValue"] as? Double == 1.125)
+precondition(Hades2PublishedState.delta(applied, previous: applied, retainsSpeedReceipt: false).isEmpty)
+var following = applied
+following["runGold"] = 33
+let ordinary = Hades2PublishedState.delta(following, previous: applied, retainsSpeedReceipt: false)
+precondition(Set(ordinary.keys) == ["runGold"] && ordinary["runGold"] as? Int == 33)
+
 let data = FileHandle.standardInput.readDataToEndOfFile()
 let fixtures = try JSONSerialization.jsonObject(with: data) as! [Object]
 var observation = Hades2ResidentObservation()
@@ -166,13 +184,15 @@ def main():
         fixture.write_text(HARNESS)
         binary = Path(temporary) / "observe"
         compile_swift_test(modules=[], flags=(), output=binary,
-                           harness_sources=[ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift", fixture])
+                           harness_sources=[ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift",
+                                            ROOT / "Modules/hades2/worker/Hades2PublishedState.swift", fixture])
         names, inputs, expected = zip(*fixtures())
         actual = json.loads(subprocess.check_output([binary], input=json.dumps(inputs, ensure_ascii=False).encode()))
         assert len(actual) == len(expected)
         for name, received, baseline in zip(names, actual, expected):
             assert received == baseline, (name, str(received)[:240], str(baseline)[:240])
         print(f"Hades II worker: {len(inputs)} independent read-only observations, catalogs and page cases passed")
+        print("hades2_speed_receipt_delta_ok")
 
 
 if __name__ == "__main__":

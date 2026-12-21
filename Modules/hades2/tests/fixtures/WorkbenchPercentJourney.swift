@@ -591,12 +591,24 @@ import SwiftUI
                     && diagnosticTexts().contains(text) && !diagnosticTexts().contains(where: { $0.contains("530%") })
             }
         }
-        try Data().write(to: folder.appendingPathComponent("missing-diagnostic-speed"))
-        model.runDiagnostics()
-        wait("unknown applied value must not retain the previous speed") {
-            !model.busy && diagnosticTexts().contains("支持")
-                && !diagnosticTexts().contains(where: { $0.contains("112.5%") }) && speedWrites() == desiredBeforeDiagnostics
+        for flag in ["diagnostic-speed-error", "missing-diagnostic-speed"] {
+            let marker = folder.appendingPathComponent(flag)
+            try Data().write(to: marker)
+            model.runDiagnostics()
+            wait("diagnostics with (flag) must not show an old applied speed") {
+                !model.busy && diagnosticTexts().contains("支持")
+                    && !diagnosticTexts().contains(where: { $0.contains("112.5%") })
+                    && speedWrites() == desiredBeforeDiagnostics
+            }
+            try FileManager.default.removeItem(at: marker)
         }
+        let speedShortcutRequests = commands("set_desired").compactMap { request -> Double? in
+            guard let params = request["params"] as? [String: Any],
+                  params["includeSpeedReceipt"] as? Bool == true,
+                  params["feature"] as? String == "gameSpeed" else { return nil }
+            return params["value"] as? Double
+        }
+        check(speedShortcutRequests == [5.1, 5.2, 5.3], "only speed shortcuts must opt into exact receipt data")
 
         for flag in ["refuse-factor", "unknown-speed-receipt"] {
             model.feedbackCenter.clearNotice()

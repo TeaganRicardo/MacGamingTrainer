@@ -310,6 +310,26 @@ import SwiftUI
         }
         precondition(writes().count == desiredAtMaximum, "opening diagnostics wrote the speed")
 
+        // Independent durable writes still settle after a target change. The
+        // old target's operation must not therefore present a current toast.
+        model.feedbackCenter.clearNotice()
+        try Data().write(to: holdSpeed)
+        var staleOutcome: Bool?
+        model.performShortcut(DeadCellsShortcutAction.decreaseGameSpeed.rawValue,
+                              speedReceipt: { staleOutcome = $0 })
+        wait("the old detached speed request must already be on the wire") {
+            model.busy && speedWrites() == atMaximum + [2.9] && model.settings.acknowledgedGameSpeed == 3
+                && staleOutcome == nil
+        }
+        session.invalidateTargetObservation()
+        try FileManager.default.removeItem(at: holdSpeed)
+        wait("stale independent success settles the durable target without a current notice") {
+            !model.busy && staleOutcome == true && model.settings.acknowledgedGameSpeed == 2.9
+                && reportedSpeeds == [["210%"], ["220%"], ["230%"]]
+                && model.feedbackCenter.notice?.tone != .success
+        }
+        print("deadcells_stale_independent_speed_feedback_suppressed_ok")
+
         let folder = worker.deletingLastPathComponent()
         for flag in ["refuse-speed-receipt", "unknown-speed-receipt"] {
             model.feedbackCenter.clearNotice()

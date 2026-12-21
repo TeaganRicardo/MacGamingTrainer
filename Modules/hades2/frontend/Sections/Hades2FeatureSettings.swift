@@ -202,7 +202,8 @@ extension Hades2TrainerModel {
             completion?(false)
             return
         }
-        let request = Hades2Request.setDesired(feature: Hades2MultiplierKey.gameSpeed.rawValue, value: value)
+        let request = Hades2Request.setDesired(feature: Hades2MultiplierKey.gameSpeed.rawValue, value: value,
+                                              includeSpeedReceipt: onReply != nil)
         let intent = Hades2FeatureSettings.PendingGameSpeedIntent(
             requestID: UUID(), value: value,
             requiresTrustedTarget: request.command.requiresTrustedTarget(connected: connected)
