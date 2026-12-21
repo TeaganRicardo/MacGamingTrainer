@@ -29,8 +29,8 @@
 
 static struct {
     _Atomic float moneyRate, itemRate;
-    _Atomic bool noConsume, perfectService;
-    bool moneyHooked, itemHooked, noConsumeHooked, likeHooked;
+    _Atomic bool noConsume, perfectService, fishFarmIgnoreDensity;
+    bool moneyHooked, itemHooked, noConsumeHooked, likeHooked, fishFarmDensityHooked;
     uint32_t profile;
 } economy = {.moneyRate = 1.0f, .itemRate = 1.0f};
 
@@ -39,6 +39,7 @@ static void resetEconomy(void) {
     atomic_store_explicit(&economy.itemRate, 1.0f, memory_order_release);
     atomic_store_explicit(&economy.noConsume, false, memory_order_release);
     atomic_store_explicit(&economy.perfectService, false, memory_order_release);
+    atomic_store_explicit(&economy.fishFarmIgnoreDensity, false, memory_order_release);
 }
 
 #if defined(__APPLE__) && defined(__aarch64__) && !defined(DAVE_RULE_FIXTURE)
@@ -57,12 +58,11 @@ typedef int32_t (*RemoveInventoryItemIntFn)(void *self, int32_t itemID, int32_t 
 typedef void (*SNSAddLikeCountFn)(void *self, int32_t count, const void *method);
 typedef void (*LootBoxAddImplFn)(void *self, int32_t itemID, int32_t count, int32_t a3, int32_t a4, int32_t a5, int32_t a6, const void *method);
 typedef void (*MVInventoryUpsertFn)(void *self, int32_t itemID, int32_t delta, const void *method);
-typedef void (*JungleIngredientsAddFn)(void *self, int32_t id, int32_t count, const void *method);
+typedef void (*JungleIngredientsAddFn)(void *self, int32_t id, int32_t parentID, int32_t rank, int32_t grade, int32_t count, const void *method);
 typedef int32_t (*FishFarmGetCurDensityFn)(void *self, const void *method);
 typedef void *(*DataManagerGetIntegratedItemFn)(void *self, int32_t itemID, const void *method);
 
 static uintptr_t daveGameBase;
-static _Atomic bool daveFishFarmIgnoreDensity;
 static AddPlayerGoodsFn origAddPlayerGoods;
 static AddPlayerGoodsFn origJungleAddPlayerGoods;
 static IngredientsAddFn origIngredientsAdd;
@@ -103,10 +103,9 @@ static void detourAddPlayerGoods(int32_t type, int32_t value, int32_t max, bool 
 
 static void detourJungleAddPlayerGoods(int32_t type, int32_t value, int32_t max, bool doNotUpdateHUD, const void *method) {
     // Only scale positive Jungle Gold (type == 1); JungleChiefFlame (2), Bei (3), and negative spend calls pass through.
-    if (value > 0 && type == 1) {
+    // The game enforces the total cap internally via ContentsRestrictUtil(1000), so do not clamp the delta against `max`.
+    if (value > 0 && type == 1)
         value = scalePositiveInt(value, atomic_load_explicit(&economy.moneyRate, memory_order_acquire));
-        if (max > 0 && value > max) value = max;
-    }
     origJungleAddPlayerGoods(type, value, max, doNotUpdateHUD, method);
 }
 
@@ -209,14 +208,14 @@ static void detourIngredientsAdd(void *self, int32_t id, int32_t parentID, int32
     origIngredientsAdd(self, id, parentID, rank, grade, count, place, method);
 }
 
-static void detourJungleIngredientsAdd(void *self, int32_t id, int32_t count, const void *method) {
+static void detourJungleIngredientsAdd(void *self, int32_t id, int32_t parentID, int32_t rank, int32_t grade, int32_t count, const void *method) {
     if (!daveInEditorWrite && count > 0)
         count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
-    origJungleIngredientsAdd(self, id, count, method);
+    origJungleIngredientsAdd(self, id, parentID, rank, grade, count, method);
 }
 
 static int32_t detourFishFarmGetCurDensity(void *self, const void *method) {
-    if (atomic_load_explicit(&daveFishFarmIgnoreDensity, memory_order_acquire)) {
+    if (atomic_load_explicit(&economy.fishFarmIgnoreDensity, memory_order_acquire)) {
         // Density-cap enforcement callers only; keep UI display (get_DensityRate at 0x019af500) real.
         uintptr_t caller = callerOffset(__builtin_return_address(0));
         if (caller == 0x01872accu || caller == 0x019ae734u)
@@ -441,16 +440,21 @@ static void bindEconomy(const Image *game) {
     bool i2 = installDetour(h, text, size, 0x1f67470u, lootBoxAddImplPrologue, (void *)detourLootBoxAddImpl, (void **)&origLootBoxAddImpl);
     bool i3 = installDetour(h, text, size, 0x186b884u, addInvPrologue, (void *)detourAddInventoryItemSaveData, (void **)&origAddInventoryItemSaveData);
     bool i4 = installDetour(h, text, size, 0x1c07fe4u, mvUpsertPrologue, (void *)detourMVInventoryUpsert, (void **)&origMVInventoryUpsert);
-    (void)installDetour(h, text, size, 0x019ae900u, fishFarmDensityPrologue, (void *)detourFishFarmGetCurDensity, (void **)&origFishFarmGetCurDensity);
-    // Only hook JDLC.JungleIngredientStorage.Add with 2-arg detour when verified at runtime.
-    bool i6 = true;
+    economy.fishFarmDensityHooked = installDetour(h, text, size, 0x019ae900u, fishFarmDensityPrologue, (void *)detourFishFarmGetCurDensity, (void **)&origFishFarmGetCurDensity) && origFishFarmGetCurDensity != NULL;
+    // Hook JDLC.JungleIngredientStorage.Add/5 only when its IL2CPP MethodInfo pointer matches 0x16a003c.
+    bool i6 = false;
     Class *jIngCls = engine.class_from_name(game, "JDLC", "JungleIngredientStorage");
     if (jIngCls && engine.class_get_methods && engine.method_get_name && engine.method_get_param_count) {
+        uintptr_t expectedPtr = daveGameBase + 0x16a003cu;
         void *cursor = NULL;
         const Method *m;
         while ((m = engine.class_get_methods(jIngCls, &cursor))) {
-            if (strcmp(engine.method_get_name(m), "Add") == 0 && engine.method_get_param_count(m) == 2) {
-                i6 = installDetour(h, text, size, 0x16a003cu, jungleIngAddPrologue, (void *)detourJungleIngredientsAdd, (void **)&origJungleIngredientsAdd);
+            if (strcmp(engine.method_get_name(m), "Add") == 0 && engine.method_get_param_count(m) == 5) {
+                uintptr_t methodPtr = 0;
+                memcpy(&methodPtr, m, sizeof(methodPtr));
+                if (methodPtr == expectedPtr) {
+                    i6 = installDetour(h, text, size, 0x16a003cu, jungleIngAddPrologue, (void *)detourJungleIngredientsAdd, (void **)&origJungleIngredientsAdd);
+                }
                 break;
             }
         }

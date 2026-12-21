@@ -13,18 +13,17 @@ static struct {
     bool bound;
     Class *dataManager;
     Class *drItems, *drIngredients, *drFarmCrop, *ingredientsSave;
-    Class *ingStorage, *ingData, *mvStorage, *jungleIngStorage;
+    Class *ingStorage, *ingData, *mvStorage;
     size_t dmIngDic, dmItemDic, dmCropDic, dmTextDic, dmPreTextDic;
     size_t ingTid, ingType, ingNameId, ingIsUse;
     size_t itemTid, itemTextId, itemType, itemCat, itemDataId, itemMaxStack, itemDlc;
     size_t cropIngId;
-    size_t storageDicOff, ingDataMaskOff, jungleStorageDicOff;
+    size_t storageDicOff, ingDataMaskOff;
     const Method *saveIngDic;
     const Method *saveInvCount, *saveInvAdd, *saveInvRemove;
     bool saveInvAddArg2IsByref;
     const Method *ingGetCount, *ingSetCount;
     const Method *storageAdd, *storageSendNewNotif, *ingDataGetCount, *ingDataSetCount, *ingDataUpdateSave;
-    const Method *jungleStorageAdd;
     const Method *mvGetCount, *mvUpsert, *mvRemove;
     int32_t placeMain, placeBranch;
 } daveLiveItems;
@@ -836,12 +835,6 @@ static void bindLiveItems(const Image *game, const Image *core) {
     (void)daveFieldOffset(daveLiveItems.dataManager, "<PreTextDataDic>k__BackingField", &daveLiveItems.dmPreTextDic);
 
     daveLiveItems.ingStorage = engine.class_from_name(game, "", "IngredientsStorage");
-    daveLiveItems.jungleIngStorage = engine.class_from_name(game, "JDLC", "JungleIngredientStorage");
-    if (daveLiveItems.jungleIngStorage) {
-        // Internal dictionary field on JDLC.JungleIngredientStorage is "storage" (NOT "m_Dic").
-        (void)daveFieldOffset(daveLiveItems.jungleIngStorage, "storage", &daveLiveItems.jungleStorageDicOff);
-        daveLiveItems.jungleStorageAdd = daveFindMethodByNameAndArity(daveLiveItems.jungleIngStorage, "Add", false, 2, intClass);
-    }
     daveLiveItems.ingData = engine.class_from_name(game, "", "IngredientsData");
     daveLiveItems.placeMain = 0;
     daveLiveItems.placeBranch = 1;

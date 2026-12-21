@@ -215,45 +215,68 @@ private struct DaveGameSpeedRow: View {
 }
 
 struct DaveTheDiverSlice3Section: View {
+    @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let model: DaveTheDiverModel
 
+    private static let densityDefinition = TrainerCheatDefinition(
+        id: "fishFarmIgnoreDensity",
+        kind: .toggle,
+        label: .key("daveTheDiver.slice3.fishFarmIgnoreDensity"),
+        help: .key("daveTheDiver.slice3.fishFarmIgnoreDensity.help"),
+        icon: .fish,
+        action: .init(command: DaveTheDiverCommand.slice3Action.rawValue)
+    )
+
     var body: some View {
         let section = DaveTheDiverGameModule.slice3
-        let enabled = model.slice3UnavailableReason == nil
+        let issue = model.slice3UnavailableReason
+        let enabled = issue == nil
+        let densityState = TrainerFeatureControlState(
+            isOn: model.fishFarmIgnoreDensityEnabled,
+            isInteractive: enabled,
+            canEditValue: enabled,
+            opacity: enabled ? 1.0 : 0.45,
+            indicatorColor: model.fishFarmIgnoreDensityEnabled ? theme.accent : theme.inactive,
+            helpText: enabled
+                ? localization.string("daveTheDiver.slice3.fishFarmIgnoreDensity.help")
+                : (issue.map { localization.string($0) } ?? ""),
+            isWarning: false
+        )
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    actionButton("daveTheDiver.slice3.farmWaterAll", enabled: enabled) {
-                        model.runSlice3Action("farm_water_all")
-                    }
-                    actionButton("daveTheDiver.slice3.farmInstantRipe", enabled: enabled) {
-                        model.runSlice3Action("farm_instant_ripe")
-                    }
-                    actionButton("daveTheDiver.slice3.fishFarmBreedHatch", enabled: enabled) {
-                        model.runSlice3Action("fishfarm_breed_hatch")
-                    }
+            VStack(spacing: 1) {
+                TrainerCheatToggleRow(
+                    definition: Self.densityDefinition,
+                    state: densityState,
+                    shortcutText: nil
+                ) {
+                    guard enabled else { return }
+                    model.setFishFarmIgnoreDensity(!model.fishFarmIgnoreDensityEnabled)
                 }
-                Toggle(
-                    localization.string("daveTheDiver.slice3.fishFarmIgnoreDensity"),
-                    isOn: Binding(
-                        get: { model.fishFarmIgnoreDensityEnabled },
-                        set: { model.setFishFarmIgnoreDensity($0) }
-                    )
-                )
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(!enabled)
                 .accessibilityIdentifier("daveTheDiver.slice3.fishFarmIgnoreDensity")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
+            }
+            .trainerGroupedRows()
+
+            VStack(spacing: 6) {
+                actionRow("daveTheDiver.slice3.farmWaterAll", enabled: enabled) {
+                    model.runSlice3Action("farm_water_all")
+                }
+                actionRow("daveTheDiver.slice3.farmInstantRipe", enabled: enabled, badge: model.lastRipenedCount.map(String.init)) {
+                    model.runSlice3Action("farm_instant_ripe")
+                }
+                actionRow("daveTheDiver.slice3.fishFarmBreedHatch", enabled: enabled) {
+                    model.runSlice3Action("fishfarm_breed_hatch")
+                }
             }
         }
         .trainerSectionTarget(section.id)
     }
 
-    private func actionButton(_ titleKey: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        TrainerSecondaryActionButton(title: localization.string(titleKey), enabled: enabled, action: action)
+    private func actionRow(_ titleKey: String, enabled: Bool, badge: String? = nil, action: @escaping () -> Void) -> some View {
+        let label = badge.map { "\(localization.string(titleKey)) (\($0))" } ?? localization.string(titleKey)
+        return TrainerSecondaryActionButton(title: label, enabled: enabled, action: action)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(localization.string(titleKey + ".help"))
             .accessibilityIdentifier(titleKey)
     }
 }

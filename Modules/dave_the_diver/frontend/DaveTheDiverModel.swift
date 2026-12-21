@@ -159,6 +159,8 @@ final class DaveTheDiverModel: TrainerHostModel {
         baseRounds = 0
         scene = nil
         liveItems = []
+        fishFarmIgnoreDensityEnabled = false
+        lastRipenedCount = nil
         itemsLoading = false
         itemsRequestGeneration &+= 1
         editGeneration &+= 1
@@ -396,33 +398,57 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     var fishFarmIgnoreDensityEnabled: Bool = false
+    var lastRipenedCount: Int? = nil
+
+    private static let slice3OperationKeys: [String: String] = [
+        "farm_water_all": "daveTheDiver.slice3.farmWaterAll",
+        "farm_instant_ripe": "daveTheDiver.slice3.farmInstantRipe",
+        "fishfarm_breed_hatch": "daveTheDiver.slice3.fishFarmBreedHatch",
+        "fishfarm_ignore_density": "daveTheDiver.slice3.fishFarmIgnoreDensity"
+    ]
 
     var slice3UnavailableReason: TrainerTextToken? {
-        if !connected { return .init(key: "daveTheDiver.status.unavailable") }
+        guard connected, scene?.ready == true else { return .init(key: "daveTheDiver.status.unavailable") }
         return unavailableReason(.slice3Action)
     }
 
     func runSlice3Action(_ cmd: String) {
-        guard slice3UnavailableReason == nil else { return }
+        guard slice3UnavailableReason == nil,
+              let operation = Self.slice3OperationKeys[cmd] else { return }
         services.session.send(
             DaveTheDiverCommand.slice3Action, connected: true,
-            params: ["cmd": cmd], operation: "daveTheDiver.slice3.\(cmd)", announceSuccess: true,
-            reply: { _ in }
+            params: ["cmd": cmd], operation: operation, announceSuccess: true,
+            reply: { [weak self] reply in
+                guard let self, cmd == "farm_instant_ripe",
+                      reply.result?["ok"] as? Bool == true,
+                      let count = reply.result?["ripened"] as? Int else { return }
+                self.lastRipenedCount = count
+            }
         )
     }
 
     func setFishFarmIgnoreDensity(_ enabled: Bool) {
         guard slice3UnavailableReason == nil else { return }
+        let previous = fishFarmIgnoreDensityEnabled
         fishFarmIgnoreDensityEnabled = enabled
+        var confirmedValue: Bool?
         services.session.send(
             DaveTheDiverCommand.slice3Action, connected: true,
             params: ["cmd": "fishfarm_ignore_density", "enabled": enabled],
             operation: "daveTheDiver.slice3.fishFarmIgnoreDensity", announceSuccess: true,
             reply: { [weak self] reply in
                 guard let self else { return }
-                if let confirmed = reply.result?["enabled"] as? Bool {
+                if reply.result?["ok"] as? Bool == true,
+                   let confirmed = reply.result?["enabled"] as? Bool {
+                    confirmedValue = confirmed
                     self.fishFarmIgnoreDensityEnabled = confirmed
+                } else {
+                    self.fishFarmIgnoreDensityEnabled = previous
                 }
+            },
+            completion: { [weak self] _ in
+                guard let self, confirmedValue == nil else { return }
+                self.fishFarmIgnoreDensityEnabled = previous
             }
         )
     }
@@ -436,6 +462,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     func disableAll() {
         guard disableAllReason == nil else { return }
         armedMultipliers.removeAll()
+        fishFarmIgnoreDensityEnabled = false
         send(.disableAll, operation: "host.disableAll")
     }
 
