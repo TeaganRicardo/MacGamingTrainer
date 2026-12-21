@@ -256,7 +256,9 @@ import SwiftUI
             localization.language = language
             wait("300% editor must adopt \(language.rawValue)") { speedField()?.accessibilityLabel() == label }
             for draft in ["0%", "24%", "25.5%", "301%"] {
-                commitSpeed(draft)
+                let editor = typeSpeed(draft)
+                precondition(editor.string == draft, "native speed editor did not receive \(draft)")
+                editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
                 wait("\(draft) must be rejected without a write in \(language.rawValue)") {
                     !model.busy && model.settings.acknowledgedGameSpeed == 3
                         && speedField()?.stringValue == "300" && speedDescription() == "300%"
