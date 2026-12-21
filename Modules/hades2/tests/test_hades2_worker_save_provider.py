@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 
 from macos_fixture_policy import launch_fixture
-from swift_test_compiler import compile_swift_test
+from offline_save_provider_build import build_offline_save_provider
 
 
 def saves():
@@ -120,23 +120,6 @@ def exercise(binary):
 
 
 if __name__ == "__main__":
-    worker = ROOT / "Modules/hades2/worker"
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-provider-") as temporary:
-        root = Path(temporary)
-        harness, binary = root / "main.swift", root / "save-provider"
-        harness.write_text("try saveProvider()\n")
-        sources = [
-            ROOT / "Sources/Backend/Save/SaveFiles.swift",
-            *(worker / name for name in (
-                "Hades2SaveHeader.swift", "Hades2SaveProvider.swift", "Hades2SaveEntityPage.swift",
-                "Hades2SaveRelationshipLabels.swift", "Hades2SaveRelationships.generated.swift",
-                "Hades2TextIndex.swift", "Hades2TextRendering.swift",
-            )),
-            Path(__file__).with_name("fixtures") / "SaveProviderProbe.swift",
-        ]
-        flags = []
-        if sys.platform == "linux":
-            sources.append(ROOT / "Sources/Backend/State/LinuxSHA256.swift")
-            flags = ["-I", ROOT / "Native/LinuxWorker"]
-        compile_swift_test(modules=[], flags=flags, output=binary, harness_sources=[*sources, harness])
+        binary = build_offline_save_provider("Hades2OfflineSaveProvider", Path(temporary) / "swiftpm")
         exercise(binary)
