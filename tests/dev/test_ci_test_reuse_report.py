@@ -69,6 +69,7 @@ def logs(checkout, elapsed):
     rows = [
         "Image: xcode-27-arm64",
         "Version: 1",
+        '  LANE_SCOPES: ["core"]',
         *(
             [f"[command]/usr/bin/git checkout --progress --force refs/remotes/pull/{PR}/merge"]
             if checkout == MERGE
@@ -247,6 +248,19 @@ class ReportTests(unittest.TestCase):
     def test_different_full_suite_mode(self):
         self.evidence.logs[CONSUMER] = logs(MAIN, "2.0").replace("MGT_CI_FULL: 0", "MGT_CI_FULL: 1")
         self.reject("MGT_CI_FULL: 0 → 1")
+
+    def test_entire_scope_missing_from_both_runs_is_rejected(self):
+        for job_id in (PRODUCER, CONSUMER):
+            self.evidence.logs[job_id] = self.evidence.logs[job_id].replace(
+                'LANE_SCOPES: ["core"]', 'LANE_SCOPES: [\n  "core",\n  "hades"\n]'
+            )
+        self.reject("executed scopes differ from scheduled lane")
+
+    def test_erased_scheduled_scope_declaration_is_rejected(self):
+        self.evidence.logs[CONSUMER] = self.evidence.logs[CONSUMER].replace(
+            'LANE_SCOPES: ["core"]', 'SOME_OTHER_SCOPE_FIELD: ["core"]'
+        )
+        self.reject("missing or conflicting scheduled lane scopes")
 
     def test_missing_pass_or_changed_plan(self):
         self.evidence.logs[CONSUMER] = logs(MAIN, "2.0").replace(f"{LATE} PASS: tests/test_second.py (3s)\n", "")

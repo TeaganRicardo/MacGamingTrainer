@@ -112,6 +112,31 @@ def watchdog_receipts(lines):
     return sorted(receipts)
 
 
+def declared_lane_scopes(log):
+    # GitHub emits this matrix environment at the checkout step, before test
+    # output. Multi-scope arrays span unprefixed continuation lines in raw logs.
+    clean = ANSI.sub("", log)
+    checkout = re.search(r"(?m)^\S+ \[command\]\S+/git log -1 --format=%H$", clean)
+    require(checkout is not None, "missing checkout boundary for the scheduled scope plan")
+    initial = clean[: checkout.start()]
+    declarations = []
+    for match in re.finditer(r"(?m)^\S+[ \t]+LANE_SCOPES:[ \t]*", initial):
+        value, _ = json.JSONDecoder().raw_decode(initial, match.end())
+        require(
+            isinstance(value, list)
+            and value
+            and all(isinstance(scope, str) and re.fullmatch(r"[\w-]+", scope) for scope in value)
+            and len(set(value)) == len(value),
+            "invalid scheduled lane scopes",
+        )
+        declarations.append(value)
+    require(
+        declarations and all(row == declarations[0] for row in declarations),
+        "missing or conflicting scheduled lane scopes",
+    )
+    return declarations[0]
+
+
 def parse_log(platform, log, checkout, pr_number=None):
     lines = body(log)
     i, sha = checkout_receipt(lines, pr_number)
@@ -159,6 +184,12 @@ def parse_log(platform, log, checkout, pr_number=None):
         )
         scopes[scope] = {"shard": shard, "entries": sorted(entries["PASS:"])}
     require(scopes and not records, "missing scope completion or dangling test receipt")
+    declared = declared_lane_scopes(log)
+    require(
+        scopes.keys() == set(declared),
+        f"executed scopes differ from scheduled lane: expected {declared}, saw {sorted(scopes)}",
+    )
+
     env = {}
     keys = ("MGT_CI_FULL", "LANG", "LC_ALL", "LANGUAGE")
     if platform == "mac":
@@ -169,7 +200,14 @@ def parse_log(platform, log, checkout, pr_number=None):
         env[key] = values.pop()
     watchdogs = watchdog_receipts(lines)
     require(platform != "mac" or watchdogs, "no macOS native watchdog receipts")
-    return {"image": image, "toolchain": toolchains[0], "environment": env, "plan": scopes, "watchdogs": watchdogs}
+    return {
+        "image": image,
+        "toolchain": toolchains[0],
+        "environment": env,
+        "scheduled_scopes": declared,
+        "plan": scopes,
+        "watchdogs": watchdogs,
+    }
 
 
 def workflow_pair(platform, pr, prior, main, pr_sha, main_sha, git_pr, git_main):
@@ -246,7 +284,7 @@ def inventory(platform, run, jobs):
 
 def compare_lane(name, prior_job, main_job, prior_receipt, main_receipt):
     require(prior_job["labels"] == main_job["labels"], f"{name}: hosted labels differ")
-    for k in ("image", "toolchain", "environment", "plan", "watchdogs"):
+    for k in ("image", "toolchain", "environment", "scheduled_scopes", "plan", "watchdogs"):
         if prior_receipt[k] == main_receipt[k]:
             continue
         details = ""
