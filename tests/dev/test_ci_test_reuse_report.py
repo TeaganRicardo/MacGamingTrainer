@@ -195,6 +195,14 @@ class ReportTests(unittest.TestCase):
         self.evidence.metadata[PR_JOBS]["jobs"][1]["completed_at"] = END
         self.reject("before the recorded PR merge")
 
+    def test_open_pr_without_merge_time_is_rejected(self):
+        self.evidence.metadata[f"pulls/{PR}"].update(merged=False, merged_at=None)
+        self.reject("not a merged main PR")
+
+    def test_null_gate_timestamp_is_rejected(self):
+        self.evidence.metadata[PR_JOBS]["jobs"][1]["completed_at"] = None
+        self.reject("missing prior gate completion timestamp")
+
     def test_pass_between_merge_and_main_workflow_does_not_count(self):
         after_merge = "2026-12-21T05:57:00Z"
         self.assertLess(MERGED, after_merge)

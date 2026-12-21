@@ -55,6 +55,16 @@ def completed(obj):
     return obj["status"] == "completed" and obj["conclusion"] == "success"
 
 
+def instant(value, field):
+    require(isinstance(value, str) and value, f"missing {field} timestamp")
+    try:
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise NotEquivalent(f"invalid {field} timestamp") from error
+    require(timestamp.tzinfo is not None, f"missing timezone in {field} timestamp")
+    return timestamp
+
+
 def body(log):
     return [
         ANSI.sub("", line).split(" ", 1)[1] for line in log.splitlines() if re.match(r"^\d{4}-\d\d-\d\dT\S+ ", line)
@@ -304,6 +314,7 @@ def verify(platform, pnum, prior_id, main_id, gh):
     main = gh.data(f"actions/runs/{main_id}")
     pr = gh.data(f"pulls/{pnum}")
     require((pr["number"], prior["id"], main["id"]) == (pnum, prior_id, main_id), "unexpected GitHub object identity")
+    require(pr["merged"] and pr["base"]["ref"] == "main", "not a merged main PR")
     pjobs = gh.data(f"actions/runs/{prior_id}/attempts/1/jobs?per_page=100")
     mjobs = gh.data(f"actions/runs/{main_id}/attempts/1/jobs?per_page=100")
     require(all(d["total_count"] == len(d["jobs"]) for d in (pjobs, mjobs)), "truncated workflow jobs list")
@@ -311,10 +322,9 @@ def verify(platform, pnum, prior_id, main_id, gh):
     mg, ms, mi = inventory(platform, main, mjobs["jobs"])
     # GitHub may create the main workflow run after the merge. A PR result
     # arriving during that gap was not available when the tree landed.
-    gate_at, merged_at, workflow_at = (
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
-        for value in (pg["completed_at"], pr["merged_at"], main["created_at"])
-    )
+    gate_at = instant(pg["completed_at"], "prior gate completion")
+    merged_at = instant(pr["merged_at"], "PR merge")
+    workflow_at = instant(main["created_at"], "main workflow creation")
     require(gate_at < merged_at <= workflow_at, "prior check did not pass before the recorded PR merge")
     require(pi.keys() == mi.keys(), "planned test lane sets differ")
     linked = prior["pull_requests"]
@@ -333,7 +343,7 @@ def verify(platform, pnum, prior_id, main_id, gh):
         pr_receipt = parse_log(platform, gh.log(p["id"]), lhs, pnum)
         mr = parse_log(platform, gh.log(m["id"]), rhs)
         entries = compare_lane(name, p, m, pr_receipt, mr)
-        start, end = (datetime.fromisoformat(m[k].replace("Z", "+00:00")) for k in ("started_at", "completed_at"))
+        start, end = (instant(m[k], f"{name} {k}") for k in ("started_at", "completed_at"))
         active = int((end - start).total_seconds())
         require(active > 0, f"{name}: invalid assigned runner time")
         return name, entries, p["id"], m["id"], active, len(mr["watchdogs"])
