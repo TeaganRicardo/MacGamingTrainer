@@ -141,7 +141,8 @@ jobs:
           from pathlib import Path
 
           inputs = [
-              Path("tests/swift_test_compiler.py"),
+              Path("tests/swift_fixture_layout.py"),
+              Path("tests/swiftpm_offline_fixture.py"),
               Path("tests/swift_test_toolchain.py"),
               Path("tests/fixtures/swift/GameModuleDescriptorStub.swift"),
               *Path("Sources/Core").rglob("*.swift"),
