@@ -22,6 +22,7 @@ final class DeadCellsModel: TrainerHostModel {
     private var launchAwaitingApplication: Bool { launchRequest.isAwaitingApplication && !gameRunning }
     private var detached = false
     private var recheckingPID: Int32?
+    private var rejectedOwnerRecheck: TrainerTargetObservation?
     private var sessionPID: Int32? { live?.pid ?? recheckingPID }
     private enum DisconnectCheck: Equatable { case pending, unknown, refused(TrainerTextToken) }
     private var disconnectCheck: DisconnectCheck?
@@ -192,6 +193,10 @@ final class DeadCellsModel: TrainerHostModel {
             return
         }
         guard gameRunning, recheckingPID == nil, disconnectCheck == nil else { return }
+        // A delayed launch callback must not undo a read-only refusal for
+        // the same observation. Keep an explicit Connect attempt available.
+        if rejectedOwnerRecheck == target, reason != .manual { return }
+        rejectedOwnerRecheck = nil
         runtimeIssue = nil
         send(.liveState, operation: "host.connectGame", announceSuccess: false, completion: { [weak self] success in
             guard let self, success else { return }
@@ -430,6 +435,7 @@ final class DeadCellsModel: TrainerHostModel {
                 return
             }
             if observation.phase == .stopped {
+                if recheckingPID != nil, disconnectCheck == nil { rejectedOwnerRecheck = target }
                 clearLiveObservation()
                 return
             }
