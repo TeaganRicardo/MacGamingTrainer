@@ -131,40 +131,8 @@ verify_command_swift_flags(
         ROOT / "Modules/hades2/frontend/Generated/Hades2Command.generated.swift",
         ROOT / "Modules/hades2/frontend/Generated/Hades2Feature.generated.swift",
     ],
-    """
-import Foundation
-
-precondition(Hades2Command.setDesired.offlineIntent(connected: false))
-precondition(!Hades2Command.setDesired.offlineIntent(connected: true))
-precondition(!Hades2Command.setDesired.requiresTrustedTarget(connected: false))
-precondition(Hades2Command.setDesired.requiresTrustedTarget(connected: true))
-precondition(!Hades2Command.scan.requiresTrustedTarget(connected: true))
-precondition(!Hades2Command.saveEditorApply.requiresTrustedTarget(connected: true))
-precondition(Hades2Command.spawnReward.requiresTrustedTarget(connected: false))
-precondition(!Hades2Command.diagnostics.requiresTrustedTarget(connected: true))
-precondition(!Hades2Command.diagnostics.requiresTrustedTarget(connected: false))
-precondition(Hades2Command.launch.requiresTargetOwnership && Hades2Command.reloadPreferences.requiresTargetOwnership)
-precondition(Hades2Command.setDesired.requiresTargetOwnership && Hades2Command.loadProfile.requiresTargetOwnership)
-precondition(!Hades2Command.diagnostics.requiresTargetOwnership && !Hades2Command.spawnReward.requiresTargetOwnership)
-
-precondition(Hades2Command.prepare.timeout == 560 && Hades2Command.restore.timeout == 240)
-precondition(Hades2Command.diagnostics.timeout == 70 && Hades2Command.loadProfile.timeout == 55)
-precondition(Hades2Command.saveEditorInventory.timeout == 30 && Hades2Command.saveEditorOpen.timeout == 35)
-
-let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CONTRACT_FILE))) as! [[String: Any]]
-for row in rows {
-    let command = Hades2Command(rawValue: row["name"] as! String)!
-    let trusted = row["requiresTrustedTarget"] as! Bool
-    let offline = row["supportsOfflineIntent"] as! Bool
-    precondition(command.timeout == (row["timeoutSeconds"] as! NSNumber).doubleValue)
-    precondition(command.requiresTargetOwnership == row["requiresTargetOwnership"] as! Bool)
-    precondition(command.requiresTrustedTarget(connected: true) == trusted)
-    precondition(command.requiresTrustedTarget(connected: false) == (trusted && !offline))
-    precondition(command.offlineIntent(connected: false) == offline)
-}
-let rarityReq = Hades2Request.setBoonRarity(target: "Epic", forceLegendary: true, forceDuo: false)
-precondition(rarityReq.params["multiplier"] == nil)
-""".replace("CONTRACT_FILE", json.dumps(str(ROOT / "Modules/hades2/commands.json"))),
+    ROOT / "Modules/hades2/tests/fixtures/Hades2CommandFlagTests.swift",
+    contract_file=ROOT / "Modules/hades2/commands.json",
 )
 
 # 5. Fixture preference isolation and module boundaries.

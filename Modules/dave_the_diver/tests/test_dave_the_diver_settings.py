@@ -15,8 +15,6 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from macos_fixture_policy import launch_fixture
 from offline_xctest import run_offline_xctest
-from swiftpm_offline_fixture import build_offline_fixture
-from swift_fixture_layout import main_actor_entrypoint
 
 STUBS = r'''
 import Foundation
@@ -130,32 +128,39 @@ XCTAssertTrue((try? DaveLive.Snapshot(thawed, request: read)) == nil)
 
 '''
 
-SCENE_RECEIPTS = STUBS + main_actor_entrypoint(r'''
+SCENE_RECEIPTS = r'''
 // Verify the actual C policy receipts through the production Swift decoder.
 // These values come from the in-memory scene, including a stale refusal.
-let stream = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
+let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_RECEIPTS"])
+let stream = try String(contentsOfFile: path, encoding: .utf8)
 let frames = try stream.split(separator: "\n").map { line -> DaveLive.Snapshot in
     let words = try JSONDecoder().decode([UInt32].self, from: Data(line.utf8))
-    let request = DaveLive.Packet(action: words[1], enabled: words[2] == 1, value: Float(bitPattern: words[3]))
+    let header = Array(words.dropFirst().prefix(3))
+    let action = try XCTUnwrap(header.first, "C fixture did not emit the action")
+    let enabled = try XCTUnwrap(header.dropFirst().first, "C fixture did not emit the enabled flag")
+    let value = try XCTUnwrap(header.dropFirst(2).first, "C fixture did not emit the payload value")
+    let request = DaveLive.Packet(action: action, enabled: enabled == 1, value: Float(bitPattern: value))
     return try DaveLive.Snapshot(words, request: request)
 }
-precondition(Set(frames.map(\.region)) == [0, 1, 2, 3])
-precondition(frames.filter { !$0.accepted }.map { $0.values["gold"] } == [3])
-precondition(frames.filter { $0.region == 0 }.allSatisfy { $0.active == 0 && $0.values.isEmpty && $0.locked.isEmpty })
-let refilled = frames.first { $0.values["drones"] == 3 }!
-precondition(refilled.active & DaveLive.features["infiniteDrones"]! != 0)
-let service = frames.first { $0.region == 2 }!
-precondition(service.active & DaveLive.features["patientCustomers"]! != 0)
-let wasabi = DaveLive.features["infiniteWasabi"]!
-precondition(frames.contains { $0.values["wasabi"] == 0 && $0.available & wasabi != 0 && $0.active & wasabi == 0 })
-precondition(frames.contains { $0.values["wasabi"] == 20 && $0.active & wasabi != 0 })
-precondition(service.values["stamina"] == 0.5 && service.values["oxygenLevel"] == nil)
-precondition(service.generation != refilled.generation && service.locked.isEmpty)
-let loading = frames.first { $0.region == 0 }!
-precondition((try? DaveLive.packet(.setLock, ["field": "gold", "locked": true,
+XCTAssertTrue(Set(frames.map(\.region)) == [0, 1, 2, 3])
+XCTAssertTrue(frames.filter { !$0.accepted }.map { $0.values["gold"] } == [3])
+XCTAssertTrue(frames.filter { $0.region == 0 }.allSatisfy { $0.active == 0 && $0.values.isEmpty && $0.locked.isEmpty })
+let refilled = try XCTUnwrap(frames.first { $0.values["drones"] == 3 })
+let drones = try XCTUnwrap(DaveLive.features["infiniteDrones"])
+XCTAssertTrue(refilled.active & drones != 0)
+let service = try XCTUnwrap(frames.first { $0.region == 2 })
+let customers = try XCTUnwrap(DaveLive.features["patientCustomers"])
+XCTAssertTrue(service.active & customers != 0)
+let wasabi = try XCTUnwrap(DaveLive.features["infiniteWasabi"])
+XCTAssertTrue(frames.contains { $0.values["wasabi"] == 0 && $0.available & wasabi != 0 && $0.active & wasabi == 0 })
+XCTAssertTrue(frames.contains { $0.values["wasabi"] == 20 && $0.active & wasabi != 0 })
+XCTAssertTrue(service.values["stamina"] == 0.5 && service.values["oxygenLevel"] == nil)
+XCTAssertTrue(service.generation != refilled.generation && service.locked.isEmpty)
+let loading = try XCTUnwrap(frames.first { $0.region == 0 })
+XCTAssertTrue((try? DaveLive.packet(.setLock, ["field": "gold", "locked": true,
     "generation": loading.generation], observed: loading)) == nil)
 print("dave_scene_receipts_ok", frames.count)
-''')
+'''
 
 with tempfile.TemporaryDirectory(prefix="mgt-dave-settings-") as scratch:
     directory = Path(scratch)
@@ -166,21 +171,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-settings-") as scratch:
         MODULE / "worker/Live/DavePacket.swift",
         MODULE / "worker/Live/DavePreferences.swift",
     ]
-    preferences = directory / "DavePreferenceTests.swift"
-    preferences.write_text(
-        STUBS + "import XCTest\n\nfinal class FixtureContracts: XCTestCase {\n"
-        "    func testPreferencesAndSnapshot() async throws {\n"
-        "        try await MainActor.run {\n" +
-        indent(PREFERENCES, "            ") +
-        "        }\n    }\n}\n"
-    )
-    run_offline_xctest("dave_the_diver_settings",
-        test_sources=[*sources, preferences],
-        methods=["testPreferencesAndSnapshot"],
-        inputs={"SETTINGS": directory / "settings.json"},
-    )
-
-    # Keep the independently guarded C-to-Swift policy receipt journey.
+    # The C fixture is still an independent executable and oracle.
     scenes = directory / "DaveScenes"
     subprocess.run([
         shutil.which("clang") or "cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
@@ -192,18 +183,21 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-settings-") as scratch:
         capture_output=True, text=True,
     )
     receipts.write_text(result.stdout)
-    harness = directory / "main.swift"
-    harness.write_text(SCENE_RECEIPTS)
-    binary = directory / "DaveSettings"
-    build_offline_fixture("dave_the_diver_settings",
-        modules=[],
-        output=binary,
-        harness_sources=[*sources, harness],
+    tests = directory / "DavePreferenceTests.swift"
+    tests.write_text(
+        STUBS + "import XCTest\n\nfinal class FixtureContracts: XCTestCase {\n"
+        "    func testPreferencesAndSnapshot() async throws {\n"
+        "        try await MainActor.run {\n" +
+        indent(PREFERENCES, "            ") +
+        "        }\n    }\n\n"
+        "    func testCSceneReceiptProjection() async throws {\n"
+        "        try await MainActor.run {\n" +
+        indent(SCENE_RECEIPTS, "            ") +
+        "        }\n    }\n}\n"
     )
-    launch_fixture(
-        [binary, receipts],
-        check=True,
-        journey="dave_the_diver.settings",
-        budgets={"dave_the_diver.settings": 10.0},
+    run_offline_xctest("dave_the_diver_settings",
+        test_sources=[*sources, tests],
+        methods=["testPreferencesAndSnapshot", "testCSceneReceiptProjection"],
+        inputs={"SETTINGS": directory / "settings.json", "RECEIPTS": receipts},
     )
     print("dave_settings_ok")

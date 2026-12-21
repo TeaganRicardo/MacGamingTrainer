@@ -31,12 +31,17 @@ final class FixtureContracts: XCTestCase {
         let factors = Hades2WorkbenchPercent.factors
         var percent = Dictionary(uniqueKeysWithValues: factors.map { ($0.key.rawValue, $0.value) })
         percent["gameSpeed"] = .gameSpeed
-        percent.merge(stats) { _, _ in fatalError("Hades II catalog: duplicate factor and stat") }
-        checkNumericCatalog("hades2", Hades2CheatCatalog.catalog, percent: percent, other: [
+        for (name, field) in stats {
+            guard percent.updateValue(field, forKey: name) == nil else {
+                return XCTFail("Hades II catalog: duplicate factor and stat: \(name)")
+            }
+        }
+        let catalogIssues = numericCatalogIssues("hades2", Hades2CheatCatalog.catalog, percent: percent, other: [
             "health": .amount, "mana": .amount, "armor": .amount, "spellCharge": .amount,
             "runGold": .count, "rerolls": .count, "grasp": .count, "biomeTime": .wholeSeconds,
             "castDuration": .seconds, "dashInterval": .seconds, "manaRegen": .perSecond,
         ])
+        XCTAssertTrue(catalogIssues.isEmpty, catalogIssues.joined(separator: "\n"))
         XCTAssertTrue(Set(factors.keys).union([.gameSpeed]) == Set(Hades2MultiplierKey.allCases),
                      "hades2: multiplier inventory differs from the generated game settings")
         let generated = Dictionary(uniqueKeysWithValues: Hades2MultiplierKey.allCases.map { ($0.rawValue, $0.defaultValue) })
@@ -52,8 +57,10 @@ final class FixtureContracts: XCTestCase {
             XCTAssertTrue(back == value, "\(name): readback changed \(value)")
         }
         func rejects(_ field: TrainerPercentField, _ input: String, _ name: String) throws {
-            do { _ = try field.parse(input); fatalError("\(name) accepted \(input)") }
-            catch TrainerPercentField.InputError.outsideRange {}
+            do {
+                _ = try field.parse(input)
+                XCTFail("\(name) accepted \(input)")
+            } catch TrainerPercentField.InputError.outsideRange {}
         }
         for (id, field) in factors {
             let preset = id == .damageMultiplier ? "100%" : "200%"
@@ -62,7 +69,9 @@ final class FixtureContracts: XCTestCase {
             case .damageMultiplier: toggle = nil
             case .moneyMultiplier: toggle = "moneyMultiplierEnabled"
             case .resourceMultiplier: toggle = "resourceMultiplierEnabled"
-            case .gameSpeed: fatalError("game speed belongs to its own migration")
+            case .gameSpeed:
+                XCTFail("game speed belongs to its own migration")
+                continue
             }
             XCTAssertTrue(field.binding?.valueID == id.rawValue && field.binding?.toggleID == toggle)
             XCTAssertTrue(field.display(id.defaultValue) == preset)
@@ -73,7 +82,7 @@ final class FixtureContracts: XCTestCase {
             for input in ["99.99%", "10000.01%"] { try rejects(field, input, id.rawValue) }
         }
         for id in stats.keys.sorted() {
-            let field = stats[id]!
+            let field = try XCTUnwrap(stats[id], id)
             let range = absolute.contains(id) ? 0...100 : ((zero.contains(id) ? 0 : 10)...1000)
             for value in [Double(range.lowerBound), Double(range.upperBound), 80.1234] {
                 try expect(field, "\(value)%", value, id)
@@ -86,11 +95,11 @@ final class FixtureContracts: XCTestCase {
                 XCTAssertTrue(field.meaning == .relativeScale)
             }
         }
-        let damage = factors[.damageMultiplier]!
-        let enemyDamage = stats["enemyDamage"]!
+        let damage = try XCTUnwrap(factors[.damageMultiplier])
+        let enemyDamage = try XCTUnwrap(stats["enemyDamage"])
         let version = Hades2Preferences.versions.upperBound
         let goodFactor = try damage.parse("150%")
-        let goodPercent = try stats["enemyHealth"]!.parse("150%")
+        let goodPercent = try XCTUnwrap(stats["enemyHealth"]).parse("150%")
         // Independently decoded Worker profile units and values; the swapped units do not survive.
         let valid = Hades2Preferences.normalize([
             "damageMultiplier": goodFactor, "statLocks": ["enemyHealth": goodPercent],
@@ -120,10 +129,11 @@ final class FixtureContracts: XCTestCase {
             XCTAssertTrue(out == factor && incoming == pct)
             XCTAssertTrue(80 * out == expectation && 80 * incoming / 100 == expectation)
         }
-        let attackSpeed = try stats["attackSpeed"]!.parse("200%")
+        let attackSpeed = try XCTUnwrap(stats["attackSpeed"]).parse("200%")
         XCTAssertTrue(attackSpeed == 200 && 0.8 / (attackSpeed / 100) == 0.4)
-        let manaCost = try stats["manaCost"]!.parse("80.1234%")
-        XCTAssertTrue(stats["manaCost"]!.editable(manaCost) == "80.1234")
+        let manaCostField = try XCTUnwrap(stats["manaCost"])
+        let manaCost = try manaCostField.parse("80.1234%")
+        XCTAssertTrue(manaCostField.editable(manaCost) == "80.1234")
 
         let edit = Hades2WorkbenchPercent.editorValue
         for id in ["castRadius", "moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed"] {
@@ -133,8 +143,9 @@ final class FixtureContracts: XCTestCase {
             XCTAssertTrue(edit(id, 130, 130) == 130)
             XCTAssertTrue(edit(id, nil, 130) == nil)
         }
-        guard case .coefficientOverride = stats["enemyProjectileSpeed"]!.meaning else {
-            fatalError("projectile speed wrongly treated as a scale")
+        let projectile = try XCTUnwrap(stats["enemyProjectileSpeed"])
+        guard case .coefficientOverride = projectile.meaning else {
+            return XCTFail("projectile speed wrongly treated as a scale")
         }
         XCTAssertTrue(edit("enemyProjectileSpeed", 42, nil) == 42)
         XCTAssertTrue(edit("enemyProjectileSpeed", 100, 100) == 100)
@@ -143,8 +154,9 @@ final class FixtureContracts: XCTestCase {
         for (key, field) in factors { migrated[key.rawValue] = field }
         migrated["gameSpeed"] = .gameSpeed
         let matrix = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_MATRIX"])
-        try checkWorkbenchMatrix("hades2", fields: migrated, matrixPath: matrix)
-        print("hades2_workbench_percent_ok")
+        try checkWorkbenchMatrix("hades2", fields: migrated, matrixPath: matrix) { condition, diagnostic in
+            XCTAssertTrue(condition, diagnostic)
+        }
     }
 }
 """
@@ -193,3 +205,4 @@ if __name__ == "__main__":
             methods=["testWorkbenchPercent"],
             inputs={"MATRIX": ROOT / "tests/fixtures/percent_migration_paths.tsv"}, cwd=ROOT,
         )
+        print("hades2_workbench_percent_ok")

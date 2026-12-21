@@ -6,7 +6,7 @@ package, and SwiftPM owns compiler artifacts and incremental invalidation.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -99,17 +99,21 @@ def _write(path: Path, data: bytes) -> None:
 
 
 def _stage(folder: Path, sources: Sequence[Path], imports: Sequence[str] = ()) -> list[str]:
+    return _stage_contents(folder, ((source.name, source.read_bytes()) for source in sources), imports)
+
+
+def _stage_contents(folder: Path, sources: Iterable[tuple[str, bytes]], imports: Sequence[str] = ()) -> list[str]:
     folder.mkdir(exist_ok=True)
     prelude = "".join(f"@testable import {module}\n" for module in imports).encode()
     names = []
-    for source in sources:
-        name = source.name
+    for basename, contents in sources:
+        name = basename
         count = 0
         while name in names:
             count += 1
-            name = f"{count}_{source.name}"
+            name = f"{count}_{basename}"
         names.append(name)
-        _write(folder / name, prelude + source.read_bytes())
+        _write(folder / name, prelude + contents)
     for obsolete in folder.glob("*.swift"):
         if obsolete.name not in names:
             obsolete.unlink()
