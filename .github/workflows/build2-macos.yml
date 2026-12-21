@@ -35,6 +35,8 @@ jobs:
       app: ${{ steps.scope.outputs.app }}
       diagnostics: ${{ steps.scope.outputs.diagnostics }}
       macos_jobs: ${{ steps.scope.outputs.macos_jobs }}
+      receipt_base: ${{ steps.scope.outputs.receipt_base }}
+      receipt_full: ${{ steps.scope.outputs.receipt_full }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -77,6 +79,8 @@ jobs:
             echo "app=$app"
             echo "diagnostics=$diagnostics"
             echo "macos_jobs=$macos_jobs"
+            echo "receipt_base=$(git rev-parse --verify --end-of-options "$base^{commit}")"
+            echo "receipt_full=${MGT_CI_FULL:-0}"
           } >> "$GITHUB_OUTPUT"
 
   app:
@@ -258,6 +262,7 @@ jobs:
           {
             echo "MGT_SWIFT_TEST_JOB_TOOLCHAIN=$snapshot"
             echo "MGT_SWIFT_TEST_WORKER_SDK=$sdk"
+            echo "MGT_RECEIPT_SDK_BUILD=$sdk_build"
           } >> "$GITHUB_ENV"
           toolchain="$(printf '%s\n%s\n' "$version" "$sdk_build" | shasum -a 256 | cut -c1-16)"
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
@@ -318,6 +323,8 @@ jobs:
         run: bash Tools/ci_prerequisites/lua52.sh
 
       - name: Run macOS tests (${{ matrix.job.name }})
+        env:
+          MGT_TEST_RECEIPT_DIR: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('{0}/mgt-test-receipt-scopes', runner.temp) || '' }}
         run: |
           result=0
           while IFS= read -r scope; do
@@ -331,6 +338,30 @@ jobs:
             echo "macOS test ($scope $LANE_SHARD) duration: $((SECONDS-started))s ($outcome)." | tee -a "$GITHUB_STEP_SUMMARY"
           done < <(jq -er '.[]' <<< "$LANE_SCOPES")
           exit "$result"
+
+      - name: Assemble test evidence (report only)
+        id: test-receipt
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        env:
+          MGT_RECEIPT_MATRIX: ${{ needs.scope.outputs.macos_jobs }}
+          MGT_RECEIPT_PLAN_BASE: ${{ needs.scope.outputs.receipt_base }}
+          MGT_RECEIPT_PLAN_FULL: ${{ needs.scope.outputs.receipt_full }}
+          MGT_RECEIPT_LANE_NAME: ${{ matrix.job.name }}
+          MGT_RECEIPT_CHECK_RUN_ID: ${{ job.check_run_id }}
+        run: |
+          export MGT_RECEIPT_XCODE="$(xcodebuild -version)"
+          python3 Tools/ci_test_receipt.py job macos "$RUNNER_TEMP/mgt-test-receipt-scopes" "$RUNNER_TEMP/mgt-test-receipt.json"
+
+      - name: Upload test evidence (report only)
+        if: success() && steps.test-receipt.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mgt-test-receipt-macos-${{ github.run_id }}-${{ github.run_attempt }}-${{ job.check_run_id }}
+          path: ${{ runner.temp }}/mgt-test-receipt.json
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Save compiled Swift test modules and workers
         if: github.ref == 'refs/heads/main' && steps.swift-restore.outputs.cache-hit != 'true'
