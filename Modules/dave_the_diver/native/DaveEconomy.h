@@ -11,10 +11,10 @@
 //   - moneyMultiplier (GoodsType.gold=1, GoodsType.Bei=3, value > 0 only):
 //     ARM64 detour on CommonDefine.AddPlayerGoods (0x1caeed8) and
 //     JDLC.JungleCommonDefine.AddPlayerGoods (0x15a86dc).
-//   - itemMultiplier (count > 0 only):
-//     ARM64 detour on IngredientsStorage.Add (0x21bb338) and scoped gathering
-//     loot scaling via LootBox.SaveGatheringLoots (0x1f6c808) +
-//     SaveData.AddInventoryItemSaveData (0x186b884).
+//   - itemMultiplier (count > 0, !daveInEditorWrite, maxStack > 1, itemType != 6 && != 8):
+//     Global ARM64 detours on LootBox.Add_Impl (0x1f67470),
+//     SaveData.AddInventoryItemSaveData (0x186b884, with deny-list),
+//     IngredientsStorage.Add (0x21bb338), and MVInventoryItemStorage.Upsert (0x1c07fe4).
 //   - noMaterialConsume: ARM64 detours on IngredientsStorage.Decrease
 //     (0x21bbc20, 0x21bbd94) and SaveData.RemoveInventoryItemSaveData
 //     (0x187569c, 0x1878af4) guarded by a strict caller return-address allowlist.
@@ -49,26 +49,34 @@ static void resetEconomy(void) {
 
 typedef void (*AddPlayerGoodsFn)(int32_t type, int32_t value, int32_t max, bool doNotUpdateHUD, const void *method);
 typedef void (*IngredientsAddFn)(void *self, int32_t id, int32_t parentID, int32_t rank, int32_t grade, int32_t count, int32_t place, const void *method);
-typedef void (*SaveGatheringLootsFn)(void *self, void *onComplete, const void *method);
 typedef void (*AddInventoryItemSaveDataFn)(void *self, int32_t itemID, int32_t count, void *onAdded, const void *method);
 typedef int32_t (*IngredientsDecreaseGradeFn)(void *self, int32_t id, int32_t grade, int32_t count, bool save, const void *method);
 typedef int32_t (*IngredientsDecreaseFn)(void *self, int32_t id, int32_t count, bool save, const void *method);
 typedef void (*RemoveInventoryItemVoidFn)(void *self, int32_t itemID, int32_t count, const void *method);
 typedef int32_t (*RemoveInventoryItemIntFn)(void *self, int32_t itemID, int32_t count, const void *method);
 typedef void (*SNSAddLikeCountFn)(void *self, int32_t count, const void *method);
+typedef void (*LootBoxAddImplFn)(void *self, int32_t itemID, int32_t count, int32_t a3, int32_t a4, int32_t a5, int32_t a6, const void *method);
+typedef void (*MVInventoryUpsertFn)(void *self, int32_t itemID, int32_t delta, const void *method);
+typedef void *(*DataManagerGetIntegratedItemFn)(void *self, int32_t itemID, const void *method);
 
 static uintptr_t daveGameBase;
 static AddPlayerGoodsFn origAddPlayerGoods;
 static AddPlayerGoodsFn origJungleAddPlayerGoods;
 static IngredientsAddFn origIngredientsAdd;
-static SaveGatheringLootsFn origSaveGatheringLoots;
 static AddInventoryItemSaveDataFn origAddInventoryItemSaveData;
 static IngredientsDecreaseGradeFn origIngredientsDecreaseGrade;
 static IngredientsDecreaseFn origIngredientsDecrease;
 static RemoveInventoryItemVoidFn origRemoveInventoryItemVoid;
 static RemoveInventoryItemIntFn origRemoveInventoryItemInt;
 static SNSAddLikeCountFn origSNSAddLikeCount;
-static _Thread_local int gatheringLootDepth;
+static LootBoxAddImplFn origLootBoxAddImpl;
+static MVInventoryUpsertFn origMVInventoryUpsert;
+static DataManagerGetIntegratedItemFn daveGetIntegratedItemFn;
+static Class *daveEconDataManagerClass;
+static Class *daveEconDrItemsClass;
+static size_t daveEconItemDicOff;
+static size_t daveEconItemTypeOff;
+static size_t daveEconItemMaxStackOff;
 
 static int32_t scalePositiveInt(int32_t value, float rate) {
     if (value <= 0 || !(rate > 1.0f) || !isfinite(rate)) return value;
@@ -94,44 +102,116 @@ static void detourJungleAddPlayerGoods(int32_t type, int32_t value, int32_t max,
     origJungleAddPlayerGoods(type, value, max, doNotUpdateHUD, method);
 }
 
+static Object *daveEconDataManagerInstance(void) {
+    if (!daveEconDataManagerClass || !engine.class_get_parent) return NULL;
+    Class *parent = engine.class_get_parent(daveEconDataManagerClass);
+    if (!parent || !engine.field_static_get_value) return NULL;
+    static const char *const names[] = {"instance", "_instance", "m_Instance", "s_Instance", "Instance", NULL};
+    for (int i = 0; names[i]; ++i) {
+        Field *f = engine.class_get_field_from_name(parent, names[i]);
+        if (f) {
+            Object *inst = NULL;
+            engine.field_static_get_value(f, &inst);
+            if (inst) return inst;
+        }
+    }
+    return NULL;
+}
+
+// Safety valve: only scale stackable non-unique items (IntegratedItem.ItemMaxStackCount@0x68 > 1,
+// and DR.Items.ItemType != 6 && != 8 when present).
+static bool daveShouldScaleItem(int32_t itemID) {
+    if (itemID <= 0 || !daveGetIntegratedItemFn) return false;
+    Object *dm = daveEconDataManagerInstance();
+    if (!dm) return false;
+    void *integrated = daveGetIntegratedItemFn(dm, itemID, NULL);
+    if (!integrated) return false;
+    int32_t maxStack = 0;
+    memcpy(&maxStack, (const uint8_t *)integrated + 0x68, sizeof(maxStack));
+    if (maxStack <= 1) return false;
+    if (daveEconDrItemsClass && daveEconItemDicOff && daveEconItemTypeOff && engine.object_get_class) {
+        void *dict = NULL;
+        memcpy(&dict, (const uint8_t *)dm + daveEconItemDicOff, sizeof(dict));
+        if (dict) {
+            void *arr = NULL;
+            int32_t count = 0;
+            memcpy(&arr, (const uint8_t *)dict + 0x18, sizeof(arr));
+            memcpy(&count, (const uint8_t *)dict + 0x20, sizeof(count));
+            if (arr && count > 0 && count <= 20000) {
+                int32_t arrLen = 0;
+                memcpy(&arrLen, (const uint8_t *)arr + 0x18, sizeof(arrLen));
+                const uint8_t *base = (const uint8_t *)arr + 0x20;
+                int seen = 0;
+                for (int32_t i = 0; i < arrLen && seen < count; ++i) {
+                    const uint8_t *e = base + (size_t)i * 24;
+                    int32_t hc = 0, key = 0;
+                    void *val = NULL;
+                    memcpy(&hc, e, sizeof(hc));
+                    if (hc < 0) continue;
+                    memcpy(&key, e + 8, sizeof(key));
+                    memcpy(&val, e + 16, sizeof(val));
+                    if (!val) continue;
+                    ++seen;
+                    if (key == itemID) {
+                        if (engine.object_get_class((Object *)val) == daveEconDrItemsClass) {
+                            int32_t itype = 0;
+                            memcpy(&itype, (const uint8_t *)val + daveEconItemTypeOff, sizeof(itype));
+                            if (itype == 6 || itype == 8) return false;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+static bool daveIsAddInvDeniedCaller(uintptr_t off) {
+    if (off >= 0x1f6c808u && off < 0x1f6cbbcu) return true; // LootBox.SaveGatheringLoots
+    if (off >= 0x1f6e840u && off < 0x1f6ec10u) return true; // LootBox.SaveGatheringLootsJungle
+    if (off >= 0x1f6d02cu && off < 0x1f6d340u) return true; // LootBox.SaveKeyItems
+    if (off >= 0x18742ecu && off < 0x18752d4u) return true; // SaveData.MakeGunCraft
+    if (off >= 0x1edfae4u && off < 0x1edfe14u) return true; // IdentifyItemPanel.<IdentifyingSequence>d__16.MoveNext
+    if (off >= 0x1ca461cu && off < 0x1ca48fcu) return true; // SubEquipmentManager.EquipSubEquip
+    if (off >= 0x2168588u && off < 0x2168770u) return true; // ScenarioManager.ChangeCostume_Impl
+    if (off >= 0x200d058u && off < 0x200d394u) return true; // PlayerInfoSave.EquipDefaultCostume
+    if (off >= 0x200d41cu && off < 0x200d584u) return true; // PlayerInfoSave.EquipJungleDefaultCostume
+    if (off >= 0x186b2a0u && off < 0x186b884u) return true; // SaveData.SetInitialValues
+    if (off >= 0x210c2a4u && off < 0x210c410u) return true; // PhoneAppController.ApplyTutorialDuffShopRestrict
+    if (off >= 0x221d7d8u && off < 0x221d984u) return true; // BuffPotionResultPopup.OnOK
+    if (off >= 0x221d984u && off < 0x221da68u) return true; // BuffPotionResultPopup.OnCancel
+    if (off >= 0x1fe64b8u && off < 0x1fea200u) return true; // JungleLobbyOptions.*
+    if (off >= 0x1fea348u && off < 0x1ff4d00u) return true; // LegacySROptions.*
+    return false;
+}
+
+static void detourLootBoxAddImpl(void *self, int32_t itemID, int32_t count, int32_t a3, int32_t a4, int32_t a5, int32_t a6, const void *method) {
+    if (!daveInEditorWrite && count > 0) {
+        float rate = atomic_load_explicit(&economy.itemRate, memory_order_acquire);
+        if (rate > 1.0f && daveShouldScaleItem(itemID))
+            count = scalePositiveInt(count, rate);
+    }
+    origLootBoxAddImpl(self, itemID, count, a3, a4, a5, a6, method);
+}
+
 static void detourIngredientsAdd(void *self, int32_t id, int32_t parentID, int32_t rank, int32_t grade, int32_t count, int32_t place, const void *method) {
-    if (count > 0)
+    if (!daveInEditorWrite && count > 0)
         count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
     origIngredientsAdd(self, id, parentID, rank, grade, count, place, method);
 }
 
-static void detourSaveGatheringLoots(void *self, void *onComplete, const void *method) {
-    ++gatheringLootDepth;
-    origSaveGatheringLoots(self, onComplete, method);
-    --gatheringLootDepth;
-}
-
-static SaveGatheringLootsFn origSaveGatheringLootsJungle;
-
-static void detourSaveGatheringLootsJungle(void *self, void *onComplete, const void *method) {
-    ++gatheringLootDepth;
-    origSaveGatheringLootsJungle(self, onComplete, method);
-    --gatheringLootDepth;
+static void detourMVInventoryUpsert(void *self, int32_t itemID, int32_t delta, const void *method) {
+    if (!daveInEditorWrite && delta > 0)
+        delta = scalePositiveInt(delta, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
+    origMVInventoryUpsert(self, itemID, delta, method);
 }
 
 static void detourAddInventoryItemSaveData(void *self, int32_t itemID, int32_t count, void *onAdded, const void *method) {
-    if (count > 0) {
-        bool allow = gatheringLootDepth > 0;
-        if (!allow) {
-            // Strict allowlist for stackable item/reward/scrap gains excluding outfits, setup, and debug cheats.
-            switch (callerOffset(__builtin_return_address(0))) {
-            case 0x211fe9cu: // RewardManager.Reward
-            case 0x1edfc04u: // <IdentifyingSequence>d__16.MoveNext
-            case 0xff7ed8u:  // <Success_Impl>d__33.MoveNext
-            case 0x221d93cu: // BuffPotionResultPopup.OnOK
-                allow = true;
-                break;
-            default:
-                break;
-            }
-        }
-        if (allow)
-            count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
+    if (!daveInEditorWrite && count > 0) {
+        float rate = atomic_load_explicit(&economy.itemRate, memory_order_acquire);
+        if (rate > 1.0f && !daveIsAddInvDeniedCaller(callerOffset(__builtin_return_address(0))) && daveShouldScaleItem(itemID))
+            count = scalePositiveInt(count, rate);
     }
     origAddInventoryItemSaveData(self, itemID, count, onAdded, method);
 }
@@ -304,8 +384,23 @@ static void bindEconomy(const Image *game) {
 
     static const uint32_t addGoodsPrologue[4] = {0xd10283ffu, 0xa9065ff8u, 0xa90757f6u, 0xa9084ff4u};
     static const uint32_t jungleGoodsPrologue[4] = {0xa9bc5ff8u, 0xa90157f6u, 0xa9024ff4u, 0xa9037bfdu};
+    daveGetIntegratedItemFn = (DataManagerGetIntegratedItemFn)(daveGameBase + 0x1c7e150u);
+    daveEconDataManagerClass = engine.class_from_name(game, "", "DataManager");
+    daveEconDrItemsClass = engine.class_from_name(game, "DR", "Items");
+    if (daveEconDataManagerClass && engine.class_get_field_from_name && engine.field_get_offset) {
+        Field *f = engine.class_get_field_from_name(daveEconDataManagerClass, "ItemBaseDataDic");
+        if (f) daveEconItemDicOff = engine.field_get_offset(f);
+    }
+    if (daveEconDrItemsClass && engine.class_get_field_from_name && engine.field_get_offset) {
+        Field *ft = engine.class_get_field_from_name(daveEconDrItemsClass, "<ItemType>k__BackingField");
+        if (ft) daveEconItemTypeOff = engine.field_get_offset(ft);
+        Field *fm = engine.class_get_field_from_name(daveEconDrItemsClass, "<ItemMaxStackCount>k__BackingField");
+        if (fm) daveEconItemMaxStackOff = engine.field_get_offset(fm);
+    }
+
     static const uint32_t ingAddPrologue[4] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa90357f6u};
-    static const uint32_t saveGatherPrologue[4] = {0xd10343ffu, 0xa9076ffcu, 0xa90867fau, 0xa9095ff8u};
+    static const uint32_t lootBoxAddImplPrologue[4] = {0xd104c3ffu, 0x6d0b2bebu, 0x6d0c23e9u, 0xa90d6ffcu};
+    static const uint32_t mvUpsertPrologue[4] = {0xd10143ffu, 0xa9015ff8u, 0xa90257f6u, 0xa9034ff4u};
     static const uint32_t addInvPrologue[4] = {0xd10343ffu, 0xa9076ffcu, 0xa90867fau, 0xa9095ff8u};
     static const uint32_t ingDecGradePrologue[4] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa90357f6u};
     static const uint32_t ingDecPrologue[4] = {0xd10143ffu, 0xa9015ff8u, 0xa90257f6u, 0xa9034ff4u};
@@ -316,13 +411,11 @@ static void bindEconomy(const Image *game) {
     bool g1 = installDetour(h, text, size, 0x1caeed8u, addGoodsPrologue, (void *)detourAddPlayerGoods, (void **)&origAddPlayerGoods);
     bool g2 = installDetour(h, text, size, 0x15a86dcu, jungleGoodsPrologue, (void *)detourJungleAddPlayerGoods, (void **)&origJungleAddPlayerGoods);
     economy.moneyHooked = g1 && g2;
-    economy.itemHooked = installDetour(h, text, size, 0x21bb338u, ingAddPrologue, (void *)detourIngredientsAdd, (void **)&origIngredientsAdd);
-    static const uint32_t saveGatherJunglePrologue[4] = {0xd10343ffu, 0xa9076ffcu, 0xa90867fau, 0xa9095ff8u};
-    bool s1 = installDetour(h, text, size, 0x1f6c808u, saveGatherPrologue, (void *)detourSaveGatheringLoots, (void **)&origSaveGatheringLoots);
-    bool s2 = installDetour(h, text, size, 0x1f6e840u, saveGatherJunglePrologue, (void *)detourSaveGatheringLootsJungle, (void **)&origSaveGatheringLootsJungle);
-    if (s1 || s2) {
-        (void)installDetour(h, text, size, 0x186b884u, addInvPrologue, (void *)detourAddInventoryItemSaveData, (void **)&origAddInventoryItemSaveData);
-    }
+    bool i1 = installDetour(h, text, size, 0x21bb338u, ingAddPrologue, (void *)detourIngredientsAdd, (void **)&origIngredientsAdd);
+    bool i2 = installDetour(h, text, size, 0x1f67470u, lootBoxAddImplPrologue, (void *)detourLootBoxAddImpl, (void **)&origLootBoxAddImpl);
+    bool i3 = installDetour(h, text, size, 0x186b884u, addInvPrologue, (void *)detourAddInventoryItemSaveData, (void **)&origAddInventoryItemSaveData);
+    bool i4 = installDetour(h, text, size, 0x1c07fe4u, mvUpsertPrologue, (void *)detourMVInventoryUpsert, (void **)&origMVInventoryUpsert);
+    economy.itemHooked = i1 && i2 && i3 && i4;
     bool d1 = installDetour(h, text, size, 0x21bbc20u, ingDecGradePrologue, (void *)detourIngredientsDecreaseGrade, (void **)&origIngredientsDecreaseGrade);
     bool d2 = installDetour(h, text, size, 0x21bbd94u, ingDecPrologue, (void *)detourIngredientsDecrease, (void **)&origIngredientsDecrease);
     bool d3 = installDetour(h, text, size, 0x187569cu, remInvVoidPrologue, (void *)detourRemoveInventoryItemVoid, (void **)&origRemoveInventoryItemVoid);

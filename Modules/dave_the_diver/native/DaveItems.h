@@ -48,6 +48,7 @@ typedef struct {
 } DaveItemRuntime;
 
 static DaveItemRuntime daveItemRuntime;
+static _Thread_local bool daveInEditorWrite;
 
 static inline bool daveItemIsDRItems(const void *objClass, const void *drItemsClass) {
     return objClass != NULL && drItemsClass != NULL && objClass == drItemsClass;
