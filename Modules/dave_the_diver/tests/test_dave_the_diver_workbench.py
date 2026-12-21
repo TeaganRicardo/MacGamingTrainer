@@ -17,6 +17,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from manifest_contract import HOST_PROTOCOL_VERSION
+from numeric_catalog_fixtures import swift_enum_cases, verify_readback_inventory
 from swiftpm_offline_fixture import build_offline_fixture
 from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
 
@@ -25,6 +26,8 @@ EXPECTATIONS = ROOT / "tests/fixtures/PercentPathExpectations.swift"
 
 
 def portable_numeric():
+    dave = swift_enum_cases(MODULE / "frontend/Services/DaveWorkbenchPercent.swift", "DaveValue")
+    verify_readback_inventory(MODULE, values=dave - {"gameSpeed"})
     with tempfile.TemporaryDirectory(prefix="mgt-dave-numeric-") as temp:
         directory = Path(temp)
         main = directory / "main.swift"

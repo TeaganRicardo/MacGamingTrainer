@@ -36,7 +36,9 @@ struct DeadCellsGameSpeedRow: View {
             input: inputBinding(generation: generation),
             sliderValue: sliderValue(generation: generation),
             mapping: .wholeGameSpeed,
-            placeholder: TrainerPercentField.wholeGameSpeed.editable(DeadCellsGameSpeed.defaultValue),
+            placeholder: model.liveReady ? "—" : TrainerPercentField.wholeGameSpeed.editable(DeadCellsGameSpeed.defaultValue),
+            readback: model.gameSpeedEditorText.isEmpty ? .unavailable
+                : model.numericObservationDelayed ? .previous : (model.liveReady ? .coefficient : .setting),
             accessibilityLabel: localization.string("deadcells.feature.gameSpeed"),
             accessibilityHint: localization.string("deadcells.feature.gameSpeed.help"),
             enabled: enabled || (editing && model.canKeepLiveDraft),
@@ -48,24 +50,31 @@ struct DeadCellsGameSpeedRow: View {
                 editing = active
             },
             onCommit: { editing in
-                guard generation == model.editGeneration else { return model.gameSpeedText(model.gameSpeed) }
+                guard generation == model.editGeneration else { return model.gameSpeedEditorText }
                 return model.gameSpeedCompletion(editing, localization: localization)
             },
             onPreviewValue: { value in
                 guard generation == model.editGeneration else { return }
                 preview = value.map(model.gameSpeedText)
-                if value == nil && !editing { input = model.gameSpeedText(model.gameSpeed) }
+                if value == nil && !editing { input = model.gameSpeedEditorText }
             }
         )
         .id(generation)
+        .id(model.gameSpeedEditorText.isEmpty)
         .environment(\.trainerDraftGeneration, generation)
         .onChange(of: generation) { _, _ in
             editing = false
             preview = nil
-            input = model.gameSpeedText(model.gameSpeed)
+            input = model.gameSpeedEditorText
         }
-        .onChange(of: model.gameSpeed, initial: true) { _, value in
-            if preview == nil && !editing { input = model.gameSpeedText(value) }
+        .onChange(of: model.gameSpeedEditorText, initial: true) { _, value in
+            if value.isEmpty {
+                editing = false
+                preview = nil
+                input = ""
+            } else if preview == nil && !editing {
+                input = value
+            }
         }
     }
 
@@ -87,7 +96,7 @@ struct DeadCellsGameSpeedRow: View {
                 guard generation == model.editGeneration, model.desiredUnavailableReason == nil else { return }
                 preview = nil
                 model.setGameSpeed(value)
-                input = model.gameSpeedText(model.gameSpeed)
+                input = model.gameSpeedEditorText
             }
         )
     }

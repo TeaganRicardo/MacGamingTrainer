@@ -46,6 +46,7 @@ final class DeadCellsModel: TrainerHostModel {
               target.isRunning else { return false }
         return target.processIdentifier.map { $0 == pid } ?? true
     }
+    var numericObservationDelayed: Bool { liveReady && runtimeIssue?.key == "deadcells.live.observationDelayed" }
     var connected: Bool { liveReady }
     private var gameRunning: Bool { target.isRunning || live?.pid != nil }
     let profileSection: DeadCellsProfileSection

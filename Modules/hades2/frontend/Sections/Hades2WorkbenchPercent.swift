@@ -39,10 +39,13 @@ enum Hades2WorkbenchPercent {
         .init(.relativeScale, encodedAs: .percentage, basis: basis, percent: minimum...1000)
     }
 
+    static let measuredStats: Set<String> = ["moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "castRadius"]
+
     // Relative stats already carry an editable value separately from their
     // effective observed percentage. Never fill a field with an unobserved target.
     static func editorValue(_ id: String, current: Double?, target: Double?) -> Double? {
-        guard let current, let field = stats[id] else { return current }
-        return field.meaning == .absoluteProbability ? current : (target ?? current)
+        guard let current else { return nil }
+        // A lock target is not a measurement for a coefficient or an absolute stat.
+        return measuredStats.contains(id) ? target ?? current : current
     }
 }

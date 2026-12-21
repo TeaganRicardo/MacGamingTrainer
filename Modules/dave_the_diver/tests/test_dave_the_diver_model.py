@@ -88,7 +88,7 @@ if CommandLine.arguments.count == 4 {
     model.setValue(.gameSpeed, 6)
     precondition(model.hostActionsEnabled && step(0) == 400410)
     model.performShortcut("increaseGameSpeed")
-    waitFor("faster") { model.observedText(.gameSpeed) == "110" && model.hostActionsEnabled }
+    waitFor("faster") { model.editorText(.gameSpeed) == "110" && model.hostActionsEnabled }
     model.performShortcut("decreaseGameSpeed")
     waitFor("normal") { model.values[.gameSpeed] == 1 && model.hostActionsEnabled }
     precondition(model.shortcuts.chord(.disableAll) == TrainerHotkeyLayout.disableAllChord)

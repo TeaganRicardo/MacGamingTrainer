@@ -55,7 +55,14 @@ struct DaveTheDiverValuesSection: View {
             }
         }
         .trainerSectionTarget(section.id)
-        .trainerObservedDrafts($drafts, observed: readings, focused: focused)
+        .onChange(of: readings, initial: true) { _, next in
+            var activeFocus = focused
+            if let current = activeFocus, next[current] == nil || next[current] == "" {
+                self.focused = nil
+                activeFocus = nil
+            }
+            drafts.observe(next, focused: activeFocus)
+        }
         .environment(\.trainerDraftGeneration, model.editGeneration)
         .trainerResetDrafts($drafts, focus: $focused, on: model.editGeneration, to: readings)
     }
@@ -92,6 +99,7 @@ struct DaveTheDiverValuesSection: View {
             editable: model.valueReason(key) == nil, maximumFieldEnabled: model.valueReason(max) == nil,
             feature: featureControl(action),
             currentObserved: model.values[key] != nil, maximumObserved: model.values[max] != nil)
+        .trainerValueReadback(.sample)
         .environment(\.trainerUnavailableFieldHelp, model.valueReason(key).map { localization.string($0) })
     }
 
@@ -129,6 +137,16 @@ struct DaveTheDiverValuesSection: View {
             }
         }
         .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
+        .trainerValueReadback(key.readback)
         .help(key.definition.help?.resolve(using: localization) ?? "")
+    }
+}
+
+private extension DaveValue {
+    // These snapshots report coefficients, not final damage, velocity or prices.
+    // damageMultiplier reports the trainer's own recorded damage.rate (or 1), not an in-game attack buff coefficient.
+    var readback: TrainerValueReadback {
+        if self == .damageMultiplier { return .setting }
+        return isCoefficient ? .coefficient : .sample
     }
 }
