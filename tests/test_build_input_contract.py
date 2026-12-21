@@ -11,12 +11,74 @@ from tempfile import TemporaryDirectory
 import threading
 from unittest.mock import patch
 
+import mounted_core_save_build as mounted_save
 from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from package_app import app_build_identity, build_swift_workers, build_swiftpm_products
 from verify_module_build import _verify_linked_host_modules
+
+
+
+def test_mounted_core_save_group_is_private_and_complete():
+    paths = tuple(mounted_save.MOUNTED_SAVE_PRODUCTS)
+    products = tuple(mounted_save.MOUNTED_SAVE_PRODUCTS.values())
+    with TemporaryDirectory(prefix="mgt-mounted-core-build-") as temporary:
+        work = Path(temporary)
+        builds = []
+
+        def build(outputs):
+            builds.append(tuple(outputs))
+            for name, output in outputs.items():
+                output.write_text(name)
+                output.chmod(0o755)
+
+        def run(lane, path, name, plan, *, fail=False):
+            lane.mkdir(exist_ok=True)
+            published = lane / (name + "-private")
+            env = dict(os.environ, TMPDIR=str(lane), MGT_MACOS_TEST_PATH=path,
+                       MGT_MACOS_TEST_SCOPE="core", MGT_MACOS_TEST_SHARD="1/2")
+            with patch.dict(os.environ, env), patch.object(
+                mounted_save.subprocess, "check_output", return_value="\n".join(plan),
+            ) as discover, patch.object(mounted_save, "_build_products", side_effect=fail or build):
+                output = mounted_save.build_mounted_core_save_fixture(name, published)
+                if discover.called:
+                    assert discover.call_args.args[0][-5:] == ["macos", "--scope", "core", "--shard", "1/2"]
+            assert output == published and output.read_text() == name and os.access(output, os.X_OK)
+
+        lane = work / "one-lane"
+        for path, name in zip(paths, products):
+            run(lane, path, name, paths)
+        assert builds == [products], builds
+
+        # An independently scheduled test and an unregistered direct caller
+        # never pay for or consume the other mounted fixtures.
+        run(work / "one-selected", paths[0], products[0], paths[:1])
+        run(work / "standalone", "", products[1], paths)
+        assert builds == [products, products[:1], products[1:2]], builds
+
+        another_lane = work / "another-lane"
+        run(another_lane, paths[1], products[1], paths)
+        assert builds[-1] == products and len(builds) == 4, builds
+
+        def fail_partway(outputs):
+            first = next(iter(outputs.values()))
+            first.write_text("incomplete")
+            raise subprocess.CalledProcessError(1, ["swift", "build"])
+
+        failed = work / "failed"
+        try:
+            run(failed, paths[0], products[0], paths, fail=fail_partway)
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            raise AssertionError("A partially compiled group was accepted")
+        assert not (failed / "mounted-core-save-batch").exists()
+        assert not (failed / (products[0] + "-private")).exists()
+        run(failed, paths[0], products[0], paths)
+        assert builds[-1] == products and len(builds) == 5, builds
+
 
 
 def test_swiftpm_selected_products():
@@ -555,6 +617,7 @@ def test_command_codegen_without_legacy_backend() -> None:
 
 if __name__ == "__main__":
     test_swiftpm_selected_products()
+    test_mounted_core_save_group_is_private_and_complete()
     test_linked_host_modules()
     test_swiftpm_manifest_standalone_and_deployment()
     test_packaged_worker_build_slots()

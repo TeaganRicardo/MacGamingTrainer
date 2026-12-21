@@ -22,6 +22,13 @@ export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
 mkdir -p "$HOME" || exit 2
 
 failures=()
+receipt_checkout=
+receipt_destination="${MGT_TEST_RECEIPT_DIR:-}"
+unset MGT_TEST_RECEIPT_DIR
+if [ -n "$receipt_destination" ]; then
+  source Tools/ci_test_receipt.sh
+  receipt_begin
+fi
 run() {
   echo "==> $1"
   if "${@:2}"; then
@@ -70,7 +77,12 @@ esac
 if [ -n "$tests" ]; then
   while IFS= read -r test; do
     printf '%s\n' "$test" >> "$LANE_TMP/scheduled-tests"
-    if run "$test" python3 "$test"; then status=pass; else status=fail; fi
+  done <<< "$tests"
+  while IFS= read -r test; do
+    if [ -n "$receipt_checkout" ]; then
+      receipt_started "$test"
+      if run "$test" receipt_capture "$test" python3 "$test"; then status=pass; else status=fail; fi
+    elif run "$test" python3 "$test"; then status=pass; else status=fail; fi
     printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"
   done <<< "$tests"
 fi
@@ -84,3 +96,4 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
 fi
 if ((${#failures[@]})); then printf 'FAILED: %s\n' "${failures[@]}" >&2; exit 1; fi
 echo "linux_checks_ok"
+if [ -n "$receipt_checkout" ]; then receipt_finish linux 1/1; fi
