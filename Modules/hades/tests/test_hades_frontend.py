@@ -1704,7 +1704,10 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             }
 
             var expectedWrites = speedWrites()
-            for (language, label) in [(TrainerPresentationLanguage.en, "Game Speed, percent"), (.zhCN, "游戏速度，百分比")] {
+            for (language, label, validation) in [
+                (TrainerPresentationLanguage.en, "Game Speed, percent", "Enter a percentage from 0% to 1000%."),
+                (.zhCN, "游戏速度，百分比", "请输入 0% 至 1000% 之间的百分比。"),
+            ] {
                 locale.language = language
                 model.loadProfile("Wide Speed")
                 wait("old 800% Profile remains readable beyond the positive slider range in " + language.rawValue) {
@@ -1714,7 +1717,16 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 }
                 check(speedWrites() == expectedWrites, "passive Profile/localization rewrote speed")
                 let reference = speedLayout()!
-                for (input, factor) in [("1000%", 10.0), ("0%", 0.0)] {
+                model.performShortcut(HadesShortcutAction.increaseGameSpeed.rawValue)
+                expectedWrites.append(8.1)
+                wait("Hades I shortcut extends past the drag ceiling in " + language.rawValue) {
+                    !model.busy && model.settings.number(.gameSpeed) == 8.1 && speedDescription() == "810%"
+                        && speedWrites() == expectedWrites
+                }
+                for (input, factor, outside, blocked) in [
+                    ("1000%", 10.0, "1001%", HadesShortcutAction.increaseGameSpeed),
+                    ("0%", 0.0, "-1%", HadesShortcutAction.decreaseGameSpeed),
+                ] {
                     let editor = typeSpeed(input)
                     check(window.firstResponder === editor && speedWrites() == expectedWrites,
                           "focus or uncommitted speed edit unexpectedly submitted")
@@ -1725,9 +1737,36 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                         !model.busy && speedDescription() == input && speedWrites() == expectedWrites
                     }
                     checkSpeedLayout(speedLayout()!, against: reference, episode: "\(language.rawValue) committed \(input)")
+                    let beforeRejectedInput = commands().count
+                    typeSpeed(outside).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+                    wait("localized Hades I speed bounds reject \(outside) in \(language.rawValue)") {
+                        !model.busy && speedField()?.stringValue == String(input.dropLast())
+                            && speedField()?.accessibilityHelp() == validation
+                            && speedDescription() == input && model.settings.number(.gameSpeed) == factor
+                    }
+                    check(tail(beforeRejectedInput).isEmpty && speedWrites() == expectedWrites,
+                          "out-of-range speed input sent a request")
+                    let feedbackBeforeLimit = resetFeedback.count
+                    model.performShortcut(blocked.rawValue)
+                    check(resetFeedback.count == feedbackBeforeLimit + 1 && resetFeedback.last.map {
+                        if case .rejected = $0 { return true }
+                        return false
+                    } == true, "speed shortcut did not refuse its limit")
+                    check(tail(beforeRejectedInput).isEmpty && speedWrites() == expectedWrites,
+                          "out-of-range speed shortcut sent a request")
+                    if factor == 0 {
+                        model.refreshFromHost()
+                        wait("passive pause read remains exactly 0% in " + language.rawValue) {
+                            !model.busy && tail(beforeRejectedInput) == ["status"]
+                                && speedField()?.stringValue == "0" && speedDescription() == "0%"
+                                && model.settings.observedFeature(.gameSpeed)?.actualNumber == 0
+                                && speedWrites() == expectedWrites
+                        }
+                    }
                 }
             }
             print("hades_speed_minimum_width_bilingual_ok")
+            print("hades_speed_native_bilingual_boundaries_ok")
             let inputs: [(String, Double)] = [("25%", 0.25), ("112.5%", 1.125), ("236%", 2.36),
                                               ("0%", 0), ("1000%", 10), ("100%", 1)]
             for (text, factor) in inputs {
@@ -1737,11 +1776,6 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     !model.busy && model.settings.number(.gameSpeed) == factor && speedDescription() == text
                         && speedWrites() == expectedWrites
                 }
-            }
-            typeSpeed("1001%").doCommand(by: #selector(NSResponder.insertNewline(_:)))
-            wait("speed outside the typed range is rejected") {
-                speedField()?.stringValue == "100" && speedField()?.accessibilityHelp()
-                    == locale.string("host.percent.range", arguments: ["0", "1000"])
             }
             typeSpeed("236%").doCommand(by: #selector(NSResponder.cancelOperation(_:)))
             wait("cancel restores native Hades I speed without a write") {
@@ -1843,6 +1877,37 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             if tail(profileStart) != ["load_profile"] || model.settings.number(.gameSpeed) != 2 {
                 staleWrites.append("profile: \(tail(profileStart)), speed=\(model.settings.number(.gameSpeed))")
             }
+
+            // Quarantine the original process with the existing synthetic
+            // status-error path before delivering a held pointer's release.
+            let sameTarget = model.currentLaunch
+            let releaseDisabledDrag = holdDrag(to: 1)
+            let disabledStart = commands().count
+            try setFixtureError("hades.error.restartRequired", code: "restart_required")
+            model.refreshFromHost()
+            wait("the speed editor became disabled without replacing its observed process") {
+                !model.busy && !model.canEditIntent && speedField()?.isEnabled == false
+                    && model.currentLaunch == sameTarget && model.backendStatus.errorCode == "restart_required"
+            }
+            check(tail(disabledStart) == ["status"], "the synthetic restart-required report was not the only request")
+            let disabledSpeed = model.settings.number(.gameSpeed)
+            let disabledWrites = speedWrites()
+            check(disabledSpeed != 5, "fixture would release the already confirmed factor")
+            let disabledReleaseStart = commands().count
+            releaseDisabledDrag()
+            pump()
+            check(tail(disabledReleaseStart).isEmpty && speedWrites() == disabledWrites
+                  && model.settings.number(.gameSpeed) == disabledSpeed && speedField()?.isEnabled == false,
+                  "disabled Hades I speed accepted its stale pointer release")
+            try setFixtureError(nil)
+            model.connectFromHost(reason: .manual)
+            wait("the original process is explicitly rechecked without replaying speed") {
+                !model.busy && model.connected && model.canEditIntent && speedField()?.isEnabled == true
+                    && model.currentLaunch == sameTarget && model.settings.number(.gameSpeed) == 2
+                    && speedDescription() == "200%" && speedWrites() == disabledWrites
+            }
+            check(tail(disabledReleaseStart) == ["connect"], "the explicit recheck sent an extra command")
+            print("hades_speed_disabled_stale_drag_no_write_ok")
 
             model.setFeature(.gameSpeed, value: 1.5)
             wait("explicit durable speed before target replacement") { !model.busy && model.settings.number(.gameSpeed) == 1.5 }
