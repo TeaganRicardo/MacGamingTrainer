@@ -24,6 +24,37 @@ final class ReferenceSaveArchiveTests: XCTestCase {
         try withHome(Self.checkAdditionalRetention)
     }
 
+    func testSnapshotInventoryIgnoresFinderMetadataButRejectsUnexpectedPayload() throws {
+        try withHome { home in
+            let fixture = try RetentionFixture(home, "finder-metadata")
+            let backup = try fixture.service.backup()
+            let payload = backup.directory.appendingPathComponent("files", isDirectory: true)
+            let nested = payload.appendingPathComponent("main", isDirectory: true)
+            try Data("finder-root-metadata".utf8).write(to: payload.appendingPathComponent(".DS_Store"))
+            try Data("finder-nested-metadata".utf8).write(to: nested.appendingPathComponent(".DS_Store"))
+
+            let verified = try fixture.service.snapshot(backup.id)
+            XCTAssertEqual(verified.id, backup.id)
+            XCTAssertEqual(verified.directory, backup.directory)
+            XCTAssertEqual(Set(verified.files.map(\.key)), Set([fixture.key, fixture.peer]))
+            let validRows = try fixture.service.snapshotRows()
+            XCTAssertEqual(validRows.count, 1)
+            let valid = try XCTUnwrap(validRows.first)
+            XCTAssertEqual(valid["id"] as? String, backup.id)
+            XCTAssertEqual(valid["valid"] as? Bool, true)
+            XCTAssertEqual(valid["error"] as? String, "")
+
+            try Data("unlisted-payload".utf8).write(to: nested.appendingPathComponent("unlisted.bin"))
+            let invalidRows = try fixture.service.snapshotRows()
+            XCTAssertEqual(invalidRows.count, 1)
+            let invalid = try XCTUnwrap(invalidRows.first)
+            XCTAssertEqual(invalid["id"] as? String, backup.id)
+            XCTAssertEqual(invalid["valid"] as? Bool, false)
+            XCTAssertFalse(try XCTUnwrap(invalid["error"] as? String).isEmpty)
+            XCTAssertThrowsError(try fixture.service.snapshot(backup.id))
+        }
+    }
+
     func testHistoricalArchivesRestoreAndEditExactBytes() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
