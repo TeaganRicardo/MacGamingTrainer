@@ -158,12 +158,12 @@ def main():
         if len(sys.argv) > 1:
             worker = Path(sys.argv[1]).resolve()
         else:
-            from reference_module_project import MODULE_ID, create_swift_project, tool
+            from reference_module_project import build_reference_worker, create_swift_project
 
             checkout = root / "project"
             create_swift_project(checkout)
             worker = root / "reference-worker"
-            tool(checkout, "build_swift_worker.py", MODULE_ID, "--output", worker)
+            build_reference_worker(checkout, worker, optimize=True)
         journeys(root, "--worker", worker)
         receipt_contract(root)
 
