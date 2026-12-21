@@ -22,7 +22,8 @@ from macos_fixture_policy import FixtureWorker, launch_fixture
 from macho_uuid import macho_slice_uuid
 from portable_worker_fixture import worker_exchange
 from supported_build import native_header
-from swift_test_compiler import compile_swift_test, main_actor_entrypoint
+from swift_fixture_layout import main_actor_entrypoint
+from swiftpm_offline_fixture import build_offline_fixture
 
 
 HARNESS = r"""
@@ -798,9 +799,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     )
     harness.write_text(HARNESS + catalog + main_actor_entrypoint(LIVE + JOURNEY))
     binary = directory / "DaveHost"
-    compile_swift_test(games=(MODULE.name,), output=binary,
-                       harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-                                        MODULE / "tests/fixtures/DaveGame.swift", harness])
+    build_offline_fixture("dave_the_diver_model", games=(MODULE.name,), output=binary,
+                          harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+                                           MODULE / "tests/fixtures/DaveGame.swift", harness])
     launch_fixture(
         [str(binary), str(manifest), FixtureWorker(str(worker)), str(home / "dave.log"), str(changed), str(removed)],
         env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)), check=True,
