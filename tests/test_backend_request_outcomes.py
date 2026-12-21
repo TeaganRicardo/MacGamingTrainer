@@ -20,6 +20,13 @@ if args.count == 4 && args[2] == "--game" {
     let identity = BackendProtocolExpectation(gameID: module.id,
         hostProtocolVersion: module.expectedHostProtocolVersion,
         moduleProtocolVersion: module.expectedModuleProtocolVersion)
+    // This synthetic peer deliberately mutates otherwise valid receipts.
+    // Keep its raw test envelope local rather than exposing it in transport.
+    func fixtureEnvelope(_ id: String, ok: Bool) -> [String: Any] {
+        ["id": id, "type": "result", "ok": ok, "gameID": identity.gameID,
+         "protocolVersion": identity.hostProtocolVersion,
+         "moduleProtocolVersion": identity.moduleProtocolVersion]
+    }
     func emit(_ message: [String: Any]) throws {
         FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: message) + Data([10]))
     }
@@ -30,7 +37,7 @@ if args.count == 4 && args[2] == "--game" {
         let command = request["command"] as! String
         if command == "missing" { continue }
         if command == "mismatch" {
-            var wrong = identity.envelope("PRIVATE-request-id", ok: true)
+            var wrong = fixtureEnvelope("PRIVATE-request-id", ok: true)
             wrong["result"] = [:] as [String: Any]
             try emit(wrong)
             wrong["id"] = id
@@ -40,13 +47,13 @@ if args.count == 4 && args[2] == "--game" {
         }
         if let previous = refusedID {
             // Contradict a settled refusal while another request is in flight.
-            var late = identity.envelope(previous, ok: true)
+            var late = fixtureEnvelope(previous, ok: true)
             late["result"] = ["value": "PRIVATE-late"]
             try emit(late)
             refusedID = nil
         }
         if command == "refuse" || command == "uncertain" {
-            var reply = identity.envelope(id, ok: false)
+            var reply = fixtureEnvelope(id, ok: false)
             // A refusal's identifier code is recorded. A code that is not an
             // identifier is replaced, even when it starts like one.
             let code = command == "refuse" ? "fixture_refused" : "fixture_code\nPRIVATE-code"
@@ -57,7 +64,7 @@ if args.count == 4 && args[2] == "--game" {
             try emit(reply)
             if command == "refuse" { refusedID = id }
         } else {
-            var reply = identity.envelope(id, ok: true)
+            var reply = fixtureEnvelope(id, ok: true)
             reply["result"] = ["value": "PRIVATE-result"]
             try emit(reply)
         }

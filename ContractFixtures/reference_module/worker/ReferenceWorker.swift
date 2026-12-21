@@ -127,23 +127,23 @@ final class ReferenceWorker: WorkerAdapter {
                                        state: sessionObservation)
     }
 
-    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
         }
         let command = SelectedWorkerCommand(rawValue: request.command)
         switch command {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
-            let result = try profileResult(request.command, request.params.mapValues(\.foundation))
+            let result = try profileResult(request.command, request.moduleParameters())
             return ProfileResponse(result: result, observation: command == .loadProfile ? sessionObservation : nil)
         case .diagnostics:
             return TypedWorkerReply(body: DiagnosticsReply(diagnostics: try diagnosticReport()), target: .observation)
         default: break
         }
-        let reply = try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+        let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
         guard request.command == SelectedWorkerCommand.Gold.command.rawValue,
               let connected = reply.payload["connected"] as? Bool, let enabled = reply.payload["enabled"] as? Bool,
-              let gold = reply.payload["gold"] as? Int else { return reply }
+              let gold = reply.payload["gold"] as? Int else { return reply.wireResponse }
         return TypedWorkerReply(body: Observation(connected: connected, enabled: enabled, gold: gold),
                                 target: .observation)
     }

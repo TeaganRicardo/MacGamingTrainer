@@ -126,6 +126,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         commands = try FileHandle(forWritingTo: log)
     }
 
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+    }
+
     func dispatch(_ command: String, params: SaveObject, requestID: String) throws -> WorkerReply {
         if command == "core.save.list" {
             return WorkerReply(try saves.dispatch(command, params: params))

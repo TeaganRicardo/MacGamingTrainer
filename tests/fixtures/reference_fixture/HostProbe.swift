@@ -1,6 +1,6 @@
     // This disposable adapter wraps the real router entry point so the same
     // gates exercise both the typed replies and the remaining legacy replies.
-    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
         let command = request.command
         let response = try fixtureResponse(request)
         let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!)

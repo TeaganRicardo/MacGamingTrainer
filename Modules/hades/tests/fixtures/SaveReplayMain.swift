@@ -86,6 +86,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                                provider: provider, running: { running })
     }
 
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+    }
+
     func dispatch(_ command: String, params: SaveObject, requestID: String) throws -> WorkerReply {
         precondition(command.hasPrefix("save_editor_") || command.hasPrefix("core.save."))
         try interrupted?.prepare(requestID)

@@ -109,7 +109,7 @@ final class DeadCellsWorker: WorkerAdapter {
         }
     }
 
-    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
         }
@@ -117,7 +117,7 @@ final class DeadCellsWorker: WorkerAdapter {
             let status = try DetachedStatus(connected: false, desired: preferences.desired.mapValues(BackendValue.init))
             return TypedWorkerReply(body: status, target: .observation)
         }
-        let params = request.params.mapValues(\.foundation)
+        let params = request.moduleParameters()
         if let action = SelectedWorkerCommand(rawValue: request.command) {
             switch action {
             case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
@@ -129,7 +129,7 @@ final class DeadCellsWorker: WorkerAdapter {
             default: break
             }
         }
-        return try dispatch(request.command, params: params, requestID: request.id)
+        return try dispatch(request.command, params: params, requestID: request.id).wireResponse
     }
 
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
@@ -224,7 +224,9 @@ final class DeadCellsWorker: WorkerAdapter {
         }
     }
 
-    func stateForError() -> WorkerReply? {
+    func stateForError() -> WorkerErrorObservation? { moduleErrorState()?.errorObservation }
+
+    private func moduleErrorState() -> WorkerReply? {
         controller?.stateForError()
     }
 

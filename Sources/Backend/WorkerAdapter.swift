@@ -3,9 +3,8 @@ import Foundation
 /// The worker is built with one module. Game payloads do not enter the Host ABI.
 protocol WorkerAdapter: AnyObject {
     init(dataDirectory: URL) throws
-    func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply
-    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse
-    func stateForError() -> WorkerReply?
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse
+    func stateForError() -> WorkerErrorObservation?
     func replyReplayed()
     func close()
     /// A worker may start a copy of itself for one bounded task. Returns the exit status.
@@ -13,13 +12,30 @@ protocol WorkerAdapter: AnyObject {
 }
 
 extension WorkerAdapter {
-    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
-        try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
-    }
-
-    func stateForError() -> WorkerReply? { nil }
+    func stateForError() -> WorkerErrorObservation? { nil }
     func replyReplayed() {}
     static func helper(_ mode: String) -> Int32 { 64 }
+}
+
+/// The router sends only typed, already admitted data to the selected module.
+struct WorkerInvocation {
+    let id: String
+    let command: String
+    let params: BackendFields
+    let saveIntegerWitness: BackendSaveIntegerWitness?
+
+    /// Old domain implementations may still use local object models. The
+    /// lexical refusal belongs at their existing Save codec boundary.
+    func moduleParameters() -> [String: Any] {
+        var fields = params.mapValues(\.foundation)
+        saveIntegerWitness?.restoreIfInexact(in: &fields)
+        return fields
+    }
+}
+
+struct WorkerErrorObservation {
+    let fields: BackendFields
+    let target: BackendTargetScope
 }
 
 /// Dispatch returns before encoding. An encoding failure after a mutation
@@ -37,7 +53,18 @@ struct TypedWorkerReply<Body: Codable>: WorkerResponse {
     }
 }
 
-struct WorkerReply: WorkerResponse {
+extension BackendTargetScope {
+    init(evidence: [String: Any]?) {
+        switch evidence?["kind"] as? String {
+        case "independent": self = .independent
+        case "process": self = .process((evidence?["pid"] as? NSNumber).flatMap(Int.init(exactly:)))
+        default: self = .observation
+        }
+    }
+}
+
+/// A module's local object model, never a router request or response.
+struct WorkerReply {
     let payload: [String: Any]
     let target: [String: Any]
 
@@ -46,9 +73,144 @@ struct WorkerReply: WorkerResponse {
         self.target = target
     }
 
+    private struct FieldsResponse: WorkerResponse {
+        let target: BackendTargetScope
+        let body: () throws -> BackendFields
+
+        func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
+            try TypedWorkerReply(body: body(), target: target).encode(id: id, identity: identity)
+        }
+    }
+
+    var wireResponse: any WorkerResponse {
+        FieldsResponse(target: BackendTargetScope(evidence: target)) { try payload.mapValues(BackendValue.init) }
+    }
+
+    var errorObservation: WorkerErrorObservation? {
+        guard let fields = try? payload.mapValues(BackendValue.init),
+              (try? JSONEncoder().encode(fields)) != nil else { return nil }
+        return WorkerErrorObservation(fields: fields, target: BackendTargetScope(evidence: target))
+    }
+}
+
+/// Management receipts that also return module-owned observation fields.
+/// Only shared shapes are projected here; irregular or future values stay
+/// exactly where the module put them.
+struct MixedWorkerManagementResponse: WorkerResponse {
+    enum Layout { case profileLoad, flatDiagnostics, nestedDiagnostics }
+    let reply: WorkerReply
+    let layout: Layout
+
+    private struct Key: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { return nil }
+    }
+
+    private static func objectRows(_ value: BackendValue?) -> [BackendFields]? {
+        guard case .array(let items) = value else { return nil }
+        let fields = items.compactMap { item -> BackendFields? in
+            if case .object(let row) = item { return row }
+            return nil
+        }
+        return fields.count == items.count ? fields : nil
+    }
+
+    private struct ProfileLoad: Codable {
+        let opaque: BackendFields
+        let profiles: [BackendFields]?
+        let loadedProfile: String?
+        let shortcuts: BackendValue?
+
+        init(_ payload: BackendFields) {
+            var opaque = payload
+            profiles = objectRows(payload["profiles"])
+            if profiles != nil { opaque["profiles"] = nil }
+            if case .string(let name) = opaque["loadedProfile"] {
+                loadedProfile = name
+                opaque["loadedProfile"] = nil
+            } else { loadedProfile = nil }
+            shortcuts = opaque.removeValue(forKey: "shortcuts")
+            self.opaque = opaque
+        }
+
+        init(from decoder: Decoder) throws {
+            self.init(try decoder.singleValueContainer().decode(BackendFields.self))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var keys = encoder.container(keyedBy: Key.self)
+            for (key, value) in opaque { try keys.encode(value, forKey: Key(stringValue: key)) }
+            try keys.encodeIfPresent(profiles, forKey: Key(stringValue: "profiles"))
+            try keys.encodeIfPresent(loadedProfile, forKey: Key(stringValue: "loadedProfile"))
+            try keys.encodeIfPresent(shortcuts, forKey: Key(stringValue: "shortcuts"))
+        }
+    }
+
+    private struct Diagnostics: Codable {
+        let opaque: BackendFields
+        let checks: [BackendFields]?
+        let state: BackendFields?
+
+        init(_ payload: BackendFields) {
+            var opaque = payload
+            checks = objectRows(payload["checks"])
+            if checks != nil { opaque["checks"] = nil }
+            if case .object(let fields) = opaque["state"] {
+                state = fields
+                opaque["state"] = nil
+            } else { state = nil }
+            self.opaque = opaque
+        }
+
+        init(from decoder: Decoder) throws {
+            self.init(try decoder.singleValueContainer().decode(BackendFields.self))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var keys = encoder.container(keyedBy: Key.self)
+            for (key, value) in opaque { try keys.encode(value, forKey: Key(stringValue: key)) }
+            try keys.encodeIfPresent(checks, forKey: Key(stringValue: "checks"))
+            try keys.encodeIfPresent(state, forKey: Key(stringValue: "state"))
+        }
+    }
+
+    private struct DiagnosticsEnvelope: Codable {
+        let opaque: BackendFields
+        let diagnostics: Diagnostics?
+
+        init(_ payload: BackendFields) {
+            var opaque = payload
+            if case .object(let report) = opaque["diagnostics"] {
+                diagnostics = Diagnostics(report)
+                opaque["diagnostics"] = nil
+            } else { diagnostics = nil }
+            self.opaque = opaque
+        }
+
+        init(from decoder: Decoder) throws {
+            self.init(try decoder.singleValueContainer().decode(BackendFields.self))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var keys = encoder.container(keyedBy: Key.self)
+            for (key, value) in opaque { try keys.encode(value, forKey: Key(stringValue: key)) }
+            try keys.encodeIfPresent(diagnostics, forKey: Key(stringValue: "diagnostics"))
+        }
+    }
+
     func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
-        try TypedWorkerReply(body: payload.mapValues(BackendValue.init), target: BackendTargetScope(evidence: target))
-            .encode(id: id, identity: identity)
+        let fields = try reply.payload.mapValues(BackendValue.init)
+        let target = BackendTargetScope(evidence: reply.target)
+        switch layout {
+        case .profileLoad:
+            return try TypedWorkerReply(body: ProfileLoad(fields), target: target).encode(id: id, identity: identity)
+        case .flatDiagnostics:
+            return try TypedWorkerReply(body: Diagnostics(fields), target: target).encode(id: id, identity: identity)
+        case .nestedDiagnostics:
+            return try TypedWorkerReply(body: DiagnosticsEnvelope(fields), target: target).encode(id: id, identity: identity)
+        }
     }
 }
 

@@ -24,6 +24,10 @@ final class ClockFixture: WorkerAdapter {
                                     helper: dataDirectory.appendingPathComponent("stub.dylib"), journal: recovery)
     }
 
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+    }
+
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         let value: Double?
         switch command {
@@ -49,11 +53,16 @@ enum ClockTest {
             defer { adapter.close() }
             let router = try WorkerRouter(adapter: adapter)
             for request in requests {
-                let data = try router.route(request)
+                let data = try fixtureRoute(router, request)
                 print(String(decoding: data, as: UTF8.self))
             }
         } catch let failure as WorkerFailure {
             print(String(decoding: try JSONSerialization.data(withJSONObject: ["error": failure.fields]), as: UTF8.self))
         }
     }
+}
+
+
+private func fixtureRoute(_ router: WorkerRouter, _ fields: [String: Any]) throws -> Data {
+    try router.route(BackendInboundRequest(fields: fields.mapValues(BackendValue.init)))
 }

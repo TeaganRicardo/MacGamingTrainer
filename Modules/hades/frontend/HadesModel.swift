@@ -500,10 +500,17 @@ final class HadesModel: TrainerHostModel {
 
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
         if reply.command == BackendManagementCommand.diagnostics.rawValue,
-           let payload = reply.result, payload["connected"] as? Bool == false,
+           let payload = reply.result,
            let decoded = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) {
             applyBackendPayload(payload, acceptsTargetObservation: reply.isForCurrentTarget,
                                 diagnosticSummary: decoded.diagnostics)
+            return true
+        }
+        if reply.command == BackendManagementCommand.loadProfile.rawValue,
+           let payload = reply.result, let metadata = reply.decodeManagementResult(BackendProfileLoadMetadata.self) {
+            applyBackendPayload(payload, acceptsTargetObservation: reply.isForCurrentTarget,
+                profileEntries: metadata.profiles?.map(TrainerProfileEntry.init(wire:)),
+                profileShortcuts: metadata.shortcutPayload(from: payload))
             return true
         }
         guard let command = BackendManagementCommand(rawValue: reply.command),
@@ -525,11 +532,12 @@ final class HadesModel: TrainerHostModel {
 
     private func applyBackendPayload(_ payload: [String: Any], acceptsTargetObservation: Bool,
                                      profileEntries: [TrainerProfileEntry]? = nil,
+                                     profileShortcuts: [String: Any]? = nil,
                                      diagnosticSummary: BackendDiagnosticSummary? = nil) {
         let catalogPayload = payload["catalog"] != nil
         do {
             try decode(payload, acceptsTargetObservation: acceptsTargetObservation, profileEntries: profileEntries,
-                       diagnosticSummary: diagnosticSummary)
+                       profileShortcuts: profileShortcuts, diagnosticSummary: diagnosticSummary)
             // Only the same kind of payload proves its failure resolved.
             if catalogPayload { boons.catalogIssue = nil }
             else if acceptsTargetObservation && payload["connected"] != nil { observationIssue = nil }
@@ -546,9 +554,10 @@ final class HadesModel: TrainerHostModel {
     }
 
     private func decode(_ payload: [String: Any], acceptsTargetObservation: Bool,
-                        profileEntries: [TrainerProfileEntry]?, diagnosticSummary: BackendDiagnosticSummary?) throws {
+                        profileEntries: [TrainerProfileEntry]?, profileShortcuts: [String: Any]?,
+                        diagnosticSummary: BackendDiagnosticSummary?) throws {
         let data = try JSONSerialization.data(withJSONObject: payload)
-        try profileSection.applyReply(payload, profileEntries: profileEntries, applyShortcuts: { management.shortcuts.applyProfile($0) }, installShortcuts: {
+        try profileSection.applyReply(payload, profileEntries: profileEntries, profileShortcuts: profileShortcuts, applyShortcuts: { management.shortcuts.applyProfile($0) }, installShortcuts: {
             management.shortcutRevision += 1
             installShortcuts()
         })

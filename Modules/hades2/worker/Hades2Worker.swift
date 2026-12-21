@@ -289,18 +289,20 @@ final class Hades2Worker: WorkerAdapter {
         }
     }
 
-    func response(_ request: BackendRequest<BackendFields>) throws -> any WorkerResponse {
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
         if request.command.hasPrefix("core.save."), let saves {
             errorState = nil
             replyReplayed()
             defer { saves.codec.finishRequest() }
             return try saves.worker.service.managementReply(request.command, fields: request.params)
         }
-        let reply = try dispatch(request.command, params: request.params.mapValues(\.foundation), requestID: request.id)
+        let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
             return OfflineProfileMetadataResponse(reply: reply)
-        default: return reply
+        case .loadProfile: return MixedWorkerManagementResponse(reply: reply, layout: .profileLoad)
+        case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .flatDiagnostics)
+        default: return reply.wireResponse
         }
     }
 
@@ -1028,7 +1030,9 @@ final class Hades2Worker: WorkerAdapter {
 
     static func helper(_ mode: String) -> Int32 { mode == Hades2Direct.mode ? Hades2Direct.serve() : 64 }
 
-    func stateForError() -> WorkerReply? {
+    func stateForError() -> WorkerErrorObservation? { moduleErrorState()?.errorObservation }
+
+    private func moduleErrorState() -> WorkerReply? {
         defer {
             errorState = nil
             committedShortcuts = nil

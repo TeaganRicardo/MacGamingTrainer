@@ -10,12 +10,6 @@ struct BackendProtocolExpectation {
     let gameID: String
     let hostProtocolVersion: Int
     let moduleProtocolVersion: Int
-
-    func envelope(_ id: String?, ok: Bool) -> [String: Any] {
-        ["id": id as Any, "type": "result", "ok": ok,
-         "gameID": gameID, "protocolVersion": hostProtocolVersion,
-         "moduleProtocolVersion": moduleProtocolVersion]
-    }
 }
 
 /// The Host and worker must agree with Python str.strip() before hashing a profile
@@ -48,14 +42,6 @@ package struct BackendFailure: Equatable {
 enum BackendTargetScope {
     case independent, observation, process(Int?)
 
-    init(evidence: [String: Any]?) {
-        switch evidence?["kind"] as? String {
-        case "independent": self = .independent
-        case "process": self = .process((evidence?["pid"] as? NSNumber).flatMap(Int.init(exactly:)))
-        default: self = .observation
-        }
-    }
-
     var isProcess: Bool {
         if case .process = self { return true }
         return false
@@ -71,7 +57,7 @@ struct BackendRequest<Parameters: Codable>: Codable {
 
 /// Keep enough of a malformed request to send an error for its valid ID.
 /// Unknown members still count toward the request's replay identity.
-struct BackendInboundRequest: Codable {
+struct BackendInboundRequest {
     let fields: BackendFields
     let saveIntegerWitness: BackendSaveIntegerWitness?
 
@@ -80,15 +66,6 @@ struct BackendInboundRequest: Codable {
     init(fields: BackendFields, saveIntegerWitness: BackendSaveIntegerWitness? = nil) {
         self.fields = fields
         self.saveIntegerWitness = saveIntegerWitness
-    }
-
-    init(from decoder: Decoder) throws {
-        self.init(fields: try decoder.singleValueContainer().decode(BackendFields.self))
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(fields)
     }
 
     var id: String? { name(.id) }
@@ -807,6 +784,24 @@ package struct BackendProfileEntry: Codable {
 
 package struct BackendProfileInventory: Codable {
     package let profiles: [BackendProfileEntry]
+}
+
+/// Metadata a profile load can return alongside an opaque observation.
+package struct BackendProfileLoadMetadata: Decodable {
+    package let profiles: [BackendProfileEntry]?
+    private let shortcuts: ShortcutObject?
+
+    private struct ShortcutObject: Decodable {
+        private enum Member: String, CodingKey { case layoutVersion }
+        init(from decoder: Decoder) throws { _ = try decoder.container(keyedBy: Member.self) }
+    }
+
+    /// Read the opaque layout from the original token-aware projection.
+    /// JSONDecoder would turn an integral float (including -0.0) into Int.
+    package func shortcutPayload(from result: [String: Any]) -> [String: Any]? {
+        guard shortcuts != nil else { return nil }
+        return result["shortcuts"] as? [String: Any]
+    }
 }
 
 package struct BackendDiagnosticCheck: Codable {

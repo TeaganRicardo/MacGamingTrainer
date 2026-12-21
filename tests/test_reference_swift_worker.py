@@ -213,6 +213,32 @@ func exercise(_ executable: String, _ entry: String) throws {
     precondition(limits == [9_007_199_254_740_991, 9_007_199_254_740_991])
     session.stop()
     wait { !session.isStarted }
+
+    // Exercise the real Worker encoder failure through the queued Host
+    // client as well as the independent frozen-receipt stream below.
+    let terminalClient = BackendClient(process: a.worker)
+    try terminalClient.start(scriptURL: a.entry,
+        expectation: BackendProtocolExpectation(gameID: "reference_fixture",
+            hostProtocolVersion: m[0]["protocolVersion"] as! Int, moduleProtocolVersion: m[0]["moduleProtocolVersion"] as! Int),
+        onRequestStarted: { _, _ in }, onReply: { _ in },
+        onProtocolMismatch: { _ in fatalError("unexpected protocol mismatch") },
+        onStderr: { _ in }, onLog: { _ in }, onTermination: { _, _ in }, onClientError: { _, _ in })
+    var connected: Bool?
+    var terminal: BackendFailure?
+    var rejected: BackendFailure?
+    var completions: [Bool] = []
+    terminalClient.send("connect", operation: "connect", completion: { connected = $0 })
+    wait { connected != nil }
+    precondition(connected == true)
+    terminalClient.send("set_gold", body: .legacy(["probe": "unencodable", "value": 88]), operation: "typed",
+        reply: { terminal = $0.failure; precondition($0.state == nil) },
+        completion: { completions.append($0) })
+    terminalClient.send("set_gold", body: .legacy(["value": 99]), operation: "queued",
+        started: { fatalError("sent an unsafe write after terminal encoding failure") },
+        failed: { rejected = $0 }, completion: { completions.append($0) })
+    wait { completions.count == 2 && !terminalClient.isStarted }
+    precondition(completions == [false, false] && terminal?.outcomeUnknown == true && terminal?.terminal == true)
+    precondition(rejected?.code == "backend_cancelled" && rejected?.outcomeUnknown == false)
 }
 
 ''' + main_actor_entrypoint(r'''
@@ -332,7 +358,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     source = source[:start] + SWIFT_PROBES + source[start:]
     adapter.write_text(source.rstrip()[:-1] + """
     private var currentError: WorkerReply?
-    func stateForError() -> WorkerReply? { currentError }
+    func stateForError() -> WorkerErrorObservation? { currentError?.errorObservation }
 }
 """)
     worker = root / "SwiftWorker"

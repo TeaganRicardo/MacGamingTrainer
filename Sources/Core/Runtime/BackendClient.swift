@@ -30,8 +30,11 @@ package struct BackendReply {
     let operation: TrainerTextToken
     let announceSuccess: Bool
     package let success: Bool
-    package let result: [String: Any]?
-    package let state: [String: Any]?
+    let projectedResult: [String: Any]?
+    let projectedState: [String: Any]?
+    let deferredBody: TrainerJSON.Receipt?
+    package var result: [String: Any]? { projectedResult ?? deferredBody?.object("result") }
+    package var state: [String: Any]? { projectedState ?? deferredBody?.object("state") }
     package let failure: BackendFailure?
     let targetScope: BackendTargetScope
     let hello: BackendHello?
@@ -387,8 +390,9 @@ final class BackendClient {
             operation: TrainerTextToken(key: request.operation, arguments: request.operationArguments),
             announceSuccess: request.announceSuccess,
             success: success,
-            result: received.result,
-            state: received.state,
+            projectedResult: received.result,
+            projectedState: received.state,
+            deferredBody: received.deferredBody,
             failure: failure,
             targetScope: envelope.targetScope,
             hello: success && request.command == "hello"

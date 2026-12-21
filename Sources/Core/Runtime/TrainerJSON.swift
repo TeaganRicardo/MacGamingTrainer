@@ -28,10 +28,10 @@ package enum TrainerJSON {
     /// existing tokenizer so 64-bit integers and signed zero reach the same
     /// Foundation values at the module compatibility boundary.
     static func receipt(with data: Data) throws -> Receipt? {
-        var numbers: [NSNumber] = []
+        var numbers: [ReceiptNumber] = []
         let indexed = try rewriteNumbers(data, rejectTrailingCommas: false, uniqueKeys: true,
                                          mode: .bareIndices) { token, _ in
-            guard let number = wireNumber(token) else {
+            guard let number = ReceiptNumber(token) else {
                 throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
             }
             let ordinal = numbers.count
@@ -43,10 +43,10 @@ package enum TrainerJSON {
         return Receipt(root: root, tree: tree, numbers: numbers)
     }
 
-    struct Receipt {
+    struct Receipt: Sendable {
         fileprivate let root: [String: Int]
         fileprivate let tree: Tree
-        fileprivate let numbers: [NSNumber]
+        fileprivate let numbers: [ReceiptNumber]
 
         var id: String? { string("id") }
         var type: String? { string("type") }
@@ -65,8 +65,8 @@ package enum TrainerJSON {
 
         var legacyObject: [String: Any] { root.mapValues(materialize) }
 
-        fileprivate struct Tree: Decodable {
-            enum Node {
+        fileprivate struct Tree: Decodable, Sendable {
+            enum Node: Sendable {
                 case null, bool(Bool), string(String), number(Int)
                 case object([String: Int]), array([Int])
             }
@@ -129,7 +129,7 @@ package enum TrainerJSON {
                 case .null: value = NSNull()
                 case .bool(let flag): value = NSNumber(value: flag)
                 case .string(let text): value = text
-                case .number(let slot): value = numbers[slot]
+                case .number(let slot): value = numbers[slot].foundation
                 case .array(let children):
                     if let child = children.first {
                         frames.append(Frame(keys: nil, children: children))
@@ -517,11 +517,25 @@ package enum TrainerJSON {
         return value.sign == .minus ? "-" + decimal : decimal
     }
 
-    private static func wireNumber(_ token: String) -> NSNumber? {
-        if token == "-0" { return NSNumber(value: -0.0) }
-        if let value = Int64(token) { return NSNumber(value: value) }
-        if let value = UInt64(token) { return NSNumber(value: value) }
-        guard let value = Double(token), value.isFinite else { return nil }
-        return NSNumber(value: value)
+    fileprivate enum ReceiptNumber: Sendable {
+        case integer(Int64), unsigned(UInt64), real(Double)
+
+        init?(_ token: String) {
+            if token == "-0" { self = .real(-0.0) }
+            else if let value = Int64(token) { self = .integer(value) }
+            else if let value = UInt64(token) { self = .unsigned(value) }
+            else if let value = Double(token), value.isFinite { self = .real(value) }
+            else { return nil }
+        }
+
+        var foundation: NSNumber {
+            switch self {
+            case .integer(let n): return NSNumber(value: n)
+            case .unsigned(let n): return NSNumber(value: n)
+            case .real(let n): return NSNumber(value: n)
+            }
+        }
     }
+
+    private static func wireNumber(_ token: String) -> NSNumber? { ReceiptNumber(token)?.foundation }
 }

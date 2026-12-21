@@ -56,6 +56,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
     init(dataDirectory: URL) throws {}
     func close() {}
 
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+    }
+
     func dispatch(_ mode: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         let pid = params["pid"] as! pid_t
         let dylib = URL(fileURLWithPath: params["helper"] as! String)

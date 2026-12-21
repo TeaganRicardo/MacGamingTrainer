@@ -40,6 +40,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                                    speedHelper: UUID(uuidString: params["speed"] as! String)!)
     }
 
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+    }
+
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         if command == "bind" {
             try bind(params)

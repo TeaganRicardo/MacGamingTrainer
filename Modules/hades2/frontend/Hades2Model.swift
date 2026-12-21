@@ -446,12 +446,24 @@ final class Hades2TrainerModel: TrainerHostModel {
 
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
         if reply.command == BackendManagementCommand.diagnostics.rawValue,
-           let payload = reply.result, let state = payload["state"] as? [String: Any], state.isEmpty,
+           let payload = reply.result,
            let summary = reply.decodeManagementResult(BackendDiagnosticSummary.self) {
             if reply.isForCurrentTarget {
-                installDiagnostics(summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)), report: reply.result)
+                installDiagnostics(summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)), report: payload)
+            } else { applyStaleBackendPayload(payload) }
+            return true
+        }
+        if reply.command == BackendManagementCommand.loadProfile.rawValue,
+           let payload = reply.result, let metadata = reply.decodeManagementResult(BackendProfileLoadMetadata.self) {
+            let entries = metadata.profiles?.map {
+                TrainerProfileEntry(id: $0.id, name: $0.name, updatedAt: $0.updatedAt,
+                    newerSchemaVersion: $0.newerSchemaVersion, newerPayloadVersion: $0.newerPayloadVersion)
             }
-            else { applyStaleBackendPayload(payload) }
+            if reply.isForCurrentTarget {
+                applyBackendPayload(payload, profileEntries: entries, profileShortcuts: metadata.shortcutPayload(from: payload))
+            } else {
+                applyStaleBackendPayload(payload, profileEntries: entries, profileShortcuts: metadata.shortcutPayload(from: payload))
+            }
             return true
         }
         guard let command = BackendManagementCommand(rawValue: reply.command),
@@ -468,8 +480,9 @@ final class Hades2TrainerModel: TrainerHostModel {
         applyStaleBackendPayload(payload, profileEntries: nil)
     }
 
-    private func applyStaleBackendPayload(_ payload: [String: Any], profileEntries: [TrainerProfileEntry]?) {
-        let patch = Hades2StatePatch(payload, profileEntries: profileEntries)
+    private func applyStaleBackendPayload(_ payload: [String: Any], profileEntries: [TrainerProfileEntry]?,
+                                          profileShortcuts: [String: Any]? = nil) {
+        let patch = Hades2StatePatch(payload, profileEntries: profileEntries, profileShortcuts: profileShortcuts)
         applyDesiredPatch(patch)
         if let receipt = patch.lastAction { presentActionReceipt(receipt) }
         applyManagementPatch(patch)
@@ -493,7 +506,8 @@ final class Hades2TrainerModel: TrainerHostModel {
         applyBackendPayload(payload, profileEntries: nil)
     }
 
-    private func applyBackendPayload(_ payload: [String: Any], profileEntries: [TrainerProfileEntry]?) {
+    private func applyBackendPayload(_ payload: [String: Any], profileEntries: [TrainerProfileEntry]?,
+                                          profileShortcuts: [String: Any]? = nil) {
         if let checks = payload["checks"] as? [[String: Any]] {
             installDiagnostics(checks.compactMap(TrainerDiagnosticCheck.decode), report: payload)
             return
@@ -501,7 +515,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         let generation = (payload["catalogGeneration"] as? String).map(Hades2CatalogGeneration.init)
         let isCatalog = generation != nil && payload["boons"] != nil
         if isCatalog, !boonCatalog.accepts(generation) { return }
-        let patch = Hades2StatePatch(payload, profileEntries: profileEntries)
+        let patch = Hades2StatePatch(payload, profileEntries: profileEntries, profileShortcuts: profileShortcuts)
         // A partial resident update need not repeat connection state. Explicit
         // withdrawal, not the model's previous connection state, rejects echoes.
         let observesRuntime = patch.connected != false && patch.hasCurrentRuntimeObservations != false

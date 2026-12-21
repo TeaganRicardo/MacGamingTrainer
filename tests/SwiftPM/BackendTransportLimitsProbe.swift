@@ -116,6 +116,8 @@ func checkLargeMessageLifecycle(args: [String]) throws {
     var typedEvents: [String] = []
     client.send(limits.command.rawValue, body: .typed(BackendTypedParameters(limits.params)), operation: "typed-inline",
         reply: { reply in
+            check(reply.projectedResult == nil && reply.deferredBody != nil,
+                  "typed Core Save reply eagerly constructed a legacy object")
             let received = reply.result?["received"] as? [String: Any]
             check(reply.result?["fileBacked"] as? Bool == false && reply.result?["calls"] as? Int == 3
                 && Set(received?.keys.map { $0 } ?? []) == ["maxCount", "maxBytes"]
@@ -131,6 +133,8 @@ func checkLargeMessageLifecycle(args: [String]) throws {
         }, completion: { typedEvents.append($0 ? "invalid-sent" : "invalid") })
     client.send(backup.command.rawValue, body: .typed(BackendTypedParameters(backup.params)), operation: "typed-file", timeout: 15,
         reply: { reply in
+            check(reply.projectedResult == nil && reply.deferredBody != nil,
+                  "typed file-backed Core Save reply eagerly constructed a legacy object")
             let received = reply.result?["received"] as? [String: Any]
             check(reply.result?["fileBacked"] as? Bool == true && reply.result?["calls"] as? Int == 4
                 && received?.keys.count == 1 && received?["name"] as? String == large,
