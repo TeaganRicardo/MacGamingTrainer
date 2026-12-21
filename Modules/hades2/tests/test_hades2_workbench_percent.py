@@ -10,7 +10,8 @@ MGT_PLATFORM = "both"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from numeric_catalog_fixtures import worker_preference_sources
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
 
 HARNESS = r"""
 import Foundation
@@ -164,7 +165,7 @@ if __name__ == "__main__":
         main.write_text(HARNESS, encoding="utf-8")
         worker = worker_preference_sources("hades2", "Hades2", directory)
         flags = ["-parse-as-library"]
-        binary = compile_swift_test(
+        binary = build_offline_fixture("hades2_workbench_percent",
             modules=[
                 SwiftModule(SWIFT_CORE_MODULE, (
                     ROOT / "Sources/Core/Input/TrainerPercentField.swift",

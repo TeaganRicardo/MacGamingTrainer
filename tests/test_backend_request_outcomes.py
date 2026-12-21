@@ -6,7 +6,8 @@ import re
 import tempfile
 
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from swift_test_compiler import compile_swift_test, main_actor_entrypoint
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import main_actor_entrypoint
 from generate_game_binding import descriptor_source
 from product_support import load_selection
 
@@ -140,7 +141,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-request-outcomes-") as tmp:
     source = root / "Harness.swift"
     source.write_text("\n".join(declarations) + main_actor_entrypoint(f"let descriptors = [{descriptors}]\n" + HARNESS))
     host = root / "Harness"
-    compile_swift_test(harness_sources=[source], output=host)
+    build_offline_fixture("backend_request_outcomes", harness_sources=[source], output=host)
 
     def outcomes(log):
         return [json.loads(line.split(" RequestOutcome ", 1)[1])

@@ -15,7 +15,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools"), str(Path(__file__).par
 from manifest_contract import HOST_PROTOCOL_VERSION
 from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWatchdogExpired, FixtureWorker, launch_fixture
-from swift_test_compiler import compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
 from hades_save_editor_ui import HARNESS as SAVE_EDITOR_UI, WORKER as SAVE_EDITOR_WORKER
 
 if sys.platform != "darwin":
@@ -4051,7 +4051,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         "worldTerms": world_catalog["terms"],
     }
     binary = folder / "frontend"
-    compile_swift_test(
+    build_offline_fixture("hades_frontend",
         games=("hades",),
         harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",

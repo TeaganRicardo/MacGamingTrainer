@@ -13,7 +13,8 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import load_strings_table  # noqa: E402
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test  # noqa: E402
+from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
+from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule  # noqa: E402
 
 MODULE = ROOT / "Modules/hades2"
 manifest = MODULE / "module.json"
@@ -156,7 +157,7 @@ struct Hades2CheatHarness {
     main_swift = root / "main.swift"
     main_swift.write_text(harness, encoding="utf-8")
     binary = root / "test-hades2-cheats"
-    compile_swift_test(
+    build_offline_fixture("hades2_cheats",
         modules=[
             SwiftModule(
                 SWIFT_CORE_MODULE,

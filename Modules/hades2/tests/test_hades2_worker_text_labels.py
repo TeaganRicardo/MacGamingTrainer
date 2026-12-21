@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
-from swift_test_compiler import compile_swift_test  # noqa: E402
+from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
 
 HARNESS = r'''
 import Foundation
@@ -113,7 +113,7 @@ def main():
         harness = Path(temporary) / "main.swift"
         harness.write_text(HARNESS)
         binary = Path(temporary) / "text-labels"
-        compile_swift_test(modules=[], flags=(), output=binary, harness_sources=[
+        build_offline_fixture("hades2_worker_text_labels", modules=[], flags=(), output=binary, harness_sources=[
             worker / "Hades2TextIndex.swift", worker / "Hades2TextRendering.swift",
             worker / "Hades2RuntimeErrorPresentation.generated.swift",
             runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",

@@ -11,7 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).with_name("fixtures")
 sys.path.insert(0, str(ROOT / "tests"))
-from swift_test_compiler import SWIFT_CORE_MODULE, SwiftModule, compile_swift_test
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
 
 
 MAIN = """import Foundation
@@ -58,7 +59,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-portable-controls-") as temp
     main.write_text(MAIN)
     binary = directory / "hades2-portable-controls"
     # Foundation-only product code for the Linux lane.
-    compile_swift_test(
+    build_offline_fixture("hades2_shortcut_semantics",
         modules=[
             SwiftModule(SWIFT_CORE_MODULE, [
                 ROOT / "Sources/Core/Input/HotkeyChord.swift",

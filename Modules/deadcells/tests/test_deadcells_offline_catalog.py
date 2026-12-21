@@ -13,7 +13,7 @@ WORKER = ROOT / "Modules/deadcells/worker"
 WORKSHOP = WORKER / "Workshop"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from offline_contract import translations_mo  # noqa: E402
-from swift_test_compiler import compile_swift_test  # noqa: E402
+from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
 
 HARNESS = r"""
 import Foundation
@@ -224,7 +224,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
     sources += [WORKER / "DeadCellsJSON.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
                 ROOT / "Sources/Core/Runtime/TrainerJSON.swift"]
     flags = ("-I", ROOT / "Native/LinuxWorker") if sys.platform == "linux" else ()
-    compile_swift_test(modules=[], flags=flags, harness_sources=[main, *sources], output=binary)
+    build_offline_fixture("deadcells_offline_catalog", modules=[], flags=flags, harness_sources=[main, *sources], output=binary)
 
     def read(name, data):
         file = work / name

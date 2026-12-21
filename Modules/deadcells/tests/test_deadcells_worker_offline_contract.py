@@ -11,7 +11,8 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 from build_swift_worker import build_worker  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from package_app import package_app_resources  # noqa: E402
-from swift_test_compiler import compile_swift_test, main_actor_entrypoint, portable_runtime_core_module  # noqa: E402
+from swiftpm_offline_fixture import build_offline_fixture as compile_offline_host  # noqa: E402
+from swift_fixture_layout import main_actor_entrypoint, portable_runtime_core_module  # noqa: E402
 
 
 HOST = r"""
@@ -55,7 +56,7 @@ def build_offline_fixture(root):
     build_worker("deadcells", root / "worker", optimize=False)
     main = root / "main.swift"
     main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
-    compile_swift_test(modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
+    compile_offline_host("deadcells_worker_offline_contract", modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
 
 
 if __name__ == "__main__":

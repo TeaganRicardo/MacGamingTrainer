@@ -1,0 +1,200 @@
+"""Compile offline fixture executables in a private native SwiftPM graph.
+
+The existing driver owns the fixture sources, resources, and runtime. Only the
+build graph is shared: matching indexed libraries are staged into a stable
+package, and SwiftPM owns compiler artifacts and incremental invalidation.
+"""
+from __future__ import annotations
+
+from collections.abc import Sequence
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from swift_fixture_layout import (
+    ROOT,
+    SWIFT_PACKAGE_NAME,
+    SwiftModule,
+    _harness_layout_and_resources,
+)
+
+RUNNER = "TrainerTestHarness"
+CORE_CACHE = ROOT / ".build" / "offline-fixtures"
+WHOLE_MODULE = ("-whole-module-optimization", "-num-threads", str(max(1, min(os.cpu_count() or 4, 8))))
+
+
+def _driver(swiftc: str | None) -> tuple[Path, dict[str, str], str]:
+    env = dict(os.environ)
+    compiler = swiftc or shutil.which("swiftc")
+    if not compiler:
+        raise SystemExit("swiftc required")
+    # Keep the same installation even when the driver was selected explicitly.
+    swift = Path(compiler).absolute().with_name("swift")
+    if not swift.is_file():
+        raise FileNotFoundError(f"No swift package driver beside {compiler}")
+    sdk = ""
+    if sys.platform == "darwin":
+        sdk = env.get("SDKROOT", "")
+        if not sdk or sdk.startswith("/Library/Developer/CommandLineTools/"):
+            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+        env["SDKROOT"] = sdk
+    return swift, env, sdk
+
+
+def _support_flags(flags: Sequence[str]) -> tuple[str, ...]:
+    remaining = iter(flags)
+    kept = []
+    for flag in remaining:
+        if flag in {"-num-threads", "-package-name", "-module-name"}:
+            next(remaining, None)
+        elif flag not in {"-parse-as-library", "-whole-module-optimization", "-enable-testing"}:
+            kept.append(flag)
+    return ("-parse-as-library", *WHOLE_MODULE, "-enable-testing", *kept)
+
+
+def _runner_flags(flags: Sequence[str], count: int) -> tuple[str, ...]:
+    base = tuple(flag for flag in flags if flag != "-whole-module-optimization")
+    return base + (WHOLE_MODULE if count > 1 else ())
+
+
+def _swift_strings(strings: Sequence[str]) -> str:
+    # These values are source names, Swift arguments, or module identifiers,
+    # never shell snippets. Escape Swift interpolation and control characters.
+    def quote(value: str) -> str:
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + '"'
+    return "[" + ", ".join(quote(s) for s in strings) + "]"
+
+
+def _target(name: str, dependencies: Sequence[str], files: Sequence[str], flags: Sequence[str]) -> str:
+    settings = tuple(str(flag) for flag in flags)
+    kind = "executableTarget" if name == RUNNER else "target"
+    target_name = _swift_strings([name])[1:-1]
+    return (
+        f".{kind}(name: {target_name}, dependencies: {_swift_strings(dependencies)}, "
+        f"path: {target_name}, sources: {_swift_strings(files)}, "
+        f"swiftSettings: [.unsafeFlags({_swift_strings(settings)})])"
+    )
+
+
+def _write(path: Path, data: bytes) -> None:
+    # Retain input mtimes when another fixture has exactly the same module.
+    if not path.is_file() or path.read_bytes() != data:
+        path.write_bytes(data)
+
+
+def _stage(folder: Path, sources: Sequence[Path], imports: Sequence[str] = ()) -> list[str]:
+    folder.mkdir(exist_ok=True)
+    prelude = "".join(f"@testable import {module}\n" for module in imports).encode()
+    names = []
+    for source in sources:
+        name = source.name
+        count = 0
+        while name in names:
+            count += 1
+            name = f"{count}_{source.name}"
+        names.append(name)
+        _write(folder / name, prelude + source.read_bytes())
+    for obsolete in folder.glob("*.swift"):
+        if obsolete.name not in names:
+            obsolete.unlink()
+    return names
+
+
+@contextmanager
+def _graph_root(signature: str):
+    if os.environ.get("MGT_SWIFT_TEST_CACHE", "1").strip().lower() in {"0", "false", "no", "off"}:
+        with tempfile.TemporaryDirectory(prefix="mgt-offline-swiftpm-") as case:
+            yield Path(case)
+        return
+    root = CORE_CACHE / signature
+    root.mkdir(parents=True, exist_ok=True)
+    # Only source staging and publishing need serialization. SwiftPM, not this
+    # lock, manages compiler artifacts; the caller exits with a private binary.
+    with (root / ".stage.lock").open("a") as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX)
+        yield root
+
+
+def build_offline_fixture(
+    profile: str,
+    *,
+    harness_sources: Sequence[Path],
+    output: Path,
+    games: Sequence[str] = (),
+    modules: Sequence[SwiftModule] | None = None,
+    flags: Sequence[str] = ("-parse-as-library",),
+    support_flags: Sequence[str] | None = None,
+    swiftc: str | None = None,
+    cwd: Path | None = None,
+) -> Path:
+    """Build an offline executable and place it at the driver's original path."""
+    swift, env, sdk = _driver(swiftc)
+    # This graph only replaces the static fixture path. Source patches, custom
+    # toolchain diagnostics, and alternate checkouts remain outside this batch.
+    if modules is not None and games:
+        raise ValueError("explicit fixture modules replace the game layout")
+    with tempfile.TemporaryDirectory(prefix="mgt-offline-swift-layout-") as tmp:
+        if modules is None:
+            library, resources = _harness_layout_and_resources(games, Path(tmp))
+        else:
+            library, resources = tuple(modules), []
+        library_flags = _support_flags(flags if support_flags is None else support_flags)
+        signature = hashlib.sha256(json.dumps([
+            str(swift), env.get("DEVELOPER_DIR", ""), sdk, sys.platform,
+            # The primary support slice can be shared when different mounted
+            # frontends come and go; SwiftPM treats each other library by name.
+            [[m.name, m.dependencies, [s.name for s in m.sources]] for m in library[:1]],
+            list(map(str, library_flags)),
+            "" if library else profile,
+        ]).encode()).hexdigest()[:20]
+        with _graph_root(signature) as root:
+            package = root / SWIFT_PACKAGE_NAME
+            package.mkdir(exist_ok=True)
+            names = []
+            targets = []
+            for module in library:
+                staged = _stage(package / module.name, module.sources)
+                targets.append(_target(module.name, module.dependencies, staged, library_flags))
+                names.append(module.name)
+            staged = _stage(package / RUNNER, harness_sources, names)
+            targets.append(_target(RUNNER, names, staged, _runner_flags(flags, len(staged))))
+            platform = ""
+            if sdk:
+                # The old standalone compiler used the active host deployment
+                # target, not the shipping App's minimum version.
+                info = json.loads(subprocess.check_output([str(swift.with_name("swiftc")), "-print-target-info"], env=env))
+                triple = info["target"]["triple"]
+                match = re.search(r"apple-macosx([\d.]+)", triple)
+                if match:
+                    platform = f'platforms: [.macOS("{match[1]}")], '
+            manifest = ("// swift-tools-version: 6.1\nimport PackageDescription\n"
+                        f'let package = Package(name: "{SWIFT_PACKAGE_NAME}", {platform}'
+                        f'products: [.executable(name: "{RUNNER}", targets: ["{RUNNER}"])], '
+                        f'targets: [{", ".join(targets)}], swiftLanguageModes: [.v5])\n')
+            _write(package / "Package.swift", manifest.encode())
+            # Keep WMO as the original fixture compiler requested. SwiftBuild
+            # can expect per-file .d outputs even for a whole-module compile.
+            command = [str(swift), "build", "--build-system", "native", "--package-path", str(package),
+                       "--scratch-path", str(root / "build"), "--manifest-cache", "none",
+                       "--configuration", "debug", "--disable-index-store"]
+            if sdk:
+                command += ["--sdk", sdk]
+            subprocess.run([*command, "--product", RUNNER], check=True, env=env, cwd=cwd)
+            output_root = subprocess.check_output([*command, "--show-bin-path"], env=env, cwd=cwd, text=True).strip()
+            output = Path(output)
+            shutil.copy2(Path(output_root) / RUNNER, output)
+        for resource in resources:
+            destination = output.parent / "Modules" / resource["moduleID"] / resource["destination"]
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source = Path(resource["source"])
+            if not destination.exists() or not source.samefile(destination):
+                shutil.copy2(source, destination)
+    return output

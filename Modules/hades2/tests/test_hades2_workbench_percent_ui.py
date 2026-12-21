@@ -13,7 +13,8 @@ FIXTURES = Path(__file__).with_name("fixtures")
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from manifest_contract import HOST_PROTOCOL_VERSION
-from swift_test_compiler import compile_swift_test, harness_layout
+from swiftpm_offline_fixture import build_offline_fixture
+from swift_fixture_layout import harness_layout
 
 WORKER = r"""
 import argparse, json, pathlib, sys, time
@@ -152,7 +153,7 @@ def main():
             tables.mkdir(parents=True, exist_ok=True)
             (tables / locale.name).write_bytes(locale.read_bytes())
         modules = harness_layout(("hades2",), temp / "generated")
-        compile_swift_test(
+        build_offline_fixture("hades2_workbench_percent_ui",
             modules=modules, output=binary, cwd=ROOT,
             harness_sources=[
                 ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",

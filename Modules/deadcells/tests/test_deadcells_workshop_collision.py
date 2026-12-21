@@ -15,7 +15,8 @@ RUNTIME = ROOT / "Sources/Core/Runtime"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from offline_contract import pak  # noqa: E402
 from workshop_cases import check_workshop_goldens, check_workshop_inventory, check_workshop_percent  # noqa: E402
-from swift_test_compiler import SwiftModule, compile_swift_test  # noqa: E402
+from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
+from swift_fixture_layout import SwiftModule  # noqa: E402
 
 HARNESS = r"""
 #if canImport(Darwin)
@@ -155,7 +156,7 @@ def main():
             flags = ["-I", str(ROOT / "Native/LinuxWorker")]
         core = SwiftModule("TrainerCore", (ROOT / "Sources/Core/Input/TrainerPercentField.swift",))
         catalog = MODULE / "frontend/DeadCellsWorkshopCatalog.swift"
-        compile_swift_test(modules=[core], flags=flags, harness_sources=[harness, catalog, *sources], output=binary)
+        build_offline_fixture("deadcells_workshop_collision", modules=[core], flags=flags, harness_sources=[harness, catalog, *sources], output=binary)
 
         document = b'{"sheets":[{"name":"hero","lines":[{"props":{"heroLife":%d}}]}]}'
         source = root / "source.pak"
