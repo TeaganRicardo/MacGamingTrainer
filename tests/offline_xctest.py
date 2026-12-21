@@ -1,5 +1,7 @@
 """Run application-owned Swift contracts as SwiftPM-discovered XCTest cases."""
 
+from __future__ import annotations
+
 from collections.abc import Mapping, Sequence
 import hashlib
 import json

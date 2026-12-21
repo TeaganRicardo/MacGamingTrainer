@@ -41,7 +41,7 @@ the staging lease is held through test execution.
 ## Different test boundaries
 
 - **Independent integration executables:** Host/Worker lifecycle, owned child
-  process transport and recovery, mounted AppKit/VoiceOver, Save installation,
+  process transport and recovery, mounted AppKit/AX, Save installation,
   C-to-Swift scene receipts, and independently generated on-disk artifacts.
   Their original launch, timeout, cleanup, isolation and oracle checks remain.
 - **Not ordinary Swift test cases:** cross-module positive/negative compiler
