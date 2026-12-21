@@ -77,6 +77,7 @@ final class TrainerHotkeyDelivery {
     private struct Binding {
         let action: @MainActor () -> Void
         let hold: TrainerHeldHotkey?
+        var holdEpoch: UInt64 = 0
     }
 
     @MainActor
@@ -144,18 +145,29 @@ final class TrainerHotkeyDelivery {
         bindings.removeValue(forKey: id)
     }
 
+    /// Hard admission loss retires both queued taps and a running repeat.
+    /// Keep the press until key-up so duplicate down edges cannot rearm it.
+    func invalidateHold(_ id: UInt32) {
+        guard bindings[id]?.hold != nil else { return }
+        bindings[id]?.holdEpoch &+= 1
+        presses[id]?.task?.cancel()
+    }
+
     private func press(_ id: UInt32) {
-        guard presses[id] == nil, let hold = bindings[id]?.hold else { return }
+        guard presses[id] == nil, let binding = bindings[id], let hold = binding.hold else { return }
+        let holdEpoch = binding.holdEpoch
         let press = Press()
         presses[id] = press
         let generation = hold.owner()
         DispatchQueue.main.async { [weak self, press] in
             // Even a quick down/up is one tap. If the binding/owner changed
             // before dispatch, do not hand that old press to its replacement.
-            guard let self, self.bindings[id] != nil, hold.owner() == generation else { return }
+            guard let self, self.bindings[id]?.holdEpoch == holdEpoch,
+                  hold.owner() == generation else { return }
             self.send(hold, for: press)
             guard self.presses[id] === press, let generation,
-                  let timing = self.timing(), press.accepted else { return }
+                  let timing = self.timing(), press.accepted,
+                  self.bindings[id]?.holdEpoch == holdEpoch else { return }
             press.task = Task { @MainActor [weak self, weak press] in
                 do {
                     try await Task.sleep(for: timing.delay)
@@ -251,6 +263,10 @@ private final class TrainerGlobalHotkeyRegistry {
         return (id, noErr)
     }
 
+    func invalidateHolds(_ ids: [UInt32]) {
+        for id in ids { delivery.invalidateHold(id) }
+    }
+
     func unregister(_ ids: [UInt32]) {
         for id in ids {
             if let reference = references.removeValue(forKey: id) { UnregisterEventHotKey(reference) }
@@ -287,6 +303,11 @@ package final class GlobalHotkeys {
     package func register(_ bindings: [HotkeyBinding]) -> TrainerHotkeyRegistrationFailure? {
         self.bindings = bindings
         return updateRegistration()
+    }
+
+    /// Use for a hard availability transition, not ordinary transport busy.
+    package func invalidateHeldPresses() {
+        registry.invalidateHolds(registeredIDs)
     }
 
     fileprivate func unregister() {

@@ -6,7 +6,12 @@ import TrainerCore
 
 @Observable
 final class HadesModel: TrainerHostModel {
-    private(set) var connected = false { didSet { projectRequests() } }
+    private(set) var connected = false {
+        didSet {
+            if connected != oldValue, !canEditIntent { hotkeys.invalidateHeldPresses() }
+            projectRequests()
+        }
+    }
     private(set) var pid: Int32?
     private(set) var version = ""
     private(set) var status = "disconnected"
@@ -481,9 +486,11 @@ final class HadesModel: TrainerHostModel {
     }
 
     private func receiveStatus(_ status: TrainerBackendStatus, previous: TrainerBackendStatus) {
+        let speedWasAdmitted = canEditIntent
         backendStatus = status
         backendAccess = BackendAccess(status)
         busy = status.busy
+        if speedWasAdmitted, !canEditIntent { hotkeys.invalidateHeldPresses() }
         projectRequests()
         // Core preserves the uncertainty error through later independent reads.
         // Only a new failure should clear the observations those reads restore.
