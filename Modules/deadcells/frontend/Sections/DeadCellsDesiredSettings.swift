@@ -135,7 +135,7 @@ extension DeadCellsModel {
     }
 
     private func normalizedMultiplier(_ value: Double) -> Double {
-        (value * 100).rounded() / 100
+        Double(String(format: "%.2f", value)) ?? value
     }
 
     func liveValue(_ field: String) -> Double? {
