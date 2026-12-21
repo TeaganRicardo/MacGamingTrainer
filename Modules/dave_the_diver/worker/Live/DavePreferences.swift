@@ -30,9 +30,10 @@ struct DavePreferences: Equatable {
     }
 
     private static func rate(_ raw: Any?) -> Float? {
-        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              (0.1...5).contains(number.doubleValue) else { return nil }
-        return number.floatValue
+        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let value = number.floatValue
+        guard (0.1...5).contains(number.doubleValue), (Float(0.1)...Float(5)).contains(value) else { return nil }
+        return value
     }
 
     func setting(_ command: SelectedWorkerCommand, _ params: [String: Any]) throws -> Self? {
