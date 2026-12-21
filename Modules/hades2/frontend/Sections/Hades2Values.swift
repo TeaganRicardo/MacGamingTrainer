@@ -164,8 +164,14 @@ extension Hades2TrainerModel {
         let max: Double
         let integer: Bool
     }
-    static func readback(_ stat: String, measurement: String?, locked: Bool = false) -> TrainerValueReadback {
-        if Hades2TrainerModel.relativeStats.contains(stat) { return .target(measured: measurement) }
+    /// A field with no current value has no usable report, whatever its source.
+    /// A relative stat keeps its target label while either half is reported.
+    static func readback(_ stat: String, measurement: String?, locked: Bool = false,
+                         observed: Bool = true) -> TrainerValueReadback {
+        if Hades2TrainerModel.relativeStats.contains(stat) {
+            return observed || measurement != nil ? .target(measured: measurement) : .unavailable
+        }
+        guard observed else { return .unavailable }
         switch stat {
         case "chargeSpeed", "enemyHealth", "enemyDamage", "manaCost", "crit", "manaRegen", "attackRange", "specialRange":
             return .setting
@@ -175,6 +181,22 @@ extension Hades2TrainerModel {
             return locked ? .setting : .coefficient
         default: return .sample
         }
+    }
+
+    /// The independent game percentage of a measured stat, as the card reads it.
+    func statMeasurement(_ stat: String) -> String? {
+        guard connected, Self.relativeStats.contains(stat) else { return nil }
+        return values.observedStatPercents[stat].map { Hades2DraftText.compactNumber($0) + "%" }
+    }
+
+    func statReadback(_ stat: String) -> TrainerValueReadback {
+        Self.readback(stat, measurement: statMeasurement(stat), locked: isStatLocked(stat),
+                      observed: connected && statValue(stat) != nil)
+    }
+
+    /// A game sample needs a current value; a missing or withdrawn one is not a sample.
+    func sampleReadback(observed: Bool) -> TrainerValueReadback {
+        connected && observed ? .sample : .unavailable
     }
 
     static let relativeStats = Hades2WorkbenchPercent.measuredStats
