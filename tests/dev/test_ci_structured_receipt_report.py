@@ -17,6 +17,7 @@ from ci_structured_receipt_report import (
     matchup,
     normalize_receipt,
     normalize_watchdog_lines,
+    read_download,
     unpack,
     watchdog,
 )
@@ -278,6 +279,21 @@ class Checks(unittest.TestCase):
         with self.assertRaisesRegex(NotEquivalent, "do not exhaust a common scheduled matrix"):
             matchup("macos", PR, RUN, MAIN_RUN, APIs(missing_lane=True))
 
+    def test_live_transport_read_is_bounded_then_terminates(self):
+        command = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'x' * 1_000_000)"]
+        with self.assertRaisesRegex(NotEquivalent, "download exceeds"):
+            read_download(command, limit=64)
+        self.assertEqual(read_download([sys.executable, "-c", "print('ok')"], limit=16), b"ok\n")
+
+    def test_api_known_oversize_refused_before_fetch(self):
+        api = APIs()
+        route = f"actions/runs/{RUN}/artifacts?per_page=100"
+        bad = api.data_by_url[route]["artifacts"][0]
+        bad["size_in_bytes"] = LIMIT * 2
+        api.archives.pop(bad["id"])
+        with self.assertRaisesRegex(NotEquivalent, "archive size"):
+            matchup("macos", PR, RUN, MAIN_RUN, api)
+
     def test_service_digest_and_bounded_member(self):
         raw, metadata = artifact(b'{"schema":1}')
         self.assertEqual(unpack(raw, metadata), {"schema": 1})
@@ -291,6 +307,16 @@ class Checks(unittest.TestCase):
             unpack(*artifact(b" " * (LIMIT + 1)))
         with self.assertRaisesRegex(NotEquivalent, "duplicate JSON"):
             unpack(*artifact(b'{"schema":1,"schema":2}'))
+
+    def test_corrupt_deflate_is_a_rejection_even_with_matching_digest(self):
+        valid, metadata = artifact(b'{"schema":1}')
+        damaged = bytearray(valid)
+        # Set the first DEFLATE block type to the reserved value. The zip file
+        # and service metadata can still be syntactically valid.
+        damaged[30 + len(PAYLOAD)] = 7
+        metadata["digest"] = f"sha256:{sha256(damaged).hexdigest()}"
+        with self.assertRaisesRegex(NotEquivalent, "malformed compressed receipt"):
+            unpack(bytes(damaged), metadata)
 
     def test_missing_outcomes_are_not_normalized_as_success(self):
         good = receipt()

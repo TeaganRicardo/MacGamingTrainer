@@ -19,7 +19,9 @@ import re
 import stat
 import subprocess
 import tempfile
-from zipfile import BadZipFile, ZipFile
+from threading import Event, Timer
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
+from zlib import error as DeflateError
 
 import ci_test_reuse_report as history
 
@@ -46,13 +48,23 @@ def unique_fields(pairs):
     return result
 
 
-def unpack(archive, artifact):
+def artifact_envelope(artifact):
+    size, digest = artifact["size_in_bytes"], artifact["digest"]
     require(
         artifact["expired"] is False
-        and type(artifact["size_in_bytes"]) is int
-        and 0 < len(archive) == artifact["size_in_bytes"] <= ZIP_LIMIT
-        and artifact["digest"] == f"sha256:{sha256(archive).hexdigest()}",
+        and type(size) is int
+        and 0 < size <= ZIP_LIMIT
+        and isinstance(digest, str)
+        and re.fullmatch(r"sha256:[0-9a-f]{64}", digest),
         "receipt archive size, expiry or service digest is invalid",
+    )
+
+
+def unpack(archive, artifact):
+    artifact_envelope(artifact)
+    require(
+        len(archive) == artifact["size_in_bytes"] and artifact["digest"] == f"sha256:{sha256(archive).hexdigest()}",
+        "receipt archive size or service digest differs",
     )
     with ZipFile(BytesIO(archive)) as container:
         entries = container.infolist()
@@ -63,11 +75,15 @@ def unpack(archive, artifact):
             and not item.is_dir()
             and stat.S_IFMT(item.external_attr >> 16) in (0, stat.S_IFREG)
             and 0 < item.file_size <= LIMIT
-            and not item.flag_bits & 1,
+            and not item.flag_bits & 1
+            and item.compress_type in (ZIP_STORED, ZIP_DEFLATED),
             "unexpected archive member",
         )
-        with container.open(item) as stream:
-            data = stream.read(LIMIT + 1)
+        try:
+            with container.open(item) as stream:
+                data = stream.read(LIMIT + 1)
+        except (BadZipFile, DeflateError) as error:
+            raise history.NotEquivalent("malformed compressed receipt member") from error
         require(len(data) == item.file_size, "receipt payload length differs")
     return json.loads(data, object_pairs_hook=unique_fields)
 
@@ -323,6 +339,35 @@ def normalize_receipt(receipt, run, job, platform, ref, checkout, raw, gh, numbe
     }
 
 
+def read_download(command, *, limit=ZIP_LIMIT, timeout=60):
+    """Cap transport bytes before allocating or caching the ZIP."""
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0) as proc:
+        expired = Event()
+
+        def stop():
+            expired.set()
+            proc.kill()
+
+        timer = Timer(timeout, stop)
+        timer.start()
+        try:
+            assert proc.stdout is not None
+            data = bytearray()
+            while len(data) <= limit:
+                chunk = proc.stdout.read(limit + 1 - len(data))
+                if not chunk:
+                    break
+                data.extend(chunk)
+            if len(data) > limit:
+                proc.kill()
+                raise history.NotEquivalent("receipt download exceeds its size limit")
+            status = proc.wait()
+        finally:
+            timer.cancel()
+        require(not expired.is_set() and status == 0 and data, "receipt download failed or timed out")
+        return bytes(data)
+
+
 class GitHub(history.GitHub):
     @cache
     def data(self, path):
@@ -344,13 +389,9 @@ class GitHub(history.GitHub):
         require(type(artifact_id) is int and artifact_id > 0, "invalid GitHub artifact ID")
         path = self.cache / f"artifact-{artifact_id}.zip"
         if not path.exists() and not self.offline:
-            data = subprocess.run(
-                ["gh", "api", "--allow-escape-sequences", f"repos/{REPO}/actions/artifacts/{artifact_id}/zip"],
-                capture_output=True,
-                check=True,
-                timeout=60,
-            ).stdout
-            require(0 < len(data) <= ZIP_LIMIT, "downloaded archive exceeds its size limit")
+            data = read_download(
+                ["gh", "api", "--allow-escape-sequences", f"repos/{REPO}/actions/artifacts/{artifact_id}/zip"]
+            )
             path.write_bytes(data)
         with path.open("rb") as stream:
             return stream.read(ZIP_LIMIT + 1)
@@ -417,6 +458,7 @@ def verify_run(platform, run_id, number, gh):
             history.instant(value, name) for value in (artifact["created_at"], job["started_at"], job["completed_at"])
         )
         require(start <= at <= end, "artifact upload lies outside its job")
+        artifact_envelope(artifact)
         receipt = unpack(gh.archive(artifact["id"]), artifact)
         proof = normalize_receipt(receipt, run, job, platform, ref, checkout, gh.log(job["id"]), gh, number)
         seen.append((name, job["id"], artifact["id"], proof))
