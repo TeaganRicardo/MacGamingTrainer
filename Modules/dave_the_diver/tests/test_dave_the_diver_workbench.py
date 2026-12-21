@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -18,6 +17,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from manifest_contract import HOST_PROTOCOL_VERSION
 from numeric_catalog_fixtures import swift_enum_cases, verify_readback_inventory
+from offline_xctest import run_offline_xctest
 from swiftpm_offline_fixture import build_offline_fixture
 from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
 
@@ -30,40 +30,44 @@ def portable_numeric():
     verify_readback_inventory(MODULE, values=dave - {"gameSpeed"})
     with tempfile.TemporaryDirectory(prefix="mgt-dave-numeric-") as temp:
         directory = Path(temp)
-        main = directory / "main.swift"
+        main = directory / "DaveNumericTests.swift"
         main.write_text("""
-            @main struct Check {
-                static func main() throws {
-                    try DaveNumericFixture.verify(matrixPath: CommandLine.arguments[1])
+            import Foundation
+            import XCTest
+
+            final class FixtureContracts: XCTestCase {
+                func testNumericMatrix() throws {
+                    let env = ProcessInfo.processInfo.environment
+                    try DaveNumericFixture.verify(matrixPath: XCTUnwrap(env["MGT_XCTEST_MATRIX"]))
                     do {
-                        try DaveNumericFixture.verify(matrixPath: CommandLine.arguments[2])
-                        fatalError("missing battery row went unnoticed")
+                        try DaveNumericFixture.verify(matrixPath: XCTUnwrap(env["MGT_XCTEST_MISSING"]))
+                        XCTFail("missing battery row went unnoticed")
                     } catch PercentMatrixMismatch.inventory("dave_the_diver", let ids) where ids == ["battery"] {}
                     do {
-                        try DaveNumericFixture.verify(matrixPath: CommandLine.arguments[3])
-                        fatalError("wrong battery unit went unnoticed")
+                        try DaveNumericFixture.verify(matrixPath: XCTUnwrap(env["MGT_XCTEST_WRONG"]))
+                        XCTFail("wrong battery unit went unnoticed")
                     } catch PercentMatrixMismatch.encoding("dave_the_diver.battery") {}
                 }
             }
         """)
-        binary = build_offline_fixture("dave_the_diver_workbench_portable",
-            modules=[SwiftModule(SWIFT_CORE_MODULE, (ROOT / "Sources/Core/Input/TrainerPercentField.swift",))],
-            harness_sources=[main, EXPECTATIONS, MODULE / "frontend/Services/DaveWorkbenchPercent.swift",
-                             MODULE / "tests/fixtures/DaveNumericFixture.swift"],
-            output=directory / "DaveNumeric",
-        )
         matrix = MATRIX.read_text().splitlines(keepends=True)
         battery = next(row for row in matrix if row.startswith("dave_the_diver\tworkbench\tbattery\t"))
         missing = directory / "missing.tsv"
         missing.write_text("".join(row for row in matrix if row != battery))
         wrong = directory / "wrong.tsv"
         wrong.write_text("".join(row.replace("\tpercentage\t", "\tfactor\t") if row == battery else row for row in matrix))
-        subprocess.run([binary, MATRIX, missing, wrong], check=True)
+        run_offline_xctest("dave_the_diver_workbench_portable",
+            modules=[SwiftModule(SWIFT_CORE_MODULE, (ROOT / "Sources/Core/Input/TrainerPercentField.swift",))],
+            test_sources=[main, EXPECTATIONS, MODULE / "frontend/Services/DaveWorkbenchPercent.swift",
+                          MODULE / "tests/fixtures/DaveNumericFixture.swift"],
+            methods=["testNumericMatrix"],
+            inputs={"MATRIX": MATRIX, "MISSING": missing, "WRONG": wrong},
+        )
         print("dave_portable_numeric_ok: 30 classified values, 8 percent definitions")
 
 
+portable_numeric()
 if sys.platform != "darwin" or "--portable" in sys.argv:
-    portable_numeric()
     raise SystemExit(0)
 
 

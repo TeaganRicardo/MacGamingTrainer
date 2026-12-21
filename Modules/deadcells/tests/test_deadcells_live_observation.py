@@ -4,6 +4,8 @@ Hand-transcribed from the versioned overlay contract (fields.py) and the
 adapter's live payload shape; no legacy Dead Cells backend module is imported.
 The portable lane drives decoded CastleDB tables; macOS also reads a PAK."""
 
+MGT_PLATFORM = "both"
+
 import json
 from pathlib import Path
 import struct
@@ -17,29 +19,13 @@ WORKER = ROOT / "Modules/deadcells/worker"
 WORKSHOP = WORKER / "Workshop"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from offline_contract import translations_mo  # noqa: E402
+from offline_xctest import run_offline_xctest  # noqa: E402
 from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
 
-HARNESS = r"""
+PROJECTION = r"""
 import Foundation
 
-func emit(_ object: Any) {
-    let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-    print(String(decoding: data, as: UTF8.self))
-}
-
-let input = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String: Any]
-do {
-    let catalog: DeadCellsLiveCatalog
-    if let raw = input["catalog"] as? [String: Any] {
-        catalog = DeadCellsLiveCatalog(rows: raw["rows"] as! DeadCellsLiveCatalog.Rows,
-                                       names: raw["names"] as! DeadCellsLiveCatalog.Languages)
-    } else {
-        #if os(macOS)
-        catalog = try DeadCellsLiveCatalog.read(URL(fileURLWithPath: input["pak"] as! String))
-        #else
-        fatalError("The portable fixture takes decoded CastleDB tables.")
-        #endif
-    }
+func projectObservation(_ input: [String: Any], catalog: DeadCellsLiveCatalog) -> [String: Any] {
     let pid = Int32(input["pid"] as! Int)
     var presenter = DeadCellsLivePresenter()
     var steps = [[String: Any]]()
@@ -73,12 +59,98 @@ do {
         DeadCellsLiveFields.areaKills.kind.rawValue, DeadCellsLiveFields.areaKills.minimum!.json,
         DeadCellsLiveFields.areaKills.maximum!.json,
     ]
-    emit(["fields": fields, "areaKills": areaKills, "editable": DeadCellsLiveFields.editableFields.sorted(),
-          "steps": steps])
+    return ["fields": fields, "areaKills": areaKills, "editable": DeadCellsLiveFields.editableFields.sorted(),
+            "steps": steps]
+}
+"""
+
+
+ARCHIVE_HARNESS = PROJECTION + r"""
+func emit(_ object: Any) {
+    let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    print(String(decoding: data, as: UTF8.self))
+}
+
+let input = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String: Any]
+do {
+    let catalog: DeadCellsLiveCatalog
+    if let raw = input["catalog"] as? [String: Any] {
+        catalog = DeadCellsLiveCatalog(rows: raw["rows"] as! DeadCellsLiveCatalog.Rows,
+                                       names: raw["names"] as! DeadCellsLiveCatalog.Languages)
+    } else {
+        #if os(macOS)
+        catalog = try DeadCellsLiveCatalog.read(URL(fileURLWithPath: input["pak"] as! String))
+        #else
+        fatalError("The portable fixture takes decoded CastleDB tables.")
+        #endif
+    }
+    emit(projectObservation(input, catalog: catalog))
 } catch {
     emit(["error": String(describing: error)])
 }
 """
+
+
+NATIVE_CASES = PROJECTION + r"""
+import XCTest
+
+final class FixtureContracts: XCTestCase {
+    private func report(_ name: String) throws -> ([String: Any], [String: Any]) {
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_DIRECTORY"])
+        let home = URL(fileURLWithPath: path, isDirectory: true)
+        func read(_ suffix: String) throws -> [String: Any] {
+            let bytes = try Data(contentsOf: home.appendingPathComponent(name + suffix + ".json"))
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        }
+
+        let input = try read("")
+        let raw = try XCTUnwrap(input["catalog"] as? [String: Any])
+        let rows = try XCTUnwrap(raw["rows"] as? DeadCellsLiveCatalog.Rows)
+        let names = try XCTUnwrap(raw["names"] as? DeadCellsLiveCatalog.Languages)
+        let actual = projectObservation(input, catalog: DeadCellsLiveCatalog(rows: rows, names: names))
+        try encoded(actual).write(to: home.appendingPathComponent(name + ".result.json"))
+        return (actual, try read(".expected"))
+    }
+
+    private func encoded(_ value: Any) throws -> Data {
+        try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+    }
+
+    func testInMemoryObservationProjection() throws {
+        let (actual, expected) = try report("tables")
+        for key in ["fields", "areaKills", "editable"] {
+            XCTAssertEqual(try encoded(XCTUnwrap(actual[key])), try encoded(XCTUnwrap(expected[key])), key)
+        }
+        let steps = try XCTUnwrap(actual["steps"] as? [[String: Any]])
+        XCTAssertEqual(steps.count, try XCTUnwrap(expected["stepCount"] as? Int))
+        let rejected = ["observation": NSNull(), "payload": NSNull()]
+        for (offset, step) in steps.enumerated().dropFirst(try XCTUnwrap(expected["firstRejected"] as? Int)) {
+            XCTAssertEqual(try encoded(step), try encoded(rejected), "rejected input \(offset)")
+        }
+    }
+
+    func testDeduplicatedAffixProjection() throws {
+        let (actual, expected) = try report("dedup-affixes")
+        let steps = try XCTUnwrap(actual["steps"] as? [[String: Any]])
+        XCTAssertEqual(steps.count, 1)
+        let payload = try XCTUnwrap(steps.first?["payload"] as? [String: Any])
+        let table = try XCTUnwrap(payload["compatibleAffixChoices"] as? [String: [String: Any]])
+        let equipment = try XCTUnwrap(payload["equipment"] as? [[String: Any]])
+        let expectedOrders = try XCTUnwrap(expected["orders"] as? [[String]])
+        let expectedChoices = try XCTUnwrap(expected["choices"] as? [String: [String: Any]])
+        XCTAssertEqual(Set(table.keys), Set(expectedOrders.flatMap { $0 }))
+        XCTAssertEqual(try equipment.map { try XCTUnwrap($0["slot"] as? String) },
+                       try XCTUnwrap(expected["slots"] as? [String]))
+        XCTAssertEqual(equipment.count, expectedOrders.count)
+        for (item, order) in zip(equipment, expectedOrders) {
+            let keys = try XCTUnwrap(item["compatibleAffixes"] as? [String])
+            XCTAssertEqual(try encoded(keys.map { try XCTUnwrap(table[$0]) }),
+                           try encoded(order.map { try XCTUnwrap(expectedChoices[$0]) }))
+        }
+    }
+}
+"""
+
 
 # Hand-transcribed overlay field contract: (id, category, kind, minimum, maximum).
 FIELDS = [
@@ -417,7 +489,7 @@ def expected_payload(wardrobe=True, head="BaseFlame"):
     return payload
 
 
-def check_affix_descriptor_deduplication(binary, work):
+def affix_descriptor_fixture():
     ids = [f"Affix{ordinal}" for ordinal in range(60)]
     en = {key: "Fixture effect " * 9 + key for key in ids}
     zh = {key: "测试词条效果" * 10 + key for key in ids}
@@ -435,13 +507,19 @@ def check_affix_descriptor_deduplication(binary, work):
         },
         "steps": [{"sequence": 7, "receipt": wire(trailing=trailing)}],
     }
-    step, = run(binary, work, "dedup-affixes", fixture)["steps"]
+    slots = ["weapon1", "weapon2", "skill1", "skill2", "amulet"]
+    return fixture, {"orders": orders, "choices": choices, "slots": slots}
+
+
+def check_affix_descriptor_deduplication(result, expected):
+    orders, choices = expected["orders"], expected["choices"]
+    step, = result["steps"]
     live = step["payload"]
     table = live["compatibleAffixChoices"]
     assert set(table) == {key for order in orders for key in order}, table
-    slots = ["weapon1", "weapon2", "skill1", "skill2", "amulet"]
-    assert [item["slot"] for item in live["equipment"]] == slots
-    for item, order in zip(live["equipment"], orders, strict=True):
+    assert [item["slot"] for item in live["equipment"]] == expected["slots"]
+    assert len(live["equipment"]) == len(orders)
+    for item, order in zip(live["equipment"], orders):
         assert [table[key] for key in item["compatibleAffixes"]] == [choices[key] for key in order]
 
     expanded = {**live, "equipment": [
@@ -482,7 +560,7 @@ def run(binary, work, name, document):
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as path:
     work = Path(path)
     main = work / "main.swift"
-    main.write_text(HARNESS)
+    main.write_text(ARCHIVE_HARNESS)
     binary = work / "observation"
     sources = [
         WORKER / "DeadCellsLiveFields.swift", WORKER / "DeadCellsLiveObservation.swift",
@@ -491,17 +569,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
         ROOT / "Sources/Core/Runtime/BackendWire.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         ROOT / "Sources/Backend/WorkerAdapter.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
     ]
-    if sys.platform == "darwin":
-        sources += [WORKSHOP / name for name in (
-            "DeadCellsCatalogArchive.swift", "DeadCellsLocalization.swift", "DeadCellsPak.swift",
-            "CastleDatabase.swift", "WorkshopRule.swift",
-        )]
-        sources += [WORKER / "DeadCellsJSON.swift"]
-    build_offline_fixture("deadcells_observation_decoder", modules=[], flags=(),
-                          harness_sources=[main, *sources], output=binary)
-
-    check_affix_descriptor_deduplication(binary, work)
-
     def catalog_document(steps, **catalog):
         return {"pid": 1234, "catalog": {"rows": rows, "names": names} if not catalog else catalog,
                 "steps": steps}
@@ -571,7 +638,24 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
         {"sequence": 13, "receipt": wire(sequence=13, trailing=["-", "junk", *TRAILING[2:]])},
         {"sequence": 13, "receipt": wire(sequence=13, trailing=["-", "3", *TRAILING[2:]])},
     ]
-    result = run(binary, work, "tables", catalog_document(steps))
+    cases = {
+        "tables": (catalog_document(steps), {
+            "fields": [list(row) for row in FIELDS], "areaKills": ["areaKills", "world", "integer", 0, 2147483647],
+            "editable": sorted(EDITABLE), "stepCount": len(steps), "firstRejected": 14,
+        }),
+        "dedup-affixes": affix_descriptor_fixture(),
+    }
+    for name, (fixture, expected) in cases.items():
+        (work / f"{name}.json").write_text(json.dumps(fixture))
+        (work / f"{name}.expected.json").write_text(json.dumps(expected))
+    tests = work / "ObservationProjectionTests.swift"
+    tests.write_text(NATIVE_CASES)
+    run_offline_xctest("deadcells_observation_projection",
+                      methods=["testInMemoryObservationProjection", "testDeduplicatedAffixProjection"],
+                      test_sources=[*sources, tests], inputs={"DIRECTORY": work})
+    check_affix_descriptor_deduplication(json.loads((work / "dedup-affixes.result.json").read_bytes()),
+                                        cases["dedup-affixes"][1])
+    result = json.loads((work / "tables.result.json").read_bytes())
     assert "error" not in result, result
     assert result["fields"] == [list(field) for field in FIELDS]
     assert result["areaKills"] == ["areaKills", "world", "integer", 0, 2147483647]
@@ -620,6 +704,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
         assert invalid == {"observation": None, "payload": None}, invalid
 
     if sys.platform == "darwin":
+        # Keep the actual PAK decoding/verification in the original 20-second
+        # executable invocation, separate from the native in-memory vectors.
+        archive_sources = sources + [WORKSHOP / name for name in (
+            "DeadCellsCatalogArchive.swift", "DeadCellsLocalization.swift", "DeadCellsPak.swift",
+            "CastleDatabase.swift", "WorkshopRule.swift",
+        )] + [WORKER / "DeadCellsJSON.swift"]
+        build_offline_fixture("deadcells_observation_decoder", modules=[], flags=(),
+                              harness_sources=[main, *archive_sources], output=binary)
         for version in (0, 1):
             file = work / f"catalog-v{version}.pak"
             file.write_bytes(archive(rows, names, version))

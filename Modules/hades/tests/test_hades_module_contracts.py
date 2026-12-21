@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+MGT_PLATFORM = "both"
+
 import json
 from pathlib import Path
 import sys

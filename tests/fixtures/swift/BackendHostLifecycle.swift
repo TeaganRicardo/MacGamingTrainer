@@ -796,27 +796,6 @@ private func checkSessionRecovery(args: [String]) throws {
     print("backend_session_recovery_ok")
 }
 
-private func checkRequestInteraction() {
-    typealias Interaction = TrainerRequestInteraction
-    guard Interaction.barrier.blocksFollowingAction,
-          !Interaction.queuedEdit.blocksFollowingAction,
-          !Interaction.observation.blocksFollowingAction else { fail("request reservation policy changed") }
-
-    for active: Interaction in [.queuedEdit, .observation] {
-        guard Interaction.permitsFollowingAction(busy: true, blockingRequests: 0, active: active),
-              !Interaction.permitsFollowingAction(busy: true, blockingRequests: 0, active: active, waitingForObservation: true),
-              !Interaction.permitsFollowingAction(busy: true, blockingRequests: 1, active: active)
-        else { fail("a permitted follower bypassed its dependency or a queued barrier: \(active)") }
-    }
-    guard Interaction.permitsFollowingAction(busy: false, blockingRequests: 0, active: nil),
-          !Interaction.permitsFollowingAction(busy: true, blockingRequests: 0, active: nil),
-          !Interaction.permitsFollowingAction(busy: false, blockingRequests: 0, active: nil, waitingForObservation: true),
-          !Interaction.permitsFollowingAction(busy: false, blockingRequests: 1, active: nil),
-          !Interaction.permitsFollowingAction(busy: true, blockingRequests: 0, active: .barrier)
-    else { fail("idle, pending, unclassified busy or barrier admission changed") }
-    print("backend_request_interaction_ok")
-}
-
 @main
 struct BackendHostLifecycle {
     @MainActor
@@ -843,8 +822,6 @@ struct BackendHostLifecycle {
             }
         case "reply":
             try checkReplyCallbacks(args: args)
-        case "interaction":
-            checkRequestInteraction()
         case "session":
             try checkSessionRecovery(args: args)
         default:

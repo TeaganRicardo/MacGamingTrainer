@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+MGT_PLATFORM = "both"
+
 import json
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 
@@ -13,7 +14,7 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import load_strings_table  # noqa: E402
-from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
+from offline_xctest import run_offline_xctest  # noqa: E402
 from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule  # noqa: E402
 
 MODULE = ROOT / "Modules/hades2"
@@ -88,6 +89,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-cheat-swift-") as td:
     hades2_catalog_json.write_text(json.dumps({"definitions": published, "labels": labels}), encoding="utf-8")
     harness = """
 import Foundation
+import XCTest
 import TrainerCore
 import Hades2CheatsFixture
 
@@ -103,33 +105,28 @@ struct Corpus: Decodable {
 
 enum Shortcut: String { case applyWorldExit }
 
-func check(_ condition: @autoclosure () -> Bool, _ message: String) {
-    if !condition() { fputs("Assertion failed: \\(message)\\n", stderr); exit(1) }
-}
-
-@main
-struct Hades2CheatHarness {
-    static func main() throws {
-        check(Hades2CheatCatalog.catalog.validationErrors().isEmpty, "Hades2 catalog reported validation errors")
-        check(Hades2CheatCatalog.catalog.resolveID("godMode") == "invincibility", "Hades2 godMode alias did not resolve")
-        check(Hades2CheatCatalog.catalog.resolveID("applyNextRoomReward") == "applyWorldExit", "Hades2 applyNextRoomReward alias did not resolve")
-        check(Hades2CheatCatalog.catalog.resolveShortcutID("applyNextRoomReward") == "applyWorldExit", "Hades2 applyNextRoomReward shortcut alias did not resolve")
-        check(Hades2CheatCatalog.catalog.resolveID("gardenQoL") == nil, "Hades2 retired gardenQoL resolved")
-        check(Hades2CheatCatalog.catalog.resolveID("damageEnabled") == nil, "Hades2 retired damageEnabled resolved")
-        let data2 = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
+final class FixtureContracts: XCTestCase {
+    func testPublishedCatalog() throws {
+        XCTAssertTrue(Hades2CheatCatalog.catalog.validationErrors().isEmpty, "Hades2 catalog reported validation errors")
+        XCTAssertTrue(Hades2CheatCatalog.catalog.resolveID("godMode") == "invincibility", "Hades2 godMode alias did not resolve")
+        XCTAssertTrue(Hades2CheatCatalog.catalog.resolveID("applyNextRoomReward") == "applyWorldExit", "Hades2 applyNextRoomReward alias did not resolve")
+        XCTAssertTrue(Hades2CheatCatalog.catalog.resolveShortcutID("applyNextRoomReward") == "applyWorldExit", "Hades2 applyNextRoomReward shortcut alias did not resolve")
+        XCTAssertTrue(Hades2CheatCatalog.catalog.resolveID("gardenQoL") == nil, "Hades2 retired gardenQoL resolved")
+        XCTAssertTrue(Hades2CheatCatalog.catalog.resolveID("damageEnabled") == nil, "Hades2 retired damageEnabled resolved")
+        let data2 = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_CATALOG"])))
         let expected = try JSONDecoder().decode(Corpus.self, from: data2)
-        check(expected.definitions.count == Hades2CheatCatalog.catalog.definitions.count, "hades2 cheat definition count drifted")
+        XCTAssertTrue(expected.definitions.count == Hades2CheatCatalog.catalog.definitions.count, "hades2 cheat definition count drifted")
         for (published, sw) in zip(expected.definitions, Hades2CheatCatalog.catalog.definitions) {
-            check(published.id == sw.id, "hades2 id drifted: \\(published.id) vs \\(sw.id)")
-            check(published.kind == sw.kind.rawValue, "hades2 kind drifted for \\(published.id)")
-            check(published.action.command == sw.action.command, "hades2 command drifted for \\(published.id)")
-            check(published.action.valueParam == sw.action.valueParam, "hades2 valueParam drifted for \\(published.id)")
-            check(published.shortcutId == sw.shortcutID, "hades2 shortcutID drifted for \\(published.id)")
-            check((published.aliases ?? []) == sw.aliases, "hades2 aliases drifted for \\(published.id)")
+            XCTAssertTrue(published.id == sw.id, "hades2 id drifted: \\(published.id) vs \\(sw.id)")
+            XCTAssertTrue(published.kind == sw.kind.rawValue, "hades2 kind drifted for \\(published.id)")
+            XCTAssertTrue(published.action.command == sw.action.command, "hades2 command drifted for \\(published.id)")
+            XCTAssertTrue(published.action.valueParam == sw.action.valueParam, "hades2 valueParam drifted for \\(published.id)")
+            XCTAssertTrue(published.shortcutId == sw.shortcutID, "hades2 shortcutID drifted for \\(published.id)")
+            XCTAssertTrue((published.aliases ?? []) == sw.aliases, "hades2 aliases drifted for \\(published.id)")
             for key in [sw.label.rawKey, sw.help?.rawKey].compactMap({ $0 }) {
                 for (language, table) in expected.labels {
                     let value = table[key] ?? ""
-                    check(!value.isEmpty && !value.contains("{term:"), "missing or unresolved label \\(language): \\(key)")
+                    XCTAssertTrue(!value.isEmpty && !value.contains("{term:"), "missing or unresolved label \\(language): \\(key)")
                 }
             }
         }
@@ -145,19 +142,18 @@ struct Hades2CheatHarness {
             "applyWorldExit": canonical,
             "damageEnabled": ["keyCode": 19, "modifiers": 6144, "keyLabel": "2"],
         ], legacyActionAliases: aliases)
-        check(current == .applied, "legacy profile was refused")
+        XCTAssertTrue(current == .applied, "legacy profile was refused")
         let payload = shortcuts.payload()
-        check(Set(payload.keys) == ["_layoutVersion", "applyWorldExit"], "alias or retired shortcut leaked")
-        check(payload["_layoutVersion"] as? Int == 1, "profile layout version changed")
-        check(payload["applyWorldExit"] as? NSDictionary == canonical as NSDictionary, "alias overrode canonical shortcut")
+        XCTAssertTrue(Set(payload.keys) == ["_layoutVersion", "applyWorldExit"], "alias or retired shortcut leaked")
+        XCTAssertTrue(payload["_layoutVersion"] as? Int == 1, "profile layout version changed")
+        XCTAssertTrue(payload["applyWorldExit"] as? NSDictionary == canonical as NSDictionary, "alias overrode canonical shortcut")
         print("hades2_cheats_ok")
     }
 }
 """
     main_swift = root / "main.swift"
     main_swift.write_text(harness, encoding="utf-8")
-    binary = root / "test-hades2-cheats"
-    build_offline_fixture("hades2_cheats",
+    run_offline_xctest("hades2_cheats",
         modules=[
             SwiftModule(
                 SWIFT_CORE_MODULE,
@@ -166,12 +162,11 @@ struct Hades2CheatHarness {
             ),
             SwiftModule("Hades2CheatsFixture", [ROOT / "Modules/hades2/frontend/Hades2Cheats.swift"], (SWIFT_CORE_MODULE,)),
         ],
-        harness_sources=[main_swift],
-        output=binary,
+        test_sources=[main_swift],
+        methods=["testPublishedCatalog"],
+        inputs={"CATALOG": hades2_catalog_json},
         cwd=ROOT,
     )
-    proc = subprocess.run([str(binary), str(hades2_catalog_json)], cwd=ROOT, text=True, capture_output=True)
-    assert proc.returncode == 0, proc.stdout + "\n" + proc.stderr
-    assert "hades2_cheats_ok" in proc.stdout
+
 
 print("test_hades2_cheats_ok")
