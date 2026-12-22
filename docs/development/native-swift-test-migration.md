@@ -54,8 +54,22 @@ The standalone fixture and XCTest adapters share `tests/swiftpm_fixture_builder.
 for planning cache identities, keeping the staging lease, writing the manifest,
 invoking SwiftPM and publishing executables. Immutable snapshot behavior and
 existing cache signatures stay unchanged. Adapters pass their fixture inputs
-and expected methods rather than managing the build graph. The executor keeps compiler children in the CI lane's process
-group; fixture runtime watchdogs still belong to the original callers.
+and expected methods rather than managing the build graph. The executor keeps
+compiler children in the CI lane's process group; fixture runtime watchdogs
+still belong to the original callers.
+
+## Standard fixture Workers
+
+
+`bash Tools/fixture_worker.sh build ROOT WORKER|--declared ID OUTPUT debug|release [SCRATCH]`
+uses the selected Swift toolchain and native SwiftPM Worker graph. The declared
+mode validates the module with the native manifest reader. It uses the same
+indexed source inventory and native/declared input fingerprints, and publishes
+the Worker only after a successful link and unchanged external inputs.
+`bash Tools/fixture_worker.sh stage ROOT SELECTION RESOURCES [PLAN]` uses the
+same native manifest and resource staging implementation as normal packaging.
+Existing synthetic Worker launchers and developer-only direct, development,
+typecheck and snapshot options are unchanged.
 
 ## Different test boundaries
 

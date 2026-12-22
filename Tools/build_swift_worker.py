@@ -40,9 +40,7 @@ def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: s
     # declaration. Keep its existing direct CLI without retrying package failures.
     module_only = not (ROOT / "Package.swift").exists() and not (ROOT / "app.json").exists()
     if not (direct or module_only or target or typecheck or compiler != "swiftc" or source_overrides):
-        manifest = load_manifest(game_id)
-        build_swiftpm_worker(ROOT, Path(manifest.module_directory) / "worker", game_id, output,
-                             optimize=optimize)
+        build_swiftpm_worker(ROOT, None, game_id, output, optimize=optimize)
         return
 
     sources, binding = worker_inputs(game_id)

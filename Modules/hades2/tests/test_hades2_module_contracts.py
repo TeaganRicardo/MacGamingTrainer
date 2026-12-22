@@ -25,7 +25,7 @@ from module_contract_helpers import (  # noqa: E402
     check_supported_build_contract,
     verify_command_swift_flags,
 )
-from package_app import stage_runtime  # noqa: E402
+from swiftpm_worker_build import stage_worker_runtime  # noqa: E402
 from product_support import load_selection  # noqa: E402
 from supported_build import resolved_resource_source, supported_reference_directory  # noqa: E402
 
@@ -157,7 +157,7 @@ for selection in ("hades2", "all"):
     with tempfile.TemporaryDirectory() as directory:
         resources = Path(directory) / "Contents/Resources"
         plan = candidate.normalized()
-        stage_runtime(plan, ROOT, resources)
+        stage_worker_runtime(ROOT, selection, resources)
         assert (resources / "Backend/core/server.py").exists() == bool(candidate.python_ids)
         assert not (resources / "Backend/debugger").exists()
         assert (resources / "Modules/hades2/backend/runtime/hades.lua").read_bytes() == (ROOT / "Modules/hades2/runtime/hades.lua").read_bytes()
