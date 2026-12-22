@@ -935,6 +935,33 @@ struct Runner {
                       LifecycleStubModule.presentationText(key: "lifecycleFixture.hello", arguments: [], language: language),
                       "TrainerGameContext init did not register module presentation")
 
+                func height<V: View>(_ view: V) -> CGFloat {
+                    let host = NSHostingView(rootView: view
+                        .environmentObject(stepLocalization)
+                        .trainerTheme(.standard)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 200))
+                    host.layoutSubtreeIfNeeded()
+                    return host.fittingSize.height
+                }
+                let title = stepLocalization.string(TrainerTextToken(key: "host.feedback.currentIssues"))
+                let sidebarRow = TrainerSectionButton(title: title, icon: .spark, compact: true) {}
+                let searchRow = TrainerSectionButton(title: title, detail: "", icon: .spark) {}
+                check(abs(height(sidebarRow) - 32) < 0.5, "sidebar row is not 32pt")
+                check(abs(height(searchRow) - 44) < 0.5, "search row lost its 44pt hit height")
+                let sidebar = TrainerHostSidebarSections(context: context, navigation: context.navigation)
+                    .buttonStyle(.plain)
+                let empty = height(sidebar)
+                let expectedEmpty = height(Divider().padding(.vertical, 2)) + 4 + height(sidebarRow)
+                check(abs(empty - expectedEmpty) < 0.5, "empty issues reserved a ghost gap")
+                let issue = TrainerCurrentIssue(id: "geometry", text: TrainerTextToken(key: "host.feedback.currentIssues"))
+                context.feedback.setIssueProvider { [issue] }
+                let populated = height(sidebar)
+                let entry = TrainerHostSidebarIssuesEntry(feedback: context.feedback, diagnostics: context.services.diagnostics)
+                    .buttonStyle(.plain)
+                check(abs(populated - empty - height(entry) - 4) < 0.5, "populated issues lost the 4pt gap")
+                context.feedback.setIssueProvider { [] }
+
                 let lateTarget = try spawnTargetProcess(at: targetURL)
                 defer { terminateTarget(lateTarget) }
 
@@ -987,6 +1014,9 @@ struct Runner {
                 } && namedNativeControl(sidebarHosting, role: "AXButton",
                                       name: localization.localized("host.launchGame"))?.enabled == true
             }
+            let section = nativeAccessibilityControls(sidebarHosting).first { $0.identifier == "trainer.section.extra" }
+            check(section?.press() == true, "sidebar section refused activation")
+            waitUntil(message: "sidebar section requests navigation") { context.navigation.request?.destination == "extra" }
             check(!hasAXText(localization.localized("host.gameLibrary"), in: sidebarHosting),
                   "sidebar card must not inject host.gameLibrary heading")
             check(namedNativeControl(sidebarHosting, role: "AXButton",
