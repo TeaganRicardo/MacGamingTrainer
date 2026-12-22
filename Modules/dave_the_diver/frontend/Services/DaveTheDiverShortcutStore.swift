@@ -5,6 +5,7 @@ enum DaveShortcut: String {
     case oxygen, damage, ammo, infiniteDrones, infiniteTraps, weightless, stealth, perfectCatch, infiniteBattery
     case infiniteWasabi, infiniteStamina, patientCustomers
     case autoHarpoon, freezeFish, infiniteItems
+    case moneyMultiplier, itemMultiplier, noMaterialConsume, perfectServiceResult, fishFarmIgnoreDensity
     case decreaseGameSpeed, increaseGameSpeed, disableAll
 }
 

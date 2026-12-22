@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// Keep durable settings separate from a session's observations and one-shot edits.
@@ -20,7 +21,7 @@ final class DaveLive {
         direct = try DaveDirect(manifest: WorkerConfiguration.manifestURL, directory: directory)
         journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("runtime-recovery.json"),
                                          codec: JournalFormat.receipts(version: 1))
-        store = VersionedDocumentStore(path: directory.appendingPathComponent("dave-settings.json"), versions: 1...2)
+        store = VersionedDocumentStore(path: directory.appendingPathComponent("dave-settings.json"), versions: 1...3)
         do {
             let settings = try DavePreferences.load(store, trainer: trainer)
             session = RuntimeTargetSession(journal: journal, desired: settings)
@@ -59,6 +60,7 @@ final class DaveLive {
         if let snapshot = session.observed {
             payload["available"] = Self.features.filter { snapshot.available & $0.value != 0 }.keys.sorted()
             payload["active"] = Self.features.filter { snapshot.active & $0.value != 0 }.keys.sorted()
+            payload["actions"] = Self.actions.filter { snapshot.available & $0.value != 0 }.keys.sorted()
             payload["values"] = snapshot.values
             payload["locks"] = snapshot.locked
             payload["readOnly"] = snapshot.readOnly
@@ -266,7 +268,33 @@ final class DaveLive {
             throw Self.unknown
         }
         if command == .disconnect { close() }
-        guard result.accepted else { throw WorkerFailure("not_ready", "daveTheDiver.status.waiting") }
-        return reply(pid: target.lifetime.pid)
+        guard result.accepted else {
+            throw WorkerFailure("not_ready", command == .setItemCount ? "daveTheDiver.error.itemKept"
+                                                                      : "daveTheDiver.status.waiting")
+        }
+        let latest = reply(pid: target.lifetime.pid)
+        var payload = latest.payload
+        switch command {
+        // The game may keep a different count. Report that one, not the request.
+        case .setItemCount:
+            payload["itemUpdate"] = ["store": params["store"]!, "item": packet.first, "count": result.results[1]]
+        case .waterCrops, .ripenCrops, .breedFish: payload["changed"] = result.results[0]
+        default: break
+        }
+        return WorkerReply(payload, target: latest.target)
+    }
+
+    /// Read every owned item once. The names and groups ship with the App.
+    func observeItems() throws -> WorkerReply {
+        guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
+              target.lifetime.same(owner.lifetime) else { close(); throw Self.unavailable }
+        guard session.ready else { throw Self.unknown }
+        do {
+            let counts = try direct.exchange(Packet.counts.frame) { try ItemCounts($0) }
+            return WorkerReply(["items": counts.stores], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
+        } catch {
+            close()
+            throw Self.unavailable
+        }
     }
 }

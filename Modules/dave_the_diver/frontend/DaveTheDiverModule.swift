@@ -33,13 +33,19 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     static let restaurant = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-restaurant", titleKey: "daveTheDiver.section.restaurant", icon: .fork
     )
+    static let farm = TrainerWorkbenchSectionItem(
+        id: "\(descriptor.id)-workbench-farm", titleKey: "daveTheDiver.section.farm", icon: .sprout
+    )
+    static let items = TrainerWorkbenchSectionItem(
+        id: "\(descriptor.id)-workbench-items", titleKey: "daveTheDiver.section.items", icon: .chest
+    )
     static let management = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-management", titleKey: "daveTheDiver.section.management",
         icon: TrainerSemanticIcon.Section.settings, separatedFromPrevious: true
     )
 
     static func workbenchSections(model: DaveTheDiverModel) -> [TrainerWorkbenchSectionItem] {
-        [values, common, fishing, restaurant, management]
+        [values, common, fishing, restaurant, farm, items, management]
     }
 
     static func workbenchSearch(model: DaveTheDiverModel) -> TrainerWorkbenchSearchCatalog? {
@@ -71,7 +77,17 @@ struct DaveTheDiverGameModule: TrainerGameModule {
             let restaurantControls = toggles(DaveTheDiverCheats.restaurantToggles, in: restaurant)
             let speed = entry(DaveValue.gameSpeed.definition.label.rawKey, common, DaveValue.gameSpeed.icon,
                               id: "daveTheDiver.search.gameSpeed", reason: model.valueReason(.gameSpeed))
-            let entries = numeric + commonControls + [speed] + fishingControls + restaurantControls + [
+            let farmControls = DaveTheDiverCheats.farmActions.map {
+                entry($0.label.rawKey, farm, $0.icon, id: "daveTheDiver.search." + $0.id, reason: model.actionReason($0))
+            } + toggles(DaveTheDiverCheats.farmToggles, in: farm)
+            let itemControls = toggles(
+                DaveGain.allCases.map { DaveTheDiverCheats.gainToggles[$0]! } + [DaveTheDiverCheats.keepMaterials], in: items
+            ) + DaveGain.allCases.map {
+                entry($0.rate.label.rawKey, items, $0.rate.icon, id: "daveTheDiver.search." + $0.rateID,
+                      reason: model.featureReason($0.rawValue))
+            } + [entry("daveTheDiver.metric.ownedItems", items, .chest, reason: model.storageReason)]
+            let sceneControls = commonControls + [speed] + fishingControls + restaurantControls
+            let entries = numeric + sceneControls + farmControls + itemControls + [
                 entry("host.saveManagement", management, .archive,
                       reason: model.admission.issue(for: DaveTheDiverCommand.status, connected: false)),
                 entry("host.refreshStatus", management, .refresh, reason: model.unavailableReason(.status)),
@@ -97,7 +113,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
         let prefix = "daveTheDiver.search."
         guard id.hasPrefix(prefix) else { return [] }
         switch String(id.dropFirst(prefix.count)) {
-        case "gold":
+        case "gold", "moneyMultiplier":
             return ["daveTheDiver.search.currency"]
         case "bei":
             return ["daveTheDiver.search.currency", "daveTheDiver.search.seaPeople"]

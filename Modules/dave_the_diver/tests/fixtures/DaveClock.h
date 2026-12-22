@@ -81,14 +81,14 @@ static DaveFrame clockFrame(DaveFlags locks) {
     return f;
 }
 static void expectClockReply(uint32_t action, float rate, bool pending) {
-    uint8_t request[12] = {DAVE_PACKET_TAG};
-    memcpy(request + 4, &action, sizeof(action));
-    memcpy(request + 8, &rate, sizeof(rate));
+    uint8_t request[DAVE_PACKET_BYTES] = {DAVE_PACKET_TAG};
+    const uint32_t gain = action & DAVE_PLAN ? bits(1) : 0, words[] = {action, bits(rate), gain, gain};
+    memcpy(request + 4, words, sizeof(words));
     char reply[DAVE_REPLY_BYTES] = {0};
     size_t written;
     assert(!daveCommand(request, sizeof(request), reply, &written) && written < sizeof(reply));
     unsigned supported, reported, fields;
-    assert(sscanf(reply, "[%*u,%*u,%*u,%*u,1,%u,%u,%*u,%u", &supported, &reported, &fields) == 3);
+    assert(sscanf(reply, "[%*u,%*u,%*u,%*u,%*u,%*u,1,%u,%u,%*u,%u", &supported, &reported, &fields) == 3);
     assert(supported == (pending ? 0 : DAVE_SPEED));
     assert(reported == (pending ? 0 : active));
     assert(fields == ((1u << GOLD) | (pending ? 0 : (1u << SPEED))));

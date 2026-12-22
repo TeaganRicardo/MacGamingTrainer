@@ -57,11 +57,13 @@ struct DaveWorkbenchFixture {
         let quick = ["oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps",
                      "weightless", "perfectCatch", "infiniteBattery", "autoHarpoon", "infiniteItems"]
         let fishing = ["stealth", "freezeFish"]
-        let restaurant = DaveTheDiverCheats.restaurantToggles.map(\.id)
-        let visible = quick + fishing + restaurant
+        // Later controls follow the original ones, so existing shortcut chords stay put.
+        let service = ["infiniteWasabi", "infiniteStamina", "patientCustomers"]
+        let original = quick + fishing + service
+        precondition(DaveTheDiverCheats.restaurantToggles.map(\.id) == service + ["perfectServiceResult"])
         precondition(DaveTheDiverCheats.commonToggles.map(\.id) == quick)
         precondition(DaveTheDiverCheats.fishingToggles.map(\.id) == fishing)
-        precondition(Set(command.prefix(visible.count).map(\.rawValue)) == Set(visible))
+        precondition(Set(command.prefix(original.count).map(\.rawValue)) == Set(original))
         let search = DaveTheDiverGameModule.workbenchSearch(model: model)!
         for language in TrainerPresentationLanguage.allCases {
             strings.language = language
@@ -124,6 +126,7 @@ struct DaveWorkbenchFixture {
         precondition(model.editorText(.gameSpeed) == "100" && !model.switches["ammo"]!.active)
         precondition(model.gameSpeedReadback == .configured(reportedCoefficient: nil) && model.readback(.battery) == .unavailable)
         precondition(model.vitalReadback(.oxygenLevel, .oxygenCapacity) == .unavailable)
+        itemJourney(model, session, strings)
         try sceneJourney(home, model, session, strings)
         print("dave_workbench_ok")
     }
@@ -151,6 +154,47 @@ struct DaveWorkbenchFixture {
             view.layoutSubtreeIfNeeded()
             return inputs(view).first { $0.accessibilityIdentifier() == "daveTheDiver.metric." + name }!
         }
+    }
+
+    // Items stay editable on the boat. The section shows the count that the game
+    // kept, and a farm action runs only where the loaded save has a farm.
+    static func itemJourney(_ model: DaveTheDiverModel, _ session: TrainerBackendSession, _ strings: TrainerLocalizationStore) {
+        model.applyBackendPayload([
+            "pid": 901, "connected": true, "liveAvailable": true, "region": 3, "generation": 4,
+            "desired": [], "desiredRates": ["moneyMultiplier": 2, "itemMultiplier": Double(Float(1.1))],
+            "actions": ["crops", "storage"], "available": ["itemMultiplier"], "values": ["gold": 5],
+        ])
+        wait("Owned items did not arrive") { model.itemCounts["inventory"] != nil && !session.currentStatus.busy }
+        model.itemSearch = "1015001"
+        let view = NSHostingView(rootView: VStack {
+            DaveTheDiverItemsSection(model: model)
+            DaveTheDiverFarmSection(model: model)
+        }.frame(width: 704).trainerTheme(.standard).environmentObject(strings))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.contentView = nil; window.close(); model.itemSearch = "" }
+        func field(_ text: String) -> NSTextField? {
+            view.layoutSubtreeIfNeeded()
+            return inputs(view).first { $0.stringValue == text }
+        }
+        func enter(_ text: String, replacing current: String) {
+            wait("No field shows \(current)") { field(current) != nil }
+            type(text, in: field(current)!, window: window).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        }
+        enter("5000", replacing: "4")
+        wait("Kept count did not replace the draft") { field("99") != nil && !session.currentStatus.busy }
+        enter("250%", replacing: "110")
+        wait("Gain rate") { model.rate(.itemMultiplier) == 2.5 && !session.currentStatus.busy }
+        func button(_ id: String) -> NativeAccessibilityControl? {
+            namedNativeControl(view, role: "AXButton", name: strings.string("daveTheDiver.feature." + id))
+        }
+        wait("Farm actions") { button("ripenCrops")?.enabled == true && button("breedFish")?.enabled == false }
+        precondition(button("ripenCrops")?.press() == true)
+        wait("Farm action") { !session.currentStatus.busy }
+        model.applyBackendPayload(["liveAvailable": false, "connected": false])
+        wait("Offline items") { model.itemCounts.isEmpty && button("ripenCrops")?.enabled == false }
     }
 
     static func type(_ text: String, in field: NSTextField, window: NSWindow) -> NSTextView {
@@ -417,6 +461,8 @@ struct DaveWorkbenchFixture {
         labels(DaveTheDiverCommonSection(model: model), expected: quick)
         labels(DaveTheDiverToggleSection(model: model, section: DaveTheDiverGameModule.fishing,
                                         toggles: DaveTheDiverCheats.fishingToggles), expected: fishing)
+        labels(DaveTheDiverFarmSection(model: model), expected: ["fishFarmIgnoreDensity"])
+        labels(DaveTheDiverItemsSection(model: model), expected: ["moneyMultiplier", "itemMultiplier", "noMaterialConsume"])
     }
 
     static func layout(_ model: DaveTheDiverModel, _ strings: TrainerLocalizationStore) {
