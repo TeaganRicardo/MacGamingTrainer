@@ -23,26 +23,10 @@ from swift_fixture_layout import (
     SwiftModule,
     _harness_layout_and_resources,
     _patch_modules,
-    resolve_swiftc,
+    fixture_driver as _driver,
 )
 
 CORE_CACHE = ROOT / ".build" / "offline-fixtures"
-
-
-def _driver(swiftc: str | None) -> tuple[Path, dict[str, str], str]:
-    env = dict(os.environ)
-    compiler = resolve_swiftc(swiftc)
-    # Keep the same installation even when the driver was selected explicitly.
-    swift = Path(compiler).absolute().with_name("swift")
-    if not swift.is_file():
-        raise FileNotFoundError(f"No swift package driver beside {compiler}")
-    sdk = ""
-    if sys.platform == "darwin":
-        sdk = env.get("SDKROOT", "")
-        if not sdk or sdk.startswith("/Library/Developer/CommandLineTools/"):
-            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
-        env["SDKROOT"] = sdk
-    return swift, env, sdk
 
 
 def _fixture_command(swift: Path, *arguments: str) -> list[str]:
@@ -145,7 +129,7 @@ def build_offline_fixture(
         raise ValueError("explicit fixture modules replace the game layout")
     with tempfile.TemporaryDirectory(prefix="mgt-offline-swift-layout-") as tmp:
         if modules is None:
-            library, resources = _harness_layout_and_resources(games, Path(tmp), checkout=checkout)
+            library, resources = _harness_layout_and_resources(games, Path(tmp), checkout=checkout, swiftc=swiftc)
         else:
             library, resources = tuple(modules), []
         if patched or instrumentation:
