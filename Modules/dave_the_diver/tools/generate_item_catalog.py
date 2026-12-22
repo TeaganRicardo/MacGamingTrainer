@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Freeze the supported build's editable items with the game's own names.
+"""Freeze the supported build's editable items with the game's own names and descriptions.
 
 Reads two Unity asset bundles from an installed copy. No game launch:
     uv run --python 3.12 --with UnityPy python Modules/dave_the_diver/tools/generate_item_catalog.py
@@ -67,18 +67,21 @@ def texts(path):
 
 
 def clean(names):
-    return {language: re.sub(r'</?\w+[^>]*>', '', text or '').strip() for language, text in names.items()}
+    """Drop Unity's text markup and decode its line breaks. One description quotes a <title>."""
+    return {language: re.sub(r'</?(?:b|i|color|size|sprite)\b[^>]*>', '', text or '').replace('\\n', '\n').strip()
+            for language, text in names.items()}
 
 
 def generate(items, ingredients, seeds, text):
     rows, skipped = [], []
 
-    def add(store, identifier, name, group, place=None):
-        names = clean(text.get(name, {}))
+    def add(store, identifier, item, group, place=None):
+        name = item['ItemTextID']
+        names, descriptions = (clean(text.get(key, {})) for key in (name, item['ItemDescID']))
         if not names.get('en') or not names.get('zh-CN'):
             skipped.append(f'{store} {identifier} {name}')
             return
-        rows.append(((PLACES.index(place), GROUPS.index(group), store, identifier), names))
+        rows.append(((PLACES.index(place), GROUPS.index(group), store, identifier), names, descriptions))
 
     linked = {}
     for item in items:
@@ -90,28 +93,28 @@ def generate(items, ingredients, seeds, text):
         # The ingredient has no name of its own; its inventory item does.
         item = min(linked[row['TID']], key=lambda item: (item['ItemType'] != 4, item['TID']))
         if item['DLCType'] == JUNGLE_DLC:
-            add('jungleIngredients', row['TID'], item['ItemTextID'],
+            add('jungleIngredients', row['TID'], item,
                 OTHER if group == 'Ingredients_Secret' else group, JUNGLE)
         else:
-            add('ingredients', row['TID'], item['ItemTextID'], group)
+            add('ingredients', row['TID'], item, group)
     for item in items:
         kind, jungle = item['ItemType'], item['DLCType'] == JUNGLE_DLC
         if jungle and kind in JUNGLE_TYPES and item['CategoryType'] not in ('IngredientFish', 'Ingredients'):
-            add('jungleItems', item['TID'], item['ItemTextID'],
+            add('jungleItems', item['TID'], item,
                 JUNGLE_GROUPS.get(item['CategoryType'], OTHER), JUNGLE)
         elif not jungle and kind in INVENTORY_GROUPS:
-            add('inventory', item['TID'], item['ItemTextID'], INVENTORY_GROUPS[kind])
+            add('inventory', item['TID'], item, INVENTORY_GROUPS[kind])
     for seed in seeds:
         if seed['ItemType'] == SEED:
-            add('seaPeople', seed['TID'], seed['ItemTextID'], 'Shop_Category_Seed', SEA_PEOPLE)
+            add('seaPeople', seed['TID'], seed, 'Shop_Category_Seed', SEA_PEOPLE)
     groups, output = {}, []
-    for (place, group, store, identifier), names in sorted(rows, key=lambda row: row[0]):
+    for (place, group, store, identifier), names, descriptions in sorted(rows, key=lambda row: row[0]):
         parts = [part for part in (PLACES[place], GROUPS[group]) if part]
         titles = [clean(text[part]) for part in parts]
         key = '.'.join(parts)
         groups[key] = {language: ' · '.join(title[language] for title in titles) for language in names}
         # The store names match DaveLive.stores, in the order of DaveStore in native/DaveRuntime.h.
-        output.append({'store': store, 'id': identifier, 'group': key, 'names': names})
+        output.append({'store': store, 'id': identifier, 'group': key, 'names': names, 'descriptions': descriptions})
     return {'groups': [{'id': key, 'names': names} for key, names in groups.items()], 'items': output}, skipped
 
 
@@ -127,6 +130,8 @@ def main():
     options.output.write_text('{\n' + ',\n'.join(lines) + '\n}\n', encoding='utf-8')
     print(f'{options.output.name}: {len(catalog["items"])} items in {len(catalog["groups"])} groups')
     print(f'Skipped without both names: {len(skipped)}', *skipped, sep='\n  ')
+    bare = [f'{row["store"]} {row["id"]}' for row in catalog['items'] if len([*filter(None, row['descriptions'].values())]) < 2]
+    print(f'Without both descriptions: {len(bare)}', *bare, sep='\n  ')
 
 
 if __name__ == '__main__':

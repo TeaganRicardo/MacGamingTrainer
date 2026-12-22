@@ -79,9 +79,9 @@ enum DaveTheDiverCheats {
     private static let fishingIDs: Set<String> = [DaveShortcut.stealth.rawValue, DaveShortcut.freezeFish.rawValue]
     static let commonToggles = diveToggles.filter { !fishingIDs.contains($0.id) }
     static let fishingToggles = diveToggles.filter { fishingIDs.contains($0.id) }
-    // Keep the original catalog order: it allocates default shortcut chords.
-    static let toggles = diveToggles + serviceToggles + DaveGain.allCases.map { gainToggles[$0]! }
-        + [keepMaterials, perfectService] + farmToggles
+    // This order allocates default shortcut chords. The original switches keep theirs.
+    static let toggles = diveToggles + serviceToggles + [perfectService] + farmToggles
+        + DaveGain.allCases.map { gainToggles[$0]! } + [keepMaterials]
     static let catalog = TrainerCheatCatalog(definitions: toggles + farmActions
         + DaveValue.allCases.map(\.definition) + DaveGain.allCases.map(\.rate))
 

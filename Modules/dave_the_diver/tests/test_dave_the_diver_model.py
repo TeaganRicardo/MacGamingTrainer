@@ -829,8 +829,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
         [[key, "toggle", "set_feature", "", key] for key in (
             "oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps", "weightless", "stealth",
             "perfectCatch", "infiniteBattery", "autoHarpoon", "freezeFish", "infiniteItems",
-            "infiniteWasabi", "infiniteStamina", "patientCustomers", "moneyMultiplier", "itemMultiplier",
-            "noMaterialConsume", "perfectServiceResult", "fishFarmIgnoreDensity",
+            "infiniteWasabi", "infiniteStamina", "patientCustomers", "perfectServiceResult", "fishFarmIgnoreDensity",
+            "moneyMultiplier", "itemMultiplier", "noMaterialConsume",
         )]
         + [["waterCrops", "one_shot", "water_crops", "", ""], ["ripenCrops", "one_shot", "ripen_crops", "", ""],
            ["breedFish", "one_shot", "breed_fish", "", ""]]

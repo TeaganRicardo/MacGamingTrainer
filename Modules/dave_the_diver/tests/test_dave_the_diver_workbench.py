@@ -78,7 +78,9 @@ def item_catalog():
     assert {item["store"] for item in items} == set(json.loads(declared[1])), declared[1]
     assert len({(item["store"], item["id"]) for item in items}) == len(items)
     assert {item["group"] for item in items} == {group["id"] for group in catalog["groups"]}
-    assert all(row["names"].get(lang) for row in items + catalog["groups"] for lang in ("en", "zh-CN"))
+    shown = [row[key].get(lang) for lang in ("en", "zh-CN") for key, rows in (
+        ("names", items + catalog["groups"]), ("descriptions", items)) for row in rows]
+    assert all(shown) and not any(re.search(r"\\n|</?(?:b|i|color|size|sprite)\b", text) for text in shown)
     print(f"dave_item_catalog_ok: {len(items)} items")
 
 

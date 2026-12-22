@@ -84,7 +84,7 @@ struct DaveTheDiverItemsSection: View {
             lock: nil,
             itemLabel: { label($0).plainText },
             popupItemLabel: label,
-            itemDescription: { "\(groupName($0.group)) · \($0.itemID)" },
+            itemDescription: { DaveItem.name($0.descriptions, localization.language) },
             onEditingChanged: TrainerTextField.editingTracker($focused, equals: field),
             onCommit: { input in
                 guard let item else { return "" }
@@ -104,10 +104,6 @@ struct DaveTheDiverItemsSection: View {
                 TrainerPickerSection(id: index, title: DaveItem.name(group.names, localization.language), items: $0)
             }
         }
-    }
-
-    private func groupName(_ id: String) -> String {
-        catalog?.groups.first { $0.id == id }.map { DaveItem.name($0.names, localization.language) } ?? ""
     }
 
     private func label(_ item: DaveItem) -> TrainerPopupLabel {

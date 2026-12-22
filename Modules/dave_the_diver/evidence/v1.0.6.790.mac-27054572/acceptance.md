@@ -68,7 +68,7 @@ values, Ignore Tank Density and the App window.
 | Item Gain | 300%: farm harvests 14 → +42 and 7 → +21, one ore → 3. 250%: rice +13, which fits a harvest of 5 rounded up. 100×: one fish or ore → 100, with the same count in the banner. The dive's 206 fish and 203 ore reached storage unmultiplied. Harvest windows show the base count. |
 | Keep Materials | A dish took nothing with the switch on and its normal ingredients with it off. |
 | Perfect Service | Both evenings closed at 5.0. |
-| Items | Counts matched the save, apart from five entries the save holds as -1. One edit each in ingredients, inventory and sea people items changed only that item and was restored. |
+| Items | Counts matched the save, apart from five entries the save holds as -1. One edit each in ingredients, inventory and sea people items (seed 11110008) changed only that item and was restored. |
 | Farm | Ripen changed 37 crops and then none. Breed added fish. With Ignore Tank Density a full farm kept accepting fish (336, then 339). Water found no dry crop. |
 | Ignore Weight | At 163.6 of 155 kg the game's overload icon appeared with the switch off and disappeared with it on. The HUD keeps showing 155. |
 | Dive switches | Oxygen, damage, ammo, drones, traps, weight, stealth, Perfect Catches, Freeze Fish and harpoon QTE became active by themselves. Oxygen held at 424, fish stopped, and knife catches had three stars. |

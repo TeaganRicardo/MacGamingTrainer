@@ -26,11 +26,12 @@ struct DaveItem: Decodable, Identifiable, Equatable {
     let itemID: Int
     let group: String
     let names: [String: String]
+    let descriptions: [String: String]
 
     // An ingredient and an inventory item can share a number.
     var id: String { "\(store)/\(itemID)" }
 
-    private enum CodingKeys: String, CodingKey { case store, itemID = "id", group, names }
+    private enum CodingKeys: String, CodingKey { case store, itemID = "id", group, names, descriptions }
 
     static func name(_ names: [String: String], _ language: TrainerPresentationLanguage) -> String {
         names[language.rawValue] ?? names["en"] ?? ""
