@@ -250,7 +250,10 @@ jobs:
           echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache/modules" >> "$GITHUB_ENV"
           echo "MGT_SWIFTPM_WORKER_SCRATCH_DIR=$RUNNER_TEMP/swift-test-cache/worker-swiftpm" >> "$GITHUB_ENV"
           echo "core=$CORE_INPUTS" >> "$GITHUB_OUTPUT"
-          snapshot="$(PYTHONPATH=tests python3 -c 'import json; from swift_test_toolchain import job_toolchain_snapshot; print(json.dumps(job_toolchain_snapshot()))')"
+          evidence="$RUNNER_TEMP/mgt-ci-evidence"
+          bash Tools/CIEvidence/compile.sh "$evidence"
+          echo "MGT_CI_EVIDENCE=$evidence" >> "$GITHUB_ENV"
+          snapshot="$("$evidence" toolchain)"
           version="$(jq -r '.identity.swiftc_version' <<< "$snapshot")"
           sdk="$(jq -er '.identity.sdk_path | select(length > 0)' <<< "$snapshot")"
           sdk_build="$(xcrun --sdk macosx --show-sdk-build-version)"
@@ -263,24 +266,7 @@ jobs:
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
           graph_location="$(printf '%s\n%s\n%s\n%s\n' "$(pwd -P)" "${DEVELOPER_DIR:-}" "$sdk" "${ImageVersion:-}" | shasum -a 256 | cut -c1-20)"
           echo "graph-location=$graph_location" >> "$GITHUB_OUTPUT"
-          scopes_hash="$(python3 -c '
-          import hashlib, json, os, pathlib
-          digest = hashlib.sha256()
-          for scope in json.loads(os.environ["LANE_SCOPES"]):
-              digest.update(scope.encode())
-              digest.update(b"\0")
-              base = pathlib.Path("ContractFixtures/reference_module") if scope == "core" else (pathlib.Path("Modules") / scope)
-              for sub in ("module.json", "frontend", "worker", "commands.json", "tests"):
-                  target = base / sub
-                  files = [target] if target.is_file() else (sorted(p for p in target.rglob("*") if p.is_file()) if target.is_dir() else [])
-                  for file in files:
-                      digest.update(file.as_posix().encode())
-                      digest.update(b"\0")
-                      digest.update(file.read_bytes())
-                      digest.update(b"\0")
-          print(digest.hexdigest()[:16])
-          ')"
-          echo "scopes=$scopes_hash" >> "$GITHUB_OUTPUT"
+          "$evidence" cache macos "$LANE_SCOPES" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiled Swift test modules and workers
         id: swift-restore
@@ -352,7 +338,7 @@ jobs:
           MGT_RECEIPT_CHECK_RUN_ID: ${{ job.check_run_id }}
         run: |
           export MGT_RECEIPT_XCODE="$(xcodebuild -version)"
-          python3 Tools/ci_test_receipt.py job macos "$RUNNER_TEMP/mgt-test-receipt-scopes" "$RUNNER_TEMP/mgt-test-receipt.json"
+          "$MGT_CI_EVIDENCE" job macos "$RUNNER_TEMP/mgt-test-receipt-scopes" "$RUNNER_TEMP/mgt-test-receipt.json"
 
       - name: Upload test evidence (report only)
         if: success() && steps.test-receipt.outcome == 'success'
