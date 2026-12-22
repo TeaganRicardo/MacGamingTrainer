@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -54,23 +55,47 @@ def _module_input(module: SwiftModule) -> dict[str, object]:
             "sources": tuple(map(str, module.sources)), "isPrivate": module.private}
 
 
+def fixture_cache_enabled(env: Mapping[str, str]) -> bool:
+    return env.get("MGT_SWIFT_TEST_CACHE", "1").strip().lower() not in {"0", "false", "no", "off"}
+
+
 def _fixture_recipe(profile: str, swift: Path, env: Mapping[str, str], sdk: str, kind: str,
                     **fields: object) -> dict[str, object]:
     return {
         "kind": kind, "profile": profile, "swift": str(swift), "sdk": sdk,
         "developerDirectory": env.get("DEVELOPER_DIR", ""), "platform": sys.platform,
         "packageName": SWIFT_PACKAGE_NAME, "cache": str(CORE_CACHE),
-        "cacheEnabled": env.get("MGT_SWIFT_TEST_CACHE", "1").strip().lower() not in {"0", "false", "no", "off"},
+        "cacheEnabled": fixture_cache_enabled(env),
         "forcePrivate": False, "modules": [], "sources": [], "flags": [], "methods": [], "executables": [],
         **fields,
     }
 
 
 def _run_recipe(swift: Path, env: Mapping[str, str], recipe: Mapping[str, object], *,
-                capture: bool = False) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(_fixture_command(swift), input=json.dumps(recipe), env=env, text=True,
-                          check=not capture, stdout=subprocess.PIPE if capture else None,
-                          stderr=subprocess.STDOUT if capture else None)
+                capture: bool = False, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+    command, request = _fixture_command(swift), json.dumps(recipe)
+    stdout = subprocess.PIPE if capture else None
+    stderr = subprocess.STDOUT if capture else None
+    if timeout is None:
+        return subprocess.run(command, input=request, env=env, text=True, check=not capture,
+                              stdout=stdout, stderr=stderr)
+    # The native fixture driver deliberately leaves its compiler children in
+    # its group. Give a bounded build its own group so expiration retires it.
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,
+                          env=env, text=True, start_new_session=True) as process:
+        try:
+            output, errors = process.communicate(request, timeout=timeout)
+        except BaseException:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.communicate()
+            raise
+        result = subprocess.CompletedProcess(command, process.returncode, output, errors)
+        if not capture:
+            result.check_returncode()
+        return result
 
 
 @dataclass(frozen=True)
@@ -83,6 +108,7 @@ class OfflineExecutable:
 
 def build_offline_executables(
     profile: str, executables: Sequence[OfflineExecutable], *, swiftc: str | None = None, cwd: Path | None = None,
+    timeout: float | None = None,
 ) -> None:
     """Build one SwiftPM graph for fixtures that already wait for all products."""
     if not executables:
@@ -93,7 +119,7 @@ def build_offline_executables(
                              executables=[{"output": str(spec.output), "sources": tuple(map(str, spec.sources)),
                                            "modules": [_module_input(m) for m in spec.modules],
                                            "flags": tuple(map(str, spec.flags))} for spec in executables])
-    _run_recipe(swift, env, recipe)
+    _run_recipe(swift, env, recipe, timeout=timeout)
 
 
 def build_offline_fixture(

@@ -35,6 +35,7 @@ LUA_MARKER = "MGT_MACOS_LUA_TOOLCHAIN_SHA256 "
 XCODE_MARKER = "MGT_MACOS_XCODE_ACTUAL "
 WITNESS_STEP = "Record actual macOS lane toolchain (report only)"
 WITNESS_GROUP = "##[group]Run python3 Tools/ci_reuse_macos_lane.py --emit-toolchain-witness"
+WITNESS_GROUPS = (WITNESS_GROUP, "##[group]Run bash Tools/ci_macos_toolchain_witness.sh")
 DEADLINE = 120
 
 
@@ -275,7 +276,7 @@ def recorded_toolchain(job, raw):
     start, end = [history.instant(witness[0][k], WITNESS_STEP) for k in ("started_at", "completed_at")]
     lines = [line.partition(" ")[::2] for line in history.ANSI.sub("", raw).splitlines()]
     first = next((i for i, (_, line) in enumerate(lines) if line.startswith("==> ")), len(lines))
-    group = select([i for i, (_, line) in enumerate(lines) if line == WITNESS_GROUP],
+    group = select([i for i, (_, line) in enumerate(lines) if line in WITNESS_GROUPS],
                    "missing or ambiguous raw toolchain step")
     boundary = next((i for i in range(group + 1, first) if lines[i][1].startswith("##[group]Run ")), first)
     require(group < boundary < first, "cannot independently bound the toolchain step before tests")
@@ -295,7 +296,7 @@ def command(args, cwd=ROOT):
 
 
 def discover():
-    return {scope: command([sys.executable, "Tools/test_platform.py", "macos",
+    return {scope: command(["bash", "Tools/test_platform.sh", "macos",
                             "--scope", scope, "--shard", "1/1"]).splitlines() for scope in SCOPES}
 
 

@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Verify the shipping Hades Swift worker catalog, packaging, profiles, storage, and session contracts."""
 
 import json
@@ -12,7 +13,6 @@ import sys
 import tempfile
 from time import perf_counter
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
 from build_swift_worker import build_worker

@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Real macOS universal (arm64 + x86_64) build & Rosetta 2 cross-arch mailbox test."""
 import ctypes
 import json
@@ -12,7 +13,6 @@ import sys
 import tempfile
 import time
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Tools"))
 sys.path.insert(0, str(ROOT / "tests"))

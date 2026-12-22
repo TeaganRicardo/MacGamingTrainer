@@ -293,15 +293,16 @@ def check_scopes(root, rows, command_binary):
     write(".git/info/exclude", "__pycache__/\n")
     (root / "Tools").mkdir()
     for name in ("generate_module_commands.py", "command_metadata.py", "module_inventory.py", "numeric_control.py",
-                 "test_platform.py", "run_linux_checks.sh"):
+                 "test_platform.py", "test_platform.sh", "test_platform.swift", "test_platform_weights.json",
+                 "run_linux_checks.sh"):
         shutil.copyfile(ROOT / "Tools" / name, root / "Tools" / name)
     write("Tools/python_static_checks.py", """print('{"sources": []}')""")
-    write("Tools/validate_game_module.py", "pass")
+    write("Tools/validate_game_module.sh", "exit 0")
     write("Tools/generate_module_commands.sh", '#!/usr/bin/env bash\nexec "$MGT_NUMERIC_FIXTURE_TOOL" --command-contract "$PWD" "$@"\n')
     write("app.json", '{"modules":["product"]}')
-    write("tests/test_core_model.py", 'MGT_PLATFORM = "macos"\nMGT_NATIVE_NUMERIC_COVERAGE = ("core.model", "ok")')
+    write("tests/test_core_model.py", '# mgt-test: macos core.model ok')
     write("Modules/product/tests/test_product_model.py",
-          'MGT_PLATFORM = "macos"\nMGT_NATIVE_NUMERIC_COVERAGE = ("product.model", "ok")')
+          '# mgt-test: macos product.model ok')
     write("tests/test_core_numeric.py", "print('fixture Core numeric ok')")
     write("Modules/product/tests/test_product_numeric.py", "print('fixture product numeric ok')")
     declare("Modules/product", "product", rows, portable_test="test_product_numeric.py")
@@ -387,7 +388,7 @@ let title = "6 × 4"
     declare("Modules/product", "product", rows, portable_test="test_product_numeric.py")
 
     write("Modules/unbundled/tests/test_unbundled_model.py",
-          'MGT_PLATFORM = "macos"\nMGT_NATIVE_NUMERIC_COVERAGE = ("unbundled.model", "ok")')
+          '# mgt-test: macos unbundled.model ok')
     declare("Modules/unbundled", "unbundled", bad, generate=False)
     new_pr = commit()
     check_plan(current, "unbundled")
@@ -456,14 +457,14 @@ let title = "6 × 4"
     result = linux_runner("unbundled")
     assert result.returncode == 1 and "extraCount: expected commandContract.portableNumericTest" in result.stderr, result
     declare("Modules/unbundled", "unbundled", fixed, portable_test=fixture)
-    write(portable, 'MGT_PLATFORM = "both"')
+    write(portable, "# mgt-test: both\n")
     result = linux_runner("unbundled")
     assert result.returncode == 1 and f"{portable}: expected a tracked portable numeric test" in result.stderr, result
     git("add", portable)
-    write(portable, 'MGT_PLATFORM = "macos"')
+    write(portable, "# mgt-test: macos\n")
     result = linux_runner("unbundled")
     assert result.returncode == 1 and "got platform 'macos'" in result.stderr, result
-    write(portable, 'MGT_PLATFORM = "both"')
+    write(portable, "# mgt-test: both\n")
     result = linux_runner("unbundled")
     assert result.returncode == 0 and f"PASS: {portable}" in result.stdout, result
     assert select_tests("linux", root=root, scope="unbundled") == [portable]
@@ -482,8 +483,7 @@ let title = "6 × 4"
 
     write(
         "tests/test_core_model.py",
-        """MGT_PLATFORM = "macos"
-MGT_NATIVE_NUMERIC_COVERAGE = ("core.model", "ok")
+        """# mgt-test: macos core.model ok
 # changed Core model fixture
 """,
     )
@@ -511,13 +511,14 @@ MGT_NATIVE_NUMERIC_COVERAGE = ("core.model", "ok")
 def check_native_execution(root):
     tools = root / "Tools"
     tools.mkdir(parents=True)
-    for name in ("test_platform.py", "run_linux_checks.sh", "run_macos_checks.sh"):
+    for name in ("test_platform.py", "test_platform.sh", "test_platform.swift", "test_platform_weights.json",
+                 "run_linux_checks.sh", "run_macos_checks.sh"):
         shutil.copyfile(ROOT / "Tools" / name, tools / name)
     # Isolate the preflight's effect on the required Linux outcome. Generated
     # metadata validity is exercised separately by check_schema/check_scopes.
     (tools / "python_static_checks.py").write_text("print(" + repr(json.dumps({"sources": []})) + ")")
+    (tools / "validate_game_module.sh").write_text("exit 0")
     (tools / "generate_module_commands.sh").write_text("exit 0")
-    (tools / "validate_game_module.py").write_text("pass")
     module = root / "Modules/unbundled"
     (module / "tests").mkdir(parents=True)
     (module / "module.json").write_text('{"id":"unbundled"}')
@@ -528,7 +529,6 @@ import os
 import sys
 from macos_fixture_policy import launch_fixture
 
-MGT_NATIVE_NUMERIC_COVERAGE = ("unbundled.numeric", "native_numeric_ok")
 MODE = os.environ["NUMERIC_FIXTURE_MODE"]
 
 def child(code, journey="unbundled.numeric"):
@@ -558,7 +558,7 @@ elif MODE == "missing-completion":
 elif MODE == "verified":
     child('print("native_numeric_ok")')
 '''
-    mac_code = 'MGT_PLATFORM = "macos"' + "\n" + source
+    mac_code = "# mgt-test: macos unbundled.numeric native_numeric_ok\n" + source
     path.write_text(mac_code)
     with CASE.assertRaisesRegex(ValueError, "unbundled: no tracked macOS test"):
         native_numeric_coverage(root, "unbundled")
@@ -579,8 +579,8 @@ elif MODE == "verified":
     assert missing.returncode == 1 and "FAILED: Verify scheduled native numeric coverage" in missing.stderr, missing
     assert "executed 1 of 1 scheduled (1 passed, 0 failed)" in missing.stdout, missing
 
-    path.write_text(mac_code.replace('("unbundled.numeric", "native_numeric_ok")', "True", 1))
-    with CASE.assertRaisesRegex(ValueError, r"expected MGT_NATIVE_NUMERIC_COVERAGE ="):
+    path.write_text(mac_code.replace("unbundled.numeric native_numeric_ok", "incomplete", 1))
+    with CASE.assertRaisesRegex(ValueError, r"expected # mgt-test:"):
         native_numeric_coverage(root, "unbundled")
 
     path.write_text(mac_code)

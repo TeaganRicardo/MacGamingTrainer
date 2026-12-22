@@ -1,10 +1,10 @@
+# mgt-test: both
 """Independent fixtures for the Swift full live observation and catalog payload.
 
 Hand-transcribed from the versioned overlay contract (fields.py) and the
 adapter's live payload shape; no legacy Dead Cells backend module is imported.
 The portable lane drives decoded CastleDB tables; macOS also reads a PAK."""
 
-MGT_PLATFORM = "both"
 
 import json
 from pathlib import Path

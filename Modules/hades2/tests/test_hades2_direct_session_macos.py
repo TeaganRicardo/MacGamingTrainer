@@ -1,3 +1,4 @@
+# mgt-test: macos
 """End-to-end Hades II Direct session provider, preparation, restore, launch and warm/cold Connect (#1500)."""
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ import time
 from typing import Any
 from uuid import UUID
 
-MGT_PLATFORM = "macos"
 
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades2"

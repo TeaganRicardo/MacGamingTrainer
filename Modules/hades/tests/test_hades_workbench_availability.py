@@ -1,3 +1,4 @@
+# mgt-test: macos hades.workbench_availability hades_native_numeric_coverage_ok
 """Hades I discovery, ownership affordances and navigation-only search.
 
 Pass --compare-edit-timing to benchmark the three historical presentation
@@ -5,8 +6,6 @@ variants instead of running the functional workbench cases. This comparison
 prints timings; it does not gate AppKit behavior or test a latency threshold.
 """
 
-MGT_PLATFORM = "macos"
-MGT_NATIVE_NUMERIC_COVERAGE = ("hades.workbench_availability", "hades_native_numeric_coverage_ok")
 
 import json
 import os
@@ -18,10 +17,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 from manifest_contract import HOST_PROTOCOL_VERSION
-from macos_fixture_policy import FixtureWorker, launch_fixture
+from macos_fixture_policy import FixtureWorker, launch_fixture, native_numeric_contract
 from swiftpm_offline_fixture import build_offline_fixture
 
 from hades_journey_budgets import JOURNEY_BUDGETS
+
+NATIVE_NUMERIC_COVERAGE = native_numeric_contract(__file__)
+
 
 arguments = sys.argv[1:]
 if arguments not in ([], ["--compare-edit-timing"]):
@@ -1622,7 +1624,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
         result = launch_fixture(
             [str(binary), str(worker), FixtureWorker(sys.executable), case],
             journey="hades.workbench_availability", budgets=JOURNEY_BUDGETS,
-            native_completion=MGT_NATIVE_NUMERIC_COVERAGE[1],
+            native_completion=NATIVE_NUMERIC_COVERAGE[1],
             phase_file=folder / "native-phase.txt",
             diagnostics=(folder / "worker.commands.jsonl", folder / "worker.log",
                          folder / "observation.commands.jsonl", folder / "observation.log"),

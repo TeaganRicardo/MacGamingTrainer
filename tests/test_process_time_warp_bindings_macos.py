@@ -1,6 +1,6 @@
+# mgt-test: macos
 """Real fishhook slot writes distinguish successful binding from protection failure."""
 
-MGT_PLATFORM = "macos"
 
 from pathlib import Path
 import subprocess

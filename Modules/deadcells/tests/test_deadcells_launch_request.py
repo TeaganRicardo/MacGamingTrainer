@@ -1,6 +1,6 @@
+# mgt-test: both
 """Exercise the Dead Cells launch button gate without an App or backend."""
 
-MGT_PLATFORM = "both"
 
 from pathlib import Path
 import sys

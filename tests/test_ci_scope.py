@@ -10,10 +10,52 @@ import traceback
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from ci_scope import artifact_plan, ci_plan, documentation_only, proposed_tests
+from ci_scope import artifact_plan, ci_plan as prior_ci_plan, documentation_only, proposed_tests
 from ci_test_receipt_fixture import check_test_receipts
 from module_inventory import ModuleInventoryError
 from test_platform import estimated_seconds, platform_for_test, select_tests, tracked_tests
+
+REPO = Path(__file__).resolve().parents[1]
+ROUTER_SCRATCH = tempfile.TemporaryDirectory(prefix="mgt-native-ci-router-")
+ROUTER = Path(ROUTER_SCRATCH.name) / "router"
+subprocess.run([
+    "swiftc", *sorted((REPO / "Tools/CIRouting").glob("*.swift")),
+    *(REPO / "Tools/BuildSupport" / f"{name}.swift" for name in ("Manifest", "MetadataJSON", "SupportedBuild")),
+    "-o", ROUTER,
+], check=True, timeout=90)
+
+# Synthetic repositories below retain deliberately historical Python AST
+# declarations. Supply those fixture weights without changing their inputs;
+# the production launcher is also compared to the old planner at the end.
+LEGACY_WEIGHTS = Path(ROUTER_SCRATCH.name) / "legacy-weights.sh"
+LEGACY_WEIGHTS.write_text(
+    "PYTHONPATH=" + repr(str(REPO / "Tools")) + " python3 - \"$@\" <<'PY'\n"
+    "from pathlib import Path\n"
+    "import json, sys\n"
+    "from test_platform import estimated_seconds, select_tests\n"
+    "weights = {}\n"
+    "for scope in sys.argv[2:]:\n"
+    "    if tests := select_tests('macos', Path.cwd(), scope=scope):\n"
+    "        weights[scope] = estimated_seconds(tests)\n"
+    "print(json.dumps(weights))\n"
+    "PY\n",
+)
+
+
+def ci_plan(base: str, root: Path, *, macos: bool = False) -> dict:
+    expected = prior_ci_plan(base, root, macos=macos)
+    result = subprocess.run(
+        [ROUTER, "--base", base, "--macos-plan" if macos else "--plan", root, LEGACY_WEIGHTS],
+        capture_output=True, text=True, check=True, timeout=25,
+    )
+    actual = json.loads(result.stdout)
+    # Swift and Python wrap OS/Git exceptions differently; all routing fields
+    # and reasons for successfully classified inputs must agree.
+    if "could not be determined" in expected["reason"]:
+        assert "could not be determined" in actual["reason"], (base, expected, actual)
+        actual["reason"] = expected["reason"]
+    assert actual == expected, (base, expected, actual)
+    return actual
 
 ALPHA = "Modules/alpha/tests/test_alpha.py"
 BETA = "Modules/beta/tests/test_beta.py"
@@ -360,7 +402,7 @@ def check_scenarios(root: Path) -> None:
             "Modules/beta/tests/test_beta_mac.py": 400,
         }
         with patch("ci_scope.test_platform.estimated_seconds", side_effect=lambda tests: weights[tests[-1]]):
-            balanced_plan = ci_plan("HEAD", root, macos=True)
+            balanced_plan = prior_ci_plan("HEAD", root, macos=True)
             assert balanced_plan["macos_jobs"] == [
                 {"name": "core+beta", "scopes": ["core", "beta"], "shard": "1/1"},
                 {"name": "alpha", "scopes": ["alpha"], "shard": "1/1"},
@@ -465,6 +507,26 @@ def check_linux_only_test_scoping(root: Path) -> None:
     with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
         assert ci_plan(base, root, macos=True)["run"] is True
 
+    # Historical blob deduplication must not collapse distinct candidate paths.
+    # Both files share the same base blob; one is executable, and the other
+    # disappears from HEAD. Only the Mac consumer of the surviving file matters.
+    git("checkout", "-q", "--detach", base)
+    retained = "tests/test_batched_history_retained.py"
+    removed = "tests/test_batched_history_removed.py"
+    write(retained, "assert True  # one shared Git blob\n")
+    write(removed, "assert True  # one shared Git blob\n")
+    (root / retained).chmod(0o755)
+    write(alpha_mac, 'MGT_PLATFORM = "macos"\nimport test_batched_history_retained\n')
+    batch_base = commit()
+    assert git("rev-parse", f"{batch_base}:{retained}") == git("rev-parse", f"{batch_base}:{removed}")
+    write(retained, "assert True  # changed and visible to alpha macOS\n")
+    git("rm", "-q", removed)
+    commit()
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        batch_plan = ci_plan(batch_base, root, macos=True)
+        assert batch_plan["scopes"] == ["core", "alpha"]
+        assert batch_plan["reason"].endswith("excluded 1 Linux-only test(s); only tests or non-build documentation changed")
+
     # Mixed PR: Linux-only test in alpha + backend change in beta schedules macOS ONLY for beta.
     git("checkout", "-q", "--detach", base)
     write(ALPHA, "assert 1 == 1\n")
@@ -480,6 +542,9 @@ def check_linux_only_test_scoping(root: Path) -> None:
     for before_src, after_src in (
         ("assert True  # before\n", 'MGT_PLATFORM = "macos"\n'),
         ('MGT_PLATFORM = "macos"\n', "assert True\n"),
+        ('(MGT_PLATFORM) = "macos"\n', "pass\n"),
+        ('((MGT_PLATFORM)) = ("macos")\n', "pass\n"),
+        ("x =\n", "pass\n"),
     ):
         git("checkout", "-q", "--detach", base)
         write(ALPHA, before_src)
@@ -602,6 +667,18 @@ def check_shared_inputs(root: Path) -> None:
         beta = (("Modules/beta/tests/test_beta.py", MAC + HEADER + listing),)
         assert scopes(change, setup=beta) == ["core", "beta"], listing
 
+    # Source facts must distinguish an actual path from formatting and
+    # retain a dependency if an expression doesn't prove a sibling directory.
+    snippets = (
+        ('label = f"{result.testsRun} tests"\n', ["core"]),
+        ('path = f"{ROOT}/tests"\n', ["core", "beta"]),
+        ('folder = PREFIX + ROOT / "Modules"\npath = folder / "tests"\n', ["core", "beta"]),
+        ('folder = ROOT / "Modules" / selected["id"]\npath = folder / "tests"\n', ["core"]),
+    )
+    for source, expected in snippets:
+        beta = (("Modules/beta/tests/test_beta.py", MAC + HEADER + source),)
+        assert scopes(helper, setup=beta) == expected, source
+
     # Anything that cannot be traced to test code runs every scope.
     unresolved = {
         "a workflow names it": ((".github/workflows/ci.yml", "run: python3 tests/core_helper.py\n"), helper),
@@ -626,13 +703,12 @@ def check_macos_offline_slot(root: Path) -> None:
     tools.mkdir()
     runner = tools / "run_macos_checks.sh"
     runner.write_bytes((Path(__file__).resolve().parents[1] / "Tools" / runner.name).read_bytes())
-    (tools / "test_platform.py").write_text(
-        "import os, sys\n"
-        "from pathlib import Path\n"
-        "if '--native-numeric-coverage' in sys.argv:\n"
-        "    print('tests/test_core_percent_fields.py\\tprobe.test\\tprobe_complete')\n"
-        "else:\n"
-        "    print(Path(os.environ['SLOT_PLAN']).read_text(), end='')\n"
+    (tools / "test_platform.sh").write_text(
+        'case " $* " in\n'
+        '  *" --native-numeric-coverage "*)\n'
+        '    printf "tests/test_core_percent_fields.py\\tprobe.test\\tprobe_complete\\n" ;;\n'
+        '  *) cat "$SLOT_PLAN" ;;\n'
+        'esac\n'
     )
     foreground = "tests/probe_foreground"
     plan = [
@@ -784,6 +860,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
 with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
     repo_root = Path(__file__).resolve().parents[1]
     repo_plan = ci_plan("HEAD", repo_root, macos=True)
+    native_plan = subprocess.check_output(
+        ["bash", repo_root / "Tools/ci_scope.sh", "--base", "HEAD", "--macos-plan"], text=True,
+    )
+    assert json.loads(native_plan) == repo_plan
     assert len(repo_plan["macos_jobs"]) == 2
     assert sorted(s for job in repo_plan["macos_jobs"] for s in job["scopes"]) == sorted(repo_plan["scopes"])
 print("ci_scope_ok")

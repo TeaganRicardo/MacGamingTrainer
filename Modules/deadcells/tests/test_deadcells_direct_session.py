@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Reach an owned Rosetta process through the shipping Dead Cells Direct Swift worker, without an installed game.
 
 Also exercises the owner's hand-run test path (--direct-live-test) against the same
@@ -8,7 +9,6 @@ from pathlib import Path
 import sys
 import tempfile
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
 import build_swift_worker  # noqa: E402

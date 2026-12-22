@@ -1,6 +1,6 @@
+# mgt-test: macos
 """Hades II model, native panels and Save Editor with simulated workers."""
 
-MGT_PLATFORM = "macos"
 
 import json
 import os

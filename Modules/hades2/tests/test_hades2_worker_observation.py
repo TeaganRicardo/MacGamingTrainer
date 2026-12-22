@@ -1,6 +1,5 @@
+# mgt-test: both
 """Portable Worker observation, receipt parsing and official text-label contracts."""
-
-MGT_PLATFORM = "both"
 
 import json
 import sys

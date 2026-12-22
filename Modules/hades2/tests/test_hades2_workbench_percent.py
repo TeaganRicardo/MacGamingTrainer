@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# mgt-test: both
 """Hades II desired factors vs. stat percentages, tested with offline preference decoding."""
 import json
 import re
@@ -6,7 +7,6 @@ from pathlib import Path
 import sys
 import tempfile
 
-MGT_PLATFORM = "both"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from numeric_catalog_fixtures import verify_readback_inventory, worker_preference_sources

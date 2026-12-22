@@ -1,6 +1,6 @@
+# mgt-test: both
 """Run the isolated Core request-admission value contract on both platforms."""
 
-MGT_PLATFORM = "both"
 
 from pathlib import Path
 from tempfile import TemporaryDirectory

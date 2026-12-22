@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import platform
 from pathlib import Path
 import os
 import shutil
 import subprocess
 
 from ci_test_receipt import checkout, job_receipt, scope_receipt
+from swift_test_toolchain import job_toolchain_snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
 FIRST = "tests/test_evidence.py"
@@ -32,21 +35,26 @@ def _reject(action) -> None:
 
 
 def check_test_receipts(work: Path) -> None:
+    work.mkdir(parents=True, exist_ok=True)
+    evidence = work / "ci-evidence"
+    subprocess.run(["bash", str(ROOT / "Tools/CIEvidence/compile.sh"), str(evidence)], check=True)
+    assert json.loads(subprocess.check_output([evidence, "toolchain"])) == json.loads(json.dumps(job_toolchain_snapshot()))
+    _check_cache_key(work / "cache-fixture", evidence)
     root = work / "checkout"
     for structure in ("tests", "Tools"):
         (root / structure).mkdir(parents=True, exist_ok=True)
     _git(root, "init", "-q")
     for name in ("ci_test_receipt.sh", "ci_test_receipt.py", "run_linux_checks.sh", "run_macos_checks.sh"):
         shutil.copy2(ROOT / "Tools" / name, root / "Tools" / name)
-    for name in ("macos_fixture_policy.py", "macos_fixture_worker.py"):
-        shutil.copy2(ROOT / "tests" / name, root / "tests" / name)
-    (root / "Tools/test_platform.py").write_text(
-        'import os, sys\n'
-        'if "--native-numeric-coverage" in sys.argv:\n'
-        '    if os.getenv("RECEIPT_CASE") != "no-native":\n'
-        f'        print("{FIRST}\\treceipt.probe\\treceipt_fixture_marker")\n'
-        'elif os.getenv("RECEIPT_CASE") != "empty":\n'
-        f'    print("{FIRST}")\n'
+    shutil.copy2(ROOT / "tests" / "macos_fixture_policy.py", root / "tests" / "macos_fixture_policy.py")
+    (root / "Tools/test_platform.sh").write_text(
+        'case " $* " in\n'
+        '  *" --native-numeric-coverage "*)\n'
+        '    if [ "${RECEIPT_CASE:-}" != no-native ]; then\n'
+        f'      printf "%s\\t%s\\t%s\\n" "{FIRST}" receipt.probe receipt_fixture_marker\n'
+        '    fi ;;\n'
+        f'  *) if [ "${{RECEIPT_CASE:-}}" != empty ]; then printf "%s\\n" "{FIRST}"; fi ;;\n'
+        'esac\n'
     )
     (root / "Tools/python_static_checks.py").write_text('print(\'{"sources": []}\')\n')
     (root / "Tools/generate_module_commands.sh").write_text("exit 0\n")
@@ -65,7 +73,12 @@ def check_test_receipts(work: Path) -> None:
     )
     (root / "tracked").write_text("original")
     _commit(root, "prepare owned receipt test")
+    def native(*args, environment=None):
+        return subprocess.run([evidence, *args], cwd=root, capture_output=True,
+                              env={**os.environ, **(environment or {})}, timeout=15)
+
     head, tree = checkout(root).split(":")
+    assert native("checkout").stdout == f"{head}:{tree}\n".encode()
     untracked = root / ".build-not-in-source-tree"
     untracked.write_text("local build output")
     assert checkout(root) == f"{head}:{tree}"
@@ -76,7 +89,7 @@ def check_test_receipts(work: Path) -> None:
             ["bash", f"Tools/run_{plat}_checks.sh", "--scope", "core"],
             cwd=root, capture_output=True, text=True, timeout=25,
             env={**os.environ, "GITHUB_ACTIONS": "false",
-                 "MGT_TEST_RECEIPT_DIR": str(receipts), "RECEIPT_CASE": case},
+                 "MGT_TEST_RECEIPT_DIR": str(receipts), "RECEIPT_CASE": case, "MGT_CI_EVIDENCE": str(evidence)},
         )
 
     for plat in ("linux", "macos"):
@@ -118,6 +131,7 @@ def check_test_receipts(work: Path) -> None:
         result = run_runner(plat, "dirty", dirty_dir)
         assert result.returncode == 0 and not dirty_dir.exists()
         _reject(lambda: checkout(root))
+        assert native("checkout").returncode == 2
         initially_dirty = work / f"{plat}-initially-dirty"
         result = run_runner(plat, "pass", initially_dirty)
         assert result.returncode == 0 and not initially_dirty.exists()
@@ -132,6 +146,7 @@ def check_test_receipts(work: Path) -> None:
         "GITHUB_RUN_ID": "45", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_EVENT_NAME": "pull_request",
         "MGT_RECEIPT_CHECK_RUN_ID": "6789", "MGT_RECEIPT_LANE_NAME": "core",
         "MGT_RECEIPT_PLAN_FULL": "0", "MGT_RECEIPT_PLAN_BASE": "a" * 40,
+        "MGT_RECEIPT_PYTHON": platform.python_version(),
         "MGT_CI_FULL": "1", "LANE_SCOPES": '["core"]', "MGT_RECEIPT_MATRIX": '[{"name":"core","key":"core","scopes":["core"]}]',
         "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "LANGUAGE": "en",
         "RUNNER_ENVIRONMENT": "github-hosted", "RUNNER_ARCH": "X64", "RUNNER_OS": "Linux",
@@ -143,12 +158,36 @@ def check_test_receipts(work: Path) -> None:
     assert job["plan"]["base"] == "a" * 40 and job["plan"]["selected"]["scopes"] == ["core"]
     assert job["plan"]["full"] is False and job["runner"]["test_full"] is True
     assert "not recorded" not in final.read_text() and "/tmp/private" not in final.read_text()
+    native_final = work / "native-receipt.json"
+
+    def native_job(output, overrides=None):
+        return native("job", "linux", receipts, output, environment=env | (overrides or {}))
+
+    result = native_job(native_final)
+    assert result.returncode == 0, result.stderr
+    assert native_final.read_bytes() == final.read_bytes()
+    assert native_job(native_final).returncode == 2 and native_final.read_bytes() == final.read_bytes()
+
+    mac_env = env | {
+        "GITHUB_WORKFLOW_REF": "owner/repo/.github/workflows/build2-macos.yml@refs/pull/12/merge",
+        "MGT_RECEIPT_MATRIX": '[{"name":"core","scopes":["core"],"shard":"1/1"}]',
+        "RUNNER_OS": "macOS", "MGT_RECEIPT_SDK_BUILD": "27A100", "MGT_RECEIPT_XCODE": "Xcode 27.2\nBuild version 18B41",
+        "MGT_SWIFT_TEST_JOB_TOOLCHAIN": '{"identity":{"swiftc_version":"Swift 6.3","sdk_version":"27.2"}}',
+        "ImageVersion": "runner-\u00e9",
+    }
+    mac_final, mac_native = work / "mac-oracle.json", work / "mac-native.json"
+    job_receipt("macos", work / "macos-passing", mac_final, mac_env, root)
+    result = native("job", "macos", work / "macos-passing", mac_native, environment=mac_env)
+    assert result.returncode == 0, result.stderr
+    assert mac_native.read_bytes() == mac_final.read_bytes()
+
     bad = work / "bad.json"
     for key, value in (
         ("GITHUB_SHA", "b" * 40), ("RUNNER_ENVIRONMENT", "self-hosted"), ("LANE_SCOPES", '["core","fixture_module"]'),
         ("MGT_RECEIPT_MATRIX", "[]"), ("MGT_RECEIPT_PLAN_FULL", "2"),
     ):
         _reject(lambda: job_receipt("linux", receipts, bad, env | {key: value}, root))
+        assert native_job(bad, {key: value}).returncode == 2
         assert not bad.exists()
 
     cached = receipts / "core.json"
@@ -161,10 +200,12 @@ def check_test_receipts(work: Path) -> None:
     ):
         cached.write_text(json.dumps(json.loads(original) | override))
         _reject(lambda: job_receipt("linux", receipts, bad, env, root))
+        assert native_job(bad).returncode == 2
         assert not bad.exists()
     cached.write_text(original)
     (receipts / "unscheduled.json").write_text(original)
     _reject(lambda: job_receipt("linux", receipts, bad, env, root))
+    assert native_job(bad).returncode == 2 and not bad.exists()
 
     # A successful terminal exit alone is insufficient if a result row was lost.
     lane = work / "missing-result"
@@ -172,10 +213,66 @@ def check_test_receipts(work: Path) -> None:
     for file, content in (("scheduled-tests", FIRST + "\n"), ("receipt-started", FIRST + "\n"), ("test-results", "")):
         (lane / file).write_text(content)
     _reject(lambda: scope_receipt("linux", "core", "1/1", f"{head}:{tree}", lane, work / "missing", root))
+    assert native("scope", "linux", "core", "1/1", f"{head}:{tree}", lane, work / "missing").returncode == 2
     assert not (work / "missing").exists()
     (lane / "test-results").write_text(f"pass\t{FIRST}\n")
     marker = lane / "markers" / FIRST
     marker.parent.mkdir(parents=True)
     marker.write_text("macos_fixture_watchdog_start journey=probe profile=test budget=1s\n")
     _reject(lambda: scope_receipt("linux", "core", "1/1", f"{head}:{tree}", lane, work / "missing", root))
+    assert native("scope", "linux", "core", "1/1", f"{head}:{tree}", lane, work / "missing").returncode == 2
     assert not (work / "missing").exists()
+
+    marker.write_text(marker.read_text() + "macos_fixture_watchdog_done journey=probe profile=test budget=1s elapsed=0.1s returncode=0\n")
+    scope_receipt("linux", "core", "1/1", f"{head}:{tree}", lane, work / "oracle", root)
+    assert native("scope", "linux", "core", "1/1", f"{head}:{tree}", lane, work / "native").returncode == 0
+    assert (work / "native/core.json").read_bytes() == (work / "oracle/core.json").read_bytes()
+
+    regular = marker.with_name("regular-watchdog")
+    marker.rename(regular)
+    marker.mkdir()
+    _reject(lambda: scope_receipt("linux", "core", "1/1", f"{head}:{tree}", lane, work / "bad-watchdog", root))
+    assert native("scope", "linux", "core", "1/1", f"{head}:{tree}", lane, work / "bad-watchdog").returncode == 2
+    marker.rmdir()
+    os.mkfifo(marker)
+    _reject(lambda: scope_receipt("linux", "core", "1/1", f"{head}:{tree}", lane, work / "bad-watchdog", root))
+    assert native("scope", "linux", "core", "1/1", f"{head}:{tree}", lane, work / "bad-watchdog").returncode == 2
+    assert not (work / "bad-watchdog").exists()
+    marker.unlink()
+    marker.symlink_to(regular)
+    scope_receipt("linux", "core", "1/1", f"{head}:{tree}", lane, work / "symlink-oracle", root)
+    assert native("scope", "linux", "core", "1/1", f"{head}:{tree}", lane, work / "symlink-native").returncode == 0
+    assert (work / "symlink-native/core.json").read_bytes() == (work / "symlink-oracle/core.json").read_bytes()
+
+
+def _check_cache_key(root: Path, evidence: Path) -> None:
+    base = "ContractFixtures/reference_module"
+    files = {
+        "Sources/Core/Common.swift": b"core binary \0 contents",
+        "tests/module_contract_helpers.py": b"helper",
+        "tests/test_one.py": b"recipe",
+        f"{base}/module.json": b"{}",
+        f"{base}/frontend/a-1.swift": b"hyphen",
+        f"{base}/frontend/a/Generated.swift": b"nested",
+        f"{base}/worker/main.swift": b"worker",
+        f"{base}/commands.json": b"[]",
+        f"{base}/tests/test_core.py": b"reference-only test recipe",
+    }
+    for name, contents in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(contents)
+
+    def digest(records):
+        data = b"".join(name.encode() + b"\0" + (files[name] + b"\0" if name in files else b"") for name in records)
+        return hashlib.sha256(data).hexdigest()[:16]
+
+    actual = subprocess.check_output([evidence, "cache", "linux", '["core"]'], cwd=root, text=True).splitlines()
+    inputs = digest([f"{base}/frontend/a-1.swift", f"{base}/frontend/a/Generated.swift",
+                     f"{base}/module.json", "Sources/Core/Common.swift"])
+    recipes = digest(["tests/module_contract_helpers.py", "tests/test_one.py"])
+    assert actual == [f"inputs={inputs}", f"recipes={recipes}"], actual
+    actual = subprocess.check_output([evidence, "cache", "macos", '["core"]'], cwd=root, text=True).strip()
+    expected = digest(["core", f"{base}/module.json", f"{base}/frontend/a/Generated.swift", f"{base}/frontend/a-1.swift",
+                       f"{base}/worker/main.swift", f"{base}/commands.json", f"{base}/tests/test_core.py"])
+    assert actual == f"scopes={expected}", actual
