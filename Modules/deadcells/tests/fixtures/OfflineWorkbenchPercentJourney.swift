@@ -245,6 +245,10 @@ import SwiftUI
         func speedSlider() -> NativeAccessibilityControl? {
             namedNativeControl(host, role: "AXSlider", name: localization.string("deadcells.feature.gameSpeed"))
         }
+        // The row's readback is accessibility metadata on the slider, as on a metric card.
+        func speedReadback(_ key: String) -> Bool {
+            speedSlider()?.help?.hasSuffix(localization.string(key)) == true
+        }
         func speedDescription() -> String? {
             speedSlider()?.object.perform(NSSelectorFromString("accessibilityValueDescription"))?.takeUnretainedValue() as? String
         }
@@ -277,7 +281,7 @@ import SwiftUI
             wait("speed label and old 200% profile in \(language.rawValue)") {
                 model.gameSpeed == 2 && speedField()?.accessibilityLabel() == label
                     && speedField()?.stringValue == "200" && speedDescription() == "200%"
-                    && speedFrames() != nil
+                    && speedFrames() != nil && speedReadback("host.readback.setting")
             }
             let resting = speedFrames()!
             let draft = "300%"
@@ -475,8 +479,10 @@ import SwiftUI
             field(movement).stringValue == "175" && field(damage).stringValue == "250" && field(cells).stringValue == "300"
         }
         precondition(model.gameSpeedEditorText == "130")
+        wait("the run's speed was not announced as a reported coefficient") { speedReadback("host.readback.coefficient") }
         observe("stale", [:])
         precondition(model.numericObservationDelayed && model.multiplierEditorValue(.movementSpeed) == 1.75)
+        wait("a delayed speed report was not announced as the last sample") { speedReadback("host.readback.previous") }
         _ = type("275%", at: damage)
         let runGeneration = model.editGeneration
         observe("ready", ["movementSpeed": 1.75])
@@ -489,6 +495,7 @@ import SwiftUI
             field(movement).stringValue.isEmpty && field(damage).stringValue == "100" && field(cells).stringValue.isEmpty
         }
         precondition(model.gameSpeedEditorText.isEmpty)
+        wait("an omitted speed coefficient was not announced as unavailable") { speedReadback("host.readback.unavailable") }
         precondition(!model.numericObservationDelayed && writes().count == initialWrites && requests("live_set").isEmpty)
 
         // #1967: snapshot rows of one owned run, then its retirement. Every
