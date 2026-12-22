@@ -29,7 +29,8 @@ jobs:
           sw_vers
           xcodebuild -version
           work="$RUNNER_TEMP/mgt-native-preview"
-          python3 tests/native_speed_preview/generate_project.py "$work"
+          # Python is still needed by the existing scripted preview peers.
+          xcrun swift tests/native_speed_preview/prepare_project.swift "$work" "$(command -v python3)"
           python3 tests/native_speed_preview/prepare_workbench.py "$work"
           xcodebuild -project "$work/NativeSpeedPreview.xcodeproj" -scheme NativeSpeedPreview \
             -destination 'platform=macOS' -parallel-testing-enabled NO \
