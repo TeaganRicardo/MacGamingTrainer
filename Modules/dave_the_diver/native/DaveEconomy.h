@@ -31,9 +31,24 @@
 static struct {
     _Atomic float moneyRate, itemRate;
     _Atomic bool noConsume, perfectService, fishFarmIgnoreDensity;
-    bool moneyHooked, itemHooked, noConsumeHooked, likeHooked, fishFarmDensityHooked;
+    bool moneyHooked, itemHooked, noConsumeHooked, likeHooked, fishFarmDensityHooked, getInfoShowHooked;
     uint32_t profile;
 } economy = {.moneyRate = 1.0f, .itemRate = 1.0f};
+
+typedef struct {
+    int32_t itemID;
+    int32_t bonusGrade;
+    int32_t liftType;
+    int32_t origCount;
+    int32_t scaledCount;
+    bool valid;
+} DavePendingGetInfo;
+
+static _Thread_local DavePendingGetInfo davePendingGetInfo;
+
+static void daveClearPendingGetInfo(void) {
+    davePendingGetInfo = (DavePendingGetInfo){0};
+}
 
 static void resetEconomy(void) {
     atomic_store_explicit(&economy.moneyRate, 1.0f, memory_order_release);
@@ -41,6 +56,8 @@ static void resetEconomy(void) {
     atomic_store_explicit(&economy.noConsume, false, memory_order_release);
     atomic_store_explicit(&economy.perfectService, false, memory_order_release);
     atomic_store_explicit(&economy.fishFarmIgnoreDensity, false, memory_order_release);
+    economy.getInfoShowHooked = false;
+    daveClearPendingGetInfo();
 }
 
 #if defined(__APPLE__) && defined(__aarch64__) && !defined(DAVE_RULE_FIXTURE)
@@ -58,6 +75,7 @@ typedef void (*RemoveInventoryItemVoidFn)(void *self, int32_t itemID, int32_t co
 typedef int32_t (*RemoveInventoryItemIntFn)(void *self, int32_t itemID, int32_t count, const void *method);
 typedef void (*SNSAddLikeCountFn)(void *self, int32_t count, const void *method);
 typedef void (*LootBoxAddImplFn)(void *self, void *itemData, int32_t count, int32_t bonusGrade, int32_t liftType, void *getTimes, bool bUpdateMissionCnt, const void *method);
+typedef void (*GetInfoShowFn)(void *self, int32_t getID, int32_t bonusGrade, int32_t count, int32_t liftType, const void *method);
 typedef void (*MVInventoryUpsertFn)(void *self, int32_t itemID, int32_t delta, const void *method);
 typedef void (*JungleIngredientsAddFn)(void *self, int32_t id, int32_t parentID, int32_t rank, int32_t grade, int32_t count, const void *method);
 typedef int32_t (*FishFarmGetCurDensityFn)(void *self, const void *method);
@@ -76,6 +94,29 @@ static RemoveInventoryItemVoidFn origRemoveInventoryItemVoid;
 static RemoveInventoryItemIntFn origRemoveInventoryItemInt;
 static SNSAddLikeCountFn origSNSAddLikeCount;
 static LootBoxAddImplFn origLootBoxAddImpl;
+static GetInfoShowFn origGetInfoShow;
+
+static void daveRecordPendingGetInfo(int32_t itemID, int32_t bonusGrade, int32_t liftType, int32_t origCount, int32_t scaledCount) {
+    davePendingGetInfo.itemID = itemID;
+    davePendingGetInfo.bonusGrade = bonusGrade;
+    davePendingGetInfo.liftType = liftType;
+    davePendingGetInfo.origCount = origCount;
+    davePendingGetInfo.scaledCount = scaledCount;
+    davePendingGetInfo.valid = true;
+}
+
+static int32_t daveConsumePendingGetInfo(int32_t getID, int32_t bonusGrade, int32_t count, int32_t liftType) {
+    if (davePendingGetInfo.valid &&
+        getID == davePendingGetInfo.itemID &&
+        bonusGrade == davePendingGetInfo.bonusGrade &&
+        liftType == davePendingGetInfo.liftType &&
+        count == davePendingGetInfo.origCount) {
+        int32_t scaled = davePendingGetInfo.scaledCount;
+        daveClearPendingGetInfo();
+        return scaled;
+    }
+    return count;
+}
 static MVInventoryUpsertFn origMVInventoryUpsert;
 static DataManagerGetIntegratedItemFn daveGetIntegratedItemFn;
 static Class *daveEconDataManagerClass;
@@ -208,13 +249,24 @@ static bool daveIsLootBoxAddDeniedCaller(uintptr_t off) {
 }
 
 static void detourLootBoxAddImpl(void *self, void *itemData, int32_t count, int32_t bonusGrade, int32_t liftType, void *getTimes, bool bUpdateMissionCnt, const void *method) {
+    daveClearPendingGetInfo();
     if (!daveInEditorWrite && count > 0) {
         float rate = atomic_load_explicit(&economy.itemRate, memory_order_acquire);
         int32_t itemID = daveLootBoxItemID(itemData);
-        if (rate > 1.0f && !daveIsLootBoxAddDeniedCaller(callerOffset(__builtin_return_address(0))) && daveShouldScaleItem(itemID))
+        if (rate > 1.0f && !daveIsLootBoxAddDeniedCaller(callerOffset(__builtin_return_address(0))) && daveShouldScaleItem(itemID)) {
+            int32_t origCount = count;
             count = scalePositiveInt(count, rate);
+            if (count != origCount)
+                daveRecordPendingGetInfo(itemID, bonusGrade, liftType, origCount, count);
+        }
     }
     origLootBoxAddImpl(self, itemData, count, bonusGrade, liftType, getTimes, bUpdateMissionCnt, method);
+}
+
+static void detourGetInfoShow(void *self, int32_t getID, int32_t bonusGrade, int32_t count, int32_t liftType, const void *method) {
+    count = daveConsumePendingGetInfo(getID, bonusGrade, count, liftType);
+    if (origGetInfoShow)
+        origGetInfoShow(self, getID, bonusGrade, count, liftType, method);
 }
 
 static void detourIngredientsAdd(void *self, int32_t id, int32_t parentID, int32_t rank, int32_t grade, int32_t count, int32_t place, const void *method) {
@@ -444,6 +496,7 @@ static void bindEconomy(const Image *game) {
     static const uint32_t jungleIngAddPrologue[4] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa90357f6u};
     static const uint32_t fishFarmDensityPrologue[4] = {0xa9bb67fau, 0xa9015ff8u, 0xa90257f6u, 0xa9034ff4u};
     static const uint32_t lootBoxAddImplPrologue[4] = {0xd104c3ffu, 0x6d0b2bebu, 0x6d0c23e9u, 0xa90d6ffcu};
+    static const uint32_t getInfoShowPrologue[4] = {0xa9bb67fau, 0xa9015ff8u, 0xa90257f6u, 0xa9034ff4u};
     static const uint32_t mvUpsertPrologue[4] = {0xd10143ffu, 0xa9015ff8u, 0xa90257f6u, 0xa9034ff4u};
     static const uint32_t addInvPrologue[4] = {0xd10343ffu, 0xa9076ffcu, 0xa90867fau, 0xa9095ff8u};
     static const uint32_t ingDecGradePrologue[4] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa90357f6u};
@@ -485,6 +538,25 @@ static void bindEconomy(const Image *game) {
     bool d4 = installDetour(h, text, size, 0x1878af4u, remInvIntPrologue, (void *)detourRemoveInventoryItemInt, (void **)&origRemoveInventoryItemInt);
     economy.noConsumeHooked = d1 && d2 && d3 && d4;
     economy.likeHooked = installDetour(h, text, size, 0x21535a0u, snsAddLikePrologue, (void *)detourSNSAddLikeCount, (void **)&origSNSAddLikeCount);
+    // Hook GetInfoPanelUI.ShowGetInfoAnimaiton/4 only when its IL2CPP MethodInfo pointer matches 0x1dd1f10.
+    bool getInfoHooked = false;
+    Class *getInfoCls = engine.class_from_name(game, "", "GetInfoPanelUI");
+    if (getInfoCls && engine.class_get_methods && engine.method_get_name && engine.method_get_param_count) {
+        uintptr_t expectedPtr = daveGameBase + 0x1dd1f10u;
+        void *cursor = NULL;
+        const Method *m;
+        while ((m = engine.class_get_methods(getInfoCls, &cursor))) {
+            if (strcmp(engine.method_get_name(m), "ShowGetInfoAnimaiton") == 0 && engine.method_get_param_count(m) == 4) {
+                uintptr_t methodPtr = 0;
+                memcpy(&methodPtr, m, sizeof(methodPtr));
+                if (methodPtr == expectedPtr) {
+                    getInfoHooked = installDetour(h, text, size, 0x1dd1f10u, getInfoShowPrologue, (void *)detourGetInfoShow, (void **)&origGetInfoShow) && origGetInfoShow != NULL;
+                }
+                break;
+            }
+        }
+    }
+    economy.getInfoShowHooked = getInfoHooked;
 }
 #else
 static void bindEconomy(const Image *game) { (void)game; }
