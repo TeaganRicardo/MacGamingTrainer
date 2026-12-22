@@ -735,6 +735,10 @@ for raw in sys.stdin:
             'previousSnapshotId': 'snapshot-hot' if apply_count == 1 else 'snapshot-cold',
             'installedSHA256': format(apply_count, '064x'),
         }
+        # Like the real worker, later target replies carry the hash this Apply left in its own live source.
+        edited, destination = opened_summary['source'], opened_summary['target']
+        if edited.get('snapshotId') is None and destination and edited['relativePath'] == destination['relativePath']:
+            opened_summary['sourceSHA256'] = result['installedSHA256']
     else:
         result = {}
     if command.startswith('save_editor_') and command not in ('save_editor_inventory', 'save_editor_close'):
@@ -1690,8 +1694,12 @@ enum Hades2SaveEditorUI {
             || model.operationFailures[.saveEditorApply]?.arguments != ["/tmp/mgt-recovery/save-600"] {
             fail("An unrelated successful Changes refresh cleared Apply recovery evidence")
         }
+        // The third Apply was the last one written; the fourth rolled back.
+        let lastInstalledSHA = String(repeating: "0", count: 63) + "3"
+        if model.sourceSHA256 != lastInstalledSHA { fail("a failed Apply changed the header digest: \(model.sourceSHA256)") }
         model.selectTarget("main/Profile2.sav")
         pumpUntil { !model.busy && model.selectedTargetID == "main/Profile2.sav" }
+        if model.sourceSHA256 != lastInstalledSHA { fail("retargeting replaced the header digest: \(model.sourceSHA256)") }
         guard let recovery = model.operationFailures[.saveEditorApply],
               namedNativeControl(window.contentView!, role: "AXStaticText", name: localization.string(recovery)) != nil else {
             fail("A successful target change hid the native Apply recovery notice")

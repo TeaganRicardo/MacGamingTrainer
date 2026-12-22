@@ -553,7 +553,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         output["changeCount"] = count
         if !displayChanges.isEmpty { output["displayChanges"] = displayChanges }
         if planner != nil { output["continuousDraftEntryIds"] = continuous }
-        // The receipt names the bytes this edit started from. Later replies describe the source file as it is now.
+        // The receipt names the bytes this edit started from. Later replies describe the source file as it left it.
         if destination.key == doc.liveSource { doc.sourceHash = hash }
         return output
     }

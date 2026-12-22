@@ -394,6 +394,22 @@ final class ReferenceSaveArchiveTests: XCTestCase {
                 XCTAssertTrue(failure.code == "stale_baseline" && failure.presentation == "host.saveEditor.staleBaseline")
             }
             editor.close()
+
+            // A backup is not changed by applying it to the live file, so its hash stays.
+            let backup = try editor.dispatch("save_editor_open",
+                params: ["source": key.identity, "snapshotId": previous, "target": key.identity])
+            XCTAssertTrue(backup["sourceSHA256"] as? String == saveHash(initial))
+            let fromBackup = backup.filter { $0.key == "workspaceId" || $0.key == "baselineGeneration" }
+            _ = try editor.dispatch("save_editor_stage",
+                params: fromBackup.merging(["entryId": "gold", "operation": "set", "value": restoredGold]) { _, new in new })
+            let written = try editor.dispatch("save_editor_apply", params: fromBackup)
+            XCTAssertTrue(written["installedSHA256"] as? String == saveHash(try slot.data()))
+            XCTAssertTrue(written["installedSHA256"] as? String != saveHash(initial))
+            let next = written.filter { $0.key == "workspaceId" || $0.key == "baselineGeneration" }
+            let backupAgain = try editor.dispatch("save_editor_target",
+                params: next.merging(["target": key.identity]) { _, new in new })
+            XCTAssertTrue(backupAgain["sourceSHA256"] as? String == saveHash(initial))
+            editor.close()
             let text = String(decoding: initial, as: UTF8.self)
             for invalid in [
                 Data("{".utf8),
