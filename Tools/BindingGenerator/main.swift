@@ -158,7 +158,7 @@ func flagProperty(_ signature: String, _ matches: [String], total: Int, value: B
     }
     return ["", "    \(signature) {", "        switch self {", "        case \(matches.joined(separator: ", ")): return \(value)", "        default: return \(!value)", "        }", "    }"]
 }
-func commands(_ url: URL, manifest: [String: Any]) throws -> (String, String) {
+func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -> (String, String) {
     guard let spec = manifest["commandContract"] as? [String: Any], spec["metadata"] as? String == "commands.json",
           let rows = try MGTMetadataJSON.decode(Data(contentsOf: url)) as? [[String: Any]], !rows.isEmpty else {
         throw GenerationError("Missing command contract: \(url.path)")
@@ -171,7 +171,11 @@ func commands(_ url: URL, manifest: [String: Any]) throws -> (String, String) {
     guard url.resolvingSymlinksInPath() == url.standardizedFileURL else { throw GenerationError("Command metadata must not use symlinks") }
     try validateControls(rows, manifest: manifest, module: url.deletingLastPathComponent())
     let frontend = manifest["frontend"] as? [String: Any] ?? [:]
-    let enumName = try text(spec["enumName"] ?? (try text(frontend["swiftModule"], "swiftModule") + "Command"), "enumName")
+    let swiftModule = try text(frontend["swiftModule"], "frontend.swiftModule")
+    guard matches(swiftModule, #"\A[A-Za-z_][A-Za-z0-9_]*\z"#) else {
+        throw GenerationError("frontend.swiftModule must be a Swift module identifier.")
+    }
+    let enumName = try text(spec["enumName"] ?? swiftModule + "Command", "enumName")
     guard matches(enumName, #"\A[A-Za-z_][A-Za-z0-9_]*\z"#) else { throw GenerationError("Invalid command enum") }
     let timeout = try number(spec["defaultTimeoutSeconds"] ?? 6.0, "defaultTimeoutSeconds").doubleValue
     guard timeout > 0 else { throw GenerationError("Invalid default timeout") }
@@ -188,7 +192,9 @@ func commands(_ url: URL, manifest: [String: Any]) throws -> (String, String) {
         }
         names.append(key)
     }
-    var lines = ["// Generated from commands.json. Do not edit.", "import Foundation", "", "enum \(enumName): String {"]
+    var lines = ["// Generated from commands.json. Do not edit.", "import Foundation"]
+    if !worker { lines.append("import TrainerCore") }
+    lines += ["", "enum \(enumName): String" + (worker ? " {" : ", TrainerCommandContract {")]
     for (i, row) in rows.enumerated() { lines.append("    case \(names[i]) = \(quote(try text(row["name"], "name")))") }
     let cases = try rows.enumerated().filter { try number($0.element["timeoutSeconds"], "timeoutSeconds").doubleValue != timeout }
     lines += ["", "    var timeout: TimeInterval {"]
@@ -223,7 +229,10 @@ func commands(_ url: URL, manifest: [String: Any]) throws -> (String, String) {
             }
             lines += ["", "    enum \(name) {", "        static let id = \(quote(id))", "        static let command = \(enumName).\(names[i])", "        static let valueParam = \(quote(param))", "        static let defaultValue = \(defaultValue)"]
             if let label = control["labelKey"] as? String { lines.append("        static let labelKey = \(quote(label))") }
-            if let bounds { lines.append("        static let bounds = \(bounds)") }
+            if let bounds {
+                lines.append("        static let bounds = \(bounds)")
+                if !worker { lines += try hostNumericLines(control) }
+            }
             if let shortcut = control["shortcutId"] as? String {
                 guard shortcuts.insert(shortcut).inserted else { throw GenerationError("Duplicate shortcut") }
                 lines.append("        static let shortcutID = \(quote(shortcut))")
@@ -306,6 +315,16 @@ func generate(root: URL, name: String, target: URL, games: [String]) throws -> [
 }
 do {
     let args = CommandLine.arguments
+    if args.count >= 3, args[1] == "--command-contract" {
+        do {
+            let root = URL(fileURLWithPath: args[2]).resolvingSymlinksInPath()
+            try NumericGate.run(root: root, arguments: Array(args.dropFirst(3)))
+        } catch {
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(2)
+        }
+        exit(0)
+    }
     guard args.count >= 5 else { throw GenerationError("Usage: BindingGenerator root destination target-name target-path [game ...]") }
     let root = URL(fileURLWithPath: args[1]).resolvingSymlinksInPath(), output = URL(fileURLWithPath: args[2])
     let sources = try generate(root: root, name: args[3], target: URL(fileURLWithPath: args[4]).resolvingSymlinksInPath(), games: Array(args.dropFirst(5)))

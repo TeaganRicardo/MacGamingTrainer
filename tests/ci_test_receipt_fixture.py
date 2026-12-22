@@ -49,7 +49,7 @@ def check_test_receipts(work: Path) -> None:
         f'    print("{FIRST}")\n'
     )
     (root / "Tools/python_static_checks.py").write_text('print(\'{"sources": []}\')\n')
-    (root / "Tools/generate_module_commands.py").write_text("pass\n")
+    (root / "Tools/generate_module_commands.sh").write_text("exit 0\n")
     (root / FIRST).write_text(
         'import os,sys\n'
         'from macos_fixture_policy import launch_fixture\n'

@@ -60,7 +60,9 @@ for path in json.load(sys.stdin)["sources"]:
 }
 
 run "Compile host Python ($scope)" compile_host_python
-run "Validate numeric declarations and generated bindings ($scope)" python3 Tools/generate_module_commands.py --check --scope "$scope" --require-portable-numeric
+printf '%s\n' "$tests" > "$LANE_TMP/portable-numeric-plan"
+run "Validate numeric declarations and generated bindings ($scope)" bash Tools/generate_module_commands.sh \
+  --check --scope "$scope" --require-portable-numeric --portable-plan "$LANE_TMP/portable-numeric-plan"
 run "Verify scheduled native numeric coverage ($scope)" python3 Tools/test_platform.py macos --scope "$scope" --native-numeric-coverage
 case "$scope" in
   all)

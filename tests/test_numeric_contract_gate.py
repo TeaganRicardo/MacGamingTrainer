@@ -82,13 +82,29 @@ def manifest(identity, *, portable_test=None):
     return data
 
 
-def check_schema():
-    spec = parse_command_contract(manifest("fixture"))
+def check_schema(command_binary, root):
+    raw = manifest("fixture")
+    spec = parse_command_contract(raw)
+    module = root / "Modules/fixture"
+    (module / "frontend").mkdir(parents=True)
+
+    def native(rows, *, declaration=raw):
+        (module / "module.json").write_text(json.dumps(declaration), encoding="utf-8")
+        (module / "commands.json").write_text(json.dumps(rows), encoding="utf-8")
+        output = module / "current.swift"
+        result = subprocess.run(
+            [command_binary, "--command-contract", root, "fixture", output],
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        return result, output
+
     for path in ("../test_other.py", "test_*.py"):
         with CASE.assertRaisesRegex(CommandMetadataError, "portableNumericTest must name"):
             parse_command_contract(manifest("fixture", portable_test=path))
 
     def probe(item, message):
+        result, _ = native([row("set_value", item)])
+        assert result.returncode == 2, (message, result)
         for worker in (False, True):
             with CASE.assertRaisesRegex(CommandMetadataError, message):
                 render_contract(spec, [row("set_value", item)], worker=worker)
@@ -129,6 +145,8 @@ def check_schema():
     wrong_toggle = dict(toggle("scaleEnabled"), valueId="otherScale")
     right_toggle = dict(wrong_toggle, valueId="scale")
     wrong = [row("set_scale", scale), row("enable_scale", wrong_toggle)]
+    for invalid in (wrong, [row("enable_scale", right_toggle)], [row("set_scale", scale)]):
+        assert native(invalid)[0].returncode == 2
     with CASE.assertRaisesRegex(CommandMetadataError, "scale: paired toggle"):
         render_contract(spec, wrong)
     with CASE.assertRaisesRegex(CommandMetadataError, "scaleEnabled: paired numeric field"):
@@ -178,10 +196,55 @@ def check_schema():
     assert worker.count("static func params(_ value: Double)") == 2
     assert "static func params(_ value: Int)" in worker
     assert "percentField" not in worker
+    result, output = native(rows)
+    assert result.returncode == 0 and output.read_bytes() == host.encode(), result
+
+    # A Host factor descriptor retains the Decimal scale used by the old generator.
+    trailing = value("displayScale", default=0.015, bounds=(0.0125, 0.0175), numeric={
+        "meaning": "cappedScale", "unit": "factor", "basis": "trailingZeros",
+        "step": None, "neutral": None, "clear": "reject", "toggleId": None,
+    })
+    trailing_rows = [row("set_display_scale", trailing)]
+    result, output = native(trailing_rows)
+    expected = render_contract(spec, trailing_rows)
+    assert "1.2500" in expected and "1.7500" in expected
+    assert result.returncode == 0 and output.read_bytes() == expected.encode(), result
+
+    # A rounded Decimal quotient cannot establish exact divisibility.
+    grid = value("smallStep", default=0.0, bounds=(0.0, 1.0), numeric={
+        "meaning": "absoluteProbability", "unit": "percentage", "basis": "fineGrid",
+        "step": 3e-50, "neutral": None, "clear": "reject", "toggleId": None,
+    })
+    probe(grid, "smallStep: upper bound step")
+    grid["numeric"]["step"] = 1e-50
+    divisible = [row("set_small_step", grid)]
+    result, output = native(divisible)
+    assert result.returncode == 0 and output.read_bytes() == render_contract(spec, divisible).encode(), result
+
+    # An explicit command enum is not a reason to skip frontend.swiftModule validation.
+    invalid_module = deepcopy(raw)
+    invalid_module["commandContract"]["enumName"] = "ExplicitCommand"
+    invalid_module["frontend"]["swiftModule"] = "Bad-Name"
+    with CASE.assertRaisesRegex(CommandMetadataError, "frontend.swiftModule must be a Swift module identifier"):
+        parse_command_contract(invalid_module)
+    result, _ = native(rows, declaration=invalid_module)
+    assert result.returncode == 2 and "frontend.swiftModule must be a Swift module identifier" in result.stderr, result
+
+    # A Double comparison at these adjacent Int boundaries would admit a
+    # default outside the declared range and reject a valid Int64.max bound.
+    endpoint = value("maxCount", default=2**63 - 1, bounds=(2**63 - 2, 2**63 - 1), numeric={
+        "meaning": "count", "unit": "count", "basis": "exactInteger", "step": 1,
+        "neutral": None, "clear": "reject", "toggleId": None,
+    })
+    exact = [row("set_max", endpoint)]
+    result, generated = native(exact)
+    assert result.returncode == 0 and generated.read_bytes() == render_contract(spec, exact).encode(), result
+    outside = dict(endpoint, default=2**63 - 3)
+    probe(outside, "maxCount: encoded kind, type, range or default")
     return rows
 
 
-def check_scopes(root, rows):
+def check_scopes(root, rows, command_binary):
     def git(*args):
         return subprocess.check_output(
             ["git", "-C", root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
@@ -216,7 +279,8 @@ def check_scopes(root, rows):
 
     def linux_runner(scope):
         return subprocess.run(["bash", "Tools/run_linux_checks.sh", "--scope", scope], cwd=root,
-                              text=True, capture_output=True, check=False)
+                              text=True, capture_output=True, check=False,
+                              env={**os.environ, "MGT_NUMERIC_FIXTURE_TOOL": str(command_binary)})
 
     def cli(scope):
         return subprocess.run(
@@ -233,6 +297,7 @@ def check_scopes(root, rows):
         shutil.copyfile(ROOT / "Tools" / name, root / "Tools" / name)
     write("Tools/python_static_checks.py", """print('{"sources": []}')""")
     write("Tools/validate_game_module.py", "pass")
+    write("Tools/generate_module_commands.sh", '#!/usr/bin/env bash\nexec "$MGT_NUMERIC_FIXTURE_TOOL" --command-contract "$PWD" "$@"\n')
     write("app.json", '{"modules":["product"]}')
     write("tests/test_core_model.py", 'MGT_PLATFORM = "macos"\nMGT_NATIVE_NUMERIC_COVERAGE = ("core.model", "ok")')
     write("Modules/product/tests/test_product_model.py",
@@ -451,8 +516,8 @@ def check_native_execution(root):
     # Isolate the preflight's effect on the required Linux outcome. Generated
     # metadata validity is exercised separately by check_schema/check_scopes.
     (tools / "python_static_checks.py").write_text("print(" + repr(json.dumps({"sources": []})) + ")")
-    for name in ("generate_module_commands.py", "validate_game_module.py"):
-        (tools / name).write_text("pass")
+    (tools / "generate_module_commands.sh").write_text("exit 0")
+    (tools / "validate_game_module.py").write_text("pass")
     module = root / "Modules/unbundled"
     (module / "tests").mkdir(parents=True)
     (module / "module.json").write_text('{"id":"unbundled"}')
@@ -544,10 +609,19 @@ elif MODE == "verified":
 
 
 def main():
-    rows = check_schema()
     with tempfile.TemporaryDirectory(prefix="mgt-numeric-gate-") as temporary:
+        fixture = Path(temporary).resolve()
+        command_binary = fixture / "numeric-contract"
+        subprocess.run(
+            ["swiftc", *sorted((ROOT / "Tools/BindingGenerator").glob("*.swift")),
+             *(ROOT / "Tools/BuildSupport" / f"{name}.swift" for name in ("Manifest", "MetadataJSON", "SupportedBuild", "BuildManifest")),
+             "-o", command_binary], check=True, timeout=90,
+        )
+        rows = check_schema(command_binary, fixture / "schema-sources")
+        scopes_root = fixture / "scope-sources"
+        scopes_root.mkdir()
         with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-            check_scopes(Path(temporary).resolve(), rows)
+            check_scopes(scopes_root, rows, command_binary)
     assert check_scoped_bindings(ROOT, "core") == ["reference_fixture"]
     with tempfile.TemporaryDirectory(prefix="mgt-native-numeric-gate-") as temporary:
         check_native_execution(Path(temporary).resolve())
