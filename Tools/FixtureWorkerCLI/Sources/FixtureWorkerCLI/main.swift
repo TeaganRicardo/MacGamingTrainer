@@ -16,6 +16,26 @@ private func canonical(_ path: String) -> URL {
     URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
 }
 
+private func swiftPMPath(_ url: URL) -> String {
+    // Keep the physical path used by the previous driver. On macOS Foundation
+    // may shorten /private/var to /var, while compiler dependency paths retain
+    // /private/var. Mixing the spellings invalidates incremental SwiftPM products.
+    var ancestor = url
+    var suffix: [String] = []
+    while true {
+        if let physical = realpath(ancestor.path, nil) {
+            defer { free(physical) }
+            let path = String(cString: physical)
+            if suffix.isEmpty { return path }
+            return (path as NSString).appendingPathComponent(suffix.reversed().joined(separator: "/"))
+        }
+        let parent = ancestor.deletingLastPathComponent()
+        if parent.path == ancestor.path { return url.path }
+        suffix.append(ancestor.lastPathComponent)
+        ancestor = parent
+    }
+}
+
 private func posix(_ code: Int32, context: String) throws {
     if code != 0 { throw BuildToolError("\(context): \(String(cString: strerror(code)))") }
 }
@@ -154,8 +174,8 @@ private func build(_ parameters: [String]) throws {
         scratch = base.appendingPathComponent(game)
     }
     let input = try flags(root: root, worker: worker)
-    var command = ["build", "--build-system", "native", "--package-path", root.path,
-                   "--scratch-path", scratch.path, "--manifest-cache", "none",
+    var command = ["build", "--build-system", "native", "--package-path", swiftPMPath(root),
+                   "--scratch-path", swiftPMPath(scratch), "--manifest-cache", "none",
                    "--configuration", parameters[5], "--disable-index-store", "-Xcc", input[0], "-Xswiftc", input[1]]
     #if os(macOS)
     var sdk = inherited["SDKROOT"].flatMap { $0.isEmpty ? nil : $0 } ?? inherited["MGT_SWIFT_TEST_WORKER_SDK"] ?? ""
