@@ -9,10 +9,7 @@ enum BuildIO {
     static let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_BUILD_ROOT"] ?? FileManager.default.currentDirectoryPath).standardizedFileURL.resolvingSymlinksInPath()
     static func fail(_ message: String) throws -> Never { throw BuildToolError(message) }
     static func json(_ path: String) throws -> [String: Any] {
-        guard let result = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [String: Any] else {
-            throw BuildToolError("Expected a JSON object: \(path)")
-        }
-        return result
+        try MGTBuildManifest.json(URL(fileURLWithPath: path))
     }
     @discardableResult
     static func run(_ arguments: [String], env: [String: String]? = nil, capture: Bool = false) throws -> String {

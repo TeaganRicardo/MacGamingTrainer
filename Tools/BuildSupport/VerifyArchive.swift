@@ -21,7 +21,7 @@ enum BuildVerify {
         return value
     }
     static func json(_ path: URL) throws -> [String: Any] {
-        try dictionary(JSONSerialization.jsonObject(with: Data(contentsOf: path)))
+        try MGTBuildManifest.json(path)
     }
     static func children(_ path: URL) throws -> [URL] { try fm.contentsOfDirectory(at: path, includingPropertiesForKeys: nil) }
     static func attrs(_ path: URL) throws -> [FileAttributeKey: Any] { try fm.attributesOfItem(atPath: path.path) }
