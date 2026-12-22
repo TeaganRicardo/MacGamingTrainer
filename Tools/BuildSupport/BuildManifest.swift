@@ -60,7 +60,8 @@ extension MGTBuildManifest {
         let productIDs = Set((product?["modules"] as? [Any] ?? []).compactMap { $0 as? String })
         let front = module["frontend"] as! Object
         let source = root.appendingPathComponent(front["sourceDirectory"] as! String).resolvingSymlinksInPath()
-        for dir in try fm.contentsOfDirectory(at: root.appendingPathComponent("Modules"), includingPropertiesForKeys: nil).sorted(by: { $0.path < $1.path }) {
+        for entry in try fm.contentsOfDirectory(at: root.appendingPathComponent("Modules"), includingPropertiesForKeys: nil).sorted(by: { $0.path < $1.path }) {
+            let dir = entry.resolvingSymlinksInPath()
             if dir.lastPathComponent == id { continue }
             let manifest = dir.appendingPathComponent("module.json")
             guard manifest.path == manifest.resolvingSymlinksInPath().path,
