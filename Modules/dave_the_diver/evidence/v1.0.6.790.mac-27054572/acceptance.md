@@ -48,7 +48,39 @@ autosaves and Steam cache changes were retained. No user save was restored.
 - **Code & macOS fixture verified (`test_dave_the_diver_model.py`)**:
   - Debug-signature preparation (`DavePreparation`): stopped-only backup + ad-hoc Hardened Runtime signing with `get-task-allow`, `disable-library-validation`, and `disable-executable-page-protection` without touching `globalgamemanagers` or installing `MGTDaveUnity.bundle`; idempotent prepare/restore; corrupt-backup refusal; foreign debug-signed refusal; backward-compatible detection, restore, and upgrade of legacy Unity plug-in installations.
   - Real `Arm64MachBootstrap` cold connection against a running ARM64 `CFRunLoopRun` fixture process (`MGTCommandMailboxDirectEntry` + `fixtureDirectStart`): stock-signed running process detected as `verified` without injection or file changes (diagnostics/offline saves preserved); debug-signed running process discovered without injecting, cold-connected on `connect`, oxygen lock/release/disconnect verified, warm reconnect verified without re-bootstrapping, unresolved recovery journal persists across worker restart and blocks `connect` with `outcome_unknown`, and a replacement process retires the prior block and cold-connects cleanly.
-- **Not yet verified against the live Steam `DaveTheDiver.app` binary**: end-to-end cold connection against a live debug-signed `DAVE THE DIVER` Steam session (IL2CPP `MGTDaveUnityRuntime` resolution on main queue after `MGTCommandMailboxDirectEntry` handoff) has not been executed in a live game session yet and requires a manual real-game acceptance pass.
+- **Real game**: see [the 2026-12-22 session](#real-game-session-2026-12-22).
+
+## Real-game session, 2026-12-22
+
+Two evenings, one morning dive and the farm were played on the debug-signed
+Steam game (build 27054572). The Swift worker launched the game, connected
+through Direct at the title screen and stayed connected across loading, the
+restaurant, a day change and a dive. Disable All and disconnect left the game
+running. No crash report was written. The original saves were restored after.
+
+The farm, item edits and first evening ran on `de4e5320`. Money Gain had no
+effect there. `fc457301` fixed it and ran the second evening, the dive, the
+values, Ignore Tank Density and the App window.
+
+| Control | Observed |
+| --- | --- |
+| Money Gain 200% | One fish sold for 3 gave 6. An evening with 10,831 revenue paid 21,662. Running costs were not scaled. |
+| Item Gain | 300%: farm harvests 14 → +42 and 7 → +21, one ore → 3. 250%: rice +13, which fits a harvest of 5 rounded up. 100×: one fish or ore → 100, with the same count in the banner. The dive's 206 fish and 203 ore reached storage unmultiplied. Harvest windows show the base count. |
+| Keep Materials | A dish took nothing with the switch on and its normal ingredients with it off. |
+| Perfect Service | Both evenings closed at 5.0. |
+| Items | Counts matched the save, apart from five entries the save holds as -1. Three edits, one in each store, changed only their own item and were restored. |
+| Farm | Ripen changed 37 crops and then none. Breed added fish. With Ignore Tank Density a full farm kept accepting fish (336, then 339). Water found no dry crop. |
+| Ignore Weight | At 163.6 of 155 kg the game's overload icon appeared with the switch off and disappeared with it on. The HUD keeps showing 155. |
+| Dive switches | All became active without another click. Oxygen held at 424, fish stopped, and knife catches had three stars. |
+| Values | Gold, Bei, chef flames, followers and research read back each edit. An edit from an earlier scene was refused. |
+
+The diagnostic App connected to the same game. Its item count matched storage,
+and Money Gain, Ignore Tank Density, Breed and Disable All worked from its window.
+
+Not observed: watering a dry crop, Item Gain on fish-farm deliveries, any
+sea people village or jungle reward, Auto-Complete Harpoon QTEs, the effect of
+the damage, ammo, drone, trap, battery and tool switches, numeric locks, typing
+a number in the App window, and global shortcuts.
 
 ## Expanded module verification
 
@@ -245,7 +277,8 @@ separates catch quality from harpoon QTEs. The [restaurant mod](https://github.c
 and [console mod](https://github.com/starpoem17/DaveTheDiver_Console/blob/c8a99f9bf31fd36e2f1a8b8465f7cff2c0519ca0/ConsolePlugin.cs#L393-L510)
 helped identify waiting states, wasabi and wallet properties. The adapter
 resolves the installed ARM64 build’s own method and field types. All new
-effects below have code-level evidence only.
+effects below have code-level evidence unless the
+[2026-12-22 session](#real-game-session-2026-12-22) lists them.
 
 | Owner | Observed inputs and edit behavior |
 | --- | --- |
@@ -261,8 +294,8 @@ effects below have code-level evidence only.
 
 ## Single-session manual checks
 
-1. Quit the game and install or update the Unity plug-in from this build.
-   Start the supported ARM64 game externally. Check discovery and enter a
+1. Quit the game and prepare the debug signature. Start the supported ARM64
+   game externally. Check discovery and enter a
    backed-up profile. Change gold and Bei by small amounts, reopen the shop
    and check both balances independently.
 2. Dive and wait for entry protection to end. Edit capacity, turn Ignore
