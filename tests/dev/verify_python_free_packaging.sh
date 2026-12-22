@@ -12,6 +12,9 @@ mkdir "$SCRATCH/candidate" "$SCRATCH/baseline"
 git -C "$ROOT" archive HEAD | tar -x -C "$SCRATCH/candidate"
 git -C "$BASELINE" archive HEAD | tar -x -C "$SCRATCH/baseline"
 ROOT="$SCRATCH/candidate"; BASELINE="$SCRATCH/baseline"
+# The default path must not need the old orchestration files, even for imports.
+rm "$ROOT/Tools/validate_game_module.py" "$ROOT/Tools/generate_game_binding.py" \
+   "$ROOT/Tools/clean_signing_metadata.py" "$ROOT/Tools/package_app.py"
 SOURCES=()
 for source in "$ROOT"/Tools/BuildSupport/*.swift; do [[ "$source" == */main.swift ]] || SOURCES+=("$source"); done
 xcrun swiftc "${SOURCES[@]}" "$ROOT/tests/dev/PackagingCompare.swift" -o "$SCRATCH/compare"
@@ -24,8 +27,8 @@ if sandbox-exec -p "$PROFILE" /usr/bin/python3 -c 'raise SystemExit(0)' >"$OUTPU
 fi
 for id in all hades hades2 deadcells dave_the_diver; do
   selection_args=(); [[ "$id" == all ]] || selection_args=("$id")
-  (cd "$BASELINE"; ./build.sh "${selection_args[@]}") >"$OUTPUT/$id-baseline-build.log" 2>&1
-  (cd "$ROOT"; sandbox-exec -p "$PROFILE" ./build.sh "${selection_args[@]}") >"$OUTPUT/$id-candidate-build.log" 2>&1
+  (cd "$BASELINE"; MGT_SWIFTPM_BATCH_SCRATCH_DIR="$SCRATCH/baseline-objects" ./build.sh "${selection_args[@]}") >"$OUTPUT/$id-baseline-build.log" 2>&1
+  (cd "$ROOT"; MGT_SWIFTPM_BATCH_SCRATCH_DIR="$SCRATCH/candidate-objects" sandbox-exec -p "$PROFILE" ./build.sh "${selection_args[@]}") >"$OUTPUT/$id-candidate-build.log" 2>&1
   name="$(cd "$ROOT"; "$SCRATCH/build-tool" product-selection "$id" | /usr/bin/plutil -extract app.displayName raw -o - -)"
   for kind in baseline candidate; do
     source="$ROOT"; [[ "$kind" != baseline ]] || source="$BASELINE"

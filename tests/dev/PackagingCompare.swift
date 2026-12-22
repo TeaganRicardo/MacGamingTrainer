@@ -24,11 +24,16 @@ import Foundation
                     for arch in arches {
                         for args in [["xcrun","nm","-arch",arch,"-gUj"], ["xcrun","otool","-arch",arch,"-L"], ["xcrun","vtool","-arch",arch,"-show-build"]] {
                             let text = String(decoding:try BuildVerify.runTool(args + [path.path]).0,as:UTF8.self)
-                            let normalized = text.replacingOccurrences(of:path.path,with:"<image>").split(separator:"\n").map(String.init)
+                            let normalized = text.replacingOccurrences(of:path.path,with:"<image>")
+                                .replacingOccurrences(of:#"(?m)\t/[^\n]*/mgt-build\.[^/]+/([^\n ]+)(?= \(compatibility version)"#,with:"\t<staging>/$1",options:.regularExpression)
+                                .split(separator:"\n").map(String.init)
                             result += args[1] == "nm" ? normalized.sorted() : normalized
                         }
                         let (out,err) = try BuildVerify.runTool(["codesign","--display","--verbose=2","--architecture",arch,"--entitlements","-","--xml",path.path])
-                        result += String(decoding:err,as:UTF8.self).split(separator:"\n").filter { $0.hasPrefix("Identifier=") }.map(String.init)
+                        result += String(decoding:err,as:UTF8.self).split(separator:"\n").filter { $0.hasPrefix("Identifier=") }.map {
+                            let identity = String($0)
+                            return path.pathExtension == "dylib" ? identity.replacingOccurrences(of: "-55554944[a-f0-9]{32}$", with: "-<UUID>", options: .regularExpression) : identity
+                        }
                         result.append(out.isEmpty ? "" : (try BuildVerify.dictionary(PropertyListSerialization.propertyList(from:out,format:nil)) as NSDictionary).description)
                     }
                     return result
@@ -36,7 +41,18 @@ import Foundation
                 try BuildVerify.check(try metadata(x) == metadata(y),"Mach-O metadata differs: \(relative)")
             } else {
                 try BuildVerify.check(xs == nil && ys == nil,"Mach-O kind differs: \(relative)")
-                if x.pathExtension == "plist" { try BuildVerify.check(try BuildVerify.plist(x) == BuildVerify.plist(y),"Plist differs: \(relative)") }
+                if x.pathExtension == "plist" {
+                    func normalizedPlist(_ path: URL) throws -> NSDictionary {
+                        var value = try BuildVerify.plist(path) as! [String: Any]
+                        if relative == "Contents/Info.plist", var identity = value["MGTBuildIdentity"] as? [String: Any] {
+                            let revision = identity["sourceRevision"] as? String ?? ""
+                            try BuildVerify.check(revision.range(of: "^(unknown|[a-f0-9]{40}|[a-f0-9]{64})$", options: .regularExpression) != nil, "Invalid source revision")
+                            identity["sourceRevision"] = "<revision>"; value["MGTBuildIdentity"] = identity
+                        }
+                        return value as NSDictionary
+                    }
+                    try BuildVerify.check(try normalizedPlist(x) == normalizedPlist(y),"Plist differs: \(relative)")
+                }
                 else { try BuildVerify.equalFile(x,y) }
             }
         }
