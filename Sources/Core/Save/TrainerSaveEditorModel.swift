@@ -1054,6 +1054,9 @@ package final class TrainerSaveEditorModel: ObservableObject {
             }
             self.client.bind(workspaceID: workspaceID, baselineGeneration: receipt.baselineGeneration)
             self.receipt = receipt
+            if let source = self.source, source.snapshotId == nil, source.id == receipt.target.id {
+                self.sourceSHA256 = receipt.installedSHA256
+            }
             self.applying = false
             self.review = TrainerSaveEditorReview(
                 baselineGeneration: receipt.baselineGeneration,

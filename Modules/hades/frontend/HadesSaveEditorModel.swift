@@ -816,6 +816,9 @@ final class HadesSaveEditorModel: ObservableObject {
             }
             self.client.bind(workspaceID: workspaceID, baselineGeneration: receipt.baselineGeneration)
             self.receipt = receipt; self.applying = false
+            if let source = self.source, source.snapshotId == nil, source.id == receipt.target.id {
+                self.sourceSHA256 = receipt.installedSHA256
+            }
             self.review = .init(baselineGeneration: receipt.baselineGeneration, actions: [], count: 0, effectCount: 0)
             self.typedEntries = []; self.editRevision += 1; self.dismissDetail()
             self.parentID = nil; self.breadcrumbs = []; self.query()

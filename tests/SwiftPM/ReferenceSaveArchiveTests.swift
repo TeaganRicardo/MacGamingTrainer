@@ -383,6 +383,12 @@ final class ReferenceSaveArchiveTests: XCTestCase {
             XCTAssertTrue(applied["runtimeReloaded"] as? Bool == false && applied["installedSHA256"] as? String == saveHash(initial))
             XCTAssertTrue(applied["baselineGeneration"] as? String != context["baselineGeneration"] as? String)
             try Self.require(slot.data() == initial, "Swift edit lost historical bytes")
+            // The receipt records both sides of the edit; later replies describe the file now on disk.
+            XCTAssertTrue(applied["sourceSHA256"] as? String == saveHash(restored))
+            let rotated = applied.filter { $0.key == "workspaceId" || $0.key == "baselineGeneration" }
+            let retargeted = try editor.dispatch("save_editor_target",
+                params: rotated.merging(["target": key.identity]) { _, new in new })
+            XCTAssertTrue(retargeted["sourceSHA256"] as? String == saveHash(initial))
             do { _ = try editor.dispatch("save_editor_stage", params: stage); XCTFail("Accepted the retired generation"); throw SaveFixtureFailure.conditionFailed }
             catch let failure as SaveFailure {
                 XCTAssertTrue(failure.code == "stale_baseline" && failure.presentation == "host.saveEditor.staleBaseline")

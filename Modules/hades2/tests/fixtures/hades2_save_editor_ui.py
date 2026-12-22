@@ -733,6 +733,7 @@ for raw in sys.stdin:
             'hot': apply_count == 1 or pathlib.Path(__file__).with_suffix('.running').exists(),
             'runtimeReloaded': False,
             'previousSnapshotId': 'snapshot-hot' if apply_count == 1 else 'snapshot-cold',
+            'installedSHA256': format(apply_count, '064x'),
         }
     else:
         result = {}
@@ -1594,6 +1595,12 @@ enum Hades2SaveEditorUI {
             || hotReceipt.previousSnapshotID != "snapshot-hot"
             || hotReceipt.fileCount != 1 {
             fail("hot Apply receipt was not decoded faithfully: \(hotReceipt)")
+        }
+        let installedSHA = String(repeating: "0", count: 63) + "1"
+        window.contentView?.layoutSubtreeIfNeeded()
+        if model.sourceSHA256 != installedSHA
+            || namedNativeControl(window.contentView!, role: "AXStaticText", name: "SHA-256 · " + installedSHA) == nil {
+            fail("header kept the digest from before Apply: \(model.sourceSHA256)")
         }
         let appliedCommands = commands(at: commandLog)
         if appliedCommands.suffix(2).compactMap({ $0["command"] as? String }) != [

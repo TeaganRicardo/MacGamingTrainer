@@ -1,6 +1,7 @@
 @testable import TrainerCore
 
 import AppKit
+import CryptoKit
 import Foundation
 import SwiftUI
 
@@ -37,6 +38,10 @@ func wait(_ message: String, timeout: TimeInterval = 6.0, _ condition: () -> Boo
         if condition() { return }
     }
     fail("Timeout: \(message)")
+}
+
+func fileDigest(_ url: URL) throws -> String {
+    SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
 }
 
 func readCommands(at url: URL) -> [[String: Any]] {
@@ -265,6 +270,11 @@ func readCommands(at url: URL) -> [[String: Any]] {
         check((slot2Disk["inventory"] as? [String: Any])?["gold"] as? Int == 650, "Gold edit missing on disk")
         check((slot2Disk["customStats"] as? [String: Any])?["luckyCharm"] as? Bool == false, "unknown edit missing on disk")
         check(slot2Disk["ephemeral"] == nil, "unset field still present on disk")
+        let untouchedSource = try fileDigest(savesDir.appendingPathComponent("Slot1.json"))
+        check(model.sourceSHA256 == untouchedSource, "Apply to another file changed the source digest")
+        model.selectTarget("main/Slot2.json", baseline: model.baselineGeneration)
+        wait("same target selected again") { !model.busy && model.receipt == nil }
+        check(model.sourceSHA256 == untouchedSource, "target reply replaced the untouched source digest")
         check(((slot2Disk["opaqueNested"] as? [String: Any])?["keep"] as? [Any])?.count == 3, "untouched sibling structure lost")
 
         // Re-open Slot2.json from disk and verify persisted values read back accurately.
@@ -493,6 +503,16 @@ func readCommands(at url: URL) -> [[String: Any]] {
         wait("part 4 reloaded after hot apply") {
             !model4.queryLoading && model4.rows.contains { $0.id == "inventory.gold" }
         }
+        // The header describes the source file as it is now, including after the receipt is gone.
+        check(model4.source?.id == model4.selectedTargetID, "part 4 did not write back to its source")
+        let installed = try fileDigest(savesDir.appendingPathComponent(model4.source!.relativePath))
+        check(model4.sourceSHA256 == installed, "header kept the digest from before Apply")
+        model4.selectTarget(model4.selectedTargetID, baseline: model4.baselineGeneration)
+        wait("part 4 target selected again") { !model4.busy && model4.receipt == nil }
+        check(model4.sourceSHA256 == installed, "target reply restored the digest from before Apply")
+        root4.layoutSubtreeIfNeeded(); pump()
+        check(namedNativeControl(root4, role: "AXStaticText", name: "SHA-256 · " + installed) != nil,
+              "header does not show the installed digest")
         let gold4After = model4.rows.first { $0.id == "inventory.gold" }!
         _ = model4.commitText(gold4After, text: "777", workspace: model4.workspaceID)
         wait("part 4 staged Gold=777") { !model4.busy && model4.review.count == 1 }
