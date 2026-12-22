@@ -14,6 +14,8 @@ enum BuildVerifyChecks {
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
     }
     static func run() throws {
+        try BuildVerify.check(try BuildVerify.entitlements(Data(" \n\t".utf8)) == NSDictionary(), "Blank codesign output is not empty entitlements")
+        passed += 1; print("PASS blank codesign entitlement output")
         let root = try BuildVerify.temp("mgt-verify-checks-"); defer { try? FileManager.default.removeItem(at: root) }
         let workerSource = root.appendingPathComponent("worker.swift")
         try #"""

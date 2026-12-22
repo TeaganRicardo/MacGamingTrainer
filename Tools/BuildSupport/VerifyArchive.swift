@@ -127,6 +127,10 @@ enum BuildVerify {
         }
     }
     static func plist(_ path: URL) throws -> NSDictionary { try dictionary(PropertyListSerialization.propertyList(from: Data(contentsOf: path), format: nil)) as NSDictionary }
+    static func entitlements(_ data: Data) throws -> NSDictionary {
+        if String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return NSDictionary() }
+        return try dictionary(PropertyListSerialization.propertyList(from: data, format: nil)) as NSDictionary
+    }
     static func verifyWorker(_ file: URL, module: [String: Any], selection: [String: Any], root: URL, sdk: String?) throws {
         try regular(file); try check(fm.isExecutableFile(atPath: file.path), "Worker is not executable: \(file.path)")
         let frontend = try dictionary(selection["frontend"]), app = try dictionary(selection["app"])
@@ -140,7 +144,7 @@ enum BuildVerify {
             let (out, err) = try runTool(["codesign", "--display", "--verbose=2", "--architecture", arch, "--entitlements", "-", "--xml", file.path])
             let identifier = "Identifier=\(try string(app["bundleIdentifier"])).\(file.lastPathComponent)"
             try check(String(decoding: err, as: UTF8.self).split(separator: "\n").contains(Substring(identifier)), "Worker signature identity mismatch: \(file.path)")
-            let actual = out.isEmpty ? NSDictionary() : try dictionary(PropertyListSerialization.propertyList(from: out, format: nil)) as NSDictionary
+            let actual = try entitlements(out)
             try check(actual == expected, "Worker entitlement mismatch: \(file.path)")
         }
         try buildVersion(file, arches, minimum: try string(frontend["minimumMacOS"]), sdk: sdk)

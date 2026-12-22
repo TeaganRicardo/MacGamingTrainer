@@ -34,7 +34,7 @@ import Foundation
                             let identity = String($0)
                             return path.pathExtension == "dylib" ? identity.replacingOccurrences(of: "-55554944[a-f0-9]{32}$", with: "-<UUID>", options: .regularExpression) : identity
                         }
-                        result.append(out.isEmpty ? "" : (try BuildVerify.dictionary(PropertyListSerialization.propertyList(from:out,format:nil)) as NSDictionary).description)
+                        result.append(try BuildVerify.entitlements(out).description)
                     }
                     return result
                 }
