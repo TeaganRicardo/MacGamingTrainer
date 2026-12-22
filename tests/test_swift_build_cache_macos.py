@@ -21,7 +21,7 @@ class SwiftBuildCacheMacOSTests(unittest.TestCase):
                  ROOT / "tests/dev/BuildVerifyChecks.swift"]
         run_offline_xctest(
             "native_packaging_contracts", test_sources=[*support, *cases],
-            methods=["testArchiveAcceptance", "testAssetCacheAndMetadata",
+            methods=["testArchiveAcceptance", "testAssetCacheAndMetadata", "testMetadataJSONSemantics",
                      "testExportFiltersAndMetadata", "testIndexUsesWorkingTreeAndOmitsUntracked",
                      "testSourceAndDestinationLinksRejected", "testRuntimeLocalizationResourcesAndMarker",
                      "testCleanupIsSelectiveAndDoesNotFollowLinks", "testSignedPublicationAndModuleMismatch"],
