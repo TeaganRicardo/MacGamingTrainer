@@ -15,19 +15,19 @@ The module notes below describe the current source build, not the published v0.5
 
 ## Hades II
 
-Build the standalone App with `./build.sh hades2`. The Hades II module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Build and test scripts still use Python. The unified App also ships no Python runtime or LLDB client.
+Build the standalone App with `./build.sh hades2`. The Hades II module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Explicit developer build modes and test scripts still use Python. The unified App also ships no Python runtime or LLDB client.
 
 On Apple silicon, run Prepare once on the supported Hades II build so the game executable permits local Direct attachment, then launch from Steam or the trainer and connect. A new game process needs a first connection; a healthy session reconnects to the existing mailbox. Restart Hades II after an unknown outcome. See the [runtime checks and limitations](Modules/hades2/evidence/direct-runtime.md) for what has been verified on disposable targets.
 
 ## Hades I
 
-Build the standalone App with `./build.sh hades`. The Hades module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Build and test scripts still use Python. The unified App also ships no Python runtime or LLDB client.
+Build the standalone App with `./build.sh hades`. The Hades module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Explicit developer build modes and test scripts still use Python. The unified App also ships no Python runtime or LLDB client.
 
 On Apple silicon the Intel game requires Rosetta. Open Hades from Steam or the trainer and connect to the supported build. A new game process needs a first connection. A healthy session can reconnect to the existing mailbox. Restart Hades after an unknown outcome. See the [runtime checks and limitations](Modules/hades/evidence/direct-runtime.md) for what has been verified on disposable targets.
 
 ## Dead Cells
 
-Build the standalone App with `./build.sh deadcells`. The Dead Cells module uses the Swift worker and Direct in both the standalone and unified Apps, so both the standalone App and the unified App ship no Python runtime or LLDB client. Build and test scripts still use Python.
+Build the standalone App with `./build.sh deadcells`. The Dead Cells module uses the Swift worker and Direct in both the standalone and unified Apps, so both the standalone App and the unified App ship no Python runtime or LLDB client. Explicit developer build modes and test scripts still use Python.
 
 On Apple silicon the Intel game requires Rosetta. Open Dead Cells from Steam or the trainer and connect to the supported build; once you are in a run, live controls become available. A new game process needs a first connection, and a healthy session can reconnect to the existing mailbox. Restart Dead Cells after an unknown outcome. Before connecting you can configure desired settings, edit saves, and open Workshop Export. The installed game files stay unchanged.
 
@@ -43,7 +43,7 @@ Requirements:
 
 - the macOS version declared by `minimumMacOS` in `app.json`;
 - Xcode or Command Line Tools for Swift/native builds;
-- Python 3.9 or newer on PATH for build tools (not bundled in the App);
+- Python 3.9 or newer only for explicit developer modes (`--direct`, `--typecheck`, `--development-worker`) and test tools; the default packaged build does not need it;
 - Lua 5.2 for checking the bundled runtime scripts;
 - Rosetta for the Intel macOS editions of Hades and Dead Cells on Apple Silicon.
 
@@ -62,7 +62,7 @@ The packaged app is written under `dist/`; the exact path is printed by the buil
 
 ### Swift Package Manager
 
-Open `Package.swift` in Xcode or run `swift build` with Swift 6.1 or newer. macOS builds the Host, game frontends and separate workers. Linux builds the portable runtime and workers with the OpenSSL and zlib development headers. The build plugin reuses the Python manifest and command generators.
+Open `Package.swift` in Xcode or run `swift build` with Swift 6.1 or newer. macOS builds the Host, game frontends and separate workers. Linux builds the portable runtime and workers with the OpenSSL and zlib development headers. The build plugin uses a native Swift generator, so ordinary `swift build` and the default packaging path need no Python interpreter.
 
 ```bash
 swift test --filter ReferenceTests
@@ -71,7 +71,7 @@ MGT_SWIFTPM_MODULES=reference_fixture swift test --filter ReferenceTests
 ./build.sh hades
 ```
 
-The second command limits the graph to the portable Host, storage and Reference worker. After changing `app.json` or a module’s `module.json`, use `swift build --manifest-cache none` or `swift test --manifest-cache none` to read the new declarations. This still reuses compiled objects. The standard packaging commands compile the selected Host and Workers with SwiftPM from indexed Swift sources, then use the existing native library, resource staging, signing and verification steps. `--swiftpm` remains an explicit alias. Use `--direct` for an explicit comparison with the earlier compiler path; a SwiftPM failure never switches builders automatically.
+The second command limits the graph to the portable Host, storage and Reference worker. After changing `app.json` or a module’s `module.json`, use `swift build --manifest-cache none` or `swift test --manifest-cache none` to read the new declarations. This still reuses compiled objects. The standard packaging commands compile the selected Host and Workers with SwiftPM from indexed Swift sources, then use Swift host tools for native artifact compilation, resource staging, signing, verification and publication with the same artifact contracts. `--swiftpm` remains an explicit alias. Use `--direct` for an explicit comparison with the earlier compiler path; a SwiftPM failure never switches builders automatically.
 
 ## Repository guide
 

@@ -18,10 +18,8 @@ SWIFTC="$(xcrun --find swiftc)"
 SWIFT_JOBS="$(sysctl -n hw.activecpu)"
 CLANG="$(xcrun --find clang 2>/dev/null || true)"
 [[ -n "$CLANG" ]] || { echo "Xcode developer tools must provide clang." >&2; exit 1; }
-[[ -x "$MODULE_VALIDATOR" && -x "$BINDING_GENERATOR" ]] || { echo "Missing game module build tools under Tools/." >&2; exit 1; }
 CLEAN_SIGNING_METADATA="${ROOT}/Tools/clean_signing_metadata.py"
 PACKAGE_APP="${ROOT}/Tools/package_app.py"
-[[ -f "$CLEAN_SIGNING_METADATA" && -f "$PACKAGE_APP" ]] || { echo "Missing packaging tools under Tools/." >&2; exit 1; }
 
 # --typecheck uses the same product metadata and Swift compiler preflight as
 # the distributable build, but never emits a binary, signs, or publishes a
@@ -83,6 +81,8 @@ if [[ "$BUILD_MODE" == "swiftpm" ]]; then
     BUILD_TOOL="$GENERATED_DIR/mgt-build-tool"
     "$SWIFTC" -module-name MGTBuildTool "$ROOT"/Tools/BuildSupport/*.swift -o "$BUILD_TOOL"
 else
+    [[ -x "$MODULE_VALIDATOR" && -x "$BINDING_GENERATOR" ]] || { echo "Missing game module build tools under Tools/." >&2; exit 1; }
+    [[ -f "$CLEAN_SIGNING_METADATA" && -f "$PACKAGE_APP" ]] || { echo "Missing packaging tools under Tools/." >&2; exit 1; }
     PYTHON="$(command -v python3)" || { echo "Missing python3 for explicit developer build tools." >&2; exit 1; }
     "$PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 9))' || {
         echo "Python 3.9 or newer is required for explicit developer build tools." >&2; exit 1
