@@ -1,0 +1,5 @@
+module CFixtureDigest [system] {
+    header "Digest.h"
+    link "crypto"
+    export *
+}

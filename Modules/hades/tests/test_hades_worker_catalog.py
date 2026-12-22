@@ -17,8 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
 from build_swift_worker import build_worker
 from module_support import load_manifest
-from package_app import stage_runtime
-from product_support import load_selection
+from swiftpm_worker_build import stage_worker_runtime
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swiftpm_offline_fixture import build_offline_fixture
 from swift_fixture_layout import main_actor_entrypoint, portable_runtime_core_module
@@ -148,9 +147,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         )
         return json.loads(output.read_text())
 
-    candidate = load_selection("hades", swift_worker="hades")
     app = root / "candidate.app"
-    stage_runtime(candidate.normalized(), ROOT, app / "Contents/Resources")
+    stage_worker_runtime(ROOT, "hades", app / "Contents/Resources")
     helper = app / "Contents/Helpers/hades-worker"
     helper.parent.mkdir()
     shutil.copy2(binary, helper)

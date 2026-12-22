@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 from swift_fixture_layout import ROOT
-from swiftpm_worker_build import build_swiftpm_worker
+from swiftpm_worker_build import build_swiftpm_worker, stage_worker_runtime
 
 
 MODULE_ID = "reference_fixture"
@@ -64,7 +64,5 @@ def tool(checkout: Path, name: str, *arguments: str | Path, check: bool = True) 
 
 
 def stage_project(checkout: Path, resources: Path, game_selection: str = MODULE_ID) -> Path:
-    selection = checkout / "reference-selection.json"
-    selection.write_text(tool(checkout, "product_support.py", game_selection).stdout, encoding="utf-8")
-    tool(checkout, "package_app.py", "stage-runtime", selection, checkout, resources)
+    stage_worker_runtime(checkout, game_selection, resources, plan=checkout / "reference-selection.json")
     return resources / "Backend"

@@ -19,7 +19,7 @@ from module_contract_helpers import (  # noqa: E402
 )
 import module_support  # noqa: E402
 import product_support  # noqa: E402
-from package_app import stage_runtime  # noqa: E402
+from swiftpm_worker_build import stage_worker_runtime  # noqa: E402
 
 # 1. The checkout resolves the module from its manifest, with no bridge files.
 manifest = module_support.load_manifest("deadcells")
@@ -41,7 +41,7 @@ overlay = Path("data/direct_overlay_patch.json")
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-runtime-inventory-") as work:
     for app in (selection, unified):
         resources = Path(work) / f"{app.selection_id}.app/Contents/Resources"
-        stage_runtime(app.normalized(), ROOT, resources)
+        stage_worker_runtime(ROOT, app.selection_id, resources)
         staged = resources / "Modules/deadcells"
         assert not tuple(staged.rglob("live_boot_patch.json"))
         assert (staged / overlay).read_bytes() == (module_dir / overlay).read_bytes()

@@ -23,7 +23,7 @@ from module_contract_helpers import (  # noqa: E402
     check_supported_build_contract,
     verify_command_swift_flags,
 )
-from package_app import stage_runtime  # noqa: E402
+from swiftpm_worker_build import stage_worker_runtime  # noqa: E402
 from product_support import load_selection  # noqa: E402
 
 # 1. Single-folder module layout and declared resources.
@@ -80,7 +80,7 @@ for selection in ("hades", "all"):
     with tempfile.TemporaryDirectory() as directory:
         resources = Path(directory) / "Contents/Resources"
         plan = candidate.normalized()
-        stage_runtime(plan, ROOT, resources)
+        stage_worker_runtime(ROOT, selection, resources)
         assert (resources / "Backend").exists() == bool(candidate.python_ids)
         assert "lldbPython" not in plan["buildRequirements"]
         backend = resources / "Modules/hades/backend"
