@@ -22,7 +22,10 @@ extension FixtureContracts {
         let integer = try XCTUnwrap(duplicate["integer"] as? NSNumber)
         let floating = try XCTUnwrap(duplicate["floating"] as? NSNumber)
         XCTAssertNotEqual(String(cString: integer.objCType), String(cString: floating.objCType))
-        XCTAssertThrowsError(try MGTMetadataJSON.decode(Data(#"{"id":}"#.utf8)))
+        for invalid in [Data(#"{"id":}"#.utf8), Data(#"{"list":[1,]}"#.utf8), Data(#"{"id":"x",}"#.utf8),
+                        Data([0xef, 0xbb, 0xbf]) + Data("{}".utf8), Data([123, 0, 125, 0]), Data([0xff])] {
+            XCTAssertThrowsError(try MGTMetadataJSON.decode(invalid))
+        }
     }
 }
 
