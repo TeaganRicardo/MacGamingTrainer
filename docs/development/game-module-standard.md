@@ -122,7 +122,7 @@ Rules are tagged by how they are enforced:
    - Use the module's supported-build identity and the existing Swift Direct boundary; do not duplicate the build identity in module code.
 
 2. **Manifest Blocks & Packaged Resources (`Tools/manifest_contract.py`)** `[CI-enforced]`
-   - Validate all manifests with `python3 Tools/validate_game_module.py --all` and `python3 Tools/supported_build.py`.
+   - Validate all manifests with `bash Tools/validate_game_module.sh --all` and `python3 Tools/supported_build.py`.
    - Required blocks: `targetApplication` (`processName` plus at least one of `bundleIdentifier` or `executablePathSuffix`) and `commandContract`.
    - Declare capabilities as applicable: `steamAppId`, `supportedBuild`, `nativeLibraries`, `saveManagement`, `buildRequirements` and `appResources` (including `SidebarIcon.icns`). Xcode or Command Line Tools are build prerequisites only.
    - Use [`TrainerModuleResources.swift`](../../Sources/Core/Host/TrainerModuleResources.swift) for Host-side module resources, with the manifest destination as the lookup key.
@@ -288,7 +288,7 @@ Rules are tagged by how they are enforced:
    - Frontend verification splits cleanly into automated headless Swift/Python model & context contract tests (`Modules/<id>/tests/test_<id>_model_flow.py`) plus live rendered-App acceptance by the owner.
 
 4. **Required Checks & Per-Game CI Workflow** `[CI-enforced]` `[Hard review rule]`
-   - For static and contract verification, run `python3 Tools/validate_game_module.py --all`, `python3 Tools/supported_build.py` and `python3 Tools/python_static_checks.py`, for active build/test tooling and remaining migration fixtures. CI verifies generated Swift bindings through the parity test in §2.2.
+   - For static and contract verification, run `bash Tools/validate_game_module.sh --all`, `python3 Tools/supported_build.py` and `python3 Tools/python_static_checks.py`, for active build/test tooling and remaining migration fixtures. CI verifies generated Swift bindings through the parity test in §2.2.
    - Build & runtime lanes: `bash Tools/run_linux_checks.sh [--scope core|<id>]`, `./build.sh --typecheck --all`, `./build.sh <id>`, `./build.sh`, and `bash Tools/run_macos_checks.sh [--scope core|<id>]`. `Tools/ci_scope.py` scopes tests on single-module PRs to the changed module. Build inputs owned only by a module in `app.json` select its diagnostic App; build inputs owned by a standalone module outside `app.json` select the full product App build plan. Linux and macOS Swift tests cache compiled artifacts per scope.
    - Follow the [review and merge guidance](../../AGENTS.md#verify-and-merge) and verify required checks on the exact head. Record any unverified real-game or real-App steps separately.
 

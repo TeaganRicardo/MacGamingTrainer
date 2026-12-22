@@ -232,7 +232,7 @@ def check_scopes(root, rows):
                  "test_platform.py", "run_linux_checks.sh"):
         shutil.copyfile(ROOT / "Tools" / name, root / "Tools" / name)
     write("Tools/python_static_checks.py", """print('{"sources": []}')""")
-    write("Tools/validate_game_module.py", "pass")
+    write("Tools/validate_game_module.sh", "exit 0")
     write("app.json", '{"modules":["product"]}')
     write("tests/test_core_model.py", 'MGT_PLATFORM = "macos"\nMGT_NATIVE_NUMERIC_COVERAGE = ("core.model", "ok")')
     write("Modules/product/tests/test_product_model.py",
@@ -451,8 +451,8 @@ def check_native_execution(root):
     # Isolate the preflight's effect on the required Linux outcome. Generated
     # metadata validity is exercised separately by check_schema/check_scopes.
     (tools / "python_static_checks.py").write_text("print(" + repr(json.dumps({"sources": []})) + ")")
-    for name in ("generate_module_commands.py", "validate_game_module.py"):
-        (tools / name).write_text("pass")
+    (tools / "generate_module_commands.py").write_text("pass")
+    (tools / "validate_game_module.sh").write_text("exit 0")
     module = root / "Modules/unbundled"
     (module / "tests").mkdir(parents=True)
     (module / "module.json").write_text('{"id":"unbundled"}')

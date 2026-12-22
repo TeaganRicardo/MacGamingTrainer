@@ -306,6 +306,18 @@ func generate(root: URL, name: String, target: URL, games: [String]) throws -> [
 }
 do {
     let args = CommandLine.arguments
+    if args.count >= 3, args[1] == "--validate-source" {
+        do {
+            let root = URL(fileURLWithPath: args[2]).resolvingSymlinksInPath()
+            try BuildManifest.validate(Array(args.dropFirst(3)), root: root) { declaration, manifest in
+                _ = try commands(declaration.deletingLastPathComponent().appendingPathComponent("commands.json"), manifest: manifest)
+            }
+        } catch {
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(2)
+        }
+        exit(0)
+    }
     guard args.count >= 5 else { throw GenerationError("Usage: BindingGenerator root destination target-name target-path [game ...]") }
     let root = URL(fileURLWithPath: args[1]).resolvingSymlinksInPath(), output = URL(fileURLWithPath: args[2])
     let sources = try generate(root: root, name: args[3], target: URL(fileURLWithPath: args[4]).resolvingSymlinksInPath(), games: Array(args.dropFirst(5)))

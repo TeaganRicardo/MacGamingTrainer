@@ -166,6 +166,36 @@ enum MGTBuildManifest {
             for count in 1..<p.count { try check(owners[p.prefix(count).joined(separator: "/")] == nil, "Overlapping packaged module path: \(key).") }
         }
     }
+    static func discoverModuleIDs(root input: URL) throws -> [String] {
+        let root = input.resolvingSymlinksInPath().standardizedFileURL
+        let modules = root.appendingPathComponent("Modules")
+        var directory: ObjCBool = false
+        try check(fm.fileExists(atPath: modules.path, isDirectory: &directory) && directory.boolValue,
+                  "Module directory is missing: \(modules.path)")
+        var traversalError: Error?
+        let entries = fm.enumerator(at: modules, includingPropertiesForKeys: nil) { _, error in
+            traversalError = error
+            return false
+        }
+        var ids = [String]()
+        while let entry = entries?.nextObject() as? URL {
+            if entry.lastPathComponent != "module.json" { continue }
+            // Some macOS paths (e.g. /tmp) have equivalent framework spellings.
+            let canonicalModules = modules.resolvingSymlinksInPath().standardizedFileURL
+            let appRelative = entry.pathComponents.dropFirst(modules.pathComponents.count)
+            let path = appRelative.reduce(canonicalModules) { $0.appendingPathComponent($1) }
+            try check(modules.path == canonicalModules.path && path.path == path.resolvingSymlinksInPath().path,
+                      "\(entry.path): module manifest path must not use symlinks")
+            try check(appRelative.count == 2, "\(entry.path): module manifest must live directly under Modules/<id>/")
+            let id = try string(json(path)["id"], "id")
+            try check(matches(id, idPattern) && appRelative.first == id,
+                      "\(entry.path): module id must match its directory")
+            ids.append(id)
+        }
+        if let traversalError { throw traversalError }
+        try check(!ids.isEmpty, "No game module manifests found.")
+        return ids.sorted()
+    }
     static func loadModule(root input: URL, id: String) throws -> Object {
         let root = input.resolvingSymlinksInPath().standardizedFileURL
         try check(matches(id, idPattern), "Invalid game module id: \(id)")

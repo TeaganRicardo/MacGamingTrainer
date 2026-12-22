@@ -64,11 +64,11 @@ run "Validate numeric declarations and generated bindings ($scope)" python3 Tool
 run "Verify scheduled native numeric coverage ($scope)" python3 Tools/test_platform.py macos --scope "$scope" --native-numeric-coverage
 case "$scope" in
   all)
-    run "Validate game modules" python3 Tools/validate_game_module.py --all
+    run "Validate game modules" bash Tools/validate_game_module.sh --all
     ;;
   core) ;;
   *)
-    run "Validate game module ($scope)" python3 Tools/validate_game_module.py "$scope"
+    run "Validate game module ($scope)" bash Tools/validate_game_module.sh "$scope"
     ;;
 esac
 # An empty test list for an isolated scope is valid; full discovery above must find tests.
