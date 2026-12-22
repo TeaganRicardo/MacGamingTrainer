@@ -11,10 +11,11 @@
 //   - moneyMultiplier (GoodsType.gold=1, GoodsType.Bei=3, value > 0 only):
 //     ARM64 detour on CommonDefine.AddPlayerGoods (0x1caeed8) and
 //     JDLC.JungleCommonDefine.AddPlayerGoods (0x15a86dc).
-//   - itemMultiplier (count > 0, !daveInEditorWrite, maxStack > 1, itemType != 6 && != 8):
-//     Global ARM64 detours on LootBox.Add_Impl (0x1f67470),
+//   - itemMultiplier (count > 0, !daveInEditorWrite, maxStack > 1, itemType != 8):
+//     Global ARM64 detours on LootBox.Add_Impl (0x1f67470, x1=DR.IItemBase*, w2=count),
 //     SaveData.AddInventoryItemSaveData (0x186b884, with deny-list),
-//     IngredientsStorage.Add (0x21bb338), and MVInventoryItemStorage.Upsert (0x1c07fe4).
+//     IngredientsStorage.Add (0x21bb338, skips AddFromLootBox 0x21bb318 to avoid double-scaling),
+//     JDLC.JungleIngredientStorage.Add (0x16a003c), and MVInventoryItemStorage.Upsert (0x1c07fe4).
 //   - noMaterialConsume: ARM64 detours on IngredientsStorage.Decrease
 //     (0x21bbc20, 0x21bbd94) and SaveData.RemoveInventoryItemSaveData
 //     (0x187569c, 0x1878af4) guarded by a strict caller return-address allowlist.
@@ -56,7 +57,7 @@ typedef int32_t (*IngredientsDecreaseFn)(void *self, int32_t id, int32_t count, 
 typedef void (*RemoveInventoryItemVoidFn)(void *self, int32_t itemID, int32_t count, const void *method);
 typedef int32_t (*RemoveInventoryItemIntFn)(void *self, int32_t itemID, int32_t count, const void *method);
 typedef void (*SNSAddLikeCountFn)(void *self, int32_t count, const void *method);
-typedef void (*LootBoxAddImplFn)(void *self, int32_t itemID, int32_t count, int32_t a3, int32_t a4, int32_t a5, int32_t a6, const void *method);
+typedef void (*LootBoxAddImplFn)(void *self, void *itemData, int32_t count, int32_t bonusGrade, int32_t liftType, void *getTimes, bool bUpdateMissionCnt, const void *method);
 typedef void (*MVInventoryUpsertFn)(void *self, int32_t itemID, int32_t delta, const void *method);
 typedef void (*JungleIngredientsAddFn)(void *self, int32_t id, int32_t parentID, int32_t rank, int32_t grade, int32_t count, const void *method);
 typedef int32_t (*FishFarmGetCurDensityFn)(void *self, const void *method);
@@ -193,18 +194,36 @@ static bool daveIsAddInvDeniedCaller(uintptr_t off) {
     return false;
 }
 
-static void detourLootBoxAddImpl(void *self, int32_t itemID, int32_t count, int32_t a3, int32_t a4, int32_t a5, int32_t a6, const void *method) {
+static int32_t daveLootBoxItemID(const void *itemData) {
+    if (!itemData) return 0;
+    int32_t itemID = 0;
+    // Verified <TID>k__BackingField offset 0x10 across all DR.IItemBase implementors.
+    memcpy(&itemID, (const uint8_t *)itemData + 0x10, sizeof(itemID));
+    return itemID;
+}
+
+static bool daveIsLootBoxAddDeniedCaller(uintptr_t off) {
+    if (off >= 0x1f6de04u && off < 0x1f6e840u) return true; // LootBox.RestoreFromIngame
+    return false;
+}
+
+static void detourLootBoxAddImpl(void *self, void *itemData, int32_t count, int32_t bonusGrade, int32_t liftType, void *getTimes, bool bUpdateMissionCnt, const void *method) {
     if (!daveInEditorWrite && count > 0) {
         float rate = atomic_load_explicit(&economy.itemRate, memory_order_acquire);
-        if (rate > 1.0f && daveShouldScaleItem(itemID))
+        int32_t itemID = daveLootBoxItemID(itemData);
+        if (rate > 1.0f && !daveIsLootBoxAddDeniedCaller(callerOffset(__builtin_return_address(0))) && daveShouldScaleItem(itemID))
             count = scalePositiveInt(count, rate);
     }
-    origLootBoxAddImpl(self, itemID, count, a3, a4, a5, a6, method);
+    origLootBoxAddImpl(self, itemData, count, bonusGrade, liftType, getTimes, bUpdateMissionCnt, method);
 }
 
 static void detourIngredientsAdd(void *self, int32_t id, int32_t parentID, int32_t rank, int32_t grade, int32_t count, int32_t place, const void *method) {
-    if (!daveInEditorWrite && count > 0)
-        count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
+    if (!daveInEditorWrite && count > 0) {
+        // AddFromLootBox (bl 0x21bb314 -> ret 0x21bb318) converts LootBoxSlot entries whose
+        // whole-item count was already scaled once in LootBox.Add_Impl before GetExchangeCount.
+        if (callerOffset(__builtin_return_address(0)) != 0x21bb318u)
+            count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
+    }
     origIngredientsAdd(self, id, parentID, rank, grade, count, place, method);
 }
 
