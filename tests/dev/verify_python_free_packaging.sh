@@ -22,13 +22,32 @@ xcrun swiftc "$ROOT"/Tools/BuildSupport/*.swift -o "$SCRATCH/build-tool"
 SDK="$(xcrun --sdk macosx --show-sdk-version)"
 # Deny interpreter execution, including absolute paths and shebang interpreters.
 PROFILE='(version 1)(allow default)(deny process-exec (regex #".*/[Pp]ython([0-9]+([.][0-9]+)*)?$"))'
-if sandbox-exec -p "$PROFILE" /usr/bin/python3 -c 'raise SystemExit(0)' >"$OUTPUT/python-denial.log" 2>&1; then
+# macOS cannot apply SwiftPM's inner manifest/plugin sandbox to an already
+# sandboxed process. Suppress it in this harness only; the outer interpreter
+# denial still applies to SwiftPM and every subprocess. Production is unchanged.
+mkdir "$SCRATCH/bin"
+cat >"$SCRATCH/bin/xcrun" <<'EOF'
+#!/bin/bash
+if [ "$#" -ge 2 ] && [ "$1" = swift ] && [ "$2" = build ]; then
+  shift 2
+  exec /usr/bin/xcrun swift build --disable-sandbox "$@"
+fi
+exec /usr/bin/xcrun "$@"
+EOF
+chmod +x "$SCRATCH/bin/xcrun"
+CANDIDATE_PATH="$SCRATCH/bin:$PATH"
+/usr/bin/python3 -c 'print("PASS Python starts outside acceptance sandbox")' >"$OUTPUT/python-denial.log" 2>&1
+if PATH="$CANDIDATE_PATH" LC_ALL=C sandbox-exec -p "$PROFILE" /usr/bin/python3 -c 'raise SystemExit(0)' >>"$OUTPUT/python-denial.log" 2>&1; then
   echo "Python denial control did not reject execution" >&2; exit 1
 fi
+if ! grep -q 'execvp().*python3.*Operation not permitted' "$OUTPUT/python-denial.log"; then
+  cat "$OUTPUT/python-denial.log" >&2; exit 1
+fi
+printf '%s\n' 'PASS outer sandbox denied Python; SwiftPM inner sandbox disabled only in acceptance wrapper' >>"$OUTPUT/python-denial.log"
 for id in all hades hades2 deadcells dave_the_diver; do
   build_command=(./build.sh); [[ "$id" == all ]] || build_command+=("$id")
   (cd "$BASELINE"; MGT_SWIFTPM_BATCH_SCRATCH_DIR="$SCRATCH/baseline-objects" "${build_command[@]}") >"$OUTPUT/$id-baseline-build.log" 2>&1
-  (cd "$ROOT"; MGT_SWIFTPM_BATCH_SCRATCH_DIR="$SCRATCH/candidate-objects" sandbox-exec -p "$PROFILE" "${build_command[@]}") >"$OUTPUT/$id-candidate-build.log" 2>&1
+  (cd "$ROOT"; PATH="$CANDIDATE_PATH" MGT_SWIFTPM_BATCH_SCRATCH_DIR="$SCRATCH/candidate-objects" sandbox-exec -p "$PROFILE" "${build_command[@]}") >"$OUTPUT/$id-candidate-build.log" 2>&1
   name="$(cd "$ROOT"; "$SCRATCH/build-tool" product-selection "$id" | /usr/bin/plutil -extract app.displayName raw -o - -)"
   for kind in baseline candidate; do
     source="$ROOT"; [[ "$kind" != baseline ]] || source="$BASELINE"
