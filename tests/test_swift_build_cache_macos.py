@@ -10,6 +10,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SwiftBuildCacheMacOSTests(unittest.TestCase):
+    def test_native_packaging_contracts(self):
+        from offline_xctest import run_offline_xctest
+
+        support = sorted(path for path in (ROOT / "Tools/BuildSupport").glob("*.swift")
+                         if path.name != "main.swift")
+        cases = [ROOT / "tests/BuildSupport/StagingTests.swift",
+                 ROOT / "tests/BuildSupport/PackagingTests.swift",
+                 ROOT / "tests/dev/BuildAssetsChecks.swift",
+                 ROOT / "tests/dev/BuildVerifyChecks.swift"]
+        run_offline_xctest(
+            "native_packaging_contracts", test_sources=[*support, *cases],
+            methods=["testArchiveAcceptance", "testAssetCacheAndMetadata",
+                     "testExportFiltersAndMetadata", "testIndexUsesWorkingTreeAndOmitsUntracked",
+                     "testSourceAndDestinationLinksRejected", "testRuntimeLocalizationResourcesAndMarker",
+                     "testCleanupIsSelectiveAndDoesNotFollowLinks", "testSignedPublicationAndModuleMismatch"],
+            cwd=ROOT,
+        )
+
     def test_optimized_frontend_rejects_warnings_and_concurrency_errors(self):
         swiftc = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True).strip()
         sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()

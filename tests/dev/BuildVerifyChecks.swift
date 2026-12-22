@@ -2,7 +2,7 @@
 // Only creates local fixture Apps and sends hello to fixture Workers.
 import Foundation
 
-@main enum BuildVerifyChecks {
+enum BuildVerifyChecks {
     static var passed = 0
     static func expectFailure(_ label: String, _ body: () throws -> Void) throws {
         do { try body() } catch { passed += 1; print("PASS reject \(label)"); return }
@@ -13,7 +13,7 @@ import Foundation
         try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]).write(to: path)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
     }
-    static func main() throws {
+    static func run() throws {
         let root = try BuildVerify.temp("mgt-verify-checks-"); defer { try? FileManager.default.removeItem(at: root) }
         let workerSource = root.appendingPathComponent("worker.swift")
         try #"""
@@ -55,7 +55,7 @@ import Foundation
                 _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--identifier","test.fixture.\(id)-worker","--timestamp=none",helper.path])
                 var normalized = metadata
                 normalized["hostProtocolVersion"] = 6; normalized["manifestPath"] = "Modules/\(id)/module.json"; normalized["moduleDirectory"] = "Modules/\(id)"
-                normalized["buildRequirements"] = [:] as [String:Any]
+                normalized["buildRequirements"] = ["entitlements": ""]
                 modules.append(normalized)
             }
             _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--timestamp=none",app.path])

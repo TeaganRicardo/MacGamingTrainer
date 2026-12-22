@@ -2,11 +2,11 @@ import Foundation
 import Darwin
 
 // Focused host-tool checks; run with the two BuildSupport source files.
-@main struct BuildAssetsChecks {
+struct BuildAssetsChecks {
     static func require(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
         if try !condition() { throw BuildAssets.Failure(message) }
     }
-    static func main() throws {
+    static func run() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("mgt-build-assets-check-" + UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)

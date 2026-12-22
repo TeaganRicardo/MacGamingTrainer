@@ -134,7 +134,8 @@ enum BuildVerify {
         try architectures(file, arches)
         _ = try runTool(["codesign", "--verify", "--strict", "--all-architectures", file.path])
         let requirements = try dictionary(module["buildRequirements"])
-        let expected: NSDictionary = try (requirements["entitlements"] as? String).map { try plist(root.appendingPathComponent($0)) } ?? [:]
+        let entitlementPath = requirements["entitlements"] as? String ?? ""
+        let expected: NSDictionary = entitlementPath.isEmpty ? [:] : try plist(root.appendingPathComponent(entitlementPath))
         for arch in arches {
             let (out, err) = try runTool(["codesign", "--display", "--verbose=2", "--architecture", arch, "--entitlements", "-", "--xml", file.path])
             let identifier = "Identifier=\(try string(app["bundleIdentifier"])).\(file.lastPathComponent)"
@@ -351,7 +352,7 @@ enum BuildVerify {
             let old = try? attrs(destination)
             if let old { try check(old[.type] as? FileAttributeType == .typeRegular, "ZIP destination must be a regular file") }
             let staging = destination.deletingLastPathComponent().appendingPathComponent(".mgt-archive-" + UUID().uuidString)
-            try fm.createDirectory(at: staging, withIntermediateDirectories: false); defer { try? fm.removeItem(at: staging) }
+            try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]); defer { try? fm.removeItem(at: staging) }
             let candidate = staging.appendingPathComponent(destination.lastPathComponent), extraction = staging.appendingPathComponent("extracted")
             _ = try runTool(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app.path, candidate.path])
             _ = try runTool(["ditto", "-x", "-k", candidate.path, extraction.path])

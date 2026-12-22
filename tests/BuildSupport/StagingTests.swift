@@ -4,7 +4,7 @@ import XCTest
 import Darwin
 #endif
 
-final class BuildStagingTests: XCTestCase {
+final class FixtureContracts: XCTestCase {
     private var root: URL!
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-staging-tests-\(UUID().uuidString)")
