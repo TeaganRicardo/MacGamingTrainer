@@ -1,16 +1,22 @@
 """Keep distinct staged SwiftPM test graphs from aliasing."""
 
-from contextlib import contextmanager, redirect_stdout
+from contextlib import redirect_stdout
+import fcntl
+import hashlib
 import io
+import json
+import os
+import signal
+import select
 from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import offline_xctest
 import swiftpm_offline_fixture
-from offline_xctest import _capture_graph, _graph_signature, run_offline_xctest
+from offline_xctest import run_offline_xctest
+from swiftpm_offline_fixture import _driver, _fixture_command, _fixture_recipe, _module_input
 from swift_fixture_layout import SWIFT_PACKAGE_NAME, SwiftModule
 
 
@@ -24,9 +30,39 @@ final class FixtureContracts: XCTestCase {
 """
 
 
+def verify_compiler_inherits_lane_process_group(folder: Path) -> None:
+    # The CI offline lane cancels its process group, not just the immediate
+    # Python driver. A Foundation Process would move this compiler out of it.
+    tool, env, _ = swiftpm_offline_fixture._driver(None)
+    env["MGT_FIXTURE_ENV_PROBE"] = "spaces = 中文"
+    cwd = folder / "fixture cwd"
+    cwd.mkdir()
+    fake = folder / "compiler"
+    fake.write_text("#!/bin/sh\nps -o pgid= -p \"$$\"\npwd\n/usr/bin/printenv MGT_FIXTURE_ENV_PROBE\n"
+                    "printf \"Test Case 'FixtureContracts.testProbe' passed\\n\"\n", encoding="utf-8")
+    fake.chmod(0o755)
+    request = _fixture_recipe("process_group_probe", fake, env, "", "xctest", methods=["testProbe"],
+                              cacheEnabled=False, workingDirectory=str(cwd))
+    with subprocess.Popen(_fixture_command(tool),
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, env=env, start_new_session=True) as process:
+        try:
+            stdout, stderr = process.communicate(json.dumps(request), timeout=15)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
+        assert process.returncode == 0, (stdout, stderr)
+        group, directory, forwarded, _ = stdout.splitlines()
+        assert int(group) == process.pid and Path(directory).resolve() == cwd.resolve(), (stdout, stderr)
+        assert forwarded == env["MGT_FIXTURE_ENV_PROBE"], (stdout, stderr)
+    print("offline_swiftpm_fixture_process_group_and_cwd_ok")
+
+
 def verify_offline_xctest_graph_and_runner():
     with TemporaryDirectory(prefix="mgt-native-graph-contract-") as temporary:
         folder = Path(temporary)
+        verify_compiler_inherits_lane_process_group(folder)
         core = folder / "Core.swift"
         adapter = folder / "Adapter.swift"
         cases = folder / "Cases.swift"
@@ -35,34 +71,46 @@ def verify_offline_xctest_graph_and_runner():
         primary = SwiftModule("TrainerCore", [core])
         secondary = SwiftModule("FixtureAdapter", [adapter], ("TrainerCore",))
 
-        def signature(*, profile="sample", swift="/usr/bin/swift", sdk="", developer="", modules=(primary, secondary),
-                      sources=(cases,), flags=()):
-            return _graph_signature(profile, Path(swift), sdk, developer, _capture_graph(modules, sources, flags))
+        compiler, env, _ = _driver(None)
 
-        known = signature()
-        assert signature() == known
-        assert signature(profile="sibling") != known
-        assert signature(swift="/other/swift") != known
-        assert signature(sdk="/other/sdk") != known
-        assert signature(developer="/other/developer") != known
-        with patch("offline_xctest.sys.platform", "different-platform"):
-            assert signature() != known
-        assert signature(modules=(primary,)) != known
-        assert signature(modules=(primary, SwiftModule("FixtureAdapter", [adapter]))) != known
-        assert signature(modules=(primary, SwiftModule("OtherAdapter", [adapter], ("TrainerCore",)))) != known
-        assert signature(modules=(secondary, primary)) != known
-        assert signature(flags=("-swift-version", "6")) != known
-        # Same basenames and module names do not alias when either input changes.
-        adapter.write_text("import Foundation\nstruct Alternative {}\n", encoding="utf-8")
-        assert signature() != known
-        adapter.write_text("import Foundation\n", encoding="utf-8")
-        assert signature() == known
+        def recipe(*, profile="sample", swift="/usr/bin/swift", sdk="", developer="", modules=(primary, secondary),
+                   sources=(cases,), flags=(), **changes):
+            fixture = _fixture_recipe(profile, Path(swift), env, sdk, "xctest", sources=tuple(map(str, sources)),
+                                      modules=[_module_input(module) for module in modules], flags=flags,
+                                      methods=["testZLaterSentinel"], developerDirectory=developer)
+            return dict(fixture, **changes)
+
+        edited = folder / "edited"
+        edited.mkdir()
+        edited_adapter = edited / adapter.name
+        edited_adapter.write_text("import Foundation\nstruct Alternative {}\n", encoding="utf-8")
+        edited_cases = edited / cases.name
+        edited_cases.write_text("import XCTest\n", encoding="utf-8")
         alternate = folder / "MoreCases.swift"
         alternate.write_bytes(cases.read_bytes())
-        assert signature(sources=(alternate,)) != known
-        assert signature(sources=(cases, alternate)) != signature(sources=(alternate, cases))
-        cases.write_text("import XCTest\n", encoding="utf-8")
-        assert signature() != known
+        plans = [recipe(), recipe(), recipe(profile="sibling"), recipe(swift="/other/swift"), recipe(sdk="/other/sdk"),
+                 recipe(developer="/other/developer"), recipe(platform="different-platform"), recipe(modules=(primary,)),
+                 recipe(modules=(primary, SwiftModule("FixtureAdapter", [adapter]))),
+                 recipe(modules=(primary, SwiftModule("OtherAdapter", [adapter], ("TrainerCore",)))),
+                 recipe(modules=(secondary, primary)), recipe(flags=("-swift-version", "6")),
+                 recipe(modules=(primary, SwiftModule("FixtureAdapter", [edited_adapter], ("TrainerCore",)))),
+                 recipe(sources=(alternate,)), recipe(sources=(cases, alternate)), recipe(sources=(alternate, cases)),
+                 recipe(sources=(edited_cases,)), recipe(profile="測試🧪\x7f")]
+        actual = json.loads(subprocess.check_output(_fixture_command(compiler, "--graph-keys"),
+                                                    input=json.dumps(plans), env=env, text=True))
+
+        def previous_fingerprints(sources):
+            return [(Path(source).name, hashlib.sha256(Path(source).read_bytes()).hexdigest()) for source in sources]
+
+        def previous_key(plan):
+            # Independent pre-migration oracle: the exact old checkout cache stays reusable.
+            modules = [(m["name"], m["dependencies"], previous_fingerprints(m["sources"])) for m in plan["modules"]]
+            shape = [plan["swift"], plan["sdk"], plan["developerDirectory"], plan["platform"], plan["profile"],
+                     modules, previous_fingerprints(plan["sources"]), plan["flags"]]
+            return "xctest-" + hashlib.sha256(json.dumps(shape).encode()).hexdigest()[:20]
+
+        assert actual == [previous_key(plan) for plan in plans], actual
+        assert actual[0] == actual[1] and len(set(actual)) == len(actual) - 1, actual
         print("offline_xctest_complete_graph_identity_ok")
 
         probe = folder / "NativeRunnerProbe.swift"
@@ -74,7 +122,6 @@ def verify_offline_xctest_graph_and_runner():
         support.write_text(original_support, encoding="utf-8")
         modules = [SwiftModule("FixtureSupport", [support])]
         cache = folder / "graphs"
-        original_lease = offline_xctest._graph_root
 
         def run(*methods):
             run_offline_xctest("native_runner_probe", modules=modules, test_sources=[probe], methods=methods)
@@ -100,23 +147,33 @@ def verify_offline_xctest_graph_and_runner():
                 run("testZLaterSentinel")
             assert list(cache.glob("xctest-*")) == graphs
 
-            @contextmanager
-            def edit_at_lease_boundary(key, *, private):
-                # Simulate a save after key selection but before staging.
-                support.write_text(edited_support, encoding="utf-8")
-                probe.write_text(edited_case, encoding="utf-8")
-                with original_lease(key, private=private) as root:
-                    yield root
-
-            in_flight = io.StringIO()
-            try:
-                with patch.object(offline_xctest, "_graph_root", edit_at_lease_boundary), redirect_stdout(in_flight):
-                    run("testAExpectedFailure", "testZLaterSentinel")
-            except subprocess.CalledProcessError as error:
-                assert error.returncode == 1, in_flight.getvalue()
-            else:
-                raise AssertionError("An edit at the lease boundary replaced the failing test in flight")
-            outcome = in_flight.getvalue()
+            # Contend on the real native lease. Mutate the original files only
+            # after the worker reports that it captured the graph identity.
+            tool, trace_env, sdk = _driver(None)
+            trace_env["MGT_FIXTURE_TRACE_LEASE"] = "1"
+            request = _fixture_recipe("native_runner_probe", tool, trace_env, sdk, "xctest",
+                                      modules=[_module_input(module) for module in modules], sources=[str(probe)],
+                                      methods=["testAExpectedFailure", "testZLaterSentinel"])
+            with (graphs[0] / ".stage.lock").open("a") as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX)
+                with subprocess.Popen(_fixture_command(tool), env=trace_env, text=True, start_new_session=True,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as worker:
+                    try:
+                        assert worker.stdin is not None and worker.stdout is not None
+                        worker.stdin.write(json.dumps(request)); worker.stdin.close()
+                        worker.stdin = None
+                        assert select.select([worker.stdout], [], [], 15)[0], "native fixture did not reach its lease"
+                        marker = worker.stdout.readline().strip()
+                        assert marker == f"fixture_waiting_for_lease {graphs[0].name}", marker
+                        support.write_text(edited_support, encoding="utf-8")
+                        probe.write_text(edited_case, encoding="utf-8")
+                        fcntl.flock(lease, fcntl.LOCK_UN)
+                        outcome, _ = worker.communicate(timeout=90)
+                        assert worker.returncode == 1, outcome
+                    finally:
+                        if worker.poll() is None:
+                            os.killpg(worker.pid, signal.SIGKILL)
+                            worker.wait()
             assert "offline native intentional failure" in outcome, outcome
             assert "offline_native_sentinel_ok support_a" in outcome, outcome
             assert "edited_test_ran" not in outcome and "support_b" not in outcome, outcome

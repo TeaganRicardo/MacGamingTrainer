@@ -152,16 +152,15 @@ class SwiftPMWorkerBuildTests(unittest.TestCase):
 class SwiftWorkerRouteTests(unittest.TestCase):
     def test_default_routes_to_the_indexed_worker_product(self):
         output = Path("fixture-worker")
-        manifest = mock.Mock(module_directory="Modules/fixture")
         with (
-            mock.patch.object(build_swift_worker, "load_manifest", return_value=manifest),
+            mock.patch.object(build_swift_worker, "load_manifest") as legacy_manifest,
             mock.patch.object(build_swift_worker, "build_swiftpm_worker") as native,
             mock.patch.object(build_swift_worker, "worker_inputs") as direct,
         ):
             build_swift_worker.build_worker("fixture", output)
-        native.assert_called_once_with(build_swift_worker.ROOT, Path("Modules/fixture/worker"), "fixture", output,
-                                       optimize=True)
+        native.assert_called_once_with(build_swift_worker.ROOT, None, "fixture", output, optimize=True)
         direct.assert_not_called()
+        legacy_manifest.assert_not_called()
 
     def test_module_only_export_keeps_the_documented_cli(self):
         with tempfile.TemporaryDirectory() as temporary:
