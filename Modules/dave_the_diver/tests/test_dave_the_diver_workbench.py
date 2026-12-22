@@ -1,7 +1,6 @@
+# mgt-test: both dave_the_diver.workbench dave_workbench_ok
 """Exercise Dave's production SwiftUI sections with local observations only."""
 
-MGT_PLATFORM = "both"
-MGT_NATIVE_NUMERIC_COVERAGE = ("dave_the_diver.workbench", "dave_workbench_ok")
 
 import json
 import os

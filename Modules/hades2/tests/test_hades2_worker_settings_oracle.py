@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Check detached Hades II settings and recovery through the Swift worker, without a Python oracle."""
 
 import argparse
@@ -7,7 +8,6 @@ from pathlib import Path
 import sys
 import tempfile
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / "tests")]
 from portable_worker_fixture import worker_exchange  # noqa: E402

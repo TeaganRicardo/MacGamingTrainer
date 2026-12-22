@@ -1,6 +1,6 @@
+# mgt-test: macos
 """Resolve real Hades I Swift Save decoding errors in the Host's two locales."""
 
-MGT_PLATFORM = "macos"
 
 import json
 from pathlib import Path

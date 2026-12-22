@@ -295,7 +295,7 @@ def command(args, cwd=ROOT):
 
 
 def discover():
-    return {scope: command([sys.executable, "Tools/test_platform.py", "macos",
+    return {scope: command(["bash", "Tools/test_platform.sh", "macos",
                             "--scope", scope, "--shard", "1/1"]).splitlines() for scope in SCOPES}
 
 

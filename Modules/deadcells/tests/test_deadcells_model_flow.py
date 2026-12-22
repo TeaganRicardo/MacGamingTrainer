@@ -1,3 +1,4 @@
+# mgt-test: macos deadcells.model_flow deadcells_model_flow_ok
 """Dead Cells first journey before launch: Host context, model and real backend.
 
 The player can set desired values and profiles, discover the Save tools, and
@@ -10,8 +11,6 @@ from pathlib import Path
 import sys
 import tempfile
 
-MGT_PLATFORM = "macos"
-MGT_NATIVE_NUMERIC_COVERAGE = ("deadcells.model_flow", "deadcells_model_flow_ok")
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]

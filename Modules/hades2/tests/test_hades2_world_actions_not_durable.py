@@ -1,6 +1,6 @@
+# mgt-test: both
 """Verify one-shot world actions through the shipping Swift mutation builder and Lua replay policy."""
 
-MGT_PLATFORM = "both"
 
 from pathlib import Path
 import sys

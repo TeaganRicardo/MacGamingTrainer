@@ -1,6 +1,6 @@
+# mgt-test: both
 """Exact published Hades feature catalog, independently of retired Python."""
 
-MGT_PLATFORM = "both"
 
 import json
 from pathlib import Path

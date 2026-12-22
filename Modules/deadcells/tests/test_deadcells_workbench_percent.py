@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# mgt-test: both deadcells.offline_workbench_percent deadcells_multiplier_clears_pending_receipts_diagnostics_bilingual_ok
 """Dead Cells structured numeric inputs: declared UI units and untouched legacy storage."""
 import csv
 from decimal import Decimal
@@ -10,11 +11,6 @@ import subprocess
 import sys
 import tempfile
 
-MGT_PLATFORM = "both"
-MGT_NATIVE_NUMERIC_COVERAGE = (
-    "deadcells.offline_workbench_percent",
-    "deadcells_multiplier_clears_pending_receipts_diagnostics_bilingual_ok",
-)
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from macos_fixture_policy import FixtureWorker, launch_fixture

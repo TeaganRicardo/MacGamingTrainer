@@ -1,3 +1,4 @@
+# mgt-test: macos hades2.workbench_percent hades2_native_workbench_percent_ok
 """Run the mounted percent editors against an isolated JSON fixture, not the game."""
 
 import json
@@ -6,8 +7,6 @@ from pathlib import Path
 import sys
 import tempfile
 
-MGT_PLATFORM = "macos"
-MGT_NATIVE_NUMERIC_COVERAGE = ("hades2.workbench_percent", "hades2_native_workbench_percent_ok")
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).with_name("fixtures")
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# mgt-test: both
 """Run the Hades I offline preference and workbench XCTest in the module CI lane."""
 
 import os
@@ -8,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 
-MGT_PLATFORM = "both"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from numeric_catalog_fixtures import verify_readback_inventory

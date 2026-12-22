@@ -1,6 +1,6 @@
+# mgt-test: both
 """Official label cleanup, SJSON escapes, and error presentation through Swift."""
 
-MGT_PLATFORM = "both"
 
 import json
 import sys

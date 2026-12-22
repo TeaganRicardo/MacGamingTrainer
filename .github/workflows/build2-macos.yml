@@ -67,7 +67,7 @@ jobs:
               export MGT_CI_FULL=1
             fi
           fi
-          plan="$(python3 Tools/ci_scope.py --base "$base" --macos-plan)"
+          plan="$(bash Tools/ci_scope.sh --base "$base" --macos-plan)"
           run="$(jq -r '.run' <<< "$plan")"
           app="$(jq -r '.app' <<< "$plan")"
           diagnostics="$(jq -c '.diagnostics' <<< "$plan")"

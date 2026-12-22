@@ -1,5 +1,4 @@
-MGT_PLATFORM = "macos"
-MGT_NATIVE_NUMERIC_COVERAGE = ("native.reference_fixture_session_integration", "reference_fixture_session_integration_ok")
+# mgt-test: macos native.reference_fixture_session_integration reference_fixture_session_integration_ok
 
 from macos_fixture_policy import launch_fixture, FixtureWorker
 from cheat_catalog_contract import catalog_rows_contract

@@ -1,7 +1,6 @@
+# mgt-test: macos hades.speed_transition hades_speed_shortcut_receipt_feedback_bilingual_ok
 """Hades I frontend model, workbench control, and native Save Editor journeys."""
 
-MGT_PLATFORM = "macos"
-MGT_NATIVE_NUMERIC_COVERAGE = ("hades.speed_transition", "hades_speed_shortcut_receipt_feedback_bilingual_ok")
 
 import json
 import os

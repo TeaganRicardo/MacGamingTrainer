@@ -41,9 +41,9 @@ run() {
 }
 
 if [ "$scope" = "all" ]; then
-  tests="$(python3 Tools/test_platform.py linux --scope all)" && [ -n "$tests" ] || { echo "ERROR: no portable tests found or discovery failed" >&2; exit 2; }
+  tests="$(bash Tools/test_platform.sh linux --scope all)" && [ -n "$tests" ] || { echo "ERROR: no portable tests found or discovery failed" >&2; exit 2; }
 else
-  tests="$(python3 Tools/test_platform.py linux --scope "$scope")" || { echo "ERROR: portable test discovery failed for scope '$scope'" >&2; exit 2; }
+  tests="$(bash Tools/test_platform.sh linux --scope "$scope")" || { echo "ERROR: portable test discovery failed for scope '$scope'" >&2; exit 2; }
 fi
 
 compile_host_python() {
@@ -61,7 +61,7 @@ for path in json.load(sys.stdin)["sources"]:
 
 run "Compile host Python ($scope)" compile_host_python
 run "Validate numeric declarations and generated bindings ($scope)" python3 Tools/generate_module_commands.py --check --scope "$scope" --require-portable-numeric
-run "Verify scheduled native numeric coverage ($scope)" python3 Tools/test_platform.py macos --scope "$scope" --native-numeric-coverage
+run "Verify scheduled native numeric coverage ($scope)" bash Tools/test_platform.sh macos --scope "$scope" --native-numeric-coverage
 case "$scope" in
   all)
     run "Validate game modules" bash Tools/validate_game_module.sh --all

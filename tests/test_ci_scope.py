@@ -10,10 +10,52 @@ import traceback
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from ci_scope import artifact_plan, ci_plan, documentation_only, proposed_tests
+from ci_scope import artifact_plan, ci_plan as prior_ci_plan, documentation_only, proposed_tests
 from ci_test_receipt_fixture import check_test_receipts
 from module_inventory import ModuleInventoryError
 from test_platform import estimated_seconds, platform_for_test, select_tests, tracked_tests
+
+REPO = Path(__file__).resolve().parents[1]
+ROUTER_SCRATCH = tempfile.TemporaryDirectory(prefix="mgt-native-ci-router-")
+ROUTER = Path(ROUTER_SCRATCH.name) / "router"
+subprocess.run([
+    "swiftc", REPO / "Tools/CIRouting/main.swift",
+    *(REPO / "Tools/BuildSupport" / f"{name}.swift" for name in ("Manifest", "MetadataJSON", "SupportedBuild")),
+    "-o", ROUTER,
+], check=True, timeout=90)
+
+# Synthetic repositories below retain deliberately historical Python AST
+# declarations. Supply those fixture weights without changing their inputs;
+# the production launcher is also compared to the old planner at the end.
+LEGACY_WEIGHTS = Path(ROUTER_SCRATCH.name) / "legacy-weights.sh"
+LEGACY_WEIGHTS.write_text(
+    "PYTHONPATH=" + repr(str(REPO / "Tools")) + " python3 - \"$@\" <<'PY'\n"
+    "from pathlib import Path\n"
+    "import json, sys\n"
+    "from test_platform import estimated_seconds, select_tests\n"
+    "weights = {}\n"
+    "for scope in sys.argv[2:]:\n"
+    "    if tests := select_tests('macos', Path.cwd(), scope=scope):\n"
+    "        weights[scope] = estimated_seconds(tests)\n"
+    "print(json.dumps(weights))\n"
+    "PY\n",
+)
+
+
+def ci_plan(base: str, root: Path, *, macos: bool = False) -> dict:
+    expected = prior_ci_plan(base, root, macos=macos)
+    result = subprocess.run(
+        [ROUTER, "--base", base, "--macos-plan" if macos else "--plan", root, REPO / "Tools/ci_scope_facts.py", LEGACY_WEIGHTS],
+        capture_output=True, text=True, check=True, timeout=25,
+    )
+    actual = json.loads(result.stdout)
+    # Swift and Python wrap OS/Git exceptions differently; all routing fields
+    # and reasons for successfully classified inputs must agree.
+    if "could not be determined" in expected["reason"]:
+        assert "could not be determined" in actual["reason"], (base, expected, actual)
+        actual["reason"] = expected["reason"]
+    assert actual == expected, (base, expected, actual)
+    return actual
 
 ALPHA = "Modules/alpha/tests/test_alpha.py"
 BETA = "Modules/beta/tests/test_beta.py"
@@ -360,7 +402,7 @@ def check_scenarios(root: Path) -> None:
             "Modules/beta/tests/test_beta_mac.py": 400,
         }
         with patch("ci_scope.test_platform.estimated_seconds", side_effect=lambda tests: weights[tests[-1]]):
-            balanced_plan = ci_plan("HEAD", root, macos=True)
+            balanced_plan = prior_ci_plan("HEAD", root, macos=True)
             assert balanced_plan["macos_jobs"] == [
                 {"name": "core+beta", "scopes": ["core", "beta"], "shard": "1/1"},
                 {"name": "alpha", "scopes": ["alpha"], "shard": "1/1"},
@@ -626,13 +668,12 @@ def check_macos_offline_slot(root: Path) -> None:
     tools.mkdir()
     runner = tools / "run_macos_checks.sh"
     runner.write_bytes((Path(__file__).resolve().parents[1] / "Tools" / runner.name).read_bytes())
-    (tools / "test_platform.py").write_text(
-        "import os, sys\n"
-        "from pathlib import Path\n"
-        "if '--native-numeric-coverage' in sys.argv:\n"
-        "    print('tests/test_core_percent_fields.py\\tprobe.test\\tprobe_complete')\n"
-        "else:\n"
-        "    print(Path(os.environ['SLOT_PLAN']).read_text(), end='')\n"
+    (tools / "test_platform.sh").write_text(
+        'case " $* " in\n'
+        '  *" --native-numeric-coverage "*)\n'
+        '    printf "tests/test_core_percent_fields.py\\tprobe.test\\tprobe_complete\\n" ;;\n'
+        '  *) cat "$SLOT_PLAN" ;;\n'
+        'esac\n'
     )
     foreground = "tests/probe_foreground"
     plan = [
@@ -784,6 +825,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
 with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
     repo_root = Path(__file__).resolve().parents[1]
     repo_plan = ci_plan("HEAD", repo_root, macos=True)
+    native_plan = subprocess.check_output(
+        ["bash", repo_root / "Tools/ci_scope.sh", "--base", "HEAD", "--macos-plan"], text=True,
+    )
+    assert json.loads(native_plan) == repo_plan
     assert len(repo_plan["macos_jobs"]) == 2
     assert sorted(s for job in repo_plan["macos_jobs"] for s in job["scopes"]) == sorted(repo_plan["scopes"])
 print("ci_scope_ok")

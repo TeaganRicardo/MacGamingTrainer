@@ -53,7 +53,7 @@ def _lane_batch(product: str) -> Path | None:
     if MOUNTED_SAVE_PRODUCTS.get(current) != product or not (scope and shard and lane):
         return None
     planned = set(subprocess.check_output(
-        [sys.executable, str(ROOT / "Tools/test_platform.py"), "macos", "--scope", scope, "--shard", shard],
+        ["bash", str(ROOT / "Tools/test_platform.sh"), "macos", "--scope", scope, "--shard", shard],
         cwd=ROOT, text=True,
     ).splitlines())
     if not MOUNTED_SAVE_PRODUCTS.keys() <= planned:

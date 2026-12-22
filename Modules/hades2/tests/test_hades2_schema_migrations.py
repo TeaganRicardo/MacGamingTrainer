@@ -1,3 +1,4 @@
+# mgt-test: both
 """Run the offline Hades II preference XCTest group in the module CI lane."""
 
 import os
@@ -5,7 +6,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-MGT_PLATFORM = "both"
 
 ROOT = Path(__file__).resolve().parents[3]
 

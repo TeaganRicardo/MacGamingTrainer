@@ -40,13 +40,14 @@ def check_test_receipts(work: Path) -> None:
         shutil.copy2(ROOT / "Tools" / name, root / "Tools" / name)
     for name in ("macos_fixture_policy.py", "macos_fixture_worker.py"):
         shutil.copy2(ROOT / "tests" / name, root / "tests" / name)
-    (root / "Tools/test_platform.py").write_text(
-        'import os, sys\n'
-        'if "--native-numeric-coverage" in sys.argv:\n'
-        '    if os.getenv("RECEIPT_CASE") != "no-native":\n'
-        f'        print("{FIRST}\\treceipt.probe\\treceipt_fixture_marker")\n'
-        'elif os.getenv("RECEIPT_CASE") != "empty":\n'
-        f'    print("{FIRST}")\n'
+    (root / "Tools/test_platform.sh").write_text(
+        'case " $* " in\n'
+        '  *" --native-numeric-coverage "*)\n'
+        '    if [ "${RECEIPT_CASE:-}" != no-native ]; then\n'
+        f'      printf "%s\\t%s\\t%s\\n" "{FIRST}" receipt.probe receipt_fixture_marker\n'
+        '    fi ;;\n'
+        f'  *) if [ "${{RECEIPT_CASE:-}}" != empty ]; then printf "%s\\n" "{FIRST}"; fi ;;\n'
+        'esac\n'
     )
     (root / "Tools/python_static_checks.py").write_text('print(\'{"sources": []}\')\n')
     (root / "Tools/generate_module_commands.py").write_text("pass\n")

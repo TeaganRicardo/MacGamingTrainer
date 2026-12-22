@@ -1,6 +1,6 @@
+# mgt-test: macos
 """Exercise Core Host context lifecycle, target monitor, management groups, and shortcut settings on macOS."""
 
-MGT_PLATFORM = "macos"
 
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import launch_fixture, FixtureWorker

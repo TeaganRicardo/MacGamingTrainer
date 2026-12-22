@@ -1,3 +1,4 @@
+# mgt-test: macos hades.workbench_availability hades_native_numeric_coverage_ok
 """Hades I discovery, ownership affordances and navigation-only search.
 
 Pass --compare-edit-timing to benchmark the three historical presentation
@@ -5,8 +6,6 @@ variants instead of running the functional workbench cases. This comparison
 prints timings; it does not gate AppKit behavior or test a latency threshold.
 """
 
-MGT_PLATFORM = "macos"
-MGT_NATIVE_NUMERIC_COVERAGE = ("hades.workbench_availability", "hades_native_numeric_coverage_ok")
 
 import json
 import os

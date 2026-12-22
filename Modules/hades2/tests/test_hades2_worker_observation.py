@@ -1,6 +1,6 @@
+# mgt-test: both
 """Fixed receipts for Hades II read-only observation, catalog and page parsing."""
 
-MGT_PLATFORM = "both"
 
 import json
 import sys
