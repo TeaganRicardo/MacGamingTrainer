@@ -99,8 +99,13 @@ enum BuildVerify {
     static func verifyLinkage(_ file: URL, shape: (Bool, Int), python: Bool, lldb: Bool) throws {
         let (out, err) = try runTool(["xcrun", "otool", "-arch", "all", "-L", file.path])
         try check(String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Cannot inspect Mach-O linkage: \(file.path)")
+        try verifyLinkageOutput(String(decoding: out, as: UTF8.self), file: file, shape: shape, python: python, lldb: lldb)
+    }
+    static func verifyLinkageOutput(_ text: String, file: URL, shape: (Bool, Int), python: Bool, lldb: Bool) throws {
+        var lines: [String] = []
+        text.enumerateLines { line, _ in lines.append(line) }
         var seen = Set<String>()
-        for line in String(decoding: out, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init) {
+        for line in lines {
             let pattern = "^" + NSRegularExpression.escapedPattern(for: file.path) + (shape.0 ? #" \(architecture ([\w.+-]+)\):$"# : ":$")
             if let header = try matches(line, pattern).first {
                 let name = shape.0 ? group(header, 1, line) : "thin"

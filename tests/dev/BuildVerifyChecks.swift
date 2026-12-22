@@ -16,6 +16,21 @@ enum BuildVerifyChecks {
     static func run() throws {
         try BuildVerify.check(try BuildVerify.entitlements(Data(" \n\t".utf8)) == NSDictionary(), "Blank codesign output is not empty entitlements")
         passed += 1; print("PASS blank codesign entitlement output")
+        let linkageFile = URL(fileURLWithPath: "/tmp/Fixture")
+        func linkage(_ tail: String) throws {
+            try BuildVerify.verifyLinkageOutput(linkageFile.path + ":\n" + tail,
+                                                file: linkageFile, shape: (false, 1), python: true, lldb: true)
+        }
+        try linkage("\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)")
+        passed += 1; print("PASS linkage without final newline")
+        try expectFailure("final Python dependency without newline") {
+            try linkage("\t/usr/lib/libpython3.13.dylib (compatibility version 1.0.0, current version 1.0.0)")
+        }
+        try expectFailure("final LLDB dependency without newline") {
+            try linkage("\t/usr/lib/liblldb.dylib (compatibility version 1.0.0, current version 1.0.0)")
+        }
+        try expectFailure("malformed final linkage without newline") { try linkage("not a dependency") }
+
         let root = try BuildVerify.temp("mgt-verify-checks-"); defer { try? FileManager.default.removeItem(at: root) }
         let workerSource = root.appendingPathComponent("worker.swift")
         try #"""
