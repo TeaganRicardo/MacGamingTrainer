@@ -145,6 +145,10 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         "Unsupported game runtime: missing UpdateTimers",
     ]
 
+    /// When the Host stops waiting for the request being served, less the
+    /// time its reply needs. The worker serves one request at a time.
+    static var requestDeadline: ContinuousClock.Instant?
+
     private let endpoint: MailboxEndpoint
     let lifetime: ProcessLifetime
     private let journal: RuntimeRecoveryJournal
@@ -216,15 +220,28 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         generationBootstrapped = false
     }
 
+    private static func seconds(until deadline: ContinuousClock.Instant) -> TimeInterval {
+        let remaining = ContinuousClock.now.duration(to: deadline)
+        return Double(remaining.components.seconds) + Double(remaining.components.attoseconds) / 1e18
+    }
+
     private func effectiveTimeout(override: TimeInterval? = nil) throws -> TimeInterval {
         let base = override ?? timeout
         guard let connectDeadline else { return base }
-        let remaining = ContinuousClock.now.duration(to: connectDeadline)
-        let seconds = Double(remaining.components.seconds) + Double(remaining.components.attoseconds) / 1e18
+        let seconds = Self.seconds(until: connectDeadline)
         guard seconds > 0.01 else {
             throw WorkerFailure("disconnected", "hades2.error.notAttached", diagnostic: "Connect deadline expired")
         }
         return min(base, seconds)
+    }
+
+    /// Once the game has claimed a command, its own receipt is the only way to
+    /// learn its outcome. Wait for it while the Host still waits for this reply.
+    private func claimedTimeout() -> TimeInterval? {
+        guard var deadline = Self.requestDeadline else { return nil }
+        if let connectDeadline { deadline = min(deadline, connectDeadline) }
+        let seconds = Self.seconds(until: deadline)
+        return seconds > 0 ? seconds : nil
     }
 
     // An opaque string in a Lua 5.2 literal must preserve the exact UTF-8 bytes, including controls.
@@ -238,7 +255,7 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         var slotClosed = false
         let reply: MailboxCommandReply
         do {
-            reply = try activeMailbox.execute(source, timeout: budget) { status, detail in
+            reply = try activeMailbox.execute(source, timeout: budget, claimedTimeout: claimedTimeout()) { status, detail in
                 if detail.contains("MGT_OUTCOME_UNKNOWN:") { return .unknown(detail) }
                 if detail.contains("MGT_RESIDENT_RESTART_REQUIRED:") {
                     return .refusal(WorkerFailure("restart_required", "hades2.error.residentCleanupFailed", diagnostic: detail))

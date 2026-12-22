@@ -322,6 +322,12 @@ EXPORT int mgt_fixture_lua_pcallk(lua_State *L, int nargs, int nresults, int err
         return 2;
     }
 
+    if (strcmp(mode, "slow-once") == 0) {
+        /* Claimed at once, then still running past the worker's 2 s mailbox deadline. */
+        write_scene_mode("ready");
+        usleep(2600000);
+    }
+
     g_revision += 1;
     append_event(had_bootstrap, mode, g_revision);
     char reply[1024];

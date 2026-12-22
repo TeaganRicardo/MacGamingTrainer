@@ -290,6 +290,11 @@ final class Hades2Worker: WorkerAdapter {
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        // The Host's timer for this command started when it sent the request.
+        Hades2Mailbox.requestDeadline = SelectedWorkerCommand(rawValue: request.command).map {
+            ContinuousClock.now.advanced(by: .seconds($0.timeout - 1))
+        }
+        defer { Hades2Mailbox.requestDeadline = nil }
         if request.command.hasPrefix("core.save."), let saves {
             errorState = nil
             replyReplayed()
