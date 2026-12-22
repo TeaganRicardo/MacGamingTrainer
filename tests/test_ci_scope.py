@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parents[1]
 ROUTER_SCRATCH = tempfile.TemporaryDirectory(prefix="mgt-native-ci-router-")
 ROUTER = Path(ROUTER_SCRATCH.name) / "router"
 subprocess.run([
-    "swiftc", REPO / "Tools/CIRouting/main.swift",
+    "swiftc", *sorted((REPO / "Tools/CIRouting").glob("*.swift")),
     *(REPO / "Tools/BuildSupport" / f"{name}.swift" for name in ("Manifest", "MetadataJSON", "SupportedBuild")),
     "-o", ROUTER,
 ], check=True, timeout=90)
@@ -45,7 +45,7 @@ LEGACY_WEIGHTS.write_text(
 def ci_plan(base: str, root: Path, *, macos: bool = False) -> dict:
     expected = prior_ci_plan(base, root, macos=macos)
     result = subprocess.run(
-        [ROUTER, "--base", base, "--macos-plan" if macos else "--plan", root, REPO / "Tools/ci_scope_facts.py", LEGACY_WEIGHTS],
+        [ROUTER, "--base", base, "--macos-plan" if macos else "--plan", root, LEGACY_WEIGHTS],
         capture_output=True, text=True, check=True, timeout=25,
     )
     actual = json.loads(result.stdout)
@@ -643,6 +643,18 @@ def check_shared_inputs(root: Path) -> None:
     ):
         beta = (("Modules/beta/tests/test_beta.py", MAC + HEADER + listing),)
         assert scopes(change, setup=beta) == ["core", "beta"], listing
+
+    # Source facts must distinguish an actual path from formatting and
+    # retain a dependency if an expression doesn't prove a sibling directory.
+    snippets = (
+        ('label = f"{result.testsRun} tests"\n', ["core"]),
+        ('path = f"{ROOT}/tests"\n', ["core", "beta"]),
+        ('folder = PREFIX + ROOT / "Modules"\npath = folder / "tests"\n', ["core", "beta"]),
+        ('folder = ROOT / "Modules" / selected["id"]\npath = folder / "tests"\n', ["core"]),
+    )
+    for source, expected in snippets:
+        beta = (("Modules/beta/tests/test_beta.py", MAC + HEADER + source),)
+        assert scopes(helper, setup=beta) == expected, source
 
     # Anything that cannot be traced to test code runs every scope.
     unresolved = {

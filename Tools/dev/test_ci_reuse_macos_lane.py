@@ -46,6 +46,7 @@ class TestPilot(unittest.TestCase):
         self.lua = 'b' * 64
         self.late_lua = False
         self.outside_group = False
+        self.witness_group = p.WITNESS_GROUP
         self.source_xcode = runner["xcode"]
         self.now = p.Lane(REPO, RUN, JOB, MAIN, BASE, TREE, matrix, entries, runner, tool, LOCALE, self.lua)
         self.source_job = job(PR_JOB, p.JOB, PR_RUN, [f"Run macOS tests ({p.LANE})",
@@ -101,7 +102,7 @@ class TestPilot(unittest.TestCase):
                 markers.append(p.LUA_MARKER + self.lua)
             if self.source_xcode is not None:
                 markers.append(p.XCODE_MARKER + json.dumps(self.source_xcode))
-            steps.append(p.WITNESS_GROUP)
+            steps.append(self.witness_group)
             steps += (["##[group]Run result=0", *markers] if self.outside_group
                       else [*markers, "##[group]Run result=0"])
             steps.append("==> tests/test_probe.py")
@@ -221,6 +222,12 @@ class TestPilot(unittest.TestCase):
         self.declined("came from a different step")
 
     def test_adjacent_step_same_timestamp_is_not_a_toolchain_witness(self):
+        self.outside_group = True
+        self.declined("pre-test Lua")
+
+    def test_python_free_witness_group_accepts_only_its_own_records(self):
+        self.witness_group = p.WITNESS_GROUPS[1]
+        self.assertEqual(p.admit(self.gh, self.now)["execution"], "reused")
         self.outside_group = True
         self.declined("pre-test Lua")
 

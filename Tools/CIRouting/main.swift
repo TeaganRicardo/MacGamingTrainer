@@ -5,7 +5,7 @@ struct RoutingFailure: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-struct RoutingFacts: Decodable {
+struct RoutingFacts {
     let excluded: [String]
     let extraScopes: [String]
     let macosUncertainty: String?
@@ -18,15 +18,13 @@ struct RoutingFacts: Decodable {
 
 struct Router {
     let root: URL
-    let adapter: String
     let discovery: String
     let env = ProcessInfo.processInfo.environment
     let modules: Set<String>
     var allScopes: [String] { ["core"] + modules.sorted() }
 
-    init(root: URL, adapter: String, discovery: String) throws {
+    init(root: URL, discovery: String) throws {
         self.root = root
-        self.adapter = adapter
         self.discovery = discovery
         self.modules = Set(try MGTBuildManifest.discoverModuleIDs(root: root))
     }
@@ -38,13 +36,16 @@ struct Router {
         process.currentDirectoryURL = root
         let out = Pipe()
         process.standardOutput = out
-        let stdin = input.map { _ in Pipe() }
-        process.standardInput = stdin
-        try process.run()
-        if let input, let stdin {
-            try stdin.fileHandleForWriting.write(contentsOf: input)
-            try stdin.fileHandleForWriting.close()
+        // git cat-file consumes a list while writing the blobs. A temporary
+        // input file avoids a pipe deadlock when both streams exceed a pipe buffer.
+        let inputURL = input.map { _ in FileManager.default.temporaryDirectory
+            .appendingPathComponent("mgt-router-stdin-\(UUID().uuidString)") }
+        defer { if let inputURL { try? FileManager.default.removeItem(at: inputURL) } }
+        if let input, let inputURL {
+            try input.write(to: inputURL, options: .atomic)
+            process.standardInput = try FileHandle(forReadingFrom: inputURL)
         }
+        try process.run()
         let data = out.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
@@ -123,24 +124,6 @@ struct Router {
         return parts.count == 2 && parts[0] == "tests" && parts[1].hasPrefix("test_") && parts[1].hasSuffix(".py")
     }
 
-    func facts(base: String, paths: [String], macos: Bool) throws -> RoutingFacts {
-        let shared = paths.contains { $0.hasPrefix("tests/") && !Self.coreTest($0) } &&
-            paths.allSatisfy { owner($0) != nil || $0.hasPrefix("tests/") }
-        let history = macos && paths.contains { path in
-            if Self.coreTest(path) { return true }
-            let parts = path.components(separatedBy: "/")
-            return owner(path) != nil && parts.count == 4 && parts[2] == "tests" &&
-                parts[3].hasPrefix("test_") && parts[3].hasSuffix(".py") && !buildInput(path)
-        }
-        // Files solely owned by source modules, documentation and full plans
-        // do not need to launch the historical Python AST reader.
-        guard shared || history else { return .empty }
-        let input = try JSONSerialization.data(withJSONObject: [
-            "base": base, "modules": modules.sorted(), "paths": paths, "macos": macos, "root": root.path,
-        ])
-        return try JSONDecoder().decode(RoutingFacts.self, from: command(["python3", adapter], input: input))
-    }
-
     func lanes(_ scopes: [String], _ loads: [String: Int]) -> [[String: Any]] {
         let active = scopes.compactMap { scope in loads[scope].map { (scope, $0) } }
         guard !active.isEmpty else { return [] }
@@ -208,7 +191,7 @@ struct Router {
         if !changed.isEmpty && paths.isEmpty {
             return skipped(macos: macos)
         }
-        let facts = try facts(base: base, paths: paths, macos: macos)
+        let facts = facts(base: base, paths: paths, macos: macos)
         if !full {
             if let error = facts.scopeError {
                 reason = "full suite because scope could not be determined (\(error))"
@@ -266,10 +249,10 @@ struct Router {
 
 do {
     let args = Array(CommandLine.arguments.dropFirst())
-    guard args.count == 6, args[0] == "--base", ["--plan", "--macos-plan"].contains(args[2]) else {
-        throw RoutingFailure("Expected --base COMMIT (--plan|--macos-plan) ROOT ADAPTER DISCOVERY")
+    guard args.count == 5, args[0] == "--base", ["--plan", "--macos-plan"].contains(args[2]) else {
+        throw RoutingFailure("Expected --base COMMIT (--plan|--macos-plan) ROOT DISCOVERY")
     }
-    let value = try Router(root: URL(fileURLWithPath: args[3]).resolvingSymlinksInPath(), adapter: args[4], discovery: args[5])
+    let value = try Router(root: URL(fileURLWithPath: args[3]).resolvingSymlinksInPath(), discovery: args[4])
         .plan(base: args[1], macos: args[2] == "--macos-plan")
     let json = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
     print(String(decoding: json, as: UTF8.self))

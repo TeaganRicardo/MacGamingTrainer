@@ -4,6 +4,6 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/mgt-ci-router.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
-swiftc -module-name MGTCIRouter "$root"/Tools/CIRouting/main.swift \
+swiftc -module-name MGTCIRouter "$root"/Tools/CIRouting/*.swift \
   "$root"/Tools/BuildSupport/{Manifest,MetadataJSON,SupportedBuild}.swift -o "$scratch/router"
-"$scratch/router" "$@" "$root" "$root/Tools/ci_scope_facts.py" "$root/Tools/test_platform.sh"
+"$scratch/router" "$@" "$root" "$root/Tools/test_platform.sh"

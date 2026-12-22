@@ -326,7 +326,8 @@ jobs:
       - name: Record actual macOS lane toolchain (report only)
         if: runner.environment == 'github-hosted' && matrix.job.name == 'core+dave_the_diver+hades2'
         continue-on-error: true
-        run: python3 Tools/ci_reuse_macos_lane.py --emit-toolchain-witness
+        timeout-minutes: 1
+        run: bash Tools/ci_macos_toolchain_witness.sh
 
       - name: Run macOS tests (${{ matrix.job.name }})
         env:
