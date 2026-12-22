@@ -121,11 +121,12 @@ static const uint32_t densityChecks[] = {0x1872acc, 0x19ae734};
 
 // Quest, key, recipe, equipment, insect and furniture items are unique progress,
 // and jungle gold is paid out as money. Only scale ordinary supplies. The Items row
-// keeps ItemType at 0x38 and MaxCount, how many a save may hold, at 0x70. Its stack
-// size does not tell them apart: sea farm seeds have a stack of one.
-static bool ordinarySupply(const void *row) {
+// keeps ItemType at 0x38 and MaxCount, how many a save may hold, at 0x70. The sea
+// people farm has its own rows: seeds (17) and one plot expansion.
+static bool ordinarySupply(const void *row, bool farm) {
     int32_t type, most;
     memcpy(&type, (const uint8_t *)row + 0x38, sizeof(type));
+    if (farm) return type == 17;
     memcpy(&most, (const uint8_t *)row + 0x70, sizeof(most));
     switch (type) {
         case 0: case 2: case 3: case 4: case 5: case 6: case 9: case 11: case 17: case 23: case 24:
@@ -137,7 +138,7 @@ static bool ordinarySupply(const void *row) {
 
 #if defined(__APPLE__) && defined(__aarch64__) && !defined(DAVE_RULE_FIXTURE)
 // Methods take their declared arguments followed by the MethodInfo pointer.
-typedef void (*AddGoods)(int32_t type, int32_t value, int32_t limit, bool quiet, const void *);
+typedef void (*AddGoods)(Object *, int32_t type, int32_t value, int32_t limit, bool quiet, const void *);
 typedef bool (*AddLoot)(Object *, int32_t id, int32_t count, int32_t grade, int32_t lift, Object *times, bool mission, const void *);
 typedef void (*AddIngredient)(Object *, int32_t id, int32_t count, int32_t place, const void *);
 typedef void (*AddPair)(Object *, int32_t id, int32_t count, const void *);
@@ -169,13 +170,14 @@ static struct {
     Density density;
 } original;
 static FindItem findItem;
-static Class *itemData, *itemRow;
+static Class *itemData, *itemRow, *seedRow;
 
 #define CALLER ((uint32_t)((uintptr_t)__builtin_return_address(0) - gameBase))
 
 static bool scalableItem(int32_t id) {
     Object *data = existing(itemData), *item = data ? findItem(data, id, NULL) : NULL;
-    return item && engine.object_get_class(item) == itemRow && ordinarySupply(item);
+    Class *row = item ? engine.object_get_class(item) : NULL;
+    return row && (row == itemRow || row == seedRow) && ordinarySupply(item, row == seedRow);
 }
 
 static int32_t itemGain(int32_t id, int32_t count, bool gain) {
@@ -183,14 +185,14 @@ static int32_t itemGain(int32_t id, int32_t count, bool gain) {
     return gain && rate > 1 && scalableItem(id) ? scaledGain(count, rate) : count;
 }
 
-static void addGoods(int32_t type, int32_t value, int32_t limit, bool quiet, const void *method) {
+static void addGoods(Object *self, int32_t type, int32_t value, int32_t limit, bool quiet, const void *method) {
     // GoodsType: gold 1, bei 3.
     if (type == 1 || type == 3) value = scaledGain(value, atomic_load(&economy.moneyRate));
-    original.goods(type, value, limit, quiet, method);
+    original.goods(self, type, value, limit, quiet, method);
 }
-static void addJungleGoods(int32_t type, int32_t value, int32_t limit, bool quiet, const void *method) {
+static void addJungleGoods(Object *self, int32_t type, int32_t value, int32_t limit, bool quiet, const void *method) {
     if (type == 1) value = scaledGain(value, atomic_load(&economy.moneyRate));
-    original.jungleGoods(type, value, limit, quiet, method);
+    original.jungleGoods(self, type, value, limit, quiet, method);
 }
 static bool addLoot(Object *self, int32_t id, int32_t count, int32_t grade, int32_t lift, Object *times, bool mission, const void *method) {
     count = itemGain(id, count, !LISTED(CALLER, lootMoves));
@@ -320,6 +322,7 @@ static void bindEconomy(const Image *game) {
     gameBase = (uintptr_t)h;
     itemData = engine.class_from_name(game, "", "DataManager");
     itemRow = engine.class_from_name(game, "DR", "Items");
+    seedRow = engine.class_from_name(game, "DR", "MermanFarmItem");
     findItem = (FindItem)(gameBase + 0x1c840e0); // DataManager.GetItemV2
 #define HOOK(feature, offset, a, b, c, d, name, slot) {feature, offset, {a, b, c, d}, (void *)name, (void **)&original.slot}
     const DaveHook hooks[] = {

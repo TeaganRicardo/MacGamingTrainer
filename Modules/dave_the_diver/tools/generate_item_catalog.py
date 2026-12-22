@@ -27,7 +27,8 @@ INGREDIENT_GROUPS = {0: 'Ingredients_SeaFood', 1: 'Ingredients_Secret', 2: 'Ingr
 # unlock state beside their count, so they are left out.
 INVENTORY_GROUPS = {0: 'UI_DuffWeapon_Pop_Material', 2: 'UI_DuffWeapon_Pop_Material',
                     6: 'UI_DuffWeapon_Pop_Material', 23: 'UI_PotionCraftPotion'}
-SEA_PEOPLE_TYPES = {17}
+# The sea people farm keeps its own table. Its other row is a plot expansion.
+SEED = 17
 JUNGLE_TYPES = {6, 42, 43, 61, 62, 80, 81}
 JUNGLE_GROUPS = {'Material': 'UI_Jungle_Inventory_Category_Material', 'Lives': 'UI_Jungle_Inventory_Category_Lives',
                  'UsableItem': 'UI_Jungle_InventorySort_UseItemFirst'}
@@ -47,13 +48,14 @@ def objects(path, kind):
 
 
 def sheets(path):
-    """Decode `Name@/[rows]@/Name@/[rows]` from the item table."""
-    asset = next(data for data in (item.read() for item in objects(path, 'TextAsset'))
-                 if data.m_Name == 'DR_GameData_Item')
-    result, text, decoder = {}, asset.m_Script.lstrip('\ufeff'), json.JSONDecoder()
-    for match in re.finditer(r'(?:^|@/)(Items|Ingredients)@/', text):
-        result[match[1]] = decoder.raw_decode(text, match.end())[0]
-    return result['Items'], result['Ingredients']
+    """Decode `Name@/[rows]@/Name@/[rows]` from the item and farm tables."""
+    result, decoder = {}, json.JSONDecoder()
+    for asset in (item.read() for item in objects(path, 'TextAsset')):
+        if asset.m_Name in ('DR_GameData_Item', 'DR_GameData_Farm'):
+            text = asset.m_Script.lstrip('\ufeff')
+            for match in re.finditer(r'(?:^|@/)(Items|Ingredients|MermanFarmItem)@/', text):
+                result[match[1]] = decoder.raw_decode(text, match.end())[0]
+    return result['Items'], result['Ingredients'], result['MermanFarmItem']
 
 
 def texts(path):
@@ -68,7 +70,7 @@ def clean(names):
     return {language: re.sub(r'</?\w+[^>]*>', '', text or '').strip() for language, text in names.items()}
 
 
-def generate(items, ingredients, text):
+def generate(items, ingredients, seeds, text):
     rows, skipped = [], []
 
     def add(store, identifier, name, group, place=None):
@@ -97,10 +99,11 @@ def generate(items, ingredients, text):
         if jungle and kind in JUNGLE_TYPES and item['CategoryType'] not in ('IngredientFish', 'Ingredients'):
             add('jungleItems', item['TID'], item['ItemTextID'],
                 JUNGLE_GROUPS.get(item['CategoryType'], OTHER), JUNGLE)
-        elif kind in SEA_PEOPLE_TYPES:
-            add('seaPeople', item['TID'], item['ItemTextID'], 'Shop_Category_Seed', SEA_PEOPLE)
         elif not jungle and kind in INVENTORY_GROUPS:
             add('inventory', item['TID'], item['ItemTextID'], INVENTORY_GROUPS[kind])
+    for seed in seeds:
+        if seed['ItemType'] == SEED:
+            add('seaPeople', seed['TID'], seed['ItemTextID'], 'Shop_Category_Seed', SEA_PEOPLE)
     groups, output = {}, []
     for (place, group, store, identifier), names in sorted(rows, key=lambda row: row[0]):
         parts = [part for part in (PLACES[place], GROUPS[group]) if part]
