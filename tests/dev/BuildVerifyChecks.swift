@@ -1,0 +1,108 @@
+// Compile with Tools/BuildSupport/*.swift except its main.swift.
+// Only creates local fixture Apps and sends hello to fixture Workers.
+import Foundation
+
+enum BuildVerifyChecks {
+    static var passed = 0
+    static func expectFailure(_ label: String, _ body: () throws -> Void) throws {
+        do { try body() } catch { passed += 1; print("PASS reject \(label)"); return }
+        throw BuildVerify.Failure(description: "Accepted invalid \(label)")
+    }
+    static func writeJSON(_ value: Any, _ path: URL) throws {
+        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]).write(to: path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
+    }
+    static func run() throws {
+        try BuildVerify.check(try BuildVerify.entitlements(Data(" \n\t".utf8)) == NSDictionary(), "Blank codesign output is not empty entitlements")
+        passed += 1; print("PASS blank codesign entitlement output")
+        let linkageFile = URL(fileURLWithPath: "/tmp/Fixture")
+        func linkage(_ tail: String) throws {
+            try BuildVerify.verifyLinkageOutput(linkageFile.path + ":\n" + tail,
+                                                file: linkageFile, shape: (false, 1), python: true, lldb: true)
+        }
+        try linkage("\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)")
+        passed += 1; print("PASS linkage without final newline")
+        try expectFailure("final Python dependency without newline") {
+            try linkage("\t/usr/lib/libpython3.13.dylib (compatibility version 1.0.0, current version 1.0.0)")
+        }
+        try expectFailure("final LLDB dependency without newline") {
+            try linkage("\t/usr/lib/liblldb.dylib (compatibility version 1.0.0, current version 1.0.0)")
+        }
+        try expectFailure("malformed final linkage without newline") { try linkage("not a dependency") }
+
+        let root = try BuildVerify.temp("mgt-verify-checks-"); defer { try? FileManager.default.removeItem(at: root) }
+        let workerSource = root.appendingPathComponent("worker.swift")
+        try #"""
+        import Foundation
+        let m = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String:Any]
+        while let line = readLine() {
+            let r = try! JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String:Any]
+            let game: [String:Any] = ["id":m["id"]!, "displayName":m["displayName"]!, "protocolVersion":m["protocolVersion"]!, "targetApplication":m["targetApplication"]!]
+            let response: [String:Any] = ["id":r["id"]!, "type":"result", "gameID":m["id"]!, "protocolVersion":6, "moduleProtocolVersion":m["protocolVersion"]!, "ok":true, "result":["hostProtocolVersion":6,"game":game]]
+            let data = try! JSONSerialization.data(withJSONObject: response,options:[.sortedKeys])
+            FileHandle.standardOutput.write(data + Data([10]))
+        }
+        """#.write(to: workerSource, atomically: true, encoding: .utf8)
+        let worker = root.appendingPathComponent("worker")
+        _ = try BuildVerify.runTool(["xcrun", "swiftc", workerSource.path, "-o", worker.path])
+        let arches = String(decoding: try BuildVerify.runTool(["xcrun", "lipo", "-archs", worker.path]).0, as: UTF8.self).split(whereSeparator: \.isWhitespace).map(String.init)
+        for ids in [["reference", "second"], ["reference"]] {
+            let selectionID = ids.count > 1 ? "all" : ids[0]
+            let dist = root.appendingPathComponent(selectionID), app = dist.appendingPathComponent("Fixture.app")
+            let c = app.appendingPathComponent("Contents"), r = c.appendingPathComponent("Resources")
+            for path in [c.appendingPathComponent("MacOS"), c.appendingPathComponent("Helpers"), r] { try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true) }
+            let host = c.appendingPathComponent("MacOS/Fixture")
+            try FileManager.default.copyItem(at: worker, to: host)
+            let info: [String:Any] = ["CFBundleIdentifier":"test.fixture", "CFBundleName":"Fixture", "CFBundleDisplayName":"Fixture", "CFBundleExecutable":"Fixture"]
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: c.appendingPathComponent("Info.plist"))
+            try selectionID.write(to: r.appendingPathComponent("ACTIVE_GAME_ID"), atomically: true, encoding: .utf8)
+            try writeJSON(ids, r.appendingPathComponent("GAME_MODULES.json"))
+            var modules: [[String:Any]] = []
+            for id in ids {
+                let sourceDir = root.appendingPathComponent("Modules/\(id)")
+                let metadata: [String:Any] = ["id":id,"displayName":id,"protocolVersion":1,"targetApplication":["processName":"none","bundleIdentifier":"none"]]
+                try writeJSON(metadata, sourceDir.appendingPathComponent("module.json"))
+                try writeJSON(metadata, r.appendingPathComponent("Modules/\(id)/module.json"))
+                let moduleDir = r.appendingPathComponent("Modules/\(id)")
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sourceDir.path)
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: moduleDir.path)
+                let helper = c.appendingPathComponent("Helpers/\(id)-worker")
+                try FileManager.default.copyItem(at: worker, to: helper)
+                _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--identifier","test.fixture.\(id)-worker","--timestamp=none",helper.path])
+                var normalized = metadata
+                normalized["hostProtocolVersion"] = 6; normalized["manifestPath"] = "Modules/\(id)/module.json"; normalized["moduleDirectory"] = "Modules/\(id)"
+                normalized["buildRequirements"] = ["entitlements": ""]
+                modules.append(normalized)
+            }
+            _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--timestamp=none",app.path])
+            let selection: [String:Any] = ["id":selectionID,"moduleIDs":ids,"swiftWorkerIDs":ids,"pythonModuleIDs":[],"modules":modules,"app":["displayName":"Fixture","bundleIdentifier":"test.fixture","executable":"Fixture"],"frontend":["architectures":arches,"minimumMacOS":"26.0"]]
+            let selectionPath = root.appendingPathComponent("\(selectionID).json"); try writeJSON(selection, selectionPath)
+            let previous = getenv("MGT_BUILD_ROOT").map { String(cString: $0) }; setenv("MGT_BUILD_ROOT",root.path,1)
+            defer { if let previous { setenv("MGT_BUILD_ROOT",previous,1) } else { unsetenv("MGT_BUILD_ROOT") } }
+            let zip = root.appendingPathComponent("\(selectionID).zip")
+            let args = [selectionID,"--manifest",selectionPath.path,"--dist-dir",dist.path,"--archive",zip.path,"--require-python-free","--require-lldb-free","--probe-local-swift-workers"]
+            _ = try BuildVerify.run("verify-module-build",args); passed += 1; print("PASS signed extracted \(selectionID), \(ids.count) Worker hello/EOF")
+            let oldZip = try Data(contentsOf: zip)
+            let extra = r.appendingPathComponent("extra.py"); try Data("print('bad')".utf8).write(to: extra)
+            try expectFailure("extra Python payload") { _ = try BuildVerify.run("verify-module-build",args) }
+            try BuildVerify.check(try Data(contentsOf: zip) == oldZip, "Failed validation replaced prior archive")
+            try FileManager.default.removeItem(at: extra)
+            let moduleManifest = r.appendingPathComponent("Modules/\(ids[0])/module.json")
+            let original = try Data(contentsOf: moduleManifest)
+            try Data("{}".utf8).write(to: moduleManifest)
+            try expectFailure("changed resource") { try BuildVerify.verify(app:app,selection:selection,root:root,sdk:nil,python:true,lldb:true) }
+            try original.write(to: moduleManifest)
+            try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:moduleManifest.path)
+            try expectFailure("wrong module file mode") { try BuildVerify.verify(app:app,selection:selection,root:root,sdk:nil,python:true,lldb:true) }
+            try FileManager.default.setAttributes([.posixPermissions:0o644],ofItemAtPath:moduleManifest.path)
+            let helper = c.appendingPathComponent("Helpers/\(ids[0])-worker")
+            _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--identifier","test.wrong","--timestamp=none",helper.path])
+            try expectFailure("wrong Worker signing identity") { try BuildVerify.verify(app:app,selection:selection,root:root,sdk:nil,python:true,lldb:true) }
+        }
+        let shape = root.appendingPathComponent("bad-macho")
+        try Data([0xca,0xfe,0xba,0xbe,0,0,0,1]).write(to:shape)
+        try expectFailure("truncated Mach-O table") { _ = try BuildVerify.machoShape(shape) }
+        print("PASS \(passed) archive acceptance cases")
+    }
+}

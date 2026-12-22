@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Compare the native SwiftPM generator with the retained direct-build oracle."""
+from __future__ import annotations
+
+import itertools
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "Tools"))
+from swiftpm_bindings import generated  # noqa: E402
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="native-bindings-") as directory:
+        scratch = Path(directory)
+        binary = scratch / "BindingGenerator"
+        subprocess.run([
+            "swiftc", *sorted((ROOT / "Tools/BindingGenerator").glob("*.swift")),
+            ROOT / "Tools/BuildSupport/Manifest.swift", ROOT / "Tools/BuildSupport/MetadataJSON.swift",
+            ROOT / "Tools/BuildSupport/SupportedBuild.swift",
+            "-o", binary,
+        ], check=True)
+        games = json.loads((ROOT / "app.json").read_text())["modules"]
+        cases = [("TrainerBackendCore", ROOT / "Sources/Backend/State", [])]
+        # Every standalone/unified subset and order follows exactly the passed selection.
+        for size in range(1, len(games) + 1):
+            for selection in itertools.combinations(games, size):
+                cases.append(("TrainerApp", ROOT / "Sources", list(selection)))
+        cases.append(("TrainerApp", ROOT / "Sources", list(reversed(games))))
+        for game in games:
+            folder = ROOT / "Modules" / game
+            module = json.loads((folder / "module.json").read_text())
+            name = module["frontend"]["swiftModule"]
+            cases.extend([(name, folder / "frontend", []), (name + "Worker", folder / "worker", [])])
+        cases.append(("ReferenceFixtureWorker", ROOT / "ContractFixtures/reference_module/worker", []))
+        total = 0
+        for index, (name, target, selection) in enumerate(cases):
+            output = scratch / str(index)
+            command = [str(binary), str(ROOT), str(output), name, str(target), *selection]
+            subprocess.run(command, check=True)
+            expected = generated(name, target, selection)
+            actual = {p.name: p.read_bytes() for p in output.glob("*.swift")}
+            assert actual == expected, (name, selection, set(actual) ^ set(expected))
+            mtimes = {p.name: p.stat().st_mtime_ns for p in output.glob("*.swift")}
+            (output / "Stale.swift").write_text("obsolete")
+            subprocess.run(command, check=True)
+            assert not (output / "Stale.swift").exists()
+            assert {p.name: p.stat().st_mtime_ns for p in output.glob("*.swift")} == mtimes
+            total += len(actual)
+
+        # Source export discovery and actual numeric metadata, not checked-in output text.
+        exported = scratch / "export"
+        exported.mkdir()
+        for relative in ["Info.plist", "Sources/Core", "Sources/Backend", "ContractFixtures/reference_module"]:
+            src, dst = ROOT / relative, exported / relative
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if src.is_dir(): shutil.copytree(src, dst)
+            else: shutil.copy2(src, dst)
+        module = exported / "ContractFixtures/reference_module"
+        output = scratch / "mutated"
+        metadata = module / "commands.json"
+        original = json.loads(metadata.read_text())
+        assert any(row.get("controls") for row in original)
+        def run(expect_success=True):
+            result = subprocess.run([binary, exported, output, "ReferenceFixtureWorker", module / "worker"], capture_output=True, text=True)
+            assert (result.returncode == 0) == expect_success, result.stderr
+        run()
+        expected = generated("ReferenceFixtureWorker", module / "worker", [])
+        assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]
+        for mutation in ["timeout", "step", "missing_label", "pair"]:
+            rows = json.loads(json.dumps(original))
+            if mutation == "timeout": rows[0]["timeoutSeconds"] = 0
+            else:
+                value = next(c for r in rows for c in r.get("controls", []) if c["kind"] == "value")
+                if mutation == "step": value["numeric"]["step"] = -1
+                elif mutation == "missing_label": value["labelKey"] = "does.not.exist"
+                else: value["numeric"]["toggleId"] = "doesNotExist"
+            metadata.write_text(json.dumps(rows))
+            try:
+                generated("ReferenceFixtureWorker", module / "worker", [])
+            except ValueError: pass
+            else: raise AssertionError(f"Oracle accepted invalid {mutation}")
+            run(False)
+        metadata.write_text(json.dumps(original))
+        rows = json.loads(json.dumps(original))
+        rows[0]["timeoutSeconds"] = 12.5
+        metadata.write_text(json.dumps(rows))
+        run()
+        expected = generated("ReferenceFixtureWorker", module / "worker", [])
+        assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]
+
+        # The last of repeated keys is effective, including escaped keys in
+        # manifests, command metadata, and localization tables.
+        declaration = module / "module.json"
+        raw = json.loads(declaration.read_bytes())
+        declaration.write_text(r'{"appResourc\u0065s": [], ' + json.dumps(raw)[1:])
+        metadata.write_text(json.dumps(rows).replace('"timeoutSeconds": 12.5',
+                                                     '"timeoutSeconds": 0, "timeoutSeconds": 12.5', 1))
+        locale = next(asset["source"] for asset in raw["appResources"]
+                      if asset["destination"].endswith(".en.json"))
+        locale_path = module / locale
+        locale_path.write_text('{"entries": {}, ' + locale_path.read_text().lstrip()[1:])
+        run()
+        expected = generated("ReferenceFixtureWorker", module / "worker", [])
+        assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]
+        print(f"PASS: {len(cases)} generation cases, {total} byte-identical files; export/mutation/stale/unchanged-output checks")
+
+
+if __name__ == "__main__":
+    main()

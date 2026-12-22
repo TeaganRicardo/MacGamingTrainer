@@ -189,6 +189,9 @@ def test_swiftpm_manifest_standalone_and_deployment():
     with TemporaryDirectory(prefix="mgt-swiftpm-plans-") as temporary:
         root = Path(temporary)
         shutil.copy2(ROOT / "Package.swift", root)
+        for tool in ("BindingGenerator", "BuildSupport"):
+            shutil.copytree(ROOT / "Tools" / tool, root / "Tools" / tool)
+
         (root / "app.json").write_text(json.dumps({"modules": ["bundled"], "minimumMacOS": "27.0"}))
         for directory in ("Sources/Backend/State", "Sources/Core/Runtime", "Sources/Core/Input", "Sources/Core/Host",
                           "Sources/Core/Cheats", "Sources/Core/UI/Primitives", "Sources/Core/Save"):
