@@ -1,6 +1,6 @@
+# mgt-test: macos
 """The delivered ZIP passes only if a fresh extraction of it verifies."""
 
-MGT_PLATFORM = "macos"
 
 import contextlib
 import io

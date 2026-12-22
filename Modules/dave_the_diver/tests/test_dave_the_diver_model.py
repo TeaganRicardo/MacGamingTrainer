@@ -1,6 +1,6 @@
+# mgt-test: macos
 """The Host and the module's real Swift worker run against a synthetic Steam tree."""
 
-MGT_PLATFORM = "macos"
 
 import hashlib
 import json

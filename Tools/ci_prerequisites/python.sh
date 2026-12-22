@@ -33,5 +33,6 @@ actual="$("$runtime/python/bin/python3" -c 'import platform; print(platform.pyth
 if [[ -n "${GITHUB_ENV:-}" ]]; then
   echo "$runtime/python/bin" >> "$GITHUB_PATH"
   echo "MGT_PYTHON_RUNTIME_CACHE_DIR=$cache_root" >> "$GITHUB_ENV"
+  echo "MGT_RECEIPT_PYTHON=$actual" >> "$GITHUB_ENV"
 fi
 echo "Python $actual: $runtime/python/bin/python3"

@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Exercise the unified App's Swift routes with quiet, synthetic packaged peers."""
 import json
 import os
@@ -11,7 +12,6 @@ from swift_fixture_layout import main_actor_entrypoint
 from generate_game_binding import descriptor_source
 from product_support import load_selection
 
-MGT_PLATFORM = "macos"
 
 HARNESS = r'''
 let args = CommandLine.arguments

@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Keep direct frontend diagnostics on the real macOS compiler."""
 
 from pathlib import Path
@@ -5,7 +6,6 @@ import subprocess
 import tempfile
 import unittest
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[1]
 
 

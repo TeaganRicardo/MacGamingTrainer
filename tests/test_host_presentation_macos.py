@@ -1,6 +1,6 @@
+# mgt-test: macos
 """Run isolated Host localization and diagnostic journeys from one Swift build."""
 
-MGT_PLATFORM = "macos"
 
 import json
 import os

@@ -111,6 +111,22 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     good = validate(checkout, "--all", "--json", save_contract=True)
     assert good.returncode == 0, good.stderr
     manifest = json.loads(good.stdout)
+    native = checkout / "native-module-validator"
+    swift_tool = checkout / "Tools"
+    support = swift_tool / "BuildSupport"
+    subprocess.run(
+        ["swiftc", *sorted((swift_tool / "BindingGenerator").glob("*.swift")),
+         *(support / f"{name}.swift" for name in ("Manifest", "MetadataJSON", "SupportedBuild", "BuildManifest")),
+         "-o", native], check=True, timeout=90,
+    )
+
+    def native_validate(*arguments):
+        return subprocess.run([native, "--validate-source", checkout, *arguments],
+                              capture_output=True, text=True, timeout=20)
+
+    native_good = native_validate("--all", "--json")
+    assert native_good.returncode == 0, native_good.stderr
+    assert json.loads(native_good.stdout) == manifest
     declarations = {path.parent.name: path for path in (checkout / "Modules").glob("*/module.json")}
     assert [module["id"] for module in manifest] == sorted(declarations)
     assert {module["hostProtocolVersion"] for module in manifest} == {6}
@@ -138,11 +154,42 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             assert set(row["buildRequirements"].get("luaScripts", ())) <= expected.keys()
     module_id = min(save_modules)
     path = declarations[module_id]
+    app = checkout / "app.json"
+    original = app.read_text(encoding="utf-8")
+    assert '"schemaVersion": 1' in original
+    try:
+        for schema, succeeds in [
+            ('"schemaVersion": 1.9', False),
+            (r'"schemaVersion": 2, "\u0073chemaVersion": 1', True),
+            ('"schemaVersion": 1, "schemaVersion": 2', False),
+        ]:
+            app.write_text(original.replace('"schemaVersion": 1', schema), encoding="utf-8")
+            for arguments in ((module_id, "--json"), ("--all", "--json")):
+                prior, migrated = validate(checkout, *arguments), native_validate(*arguments)
+                assert (prior.returncode == 0) == (migrated.returncode == 0) == succeeds, (schema, migrated.stderr)
+                if succeeds:
+                    assert json.loads(migrated.stdout) == json.loads(prior.stdout)
+    finally:
+        app.write_text(original, encoding="utf-8")
+
+    command_file = next(path.with_name("commands.json") for path in declarations.values()
+                        if path.with_name("commands.json").is_file())
+    command_bytes = command_file.read_bytes()
+    try:
+        invalid_command = json.loads(command_bytes)
+        invalid_command[0]["timeoutSeconds"] = 0
+        command_file.write_text(json.dumps(invalid_command), encoding="utf-8")
+        for arguments in ((command_file.parent.name,), ("--all",)):
+            assert validate(checkout, *arguments).returncode == native_validate(*arguments).returncode == 2
+    finally:
+        command_file.write_bytes(command_bytes)
+
     invalid = json.loads(path.read_bytes())
     invalid["protocolVersion"] = True
     path.write_text(json.dumps(invalid))
     result = validate(checkout, module_id)
     assert result.returncode == 2 and "protocolVersion must be a positive integer." in result.stderr, result
+    assert native_validate(module_id).returncode == 2
 
     for non_object in ("[]", "null"):
         path.write_text(non_object)

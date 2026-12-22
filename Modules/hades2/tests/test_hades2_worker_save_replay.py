@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Exercise the native Apple Compression path against the Hades II save corpus."""
 
 from pathlib import Path
@@ -5,7 +6,6 @@ import shutil
 import sys
 import tempfile
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 

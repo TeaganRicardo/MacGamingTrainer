@@ -1,8 +1,8 @@
+# mgt-test: both
 """Hades II declarative cheat catalog, bilingual labels, shortcut identity, and Swift parity."""
 
 from __future__ import annotations
 
-MGT_PLATFORM = "both"
 
 import json
 from pathlib import Path

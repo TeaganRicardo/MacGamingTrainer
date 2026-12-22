@@ -1,6 +1,6 @@
+# mgt-test: macos
 """Consolidated macOS behavior suites for Core Save Manager lifecycle, path validation, batch delete, rename completion, and retention controls."""
 
-MGT_PLATFORM = "macos"
 
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture

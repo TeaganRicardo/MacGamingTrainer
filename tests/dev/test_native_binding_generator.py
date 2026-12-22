@@ -22,7 +22,7 @@ def main():
         subprocess.run([
             "swiftc", *sorted((ROOT / "Tools/BindingGenerator").glob("*.swift")),
             ROOT / "Tools/BuildSupport/Manifest.swift", ROOT / "Tools/BuildSupport/MetadataJSON.swift",
-            ROOT / "Tools/BuildSupport/SupportedBuild.swift",
+            ROOT / "Tools/BuildSupport/SupportedBuild.swift", ROOT / "Tools/BuildSupport/BuildManifest.swift",
             "-o", binary,
         ], check=True)
         games = json.loads((ROOT / "app.json").read_text())["modules"]

@@ -1,6 +1,6 @@
+# mgt-test: both
 """Independent, generated CastleDB vectors for the Swift picker catalog."""
 
-MGT_PLATFORM = "both"
 
 import json
 from pathlib import Path

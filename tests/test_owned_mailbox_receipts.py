@@ -1,10 +1,10 @@
+# mgt-test: both
 """Exercise the app-owned C mailbox and Swift journal without an installed game."""
 from pathlib import Path
 import os
 import subprocess
 from tempfile import TemporaryDirectory
 
-MGT_PLATFORM = "both"
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "Native/CommandMailbox/Owned"

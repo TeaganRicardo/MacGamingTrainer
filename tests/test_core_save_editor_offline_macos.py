@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Generic Save Editor refusal, recovery and stale replies without a legacy worker.
 
 These are Host/UI checks, not a replacement for the codec and on-disk round trips
@@ -14,7 +15,6 @@ import tempfile
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from mounted_core_save_build import build_mounted_core_save_fixture
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[1]
 
 PEER = r'''

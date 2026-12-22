@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Exercise Dead Cells' launch-owned lifecycle and repeated player actions through the Host."""
 
 from __future__ import annotations
@@ -9,7 +10,6 @@ import shutil
 import sys
 import tempfile
 
-MGT_PLATFORM = "macos"
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))

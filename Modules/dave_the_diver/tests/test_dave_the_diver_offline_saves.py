@@ -1,3 +1,4 @@
+# mgt-test: both
 """Run the synthetic Dave Save XCTest under the same process watchdog."""
 
 import os
@@ -6,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 
-MGT_PLATFORM = "both"
 MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests")]

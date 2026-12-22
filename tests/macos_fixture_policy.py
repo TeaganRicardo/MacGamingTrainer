@@ -21,6 +21,7 @@ import os
 import platform
 import select
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -29,6 +30,7 @@ import threading
 import time
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Iterator, Mapping, Sequence
 
@@ -54,6 +56,21 @@ PROVISIONAL_BUDGET_SECONDS = LOCAL_MINIMUM_SECONDS
 GROUP_TERMINATION_GRACE_SECONDS = 2.0
 DIAGNOSTIC_TAIL_CHARACTERS = 4096
 DIAGNOSTIC_LINE_COUNT = 12
+
+
+def native_numeric_contract(source: str | os.PathLike[str]) -> tuple[str, str]:
+    """Read the same journey and completion marker the CI discovery schedules."""
+    with Path(source).open(encoding="utf-8") as stream:
+        header = stream.readline()
+        if header.startswith("#!"):
+            header = stream.readline()
+    prefix = "# mgt-test:"
+    fields = header[len(prefix):].split() if header.startswith(prefix) else []
+    if (len(fields) != 3 or fields[0] not in ("macos", "both")
+            or not all(field.isascii() and all(char.isalnum() or char in "_.-" for char in field)
+                       for field in fields[1:])):
+        raise ValueError(f"{source}: expected # mgt-test: macos|both journey completion_marker")
+    return fields[1], fields[2]
 
 
 def read_fixture_line(stream, *, deadline: float, description: str) -> str:
@@ -84,7 +101,7 @@ class FixtureWorker:
 
 
 class _WorkerGroup:
-    def __init__(self, group: int, request: Path) -> None:
+    def __init__(self, group: int, request: Path, bootstrap: Path) -> None:
         self.group = group
         self.request = request
         self.retained = False
@@ -92,9 +109,8 @@ class _WorkerGroup:
         # Foundation signals its child's original group. Keep that group and
         # let only its worker receive SIGTERM; this retained child holds the
         # group identity until the watchdog's final signal and reap.
-        bootstrap = Path(__file__).with_name("macos_fixture_worker.py")
         self.anchor = subprocess.Popen(
-            [sys.executable, "-I", "-S", str(bootstrap), "--anchor", str(group), str(request)],
+            [str(bootstrap), "--anchor", str(group), str(request)],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
 
@@ -121,8 +137,9 @@ class _WorkerGroup:
 
 
 class _WorkerOwner:
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, bootstrap: Path) -> None:
         self.directory = directory
+        self.bootstrap = bootstrap
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._groups: dict[Path, _WorkerGroup] = {}
@@ -140,7 +157,7 @@ class _WorkerOwner:
                         group = int(request.read_text(encoding="ascii"))
                         if group <= 0:
                             raise ValueError("worker group must be its positive PID")
-                        self._groups[request] = _WorkerGroup(group, request)
+                        self._groups[request] = _WorkerGroup(group, request, self.bootstrap)
                     except (OSError, ValueError) as error:
                         request.with_suffix(".failed").write_text(str(error), encoding="utf-8")
             with self._lock:
@@ -188,9 +205,7 @@ class _WorkerOwner:
                 command.append(argument)
                 continue
             launcher = self.directory / f"worker-{index}"
-            bootstrap = Path(__file__).with_name("macos_fixture_worker.py")
-            arguments = [sys.executable, "-I", "-S", str(bootstrap),
-                         str(self.directory), argument.executable]
+            arguments = [str(self.bootstrap), str(self.directory), argument.executable]
             launcher.write_text("#!/bin/sh\nexec " + shlex.join(arguments) + ' "$@"\n', encoding="utf-8")
             launcher.chmod(0o700)
             command.append(str(launcher))
@@ -406,6 +421,50 @@ def _signal_group(group: int, number: int) -> None:
         pass
 
 
+def _build_worker_launcher(contents: bytes, _toolchain: tuple[str, ...]) -> tuple[tempfile.TemporaryDirectory, Path]:
+    from swiftpm_offline_fixture import OfflineExecutable, build_offline_executables
+
+    scratch = tempfile.TemporaryDirectory(prefix="mgt-worker-launcher-")
+    try:
+        root = Path(scratch.name)
+        source, binary = root / "WorkerLauncher.swift", root / "worker-launcher"
+        source.write_bytes(contents)
+        build_offline_executables(
+            "watchdog_worker_launcher", [OfflineExecutable(binary, [source], flags=())], timeout=60.0,
+        )
+        return scratch, binary
+    except BaseException:
+        scratch.cleanup()
+        raise
+
+
+_cached_worker_launcher = lru_cache(maxsize=4)(_build_worker_launcher)
+_worker_launcher_lock = threading.Lock()
+
+
+def _install_worker_launcher(destination: Path) -> None:
+    """Use the native fixture cache once per process, then copy privately."""
+    # Only the watchdogs that own a Worker group need this executable.
+    from swiftpm_offline_fixture import fixture_cache_enabled
+
+    source = Path(__file__).with_name("fixtures") / "watchdog" / "WorkerLauncher.swift"
+    contents = source.read_bytes()
+    compiler = shutil.which("swiftc")
+    toolchain = (str(Path(compiler).resolve()) if compiler else "",) + tuple(
+        os.environ.get(name, "") for name in ("PATH", "DEVELOPER_DIR", "SDKROOT")
+    )
+    cache = fixture_cache_enabled(os.environ)
+    with _worker_launcher_lock:
+        build = _cached_worker_launcher if cache else _build_worker_launcher
+        scratch, binary = build(contents, toolchain)
+        try:
+            shutil.copyfile(binary, destination)
+        finally:
+            if not cache:
+                scratch.cleanup()
+    destination.chmod(0o700)
+
+
 @contextmanager
 def _fixture_worker_owner() -> Iterator[_WorkerOwner]:
     """Retain each worker's original group without changing native semantics.
@@ -419,7 +478,9 @@ def _fixture_worker_owner() -> Iterator[_WorkerOwner]:
         with tempfile.TemporaryDirectory(prefix="mgt-worker-") as temporary:
             directory = Path(temporary) / "owner"
             directory.mkdir()
-            owner = _WorkerOwner(directory)
+            bootstrap = directory / "worker-launcher"
+            _install_worker_launcher(bootstrap)
+            owner = _WorkerOwner(directory, bootstrap)
             registrar = threading.Thread(target=owner.register_workers, daemon=True)
             registrar.start()
             try:
@@ -542,10 +603,11 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
         kwargs.setdefault("stdout", subprocess.PIPE)
         kwargs.setdefault("stderr", subprocess.PIPE)
     text_capture = _raw_text_capture(kwargs)
-    started = time.monotonic()
-    deadline = started + budget.seconds
     ownership = _fixture_worker_owner() if any(isinstance(argument, FixtureWorker) for argument in argv) else nullcontext()
     with ownership as owner:
+        # Bootstrapping an owned test helper is build time, not child runtime.
+        started = time.monotonic()
+        deadline = started + budget.seconds
         command = owner.arguments(argv) if owner is not None else list(argv)
         process = subprocess.Popen(command, **kwargs)
         try:

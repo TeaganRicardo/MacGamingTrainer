@@ -1,3 +1,4 @@
+# mgt-test: both
 """Build and stage a Swift Reference copy without any Python runtime source."""
 
 import json
@@ -8,7 +9,6 @@ import tempfile
 
 from reference_module_project import MODULE_ID, ROOT, create_swift_project, stage_project, tool
 
-MGT_PLATFORM = "both"
 
 with tempfile.TemporaryDirectory(prefix="mgt-swift-template-") as temporary:
     root = Path(temporary)

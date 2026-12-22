@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Compile and run Hades II Swift scene-owner transport and recovery journal contracts."""
 
 from pathlib import Path
@@ -5,7 +6,6 @@ import subprocess
 import sys
 import tempfile
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades2"
 FIXTURES = MODULE / "tests/fixtures"

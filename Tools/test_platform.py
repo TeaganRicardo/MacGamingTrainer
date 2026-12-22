@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Select tracked test entrypoints by their top-level platform declaration."""
+"""Read test metadata, including pre-header revisions used by CI comparisons."""
 import argparse
 import ast
+import json
 import os
 import re
 import subprocess
@@ -14,30 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # December 2026). --shard and CI lane grouping use them only to balance the
 # parts: a test missing here counts DEFAULT_SECONDS, so a stale table makes
 # parts uneven, never skips a test. Refresh from run_macos_checks.sh output.
-HOSTED_SECONDS = {
-    'Modules/hades/tests/test_hades_workbench_availability.py': 170,
-    'Modules/hades2/tests/test_hades2_model_flow.py': 124,
-    'Modules/hades/tests/test_hades_frontend.py': 115,
-    'Modules/hades/tests/test_hades_direct_session.py': 100,
-    'Modules/hades/tests/test_hades_worker_catalog.py': 90,
-    'Modules/hades2/tests/test_hades2_worker_reads.py': 90,
-    'Modules/hades2/tests/test_hades2_save_journeys_macos.py': 72,
-    'Modules/deadcells/tests/test_deadcells_live_lifecycle_macos.py': 76,
-    'tests/test_mailbox_rendezvous_macos.py': 28,
-    'Modules/hades2/tests/test_hades2_worker_save_selection.py': 25,
-    'tests/test_core_host_lifecycle_macos.py': 25,
-    'tests/test_reference_fixture_session_integration.py': 25,
-    'Modules/hades2/tests/test_hades2_direct_attach_macos.py': 24,
-    'tests/test_core_save_manager_macos.py': 23,
-    'tests/test_backend_request_outcomes.py': 20,
-    'Modules/deadcells/tests/test_deadcells_worker_offline_contract.py': 16,
-    'Modules/hades/tests/test_hades_worker_save_replay.py': 16,
-    'Modules/deadcells/tests/test_deadcells_direct_session.py': 14,
-    'tests/test_multi_game_context_state.py': 10,
-    'Modules/deadcells/tests/test_deadcells_worker_offline.py': 10,
-    'tests/test_core_generic_save_editor_macos.py': 8,
-    'Modules/hades/tests/test_hades_rosetta_mailbox_macos.py': 6,
-}
+HOSTED_SECONDS = json.loads((ROOT / "Tools/test_platform_weights.json").read_text(encoding="utf-8"))
 DEFAULT_SECONDS = 5
 
 
@@ -46,8 +24,23 @@ def platform_for_test(path):
     return platform_for_source(path.read_text(encoding='utf-8'), str(path))
 
 
+def header_for_source(source, filename):
+    lines = source.splitlines()
+    index = int(bool(lines and lines[0].startswith("#!")))
+    prefix = "# mgt-test:"
+    if len(lines) <= index or not lines[index].startswith(prefix):
+        return None
+    fields = lines[index][len(prefix):].split()
+    if (len(fields) not in (1, 3) or fields[0] not in ("macos", "both")
+            or any(not re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in fields[1:])):
+        raise ValueError(f"{filename}: expected # mgt-test: macos|both [journey completion_marker]")
+    return fields[0], tuple(fields[1:])
+
+
 def platform_for_source(source, filename):
-    return _platform_for_tree(ast.parse(source, filename=filename), filename)
+    # Historical comparisons also read source from before the switch to headers.
+    header = header_for_source(source, filename)
+    return header[0] if header else _platform_for_tree(ast.parse(source, filename=filename), filename)
 
 
 def _platform_for_tree(tree, filename):
@@ -116,14 +109,17 @@ def tracked_tests(root=ROOT, scope='all'):
 def _selected_test_trees(platform, root, scope):
     for relative in tracked_tests(root, scope=scope):
         path = Path(root) / relative
-        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
-        if _platform_for_tree(tree, str(path)) in (platform, 'both'):
-            yield relative, tree
+        source = path.read_text(encoding='utf-8')
+        header = header_for_source(source, str(path))
+        tree = None if header else ast.parse(source, filename=str(path))
+        detected = header[0] if header else _platform_for_tree(tree, str(path))
+        if detected in (platform, 'both'):
+            yield relative, header, tree
 
 
 def select_tests(platform, root=ROOT, scope='all'):
     """Discover one lane before sharding; a rename preserves its declarations."""
-    return [relative for relative, _ in _selected_test_trees(platform, root, scope)]
+    return [relative for relative, _, _ in _selected_test_trees(platform, root, scope)]
 
 
 def native_numeric_coverage(root=ROOT, scope='all'):
@@ -137,7 +133,11 @@ def native_numeric_coverage(root=ROOT, scope='all'):
     for owner in scopes:
         start = len(contracts)
         selected = list(_selected_test_trees('macos', root, owner))
-        for relative, tree in selected:
+        for relative, header, tree in selected:
+            if header is not None:
+                if header[1]:
+                    contracts.append((relative, *header[1]))
+                continue
             declared = [
                 node.value
                 for node in tree.body

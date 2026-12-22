@@ -87,7 +87,7 @@ Run from the repository root with the CI Swift toolchain and Lua 5.2 on PATH (or
 python3 tests/test_core_percent_fields.py
 python3 tests/test_numeric_contract_gate.py
 python3 Tools/generate_module_commands.py --check --scope all --require-portable-numeric
-python3 Tools/test_platform.py macos --scope all --native-numeric-coverage
+bash Tools/test_platform.sh macos --scope all --native-numeric-coverage
 python3 tests/test_reference_swift_worker.py
 python3 tests/test_backend_host_lifecycle.py
 MGT_SWIFTPM_MODULES=reference_fixture swift test --filter BackendProcessTests

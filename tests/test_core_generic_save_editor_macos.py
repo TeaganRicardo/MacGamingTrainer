@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Native macOS end-to-end tests for Core Generic Save Editor and TrainerStructuredSaveEditorClient."""
 
 import os
@@ -10,7 +11,6 @@ from macos_fixture_policy import launch_fixture, FixtureWorker
 from reference_generic_save_worker import prepare_generic_save_worker
 from mounted_core_save_build import build_mounted_core_save_fixture
 
-MGT_PLATFORM = "macos"
 
 if sys.platform != "darwin":
     raise SystemExit("macOS-only Core Generic Save Editor test")

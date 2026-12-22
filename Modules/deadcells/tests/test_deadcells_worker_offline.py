@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Exercise the Swift Worker against generated assets and independent profile receipts."""
 
 import hashlib
@@ -11,7 +12,6 @@ import tempfile
 from unittest.mock import patch
 import zlib
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Tools"))
 sys.path.insert(0, str(ROOT / "tests"))

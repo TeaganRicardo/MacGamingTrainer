@@ -166,6 +166,31 @@ enum MGTBuildManifest {
             for count in 1..<p.count { try check(owners[p.prefix(count).joined(separator: "/")] == nil, "Overlapping packaged module path: \(key).") }
         }
     }
+    static func discoverModuleIDs(root input: URL) throws -> [String] {
+        let root = input.resolvingSymlinksInPath().standardizedFileURL
+        let modules = root.appendingPathComponent("Modules")
+        var directory: ObjCBool = false
+        try check(fm.fileExists(atPath: modules.path, isDirectory: &directory) && directory.boolValue,
+                  "Module directory is missing: \(modules.path)")
+        // Use relative enumerator names so framework aliases (/private/tmp vs /tmp)
+        // cannot be mistaken for an extra level of module nesting.
+        let entries = fm.enumerator(atPath: modules.path)
+        var ids = [String]()
+        while let entry = entries?.nextObject() as? String {
+            let parts = entry.split(separator: "/")
+            if parts.last != "module.json" { continue }
+            let path = modules.appendingPathComponent(entry)
+            try check(path.path == path.resolvingSymlinksInPath().path,
+                      "\(path.path): module manifest path must not use symlinks")
+            try check(parts.count == 2, "\(path.path): module manifest must live directly under Modules/<id>/")
+            let id = try string(json(path)["id"], "id")
+            try check(matches(id, idPattern) && parts[0] == id,
+                      "\(path.path): module id must match its directory")
+            ids.append(id)
+        }
+        try check(!ids.isEmpty, "No game module manifests found.")
+        return ids.sorted()
+    }
     static func loadModule(root input: URL, id: String) throws -> Object {
         let root = input.resolvingSymlinksInPath().standardizedFileURL
         try check(matches(id, idPattern), "Invalid game module id: \(id)")
@@ -238,7 +263,7 @@ enum MGTBuildManifest {
             let e = try string(c["enumName"] ?? swift + "Command", "enumName")
             let n = c["defaultTimeoutSeconds"] as? NSNumber ?? (c["defaultTimeoutSeconds"] == nil ? NSNumber(value: 6.0) : NSNumber(value: Double.nan))
             try check(matches(e, swiftPattern) && CFGetTypeID(n) != CFBooleanGetTypeID() && n.doubleValue.isFinite && n.doubleValue > 0, "Invalid commandContract enum or timeout.")
-            if let p = c["portableNumericTest"] { try check(matches(try string(p, "portableNumericTest"), "test_[A-Za-z0-9_]+\\.py"), "Invalid portableNumericTest.") }
+            if let p = c["portableNumericTest"], !(p is NSNull) { try check(matches(try string(p, "portableNumericTest"), "test_[A-Za-z0-9_]+\\.py"), "Invalid portableNumericTest.") }
             result["commandContract"] = ["metadata": "commands.json", "enumName": e, "defaultTimeoutSeconds": n.doubleValue]
         }
         try validateSupportedBuild(raw, module: module)

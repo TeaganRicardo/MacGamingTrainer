@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Consolidated macOS Save Editor native player journeys through real temporary Save transactions."""
 
 from __future__ import annotations
@@ -5,7 +6,6 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import time
 
-MGT_PLATFORM = "macos"
 
 import sys
 from pathlib import Path

@@ -1,3 +1,4 @@
+# mgt-test: both
 """Exercise native Worker caching and explicit Swift compiler compatibility."""
 
 import concurrent.futures
@@ -19,7 +20,6 @@ import swift_test_toolchain
 from swiftpm_worker_build import WORKER_SCRATCH_ENV, build_swiftpm_worker
 
 
-MGT_PLATFORM = "both"
 GAME = "cache_fixture"
 WORKER = Path("Modules") / GAME / "worker"
 PRODUCT = f"{GAME}-worker"

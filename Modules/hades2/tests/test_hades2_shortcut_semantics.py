@@ -1,6 +1,6 @@
+# mgt-test: both
 """Hades II portable shortcut, migration and workbench navigation contracts."""
 
-MGT_PLATFORM = "both"
 
 import json
 import re

@@ -1,6 +1,6 @@
+# mgt-test: both
 """Hades typed wire values and deep v16 details through portable Swift fixtures."""
 
-MGT_PLATFORM = "both"
 
 import json
 from pathlib import Path

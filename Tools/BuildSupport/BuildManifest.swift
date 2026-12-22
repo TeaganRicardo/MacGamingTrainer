@@ -9,6 +9,25 @@ enum BuildManifest {
         let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
         print(String(decoding: data, as: UTF8.self))
     }
+    static func validate(
+        _ arguments: [String], root: URL,
+        validateCommands: ((URL, MGTBuildManifest.Object) throws -> Void)? = nil
+    ) throws {
+        let values = arguments.filter { $0 != "--json" }
+        try MGTBuildManifest.check(values.count == 1, "validate-module requires a module ID or --all.")
+        let all = values[0] == "--all"
+        let ids = try all ? MGTBuildManifest.discoverModuleIDs(root: root) : values
+        let manifests = try ids.map { try MGTBuildManifest.loadModule(root: root, id: $0) }
+        for (id, manifest) in zip(ids, manifests) {
+            let url = root.appendingPathComponent("Modules/\(id)/module.json")
+            if let validateCommands, manifest["commandContract"] != nil {
+                try validateCommands(url, MGTBuildManifest.json(url))
+            }
+            try MGTBuildManifest.validateOutputIdentities(root: root, module: manifest)
+        }
+        if arguments.contains("--json") { try output(all ? manifests as Any : manifests[0]) }
+        else { for id in ids { print("\(id): ok") } }
+    }
     static func run(_ command: String, _ args: [String]) throws -> Bool {
         switch command {
         case "product-selection":
@@ -34,11 +53,8 @@ enum BuildManifest {
             else if value == nil || value is NSNull { print("") }
             else { print(String(describing: value!)) }
         case "validate-module":
-            let values = args.filter { $0 != "--json" }
-            try MGTBuildManifest.check(values.count == 1 && values[0] != "--all", "validate-module requires a module ID.")
-            let result = try MGTBuildManifest.loadModule(root: root(), id: values[0])
-            try MGTBuildManifest.validateOutputIdentities(root: root(), module: result)
-            if args.contains("--json") { try output(result) } else { print("\(values[0]): ok") }
+            try MGTBuildManifest.check(!args.contains("--all"), "validate-module requires a module ID.")
+            try validate(args, root: root())
         default: return false
         }
         return true

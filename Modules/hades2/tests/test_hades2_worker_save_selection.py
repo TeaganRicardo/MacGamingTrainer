@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Exercise Hades II source failures and single-slot recovery without a game or App."""
 
 import hashlib
@@ -9,7 +10,6 @@ import sys
 import tempfile
 import zlib
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades2"
 sys.path.insert(0, str(ROOT / "tests"))
