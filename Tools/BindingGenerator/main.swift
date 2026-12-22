@@ -171,7 +171,11 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -
     guard url.resolvingSymlinksInPath() == url.standardizedFileURL else { throw GenerationError("Command metadata must not use symlinks") }
     try validateControls(rows, manifest: manifest, module: url.deletingLastPathComponent())
     let frontend = manifest["frontend"] as? [String: Any] ?? [:]
-    let enumName = try text(spec["enumName"] ?? (try text(frontend["swiftModule"], "swiftModule") + "Command"), "enumName")
+    let swiftModule = try text(frontend["swiftModule"], "frontend.swiftModule")
+    guard matches(swiftModule, #"\A[A-Za-z_][A-Za-z0-9_]*\z"#) else {
+        throw GenerationError("frontend.swiftModule must be a Swift module identifier.")
+    }
+    let enumName = try text(spec["enumName"] ?? swiftModule + "Command", "enumName")
     guard matches(enumName, #"\A[A-Za-z_][A-Za-z0-9_]*\z"#) else { throw GenerationError("Invalid command enum") }
     let timeout = try number(spec["defaultTimeoutSeconds"] ?? 6.0, "defaultTimeoutSeconds").doubleValue
     guard timeout > 0 else { throw GenerationError("Invalid default timeout") }

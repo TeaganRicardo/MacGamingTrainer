@@ -6,12 +6,9 @@ func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: 
     let numericFields: Set<String> = ["meaning", "basis", "unit", "step", "neutral", "clear", "toggleId", "storageUnit", "precision", "rounding", "lock"]
     let units: [String: Set<String>] = ["relativeScale": ["factor", "percentage"], "cappedScale": ["factor", "percentage"], "coefficientOverride": ["factor", "percentage"], "absoluteProbability": ["percentage"], "addedPoints": ["percentage"], "count": ["count"], "time": ["seconds"], "rate": ["perSecond"]]
     func check(_ value: Bool, _ reason: String) throws { if !value { throw GenerationError(reason) } }
-    func decimal(_ value: Any?, _ field: String) throws -> Decimal {
-        let n = try number(value, field)
-        guard let d = Decimal(string: literal(n), locale: Locale(identifier: "en_US_POSIX")), !d.isNaN else { throw GenerationError("Invalid decimal \(field)") }
-        return d
+    func decimal(_ value: Any?, _ field: String) throws -> ExactNumericDecimal {
+        try ExactNumericDecimal(literal(number(value, field)))
     }
-    func whole(_ value: Decimal) -> Bool { var value = value, rounded = Decimal(); NSDecimalRound(&rounded, &value, 0, .plain); return value == rounded }
     var definitions: [String: [String: Any]] = [:], labels = Set<String>()
     for row in rows {
         guard let controls = row["controls"] == nil ? [] : row["controls"] as? [[String: Any]] else { throw GenerationError("Controls must be an array") }
@@ -49,18 +46,33 @@ func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: 
                 try check(!(try text(numeric["basis"], "basis")).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty basis")
                 try check(meaning != "count" || isInt, "Counts must be Int")
                 if !(numeric["toggleId"] is NSNull) { try check(!(try text(numeric["toggleId"], "toggleId")).isEmpty, "Empty toggleId") }
-                let scale: Decimal = unit == "factor" ? 100 : 1
-                let lower = try decimal(lo, "lower") * scale, upper = try decimal(hi, "upper") * scale
-                let value = try decimal(n, "default") * scale
-                if meaning == "absoluteProbability" { try check(lower >= 0 && upper <= 100, "Probability outside 0...100") }
+                func scaled(_ number: NSNumber, _ field: String) throws -> ExactNumericDecimal {
+                    let value = try decimal(number, field)
+                    return unit == "factor" ? value.scaledFactor : value
+                }
+                let lower = try scaled(lo, "lower"), upper = try scaled(hi, "upper")
+                let value = try scaled(n, "default")
+                if meaning == "absoluteProbability" {
+                    try check(lower >= .zero && upper <= .hundred, "Probability outside 0...100")
+                }
                 let step = numeric["step"] is NSNull ? nil : try decimal(numeric["step"], "step")
-                if let step { try check(step > 0, "Step must be positive") }
-                if isInt { try check(step != nil && whole((step ?? 0) / scale), "Integer step required") }
+                if let step { try check(step > .zero, "Step must be positive") }
+                if isInt {
+                    let scale = try ExactNumericDecimal(unit == "factor" ? "100" : "1")
+                    try check(step?.isOnGrid(start: .zero, step: scale) == true, "Integer step required")
+                }
                 let neutral = numeric["neutral"] is NSNull ? nil : try decimal(numeric["neutral"], "neutral")
                 if let neutral { try check(lower <= neutral && neutral <= upper, "Neutral outside bounds") }
-                if meaning == "relativeScale" { try check(neutral == 100, "Relative scale neutral must be 100") }
+                if meaning == "relativeScale" { try check(neutral == .hundred, "Relative scale neutral must be 100") }
                 if let step {
-                    for point in [upper, value, neutral].compactMap({ $0 }) { try check(whole((point - lower) / step), "Value not on step") }
+                    for point in [upper, value, neutral].compactMap({ $0 }) {
+                        try check(point.isOnGrid(start: lower, step: step), "\(id): value not on step")
+                    }
+                }
+                if percentMeanings.contains(meaning) {
+                    for (field, number) in [("lower bound", lower), ("upper bound", upper), ("step", step), ("neutral", neutral)] {
+                        if let number { try check(number.hasHostPrecision, "\(id): display \(field) precision is not representable as Decimal") }
+                    }
                 }
                 let clear = try text(numeric["clear"], "clear")
                 try check(clear == "reject" || (clear == "neutral" && neutral != nil), "Invalid clear behavior")

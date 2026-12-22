@@ -1,34 +1,24 @@
 import CoreFoundation
 import Foundation
 
-private let locale = Locale(identifier: "en_US_POSIX")
-private let percentMeanings: Set<String> = ["relativeScale", "cappedScale", "coefficientOverride", "absoluteProbability", "addedPoints"]
+let percentMeanings: Set<String> = ["relativeScale", "cappedScale", "coefficientOverride", "absoluteProbability", "addedPoints"]
 
 func hostNumericLines(_ control: [String: Any]) throws -> [String] {
     guard let numeric = control["numeric"] as? [String: Any], let meaning = numeric["meaning"] as? String,
           percentMeanings.contains(meaning), let bounds = control["bounds"] as? [Any] else { return [] }
     let unit = try text(numeric["unit"], "unit")
     let basis = try text(numeric["basis"], "basis")
-    let scale = Decimal(unit == "factor" ? 100 : 1)
-    func decimal(_ raw: Any?) throws -> Decimal {
-        let n = try number(raw, "numeric display value")
-        guard let value = Decimal(string: literal(n), locale: locale), !value.isNaN else {
-            throw GenerationError("Numeric display value is not representable as Decimal")
-        }
-        return value
+    func decimal(_ raw: Any?) throws -> ExactNumericDecimal {
+        try ExactNumericDecimal(literal(number(raw, "numeric display value")))
     }
-    func render(_ decimal: Decimal) throws -> String {
-        var value = decimal, integer = Decimal()
-        guard !value.isNaN else { throw GenerationError("Numeric display value is not representable as Decimal") }
-        let str = NSDecimalString(&value, locale)
-        NSDecimalRound(&integer, &value, 0, .plain)
-        if value == integer, Decimal(Int64.min) <= value, value <= Decimal(Int64.max) { return str }
-        return "Decimal(string: \(quote(str)), locale: Locale(identifier: \"en_US_POSIX\"))!"
+    func endpoint(_ raw: Any?) throws -> String {
+        let value = try decimal(raw)
+        return (unit == "factor" ? value.scaledFactor : value).swiftLiteral
     }
-    let lower = try render(decimal(bounds[0]) * scale)
-    let upper = try render(decimal(bounds[1]) * scale)
-    let step = try numeric["step"] is NSNull ? "" : ", step: " + render(decimal(numeric["step"]))
-    let reset = try numeric["clear"] as? String == "neutral" ? ", reset: " + render(decimal(numeric["neutral"])) : ""
+    let lower = try endpoint(bounds[0])
+    let upper = try endpoint(bounds[1])
+    let step = try numeric["step"] is NSNull ? "" : ", step: " + decimal(numeric["step"]).swiftLiteral
+    let reset = try numeric["clear"] as? String == "neutral" ? ", reset: " + decimal(numeric["neutral"]).swiftLiteral : ""
     let toggle = (numeric["toggleId"] as? String).map { ", toggleID: \(quote($0))" } ?? ""
     return [
         "        static let percentField = TrainerPercentField(",

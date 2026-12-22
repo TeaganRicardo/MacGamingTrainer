@@ -198,6 +198,38 @@ def check_schema(command_binary, root):
     assert "percentField" not in worker
     result, output = native(rows)
     assert result.returncode == 0 and output.read_bytes() == host.encode(), result
+
+    # A Host factor descriptor retains the Decimal scale used by the old generator.
+    trailing = value("displayScale", default=0.015, bounds=(0.0125, 0.0175), numeric={
+        "meaning": "cappedScale", "unit": "factor", "basis": "trailingZeros",
+        "step": None, "neutral": None, "clear": "reject", "toggleId": None,
+    })
+    trailing_rows = [row("set_display_scale", trailing)]
+    result, output = native(trailing_rows)
+    expected = render_contract(spec, trailing_rows)
+    assert "1.2500" in expected and "1.7500" in expected
+    assert result.returncode == 0 and output.read_bytes() == expected.encode(), result
+
+    # A rounded Decimal quotient cannot establish exact divisibility.
+    grid = value("smallStep", default=0.0, bounds=(0.0, 1.0), numeric={
+        "meaning": "absoluteProbability", "unit": "percentage", "basis": "fineGrid",
+        "step": 3e-50, "neutral": None, "clear": "reject", "toggleId": None,
+    })
+    probe(grid, "smallStep: upper bound step")
+    grid["numeric"]["step"] = 1e-50
+    divisible = [row("set_small_step", grid)]
+    result, output = native(divisible)
+    assert result.returncode == 0 and output.read_bytes() == render_contract(spec, divisible).encode(), result
+
+    # An explicit command enum is not a reason to skip frontend.swiftModule validation.
+    invalid_module = deepcopy(raw)
+    invalid_module["commandContract"]["enumName"] = "ExplicitCommand"
+    invalid_module["frontend"]["swiftModule"] = "Bad-Name"
+    with CASE.assertRaisesRegex(CommandMetadataError, "frontend.swiftModule must be a Swift module identifier"):
+        parse_command_contract(invalid_module)
+    result, _ = native(rows, declaration=invalid_module)
+    assert result.returncode == 2 and "frontend.swiftModule must be a Swift module identifier" in result.stderr, result
+
     # A Double comparison at these adjacent Int boundaries would admit a
     # default outside the declared range and reject a valid Int64.max bound.
     endpoint = value("maxCount", default=2**63 - 1, bounds=(2**63 - 2, 2**63 - 1), numeric={
