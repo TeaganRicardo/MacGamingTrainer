@@ -10,7 +10,7 @@ into a native unit test.
 
 The existing tracked `test_*.py` adapters still own CI discovery, synthetic
 input construction and independent expected data. The Swift assertions run in
-a SwiftPM `.testTarget` under `swift test --filter`. The adapter checks that
+a SwiftPM `.testTarget` under `swift test --filter`. The fixture driver checks that
 each requested XCTest case actually ran, not just the process exit status.
 No production target or app package is added to these fixture graphs.
 
@@ -25,16 +25,16 @@ No production target or app package is added to these fixture graphs.
 | Hades II | `test_hades2_shortcut_semantics.py` | Shortcuts, migration and bilingual navigation |
 | Hades II | `test_hades2_world_actions_not_durable.py` | One-shot route validation and retired commands; Lua source checks unchanged. |
 | Hades II | `test_hades2_workbench_percent.py` | Percent behaviors, rejection and projection |
-| Hades II | `test_hades2_worker_observation.py` | 29 scripted observation/page vectors; speed receipt delta |
-| Hades II | `test_hades2_worker_text_labels.py` | Label cleanup, bilingual SJSON and structured refusals |
+| Hades II | `test_hades2_worker_observation.py` | One Worker read suite: 29 scripted observation/page vectors, speed receipt delta, label cleanup, bilingual SJSON and structured refusals |
 | Dead Cells | `test_deadcells_launch_request.py` | Launch-request state machine; no process launch |
 | Dead Cells | `test_deadcells_offline_catalog.py` | Decoded table projection and blueprint eligibility; original PAK reads and Python picker oracle remain independent. |
 | Dead Cells | `test_deadcells_live_observation.py` | In-memory receipt projection/rejection and affix deduplication; original formatted reply oracle and macOS PAK subprocess remain. |
 | Dave the Diver | `test_dave_the_diver_settings.py` | Versioned preferences, in-memory snapshots, and Swift decoding of receipts from the independently run C scene oracle. |
 | Dave the Diver | `test_dave_the_diver_workbench.py` | Portable numeric matrix, including both malformed-matrix checks |
 
-All sixteen listed adapters select once in each platform plan. Thirteen previously
-Linux-only entries and the newly separated Core admission adapter run on macOS; the existing
+The listed adapters select once in each platform plan. The two Hades II Worker
+read fixtures now share one entry and one XCTest graph. The original migration
+added macOS execution for the previously Linux-only cases; the existing
 both-platform Dave Workbench entry also runs its portable case on macOS before
 the existing mounted journey. Dave's C scene oracle remains an independent
 5-second watchdog subprocess. Its Swift decoder now runs as a named XCTest,
@@ -51,9 +51,10 @@ a failure followed by a passing sentinel, and rejection of a zero-case filter.
 ## Shared fixture execution
 
 The standalone fixture and XCTest adapters share `tests/swiftpm_fixture_builder.swift`
-for staging source bytes, writing the manifest, invoking SwiftPM and publishing
-executables. Cache signatures, the graph lease and caller-owned fixture data
-stay unchanged. The executor keeps compiler children in the CI lane's process
+for planning cache identities, keeping the staging lease, writing the manifest,
+invoking SwiftPM and publishing executables. Immutable snapshot behavior and
+existing cache signatures stay unchanged. Adapters pass their fixture inputs
+and expected methods rather than managing the build graph. The executor keeps compiler children in the CI lane's process
 group; fixture runtime watchdogs still belong to the original callers.
 
 ## Different test boundaries

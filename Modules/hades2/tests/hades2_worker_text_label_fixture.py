@@ -1,15 +1,9 @@
-"""Official label cleanup, SJSON escapes, and error presentation through Swift."""
-
-MGT_PLATFORM = "both"
+"""Independent text-label corpus for the shared portable Worker read suite."""
 
 import json
-import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tests"))
-from offline_xctest import run_offline_xctest  # noqa: E402
 
 HARNESS = r'''
 import Foundation
@@ -31,14 +25,14 @@ struct Corpus: Decodable {
     let pendingRefusals: [FailureCase]
 }
 
-final class FixtureContracts: XCTestCase {
+extension FixtureContracts {
     private func matchesExactly(_ actual: [String: String], _ expected: [String: String]) throws -> Bool {
         try JSONSerialization.data(withJSONObject: actual, options: [.sortedKeys])
             == JSONSerialization.data(withJSONObject: expected, options: [.sortedKeys])
     }
 
     func testTextLabels() throws {
-        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_CORPUS"])
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_LABEL_CORPUS"])
         let corpus = try JSONDecoder().decode(Corpus.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         // The independent oracle compares Unicode scalars, not Swift's
         // canonical-equivalence view of String equality.
@@ -122,7 +116,7 @@ Grandchild = { Id = "ArcanaTrayTrait" InheritFrom = "ArcanaMountedTrait" }
         yield language, f"Escapes.{language}.sjson", "\n".join(records), expected
 
 
-def main():
+def prepare_text_label_fixture(directory: Path) -> tuple[Path, list[Path]]:
     worker = ROOT / "Modules/hades2/worker"
     rows = list(fixtures())
     pending = "Resident update is waiting for an accepted action to finish"
@@ -137,22 +131,13 @@ def main():
             for language, filename, source, expected in rows
         ],
     }
-    with tempfile.TemporaryDirectory(prefix="mgt-h2-text-labels-") as temporary:
-
-        case = Path(temporary)
-        fixture = case / "corpus.json"
-        fixture.write_text(json.dumps(corpus, ensure_ascii=False), encoding="utf-8")
-        harness = case / "TextLabelTests.swift"
-        harness.write_text(HARNESS)
-        run_offline_xctest("hades2_worker_text_labels", methods=["testTextLabels"],
-                          inputs={"CORPUS": fixture}, test_sources=[
-            worker / "Hades2TextIndex.swift", worker / "Hades2TextRendering.swift",
-            worker / "Hades2RuntimeErrorPresentation.generated.swift",
-            runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
-            ROOT / "Sources/Backend/WorkerAdapter.swift", harness,
-        ])
-    print("Hades II Worker: seven label cleanups, three bilingual SJSON cases, and two error presentations passed")
-
-
-if __name__ == "__main__":
-    main()
+    fixture = directory / "text-labels.json"
+    fixture.write_text(json.dumps(corpus, ensure_ascii=False), encoding="utf-8")
+    harness = directory / "TextLabelTests.swift"
+    harness.write_text(HARNESS)
+    return fixture, [
+        worker / "Hades2TextIndex.swift", worker / "Hades2TextRendering.swift",
+        worker / "Hades2RuntimeErrorPresentation.generated.swift",
+        runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
+        ROOT / "Sources/Backend/WorkerAdapter.swift", harness,
+    ]

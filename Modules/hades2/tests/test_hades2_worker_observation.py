@@ -1,4 +1,4 @@
-"""Fixed receipts for Hades II read-only observation, catalog and page parsing."""
+"""Portable Worker observation, receipt parsing and official text-label contracts."""
 
 MGT_PLATFORM = "both"
 
@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from offline_xctest import run_offline_xctest
+from hades2_worker_text_label_fixture import prepare_text_label_fixture
 
 HARNESS = r'''
 import Foundation
@@ -206,13 +207,16 @@ def main():
         corpus = directory / "observation.json"
         corpus.write_text(json.dumps({"names": names, "inputs": inputs, "expected": expected}, ensure_ascii=False),
                           encoding="utf-8")
-        run_offline_xctest("hades2_observation_decoder", methods=["testSpeedReceiptDelta", "testObservationReceipts"],
-                          inputs={"CORPUS": corpus}, test_sources=[
-                              ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift",
-                              ROOT / "Modules/hades2/worker/Hades2PublishedState.swift", fixture,
-                          ])
+        label_corpus, label_sources = prepare_text_label_fixture(directory)
+        run_offline_xctest("hades2_worker_read_contracts",
+                           methods=["testSpeedReceiptDelta", "testObservationReceipts", "testTextLabels"],
+                           inputs={"CORPUS": corpus, "LABEL_CORPUS": label_corpus}, test_sources=[
+                               ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift",
+                               ROOT / "Modules/hades2/worker/Hades2PublishedState.swift", fixture, *label_sources,
+                           ])
         print(f"Hades II worker: {len(inputs)} independent read-only observations, catalogs and page cases passed")
         print("hades2_speed_receipt_delta_ok")
+        print("Hades II Worker: seven label cleanups, three bilingual SJSON cases, and two error presentations passed")
 
 
 if __name__ == "__main__":
