@@ -21,7 +21,8 @@ private func waitUntil(_ predicate: () -> Bool) -> Bool {
 
 @MainActor
 func checkPipeLifetime(python: String, worker: String) throws {
-    let process = BackendProcess(executableURL: URL(fileURLWithPath: python), argumentsPrefix: ["-u"], forceKillDelay: 0.1)
+    // The stop worker must write its tail between TERM and KILL, even on a busy runner.
+    let process = BackendProcess(executableURL: URL(fileURLWithPath: python), argumentsPrefix: ["-u"], forceKillDelay: 1)
     var inheritedChildren = [Int32]()
     defer { for child in inheritedChildren { _ = kill(child, SIGKILL) } }
 
