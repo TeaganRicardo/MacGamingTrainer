@@ -93,13 +93,13 @@ enum MGTBuildManifest {
         let id = try string(raw["id"], "id")
         try check(matches(id, idPattern), "id must be a lowercase safe identifier.")
         let display = try string(raw["displayName"], "displayName")
-        try check(!trimmed(display).isEmpty && display.count <= 120, "displayName must be a non-empty string.")
-        guard let proto = raw["protocolVersion"] as? NSNumber, CFGetTypeID(proto) != CFBooleanGetTypeID(), proto.doubleValue.rounded() == proto.doubleValue, (1...1_000_000).contains(proto.intValue) else { throw MGTManifestError("protocolVersion must be a positive integer.") }
+        try check(!trimmed(display).isEmpty && display.unicodeScalars.count <= 120, "displayName must be a non-empty string.")
+        guard let proto = raw["protocolVersion"] as? NSNumber, CFGetTypeID(proto) != CFBooleanGetTypeID(), !["d", "f"].contains(String(cString: proto.objCType)), proto.doubleValue.rounded() == proto.doubleValue, (1...1_000_000).contains(proto.intValue) else { throw MGTManifestError("protocolVersion must be a positive integer.") }
         let t = try object(raw["targetApplication"], "targetApplication")
         let process = try string(t["processName"], "targetApplication.processName")
         let bundle = try string(t["bundleIdentifier"] ?? "", "targetApplication.bundleIdentifier")
         let suffix = try string(t["executablePathSuffix"] ?? "", "targetApplication.executablePathSuffix")
-        try check(!trimmed(process).isEmpty && process.count <= 120 && bundle.count <= 255, "Invalid targetApplication identity.")
+        try check(!trimmed(process).isEmpty && process.unicodeScalars.count <= 120 && bundle.unicodeScalars.count <= 255, "Invalid targetApplication identity.")
         try check(!suffix.contains("\\") && !suffix.hasPrefix("/") && !suffix.split(separator: "/").contains(".."), "targetApplication.executablePathSuffix must be a contained relative path.")
         try check(!trimmed(bundle).isEmpty || !trimmed(suffix).isEmpty, "targetApplication requires bundleIdentifier or executablePathSuffix.")
         if let steam = raw["steamAppId"] { try check(matches(try string(steam, "steamAppId"), "[1-9][0-9]*"), "steamAppId must be a positive decimal string.") }
@@ -220,7 +220,7 @@ enum MGTBuildManifest {
             let file = try resolved(module, src, "native source")
             try check(file.pathExtension == "c" && matches(name, "lib[A-Za-z0-9_]+\\.dylib") && nativeNames.insert(name).inserted, "Invalid native library source or filename.")
             let arch = try arches(lib["architectures"], "native architectures")
-            var out: Object = ["source": src, "filename": name]
+            var out: Object = ["source": try string(lib["source"], "native source"), "filename": name]
             if !arch.isEmpty { out["architectures"] = arch }
             natives.append(out); destinations.append("native/" + name)
         }

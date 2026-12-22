@@ -37,9 +37,44 @@ enum BuildManifest {
             let values = args.filter { $0 != "--json" }
             try MGTBuildManifest.check(values.count == 1 && values[0] != "--all", "validate-module requires a module ID.")
             let result = try MGTBuildManifest.loadModule(root: root(), id: values[0])
+            try MGTBuildManifest.validateOutputIdentities(root: root(), module: result)
             if args.contains("--json") { try output(result) } else { print("\(values[0]): ok") }
         default: return false
         }
         return true
+    }
+}
+
+extension MGTBuildManifest {
+    static func validateOutputIdentities(root: URL, module: Object) throws {
+        let id = module["id"] as! String, application = module["app"] as! Object
+        let executable = application["executable"] as! String
+        let productURL = root.appendingPathComponent("app.json")
+        var product: Object?
+        if fm.fileExists(atPath: productURL.path) {
+            product = try json(productURL)
+            try check((product?["schemaVersion"] as? NSNumber)?.intValue == 1, "app.json schemaVersion must be 1.")
+            let p = try app(product!, id: "product", displayName: "Product", executable: executable)
+            for field in ["displayName", "bundleIdentifier"] { try check(folded(p[field] as! String) != folded(application[field] as! String), "Selected module App identity conflicts with product.") }
+        }
+        let productIDs = Set((product?["modules"] as? [Any] ?? []).compactMap { $0 as? String })
+        let front = module["frontend"] as! Object
+        let source = root.appendingPathComponent(front["sourceDirectory"] as! String).resolvingSymlinksInPath()
+        for dir in try fm.contentsOfDirectory(at: root.appendingPathComponent("Modules"), includingPropertiesForKeys: nil).sorted(by: { $0.path < $1.path }) {
+            if dir.lastPathComponent == id { continue }
+            let manifest = dir.appendingPathComponent("module.json")
+            guard manifest.path == manifest.resolvingSymlinksInPath().path,
+                  let sibling = try? json(manifest), let sid = sibling["id"] as? String, sid == dir.lastPathComponent else { continue }
+            if let name = sibling["displayName"] as? String, !trimmed(name).isEmpty,
+               let app = try? app(sibling, id: sid, displayName: trimmed(name), executable: executable) {
+                for field in ["displayName", "bundleIdentifier"] { try check(folded(app[field] as! String) != folded(application[field] as! String), "Selected module App identity conflicts with \(sid).") }
+            }
+            if productIDs.contains(id) && productIDs.contains(sid), let f = sibling["frontend"] as? Object,
+               let t = f["moduleType"] as? String, let n = f["swiftModule"] as? String,
+               let s = f["sourceDirectory"] as? String, !trimmed(s).isEmpty {
+                let other = dir.appendingPathComponent(s).resolvingSymlinksInPath()
+                try check(t != front["moduleType"] as! String && folded(n) != folded(front["swiftModule"] as! String) && source != other && !within(source, other) && !within(other, source), "Product modules must have distinct frontend identities.")
+            }
+        }
     }
 }
