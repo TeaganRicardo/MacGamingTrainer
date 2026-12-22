@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 /// Schema 1 evidence, emitted only for a clean checkout with observed passing work.
 enum Receipt {
@@ -24,8 +29,20 @@ enum Receipt {
         let pair = identity.split(separator: ":").map(String.init)
         return ["commit": pair[0], "tree": pair[1], "tracked_clean_before": true, "tracked_clean_after": true]
     }
-    static func bounded(_ path: URL) throws -> String {
-        let file = try FileHandle(forReadingFrom: path)
+    static func openWatchdog(_ path: URL) throws -> FileHandle {
+        // Validate the opened object, not a prior pathname lookup. Nonblocking open
+        // keeps malformed evidence such as a FIFO from stopping a report-only step.
+        let descriptor = open(path.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { throw EvidenceError("Missing watchdog capture") }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+            _ = close(descriptor)
+            throw EvidenceError("Watchdog capture is not a regular file")
+        }
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+    static func bounded(_ path: URL, watchdog: Bool = false) throws -> String {
+        let file = try watchdog ? openWatchdog(path) : FileHandle(forReadingFrom: path)
         defer { try? file.close() }
         let data = try file.read(upToCount: maximum + 1) ?? Data()
         try require(data.count <= maximum, "Evidence exceeds size limit")
@@ -41,7 +58,7 @@ enum Receipt {
     }
     static func watchdog(_ file: URL) throws -> [Object] {
         var records: [Object] = []
-        for line in try lines(bounded(file)) {
+        for line in try lines(bounded(file, watchdog: true)) {
             let pair = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
             let phase: String
             switch pair.first ?? "" {

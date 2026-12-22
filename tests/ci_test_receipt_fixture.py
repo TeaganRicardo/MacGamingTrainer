@@ -228,6 +228,22 @@ def check_test_receipts(work: Path) -> None:
     assert native("scope", "linux", "core", "1/1", f"{head}:{tree}", lane, work / "native").returncode == 0
     assert (work / "native/core.json").read_bytes() == (work / "oracle/core.json").read_bytes()
 
+    regular = marker.with_name("regular-watchdog")
+    marker.rename(regular)
+    marker.mkdir()
+    _reject(lambda: scope_receipt("linux", "core", "1/1", f"{head}:{tree}", lane, work / "bad-watchdog", root))
+    assert native("scope", "linux", "core", "1/1", f"{head}:{tree}", lane, work / "bad-watchdog").returncode == 2
+    marker.rmdir()
+    os.mkfifo(marker)
+    _reject(lambda: scope_receipt("linux", "core", "1/1", f"{head}:{tree}", lane, work / "bad-watchdog", root))
+    assert native("scope", "linux", "core", "1/1", f"{head}:{tree}", lane, work / "bad-watchdog").returncode == 2
+    assert not (work / "bad-watchdog").exists()
+    marker.unlink()
+    marker.symlink_to(regular)
+    scope_receipt("linux", "core", "1/1", f"{head}:{tree}", lane, work / "symlink-oracle", root)
+    assert native("scope", "linux", "core", "1/1", f"{head}:{tree}", lane, work / "symlink-native").returncode == 0
+    assert (work / "symlink-native/core.json").read_bytes() == (work / "symlink-oracle/core.json").read_bytes()
+
 
 def _check_cache_key(root: Path, evidence: Path) -> None:
     base = "ContractFixtures/reference_module"
