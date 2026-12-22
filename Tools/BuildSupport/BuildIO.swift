@@ -49,7 +49,7 @@ enum BuildIO {
                 return values?.isSymbolicLink == true || values?.isDirectory != true
             }
         }
-        return try Array(Set(entries)).sorted { $0.path < $1.path }.filter { entry in
+        return try Array(Set(entries.map(\.standardizedFileURL))).sorted { $0.path < $1.path }.filter { entry in
             let relativeParts = String(entry.path.dropFirst(directory.path.count + 1)).split(separator: "/")
             if relativeParts.contains("__pycache__") || entry.lastPathComponent == ".DS_Store" || ["pyc", "pyo"].contains(entry.pathExtension) { return false }
             let values = try entry.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])

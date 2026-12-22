@@ -25,3 +25,19 @@ extension FixtureContracts {
         XCTAssertThrowsError(try MGTMetadataJSON.decode(Data(#"{"id":}"#.utf8)))
     }
 }
+
+extension FixtureContracts {
+    func testExportedSwiftSourceDiscovery() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-source-inputs-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appendingPathComponent("Sources")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("Fixture.swift")
+        try Data("public let fixture = 1".utf8).write(to: file)
+        let found = try BuildIO.sourceFiles(root: root, directory: directory)
+        XCTAssertEqual(found.map(\.path), [file.standardizedFileURL.resolvingSymlinksInPath().path])
+        let link = directory.appendingPathComponent("Link.swift")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        XCTAssertThrowsError(try BuildIO.sourceFiles(root: root, directory: directory))
+    }
+}
