@@ -4,7 +4,6 @@
 
 import contextlib
 import io
-import json
 import os
 import plistlib
 import shutil
@@ -19,22 +18,32 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 
 import module_support
-import package_app
 import product_support
 import verify_module_build
-from clean_signing_metadata import clean_signing_metadata
-from reference_module_project import MODULE_ID, create_swift_project, tool
+from build_support_fixture import compile_build_tool
+from reference_module_project import MODULE_ID, create_swift_project
 
 
 def sign(app):
     subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(app)], check=True, capture_output=True)
 
 
-def staged_app(project, dist, selection, sdk_path):
+def staged_app(project, dist, selection, sdk_path, build_tool):
     """Stage a small App with the real Reference Swift worker."""
+    for name in ("Package.swift", "app.json"):
+        shutil.copy2(ROOT / name, project / name)
+    shutil.copytree(ROOT / "Plugins/GenerateBindings", project / "Plugins/GenerateBindings")
+    env = dict(os.environ, SDKROOT=sdk_path, MGT_BUILD_ROOT=str(project))
+
+    def packaging(*arguments):
+        command = [build_tool, *arguments]
+        return subprocess.run(command, cwd=project, env=env, check=True, stdout=subprocess.PIPE).stdout
+
+    plan = project / "delivered-selection.json"
+    plan.write_bytes(packaging("product-selection", MODULE_ID))
     app = dist / f"{selection.app.display_name}.app"
     resources = app / "Contents/Resources"
-    package_app.stage_runtime(selection.normalized(), project, resources)
+    packaging("stage-runtime", plan, project, resources)
     (resources / "ACTIVE_GAME_ID").write_text(f"{selection.selection_id}\n", encoding="utf-8")
     for module in selection.modules:
         for library in module.native_libraries:
@@ -61,13 +70,9 @@ def staged_app(project, dist, selection, sdk_path):
             }
         )
     )
-    plan = project / "delivered-selection.json"
-    plan.write_text(json.dumps(selection.normalized()), encoding="utf-8")
-    compiler = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True).strip()
-    # Like build.sh, give explicit-target swiftc the selected SDK for imports and linking.
-    with patch.dict(os.environ, SDKROOT=sdk_path):
-        tool(project, "package_app.py", "build-swift-workers", plan, app / "Contents", compiler)
-    tool(project, "package_app.py", "sign-swift-workers", plan, app / "Contents")
+    packaging("build-swiftpm-products", plan, app / "Contents", "--workers-only")
+    packaging("sign-swift-workers", plan, app / "Contents")
+    packaging("clean-signing-metadata", app, "--staging-root", dist)
     return app
 
 
@@ -119,8 +124,8 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
             selection = product_support.load_selection(MODULE_ID)
             dist = root / "dist"
             sdk_path = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
-            app = staged_app(project, dist, selection, sdk_path)
-            clean_signing_metadata(app, dist)
+            build_tool = compile_build_tool(root / "build-tool")
+            app = staged_app(project, dist, selection, sdk_path, build_tool)
             sign(app)
             prior = root / "delivered.zip"
             prior.write_bytes(b"previous")

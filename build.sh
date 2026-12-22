@@ -78,8 +78,13 @@ GENERATED_DIR="$(cd "$GENERATED_DIR" && pwd -P)"
 # existing tooling until their separate migration.
 export MGT_BUILD_ROOT="$ROOT"
 if [[ "$BUILD_MODE" == "swiftpm" ]]; then
-    BUILD_TOOL="$GENERATED_DIR/mgt-build-tool"
-    "$SWIFTC" -module-name MGTBuildTool "$ROOT"/Tools/BuildSupport/*.swift -o "$BUILD_TOOL"
+    if [[ -n "${MGT_BUILD_TOOL:-}" ]]; then
+        BUILD_TOOL="$MGT_BUILD_TOOL"
+        [[ -x "$BUILD_TOOL" ]] || { echo "Missing prebuilt packaging tool: $BUILD_TOOL" >&2; exit 1; }
+    else
+        BUILD_TOOL="$GENERATED_DIR/mgt-build-tool"
+        bash "$ROOT/Tools/BuildSupport/compile.sh" "$BUILD_TOOL"
+    fi
 else
     [[ -x "$MODULE_VALIDATOR" && -x "$BINDING_GENERATOR" ]] || { echo "Missing game module build tools under Tools/." >&2; exit 1; }
     [[ -f "$CLEAN_SIGNING_METADATA" && -f "$PACKAGE_APP" ]] || { echo "Missing packaging tools under Tools/." >&2; exit 1; }

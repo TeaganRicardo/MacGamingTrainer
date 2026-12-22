@@ -10,8 +10,8 @@ import selectors
 import shutil
 import subprocess
 import tempfile
-import sys
 import unittest
+from build_support_fixture import compile_build_tool
 from swiftpm_offline_fixture import build_offline_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,6 +74,7 @@ def check_feedback(executable, temp):
     assert unstamped["sourceRevision"] == unstamped["sourceState"] == "unknown"
     assert unstamped["productSelection"] == "unknown" and unstamped["moduleIDs"] == []
 
+    build_tool = compile_build_tool(temp / "build-tool")
     # Use the actual packaging CLI to stamp two same-version bundles, then
     # move and run the Core diagnostics harness from each, outside the checkout.
     source = temp / "private-build-source"
@@ -108,7 +109,7 @@ def check_feedback(executable, temp):
         shutil.copy2(ROOT / "Info.plist", info)
         env = dict(os.environ, GITHUB_ACTIONS="true" if origin == "ci" else "false",
                    GITHUB_SHA="f" * 40)
-        subprocess.run([sys.executable, str(ROOT / "Tools/package_app.py"), "patch-info-plist", str(info),
+        subprocess.run([build_tool, "patch-info-plist", str(info),
                         "com.example.trainer.fixture", "Trainer Fixture", "26.0", "0", str(asset), "arm64",
                         "--source-root", str(source), "--selection-manifest", str(manifest)],
                        env=env, check=True)

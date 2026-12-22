@@ -42,8 +42,8 @@ let includeDeadCellsPreferenceTests = selection == [":test-deadcells-preferences
 let includeDaveOfflineSaveTests = selection == [":test-dave-offline-saves"]
 let includeOfflineSaveProviders = selection == [":test-offline-save-providers"]
 let includeMountedCoreSaveFixtures = selection == [":test-mounted-core-save"]
-let offlineModuleTests = includeHadesPreferenceTests || includeHades2PreferenceTests
-    || includeDeadCellsPreferenceTests || includeDaveOfflineSaveTests || includeOfflineSaveProviders
+let preferenceTests = includeHadesPreferenceTests || includeHades2PreferenceTests || includeDeadCellsPreferenceTests
+let offlineModuleTests = preferenceTests || includeDaveOfflineSaveTests || includeOfflineSaveProviders
     || includeMountedCoreSaveFixtures
 let ids = portableReference || offlineModuleTests ? [] : (selection ?? config.modules)
 let games: [Game] = try ids.map { id in
@@ -66,7 +66,7 @@ let minimum = games.map(\.frontend.minimumMacOS).reduce(deployment) {
     $0.compare($1, options: .numeric) == .orderedAscending ? $1 : $0
 }
 let bindings: [Target.PluginUsage] = [.plugin(name: "GenerateBindings")]
-var targets: [Target] = offlineModuleTests ? [] : [
+var targets: [Target] = !offlineModuleTests || preferenceTests ? [
     .executableTarget(name: "BindingGenerator", path: "Tools",
                       exclude: try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Tools").path)
                         .filter { !["BindingGenerator", "BuildSupport"].contains($0) }
@@ -74,8 +74,14 @@ var targets: [Target] = offlineModuleTests ? [] : [
                             .filter { !["Manifest.swift", "MetadataJSON.swift", "SupportedBuild.swift", "BuildManifest.swift"].contains($0) }.map { "BuildSupport/" + $0 },
                       sources: ["BindingGenerator", "BuildSupport/Manifest.swift", "BuildSupport/MetadataJSON.swift",
                                 "BuildSupport/SupportedBuild.swift", "BuildSupport/BuildManifest.swift"]),
-    .plugin(name: "GenerateBindings", capability: .buildTool(), dependencies: ["BindingGenerator"]),
-]
+] : []
+if !offlineModuleTests {
+    targets.append(.plugin(name: "GenerateBindings", capability: .buildTool(), dependencies: ["BindingGenerator"]))
+}
+if preferenceTests {
+    targets.append(.plugin(name: "PreferenceSources", capability: .buildTool(), dependencies: ["BindingGenerator"],
+                           path: "tests/SwiftPMPlugins/PreferenceSources"))
+}
 var products: [Product] = []
 
 #if os(macOS)
@@ -187,10 +193,8 @@ if includeHades2PreferenceTests {
     #else
     let dependencies: [Target.Dependency] = [.target(name: native)]
     #endif
-    targets.append(.plugin(name: "Hades2PreferenceSources", capability: .buildTool(),
-                           path: "Modules/hades2/tests/SwiftPMPlugins/PreferenceSources", exclude: ["prepare_sources.py"]))
     targets.append(.testTarget(name: "Hades2PreferenceTests", dependencies: dependencies,
-                               path: "Modules/hades2/tests/SwiftPM", plugins: [.plugin(name: "Hades2PreferenceSources")]))
+                               path: "Modules/hades2/tests/SwiftPM", plugins: [.plugin(name: "PreferenceSources")]))
 }
 
 if includeHadesPreferenceTests {
@@ -206,10 +210,8 @@ if includeHadesPreferenceTests {
     #if !os(macOS)
     dependencies.append(.target(name: native))
     #endif
-    targets.append(.plugin(name: "HadesPreferenceSources", capability: .buildTool(),
-                           path: "Modules/hades/tests/SwiftPMPlugins/PreferenceSources", exclude: ["prepare_sources.py"]))
     targets.append(.testTarget(name: "HadesPreferenceTests", dependencies: dependencies,
-                               path: "Modules/hades/tests/SwiftPM", plugins: [.plugin(name: "HadesPreferenceSources")]))
+                               path: "Modules/hades/tests/SwiftPM", plugins: [.plugin(name: "PreferenceSources")]))
 }
 
 if includeDeadCellsPreferenceTests {
@@ -222,15 +224,13 @@ if includeDeadCellsPreferenceTests {
     ]
     targets.append(.target(name: "TrainerCore", path: core,
                            exclude: try exclusions(for: core, keeping: coreSources), sources: coreSources,
-                           plugins: [.plugin(name: "DeadCellsPreferenceSources")]))
+                           plugins: [.plugin(name: "PreferenceSources")]))
     let frontend = "Modules/deadcells/frontend"
     let sources = ["Generated/DeadCellsCommand.generated.swift", "DeadCellsCheats.swift", "Sections/DeadCellsWorkbenchPercent.swift"]
     targets.append(.target(name: "DeadCellsPercentFixture", dependencies: ["TrainerCore"],
                            path: frontend, exclude: try exclusions(for: frontend, keeping: sources), sources: sources))
-    targets.append(.plugin(name: "DeadCellsPreferenceSources", capability: .buildTool(),
-                           path: "Modules/deadcells/tests/SwiftPMPlugins/PreferenceSources", exclude: ["prepare_sources.py"]))
     targets.append(.testTarget(name: "DeadCellsPreferenceTests", dependencies: ["TrainerCore", "DeadCellsPercentFixture"],
-                               path: "Modules/deadcells/tests/SwiftPM", plugins: [.plugin(name: "DeadCellsPreferenceSources")]))
+                               path: "Modules/deadcells/tests/SwiftPM", plugins: [.plugin(name: "PreferenceSources")]))
 }
 
 if includeDaveOfflineSaveTests {

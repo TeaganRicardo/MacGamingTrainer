@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import fcntl
+import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 from typing import Mapping, Sequence
 
@@ -17,24 +22,20 @@ if str(_TOOLS) not in sys.path:
     sys.path.insert(0, str(_TOOLS))
 from swift_module_layout import SWIFT_CORE_MODULE, SWIFT_PACKAGE_NAME  # noqa: E402
 
-# Runs with the checkout's own Tools, which read that checkout's manifests.
-_LAYOUT_PROGRAM = """
-import json, sys
-from importlib import import_module
-from pathlib import Path
-
-layout_tool = Path(sys.argv[1])
-sys.path.insert(0, str(layout_tool.parent))
-product_support = import_module(layout_tool.stem)
-game_ids = [game for game in sys.argv[2].split(',') if game]
-modules = product_support.swift_library_modules(game_ids, sys.argv[3])
-resources = product_support.swift_harness_resources(game_ids)
-print(json.dumps({
-    'modules': [[module['name'], module['dependencies'], [str(path) for path in sources]]
-                for module, sources in modules],
-    'resources': resources,
-}))
-"""
+def fixture_driver(swiftc: str | None) -> tuple[Path, dict[str, str], str]:
+    env = dict(os.environ)
+    compiler = resolve_swiftc(swiftc)
+    # Keep the same installation even when the driver was selected explicitly.
+    swift = Path(compiler).absolute().with_name("swift")
+    if not swift.is_file():
+        raise FileNotFoundError(f"No swift package driver beside {compiler}")
+    sdk = ""
+    if sys.platform == "darwin":
+        sdk = env.get("SDKROOT", "")
+        if not sdk or sdk.startswith("/Library/Developer/CommandLineTools/"):
+            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+        env["SDKROOT"] = sdk
+    return swift, env, sdk
 
 
 class SwiftCompilerError(RuntimeError):
@@ -55,16 +56,125 @@ class SwiftModule:
         object.__setattr__(self, "dependencies", tuple(self.dependencies))
 
 
+def _layout_compiler(swift: Path, env: Mapping[str, str]) -> Path:
+    override = env.get("SWIFT_EXEC")
+    if override:
+        compiler = shutil.which(override, path=env.get("PATH"))
+        if not compiler:
+            raise SwiftCompilerError(f"SWIFT_EXEC is not executable: {override}")
+        return Path(compiler).absolute()
+    compiler = swift.with_name("swiftc")
+    if sys.platform == "darwin" and compiler == Path("/usr/bin/swiftc"):
+        compiler = Path(subprocess.check_output(["xcrun", "--find", "swiftc"], text=True, env=env).strip())
+    return compiler
+
+
+def _layout_sources() -> list[Path]:
+    support = ROOT / "Tools/BuildSupport"
+    return [
+        *sorted((ROOT / "Tools/BindingGenerator").rglob("*.swift")),
+        *(support / name for name in ("BuildManifest.swift", "Manifest.swift", "MetadataJSON.swift", "SupportedBuild.swift")),
+    ]
+
+
+def _layout_source_snapshot() -> tuple[tuple[Path, bytes], ...]:
+    return tuple((path.relative_to(ROOT), path.read_bytes()) for path in _layout_sources())
+
+
+def _layout_source_key(sources: Sequence[tuple[Path, bytes]]) -> str:
+    digest = hashlib.sha256()
+    for path, source in sources:
+        digest.update(path.as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(source).digest())
+    return digest.hexdigest()
+
+
+def _fixture_layout_program(swift: Path, env: Mapping[str, str], cache: Path | None = None) -> Path:
+    """Compile the standalone layout tool once per content and compiler identity."""
+    cache = cache or ROOT / ".build" / "fixture-layout-tool"
+    compiler = _layout_compiler(swift, env)
+    sdk = env.get("SDKROOT", "") if sys.platform == "darwin" else ""
+    launch_env = env
+    frontend_override = Path(env.get("SWIFT_DRIVER_SWIFT_FRONTEND_EXEC", ""))
+    frontend = None
+    if frontend_override.is_absolute():
+        # Pin the selected target for both fingerprinting and driver execution.
+        # An alias may be retargeted and restored while the compiler is running.
+        frontend = frontend_override.resolve()
+        launch_env = dict(env, SWIFT_DRIVER_SWIFT_FRONTEND_EXEC=str(frontend))
+
+    def file_identity(path: Path) -> list[str | int]:
+        physical = path.resolve()
+        try:
+            stat = physical.stat()
+        except FileNotFoundError:
+            return [str(physical), "missing"]
+        return [str(physical), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+
+    def toolchain_key() -> str:
+        setup = [
+            "fixture-layout-v3", str(compiler), file_identity(compiler),
+            file_identity(compiler.resolve().with_name("swift-frontend")),
+        ]
+        if frontend is not None:
+            setup.append(file_identity(frontend))
+        toolchain = [setup, *[env.get(name, "") for name in (
+            "DEVELOPER_DIR", "TOOLCHAINS", "SWIFT_EXEC", "SWIFT_DRIVER_SWIFT_FRONTEND_EXEC",
+            "MGT_SWIFT_TEST_JOB_TOOLCHAIN",
+        )], sdk]
+        if sdk:
+            toolchain.append(file_identity(Path(sdk)))
+        return hashlib.sha256(json.dumps(toolchain).encode()).hexdigest()[:24]
+
+    identity = toolchain_key()
+    sources = _layout_source_snapshot()
+    source_key = _layout_source_key(sources)
+    product = cache / "tools" / identity / source_key / "BindingGenerator"
+    if product.is_file() and os.access(product, os.X_OK):
+        return product
+
+    product.parent.mkdir(parents=True, exist_ok=True)
+    with (cache / ".build.lock").open("a") as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX)
+        if product.is_file() and os.access(product, os.X_OK):
+            return product
+        with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as temporary:
+            staged = Path(temporary) / product.name
+            # Compile the exact bytes used in the key, even when the checkout changes
+            # and changes back while the compiler is running.
+            staged_sources: list[str] = []
+            for relative, source in sources:
+                path = Path(temporary) / "sources" / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(source)
+                staged_sources.append(str(path))
+            sdk_args = ["-sdk", sdk] if sdk else []
+            compiled = subprocess.run(
+                [str(compiler), *sdk_args, "-swift-version", "5", "-module-name", "BindingGenerator",
+                 *staged_sources, "-o", str(staged)],
+                env=launch_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
+            if compiled.returncode:
+                raise SwiftCompilerError(f"Could not build the fixture layout tool:\n{compiled.stdout}")
+            if toolchain_key() != identity:
+                raise SwiftCompilerError("Fixture layout compiler or SDK changed during compilation")
+            staged.replace(product)
+        return product
+
+
 def _harness_layout_and_resources(
     games: Sequence[str],
     directory: Path,
     *,
     checkout: Path = ROOT,
+    swiftc: str | None = None,
 ) -> tuple[tuple[SwiftModule, ...], list[dict[str, str]]]:
-    layout_tool = Path(checkout) / "Tools/product_support.py"
+    swift, env, _ = fixture_driver(swiftc)
+    binary = _fixture_layout_program(swift, env)
     result = subprocess.run(
-        [sys.executable, "-I", "-c", _LAYOUT_PROGRAM, str(layout_tool), ",".join(games), str(directory)],
-        capture_output=True, text=True,
+        [str(binary), "--fixture-layout", str(Path(checkout).resolve()),
+         str(directory), *games],
+        env=env, capture_output=True, text=True,
     )
     if result.returncode:
         raise SwiftCompilerError(f"{checkout} could not derive its Swift layout:\n{result.stderr}")
@@ -77,11 +187,7 @@ def _harness_layout_and_resources(
 
 
 def harness_layout(games: Sequence[str], directory: Path, *, checkout: Path = ROOT) -> tuple[SwiftModule, ...]:
-    """TrainerCore and each game's frontend module, as the product compiles them.
-
-    ``Tools/product_support.py`` of ``checkout`` derives the layout from that
-    checkout's manifests and writes the generated sources under ``directory``.
-    """
+    """Derive TrainerCore, selected frontend sources, and their generated bindings."""
     modules, _resources = _harness_layout_and_resources(games, directory, checkout=checkout)
     return modules
 

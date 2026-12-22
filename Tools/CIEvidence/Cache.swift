@@ -109,6 +109,9 @@ enum Cache {
         try require(platform == "linux", "Invalid cache platform")
         var inputs = ["tests/swift_fixture_layout.py", "tests/swiftpm_offline_fixture.py", "tests/swiftpm_fixture_builder.swift", "tests/swift_test_toolchain.py",
                       "tests/fixtures/swift/GameModuleDescriptorStub.swift"]
+        inputs += ["Package.swift"] + ["BuildManifest.swift", "Manifest.swift", "MetadataJSON.swift", "SupportedBuild.swift"]
+            .map { "Tools/BuildSupport/" + $0 }
+        inputs += try walk("Tools/BindingGenerator", suffix: ".swift")
         inputs += try walk("Sources/Core", suffix: ".swift")
         var recipes: [String] = []
         for scope in scopes {

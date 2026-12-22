@@ -61,6 +61,11 @@ and expected methods rather than managing the build graph. The executor keeps
 compiler children in the CI lane's process group; fixture runtime watchdogs
 still belong to the original callers.
 
+The native binding tool also derives the standard TrainerCore and selected
+frontend source layout and declared resource paths. Fixture bindings continue
+to inject their own clients; adapters still supply synthetic inputs and stage
+the resources alongside the resulting executable.
+
 ## Standard fixture Workers
 
 
@@ -73,6 +78,15 @@ the Worker only after a successful link and unchanged external inputs.
 same native manifest and resource staging implementation as normal packaging.
 Existing synthetic Worker launchers and developer-only direct, development,
 typecheck and snapshot options are unchanged.
+
+## Preference fixture staging
+
+The Hades I, Hades II and Dead Cells preference suites stage their unchanged
+production source slices with the shared `PreferenceSources` SwiftPM plugin.
+The plugin reuses the native command generator; running any of those three
+`swift test` selections no longer invokes Python. Their existing CI adapters
+still check independent inventory expectations or run additional macOS legs
+where applicable.
 
 ## Different test boundaries
 
