@@ -10,10 +10,13 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).with_name("fixtures")
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
-from macos_fixture_policy import FixtureWorker, launch_fixture
+from macos_fixture_policy import FixtureWorker, launch_fixture, native_numeric_contract
 from manifest_contract import HOST_PROTOCOL_VERSION
 from swiftpm_offline_fixture import build_offline_fixture
 from swift_fixture_layout import harness_layout
+
+NATIVE_NUMERIC_COVERAGE = native_numeric_contract(__file__)
+
 
 WORKER = r"""
 import argparse, json, pathlib, sys, time
@@ -168,7 +171,7 @@ def main():
         result = launch_fixture(
             [str(binary), FixtureWorker(sys.executable), str(worker)], cwd=ROOT, env=env,
             journey="hades2.workbench_percent", budgets={}, provisional=True, text=True, capture_output=True,
-            native_completion=MGT_NATIVE_NUMERIC_COVERAGE[1],
+            native_completion=NATIVE_NUMERIC_COVERAGE[1],
         )
         if result.returncode != 0:
             raise SystemExit(result.stdout + "\n" + result.stderr)

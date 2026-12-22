@@ -18,9 +18,12 @@ from build_swift_worker import build_worker  # noqa: E402
 from cheat_catalog_contract import catalog_rows_contract  # noqa: E402
 from deadcells_flow_journey_budgets import JOURNEY_BUDGETS  # noqa: E402
 from fixtures.offline_contract import DEFAULTS  # noqa: E402
-from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
+from macos_fixture_policy import FixtureWorker, launch_fixture, native_numeric_contract  # noqa: E402
 from swift_fixture_layout import main_actor_entrypoint  # noqa: E402
 from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
+
+NATIVE_NUMERIC_COVERAGE = native_numeric_contract(__file__)
+
 
 JOURNEY = r"""
 func fail(_ message: String) -> Never {
@@ -687,7 +690,7 @@ def main() -> None:
         result = launch_fixture(
             [str(binary), FixtureWorker(str(worker)), str(ROOT / "Modules/deadcells/module.json"), str(temp)],
             journey="deadcells.model_flow",
-            native_completion=MGT_NATIVE_NUMERIC_COVERAGE[1],
+            native_completion=NATIVE_NUMERIC_COVERAGE[1],
             budgets=JOURNEY_BUDGETS,
             cwd=temp,
             env={

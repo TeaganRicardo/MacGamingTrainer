@@ -56,6 +56,21 @@ DIAGNOSTIC_TAIL_CHARACTERS = 4096
 DIAGNOSTIC_LINE_COUNT = 12
 
 
+def native_numeric_contract(source: str | os.PathLike[str]) -> tuple[str, str]:
+    """Read the same journey and completion marker the CI discovery schedules."""
+    with Path(source).open(encoding="utf-8") as stream:
+        header = stream.readline()
+        if header.startswith("#!"):
+            header = stream.readline()
+    prefix = "# mgt-test:"
+    fields = header[len(prefix):].split() if header.startswith(prefix) else []
+    if (len(fields) != 3 or fields[0] not in ("macos", "both")
+            or not all(field.isascii() and all(char.isalnum() or char in "_.-" for char in field)
+                       for field in fields[1:])):
+        raise ValueError(f"{source}: expected # mgt-test: macos|both journey completion_marker")
+    return fields[1], fields[2]
+
+
 def read_fixture_line(stream, *, deadline: float, description: str) -> str:
     """Read an unbuffered line from a fixture pipe within its semantic deadline."""
     line = bytearray()

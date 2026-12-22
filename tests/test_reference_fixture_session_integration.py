@@ -1,6 +1,6 @@
 # mgt-test: macos native.reference_fixture_session_integration reference_fixture_session_integration_ok
 
-from macos_fixture_policy import launch_fixture, FixtureWorker
+from macos_fixture_policy import launch_fixture, FixtureWorker, native_numeric_contract
 from cheat_catalog_contract import catalog_rows_contract
 from core_journey_budgets import JOURNEY_BUDGETS
 from swift_fixture_layout import main_actor_entrypoint
@@ -13,6 +13,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+NATIVE_NUMERIC_COVERAGE = native_numeric_contract(__file__)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -1126,7 +1129,7 @@ sys.exit(3)
                 [str(binary), str(packaged_manifest), FixtureWorker(str(worker)), str(target_process.pid), "session", FixtureWorker(PYTHON)],
                 cwd=project, env=env, text=True, capture_output=True,
                 journey="native.reference_fixture_session_integration", budgets=JOURNEY_BUDGETS,
-                native_completion=MGT_NATIVE_NUMERIC_COVERAGE[1],
+                native_completion=NATIVE_NUMERIC_COVERAGE[1],
             )
             target_process.terminate()
             target_process.wait(timeout=5)

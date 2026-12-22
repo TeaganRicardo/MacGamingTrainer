@@ -13,9 +13,12 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools"), str(Path(__file__).parent / "fixtures")]
 from manifest_contract import HOST_PROTOCOL_VERSION
 from hades_journey_budgets import JOURNEY_BUDGETS
-from macos_fixture_policy import FixtureWatchdogExpired, FixtureWorker, launch_fixture
+from macos_fixture_policy import FixtureWatchdogExpired, FixtureWorker, launch_fixture, native_numeric_contract
 from swiftpm_offline_fixture import build_offline_fixture
 from hades_save_editor_ui import HARNESS as SAVE_EDITOR_UI, WORKER as SAVE_EDITOR_WORKER
+
+NATIVE_NUMERIC_COVERAGE = native_numeric_contract(__file__)
+
 
 if sys.platform != "darwin":
     print("hades_frontend_macos_only")
@@ -4244,8 +4247,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
             proc = launch_fixture(
                 [str(binary), str(case_folder), FixtureWorker(sys.executable), journey],
                 journey=JOURNEY_IDS[journey],
-                native_completion=MGT_NATIVE_NUMERIC_COVERAGE[1]
-                if JOURNEY_IDS[journey] == MGT_NATIVE_NUMERIC_COVERAGE[0] else None,
+                native_completion=NATIVE_NUMERIC_COVERAGE[1]
+                if JOURNEY_IDS[journey] == NATIVE_NUMERIC_COVERAGE[0] else None,
                 budgets=JOURNEY_BUDGETS,
                 phase_file=case_folder / "native-phase.txt",
                 diagnostics=(case_folder / "commands.jsonl", case_folder / "replies.jsonl", case_folder / "trainer.log"),
