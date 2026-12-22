@@ -88,10 +88,7 @@ package struct TrainerTimeWarpRow: View {
                     value: $sliderValue,
                     mapping: mapping,
                     accessibilityLabel: accessibilityLabel,
-                    // Like a metric card, carry the readback as accessibility
-                    // metadata only, so the row keeps its height.
-                    accessibilityHint: [accessibilityHint, readback.label(localization)]
-                        .filter { !$0.isEmpty }.joined(separator: "\n"),
+                    accessibilityHint: accessibilityHint,
                     accessibilityValueText: TrainerPercentField.gameSpeed.display,
                     enabled: enabled && pageVisible,
                     onPreviewValue: onPreviewValue
