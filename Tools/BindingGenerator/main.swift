@@ -6,7 +6,7 @@ struct GenerationError: Error, CustomStringConvertible {
     init(_ message: String) { description = message }
 }
 func object(_ url: URL) throws -> [String: Any] {
-    guard let value = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else {
+    guard let value = try MGTMetadataJSON.decode(Data(contentsOf: url)) as? [String: Any] else {
         throw GenerationError("Expected object: \(url.path)")
     }
     return value
@@ -160,7 +160,7 @@ func flagProperty(_ signature: String, _ matches: [String], total: Int, value: B
 }
 func commands(_ url: URL, manifest: [String: Any]) throws -> (String, String) {
     guard let spec = manifest["commandContract"] as? [String: Any], spec["metadata"] as? String == "commands.json",
-          let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [[String: Any]], !rows.isEmpty else {
+          let rows = try MGTMetadataJSON.decode(Data(contentsOf: url)) as? [[String: Any]], !rows.isEmpty else {
         throw GenerationError("Missing command contract: \(url.path)")
     }
     let allowed: Set<String> = ["metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest", "sharedNumericEditorInventory"]

@@ -71,8 +71,9 @@ var targets: [Target] = offlineModuleTests ? [] : [
                       exclude: try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Tools").path)
                         .filter { !["BindingGenerator", "BuildSupport"].contains($0) }
                         + FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Tools/BuildSupport").path)
-                            .filter { !["Manifest.swift", "SupportedBuild.swift"].contains($0) }.map { "BuildSupport/" + $0 },
-                      sources: ["BindingGenerator", "BuildSupport/Manifest.swift", "BuildSupport/SupportedBuild.swift"]),
+                            .filter { !["Manifest.swift", "MetadataJSON.swift", "SupportedBuild.swift"].contains($0) }.map { "BuildSupport/" + $0 },
+                      sources: ["BindingGenerator", "BuildSupport/Manifest.swift", "BuildSupport/MetadataJSON.swift",
+                                "BuildSupport/SupportedBuild.swift"]),
     .plugin(name: "GenerateBindings", capability: .buildTool(), dependencies: ["BindingGenerator"]),
 ]
 var products: [Product] = []

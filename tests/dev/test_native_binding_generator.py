@@ -21,7 +21,8 @@ def main():
         binary = scratch / "BindingGenerator"
         subprocess.run([
             "swiftc", *sorted((ROOT / "Tools/BindingGenerator").glob("*.swift")),
-            ROOT / "Tools/BuildSupport/Manifest.swift", ROOT / "Tools/BuildSupport/SupportedBuild.swift",
+            ROOT / "Tools/BuildSupport/Manifest.swift", ROOT / "Tools/BuildSupport/MetadataJSON.swift",
+            ROOT / "Tools/BuildSupport/SupportedBuild.swift",
             "-o", binary,
         ], check=True)
         games = json.loads((ROOT / "app.json").read_text())["modules"]
@@ -89,6 +90,21 @@ def main():
         rows = json.loads(json.dumps(original))
         rows[0]["timeoutSeconds"] = 12.5
         metadata.write_text(json.dumps(rows))
+        run()
+        expected = generated("ReferenceFixtureWorker", module / "worker", [])
+        assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]
+
+        # The last of repeated keys is effective, including escaped keys in
+        # manifests, command metadata, and localization tables.
+        declaration = module / "module.json"
+        raw = json.loads(declaration.read_bytes())
+        declaration.write_text(r'{"appResourc\u0065s": [], ' + json.dumps(raw)[1:])
+        metadata.write_text(json.dumps(rows).replace('"timeoutSeconds": 12.5',
+                                                     '"timeoutSeconds": 0, "timeoutSeconds": 12.5', 1))
+        locale = next(asset["source"] for asset in raw["appResources"]
+                      if asset["destination"].endswith(".en.json"))
+        locale_path = module / locale
+        locale_path.write_text('{"entries": {}, ' + locale_path.read_text().lstrip()[1:])
         run()
         expected = generated("ReferenceFixtureWorker", module / "worker", [])
         assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]

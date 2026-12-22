@@ -37,7 +37,7 @@ struct GenerateBindings: BuildToolPlugin {
             sources = [module.appendingPathComponent("module.json")]
             if target.directoryURL.lastPathComponent == "worker" {
                 sources += [module.appendingPathComponent("commands.json"), root.appendingPathComponent("Info.plist")]
-                let declaration = try JSONSerialization.jsonObject(with: Data(contentsOf: module.appendingPathComponent("module.json"))) as? [String: Any]
+                let declaration = try MGTMetadataJSON.decode(Data(contentsOf: module.appendingPathComponent("module.json"))) as? [String: Any]
                 let resources = declaration?["appResources"] as? [[String: String]] ?? []
                 let id = declaration?["id"] as? String ?? ""
                 sources += resources.filter { ["\(id).en.json", "\(id).zh-CN.json"].contains($0["destination"] ?? "") }
