@@ -46,7 +46,7 @@ target; queue wait and runs cancelled before execution are not runner occupancy.
 At handoff, use the **recorded** values, not a checksum computed from the file being checked. From a checkout containing the tested commit, run:
 
 ```bash
-python3 Tools/verify_release_handoff.py "$ZIP" --revision "$TESTED_COMMIT" --sha256 "$TESTED_INNER_SHA256"
+bash Tools/verify_release_handoff.sh "$ZIP" --revision "$TESTED_COMMIT" --sha256 "$TESTED_INNER_SHA256"
 ```
 
 Keep the JSON receipt with the Build 2 run and artifact ID. It checks the ZIP bytes, clean unified CI stamp, declared version, build, architectures, minimum OS and modules against that commit. Renaming is fine; repacking changes the hash. A mismatch means the earlier smoke result does not cover this file. The command does not build, launch, sign, check tag eligibility or publish anything. The manual Release workflow still builds its own ZIP.

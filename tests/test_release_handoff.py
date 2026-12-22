@@ -3,17 +3,19 @@ import hashlib
 import json
 import plistlib
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
-TOOL = Path(__file__).resolve().parents[1] / "Tools/verify_release_handoff.py"
+TOOL = Path(__file__).resolve().parents[1] / "Tools/verify_release_handoff.swift"
 
 
 def test_handoff():
     with tempfile.TemporaryDirectory() as temp:
         repo = Path(temp)
+        verifier = repo / "VerifyReleaseHandoff"
+        subprocess.run(["swiftc", str(TOOL), str(TOOL.parent / "BuildSupport/MetadataJSON.swift"),
+                        "-o", str(verifier)], check=True)
         product = {
             "app": {"displayName": "Example", "bundleIdentifier": "org.example.app"},
             "architectures": ["arm64"], "minimumMacOS": "26.0", "modules": ["one", "two"],
@@ -48,7 +50,7 @@ def test_handoff():
             return hashlib.sha256(candidate.read_bytes()).hexdigest()
 
         def check(digest, error=None, source=revision):
-            result = subprocess.run([sys.executable, str(TOOL), str(candidate), "--revision", source,
+            result = subprocess.run([str(verifier), str(candidate), "--revision", source,
                                      "--sha256", digest], cwd=repo, capture_output=True, text=True)
             if error:
                 assert result.returncode == 2 and not result.stdout and error in result.stderr, result
@@ -60,6 +62,10 @@ def test_handoff():
 
         tested = write()
         check(tested)
+        documented = subprocess.run(["bash", str(TOOL.with_suffix(".sh")), f"--revision={revision}",
+                                     "--sha256", tested, str(candidate)], check=True,
+                                    cwd=repo, capture_output=True, text=True)
+        assert json.loads(documented.stdout)["sha256"] == tested
         assert hashlib.sha256(candidate.read_bytes()).hexdigest() == tested
         check(tested, "full", revision[:8])
         with ZipFile(candidate, "a") as archive:

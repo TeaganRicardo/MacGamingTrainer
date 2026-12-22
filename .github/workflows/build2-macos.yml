@@ -97,9 +97,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - &python
-        uses: ./.github/actions/macos-python
-
       - &restore_lua
         name: Restore Lua 5.2
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -116,16 +113,11 @@ jobs:
         id: app-asset-toolchain
         shell: bash
         run: |
-          key="$(python3 - <<'PYCODE'
-          import hashlib, os, plistlib
-          from pathlib import Path
-          dev = Path(os.environ["DEVELOPER_DIR"]).resolve(strict=True)
-          sdk = dev / "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
-          plists = (dev.parent / "version.plist", sdk / "System/Library/CoreServices/SystemVersion.plist")
-          build_ids = [plistlib.loads(p.read_bytes())["ProductBuildVersion"] for p in plists]
-          print(hashlib.sha256("\n".join(build_ids).encode()).hexdigest()[:16])
-          PYCODE
-          )"
+          sdk="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+          xcode_build="$(plutil -extract ProductBuildVersion raw -o - "$DEVELOPER_DIR/../version.plist")"
+          sdk_build="$(plutil -extract ProductBuildVersion raw -o - "$sdk/System/Library/CoreServices/SystemVersion.plist")"
+          # Keep the existing SHA-256 input bytes: Xcode build, newline, SDK build.
+          key="$(printf '%s\n%s' "$xcode_build" "$sdk_build" | shasum -a 256 | cut -c 1-16)"
           echo "id=$key" >> "$GITHUB_OUTPUT"
           echo "MGT_BUILD_APP_ASSET_TOOLCHAIN=$key" >> "$GITHUB_ENV"
           echo "MGT_BUILD_APP_ASSET_CACHE_DIR=$RUNNER_TEMP/app-asset-cache" >> "$GITHUB_ENV"
@@ -136,13 +128,15 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/app-asset-cache
-          key: &app_asset_key mgt-app-assets-v2-${{ runner.arch }}-${{ steps.app-asset-toolchain.outputs.id }}-${{ hashFiles('Resources/Assets.xcassets/**', 'Tools/app_asset_catalog.py', 'app.json', 'Modules/*/module.json', 'build.sh') }}
+          key: &app_asset_key mgt-app-assets-v2-${{ runner.arch }}-${{ steps.app-asset-toolchain.outputs.id }}-${{ hashFiles('Resources/Assets.xcassets/**', 'Tools/BuildSupport/AssetCatalog.swift', 'app.json', 'Modules/*/module.json', 'build.sh') }}
 
       - name: Build unified and planned diagnostic Apps
         shell: bash
         run: |
           started=$SECONDS
-          trap 'echo "App build(s), verification and archive: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
+          trap 'rm -f "$verifier"; echo "App build(s), verification and archive: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          bash Tools/BuildSupport/compile.sh "$verifier"
           MGT_SWIFTPM_BATCH_SCRATCH_DIR="$(mktemp -d "$RUNNER_TEMP/app-swiftpm-scratch.XXXXXXXX")"
           export MGT_SWIFTPM_BATCH_SCRATCH_DIR
           build_and_verify() {
@@ -154,7 +148,7 @@ jobs:
             fi
             grep -F "MGT_BUILD_TIMING mode=swiftpm selection=$selection phase=swift-optimized-frontend " "$build_log"
             # Verify a fresh extraction of the ZIP; the upload uses this file unchanged.
-            python3 Tools/verify_module_build.py "$selection" --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --verify-host-selection --probe-local-swift-workers --require-python-free --require-lldb-free
+            MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build "$selection" --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --verify-host-selection --probe-local-swift-workers --require-python-free --require-lldb-free
             shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
           }
           build_and_verify all "$RUNNER_TEMP/MacGamingTrainer.zip"
@@ -191,7 +185,6 @@ jobs:
       MGT_DIAGNOSTIC_GAME: ${{ matrix.game }}
     steps:
       - *checkout
-      - *python
       - *restore_lua
       - *install_lua
       - *configure_app_assets
@@ -201,11 +194,13 @@ jobs:
         run: |
           # shellcheck disable=SC2034 # read by the trap
           started=$SECONDS
-          trap 'echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
+          trap 'rm -f "$verifier"; echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          bash Tools/BuildSupport/compile.sh "$verifier"
           ./build.sh "$MGT_DIAGNOSTIC_GAME" | tee "$RUNNER_TEMP/app-build.log"
           grep -F "MGT_BUILD_TIMING mode=swiftpm selection=$MGT_DIAGNOSTIC_GAME phase=swift-optimized-frontend " "$RUNNER_TEMP/app-build.log"
           diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$MGT_DIAGNOSTIC_GAME.zip"
-          python3 Tools/verify_module_build.py "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
+          MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
           shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
 
   tests:
@@ -231,7 +226,7 @@ jobs:
       MGT_MACOS_RUNNER_LABEL: xcode-27
     steps:
       - *checkout
-      - *python
+      - uses: ./.github/actions/macos-python
 
       # This account belongs to one disposable hosted test VM, not a developer.
       - name: Set Foundation's language for the hosted test job
