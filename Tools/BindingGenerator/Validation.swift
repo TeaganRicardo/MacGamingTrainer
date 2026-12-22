@@ -1,0 +1,84 @@
+import Foundation
+import CoreFoundation
+
+func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: URL) throws {
+    let required: Set<String> = ["id", "kind", "default", "valueParam", "fixedParams", "bounds", "labelKey", "shortcutId"]
+    let numericFields: Set<String> = ["meaning", "basis", "unit", "step", "neutral", "clear", "toggleId", "storageUnit", "precision", "rounding", "lock"]
+    let units: [String: Set<String>] = ["relativeScale": ["factor", "percentage"], "cappedScale": ["factor", "percentage"], "coefficientOverride": ["factor", "percentage"], "absoluteProbability": ["percentage"], "addedPoints": ["percentage"], "count": ["count"], "time": ["seconds"], "rate": ["perSecond"]]
+    func check(_ value: Bool, _ reason: String) throws { if !value { throw GenerationError(reason) } }
+    func decimal(_ value: Any?, _ field: String) throws -> Decimal {
+        let n = try number(value, field)
+        guard let d = Decimal(string: literal(n), locale: Locale(identifier: "en_US_POSIX")), !d.isNaN else { throw GenerationError("Invalid decimal \(field)") }
+        return d
+    }
+    func whole(_ value: Decimal) -> Bool { var value = value, rounded = Decimal(); NSDecimalRound(&rounded, &value, 0, .plain); return value == rounded }
+    var definitions: [String: [String: Any]] = [:], labels = Set<String>()
+    for row in rows {
+        guard let controls = row["controls"] == nil ? [] : row["controls"] as? [[String: Any]] else { throw GenerationError("Controls must be an array") }
+        for item in controls {
+            let id = try text(item["id"], "id"), kind = try text(item["kind"], "kind")
+            let fields = Set(item.keys), allowed = required.union(kind == "value" ? ["numeric"] : kind == "toggle" ? ["valueId"] : [])
+            try check(fields.isSuperset(of: required) && fields.isSubset(of: allowed), "Invalid fields for \(id)")
+            let param = try text(item["valueParam"], "valueParam")
+            try check(!param.isEmpty, "Empty valueParam")
+            for key in ["labelKey", "shortcutId"] {
+                if !(item[key] is NSNull) { try check(!(try text(item[key], key)).isEmpty, "Empty \(key)") }
+            }
+            if let label = item["labelKey"] as? String { labels.insert(label) }
+            if kind == "toggle" {
+                _ = try bool(item["default"], "default")
+                try check(item["bounds"] is NSNull, "Toggle cannot have bounds")
+            } else {
+                try check(kind == "value", "Unsupported control kind")
+                let n = try number(item["default"], "default"), isInt = !floating(n)
+                guard let bounds = item["bounds"] as? [Any], bounds.count == 2,
+                      let numeric = item["numeric"] as? [String: Any], Set(numeric.keys) == numericFields else { throw GenerationError("Explicit numeric declaration required") }
+                let lo = try number(bounds[0], "lower bound"), hi = try number(bounds[1], "upper bound")
+                if isInt { try check(!floating(lo) && !floating(hi) && lo.doubleValue >= -9223372036854775808 && hi.doubleValue < 9223372036854775808, "Integer bounds required") }
+                try check(lo.doubleValue <= n.doubleValue && n.doubleValue <= hi.doubleValue, "Default outside bounds")
+                let meaning = try text(numeric["meaning"], "meaning"), unit = try text(numeric["unit"], "unit")
+                try check(units[meaning]?.contains(unit) == true, "Invalid numeric meaning/unit")
+                try check(numeric["storageUnit"] as? String == unit && numeric["precision"] as? String == (isInt ? "integer" : "roundTrip") && numeric["rounding"] as? String == "reject" && numeric["lock"] as? String == "unsupported", "Invalid numeric encoding")
+                try check(!(try text(numeric["basis"], "basis")).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty basis")
+                try check(meaning != "count" || isInt, "Counts must be Int")
+                if !(numeric["toggleId"] is NSNull) { try check(!(try text(numeric["toggleId"], "toggleId")).isEmpty, "Empty toggleId") }
+                let scale: Decimal = unit == "factor" ? 100 : 1
+                let lower = try decimal(lo, "lower") * scale, upper = try decimal(hi, "upper") * scale
+                let value = try decimal(n, "default") * scale
+                if meaning == "absoluteProbability" { try check(lower >= 0 && upper <= 100, "Probability outside 0...100") }
+                let step = numeric["step"] is NSNull ? nil : try decimal(numeric["step"], "step")
+                if let step { try check(step > 0, "Step must be positive") }
+                if isInt { try check(step != nil && whole((step ?? 0) / scale), "Integer step required") }
+                let neutral = numeric["neutral"] is NSNull ? nil : try decimal(numeric["neutral"], "neutral")
+                if let neutral { try check(lower <= neutral && neutral <= upper, "Neutral outside bounds") }
+                if meaning == "relativeScale" { try check(neutral == 100, "Relative scale neutral must be 100") }
+                if let step {
+                    for point in [upper, value, neutral].compactMap({ $0 }) { try check(whole((point - lower) / step), "Value not on step") }
+                }
+                let clear = try text(numeric["clear"], "clear")
+                try check(clear == "reject" || (clear == "neutral" && neutral != nil), "Invalid clear behavior")
+            }
+            definitions[id] = item
+        }
+    }
+    for (id, item) in definitions {
+        if item["kind"] as? String == "value", let numeric = item["numeric"] as? [String: Any], let other = numeric["toggleId"] as? String {
+            try check(definitions[other]?["valueId"] as? String == id, "Unpaired toggle \(id)")
+        } else if let other = item["valueId"], !(other is NSNull) {
+            let other = try text(other, "valueId")
+            try check((definitions[other]?["numeric"] as? [String: Any])?["toggleId"] as? String == id, "Unpaired value \(id)")
+        }
+    }
+    if !labels.isEmpty {
+        let resources = manifest["appResources"] as? [[String: String]] ?? []
+        let id = try text(manifest["id"], "id")
+        for language in ["zh-CN", "en"] {
+            guard let source = resources.first(where: { $0["destination"] == "\(id).\(language).json" })?["source"] else { throw GenerationError("Missing control localization") }
+            let path = module.appendingPathComponent(source).resolvingSymlinksInPath()
+            try check(path.path.hasPrefix(module.resolvingSymlinksInPath().path + "/"), "Localization escapes module")
+            let table = try object(path)
+            guard let entries = table["entries"] as? [String: Any] else { throw GenerationError("Missing localization entries") }
+            for label in labels { try check(!(try text(entries[label], label)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty localization") }
+        }
+    }
+}
