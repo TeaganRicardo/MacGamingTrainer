@@ -126,12 +126,26 @@ private func spawnPin(_ launcher: String, _ request: URL) throws -> pid_t {
         try check(posix_spawn_file_actions_addopen(&actions, descriptor, "/dev/null",
                                                    descriptor == STDIN_FILENO ? O_RDONLY : O_WRONLY, 0))
     }
+    // Match Popen(close_fds=True) for the pin only. The actual Worker still
+    // inherits its original descriptors when the launcher later execs it.
+    #if canImport(Darwin)
+    var attributes: posix_spawnattr_t? = nil
+    try check(posix_spawnattr_init(&attributes))
+    defer { posix_spawnattr_destroy(&attributes) }
+    try check(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)))
+    #else
+    try check(posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1))
+    #endif
+    // Do not set POSIX_SPAWN_SETPGROUP; the pin must stay in the original group.
     var pid: pid_t = 0
-    // No spawn attributes: the pin must inherit the launcher’s existing group.
     let environment = ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" }
     try withArguments([launcher, "--pin", request.path]) { arguments in
         try withArguments(environment) { envp in
+            #if canImport(Darwin)
+            try check(posix_spawn(&pid, launcher, &actions, &attributes, arguments, envp))
+            #else
             try check(posix_spawn(&pid, launcher, &actions, nil, arguments, envp))
+            #endif
         }
     }
     return pid
@@ -185,6 +199,10 @@ private func launch(_ launcher: String, directory: URL, executable: String, argu
     do { try waitForPin(pin) }
     catch { if failure == nil { failure = error } }
     if let failure { throw failure }
+    // The previous Python bootstrap ignored these at startup; exec preserves
+    // ignored dispositions. Do not change the Worker's other signal state.
+    signal(SIGPIPE, SIG_IGN)
+    signal(SIGXFSZ, SIG_IGN)
     try withArguments([executable] + arguments) {
         _ = execv(executable, $0)
         throw systemFailure("execute fixture worker")

@@ -7,6 +7,8 @@ import io
 from multiprocessing import get_context
 import os
 from pathlib import Path
+import select
+import signal
 import subprocess
 import time
 import sys
@@ -233,12 +235,13 @@ def check_owned_fixture_worker():
         host = root / "native-probe"
         build_offline_fixture("watchdog_worker_ownership", modules=(), harness_sources=[source],
                               flags=(), output=host)
-        for mode in ("graceful", "timeout", "held-pipe"):
+        for mode in ("graceful", "signal-dispositions", "timeout", "held-pipe"):
+            completed = mode in {"graceful", "signal-dispositions"}
             ready = root / (mode + ".ready")
             witness = root / (mode + ".receipt")
             witness.touch()
             step = "audit-" + mode
-            seconds = 5.0 if mode == "graceful" else 2.0
+            seconds = 5.0 if completed else 2.0
             transcript = io.StringIO()
             # Record into our private witness without publishing fixture-of-the-fixture
             # lines into the parent lane's independently cross-checked log.
@@ -251,11 +254,13 @@ def check_owned_fixture_worker():
                         text=True, check=True, wrapper_step=step, native_completion="fixture-host-done",
                     )
                 except policy.FixtureWatchdogExpired as error:
-                    assert mode != "graceful" and error.elapsed < 4, (mode, error, transcript.getvalue())
+                    assert not completed and error.elapsed < 4, (mode, error, transcript.getvalue())
                     assert "fixture-worker-ready" in error.stdout
                 else:
-                    assert mode == "graceful" and result.returncode == 0
-                    assert "fixture-worker-graceful-stop" in result.stdout and "fixture-host-done" in result.stdout
+                    assert completed and result.returncode == 0
+                    marker = ("fixture-worker-graceful-stop" if mode == "graceful"
+                              else "fixture-worker-sigpipe-sigxfsz-ignored")
+                    assert marker in result.stdout and "fixture-host-done" in result.stdout
 
             pid, group = map(int, ready.read_text().split())
             assert pid == group, (pid, group)
@@ -279,12 +284,99 @@ def check_owned_fixture_worker():
             rows = witness.read_text().splitlines()
             assert rows[0] == (f"macos_fixture_watchdog_start journey={journey} profile=xcode-27 "
                                f"budget={seconds:g}s wrapper_step={step}"), rows
-            if mode == "graceful":
+            if completed:
                 assert len(rows) == 2 and rows[1].startswith(
                     f"macos_fixture_watchdog_done journey={journey} profile=xcode-27 budget={seconds:g}s elapsed=")
                 assert rows[1].endswith(f" returncode=0 wrapper_step={step} native_completion=fixture-host-done")
             else:
                 assert len(rows) == 1, rows
+
+
+def check_pin_closes_unrelated_pipe():
+    # Positive control: the launched payload (unlike its registration pin)
+    # must still receive the caller's explicitly inherited descriptor.
+    with policy._fixture_worker_owner() as owner:
+        reader, writer = os.pipe()
+        try:
+            command = owner.arguments([policy.FixtureWorker(sys.executable), "-c",
+                                       f"import os; os.write({writer}, b'payload')"])
+            # Foundation's native worker group is private but in the owner's
+            # session. Keep that shape while explicitly inheriting the pipe.
+            os.set_inheritable(writer, True)
+            try:
+                pid = os.posix_spawn(command[0], command, os.environ, setpgroup=0)
+            finally:
+                os.set_inheritable(writer, False)
+            os.close(writer)
+            writer = None
+            end = time.monotonic() + 5
+            try:
+                while True:
+                    done, status = os.waitpid(pid, os.WNOHANG)
+                    if done == pid:
+                        pid = None
+                        assert status == 0, status
+                        break
+                    assert time.monotonic() < end, "synthetic payload did not exit"
+                    time.sleep(0.01)
+            finally:
+                if pid is not None:
+                    os.kill(pid, signal.SIGKILL)
+                    os.waitpid(pid, 0)
+            assert select.select([reader], [], [], 0.5)[0] == [reader]
+            assert os.read(reader, 32) == b"payload" and os.read(reader, 1) == b""
+        finally:
+            os.close(reader)
+            if writer is not None:
+                os.close(writer)
+
+    # Withhold the acknowledgement in a private, synthetic registration. The
+    # pin is still alive when the exact launcher exits and its pipe reaches EOF.
+    with tempfile.TemporaryDirectory(prefix="mgt-fixture-pin-fd-") as temporary:
+        root = Path(temporary)
+        boot = root / "worker-launcher"
+        policy._install_worker_launcher(boot)
+        (root / "open").touch()
+        reader, writer = os.pipe()
+        try:
+            process = subprocess.Popen([str(boot), str(root), sys.executable, "-c", "raise SystemExit(9)"],
+                                       start_new_session=True, pass_fds=(writer,), stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL)
+        finally:
+            os.close(writer)
+        marker = None
+        try:
+            end = time.monotonic() + 1
+            while time.monotonic() < end:
+                for candidate in root.glob("*.pinned"):
+                    value = candidate.read_text()
+                    if value.isdecimal():
+                        marker, pin = candidate, int(value)
+                        break
+                if marker is not None:
+                    break
+                time.sleep(0.005)
+            assert marker is not None and process.poll() is None, "missing pending pin"
+            assert not select.select([reader], [], [], 0)[0], "launcher never inherited the private pipe"
+            process.terminate()
+            process.wait(timeout=0.7)
+            assert select.select([reader], [], [], 0.4)[0] == [reader], "pin retained the private pipe"
+            assert os.read(reader, 1) == b""
+            os.kill(pin, 0)
+            assert not marker.with_suffix(".closed").exists(), "pin closed before the EOF check"
+        finally:
+            try:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=1)
+            finally:
+                os.close(reader)
+                (root / "open").unlink(missing_ok=True)
+                if marker is not None:
+                    end = time.monotonic() + 2
+                    while not marker.with_suffix(".closed").exists() and time.monotonic() < end:
+                        time.sleep(0.005)
+                    assert marker.with_suffix(".closed").exists(), "owned pin did not close"
 
 
 @dataclass(frozen=True)
@@ -313,6 +405,7 @@ def main():
         (check_wrapper_steps, ()),
         (check_replay_phase, ()),
         (check_owned_fixture_worker, ()),
+        (check_pin_closes_unrelated_pipe, ()),
     )
     if os.environ.get(policy.TIMINGS_VARIABLE, "").strip():
         # This opt-in diagnostic stream keeps its original append order.

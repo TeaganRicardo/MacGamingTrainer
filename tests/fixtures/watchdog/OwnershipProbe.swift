@@ -19,6 +19,14 @@ if args[1] == "worker" {
         var received: Int32 = 0
         precondition(sigwait(&mask, &received) == 0 && received == SIGTERM)
         print("fixture-worker-graceful-stop")
+    } else if args[2] == "signal-dispositions" {
+        var activeMask = sigset_t()
+        precondition(pthread_sigmask(SIG_BLOCK, nil, &activeMask) == 0)
+        for number in [SIGPIPE, SIGXFSZ] {
+            precondition(sigismember(&activeMask, number) == 0)
+            precondition(raise(number) == 0)
+        }
+        print("fixture-worker-sigpipe-sigxfsz-ignored")
     } else {
         while true { Thread.sleep(forTimeInterval: 0.1) }
     }
@@ -36,6 +44,10 @@ if args[1] == "worker" {
     }
     if args[3] == "graceful" {
         probe.terminate()
+        probe.waitUntilExit()
+        precondition(probe.terminationReason == .exit && probe.terminationStatus == 0)
+        print("fixture-host-done")
+    } else if args[3] == "signal-dispositions" {
         probe.waitUntilExit()
         precondition(probe.terminationReason == .exit && probe.terminationStatus == 0)
         print("fixture-host-done")
