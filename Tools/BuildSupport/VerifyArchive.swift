@@ -43,7 +43,7 @@ enum BuildVerify {
         }
         return result
     }
-    static func relative(_ path: URL, _ root: URL) -> String { String(path.path.dropFirst(root.path.count + 1)) }
+    static func relative(_ path: URL, _ root: URL) -> String { String(path.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count + 1)) }
     static func temp(_ prefix: String) throws -> URL {
         let path = fm.temporaryDirectory.appendingPathComponent(prefix + UUID().uuidString)
         try fm.createDirectory(at: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -180,18 +180,18 @@ enum BuildVerify {
         try check(Set(try children(modulesDir).map(\.lastPathComponent)) == Set(ids), "Module directories differ from selection")
         let workerIDs = selection["swiftWorkerIDs"] as? [String] ?? []
         try check(Set(try children(helpers).map(\.lastPathComponent)) == Set(workerIDs.map { $0 + "-worker" }), "Workers differ from selection")
-        var images = Set([executable.path])
+        var images = Set([executable.standardizedFileURL.path])
         let modules = selection["modules"] as? [[String: Any]] ?? []
         for module in modules {
             let moduleID = try string(module["id"]), moduleDir = modulesDir.appendingPathComponent(moduleID)
             try equalFile(root.appendingPathComponent(try string(module["manifestPath"])), moduleDir.appendingPathComponent("module.json"))
             let worker = helpers.appendingPathComponent(moduleID + "-worker")
-            if workerIDs.contains(moduleID) { try verifyWorker(worker, module: module, selection: selection, root: root, sdk: sdk); images.insert(worker.path) }
+            if workerIDs.contains(moduleID) { try verifyWorker(worker, module: module, selection: selection, root: root, sdk: sdk); images.insert(worker.standardizedFileURL.path) }
             let libraries = module["nativeLibraries"] as? [[String: Any]] ?? [], appResources = module["appResources"] as? [[String: Any]] ?? []
             var expected = Set(["module.json"])
             for library in libraries {
                 let path = "native/" + (try string(library["filename"])); expected.insert(path)
-                let binary = moduleDir.appendingPathComponent(path); try regular(binary); images.insert(binary.path)
+                let binary = moduleDir.appendingPathComponent(path); try regular(binary); images.insert(binary.standardizedFileURL.path)
                 let supported = module["supportedBuild"] as? [String: Any] ?? [:]
                 let arches = library["architectures"] as? [String] ?? (supported["architecture"] as? String).map { [$0] } ?? []
                 try architectures(binary, arches)
@@ -224,7 +224,7 @@ enum BuildVerify {
         }
         if !warpModules.isEmpty {
             let binary = backend.appendingPathComponent("core/native/libMGTTimeWarp.dylib")
-            try regular(binary); images.insert(binary.path)
+            try regular(binary); images.insert(binary.standardizedFileURL.path)
             try equalFile(root.appendingPathComponent("Native/ProcessTimeWarp/vendor/fishhook/LICENSE"), backend.appendingPathComponent("core/native/LICENSE.fishhook"))
             let arches = Array(Set(warpModules.compactMap { ($0["supportedBuild"] as? [String: Any])?["architecture"] as? String }))
             try architectures(binary, arches)
@@ -236,7 +236,7 @@ enum BuildVerify {
             if python { try check(!["py", "pyc", "pyo", "pyw", "pyz", "pyzw"].contains(path.pathExtension.lowercased()) && matches(rel, pythonPattern).isEmpty, "Unexpected Python payload: \(rel)") }
             if lldb { try check(try matches(rel, lldbPattern).isEmpty, "Unexpected LLDB payload: \(rel)") }
             if (python || lldb), try attrs(path)[.type] as? FileAttributeType == .typeRegular, let shape = try machoShape(path) {
-                try verifyLinkage(path, shape: shape, python: python, lldb: lldb); images.remove(path.path)
+                try verifyLinkage(path, shape: shape, python: python, lldb: lldb); images.remove(path.standardizedFileURL.path)
             }
         }
         if python || lldb { try check(images.isEmpty, "Expected Mach-O images missing: \(images)") }
