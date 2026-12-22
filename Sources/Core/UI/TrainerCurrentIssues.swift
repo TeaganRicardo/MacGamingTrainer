@@ -61,29 +61,20 @@ package struct TrainerCurrentIssuesEntry: View {
     }
 
     package var body: some View {
-        // A transparent group takes no stack spacing while empty and still
-        // observes the issues resolving.
-        Group {
-            if !issues.isEmpty {
-                Button(action: onShowDetails) {
-                    Label(localization.localized("host.feedback.currentIssues"), trainerIcon: TrainerSemanticIcon.Tool.currentIssues)
-                        .font(.callout)
-                }
-                .popover(isPresented: Binding(
-                    get: { detailsPresented },
-                    set: { if !$0 { onCloseDetails() } }
-                )) {
-                    TrainerFeedbackDetails(issues: issues, onOpenLog: onOpenLog, onClose: onCloseDetails)
-                }
-                .background {
-                    TrainerGamePageVisibilityObserver { visible in
-                        if !visible { onCloseDetails() }
-                    }
-                }
-            }
+        Button(action: onShowDetails) {
+            Label(localization.localized("host.feedback.currentIssues"), trainerIcon: TrainerSemanticIcon.Tool.currentIssues)
+                .font(.callout)
         }
-        .onChange(of: issues) { _, issues in
-            if issues.isEmpty { onCloseDetails() }
+        .popover(isPresented: Binding(
+            get: { detailsPresented },
+            set: { if !$0 { onCloseDetails() } }
+        )) {
+            TrainerFeedbackDetails(issues: issues, onOpenLog: onOpenLog, onClose: onCloseDetails)
+        }
+        .background {
+            TrainerGamePageVisibilityObserver { visible in
+                if !visible { onCloseDetails() }
+            }
         }
     }
 }
@@ -144,22 +135,35 @@ package struct TrainerHostOperationFeedback: View {
     }
 }
 
-package struct TrainerHostSidebarIssuesEntry: View {
+/// Keep the observer mounted when issues resolve without leaving an empty
+/// child in the section stack's spacing calculation.
+struct TrainerHostSidebarSectionStack<Sections: View>: View {
     @ObservedObject var feedback: TrainerFeedbackCenter
     let diagnostics: TrainerDiagnosticsService
+    let sections: Sections
 
-    package init(feedback: TrainerFeedbackCenter, diagnostics: TrainerDiagnosticsService) {
+    init(feedback: TrainerFeedbackCenter, diagnostics: TrainerDiagnosticsService, @ViewBuilder sections: () -> Sections) {
         self.feedback = feedback
         self.diagnostics = diagnostics
+        self.sections = sections()
     }
 
-    package var body: some View {
-        TrainerCurrentIssuesEntry(
-            issues: feedback.currentIssues,
-            detailsPresented: feedback.detailsPresented,
-            onShowDetails: { feedback.showDetails() },
-            onCloseDetails: feedback.closeDetails,
-            onOpenLog: diagnostics.openLog
-        )
+    var body: some View {
+        let issues = feedback.currentIssues
+        VStack(alignment: .leading, spacing: 4) {
+            sections
+            if !issues.isEmpty {
+                TrainerCurrentIssuesEntry(
+                    issues: issues,
+                    detailsPresented: feedback.detailsPresented,
+                    onShowDetails: { feedback.showDetails() },
+                    onCloseDetails: feedback.closeDetails,
+                    onOpenLog: diagnostics.openLog
+                )
+            }
+        }
+        .onChange(of: issues) { _, issues in
+            if issues.isEmpty, feedback.detailsPresented { feedback.closeDetails() }
+        }
     }
 }

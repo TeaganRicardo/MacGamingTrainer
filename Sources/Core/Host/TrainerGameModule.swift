@@ -32,15 +32,45 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
 }
 
 package struct TrainerGamePresentation: Hashable {
-    let sidebarIcon: NSImage?
+    static let sidebarIconSize: CGFloat = 24
+    private let sidebarIcon: NSImage?
+    private let retinaPixelArtIcon: NSImage?
 
     package init() {
         sidebarIcon = nil
+        retinaPixelArtIcon = nil
     }
 
-    package init(moduleID: String, sidebarIconResource: String) {
-        sidebarIcon = TrainerModuleResources.url(moduleID: moduleID, relativePath: sidebarIconResource)
+    package init(moduleID: String, sidebarIconResource: String, sidebarIconIsPixelArt: Bool = false) {
+        let original = TrainerModuleResources.url(moduleID: moduleID, relativePath: sidebarIconResource)
             .flatMap { NSImage(contentsOf: $0) }
+        // Image.interpolation(.none) still lets SwiftUI downsample the ICNS
+        // representation. Draw pixel art at the sidebar's two native sizes once.
+        if sidebarIconIsPixelArt,
+           let source = original?.representations.compactMap({ $0 as? NSBitmapImageRep })
+            .min(by: { $0.pixelsWide < $1.pixelsWide })?.cgImage {
+            sidebarIcon = Self.pixelArtIcon(source, scale: 1) ?? original
+            retinaPixelArtIcon = Self.pixelArtIcon(source, scale: 2)
+        } else {
+            sidebarIcon = original
+            retinaPixelArtIcon = nil
+        }
+    }
+
+    func sidebarIcon(displayScale: CGFloat) -> NSImage? {
+        displayScale >= 2 ? retinaPixelArtIcon ?? sidebarIcon : sidebarIcon
+    }
+
+    private static func pixelArtIcon(_ source: CGImage, scale: Int) -> NSImage? {
+        let pixels = Int(sidebarIconSize) * scale
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let drawing = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        drawing.interpolationQuality = .none
+        drawing.draw(source, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+        let size = NSSize(width: sidebarIconSize, height: sidebarIconSize)
+        return drawing.makeImage().map { NSImage(cgImage: $0, size: size) }
     }
 }
 
