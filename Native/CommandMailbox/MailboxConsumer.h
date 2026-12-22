@@ -15,6 +15,9 @@
 #ifndef MGT_MAILBOX_CONSUMER_H
 #define MGT_MAILBOX_CONSUMER_H
 #include "MailboxProtocol.h"
+#if defined(MGT_MAILBOX_HAS_RECEIPT_RING) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+#include "Owned/OwnedReceiptRing.h"
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -48,6 +51,20 @@ static int active_wake_fd = -1;
 static int in_pump;
 static int installing;
 static _Atomic int process_tainted = 0;
+#if defined(MGT_MAILBOX_HAS_RECEIPT_RING) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+static MGTOwnedReceiptRing mgt_receipt_ring = MGT_OWNED_RECEIPT_RING_INITIALIZER;
+
+static MGTOwnedMailboxObservation mgtMailboxQueryReceipt(
+    uint64_t hi, uint64_t lo, uint64_t sequence,
+    const void *request_id, size_t request_id_length,
+    void *bytes, size_t capacity) {
+    if (atomic_load_explicit(&process_tainted, memory_order_acquire) != 0) {
+        return (MGTOwnedMailboxObservation){ .verdict = MGT_OWNED_IN_FLIGHT_OR_UNKNOWN };
+    }
+    return mgt_owned_ring_query(&mgt_receipt_ring, hi, lo, sequence,
+                                request_id, request_id_length, bytes, capacity);
+}
+#endif
 
 #if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
 #include <sys/socket.h>
@@ -176,11 +193,20 @@ static int canRetireLease(char *output, size_t capacity) {
             || (slot->outcome == MGT_MAILBOX_ERROR && mgtMailboxStatusProvesUnevaluated(slot->status)))) {
         /* These receipts prove the source was never evaluated. Closed/dead
          * ownership makes their non-atomic fields stable, even without ACK. */
+#if defined(MGT_MAILBOX_HAS_RECEIPT_RING) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+        (void)mgt_owned_ring_record_outcome(
+            &mgt_receipt_ring, active_lease.hi, active_lease.lo, slot->sequence,
+            NULL, 0, slot->outcome, slot->status, NULL, 0,
+            slot->outcome == MGT_MAILBOX_ERROR && slot->status != 0);
+#endif
         mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
         return 0;
     }
     if (state != MGT_MAILBOX_IDLE) {
         process_tainted = 1;
+#if defined(MGT_MAILBOX_HAS_RECEIPT_RING) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+        mgt_owned_ring_taint(&mgt_receipt_ring);
+#endif
         mgt_mailbox_poison(slot, active_lease.hi, active_lease.lo);
         return failure(output, capacity, INSTALL_RESTART_REQUIRED,
                        "The previous mailbox has an unacknowledged or unfinished command");
@@ -197,7 +223,20 @@ static void finishRequest(MailboxLease *lease, const MGTMailboxRequest *request,
         request->sequence, outcome, status, result, length, mgt_mailbox_monotonic_ns() - started);
     if (completed != MGT_MAILBOX_OK || (mgt_mailbox_flags(lease->slot) & MGT_MAILBOX_POISONED_FLAG)) {
         process_tainted = 1;
+#if defined(MGT_MAILBOX_HAS_RECEIPT_RING) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+        mgt_owned_ring_taint(&mgt_receipt_ring);
+#endif
         mgt_mailbox_poison(lease->slot, lease->hi, lease->lo);
+    } else {
+#if defined(MGT_MAILBOX_HAS_RECEIPT_RING) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+        if (mgt_owned_ring_record_outcome(
+                &mgt_receipt_ring, lease->hi, lease->lo, request->sequence,
+                NULL, 0, outcome, status, result, length,
+                outcome == MGT_MAILBOX_ERROR && status != 0) == MGT_OWNED_IN_FLIGHT_OR_UNKNOWN) {
+            process_tainted = 1;
+            mgt_mailbox_poison(lease->slot, lease->hi, lease->lo);
+        }
+#endif
     }
     mgtMailboxSignalWake();
 }
@@ -238,6 +277,9 @@ __attribute__((used, noinline)) static void mgtCommandMailboxPump(void) {
     if (claimed != MGT_MAILBOX_OK) {
         if (claimed == MGT_MAILBOX_INVALID || claimed == MGT_MAILBOX_STALE) {
             process_tainted = 1;
+#if defined(MGT_MAILBOX_HAS_RECEIPT_RING) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+            mgt_owned_ring_taint(&mgt_receipt_ring);
+#endif
             mgt_mailbox_poison(slot, lease->hi, lease->lo);
         }
         return;

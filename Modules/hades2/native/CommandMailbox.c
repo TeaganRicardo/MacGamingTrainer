@@ -22,6 +22,7 @@
 #include <time.h>
 #include "ProcessTimeWarpIdentity.h"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
+#define MGT_MAILBOX_HAS_RECEIPT_RING 1
 #define MGT_MAILBOX_HAS_CONTROL 1
 #define MGT_MAILBOX_CONTROL_ON_LISTENER 1
 #endif

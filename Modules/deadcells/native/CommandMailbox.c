@@ -40,6 +40,7 @@
 #include <libkern/OSCacheControl.h>
 #include <mach-o/dyld.h>
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
+#define MGT_MAILBOX_HAS_RECEIPT_RING 1
 #define MGT_MAILBOX_HAS_CONTROL 1
 #endif
 #include "DirectOverlayABI.h"

@@ -91,7 +91,7 @@ static void mgtRdvCloseFds(int fd0, int fd1) {
     if (fd1 >= 0) close(fd1);
 }
 
-#if defined(MGT_MAILBOX_HAS_CONTROL)
+#if defined(MGT_MAILBOX_HAS_CONTROL) || defined(MGT_MAILBOX_HAS_RECEIPT_RING)
 static int mgtRdvReadExact(int fd, void *buffer, size_t size) {
     uint8_t *cursor = buffer;
     size_t received = 0;
@@ -335,9 +335,13 @@ static void mgtRdvHandleClient(int client_fd) {
     MGTMailboxRdvRequest req;
     int fd0 = -1, fd1 = -1, nfds = 0;
     if (!mgtRdvRecvHeaderAndFds(client_fd, &req, &fd0, &fd1, &nfds)) return;
+    uint32_t max_payload = req.opcode == MGT_RDV_QUERY_RECEIPT
+        ? MGT_RDV_MAX_RECEIPT_QUERY : MGT_RDV_MAX_PAYLOAD;
     if (req.magic != MGT_RDV_MAGIC || req.version != MGT_RDV_VERSION
-        || req.reserved || req.payload_len > MGT_RDV_MAX_PAYLOAD
-        || (req.opcode != MGT_RDV_CONTROL && (req.subop || req.payload_len))) {
+        || req.reserved || req.payload_len > max_payload
+        || (req.opcode != MGT_RDV_CONTROL && req.opcode != MGT_RDV_QUERY_RECEIPT
+            && (req.subop || req.payload_len))
+        || (req.opcode == MGT_RDV_QUERY_RECEIPT && req.subop != 0)) {
         mgtRdvCloseFds(fd0, fd1);
         mgtRdvSendReply(client_fd, MGT_RDV_FAILURE, 0, 0.0, "Invalid rendezvous request header");
         return;
@@ -381,6 +385,52 @@ static void mgtRdvHandleClient(int client_fd) {
                                             &value, &speed, diag, sizeof(diag));
 #endif
         mgtRdvSendReply(client_fd, status, value, speed, diag);
+        return;
+    }
+#endif
+#if defined(MGT_MAILBOX_HAS_RECEIPT_RING)
+    if (req.opcode == MGT_RDV_QUERY_RECEIPT && nfds == 0) {
+        if (req.payload_len < sizeof(MGTMailboxRdvReceiptQuery) || (req.hi == 0 && req.lo == 0)) {
+            mgtRdvSendReply(client_fd, MGT_RDV_FAILURE, 0, 0.0, "Invalid receipt query payload");
+            return;
+        }
+        uint8_t qbuf[MGT_RDV_MAX_RECEIPT_QUERY];
+        if (!mgtRdvReadExact(client_fd, qbuf, req.payload_len)) return;
+        MGTMailboxRdvReceiptQuery query;
+        memcpy(&query, qbuf, sizeof(query));
+        if (query.sequence == 0 || query.request_id_len > MGT_OWNED_REQUEST_ID_CAPACITY
+            || query.start_token_len > MGT_OWNED_LIFETIME_CAPACITY
+            || sizeof(query) + query.request_id_len + query.start_token_len != req.payload_len) {
+            mgtRdvSendReply(client_fd, MGT_RDV_FAILURE, 0, 0.0, "Invalid receipt query bounds");
+            return;
+        }
+        static pthread_mutex_t mgt_rdv_receipt_lock = PTHREAD_MUTEX_INITIALIZER;
+        static unsigned char mgt_rdv_receipt_buf[MGT_OWNED_RESULT_CAPACITY];
+        pthread_mutex_lock(&mgt_rdv_receipt_lock);
+        MGTOwnedMailboxObservation obs = mgtMailboxQueryReceipt(
+            req.hi, req.lo, query.sequence,
+            query.request_id_len ? qbuf + sizeof(query) : NULL, query.request_id_len,
+            mgt_rdv_receipt_buf, sizeof(mgt_rdv_receipt_buf));
+        MGTMailboxRdvResponse response;
+        memset(&response, 0, sizeof(response));
+        response.magic = MGT_RDV_MAGIC;
+        response.version = MGT_RDV_VERSION;
+        response.status = MGT_RDV_OK;
+        if (mgtMailboxIsReady()) response.flags |= MGT_RDV_RESP_READY;
+        if (process_tainted) response.flags |= MGT_RDV_RESP_TAINTED;
+        response.u32_value = (uint32_t)obs.verdict;
+        memcpy(response.dylib_uuid, mgt_rdv_self_uuid, sizeof(response.dylib_uuid));
+        memcpy(response.game_uuid, mgt_rdv_game_uuid, sizeof(response.game_uuid));
+        MGTMailboxRdvReceiptReply rhdr = {
+            .receipt_status = obs.status,
+            .receipt_len = (uint32_t)obs.length
+        };
+        if (mgtRdvWriteExact(client_fd, &response, sizeof(response))
+            && mgtRdvWriteExact(client_fd, &rhdr, sizeof(rhdr))
+            && obs.length > 0) {
+            (void)mgtRdvWriteExact(client_fd, mgt_rdv_receipt_buf, obs.length);
+        }
+        pthread_mutex_unlock(&mgt_rdv_receipt_lock);
         return;
     }
 #endif

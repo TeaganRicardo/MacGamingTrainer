@@ -7,6 +7,7 @@
 
 #define MGT_MAILBOX_IMAGE_NAME "DAVE THE DIVER"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
+#define MGT_MAILBOX_HAS_RECEIPT_RING 1
 typedef struct {
     MGTMailboxSlot *slot;
     uint64_t hi, lo;

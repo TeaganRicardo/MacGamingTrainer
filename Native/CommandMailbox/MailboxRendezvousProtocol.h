@@ -4,14 +4,16 @@
 #include "MailboxProtocol.h"
 
 #define MGT_RDV_MAGIC UINT32_C(0x4d475452)
-#define MGT_RDV_VERSION UINT32_C(1)
+#define MGT_RDV_VERSION UINT32_C(2)
 #define MGT_RDV_MAX_DIAG 1024u
 #define MGT_RDV_MAX_PAYLOAD 24u
+#define MGT_RDV_MAX_RECEIPT_QUERY 1040u /* 16-byte header + 512 request_id + 512 start_token */
 
 enum {
     MGT_RDV_PING = 1u,
     MGT_RDV_INSTALL_SLOT = 2u,
-    MGT_RDV_CONTROL = 3u
+    MGT_RDV_CONTROL = 3u,
+    MGT_RDV_QUERY_RECEIPT = 4u
 };
 
 enum {
@@ -53,7 +55,20 @@ typedef struct {
     uint8_t game_uuid[16];
 } MGTMailboxRdvResponse;
 
+typedef struct {
+    uint64_t sequence;
+    uint32_t request_id_len;
+    uint32_t start_token_len;
+} MGTMailboxRdvReceiptQuery;
+
+typedef struct {
+    int32_t receipt_status;
+    uint32_t receipt_len;
+} MGTMailboxRdvReceiptReply;
+
 _Static_assert(sizeof(MGTMailboxRdvRequest) == 72, "Rendezvous request ABI mismatch");
 _Static_assert(sizeof(MGTMailboxRdvResponse) == 64, "Rendezvous response ABI mismatch");
+_Static_assert(sizeof(MGTMailboxRdvReceiptQuery) == 16, "Receipt query ABI mismatch");
+_Static_assert(sizeof(MGTMailboxRdvReceiptReply) == 8, "Receipt reply ABI mismatch");
 
 #endif

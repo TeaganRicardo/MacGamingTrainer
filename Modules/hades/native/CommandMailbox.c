@@ -16,6 +16,7 @@
 #include <dlfcn.h>
 #include <sys/event.h>
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
+#define MGT_MAILBOX_HAS_RECEIPT_RING 1
 #define MGT_MAILBOX_HAS_CONTROL 1
 #endif
 typedef struct lua_State lua_State;

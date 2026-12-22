@@ -23,6 +23,11 @@ def run() -> None:
         subprocess.run([cc, *strict, "-I", NATIVE, FIXTURES / "concurrency.c", native, "-o", c_test],
                        check=True, timeout=60)
         subprocess.run([c_test], check=True, timeout=15)
+        v2_test = work / "receipt_protocol_v2"
+        subprocess.run([cc, *strict, "-I", ROOT / "Native/CommandMailbox",
+                        FIXTURES / "receipt_protocol_v2.c", native, "-o", v2_test],
+                       check=True, timeout=60)
+        subprocess.run([v2_test], check=True, timeout=15)
         state = ROOT / "Sources/Backend/State"
         swift_test = work / "recovery"
         subprocess.run([

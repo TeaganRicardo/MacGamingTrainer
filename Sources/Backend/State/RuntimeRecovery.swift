@@ -291,6 +291,50 @@ final class RuntimeRecoveryJournal {
         return observed
     }
 
+    /// Opt-in settlement of a single pending .unknown row from a deterministic
+    /// native receipt verdict. Defaults to false (read-only observation only).
+    /// .inFlightOrUnknown strictly stays fenced.
+    func settleOwnedMailboxReceipt(
+        _ lifetime: ProcessLifetime,
+        requestID: String,
+        allowDeterministicSettlement: Bool = false,
+        query: (OwnedMailboxReceiptKey, ProcessLifetime) throws -> OwnedMailboxReceipt
+    ) throws -> OwnedMailboxReceipt {
+        let observed = try queryOwnedMailbox(lifetime, requestID: requestID, query: query)
+        guard allowDeterministicSettlement, observed != .inFlightOrUnknown,
+              let observedToken = lifetime.nativeReceiptStartToken else {
+            return observed
+        }
+        let receiptMetadata: [String: Any]
+        switch observed {
+        case .completedOK(let data):
+            receiptMetadata = ["verdict": "completed_ok", "status": 0, "length": data.count]
+        case .completedError(let status, let detail):
+            receiptMetadata = ["verdict": "completed_error", "status": Int(status), "length": detail.count]
+        case .notClaimedProven:
+            receiptMetadata = ["verdict": "not_claimed_proven", "status": 0, "length": 0]
+        case .inFlightOrUnknown:
+            return .inFlightOrUnknown
+        }
+        let settled = try locked {
+            guard var document = try read(), document.lifetime.pid == lifetime.pid,
+                  let storedToken = document.lifetime.nativeReceiptStartToken,
+                  storedToken.utf8.elementsEqual(observedToken.utf8) else { return false }
+            let indices = document.requests.indices.filter {
+                document.requests[$0].requestID?.utf8.elementsEqual(requestID.utf8) == true
+            }
+            guard indices.count == 1, let index = indices.first,
+                  document.requests[index].outcome == .unknown,
+                  document.requests[index].receipt == nil,
+                  document.requests[index].ownedMailbox != nil else { return false }
+            document.requests[index].outcome = .confirmed
+            document.requests[index].receipt = receiptMetadata
+            try write(document)
+            return true
+        }
+        return settled ? observed : .inFlightOrUnknown
+    }
+
     private func ownedRow(_ request: RecoveryRequest) throws -> (RecoveryDocument, Int)? {
         guard let data = try BackendFiles.read(path) else { return nil }
         if codec.exclusive {

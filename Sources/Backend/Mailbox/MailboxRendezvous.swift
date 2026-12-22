@@ -107,6 +107,75 @@ struct MailboxEndpoint {
         try exchange(opcode: UInt32(MGT_RDV_CONTROL), generation: generation, control: request, mutating: mutating)
     }
 
+    /// Read-only cross-process receipt query over rendezvous v2. Always fails
+    /// closed to .inFlightOrUnknown on version mismatch, taint, or I/O failure.
+    func queryReceipt(generation: (UInt64, UInt64), sequence: UInt64,
+                      requestID: String, startToken: String) -> OwnedMailboxReceipt {
+        let idBytes = Array(requestID.utf8)
+        let tokenBytes = Array(startToken.utf8)
+        guard (generation.0 != 0 || generation.1 != 0), sequence != 0,
+              idBytes.count <= 512, tokenBytes.count <= 512,
+              isCurrent() else {
+            return .inFlightOrUnknown
+        }
+        var header = MGTMailboxRdvReceiptQuery(
+            sequence: sequence,
+            request_id_len: UInt32(idBytes.count),
+            start_token_len: UInt32(tokenBytes.count)
+        )
+        var payload = withUnsafeBytes(of: &header) { Data($0) }
+        payload.append(contentsOf: idBytes)
+        payload.append(contentsOf: tokenBytes)
+        guard payload.count <= Int(MGT_RDV_MAX_RECEIPT_QUERY) else {
+            return .inFlightOrUnknown
+        }
+        var request = MGTMailboxRdvRequest()
+        request.magic = UInt32(MGTClientMagic)
+        request.version = UInt32(MGTClientVersion)
+        request.opcode = UInt32(MGT_RDV_QUERY_RECEIPT)
+        request.payload_len = UInt32(payload.count)
+        request.hi = generation.0
+        request.lo = generation.1
+        request.dylib_uuid = helper.uuid
+        request.game_uuid = game.uuid
+        var message = withUnsafeBytes(of: &request) { Data($0) }
+        message.append(payload)
+
+        do {
+            let socket = try RendezvousSocket(path: path, pid: pid)
+            guard isCurrent() else { return .inFlightOrUnknown }
+            try socket.send(message, descriptors: nil)
+            var response = MGTMailboxRdvResponse()
+            try withUnsafeMutableBytes(of: &response) { try socket.receive($0) }
+            guard response.magic == request.magic, response.version == request.version,
+                  response.status == MGT_RDV_OK,
+                  response.flags & UInt32(MGT_RDV_RESP_TAINTED) == 0,
+                  UUID(uuid: response.dylib_uuid) == helper, UUID(uuid: response.game_uuid) == game else {
+                return .inFlightOrUnknown
+            }
+            var rhdr = MGTMailboxRdvReceiptReply()
+            try withUnsafeMutableBytes(of: &rhdr) { try socket.receive($0) }
+            let length = Int(rhdr.receipt_len)
+            guard length <= Int(MGTClientResultCapacity) else { return .inFlightOrUnknown }
+            var body = Data(count: length)
+            if length > 0 {
+                try body.withUnsafeMutableBytes { try socket.receive($0) }
+            }
+            switch response.u32_value {
+            case 1 where rhdr.receipt_status == 0:
+                return .completedOK(body)
+            case 2 where rhdr.receipt_status != 0:
+                return .completedError(status: rhdr.receipt_status, detail: body)
+            case 3 where rhdr.receipt_status == 0 && length == 0:
+                return .notClaimedProven
+            default:
+                return .inFlightOrUnknown
+            }
+        } catch {
+            return .inFlightOrUnknown
+        }
+    }
+
     private func exchange(opcode: UInt32, generation: Generation = (0, 0), descriptors: (Int32, Int32)? = nil,
                           control: MailboxControl? = nil, mutating: Bool = false) throws -> MailboxReply {
         let payload = control?.payload ?? Data()
@@ -229,6 +298,24 @@ private final class RendezvousSocket {
             guard result > 0 else { throw POSIXError(.ECONNRESET) }
             offset += result
         }
+    }
+}
+/// Read-only cross-process receipt client backed by rendezvous v2.
+/// A reconnecting worker uses this to observe a prior request without replay.
+struct RendezvousReceiptClient {
+    let endpoint: MailboxEndpoint
+
+    func query(_ key: OwnedMailboxReceiptKey, _ lifetime: ProcessLifetime) -> OwnedMailboxReceipt {
+        guard let start = lifetime.nativeReceiptStartToken,
+              lifetime.pid == endpoint.pid else {
+            return .inFlightOrUnknown
+        }
+        return endpoint.queryReceipt(
+            generation: (key.generationHigh, key.generationLow),
+            sequence: key.sequence,
+            requestID: key.requestID,
+            startToken: start
+        )
     }
 }
 #endif

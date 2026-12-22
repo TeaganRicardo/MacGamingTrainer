@@ -68,7 +68,7 @@ RDV_TAINTED = _native_flag("MGT_RDV_RESP_TAINTED")
 # MGTMailboxRdvRequest / MGTMailboxRdvResponse, little-endian with no padding.
 RDV_REQUEST = struct.Struct("<6I2Q16s16s")
 RDV_RESPONSE = struct.Struct("<2Ii3Id16s16s")
-assert (RDV_MAGIC, RDV_VERSION, RDV_PING, RDV_FAILURE) == (0x4D475452, 1, 1, -1)
+assert (RDV_MAGIC, RDV_VERSION, RDV_PING, RDV_FAILURE) == (0x4D475452, 2, 1, -1)
 assert (RDV_REQUEST.size, RDV_RESPONSE.size) == (72, 64)
 assert re.search(r"sizeof\(MGTMailboxRdvRequest\) == 72", _PROTOCOL)
 assert re.search(r"sizeof\(MGTMailboxRdvResponse\) == 64", _PROTOCOL)
