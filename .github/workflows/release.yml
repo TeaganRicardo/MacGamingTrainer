@@ -46,11 +46,11 @@ jobs:
             done
           }
           check_release_build
-          ./build.sh --all
-          zip="MacGamingTrainer-$version-b$build-${GITHUB_SHA:0:8}.zip"
           verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
           trap 'rm -f "$verifier"' EXIT
           bash Tools/BuildSupport/compile.sh "$verifier"
+          MGT_BUILD_TOOL="$verifier" ./build.sh --all
+          zip="MacGamingTrainer-$version-b$build-${GITHUB_SHA:0:8}.zip"
           # Verify a fresh extraction of the ZIP; the release publishes this file unchanged.
           MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build all --archive "$zip" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
           shasum -a 256 "$zip" > "$zip.sha256"

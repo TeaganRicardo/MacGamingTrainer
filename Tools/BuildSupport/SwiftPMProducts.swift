@@ -3,7 +3,10 @@ import Foundation
 enum BuildProducts {
     static func run(_ command: String, _ args: [String]) throws -> Bool {
         guard command == "build-swiftpm-products" else { return false }
-        guard args.count == 2 else { throw BuildToolError("build-swiftpm-products MANIFEST CONTENTS") }
+        let workersOnly = args.count == 3 && args[2] == "--workers-only"
+        guard args.count == 2 || workersOnly else {
+            throw BuildToolError("build-swiftpm-products MANIFEST CONTENTS [--workers-only]")
+        }
         let selection = try BuildIO.json(args[0])
         let root = BuildIO.root
         let contents = URL(fileURLWithPath: args[1])
@@ -16,6 +19,7 @@ enum BuildProducts {
             throw BuildToolError("Invalid normalized build selection")
         }
         let ids = try BuildIO.strings(selection["moduleIDs"])
+        let workerIDs = try BuildIO.strings(selection["swiftWorkerIDs"])
         var targets: [String] = []
         for module in layout where module["role"] as? String != "app" { targets += try BuildIO.strings(module["sources"]) }
         for module in modules {
@@ -41,11 +45,19 @@ enum BuildProducts {
             let command = ["xcrun", "swift", "build", "--package-path", root.path, "--scratch-path", scratch.path,
                            "--manifest-cache", "none", "--configuration", "release", "--arch", arch, "--sdk", sdk,
                            "-Xswiftc", "-Xclang-linker", "-Xswiftc", "-isysroot" + sdk]
-            try BuildIO.run(command, env: env)
+            if workersOnly {
+                for id in workerIDs {
+                    try BuildIO.run(command + ["--product", id + "-worker"], env: env)
+                }
+            } else {
+                try BuildIO.run(command, env: env)
+            }
             directories.append(URL(fileURLWithPath: try BuildIO.run(command + ["--show-bin-path"], env: env, capture: true).trimmingCharacters(in: .whitespacesAndNewlines)))
         }
-        try assemble(contents.appendingPathComponent("MacOS/" + executable), directories.map { $0.appendingPathComponent("TrainerApp") })
-        for id in try BuildIO.strings(selection["swiftWorkerIDs"]) {
+        if !workersOnly {
+            try assemble(contents.appendingPathComponent("MacOS/" + executable), directories.map { $0.appendingPathComponent("TrainerApp") })
+        }
+        for id in workerIDs {
             try assemble(contents.appendingPathComponent("Helpers/" + id + "-worker"), directories.map { $0.appendingPathComponent(id + "-worker") })
         }
         return true

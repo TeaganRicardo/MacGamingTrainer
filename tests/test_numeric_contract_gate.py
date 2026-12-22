@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from textwrap import dedent
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -589,6 +590,9 @@ elif MODE == "verified":
     ]
     planned = runner("run_linux_checks.sh")
     assert planned.returncode == 0 and "PASS: Verify scheduled native numeric coverage" in planned.stdout, planned
+    path.write_text(mac_code.replace("# mgt-test: macos ", "# mgt-test: both ", 1))
+    check_failed_binding_bootstrap(root, tools, path, base_env)
+    path.write_text(mac_code)
     for mode in ("empty", "marker-only", "wrapper-only", "unrelated-child", "split-failure",
                  "child-fails", "wrong-journey", "missing-completion", "verified"):
         result = runner("run_macos_checks.sh", dict(base_env, NUMERIC_FIXTURE_MODE=mode))
@@ -606,6 +610,47 @@ elif MODE == "verified":
     stale = runner("run_macos_checks.sh", dict(base_env, NUMERIC_FIXTURE_MODE="verified"))
     assert stale.returncode == 1 and f"PASS: {path.relative_to(root)}" in stale.stdout, stale
     assert f"ERROR: {second.relative_to(root)} did not complete required native numeric journey" in stale.stderr, stale
+
+
+def check_failed_binding_bootstrap(root, tools, path, base_env):
+    """Execute the hosted step with a failed shared compile and a good isolated scope."""
+    job = root / "job"
+    job.mkdir()
+    (job / "linux-scope-lint.tsv").write_text("unbundled\tsuccess\n")
+    bin_dir = job / "bin"
+    bin_dir.mkdir()
+    jq = bin_dir / "jq"
+    jq.write_text(
+        "#!/bin/bash\n"
+        "IFS= read -r scope\n"
+        "[[ \"$*\" == '-er .[]' && \"$scope\" == '[\"unbundled\"]' ]] || exit 3\n"
+        "printf 'unbundled\\n'\n"
+    )
+    jq.chmod(0o755)
+    # A linker may leave a file behind even on failure. That file must not be
+    # reused by the scoped gates, and successful scoped checks can't mask it.
+    (tools / "compile_binding_tool.sh").write_text(
+        '[[ "$1" == --compile ]] || exit 3\n'
+        'printf "#!/bin/bash\\nexit 99\\n" > "$2"\n'
+        'chmod +x "$2"\n'
+        'exit 42\n'
+    )
+    for gate in ("generate_module_commands.sh", "validate_game_module.sh"):
+        (tools / gate).write_text('[[ "$MGT_BINDING_TOOL" == */binding-tool ]]\n')
+    workflow = (ROOT / ".github/workflows/linux-contracts.yml").read_text()
+    step = workflow.split("      - name: Run portable tests\n", 1)[1].split("\n      - name:", 1)[0]
+    body = dedent(step.split("        run: |\n", 1)[1])
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", body], cwd=root, capture_output=True, text=True,
+        env=dict(base_env, PATH=f"{bin_dir}{os.pathsep}{base_env['PATH']}", RUNNER_TEMP=str(job),
+                 LANE_SCOPES='["unbundled"]', GITHUB_STEP_SUMMARY=str(job / "summary")),
+    )
+    assert result.returncode == 1 and "Shared BindingGenerator compilation failed" in result.stdout, result
+    assert "PASS: Validate numeric declarations and generated bindings (unbundled)" in result.stdout, result
+    assert "PASS: Validate game module (unbundled)" in result.stdout, result
+    assert f"PASS: {path.relative_to(root)}" in result.stdout, result
+    assert "executed 1 of 1 scheduled (1 passed, 0 failed)" in result.stdout, result
+    assert not list(job.glob("mgt-binding-tool.*")), result
 
 
 def main():

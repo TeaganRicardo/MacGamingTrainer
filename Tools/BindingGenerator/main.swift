@@ -83,7 +83,7 @@ func publicMetadata(_ m: [String: Any]) throws -> String {
     return "{" + result.joined(separator: ", ") + "}"
 }
 let header = "// Generated from module manifests. Do not edit.\n"
-func binding(_ m: [String: Any]) throws -> String {
+func binding(_ m: [String: Any], swiftWorker: Bool = true) throws -> String {
     let f = m["frontend"] as? [String: Any] ?? [:], t = m["targetApplication"] as? [String: Any] ?? [:]
     let module = try text(f["moduleType"], "moduleType")
     return header + "import SwiftUI\nimport TrainerCore\n" + """
@@ -96,7 +96,7 @@ func binding(_ m: [String: Any]) throws -> String {
             targetExecutablePathSuffix: \(quote((t["executablePathSuffix"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines))),
             expectedHostProtocolVersion: \(MGTBuildManifest.hostProtocolVersion),
             expectedModuleProtocolVersion: \(try number(m["protocolVersion"], "protocolVersion")),
-            swiftWorker: true,
+            swiftWorker: \(swiftWorker),
             supportsSaveManagement: \(m["saveManagement"] is [String: Any])
         )
     }
@@ -265,7 +265,10 @@ func sharedSources(_ root: URL) throws -> [URL] {
         return $0
     }
 }
-func generate(root: URL, name: String, target: URL, games: [String]) throws -> [String: Data] {
+func generate(root: URL, name: String, target: URL, games: [String], scriptedFixturePeer: Bool = false) throws -> [String: Data] {
+    if scriptedFixturePeer && (name == "TrainerApp" || name == "TrainerBackendCore" || target.lastPathComponent == "worker" || !games.isEmpty) {
+        throw GenerationError("A scripted fixture peer requires a single frontend target")
+    }
     if name == "TrainerBackendCore" { return ["TrainerJSON.swift": try Data(contentsOf: root.appendingPathComponent("Sources/Core/Runtime/TrainerJSON.swift"))] }
     if name == "TrainerApp" {
         let m = try games.map { id in
@@ -277,7 +280,7 @@ func generate(root: URL, name: String, target: URL, games: [String]) throws -> [
     let module = target.deletingLastPathComponent(), manifest = try object(module.appendingPathComponent("module.json"))
     if target.lastPathComponent != "worker" {
         _ = try MGTBuildManifest.loadModule(root: root, id: module.lastPathComponent)
-        return ["GameBinding.generated.swift": Data(try binding(manifest).utf8)]
+        return ["GameBinding.generated.swift": Data(try binding(manifest, swiftWorker: !scriptedFixturePeer).utf8)]
     }
     _ = try MGTBuildManifest.publicMetadata(raw: manifest)
     let (enumName, contract) = try commands(module.appendingPathComponent("commands.json"), manifest: manifest)
@@ -337,9 +340,24 @@ do {
         }
         exit(0)
     }
-    guard args.count >= 5 else { throw GenerationError("Usage: BindingGenerator root destination target-name target-path [game ...]") }
+    if args.count >= 4, args[1] == "--fixture-layout" {
+        try FixtureLayout.run(root: URL(fileURLWithPath: args[2]), destination: args[3], ids: Array(args.dropFirst(4)))
+        exit(0)
+    }
+    guard args.count >= 5 else { throw GenerationError("Usage: BindingGenerator root destination target-name target-path [game ... | --scripted-fixture-peer]") }
     let root = URL(fileURLWithPath: args[1]).resolvingSymlinksInPath(), output = URL(fileURLWithPath: args[2])
-    let sources = try generate(root: root, name: args[3], target: URL(fileURLWithPath: args[4]).resolvingSymlinksInPath(), games: Array(args.dropFirst(5)))
+    let target = URL(fileURLWithPath: args[4]).resolvingSymlinksInPath()
+    let sources: [String: Data]
+    if args[3] == "--command-fixture" {
+        let manifest = try object(target.appendingPathComponent("module.json"))
+        let (name, contract) = try commands(target.appendingPathComponent("commands.json"), manifest: manifest)
+        sources = ["SelectedCommand.swift": Data((contract + "\ntypealias SelectedWorkerCommand = \(name)\n").utf8)]
+    } else {
+        let inputs = Array(args.dropFirst(5))
+        let scriptedFixturePeer = inputs == ["--scripted-fixture-peer"]
+        sources = try generate(root: root, name: args[3], target: target,
+                               games: scriptedFixturePeer ? [] : inputs, scriptedFixturePeer: scriptedFixturePeer)
+    }
     let fm = FileManager.default
     try fm.createDirectory(at: output, withIntermediateDirectories: true)
     for previous in try fm.contentsOfDirectory(at: output, includingPropertiesForKeys: nil) where previous.pathExtension == "swift" && sources[previous.lastPathComponent] == nil { try fm.removeItem(at: previous) }

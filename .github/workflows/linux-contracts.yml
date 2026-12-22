@@ -165,13 +165,29 @@ jobs:
             echo "::error::Missing or incomplete portable lint results for $LANE_SCOPES"
             exit 1
           fi
+          has_passing_scope=false
           for row in "${!scopes[@]}"; do
             prefix="${scopes[row]}"$'\t'
             case "${receipts[row]}" in
-              "$prefix"success|"$prefix"failure|"$prefix"checkout-failed) ;;
+              "$prefix"success) has_passing_scope=true ;;
+              "$prefix"failure|"$prefix"checkout-failed) ;;
               *) echo "::error::Invalid portable lint result for ${scopes[row]}"; exit 1 ;;
             esac
           done
+
+          bindings=
+          binding_failed=0
+          if [ "$has_passing_scope" = true ]; then
+            # Grouped checkouts are the same revision, compiler and environment.
+            bindings="$(mktemp "$RUNNER_TEMP/mgt-binding-tool.XXXXXXXX")"
+            trap '[ -z "$bindings" ] || rm -f "$bindings"' EXIT
+            if ! bash Tools/compile_binding_tool.sh --compile "$bindings" MGTCommandContract; then
+              echo "::error::Shared BindingGenerator compilation failed; running each scope for its own results."
+              binding_failed=1
+              rm -f "$bindings"
+              bindings=
+            fi
+          fi
 
           workers=1
           # Dedicated Core and one/two-module plans still use their own runners.
@@ -191,7 +207,7 @@ jobs:
                 continue
               fi
               started=$SECONDS
-              if (cd "$checkout" && GITHUB_WORKSPACE="$checkout" bash Tools/run_linux_checks.sh --scope "$scope") 2>&1 |
+              if (cd "$checkout" && MGT_BINDING_TOOL="$bindings" GITHUB_WORKSPACE="$checkout" bash Tools/run_linux_checks.sh --scope "$scope") 2>&1 |
                 sed -u "s/^/[$scope] /"; then
                 outcome=success
               else
@@ -203,16 +219,16 @@ jobs:
             return "$result"
           }
 
+          result="$binding_failed"
           if [ "$workers" -eq 1 ]; then
-            run_lane 0
+            run_lane 0 || result=1
           else
-            result=0
             run_lane 0 & first=$!
             run_lane 1 & second=$!
             wait "$first" || result=1
             wait "$second" || result=1
-            exit "$result"
           fi
+          exit "$result"
 
       - name: Assemble test evidence (report only)
         id: test-receipt

@@ -20,6 +20,8 @@ LANE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/mgt-lane-XXXXXX")" || exit 2
 trap 'rm -rf -- "$LANE_TMP"' EXIT
 export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
 mkdir -p "$HOME" || exit 2
+binding_tool="${MGT_BINDING_TOOL:-$LANE_TMP/binding-tool}"
+unset MGT_BINDING_TOOL
 
 failures=()
 receipt_checkout=
@@ -61,16 +63,16 @@ for path in json.load(sys.stdin)["sources"]:
 
 run "Compile host Python ($scope)" compile_host_python
 printf '%s\n' "$tests" > "$LANE_TMP/portable-numeric-plan"
-run "Validate numeric declarations and generated bindings ($scope)" bash Tools/generate_module_commands.sh \
+run "Validate numeric declarations and generated bindings ($scope)" env MGT_BINDING_TOOL="$binding_tool" bash Tools/generate_module_commands.sh \
   --check --scope "$scope" --require-portable-numeric --portable-plan "$LANE_TMP/portable-numeric-plan"
 run "Verify scheduled native numeric coverage ($scope)" bash Tools/test_platform.sh macos --scope "$scope" --native-numeric-coverage
 case "$scope" in
   all)
-    run "Validate game modules" bash Tools/validate_game_module.sh --all
+    run "Validate game modules" env MGT_BINDING_TOOL="$binding_tool" bash Tools/validate_game_module.sh --all
     ;;
   core) ;;
   *)
-    run "Validate game module ($scope)" bash Tools/validate_game_module.sh "$scope"
+    run "Validate game module ($scope)" env MGT_BINDING_TOOL="$binding_tool" bash Tools/validate_game_module.sh "$scope"
     ;;
 esac
 # An empty test list for an isolated scope is valid; full discovery above must find tests.

@@ -142,9 +142,9 @@ jobs:
           build_and_verify() {
             local selection="$1" archive="$2" build_log="$RUNNER_TEMP/app-build-$1.log"
             if [ "$selection" = all ]; then
-              ./build.sh | tee "$build_log"
+              MGT_BUILD_TOOL="$verifier" ./build.sh | tee "$build_log"
             else
-              ./build.sh "$selection" | tee "$build_log"
+              MGT_BUILD_TOOL="$verifier" ./build.sh "$selection" | tee "$build_log"
             fi
             grep -F "MGT_BUILD_TIMING mode=swiftpm selection=$selection phase=swift-optimized-frontend " "$build_log"
             # Verify a fresh extraction of the ZIP; the upload uses this file unchanged.
@@ -197,7 +197,7 @@ jobs:
           verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
           trap 'rm -f "$verifier"; echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           bash Tools/BuildSupport/compile.sh "$verifier"
-          ./build.sh "$MGT_DIAGNOSTIC_GAME" | tee "$RUNNER_TEMP/app-build.log"
+          MGT_BUILD_TOOL="$verifier" ./build.sh "$MGT_DIAGNOSTIC_GAME" | tee "$RUNNER_TEMP/app-build.log"
           grep -F "MGT_BUILD_TIMING mode=swiftpm selection=$MGT_DIAGNOSTIC_GAME phase=swift-optimized-frontend " "$RUNNER_TEMP/app-build.log"
           diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$MGT_DIAGNOSTIC_GAME.zip"
           MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
