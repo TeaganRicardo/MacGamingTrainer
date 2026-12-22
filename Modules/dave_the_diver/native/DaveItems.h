@@ -1,341 +1,231 @@
-#ifndef MGT_DAVE_ITEMS_H
-#define MGT_DAVE_ITEMS_H
+// Owned items on the loaded save. Changes go through the game's own methods.
+// Counts are read in place: a full inventory is hundreds of entries, too many
+// managed calls for one frame. The in-memory layout belongs to this build, so
+// nothing here runs unless the loaded GameAssembly is the verified one.
+static struct {
+    Class *ingredients, *seaPeople, *jungleIngredients;
+    Field *ingredientsLoaded;
+    size_t placeCounts, seaPeopleCount, jungleIngredientCount, jungleItemCount;
+    const Method *slotItem, *slotCount, *jungleTotal;
+    const Method *add[STORE_COUNT], *take[STORE_COUNT];
+} items;
 
-#include <ctype.h>
-#include <stdbool.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+// Dictionary<int or reference, reference>. A free entry has a negative hash.
+typedef struct { int32_t hash, next, id, high; Object *value; } TableEntry;
+_Static_assert(sizeof(TableEntry) == 24, "dictionary entry layout changed");
+typedef struct { const TableEntry *entries; int32_t count; } Table;
 
-// Structured JSON commands for Dave the Diver live item quantity editing.
-// Dispatched ahead of daveCommand() when request->source[0] == '{', keeping
-// the existing 12-byte (0xd9) scalar command path completely untouched.
-//
-// Runtime catalog note (v1.0.6.790.mac):
-//   DataManager.ItemBaseDataDic is Dictionary<int, DR.IItemBase> with 2119
-//   entries: 1181 genuine DR.Items and 938 heterogeneous subclasses (e.g.
-//   Mima_*_Mandoo_Name 1070001~1070008 and DR.RoeItem 1511xxx). Always verify
-//   il2cpp_object_get_class(obj) == DR.Items before reading DR.Items fields.
-
-typedef enum {
-    DAVE_ITEM_KIND_INVALID = 0,
-    DAVE_ITEM_KIND_INGREDIENT = 1,
-    DAVE_ITEM_KIND_ITEM = 2
-} DaveItemKind;
-
-typedef struct {
-    int32_t item_id;
-    DaveItemKind kind;
-    const char *group;
-    const char *text_id;
-    const char *name_en;
-    const char *name_zh;
-    int32_t count;
-    int32_t max_count;
-    bool is_use;
-} DaveItemEntry;
-
-typedef struct {
-    // Populate up to max_entries matching optional group/search filters.
-    // Returns number of written entries, or -1 if runtime data is not ready.
-    int (*listItems)(const char *group, const char *search,
-                     DaveItemEntry *out, int max_entries);
-    // Set live quantity for item_id/kind. Returns 0 on success, 1 if invalid,
-    // or -1 if runtime data is not ready.
-    int (*setItemCount)(int32_t item_id, DaveItemKind kind, int32_t count,
-                        int32_t *previous_out, int32_t *new_out);
-} DaveItemRuntime;
-
-static DaveItemRuntime daveItemRuntime;
-static _Thread_local bool daveInEditorWrite;
-
-static inline bool daveItemIsDRItems(const void *objClass, const void *drItemsClass) {
-    return objClass != NULL && drItemsClass != NULL && objClass == drItemsClass;
+static void peek(const void *base, size_t offset, void *out, size_t size) {
+    memcpy(out, (const uint8_t *)base + offset, size);
 }
 
-// When multiple ItemBaseDataDic rows map ItemDataID == Ingredient.TID,
-// prefer ItemType == 4 (ingredient display entry) over secondary mappings
-// such as ItemType == 18 (seahorse race).
-static inline bool daveItemPreferNameCandidate(bool hasCurrent, int32_t currentType, int32_t candidateType) {
-    if (!hasCurrent) return true;
-    return currentType != 4 && candidateType == 4;
+// Array length is at 0x18 and its first element at 0x20.
+static bool arrayFits(const void *array, int32_t count) {
+    uint64_t length;
+    peek(array, 0x18, &length, sizeof(length));
+    return count >= 0 && (uint64_t)count <= length;
 }
 
-// Source-group classification matching slice2_grouping_spec.json (v1.0.6.790.mac).
-static inline const char *daveIngredientGroup(int32_t ingType, bool isDlc, bool hasCropId, const char *textId) {
-    if (hasCropId) return "farm_crops";
-    if (ingType == 87) return "farm_feed";
-    if (ingType == 88) return "system_only";
-    if (ingType == 3) return isDlc ? "seasonings_and_spices_dlc" : "seasonings_and_spices_base";
-    if (ingType == 2) return isDlc ? "plants_and_vegetables_dlc" : "plants_and_vegetables_base";
-    if (ingType == 1) return isDlc ? "fish_special_dlc" : "fish_special_base";
-    if (isDlc && textId && strstr(textId, "Meat")) return "jungle_meat";
-    if (ingType == 0) return isDlc ? "fish_and_meat_dlc" : "fish_and_meat_base";
-    return "system_only";
-}
-
-static inline const char *daveExtraItemGroup(int32_t itemType, int32_t categoryType, bool isDlc) {
-    if (categoryType == 7) return "furniture_and_decor";
-    if (categoryType == 5 && isDlc) return "herbs_and_consumables_dlc";
-    if (categoryType == 4 && isDlc) return "jungle_insects_and_critters";
-    if (itemType == 20) return "mima_dumplings";
-    if (itemType == 17) return "seaweeds_and_corals";
-    if (itemType == 23) return "potions_and_bait";
-    if (itemType == 80 || categoryType == 6) return "farm_seeds_tools_and_supplies";
-    if (itemType == 7) return "charms_memory_and_misc_gear";
-    if (itemType == 1 || categoryType == 1) return "diving_loot_and_materials";
-    return "uncategorized_item";
-}
-
-static bool daveJsonSkipString(const char **cursor, const char *end) {
-    const char *p = *cursor;
-    if (p >= end || *p != '"') return false;
-    ++p;
-    while (p < end) {
-        if (*p == '\\') {
-            if (p + 1 >= end) return false;
-            p += 2;
-        } else if (*p == '"') {
-            *cursor = p + 1;
-            return true;
-        } else {
-            ++p;
-        }
-    }
-    return false;
-}
-
-static bool daveJsonDecodeStringToken(const char *start, const char *end, char *out, size_t cap) {
-    if (start >= end || *start != '"') return false;
-    const char *p = start + 1;
-    size_t i = 0;
-    while (p < end && *p != '"') {
-        char ch = *p++;
-        if (ch == '\\') {
-            if (p >= end) return false;
-            char esc = *p++;
-            switch (esc) {
-                case '"': ch = '"'; break;
-                case '\\': ch = '\\'; break;
-                case '/': ch = '/'; break;
-                case 'b': ch = '\b'; break;
-                case 'f': ch = '\f'; break;
-                case 'n': ch = '\n'; break;
-                case 'r': ch = '\r'; break;
-                case 't': ch = '\t'; break;
-                default: return false;
-            }
-        }
-        if (i + 1 >= cap) return false;
-        out[i++] = ch;
-    }
-    if (p >= end || *p != '"') return false;
-    out[i] = '\0';
+static bool openTable(Object *dictionary, Table *table) {
+    if (!dictionary) return false;
+    const uint8_t *entries;
+    peek(dictionary, 0x18, &entries, sizeof(entries));
+    peek(dictionary, 0x20, &table->count, sizeof(table->count));
+    table->entries = NULL;
+    if (!entries) return table->count == 0;
+    if (!arrayFits(entries, table->count)) return false;
+    table->entries = (const TableEntry *)(const void *)(entries + 0x20);
     return true;
 }
 
-// Scan only top-level keys of a JSON object, skipping string values and nested containers.
-static bool daveJsonFindKey(const char *json, size_t len, const char *key, const char **val_out) {
-    const char *p = json;
-    const char *end = json + len;
-    while (p < end && isspace((unsigned char)*p)) ++p;
-    if (p >= end || *p != '{') return false;
-    ++p;
+static bool usedEntry(const Table *table, int32_t index) {
+    return table->entries[index].hash >= 0 && table->entries[index].value;
+}
 
-    while (p < end) {
-        while (p < end && isspace((unsigned char)*p)) ++p;
-        if (p >= end || *p == '}') return false;
-        if (*p == ',') { ++p; continue; }
-        if (*p != '"') return false;
+static size_t offsetOf(Class *owner, const char *name, Class *type) {
+    Field *field = engine.field_get_offset ? typedField(owner, name, type) : NULL;
+    return field ? engine.field_get_offset(field) : 0;
+}
 
-        const char *keyStart = p;
-        if (!daveJsonSkipString(&p, end)) return false;
-        char candidate[64];
-        bool match = daveJsonDecodeStringToken(keyStart, p, candidate, sizeof(candidate))
-                     && strcmp(candidate, key) == 0;
+// The save object exists on the title screen too. Only a loaded one counts.
+static Object *loadedSave(void) {
+    const Activity *a = &gameAPI;
+    Object *system = existing(a->saveSystem);
+    return system && flag(system, a->gameLoaded, true) ? call(a->save, NULL, NULL) : NULL;
+}
 
-        while (p < end && isspace((unsigned char)*p)) ++p;
-        if (p >= end || *p != ':') return false;
-        ++p;
-        while (p < end && isspace((unsigned char)*p)) ++p;
-        if (p >= end) return false;
-
-        if (match) {
-            *val_out = p;
-            return true;
+static Object *storeTable(DaveStore store, Object *save) {
+    switch (store) {
+        case STORE_INGREDIENTS: {
+            Object *storage = existing(items.ingredients);
+            uint8_t loaded = 0;
+            if (!storage || !items.ingredientsLoaded || !items.placeCounts ||
+                !unpack(engine.field_get_value_object(items.ingredientsLoaded, storage), gameAPI.boolean, &loaded, 1) ||
+                !loaded) return NULL;
+            return member(storage, "m_Storage", NULL);
         }
-
-        // Skip value at top level.
-        if (*p == '"') {
-            if (!daveJsonSkipString(&p, end)) return false;
-        } else if (*p == '{' || *p == '[') {
-            int depth = 0;
-            do {
-                if (*p == '"') {
-                    if (!daveJsonSkipString(&p, end)) return false;
-                    continue;
-                }
-                if (*p == '{' || *p == '[') ++depth;
-                else if (*p == '}' || *p == ']') --depth;
-                ++p;
-            } while (p < end && depth > 0);
-            if (depth != 0) return false;
-        } else {
-            while (p < end && *p != ',' && *p != '}') ++p;
-        }
+        case STORE_INVENTORY:
+            return items.slotItem && items.slotCount ? member(save, "m_InventoryItemSlotData", NULL) : NULL;
+        case STORE_SEA_PEOPLE:
+            return items.seaPeopleCount ? member(existing(items.seaPeople), "mvInvenStorage", NULL) : NULL;
+        case STORE_JUNGLE_INGREDIENTS:
+            // The restaurant's working copy appears with the first jungle visit.
+            return items.jungleIngredientCount && existing(items.jungleIngredients)
+                ? member(member(save, "m_JDLCContents", NULL), "jungleIngredientsSave", NULL) : NULL;
+        case STORE_JUNGLE_ITEMS:
+            return items.jungleItemCount
+                ? member(member(save, "m_JDLCContents", NULL), "m_JungleVilInvenData", NULL) : NULL;
+        default: return NULL;
     }
-    return false;
 }
 
-static bool daveJsonReadString(const char *json, size_t len, const char *key, char *out, size_t cap) {
-    const char *v = NULL;
-    if (!daveJsonFindKey(json, len, key, &v) || *v != '"') return false;
-    return daveJsonDecodeStringToken(v, json + len, out, cap);
-}
-
-static bool daveJsonReadInt(const char *json, size_t len, const char *key, int32_t *out) {
-    const char *v = NULL;
-    if (!daveJsonFindKey(json, len, key, &v)) return false;
-    if (*v != '-' && !isdigit((unsigned char)*v)) return false;
-    char *after = NULL;
-    long parsed = strtol(v, &after, 10);
-    if (after == v || parsed < INT32_MIN || parsed > INT32_MAX) return false;
-    const char *end = json + len;
-    if (after < end && !isspace((unsigned char)*after) && *after != ',' && *after != '}') return false;
-    *out = (int32_t)parsed;
+static bool readEntry(DaveStore store, const TableEntry *entry, int32_t *id, int32_t *count) {
+    *id = entry->id;
+    if (store == STORE_INVENTORY)
+        return integerProperty(entry->value, items.slotItem, id) && integerProperty(entry->value, items.slotCount, count);
+    if (store == STORE_INGREDIENTS) {
+        // One count for each restaurant. Main is the storage the player sees.
+        const void *counts;
+        peek(entry->value, items.placeCounts, &counts, sizeof(counts));
+        if (!counts || gameAPI.main < 0 || !arrayFits(counts, gameAPI.main + 1)) return false;
+        peek(counts, 0x20 + 4 * (size_t)gameAPI.main, count, sizeof(*count));
+        return true;
+    }
+    peek(entry->value, store == STORE_SEA_PEOPLE ? items.seaPeopleCount :
+         store == STORE_JUNGLE_INGREDIENTS ? items.jungleIngredientCount : items.jungleItemCount, count, sizeof(*count));
     return true;
 }
 
-static bool daveJsonAppendEscaped(char *buf, size_t cap, size_t *pos, const char *text) {
-    if (!text) text = "";
-    for (const char *p = text; *p; ++p) {
-        unsigned char c = (unsigned char)*p;
-        if (c == '"' || c == '\\') {
-            if (*pos + 2 >= cap) return false;
-            buf[(*pos)++] = '\\';
-            buf[(*pos)++] = (char)c;
-        } else if (c < 0x20) {
-            if (*pos + 1 >= cap) return false;
-            buf[(*pos)++] = ' ';
-        } else {
-            if (*pos + 1 >= cap) return false;
-            buf[(*pos)++] = (char)c;
-        }
+// An item can fill several inventory slots. Report it once, with the total.
+static bool readStore(DaveStore store, Object *save, DaveStock *out, unsigned capacity, unsigned *used) {
+    Table table;
+    if (!openTable(storeTable(store, save), &table)) return false;
+    unsigned first = *used, next = first;
+    for (int32_t i = 0; i < table.count; ++i) {
+        int32_t id, count;
+        if (!usedEntry(&table, i)) continue;
+        if (!readEntry(store, &table.entries[i], &id, &count)) return false;
+        if (count <= 0) continue;
+        unsigned same = store == STORE_INVENTORY ? first : next;
+        while (same < next && out[same].id != id) ++same;
+        if (same < next) {
+            out[same].count = count > INT32_MAX - out[same].count ? INT32_MAX : out[same].count + count;
+        } else if (next < capacity) {
+            out[next++] = (DaveStock){(uint32_t)store, id, count};
+        } else return false;
+    }
+    *used = next;
+    return true;
+}
+
+static bool owned(DaveStore store, Object *save, int32_t wanted, int32_t *total) {
+    Table table;
+    if (!openTable(storeTable(store, save), &table)) return false;
+    *total = 0;
+    for (int32_t i = 0; i < table.count; ++i) {
+        int32_t id, count;
+        if (!usedEntry(&table, i)) continue;
+        if (store != STORE_INVENTORY && table.entries[i].id != wanted) continue;
+        if (!readEntry(store, &table.entries[i], &id, &count)) return false;
+        if (id == wanted && count > 0) *total = count > INT32_MAX - *total ? INT32_MAX : *total + count;
     }
     return true;
 }
 
-static int daveItemError(char *reply, size_t cap, size_t *out_len, const char *code) {
-    int n = snprintf(reply, cap, "{\"ok\":false,\"error\":\"%s\"}", code);
-    if (n < 0 || (size_t)n >= cap) return -1;
-    *out_len = (size_t)n;
-    return 0;
+static uint32_t readCounts(DaveStock *out, unsigned capacity, unsigned *count) {
+    *count = 0;
+    Object *save = verifiedAssembly && currentRoom() != NONE ? loadedSave() : NULL;
+    uint32_t stores = 0;
+    for (DaveStore store = 0; save && store < STORE_COUNT; ++store)
+        if (readStore(store, save, out, capacity, count)) stores |= 1u << store;
+    return stores;
 }
 
-static int daveItemCommand(const uint8_t *source, size_t length, char *reply, size_t capacity, size_t *out_length) {
-    if (!source || !reply || !out_length || capacity < 64 || length == 0 || length > 4096)
-        return -1;
-    char req[4097];
-    memcpy(req, source, length);
-    req[length] = '\0';
-
-    char cmd[32] = {0};
-    if (!daveJsonReadString(req, length, "cmd", cmd, sizeof(cmd)))
-        return daveItemError(reply, capacity, out_length, "invalid_request");
-
-    if (!strcmp(cmd, "list_items")) {
-        char group[64] = {0};
-        char search[128] = {0};
-        bool hasGroup = daveJsonReadString(req, length, "group", group, sizeof(group)) && group[0] != '\0';
-        bool hasSearch = daveJsonReadString(req, length, "search", search, sizeof(search)) && search[0] != '\0';
-        if (!daveItemRuntime.listItems)
-            return daveItemError(reply, capacity, out_length, "not_ready");
-
-        enum { MAX_LIST_ITEMS = 2048 };
-        DaveItemEntry *entries = calloc(MAX_LIST_ITEMS, sizeof(*entries));
-        if (!entries) return daveItemError(reply, capacity, out_length, "out_of_memory");
-        int count = daveItemRuntime.listItems(hasGroup ? group : NULL, hasSearch ? search : NULL,
-                                              entries, MAX_LIST_ITEMS);
-        if (count < 0) {
-            free(entries);
-            return daveItemError(reply, capacity, out_length, "not_ready");
-        }
-        const size_t footerReserve = sizeof("],\"truncated\":true}");
-        size_t pos = 0;
-        int head = snprintf(reply, capacity, "{\"ok\":true,\"items\":[");
-        if (head < 0 || (size_t)head + footerReserve > capacity) { free(entries); return -1; }
-        pos = (size_t)head;
-        bool truncated = false;
-        size_t bodyCap = capacity - footerReserve;
-        for (int i = 0; i < count; ++i) {
-            const DaveItemEntry *e = &entries[i];
-            const char *kind = e->kind == DAVE_ITEM_KIND_INGREDIENT ? "ingredient" : "item";
-            size_t saved = pos;
-            if (i > 0) {
-                if (pos + 1 > bodyCap) { pos = saved; truncated = true; break; }
-                reply[pos++] = ',';
-            }
-            int n = snprintf(reply + pos, bodyCap - pos,
-                             "{\"item_id\":%d,\"kind\":\"%s\",\"group\":\"",
-                             (int)e->item_id, kind);
-            if (n < 0 || pos + (size_t)n >= bodyCap) { pos = saved; truncated = true; break; }
-            pos += (size_t)n;
-            if (!daveJsonAppendEscaped(reply, bodyCap, &pos, e->group)) { pos = saved; truncated = true; break; }
-            n = snprintf(reply + pos, bodyCap - pos, "\",\"text_id\":\"");
-            if (n < 0 || pos + (size_t)n >= bodyCap) { pos = saved; truncated = true; break; }
-            pos += (size_t)n;
-            if (!daveJsonAppendEscaped(reply, bodyCap, &pos, e->text_id)) { pos = saved; truncated = true; break; }
-            n = snprintf(reply + pos, bodyCap - pos, "\",\"name_en\":\"");
-            if (n < 0 || pos + (size_t)n >= bodyCap) { pos = saved; truncated = true; break; }
-            pos += (size_t)n;
-            if (!daveJsonAppendEscaped(reply, bodyCap, &pos, e->name_en)) { pos = saved; truncated = true; break; }
-            n = snprintf(reply + pos, bodyCap - pos, "\",\"name_zh\":\"");
-            if (n < 0 || pos + (size_t)n >= bodyCap) { pos = saved; truncated = true; break; }
-            pos += (size_t)n;
-            if (!daveJsonAppendEscaped(reply, bodyCap, &pos, e->name_zh)) { pos = saved; truncated = true; break; }
-            n = snprintf(reply + pos, bodyCap - pos,
-                         "\",\"count\":%d,\"max_count\":%d,\"is_use\":%s}",
-                         (int)e->count, (int)e->max_count, e->is_use ? "true" : "false");
-            if (n < 0 || pos + (size_t)n >= bodyCap) { pos = saved; truncated = true; break; }
-            pos += (size_t)n;
-        }
-        free(entries);
-        int tail = truncated
-            ? snprintf(reply + pos, capacity - pos, "],\"truncated\":true}")
-            : snprintf(reply + pos, capacity - pos, "]}");
-        if (tail < 0 || pos + (size_t)tail >= capacity) return -1;
-        *out_length = pos + (size_t)tail;
-        return 0;
+static bool addItems(DaveStore store, Object *save, int32_t id, int32_t count) {
+    int32_t place = gameAPI.main;
+    bool no = false;
+    const Method *add = items.add[store];
+    switch (store) {
+        case STORE_INGREDIENTS: return invoke(add, existing(items.ingredients), (void *[]){&id, &count, &place});
+        case STORE_INVENTORY: return invoke(add, save, (void *[]){&id, &count, NULL});
+        case STORE_SEA_PEOPLE: return invoke(add, existing(items.seaPeople), (void *[]){&id, &count});
+        case STORE_JUNGLE_INGREDIENTS: return invoke(add, existing(items.jungleIngredients), (void *[]){&id, &count});
+        case STORE_JUNGLE_ITEMS:
+            return invoke(add, member(save, "m_JDLCContents", NULL), (void *[]){&id, &count, NULL, &no, &no, &no});
+        default: return false;
     }
-
-    if (!strcmp(cmd, "set_item_count")) {
-        int32_t itemId = 0, targetCount = 0;
-        char kindStr[24] = {0};
-        if (!daveJsonReadInt(req, length, "item_id", &itemId) || itemId <= 0 ||
-            !daveJsonReadInt(req, length, "count", &targetCount) || targetCount < 0 || targetCount > 999999 ||
-            !daveJsonReadString(req, length, "kind", kindStr, sizeof(kindStr)))
-            return daveItemError(reply, capacity, out_length, "invalid_request");
-        DaveItemKind kind = !strcmp(kindStr, "ingredient") ? DAVE_ITEM_KIND_INGREDIENT
-                          : !strcmp(kindStr, "item") ? DAVE_ITEM_KIND_ITEM
-                          : DAVE_ITEM_KIND_INVALID;
-        if (kind == DAVE_ITEM_KIND_INVALID)
-            return daveItemError(reply, capacity, out_length, "invalid_request");
-        if (!daveItemRuntime.setItemCount)
-            return daveItemError(reply, capacity, out_length, "not_ready");
-        int32_t prev = 0, applied = 0;
-        int rc = daveItemRuntime.setItemCount(itemId, kind, targetCount, &prev, &applied);
-        if (rc < 0) return daveItemError(reply, capacity, out_length, "not_ready");
-        if (rc > 0) return daveItemError(reply, capacity, out_length, "invalid_request");
-        int n = snprintf(reply, capacity,
-                         "{\"ok\":true,\"item_id\":%d,\"previous_count\":%d,\"new_count\":%d}",
-                         (int)itemId, (int)prev, (int)applied);
-        if (n < 0 || (size_t)n >= capacity) return -1;
-        *out_length = (size_t)n;
-        return 0;
-    }
-
-    return daveItemError(reply, capacity, out_length, "invalid_request");
 }
 
-#endif
+static bool takeItems(DaveStore store, Object *save, int32_t id, int32_t count) {
+    int32_t place = gameAPI.main;
+    bool yes = true, no = false;
+    const Method *take = items.take[store];
+    switch (store) {
+        case STORE_INGREDIENTS: return invoke(take, existing(items.ingredients), (void *[]){&id, &place, &count, &yes});
+        case STORE_INVENTORY: return invoke(take, save, (void *[]){&id, &count});
+        case STORE_SEA_PEOPLE: return invoke(take, existing(items.seaPeople), (void *[]){&id, &count});
+        case STORE_JUNGLE_INGREDIENTS:
+            return invoke(take, existing(items.jungleIngredients), (void *[]){&id, &count, &yes, &no});
+        case STORE_JUNGLE_ITEMS:
+            return invoke(take, member(save, "m_JDLCContents", NULL), (void *[]){&id, &count, &no});
+        default: return false;
+    }
+}
+
+// The game may stop short of the wanted count, for example at a stack limit.
+// Report what it kept instead of retrying.
+static int setStock(DaveStock wanted, int32_t *before, int32_t *after) {
+    DaveStore store = (DaveStore)wanted.store;
+    Object *save = verifiedAssembly && currentRoom() != NONE ? loadedSave() : NULL;
+    if (!save || !items.add[store] || !items.take[store] || !owned(store, save, wanted.id, before)) return 1;
+    *after = *before;
+    if (wanted.count == *before) return 0;
+    if (store == STORE_JUNGLE_INGREDIENTS) {
+        // A working copy that is behind the save would overwrite it.
+        int32_t working;
+        Object *box = call(items.jungleTotal, existing(items.jungleIngredients), (void *[]){&wanted.id});
+        if (!unpack(box, gameAPI.integer, &working, sizeof(working)) || working != *before) return 1;
+    }
+    bool done = wanted.count > *before ? addItems(store, save, wanted.id, wanted.count - *before)
+                                       : takeItems(store, save, wanted.id, *before - wanted.count);
+    if (loadedSave() != save || !owned(store, save, wanted.id, after) || !done) return -1;
+    return *after == *before ? 1 : 0;
+}
+
+static void bindItems(const Image *game, const Image *core) {
+    const Activity *a = &gameAPI;
+    Class *text = engine.class_from_name(core, "System", "String");
+    Class *action = engine.class_from_name(core, "System", "Action");
+    Class *save = engine.class_from_name(game, "", "SaveData");
+    Class *slot = engine.class_from_name(game, "", "InventoryItemSlotSave");
+    Class *ingredient = engine.class_from_name(game, "", "IngredientsData");
+    Class *seaPeople = engine.class_from_name(game, "", "MVInventoryItemData");
+    Class *jungle = engine.class_from_name(game, "JDLC", "SaveDataJungle");
+    Class *whole = a->integer, *check = a->boolean, *empty = a->empty;
+    if (!whole || !check || !empty || !text || !action) return;
+    items.ingredients = engine.class_from_name(game, "", "IngredientsStorage");
+    items.seaPeople = engine.class_from_name(game, "", "MVInventoryItemStorage");
+    items.jungleIngredients = engine.class_from_name(game, "JDLC", "JungleIngredientStorage");
+    items.ingredientsLoaded = typedField(items.ingredients, "m_IsLoaded", check);
+    Field *counts = ingredient ? engine.class_get_field_from_name(ingredient, "counts") : NULL;
+    items.placeCounts = a->places && counts && engine.field_get_offset ? engine.field_get_offset(counts) : 0;
+    items.seaPeopleCount = offsetOf(seaPeople, "count", whole);
+    items.jungleIngredientCount = offsetOf(engine.class_from_name(game, "JDLC", "JungleIngredientsSave"), "count", whole);
+    items.jungleItemCount = offsetOf(engine.class_from_name(game, "JDLC", "JungleInventorySlotSave"), "count", whole);
+    items.slotItem = method(slot, "get_ItemID", false, a->balance, NULL);
+    items.slotCount = method(slot, "get_TotalCount", false, a->balance, NULL);
+    items.jungleTotal = method(items.jungleIngredients, "GetIngredientsCount", false, whole, whole);
+#define FIND(owner, name, result, ...) \
+    signature(owner, name, false, result, sizeof((Class *[]){__VA_ARGS__}) / sizeof(Class *), (Class *[]){__VA_ARGS__})
+    items.add[STORE_INGREDIENTS] = FIND(items.ingredients, "AddIngredients", empty, whole, whole, a->place);
+    items.take[STORE_INGREDIENTS] = FIND(items.ingredients, "Decrease", whole, whole, a->place, whole, check);
+    items.add[STORE_INVENTORY] = FIND(save, "AddInventoryItemSaveData", text, whole, whole, action);
+    items.take[STORE_INVENTORY] = FIND(save, "RemoveInventoryItemSaveData", whole, whole, whole);
+    items.add[STORE_SEA_PEOPLE] = FIND(items.seaPeople, "Upsert", empty, whole, whole);
+    items.take[STORE_SEA_PEOPLE] = FIND(items.seaPeople, "Remove", empty, whole, whole);
+    items.add[STORE_JUNGLE_INGREDIENTS] = FIND(items.jungleIngredients, "AddIngredients", empty, whole, whole);
+    items.take[STORE_JUNGLE_INGREDIENTS] = FIND(items.jungleIngredients, "Decrease", whole, whole, whole, check, check);
+    items.add[STORE_JUNGLE_ITEMS] = FIND(jungle, "AddJungleVilItemSaveData", empty, whole, whole, text, check, check, check);
+    items.take[STORE_JUNGLE_ITEMS] = FIND(jungle, "RemoveJungleVilItemSaveData", whole, whole, whole, check);
+#undef FIND
+}

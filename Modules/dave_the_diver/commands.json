@@ -13,7 +13,10 @@
   {"name": "set_feature", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
   {"name": "set_lock", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
   {"name": "set_game_speed", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
-  {"name": "list_items", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "set_multiplier", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+  {"name": "observe_items", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "set_item_count", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
-  {"name": "slice3_action", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true}
+  {"name": "water_crops", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+  {"name": "ripen_crops", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+  {"name": "breed_fish", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true}
 ]

@@ -6,7 +6,6 @@ enum DaveValue: String, CaseIterable {
     case traps, depthBonus, hitGrace, breathTime, gameSpeed
     case carryCapacity, gold, bei, chefFlame, followers, wasabi, stamina, lootPrice, cargoPrice
     case research, trust, serving, likes, charm, tips, otherSales, battery, damageMultiplier, itemCount
-    case moneyMultiplier, itemMultiplier
 
     var isCoefficient: Bool {
         switch self {
@@ -25,6 +24,13 @@ enum DaveValue: String, CaseIterable {
     }
 }
 
+/// Gains earned in play. Each one is a switch with its own durable rate.
+enum DaveGain: String, CaseIterable {
+    case moneyMultiplier, itemMultiplier
+
+    var rateID: String { rawValue + "Rate" }
+}
+
 // Dave's scene editors share one set_value command. Keep the display basis
 // beside each field and pass the existing encoded unit to the worker.
 enum DaveWorkbenchPercent {
@@ -36,10 +42,6 @@ enum DaveWorkbenchPercent {
         case .gameSpeed: gameSpeed
         case .damageMultiplier:
             .init(.relativeScale, encodedAs: .factor, basis: "damageWithBonuses", percent: 10...10000)
-        case .moneyMultiplier:
-            .init(.relativeScale, encodedAs: .factor, basis: "moneyGain", percent: 100...10000)
-        case .itemMultiplier:
-            .init(.relativeScale, encodedAs: .factor, basis: "itemGain", percent: 100...10000)
         case .swimSpeed:
             .init(.relativeScale, encodedAs: .factor, basis: "swimSpeed", percent: 10...500)
         case .breathTime:
@@ -56,6 +58,11 @@ enum DaveWorkbenchPercent {
                   percent: (active.contains("infiniteBattery") ? 0.01 : 0)...100)
         default: nil
         }
+    }
+
+    static func field(_ gain: DaveGain) -> TrainerPercentField {
+        .init(.relativeScale, encodedAs: .factor, basis: gain == .moneyMultiplier ? "moneyGain" : "itemGain",
+              percent: 100...10000, binding: .init(valueID: gain.rateID, toggleID: gain.rawValue))
     }
 
     static func encodedBounds(_ key: DaveValue, active: Set<String>) -> ClosedRange<Double> {

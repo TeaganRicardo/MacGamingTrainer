@@ -1,228 +1,117 @@
 import SwiftUI
 import TrainerCore
 
-enum DaveItemGroup: String, CaseIterable, Identifiable {
-    case farmCrops = "farm_crops"
-    case farmFeed = "farm_feed"
-    case seasoningsBase = "seasonings_and_spices_base"
-    case seasoningsDLC = "seasonings_and_spices_dlc"
-    case plantsBase = "plants_and_vegetables_base"
-    case plantsDLC = "plants_and_vegetables_dlc"
-    case herbsDLC = "herbs_and_consumables_dlc"
-    case seaweedsAndCorals = "seaweeds_and_corals"
-    case potionsAndBait = "potions_and_bait"
-    case farmSupplies = "farm_seeds_tools_and_supplies"
-    case divingLoot = "diving_loot_and_materials"
-    case fishAndMeatBase = "fish_and_meat_base"
-    case fishAndMeatDLC = "fish_and_meat_dlc"
-    case fishSpecialBase = "fish_special_base"
-    case fishSpecialDLC = "fish_special_dlc"
-    case jungleMeat = "jungle_meat"
-    case jungleCritters = "jungle_insects_and_critters"
-    case gearAndCharms = "charms_memory_and_misc_gear"
-    case furniture = "furniture_and_decor"
-    case mimaDumplings = "mima_dumplings"
-    case systemOnly = "system_only"
-    case uncategorized = "uncategorized_item"
-
-    var id: String { rawValue }
-    var localizationKey: String { "daveTheDiver.items.group.\(rawValue)" }
-}
-
-struct DaveLiveItem: Identifiable, Equatable {
-    let itemID: Int
-    let kind: String
-    let group: String
-    let textID: String
-    let nameEN: String
-    let nameZH: String
-    let count: Int
-    let maxCount: Int
-    let isUse: Bool
-
-    var id: String { "\(kind):\(itemID)" }
-
-    init?(dictionary: [String: Any]) {
-        guard let itemID = dictionary["item_id"] as? Int, itemID > 0,
-              let kind = dictionary["kind"] as? String, kind == "ingredient" || kind == "item",
-              let group = dictionary["group"] as? String,
-              let textID = dictionary["text_id"] as? String,
-              let count = dictionary["count"] as? Int,
-              let maxCount = dictionary["max_count"] as? Int else {
-            return nil
-        }
-        let nameEN = dictionary["name_en"] as? String ?? ""
-        let nameZH = dictionary["name_zh"] as? String ?? ""
-        let isUse = dictionary["is_use"] as? Bool ?? true
-        if kind == "ingredient" && !isUse { return nil }
-        if nameEN.isEmpty && nameZH.isEmpty && textID.isEmpty { return nil }
-        self.itemID = itemID
-        self.kind = kind
-        self.group = group
-        self.textID = textID
-        self.nameEN = nameEN
-        self.nameZH = nameZH
-        self.count = count
-        self.maxCount = maxCount
-        self.isUse = isUse
-    }
-
-    func displayName(for language: TrainerPresentationLanguage) -> String {
-        let preferred = language == .en ? nameEN : nameZH
-        if !preferred.isEmpty { return preferred }
-        let fallback = language == .en ? nameZH : nameEN
-        if !fallback.isEmpty { return fallback }
-        return textID.isEmpty ? "#\(itemID)" : textID
-    }
-
-    var groupTitleKey: String {
-        DaveItemGroup(rawValue: group)?.localizationKey ?? DaveItemGroup.uncategorized.localizationKey
-    }
-}
-
 struct DaveTheDiverItemsSection: View {
-    private enum EditField: Hashable {
-        case item
+    private enum Field: Hashable {
+        case rate(DaveGain), item(String)
+
+        var durable: Bool { if case .rate = self { true } else { false } }
     }
 
-    private struct ItemSnapshot: Equatable {
-        let id: String?
-        let count: Int?
-        let filteredIDs: [String]
-    }
-
-    let model: DaveTheDiverModel
+    @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @State private var focusedField: EditField?
-    @State private var drafts = TrainerObservedDrafts<EditField>()
-    @State private var selectedItemID = ""
+    let model: DaveTheDiverModel
+    @State private var focused: Field?
+    @State private var drafts = TrainerObservedDrafts<Field>()
+    @State private var selection = ""
 
     var body: some View {
         let section = DaveTheDiverGameModule.items
-        let editorEnabled = model.itemsUnavailableReason == nil && selectedItem != nil
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
-            TrainerSecondaryActionButton(
-                title: localization.string("daveTheDiver.items.refresh"),
-                enabled: model.itemsUnavailableReason == nil && !model.itemsLoading
-            ) {
-                model.loadItems()
+            VStack(spacing: 1) {
+                ForEach(DaveGain.allCases, id: \.self, content: gainRow)
+                TrainerCheatToggleRow(
+                    definition: DaveTheDiverCheats.keepMaterials, state: state(DaveTheDiverCheats.keepMaterials),
+                    shortcutText: model.shortcutText(DaveTheDiverCheats.keepMaterials.id)
+                ) { model.toggle(DaveTheDiverCheats.keepMaterials) }
             }
-            .accessibilityIdentifier("daveTheDiver.items.refresh")
-        } content: {
-            TrainerResourceEditor(
-                title: localization.string(section.titleKey),
-                icon: section.icon,
-                search: Bindable(model).itemSearchQuery,
-                selection: $selectedItemID,
-                amount: $drafts.binding(.item),
-                sections: itemSections,
-                enabled: editorEnabled,
-                preserveDisabledDraft: model.itemsLoading,
-                lock: nil,
-                searchPlaceholder: "host.resource.searchPlaceholder",
-                emptyLabel: "host.resource.noMatches",
-                itemLabel: { popupLabel($0).plainText },
-                popupItemLabel: popupLabel,
-                itemDescription: itemDescription,
-                onEditingChanged: TrainerTextField.editingTracker($focusedField, equals: .item),
-                onCommit: commit
-            )
-            .environment(\.trainerActionPause, model.hostActionPause)
-            .environment(\.trainerDraftGeneration, model.editGeneration)
-            .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
-            .trainerPanel()
+            .trainerShortcutBadgeLane((DaveGain.allCases.map(\.rawValue) + [DaveTheDiverCheats.keepMaterials.id])
+                .map { model.shortcutText($0) })
+            .trainerGroupedRows()
+            editor
         }
         .trainerSectionTarget(section.id)
-        .onChange(of: itemSnapshot, initial: true) { previous, current in
-            applyItemChanges(from: previous, to: current)
+        .onChange(of: matching.map(\.id), initial: true) { _, visible in
+            if !visible.contains(selection) { selection = visible.first ?? "" }
         }
-        .onChange(of: model.itemsUnavailableReason == nil, initial: true) { _, canLoad in
-            if canLoad && model.liveItems.isEmpty && !model.itemsLoading {
-                model.loadItems()
-            }
-        }
-        .onChange(of: model.editGeneration) { _, _ in
-            focusedField = nil
-            var restored = TrainerObservedDrafts<EditField>()
-            if model.connected {
-                restored[.item] = selectedItem.map { String($0.count) } ?? ""
-            }
-            if drafts != restored { drafts = restored }
-        }
+        .trainerObservedDrafts($drafts, observed: readings, focused: focused)
+        .trainerResetDrafts($drafts, focus: $focused, on: model.editGeneration, to: readings, preserving: \.durable)
     }
 
-    private var filtered: [DaveLiveItem] {
-        model.filteredLiveItems
+    private var catalog: DaveItem.Catalog? { try? DaveItem.shipped.get() }
+
+    private var matching: [DaveItem] { catalog?.items.filter { $0.matches(model.itemSearch) } ?? [] }
+
+    private var selected: DaveItem? { catalog?.items.first { $0.id == selection } }
+
+    private var readings: [Field: String] {
+        var result = [Field: String]()
+        for gain in DaveGain.allCases { result[.rate(gain)] = DaveWorkbenchPercent.field(gain).editable(model.rate(gain)) }
+        if let selected { result[.item(selected.id)] = model.itemCount(selected).map(String.init) ?? "" }
+        return result
     }
 
-    private var selectedItem: DaveLiveItem? {
-        guard model.connected, filtered.contains(where: { $0.id == selectedItemID }) else { return nil }
-        return model.liveItems.first { $0.id == selectedItemID }
+    private func state(_ feature: TrainerCheatDefinition) -> TrainerFeatureControlState {
+        model.featurePresentation(feature).trainerControlState(using: theme, localization: localization)
     }
 
-    private var itemSections: [TrainerPickerSection<DaveLiveItem>] {
-        guard model.connected else { return [] }
-        var grouped: [DaveItemGroup: [DaveLiveItem]] = [:]
-        for item in filtered {
-            let group = DaveItemGroup(rawValue: item.group) ?? .uncategorized
-            grouped[group, default: []].append(item)
-        }
-        return DaveItemGroup.allCases.enumerated().compactMap { index, group in
-            guard let items = grouped[group], !items.isEmpty else { return nil }
-            return TrainerPickerSection(
-                id: index,
-                title: localization.string(group.localizationKey),
-                items: items
-            )
-        }
+    private func gainRow(_ gain: DaveGain) -> some View {
+        let feature = DaveTheDiverCheats.gainToggles[gain]!
+        let field = DaveWorkbenchPercent.field(gain)
+        return TrainerCheatMultiplierRow(
+            definition: feature, valueDefinition: gain.rate, field: field, preset: 2, state: state(feature),
+            text: $drafts.binding(.rate(gain), default: field.editable(model.rate(gain))),
+            onCommit: { model.finishRate(gain, input: $0, localization: localization) },
+            onEditingChanged: TrainerTextField.editingTracker($focused, equals: .rate(gain)),
+            shortcutText: model.shortcutText(feature.id)
+        ) { model.toggle(feature) }
+        .environment(\.trainerUnavailableFieldHelp, model.featureReason(feature.id).map { localization.string($0) })
     }
 
-    private var itemSnapshot: ItemSnapshot {
-        ItemSnapshot(id: selectedItem?.id, count: selectedItem?.count, filteredIDs: filtered.map(\.id))
-    }
-
-    private var unavailableHelp: String? {
-        if let reason = model.itemsUnavailableReason {
-            return localization.string(reason.key)
-        }
-        if let reason = model.unavailableReason(.setItemCount) {
-            return localization.string(reason.key)
-        }
-        return nil
-    }
-
-    private func applyItemChanges(from previous: ItemSnapshot, to current: ItemSnapshot) {
-        if previous.id != current.id {
-            drafts[.item] = current.count.map(String.init) ?? ""
-        } else if previous.count != current.count {
-            drafts.observe(.item, value: current.count.map(String.init) ?? "", focused: focusedField)
-        }
-        if !current.filteredIDs.contains(selectedItemID) {
-            selectedItemID = current.filteredIDs.first ?? ""
-        }
-    }
-
-    private func popupLabel(_ item: DaveLiveItem) -> TrainerPopupLabel {
-        TrainerPopupLabel(primary: item.displayName(for: localization.language), mutedSuffixes: [" · \(item.count)"])
-    }
-
-    private func itemDescription(_ item: DaveLiveItem) -> String? {
-        "\(localization.string(item.groupTitleKey)) · #\(item.itemID) / \(item.maxCount)"
-    }
-
-    private func commit(_ completion: TrainerTextField.Completion) -> String {
+    private var editor: some View {
+        let item = selected
+        let issue = item.map(model.itemReason) ?? model.storageReason
         let generation = model.editGeneration
-        guard let item = selectedItem else { return "" }
-        let fallback = String(item.count)
-        let trimmed = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard completion.changed, generation == model.editGeneration,
-              model.itemsUnavailableReason == nil, model.unavailableReason(.setItemCount) == nil,
-              let count = Int(trimmed), (0...999999).contains(count) else {
-            return fallback
+        let field = Field.item(item?.id ?? "")
+        return TrainerResourceEditor(
+            title: localization.string("daveTheDiver.metric.ownedItems"),
+            icon: DaveTheDiverGameModule.items.icon,
+            search: Bindable(model).itemSearch,
+            selection: $selection,
+            amount: $drafts.binding(field, default: item.flatMap(model.itemCount).map(String.init) ?? ""),
+            sections: sections,
+            enabled: item != nil && issue == nil,
+            lock: nil,
+            itemLabel: { label($0).plainText },
+            popupItemLabel: label,
+            itemDescription: { "\(groupName($0.group)) · \($0.itemID)" },
+            onEditingChanged: TrainerTextField.editingTracker($focused, equals: field),
+            onCommit: { input in
+                guard let item else { return "" }
+                return model.finishItem(item, generation: generation, input: input, localization: localization)
+            }
+        )
+        .environment(\.trainerActionPause, model.hostActionPause)
+        .environment(\.trainerDraftGeneration, generation)
+        .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
+        .trainerPanel()
+    }
+
+    private var sections: [TrainerPickerSection<DaveItem>] {
+        let members = Dictionary(grouping: matching, by: \.group)
+        return (catalog?.groups ?? []).enumerated().compactMap { index, group in
+            members[group.id].map {
+                TrainerPickerSection(id: index, title: DaveItem.name(group.names, localization.language), items: $0)
+            }
         }
-        if count != item.count {
-            model.setItemCount(item, count: count)
-        }
-        return String(count)
+    }
+
+    private func groupName(_ id: String) -> String {
+        catalog?.groups.first { $0.id == id }.map { DaveItem.name($0.names, localization.language) } ?? ""
+    }
+
+    private func label(_ item: DaveItem) -> TrainerPopupLabel {
+        TrainerPopupLabel(primary: DaveItem.name(item.names, localization.language),
+                          mutedSuffixes: [model.itemCount(item).map { " · \($0)" } ?? ""])
     }
 }

@@ -14,32 +14,16 @@ typedef struct {
 #include "MailboxConsumer.h"
 
 #include "DaveControls.h"
-#include "DaveItems.h"
-#include "DaveSlice3.h"
 
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) { return status == INVALID_PACKET; }
 static int mgtMailboxIsReady(void) { return runtime.read != NULL; }
 
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
-    if (request->length > 0 && request->source[0] == '{') {
-        static char jsonReply[MGT_MAILBOX_RESULT_CAPACITY];
-        size_t jsonLength = 0;
-        int s3 = daveSlice3Command((const uint8_t *)request->source, request->length,
-                                   jsonReply, sizeof(jsonReply), &jsonLength);
-        if (s3 == 0) {
-            finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, jsonReply, jsonLength, started);
-        } else if (s3 == 1 && daveItemCommand((const uint8_t *)request->source, request->length,
-                            jsonReply, sizeof(jsonReply), &jsonLength) == 0) {
-            finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, jsonReply, jsonLength, started);
-        } else {
-            const char *error = "invalid";
-            finishRequest(lease, request, MGT_MAILBOX_ERROR, INVALID_PACKET, error, strlen(error), started);
-        }
-        return;
-    }
-    char reply[DAVE_REPLY_BYTES];
+    static char reply[DAVE_COUNTS_BYTES > DAVE_REPLY_BYTES ? DAVE_COUNTS_BYTES : DAVE_REPLY_BYTES];
+    const uint8_t *packet = (const uint8_t *)request->source;
     size_t length = 0;
-    int result = daveCommand((const uint8_t *)request->source, request->length, reply, &length);
+    int result = isCountsRequest(packet, request->length) ? daveCounts(packet, request->length, reply, &length)
+                                                          : daveCommand(packet, request->length, reply, &length);
     if (result) {
         const char *error = result == INVALID_PACKET ? "invalid" : "readback";
         finishRequest(lease, request, result == READBACK_FAILED ? MGT_MAILBOX_UNKNOWN : MGT_MAILBOX_ERROR,
@@ -329,6 +313,8 @@ EXPORT void UnityPluginUnload(void) {
     if (pthread_main_np() && runtime.read) {
         bool released = setRule(DAVE_CATCH, false);
         released &= setRule(DAVE_WASABI, false);
+        released &= setPerfectService(false);
+        shareRules(0, 1, 1);
         if (!released) process_tainted = 1;
     }
     if (playerTimer) {

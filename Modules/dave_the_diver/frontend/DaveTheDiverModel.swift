@@ -14,22 +14,24 @@ final class DaveTheDiverModel: TrainerHostModel {
     private var acknowledgedSpeed: Double = 1
     private var pendingSpeed: TrainerDesiredIntents<Double>?
     var desiredSpeed: Double { pendingSpeed?.visible ?? acknowledgedSpeed }
+    private(set) var acknowledgedRates: [DaveGain: Double] = [:]
+    private var pendingRates: [DaveGain: TrainerDesiredIntents<Double>] = [:]
     private(set) var settingsAvailable = true
     @ObservationIgnored private var runtimeLog = DaveRuntimeLog()
     var numericControlsExpanded = false
-    var selectedItemGroup = ""
-    var itemSearchQuery = ""
-    private(set) var liveItems: [DaveLiveItem] = []
-    private(set) var itemsLoading = false
-    @ObservationIgnored private var itemsRequestGeneration: UInt64 = 0
     private(set) var values: [DaveValue: Double] = [:]
-    var rememberedMultipliers: [DaveValue: Double] = [.moneyMultiplier: 2.0, .itemMultiplier: 2.0]
-    private(set) var armedMultipliers: Set<DaveValue> = []
     private(set) var maxWasabi = 0.0
     private(set) var baseRounds: Double = 0
     private(set) var editGeneration: UInt64 = 0
     @ObservationIgnored private var scene: DaveScene?
     @ObservationIgnored private var sceneProbe: Task<Void, Never>?
+    /// What the loaded save accepts now, and the owned items of each store. A
+    /// store that the game has not loaded is absent, which differs from empty.
+    private(set) var actions: Set<String> = []
+    private(set) var itemCounts: [String: [String: Int]] = [:]
+    @ObservationIgnored private var itemsStale = true
+    @ObservationIgnored private var readingItems = false
+    var itemSearch = ""
     var showShortcuts = false
     var showDiagnostics = false
     private(set) var diagnosticsBusy = false
@@ -158,12 +160,9 @@ final class DaveTheDiverModel: TrainerHostModel {
         maxWasabi = 0
         baseRounds = 0
         scene = nil
-        liveItems = []
-        armedMultipliers.removeAll()
-        fishFarmIgnoreDensityEnabled = false
-        lastRipenedCount = nil
-        itemsLoading = false
-        itemsRequestGeneration &+= 1
+        actions = []
+        itemCounts = [:]
+        itemsStale = true
         editGeneration &+= 1
     }
 
@@ -291,6 +290,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         sources = []
         canLaunch = false
         pendingSpeed = nil
+        pendingRates = [:]
         for control in switches.values { control.discardPending() }
         clearLive()
     }
@@ -333,136 +333,6 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     var disableAllReason: TrainerTextToken? { unavailableReason(.disableAll) }
 
-    var itemsUnavailableReason: TrainerTextToken? {
-        if !connected { return .init(key: "daveTheDiver.status.unavailable") }
-        return unavailableReason(.listItems)
-    }
-
-    var filteredLiveItems: [DaveLiveItem] {
-        let query = itemSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return liveItems.filter { item in
-            if !selectedItemGroup.isEmpty && item.group != selectedItemGroup { return false }
-            if query.isEmpty { return true }
-            return item.nameEN.lowercased().contains(query)
-                || item.nameZH.lowercased().contains(query)
-                || item.textID.lowercased().contains(query)
-                || String(item.itemID).contains(query)
-        }
-    }
-
-    func loadItems() {
-        guard itemsUnavailableReason == nil, !itemsLoading else { return }
-        itemsLoading = true
-        itemsRequestGeneration &+= 1
-        let requestID = itemsRequestGeneration
-        let target = services.targetObservation
-        services.session.send(
-            DaveTheDiverCommand.listItems, connected: true, params: [:],
-            operation: "daveTheDiver.items.refresh", announceSuccess: false,
-            reply: { [weak self] reply in
-                guard let self, requestID == itemsRequestGeneration,
-                      target == services.targetObservation else { return }
-                let rows = (reply.result?["items"] as? [[String: Any]]) ?? []
-                liveItems = rows.compactMap(DaveLiveItem.init(dictionary:))
-            },
-            completion: { [weak self] _ in
-                guard let self, requestID == itemsRequestGeneration,
-                      target == services.targetObservation else { return }
-                itemsLoading = false
-            }
-        )
-    }
-
-    func setItemCount(_ item: DaveLiveItem, count: Int) {
-        guard itemsUnavailableReason == nil, unavailableReason(.setItemCount) == nil,
-              (0...999999).contains(count) else { return }
-        let target = services.targetObservation
-        services.session.send(
-            DaveTheDiverCommand.setItemCount, connected: true,
-            params: ["item_id": item.itemID, "kind": item.kind, "count": count],
-            operation: "daveTheDiver.items.apply", announceSuccess: false,
-            reply: { [weak self] reply in
-                guard let self, target == services.targetObservation,
-                      reply.result?["ok"] as? Bool == true,
-                      let updated = reply.result?["new_count"] as? Int else { return }
-                if let index = liveItems.firstIndex(where: { $0.id == item.id }) {
-                    let old = liveItems[index]
-                    liveItems[index] = DaveLiveItem(dictionary: [
-                        "item_id": old.itemID, "kind": old.kind, "group": old.group,
-                        "text_id": old.textID, "name_en": old.nameEN, "name_zh": old.nameZH,
-                        "count": updated, "max_count": old.maxCount,
-                        "is_use": old.isUse
-                    ]) ?? old
-                }
-            }
-        )
-    }
-
-    var fishFarmIgnoreDensityEnabled: Bool = false
-    var lastRipenedCount: Int? = nil
-    @ObservationIgnored private var fishFarmIgnoreDensityGeneration: UInt64 = 0
-
-    private static let slice3OperationKeys: [String: String] = [
-        "farm_water_all": "daveTheDiver.slice3.farmWaterAll",
-        "farm_instant_ripe": "daveTheDiver.slice3.farmInstantRipe",
-        "fishfarm_breed_hatch": "daveTheDiver.slice3.fishFarmBreedHatch",
-        "fishfarm_ignore_density": "daveTheDiver.slice3.fishFarmIgnoreDensity"
-    ]
-
-    var slice3UnavailableReason: TrainerTextToken? {
-        guard connected, scene?.ready == true else { return .init(key: "daveTheDiver.status.unavailable") }
-        return unavailableReason(.slice3Action)
-    }
-
-    func runSlice3Action(_ cmd: String) {
-        guard slice3UnavailableReason == nil,
-              let operation = Self.slice3OperationKeys[cmd] else { return }
-        let target = services.targetObservation
-        services.session.send(
-            DaveTheDiverCommand.slice3Action, connected: true,
-            params: ["cmd": cmd], operation: operation, announceSuccess: true,
-            reply: { [weak self] reply in
-                guard let self, target == self.services.targetObservation,
-                      cmd == "farm_instant_ripe",
-                      reply.result?["ok"] as? Bool == true,
-                      let count = reply.result?["ripened"] as? Int else { return }
-                self.lastRipenedCount = count
-            }
-        )
-    }
-
-    func setFishFarmIgnoreDensity(_ enabled: Bool) {
-        guard slice3UnavailableReason == nil else { return }
-        let previous = fishFarmIgnoreDensityEnabled
-        fishFarmIgnoreDensityGeneration &+= 1
-        let generation = fishFarmIgnoreDensityGeneration
-        let target = services.targetObservation
-        fishFarmIgnoreDensityEnabled = enabled
-        var confirmedValue: Bool?
-        services.session.send(
-            DaveTheDiverCommand.slice3Action, connected: true,
-            params: ["cmd": "fishfarm_ignore_density", "enabled": enabled],
-            operation: "daveTheDiver.slice3.fishFarmIgnoreDensity", announceSuccess: true,
-            reply: { [weak self] reply in
-                guard let self, generation == self.fishFarmIgnoreDensityGeneration,
-                      target == self.services.targetObservation else { return }
-                if reply.result?["ok"] as? Bool == true,
-                   let confirmed = reply.result?["enabled"] as? Bool {
-                    confirmedValue = confirmed
-                    self.fishFarmIgnoreDensityEnabled = confirmed
-                } else {
-                    self.fishFarmIgnoreDensityEnabled = previous
-                }
-            },
-            completion: { [weak self] _ in
-                guard let self, generation == self.fishFarmIgnoreDensityGeneration,
-                      target == self.services.targetObservation,
-                      confirmedValue == nil else { return }
-                self.fishFarmIgnoreDensityEnabled = previous
-            }
-        )
-    }
-
     func toggleLock(_ key: DaveValue) {
         guard connected, let scene, scene.ready, valueReason(key) == nil, unavailableReason(.setLock) == nil else { return }
         send(.setLock, operation: key.definition.label.rawKey,
@@ -471,43 +341,7 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     func disableAll() {
         guard disableAllReason == nil else { return }
-        armedMultipliers.removeAll()
-        fishFarmIgnoreDensityEnabled = false
         send(.disableAll, operation: "host.disableAll")
-    }
-
-    func multiplierEnabled(_ key: DaveValue) -> Bool {
-        if armedMultipliers.contains(key) { return true }
-        return (values[key] ?? 1.0) > 1.0
-    }
-
-    func multiplierDisplayText(_ key: DaveValue) -> String {
-        guard let field = DaveWorkbenchPercent.field(key, active: active) else { return observedText(key) }
-        if let current = values[key], current > 1.0 { return field.editable(current) }
-        return field.editable(rememberedMultipliers[key] ?? 2.0)
-    }
-
-    func toggleMultiplier(_ key: DaveValue) {
-        guard key == .moneyMultiplier || key == .itemMultiplier else { return }
-        guard connected, unavailableReason(.setValue) == nil, !readOnly.contains(key) else { return }
-        if multiplierEnabled(key) {
-            if let current = values[key], current > 1.0 {
-                rememberedMultipliers[key] = current
-            }
-            armedMultipliers.remove(key)
-            if let scene, scene.ready, values[key] != nil, (values[key] ?? 1.0) > 1.0 {
-                send(.setValue, operation: key.definition.label.rawKey,
-                     params: ["field": key.rawValue, "value": 1.0, "generation": scene.generation])
-            }
-        } else {
-            let target = max(2.0, rememberedMultipliers[key] ?? 2.0)
-            rememberedMultipliers[key] = target
-            armedMultipliers.insert(key)
-            if let scene, scene.ready, values[key] != nil {
-                send(.setValue, operation: key.definition.label.rawKey,
-                     params: ["field": key.rawValue, "value": target, "generation": scene.generation])
-            }
-        }
     }
 
     func setValue(_ key: DaveValue, _ value: Double) {
@@ -516,10 +350,10 @@ final class DaveTheDiverModel: TrainerHostModel {
         if key == .gameSpeed {
             guard Float(desiredSpeed) != Float(value) else { return }
             let id = TrainerDesiredIntents.enqueue(value, in: &pendingSpeed, acknowledged: acknowledgedSpeed)
-            send(.setGameSpeed, operation: key.definition.label.rawKey, params: ["value": value]) { [weak self] in
+            send(.setGameSpeed, operation: key.definition.label.rawKey, params: ["value": value], completion: { [weak self] in
                 guard let self else { return }
                 TrainerDesiredIntents.settle(id, in: &pendingSpeed)
-            }
+            })
         } else if let scene, scene.ready, let observed = values[key], Float(observed) != Float(value) {
             send(.setValue, operation: key.definition.label.rawKey,
                  params: ["field": key.rawValue, "value": value, "generation": scene.generation])
@@ -527,37 +361,72 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     func toggle(_ feature: TrainerCheatDefinition) {
-        guard feature.kind == .toggle, featureReason(feature.id) == nil else { return }
-        if feature.id == DaveShortcut.infiniteToolCharges.rawValue {
-            guard let battery = switches[DaveShortcut.infiniteBattery.rawValue],
-                  let items = switches[DaveShortcut.infiniteItems.rawValue] else { return }
-            let next = !(battery.enabled || items.enabled)
-            let bID = battery.enqueue(next)
-            send(.setFeature, operation: feature.label.rawKey, params: ["feature": DaveShortcut.infiniteBattery.rawValue, "enabled": next]) {
-                battery.settle(bID)
-            }
-            let iID = items.enqueue(next)
-            send(.setFeature, operation: feature.label.rawKey, params: ["feature": DaveShortcut.infiniteItems.rawValue, "enabled": next]) {
-                items.settle(iID)
-            }
-            return
-        }
-        guard let control = switches[feature.id] else { return }
+        guard feature.kind == .toggle, let control = switches[feature.id], featureReason(feature.id) == nil else { return }
         let next = !control.enabled
         let id = control.enqueue(next)
-        send(.setFeature, operation: feature.label.rawKey, params: ["feature": feature.id, "enabled": next]) {
+        send(.setFeature, operation: feature.label.rawKey, params: ["feature": feature.id, "enabled": next], completion: {
             control.settle(id)
-        }
+        })
     }
 
-    private func send(_ command: DaveTheDiverCommand, operation: String,
-                      params: [String: Any] = [:], completion: (() -> Void)? = nil) {
+    func rate(_ gain: DaveGain) -> Double {
+        pendingRates[gain]?.visible ?? acknowledgedRates[gain] ?? 2
+    }
+
+    func setRate(_ gain: DaveGain, _ value: Double) {
+        guard featureReason(gain.rawValue) == nil, Float(rate(gain)) != Float(value) else { return }
+        let id = TrainerDesiredIntents.enqueue(value, in: &pendingRates[gain], acknowledged: rate(gain))
+        send(.setMultiplier, operation: gain.rate.label.rawKey,
+             params: ["feature": gain.rawValue, "value": value], completion: { [weak self] in
+            guard let self else { return }
+            TrainerDesiredIntents.settle(id, in: &pendingRates[gain])
+        })
+    }
+
+    func setItem(_ item: DaveItem, count: Int) {
+        guard itemReason(item) == nil, DaveItem.counts.contains(count), count != itemCount(item) else { return }
+        send(.setItemCount, operation: "daveTheDiver.metric.ownedItems",
+             params: ["store": item.store, "item": item.itemID, "count": count])
+    }
+
+    func run(_ action: TrainerCheatDefinition) {
+        guard let command = DaveTheDiverCommand(rawValue: action.action.command), actionReason(action) == nil else { return }
+        send(command, operation: action.label.rawKey, reply: { [weak self] reply in
+            guard let changed = reply.result?["changed"] as? Int else { return }
+            self?.services.feedback.present(action.label.rawKey + ".result", arguments: [String(changed)],
+                                            tone: changed > 0 ? .success : .information)
+        })
+    }
+
+    // Read after a connection, a scene change, a return to the trainer or a
+    // manual refresh. Item counts are never polled.
+    private func readItems() {
+        guard connected, itemsStale, !readingItems, terminationTarget == nil,
+              unavailableReason(.observeItems) == nil else { return }
+        itemsStale = false
+        readingItems = true
+        services.session.send(
+            DaveTheDiverCommand.observeItems, connected: true, operation: "host.refreshStatus",
+            coalesceKey: DaveTheDiverCommand.observeItems.rawValue, announceSuccess: false,
+            completion: { [weak self] success in
+                guard let self else { return }
+                readingItems = false
+                guard !success else { return }
+                // Read the status once. Only a new connection, a new scene or
+                // the player may ask for the items again.
+                refreshFromHost()
+                itemsStale = false
+            })
+    }
+
+    private func send(_ command: DaveTheDiverCommand, operation: String, params: [String: Any] = [:],
+                      reply: ((BackendReply) -> Void)? = nil, completion: (() -> Void)? = nil) {
         let observation = services.targetObservation
         services.session.send(command, connected: connected, params: params, operation: operation,
-                              announceSuccess: false, completion: { [weak self] success in
+                              announceSuccess: false, reply: reply, completion: { [weak self] success in
             defer { completion?() }
             guard let self, observation == services.targetObservation else { return }
-            if [.setValue, .setFeature, .setLock, .setGameSpeed, .disableAll].contains(command) {
+            if ![.connect, .disconnect].contains(command) {
                 let field = (params["field"] as? String).flatMap(DaveValue.init(rawValue:))?.rawValue
                 let feature = (params["feature"] as? String).flatMap(DaveShortcut.init(rawValue:))?.rawValue
                 let id = field ?? feature ?? command.rawValue
@@ -591,6 +460,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         guard refreshing?.target != target else { return }
         let id = UUID()
         refreshing = (id, target)
+        itemsStale = true
         services.session.send(
             DaveTheDiverCommand.status, connected: connected, operation: "host.refreshStatus",
             coalesceKey: DaveTheDiverCommand.status.rawValue, announceSuccess: false,
@@ -665,6 +535,17 @@ final class DaveTheDiverModel: TrainerHostModel {
             acknowledgedSpeed = rate
             pendingSpeed?.acknowledged = rate
         }
+        for (name, raw) in payload["desiredRates"] as? [String: NSNumber] ?? [:] {
+            guard let gain = DaveGain(rawValue: name), let rate = DaveWorkbenchPercent.reading(raw),
+                  rate != acknowledgedRates[gain] else { continue }
+            acknowledgedRates[gain] = rate
+            pendingRates[gain]?.acknowledged = rate
+        }
+        if let items = payload["items"] as? [String: [String: Int]], itemCounts != items { itemCounts = items }
+        if let update = payload["itemUpdate"] as? [String: Any], let store = update["store"] as? String,
+           let item = update["item"] as? Int, let count = update["count"] as? Int {
+            itemCounts[store]?[String(item)] = count
+        }
         if let present = payload["liveAvailable"] as? Bool,
            let attached = payload["connected"] as? Bool {
             if present || payload["pid"] != nil {
@@ -687,15 +568,23 @@ final class DaveTheDiverModel: TrainerHostModel {
             let changed = scene != nextScene
             if changed {
                 scene = nextScene
-                lastRipenedCount = nil
                 editGeneration &+= 1
             }
             let ready = nextScene?.ready == true
-            let capabilities = ready ? Set(payload["available"] as? [String] ?? []) : []
+            let reported = connected ? Set(payload["available"] as? [String] ?? []) : []
+            let capabilities = ready ? reported : reported.intersection(DaveTheDiverCheats.everywhere)
             let running = Set(payload["active"] as? [String] ?? []).intersection(capabilities)
             let controlsChanged = capabilities != available || running != active
             if capabilities != available { available = capabilities }
             if running != active { active = running }
+            let work = connected ? Set(payload["actions"] as? [String] ?? []) : []
+            if actions != work { actions = work }
+            if changed || !work.contains("storage") { itemsStale = true }
+            if !work.contains("storage") {
+                if !itemCounts.isEmpty { itemCounts = [:] }
+            } else if itemsStale {
+                Task { @MainActor [weak self] in self?.readItems() }
+            }
             if let line = runtimeLog.observation(payload) {
                 services.logSink.updateCurrentSessionRuntimeIdentity(
                     gameVersion: nil, runtimeRevision: (payload["runtimeRevision"] as? Int).map(String.init))
@@ -713,15 +602,6 @@ final class DaveTheDiverModel: TrainerHostModel {
                 }
             }
             if values != next { values = next }
-            if nextScene?.ready == true, let generation = nextScene?.generation {
-                for key in armedMultipliers where next[key] != nil {
-                    let target = max(2.0, rememberedMultipliers[key] ?? 2.0)
-                    if let current = next[key], abs(current - target) > 0.001, unavailableReason(.setValue) == nil {
-                        send(.setValue, operation: key.definition.label.rawKey,
-                             params: ["field": key.rawValue, "value": target, "generation": generation])
-                    }
-                }
-            }
             func fields(_ key: String) -> Set<DaveValue> {
                 Set((payload[key] as? [String] ?? []).compactMap(DaveValue.init(rawValue:))).intersection(next.keys)
             }

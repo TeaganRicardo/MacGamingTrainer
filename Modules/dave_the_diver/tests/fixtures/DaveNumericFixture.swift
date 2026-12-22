@@ -4,7 +4,7 @@ import TrainerCore
 enum DaveNumericFixture {
     static func verify(matrixPath: String) throws {
         let expected: [DaveValue: ClosedRange<Double>] = [
-            .gameSpeed: 0.1...5, .damageMultiplier: 0.1...100, .moneyMultiplier: 1...100, .itemMultiplier: 1...100, .swimSpeed: 0.1...5,
+            .gameSpeed: 0.1...5, .damageMultiplier: 0.1...100, .swimSpeed: 0.1...5,
             .breathTime: 0.1...10, .cargoPrice: 0.1...10, .lootPrice: 0.1...10,
             .battery: 0...100, .stamina: 0...1,
         ]
@@ -19,12 +19,12 @@ enum DaveNumericFixture {
         precondition(Set(DaveValue.allCases.filter(\.usesIntegers)) == integers)
         let fields = Dictionary(uniqueKeysWithValues: DaveValue.allCases.compactMap { value in
             DaveWorkbenchPercent.field(value).map { (value.rawValue, $0) }
-        })
+        } + DaveGain.allCases.map { ($0.rawValue, DaveWorkbenchPercent.field($0)) })
         try checkWorkbenchMatrix("dave_the_diver", fields: fields, matrixPath: matrixPath)
         for (key, range) in expected {
             let field = fields[key.rawValue]!
             precondition(DaveWorkbenchPercent.encodedBounds(key, active: []) == range)
-            for encoded in [range.lowerBound, range.upperBound, key == .battery ? 61.25 : (range.lowerBound >= 1 ? 1.6125 : 0.6125)] {
+            for encoded in [range.lowerBound, range.upperBound, key == .battery ? 61.25 : 0.6125] {
                 let roundTrip = try field.parse(field.editable(encoded))
                 precondition(roundTrip == encoded)
             }
@@ -45,6 +45,14 @@ enum DaveNumericFixture {
             precondition((try? field.parse("1.5×")) == nil)
             precondition((try? field.parse("10001%")) == nil)
             if key != .gameSpeed { precondition((try? field.parse("")) == nil) }
+        }
+        // A gain below 100% would take earnings away. Each switch owns one rate.
+        precondition(DaveGain.allCases.map(\.rawValue) == ["moneyMultiplier", "itemMultiplier"])
+        for gain in DaveGain.allCases {
+            let field = fields[gain.rawValue]!
+            precondition(field.binding?.toggleID == gain.rawValue && field.binding?.valueID == gain.rawValue + "Rate")
+            let factor = try field.parse("250%")
+            precondition(factor == 2.5 && (try? field.parse("")) == nil && (try? field.parse("99.99%")) == nil)
         }
         let speed = DaveWorkbenchPercent.gameSpeed
         let reset = try speed.parse("")

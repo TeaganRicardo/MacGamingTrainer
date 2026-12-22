@@ -40,8 +40,8 @@ struct DaveTheDiverValuesSection: View {
                         metric(.stamina, theme.metricTint(.energy), toggle: .infiniteStamina)
                         metric(.drones, theme.metricTint(.capacity), toggle: .infiniteDrones)
                         metric(.traps, theme.metricTint(.precision), toggle: .infiniteTraps)
-                        metric(.battery, theme.metricTint(.energy), toggle: .infiniteToolCharges)
-                        metric(.itemCount, theme.metricTint(.capacity), toggle: .infiniteToolCharges)
+                        metric(.battery, theme.metricTint(.energy), toggle: .infiniteBattery)
+                        metric(.itemCount, theme.metricTint(.capacity), toggle: .infiniteItems)
                         metric(.damageMultiplier, theme.metricTint(.impact))
                         metric(.swimSpeed, theme.metricTint(.mobility))
                         metric(.depthBonus, theme.metricTint(.reach))
@@ -81,9 +81,7 @@ struct DaveTheDiverValuesSection: View {
     }
 
     private func featureControl(_ action: DaveShortcut) -> TrainerMetricFeatureLock {
-        let toggle = action == .infiniteToolCharges
-            ? DaveTheDiverCheats.infiniteToolCharges
-            : DaveTheDiverCheats.catalog.definition(id: action.rawValue)!
+        let toggle = DaveTheDiverCheats.catalog.definition(id: action.rawValue)!
         let generation = model.editGeneration
         let state = model.featurePresentation(toggle)
         return TrainerMetricFeatureLock(title: toggle.label.resolve(using: localization), state: state,

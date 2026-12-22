@@ -33,11 +33,11 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     static let restaurant = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-restaurant", titleKey: "daveTheDiver.section.restaurant", icon: .fork
     )
-    static let slice3 = TrainerWorkbenchSectionItem(
-        id: "\(descriptor.id)-workbench-slice3", titleKey: "daveTheDiver.section.slice3", icon: .sprout
+    static let farm = TrainerWorkbenchSectionItem(
+        id: "\(descriptor.id)-workbench-farm", titleKey: "daveTheDiver.section.farm", icon: .sprout
     )
     static let items = TrainerWorkbenchSectionItem(
-        id: "\(descriptor.id)-workbench-items", titleKey: "daveTheDiver.section.items", icon: .archive
+        id: "\(descriptor.id)-workbench-items", titleKey: "daveTheDiver.section.items", icon: .chest
     )
     static let management = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-management", titleKey: "daveTheDiver.section.management",
@@ -45,7 +45,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     )
 
     static func workbenchSections(model: DaveTheDiverModel) -> [TrainerWorkbenchSectionItem] {
-        [values, common, fishing, restaurant, slice3, items, management]
+        [values, common, fishing, restaurant, farm, items, management]
     }
 
     static func workbenchSearch(model: DaveTheDiverModel) -> TrainerWorkbenchSearchCatalog? {
@@ -77,14 +77,17 @@ struct DaveTheDiverGameModule: TrainerGameModule {
             let restaurantControls = toggles(DaveTheDiverCheats.restaurantToggles, in: restaurant)
             let speed = entry(DaveValue.gameSpeed.definition.label.rawKey, common, DaveValue.gameSpeed.icon,
                               id: "daveTheDiver.search.gameSpeed", reason: model.valueReason(.gameSpeed))
-            let slice3Controls = [
-                entry("daveTheDiver.slice3.farmWaterAll", slice3, .sprout, id: "daveTheDiver.search.farmWaterAll", reason: model.slice3UnavailableReason),
-                entry("daveTheDiver.slice3.farmInstantRipe", slice3, .sprout, id: "daveTheDiver.search.farmInstantRipe", reason: model.slice3UnavailableReason),
-                entry("daveTheDiver.slice3.fishFarmBreedHatch", slice3, .fish, id: "daveTheDiver.search.fishFarmBreedHatch", reason: model.slice3UnavailableReason),
-                entry("daveTheDiver.slice3.fishFarmIgnoreDensity", slice3, .fish, id: "daveTheDiver.search.fishFarmIgnoreDensity", reason: model.slice3UnavailableReason)
-            ]
-            let liveItems = entry(items.titleKey, items, items.icon, id: "daveTheDiver.search.liveItems")
-            let entries = numeric + commonControls + [speed] + fishingControls + restaurantControls + slice3Controls + [liveItems] + [
+            let farmControls = DaveTheDiverCheats.farmActions.map {
+                entry($0.label.rawKey, farm, $0.icon, id: "daveTheDiver.search." + $0.id, reason: model.actionReason($0))
+            } + toggles(DaveTheDiverCheats.farmToggles, in: farm)
+            let itemControls = toggles(
+                DaveGain.allCases.map { DaveTheDiverCheats.gainToggles[$0]! } + [DaveTheDiverCheats.keepMaterials], in: items
+            ) + DaveGain.allCases.map {
+                entry($0.rate.label.rawKey, items, $0.rate.icon, id: "daveTheDiver.search." + $0.rateID,
+                      reason: model.featureReason($0.rawValue))
+            } + [entry("daveTheDiver.metric.ownedItems", items, .chest, reason: model.storageReason)]
+            let sceneControls = commonControls + [speed] + fishingControls + restaurantControls
+            let entries = numeric + sceneControls + farmControls + itemControls + [
                 entry("host.saveManagement", management, .archive,
                       reason: model.admission.issue(for: DaveTheDiverCommand.status, connected: false)),
                 entry("host.refreshStatus", management, .refresh, reason: model.unavailableReason(.status)),
@@ -110,7 +113,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
         let prefix = "daveTheDiver.search."
         guard id.hasPrefix(prefix) else { return [] }
         switch String(id.dropFirst(prefix.count)) {
-        case "gold":
+        case "gold", "moneyMultiplier":
             return ["daveTheDiver.search.currency"]
         case "bei":
             return ["daveTheDiver.search.currency", "daveTheDiver.search.seaPeople"]
@@ -130,9 +133,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
             return ["daveTheDiver.search.harpoon"]
         case "freezeFish":
             return ["daveTheDiver.search.freeze"]
-        case "infiniteToolCharges":
-            return ["daveTheDiver.search.items", "daveTheDiver.feature.infiniteBattery", "daveTheDiver.feature.infiniteItems"]
-        case "itemCount":
+        case "infiniteItems", "itemCount":
             return ["daveTheDiver.search.items"]
         case "perfectCatch":
             return ["daveTheDiver.search.threeStars"]

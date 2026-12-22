@@ -8,7 +8,7 @@
 
 struct Il2CppClass { int enumValue; };
 struct FieldInfo { Class *type; };
-struct MethodInfo { Class *owner; const char *name; Class *result; unsigned arity; Class *parameters[3]; bool global; };
+struct MethodInfo { Class *owner; const char *name; Class *result; unsigned arity; Class *parameters[6]; bool global; };
 struct Il2CppObject {
     Class *type;
     union { int32_t number; float decimal; double seconds; };
@@ -342,6 +342,7 @@ static void catches(Scene *scene) {
 #include "DaveFishing.h"
 #include "DaveGuards.h"
 #include "DaveClock.h"
+#include "DaveStores.h"
 
 int main(void) {
     prepare();
@@ -357,6 +358,7 @@ int main(void) {
     fishingBindings();
     guardBindings();
     clockBindings();
+    storeBindings();
     puts("dave_the_diver_activities_ok");
     return 0;
 }

@@ -182,9 +182,7 @@ static DaveRegion currentRoom(void) {
     Object *loader = a->rooms ? findActive(a->loader) : NULL;
     int32_t room;
     if (!loader || !readValue(a->room, loader, &room, sizeof(room))) return DIVING;
-    // Keep persistent save/economy/time readback alive across scene transitions;
-    // only return NONE on the actual title screen.
-    if (room == a->title) return NONE;
+    if (room == a->title || flag(loader, a->changing, true)) return NONE;
     if (room == a->lobby) return BOAT;
     if (room == a->restaurant) return RESTAURANT;
     return DIVING; // The diver and breath checks are still mandatory.

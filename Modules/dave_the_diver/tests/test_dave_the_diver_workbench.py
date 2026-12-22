@@ -6,6 +6,7 @@ MGT_NATIVE_NUMERIC_COVERAGE = ("dave_the_diver.workbench", "dave_workbench_ok")
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -26,8 +27,10 @@ EXPECTATIONS = ROOT / "tests/fixtures/PercentPathExpectations.swift"
 
 
 def portable_numeric():
-    dave = swift_enum_cases(MODULE / "frontend/Services/DaveWorkbenchPercent.swift", "DaveValue")
-    verify_readback_inventory(MODULE, values=dave - {"gameSpeed"})
+    source = MODULE / "frontend/Services/DaveWorkbenchPercent.swift"
+    dave = swift_enum_cases(source, "DaveValue")
+    gains = swift_enum_cases(source, "DaveGain")
+    verify_readback_inventory(MODULE, values=dave - {"gameSpeed"}, resources=gains | {"item[store,id]"})
     with tempfile.TemporaryDirectory(prefix="mgt-dave-numeric-") as temp:
         directory = Path(temp)
         main = directory / "DaveNumericTests.swift"
@@ -63,10 +66,24 @@ def portable_numeric():
             methods=["testNumericMatrix"],
             inputs={"MATRIX": MATRIX, "MISSING": missing, "WRONG": wrong},
         )
-        print("dave_portable_numeric_ok: 30 classified values, 8 percent definitions")
+        print("dave_portable_numeric_ok: 30 classified values, 10 percent definitions")
+
+
+def item_catalog():
+    """The worker and the game address every shipped item by its store."""
+    build = json.loads((MODULE / "module.json").read_text())["supportedBuild"]
+    catalog = json.loads(next((MODULE / "evidence").glob(f"*-{build['steamBuildID']}/item_catalog.json")).read_text())
+    declared = re.search(r"static let stores = (\[.*?\])", (MODULE / "worker/Live/DavePacket.swift").read_text())
+    items = catalog["items"]
+    assert {item["store"] for item in items} == set(json.loads(declared[1])), declared[1]
+    assert len({(item["store"], item["id"]) for item in items}) == len(items)
+    assert {item["group"] for item in items} == {group["id"] for group in catalog["groups"]}
+    assert all(row["names"].get(lang) for row in items + catalog["groups"] for lang in ("en", "zh-CN"))
+    print(f"dave_item_catalog_ok: {len(items)} items")
 
 
 portable_numeric()
+item_catalog()
 if sys.platform != "darwin" or "--portable" in sys.argv:
     raise SystemExit(0)
 
@@ -103,7 +120,10 @@ for line in sys.stdin:
              "detailArguments": ["4", "1"] if ok else []}
             for name, ok in [("local", True), ("steam", False)]
         ]}
-    elif command in {"set_value", "set_game_speed", "set_lock", "set_feature"}:
+    elif command == "observe_items":
+        result["items"] = {"ingredients": {"1023001": 12}, "inventory": {"1015001": 4}}
+    elif command in {"set_value", "set_game_speed", "set_lock", "set_feature", "set_multiplier",
+                     "set_item_count", "ripen_crops"}:
         with (root / "edits").open("a") as log:
             print(json.dumps([command, args]), file=log)
         if command == "set_game_speed":
@@ -111,6 +131,12 @@ for line in sys.stdin:
         if command == "set_feature":
             (desired.add if args["enabled"] else desired.discard)(args["feature"])
             result["desired"] = sorted(desired)
+        if command == "set_multiplier":
+            result["desiredRates"] = {"moneyMultiplier": 2, args["feature"]: args["value"]}
+        if command == "set_item_count":
+            result["itemUpdate"] = {"store": args["store"], "item": args["item"], "count": 99}
+        if command == "ripen_crops":
+            result["changed"] = 6
     else:
         assert command in {"status", "hello"}, request
     scope = {"kind": "process", "pid": result["pid"]} if "pid" in result else {"kind": "independent"}
@@ -162,4 +188,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
         ["set_game_speed", {"value": 1}],
         ["set_lock", {"field": "gold", "locked": False, "generation": 1}],
         ["set_feature", {"feature": "ammo", "enabled": False}],
+        ["set_item_count", {"store": "inventory", "item": 1015001, "count": 5000}],
+        ["set_multiplier", {"feature": "itemMultiplier", "value": 2.5}],
+        ["ripen_crops", {}],
     ], edits

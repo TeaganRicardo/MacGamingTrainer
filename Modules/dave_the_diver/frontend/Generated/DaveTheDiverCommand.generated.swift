@@ -17,9 +17,12 @@ enum DaveTheDiverCommand: String, TrainerCommandContract {
     case setFeature = "set_feature"
     case setLock = "set_lock"
     case setGameSpeed = "set_game_speed"
-    case listItems = "list_items"
+    case setMultiplier = "set_multiplier"
+    case observeItems = "observe_items"
     case setItemCount = "set_item_count"
-    case slice3Action = "slice3_action"
+    case waterCrops = "water_crops"
+    case ripenCrops = "ripen_crops"
+    case breedFish = "breed_fish"
 
     var timeout: TimeInterval {
         switch self {
@@ -33,14 +36,14 @@ enum DaveTheDiverCommand: String, TrainerCommandContract {
 
     var supportsOfflineIntent: Bool {
         switch self {
-        case .disableAll, .resetDesired, .setFeature, .setGameSpeed: return true
+        case .disableAll, .resetDesired, .setFeature, .setGameSpeed, .setMultiplier: return true
         default: return false
         }
     }
 
     var requiresTargetOwnership: Bool {
         switch self {
-        case .prepare, .restore, .launch, .connect, .disconnect, .disableAll, .resetDesired, .setValue, .setFeature, .setLock, .setGameSpeed, .setItemCount, .slice3Action: return true
+        case .prepare, .restore, .launch, .connect, .disconnect, .disableAll, .resetDesired, .setValue, .setFeature, .setLock, .setGameSpeed, .setMultiplier, .setItemCount, .waterCrops, .ripenCrops, .breedFish: return true
         default: return false
         }
     }

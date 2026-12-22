@@ -25,13 +25,18 @@ static const DaveRule rules[] = {
     {DAVE_CATCH,  0x152e5c0, 0x0b080121, 0x52800061}, // card grade
     {DAVE_WASABI, 0x21d7594, 0x12800002, 0x4b0103e2}, // SushiBarStaff.StartCook
     {DAVE_WASABI, 0x21d765c, 0x12800002, 0x4b0103e2}, // OperationData.UsingWasabiInCooking
-    {DAVE_PERFECT_SERVICE, 0x21a9b3c, 0xbd402401, 0x1e229000}, // SushiBarAnalyticsTodayData.CalcRating: fmov s0, #5.0
-    {DAVE_PERFECT_SERVICE, 0x21a9b40, 0x1e2e1000, 0xd65f03c0}, // SushiBarAnalyticsTodayData.CalcRating: ret
+    // SushiBarAnalyticsTodayData.CalcRating averages its running sum in place.
+    // Store the finished five-star rating there, exactly as the game would.
+    {DAVE_PERFECT_SERVICE, 0x21a9b3c, 0xbd402401, 0x1e229000}, // fmov s0, #5
+    {DAVE_PERFECT_SERVICE, 0x21a9b40, 0x1e2e1000, 0xbd002400}, // str s0, [x0, #0x24]
+    {DAVE_PERFECT_SERVICE, 0x21a9b44, 0x1e202020, 0xd65f03c0}, // ret
 };
 enum { RULE_COUNT = sizeof(rules) / sizeof(*rules) };
 static uint32_t *ruleWords[RULE_COUNT];
 static bool ruleOwned[RULE_COUNT];
 static DaveFlags blockedRules;
+// The loaded GameAssembly is the build these offsets were read from.
+static bool verifiedAssembly;
 
 #ifdef __APPLE__
 #include <mach-o/getsect.h>
@@ -59,7 +64,7 @@ static bool commitRuleGroup(unsigned first, unsigned end, bool enable);
 #include <mach/mach_vm.h>
 #include <libkern/OSCacheControl.h>
 
-static void bindGameRules(void) {
+static const struct mach_header_64 *gameAssembly(void) {
     static const uint8_t uuid[] = {0x4a,0x8f,0x68,0x5d,0x78,0xed,0x3f,0x9f,0x9d,0x02,0xca,0x6f,0x98,0x23,0xa2,0xac};
     for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
         const struct mach_header_64 *h = (const void *)_dyld_get_image_header(i);
@@ -71,15 +76,21 @@ static void bindGameRules(void) {
         bool verified = false;
         for (uint32_t j = 0; j < h->ncmds; j++) {
             const struct load_command *lc = (const void *)p;
-            if ((size_t)(end - p) < sizeof(*lc) || lc->cmdsize < sizeof(*lc) || lc->cmdsize > (size_t)(end - p)) return;
+            if ((size_t)(end - p) < sizeof(*lc) || lc->cmdsize < sizeof(*lc) || lc->cmdsize > (size_t)(end - p)) return NULL;
             if (lc->cmd == LC_UUID && lc->cmdsize == sizeof(struct uuid_command))
                 verified = !memcmp(((const struct uuid_command *)lc)->uuid, uuid, sizeof(uuid));
             p += lc->cmdsize;
         }
-        if (!verified) return;
-        bindRuleSection(h);
-        return;
+        return verified ? h : NULL;
     }
+    return NULL;
+}
+
+static void bindGameRules(void) {
+    const struct mach_header_64 *h = gameAssembly();
+    if (!h) return;
+    verifiedAssembly = true;
+    bindRuleSection(h);
 }
 
 // Only the fixed, contiguous game calculations above, on Unity's main queue.

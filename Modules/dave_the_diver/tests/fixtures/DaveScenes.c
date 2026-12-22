@@ -10,8 +10,12 @@
 static DaveFrame world;
 static float clockRate = 1;
 static unsigned writes, starts, stops;
-static DaveFlags running;
-static bool refuseRelease, refuseRefill;
+static DaveFlags running, shared;
+static float moneyNow = 1, itemsNow = 1;
+static bool refuseRelease, refuseRefill, refuseShare;
+static int32_t shells = 4;
+static int outcome;
+static unsigned jobs, stockWrites;
 
 static DaveFrame sample(DaveFlags watch) {
     DaveFrame f = world;
@@ -20,6 +24,11 @@ static DaveFrame sample(DaveFlags watch) {
         if (!(watch & DAVE_AMMO)) f.weapon = 0;
     }
     if (f.region != NONE) daveRecord(&f, SPEED, clockRate);
+    f.sharable = SHARED & ~DAVE_NO_CONSUME;
+    f.shared = shared;
+    f.moneyRate = moneyNow;
+    f.itemRate = itemsNow;
+    if (f.region != NONE && !watch) f.actions = DAVE_STORAGE | DAVE_CROPS;
     return f;
 }
 
@@ -57,19 +66,67 @@ static bool updateEffects(DaveFrame f, DaveFlags mask) {
     return true;
 }
 
-static void command(DaveFlags action, bool enabled, float value, bool accepted) {
-    uint8_t packet[12] = {DAVE_PACKET_TAG, enabled};
-    memcpy(packet + 4, &action, sizeof(action));
-    memcpy(packet + 8, &value, sizeof(value));
+static void share(DaveFlags mask, float money, float items) {
+    if (refuseShare) return;
+    shared = mask & SHARED & ~DAVE_NO_CONSUME;
+    moneyNow = shared & DAVE_MONEY_MULT ? money : 1;
+    itemsNow = shared & DAVE_ITEM_MULT ? items : 1;
+}
+
+static int farm(DaveRun job, uint32_t *changed) {
+    CHECK(job == RIPEN_CROPS);
+    ++jobs;
+    *changed = 6;
+    return outcome;
+}
+
+static int stock(DaveStock wanted, int32_t *before, int32_t *after) {
+    CHECK(wanted.store == STORE_INVENTORY && wanted.id == 1015001);
+    ++stockWrites;
+    *before = *after = shells;
+    if (outcome) return outcome;
+    *after = shells = wanted.count > 99 ? 99 : wanted.count; // The game's own stack limit.
+    return 0;
+}
+
+static uint32_t counts(DaveStock *out, unsigned capacity, unsigned *count) {
+    CHECK(capacity == DAVE_STOCK_CAPACITY);
+    out[0] = (DaveStock){STORE_INGREDIENTS, 1023001, 12};
+    out[1] = (DaveStock){STORE_INVENTORY, 1015001, shells};
+    *count = 2;
+    return 1u << STORE_INGREDIENTS | 1u << STORE_INVENTORY | 1u << STORE_JUNGLE_ITEMS;
+}
+
+static int request(DaveFlags action, bool enabled, float value, uint32_t first, uint32_t second,
+                   char reply[DAVE_REPLY_BYTES], size_t *count) {
+    uint8_t packet[DAVE_PACKET_BYTES] = {DAVE_PACKET_TAG, enabled};
+    const uint32_t words[] = {action, bits(value), first, second};
+    memcpy(packet + 4, words, sizeof(words));
+    return daveCommand(packet, sizeof(packet), reply, count);
+}
+
+static void send(DaveFlags action, bool enabled, float value, uint32_t first, uint32_t second, bool accepted) {
     char reply[DAVE_REPLY_BYTES];
     size_t count = 0;
-    CHECK(daveCommand(packet, sizeof(packet), reply, &count) == 0);
-    unsigned tag, echo, flag, raw, ok;
+    CHECK(request(action, enabled, value, first, second, reply, &count) == 0);
+    unsigned tag, echo, flag, raw, one, two, ok;
     CHECK(count && count < sizeof(reply));
     reply[count] = 0;
-    CHECK(sscanf(reply, "[%u,%u,%u,%u,%u,", &tag, &echo, &flag, &raw, &ok) == 5);
-    CHECK(tag == DAVE_PACKET_TAG && echo == action && flag == enabled && raw == bits(value) && ok == accepted);
+    CHECK(sscanf(reply, "[%u,%u,%u,%u,%u,%u,%u,", &tag, &echo, &flag, &raw, &one, &two, &ok) == 7);
+    CHECK(tag == DAVE_PACKET_TAG && echo == action && flag == enabled && raw == bits(value));
+    CHECK(one == first && two == second && ok == accepted);
     puts(reply);
+}
+
+static void command(DaveFlags action, bool enabled, float value, bool accepted) {
+    uint32_t rate = action & DAVE_PLAN ? bits(1) : 0;
+    send(action, enabled, value, rate, rate, accepted);
+}
+
+static int fails(DaveFlags action, bool enabled, float value, uint32_t first, uint32_t second) {
+    char reply[DAVE_REPLY_BYTES];
+    size_t count;
+    return request(action, enabled, value, first, second, reply, &count);
 }
 
 static void observe(void) { command(0, false, 0, true); }
@@ -87,8 +144,78 @@ static DaveFrame diving(unsigned owner, unsigned rounds) {
     return dive;
 }
 
+// Gains and breeding follow their switches through loading screens, other
+// scenes and a different save. Only a switch or a reset turns them off.
+static void sharedRules(void) {
+    const DaveFlags rules = DAVE_MONEY_MULT | DAVE_ITEM_MULT | DAVE_DENSITY;
+    world = (DaveFrame){0};
+    clockRate = 1;
+    send(DAVE_PLAN | rules | DAVE_NO_CONSUME | DAVE_OXYGEN, false, 1, bits(2), bits(3.5f), true);
+    CHECK(shared == rules && moneyNow == 2 && itemsNow == 3.5f && !active);
+    world = diving(51, 2);
+    CHECK(maintain() && active == DAVE_OXYGEN && shared == rules);
+    observe();
+    world = (DaveFrame){.region = BOAT, .actor = 52, .profile = 12};
+    CHECK(maintain() && !active && shared == rules && moneyNow == 2 && itemsNow == 3.5f);
+    observe();
+    // The rate stays with its switch, and never runs on its own.
+    send(DAVE_PLAN | DAVE_MONEY_MULT, false, 1, bits(100), bits(3.5f), true);
+    CHECK(shared == DAVE_MONEY_MULT && moneyNow == 100 && itemsNow == 1);
+    refuseShare = true;
+    CHECK(fails(DAVE_PLAN | DAVE_MONEY_MULT, false, 1, bits(50), bits(1)) == READBACK_FAILED);
+    CHECK(fails(DAVE_RESET, false, 0, 0, 0) == READBACK_FAILED);
+    refuseShare = false;
+    command(DAVE_RESET, false, 0, true);
+    CHECK(!shared && moneyNow == 1 && itemsNow == 1);
+    const float low = 0.99f, high = 100.5f;
+    CHECK(fails(DAVE_PLAN, false, 1, bits(low), bits(1)) == INVALID_PACKET);
+    CHECK(fails(DAVE_PLAN, false, 1, bits(1), bits(high)) == INVALID_PACKET);
+    CHECK(fails(DAVE_PLAN, false, 1, bits(NAN), bits(1)) == INVALID_PACKET);
+    CHECK(fails(DAVE_PLAN | DAVE_CROPS, false, 1, bits(1), bits(1)) == INVALID_PACKET);
+    CHECK(fails(0, false, 0, bits(1), 0) == INVALID_PACKET);
+}
+
+static void oneShots(void) {
+    const DaveFlags shellsStock = DAVE_STOCK | STORE_INVENTORY;
+    send(shellsStock, false, 0, 1015001, 40, true);
+    send(shellsStock, false, 0, 1015001, 5000, true);
+    CHECK(shells == 99 && stockWrites == 2);
+    outcome = 1;
+    send(shellsStock, false, 0, 1015001, 7, false);
+    CHECK(shells == 99 && stockWrites == 3);
+    outcome = -1;
+    CHECK(fails(shellsStock, false, 0, 1015001, 7) == READBACK_FAILED && stockWrites == 4);
+    CHECK(fails(DAVE_RUN | RIPEN_CROPS, false, 0, 0, 0) == READBACK_FAILED && jobs == 1);
+    outcome = 0;
+    send(DAVE_RUN | RIPEN_CROPS, false, 0, 0, 0, true);
+    CHECK(jobs == 2);
+    // No tank is open. The request must not reach the game.
+    send(DAVE_RUN | BREED_FISH, false, 0, 0, 0, false);
+    CHECK(fails(DAVE_STOCK | STORE_COUNT, false, 0, 1015001, 7) == INVALID_PACKET);
+    CHECK(fails(shellsStock, false, 0, 0, 7) == INVALID_PACKET);
+    CHECK(fails(shellsStock, false, 0, 1015001, DAVE_STOCK_LIMIT + 1) == INVALID_PACKET);
+    CHECK(fails(shellsStock, false, 1, 1015001, 7) == INVALID_PACKET);
+    CHECK(fails(DAVE_RUN, false, 0, 0, 0) == INVALID_PACKET && fails(DAVE_RUN | RUN_COUNT, false, 0, 0, 0) == INVALID_PACKET);
+    CHECK(fails(DAVE_RUN | DAVE_STOCK, false, 0, 1, 1) == INVALID_PACKET);
+    CHECK(stockWrites == 4 && jobs == 2);
+    world = (DaveFrame){0};
+    send(shellsStock, false, 0, 1015001, 7, false);
+    CHECK(stockWrites == 4);
+
+    static char reply[DAVE_COUNTS_BYTES];
+    uint8_t packet[DAVE_PACKET_BYTES] = {DAVE_PACKET_TAG};
+    const uint32_t action = DAVE_COUNTS;
+    size_t count = 0;
+    memcpy(packet + 4, &action, sizeof(action));
+    CHECK(isCountsRequest(packet, sizeof(packet)) && !daveCounts(packet, sizeof(packet), reply, &count));
+    reply[count] = 0;
+    puts(reply);
+    packet[8] = 1;
+    CHECK(daveCounts(packet, sizeof(packet), reply, &count) == INVALID_PACKET);
+}
+
 int main(void) {
-    runtime = (DaveRuntime){sample, protect, setField, scale, updateEffects, NULL};
+    runtime = (DaveRuntime){sample, protect, setField, scale, updateEffects, share, farm, stock, counts};
     const DaveFlags dive = DAVE_OXYGEN | DAVE_AMMO | DAVE_CATCH | DAVE_HARPOON | DAVE_FREEZE;
     const DaveFlags service = DAVE_STAMINA | DAVE_WASABI | DAVE_PATIENCE;
     const DaveFlags preset = dive | service | DAVE_DRONES | DAVE_TRAPS;
@@ -183,11 +310,13 @@ int main(void) {
     CHECK(!toggle(DAVE_WASABI, true, world) && writes == previous + 2 && !active);
     CHECK(!(available(world) & DAVE_WASABI));
     CHECK(reset());
+    sharedRules();
+    oneShots();
     world = diving(36, 2);
     // A failed release is a hard stop, never permission to try a new owner.
     command(DAVE_PLAN | DAVE_OXYGEN, false, 1, true);
     refuseRelease = true;
     world = diving(37, 2);
-    CHECK(!maintain() && !world.protected && starts == 4 && stops == 4);
+    CHECK(!maintain() && !world.protected && starts == 5 && stops == 5);
     return 0;
 }

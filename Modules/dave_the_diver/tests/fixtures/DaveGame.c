@@ -5,14 +5,28 @@
 static DaveFrame frame = {
     .region = DIVING, .actor = 1, .weapon = 1, .accessory = 101, .profile = 7, .base_rounds = 6,
     .buffs = 22, .supported = DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_HARPOON | DAVE_FREEZE,
-    .metrics = (((uint32_t)((UINT64_C(1) << METRIC_COUNT) - 1))) & ~((1u << STAMINA) | (1u << WASABI) | (1u << SERVING) | (1u << LIKES) |
-        (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES) | (1u << ITEMS) | (1u << MONEY_MULT) | (1u << ITEM_MULT)),
+    .metrics = ((1u << METRIC_COUNT) - 1) & ~((1u << STAMINA) | (1u << WASABI) | (1u << SERVING) | (1u << LIKES) |
+        (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES) | (1u << ITEMS)),
     .value = {[AIR] = 40, [CAPACITY] = 90, [SPEED] = 1, [ROUNDS] = 4, [MAGAZINE] = 6,
               [SWIM] = 1, [HIT_GRACE] = 2, [BREATH_TIME] = 1, [LOAD_LIMIT] = 185, [LOOT_PRICE] = 1,
               [CARGO_PRICE] = 1, [GOLD] = 100, [BEI] = 7, [BATTERY] = 75, [POWER] = 1}
 };
 static int delay_scale;
-static DaveFrame readFrame(DaveFlags locks) { (void)locks; return frame; }
+static const DaveFlags sharable = DAVE_MONEY_MULT | DAVE_ITEM_MULT | DAVE_NO_CONSUME | DAVE_DENSITY;
+static DaveFlags shared;
+static float moneyNow = 1, itemsNow = 1;
+static int32_t ore = 4;
+static int jobs, refusals;
+static DaveFrame readFrame(DaveFlags locks) {
+    (void)locks;
+    DaveFrame f = frame;
+    f.sharable = sharable;
+    f.shared = shared;
+    f.moneyRate = moneyNow;
+    f.itemRate = itemsNow;
+    f.actions = DAVE_STORAGE | DAVE_CROPS;
+    return f;
+}
 static int switches;
 static bool protect(uint64_t diver, DaveFlags bit, bool enabled) {
     if (!enabled && (diver != frame.actor || !(frame.protected & bit))) return true;
@@ -46,8 +60,44 @@ static bool effects(DaveFrame expected, DaveFlags mask) {
     return true;
 }
 
+static void share(DaveFlags mask, float money, float items) {
+    shared = mask & sharable;
+    moneyNow = shared & DAVE_MONEY_MULT ? money : 1;
+    itemsNow = shared & DAVE_ITEM_MULT ? items : 1;
+}
+
+static int farm(DaveRun action, uint32_t *changed) {
+    assert(action == RIPEN_CROPS);
+    *changed = 6;
+    ++jobs;
+    return 0;
+}
+
+// Amethyst stacks to 99. The restaurant refuses every change.
+static int stock(DaveStock wanted, int32_t *before, int32_t *after) {
+    *before = *after = 12;
+    if (wanted.store == STORE_INGREDIENTS) { ++refusals; return 1; }
+    assert(wanted.store == STORE_INVENTORY && wanted.id == 1015001);
+    *before = ore;
+    *after = ore = wanted.count > 99 ? 99 : wanted.count;
+    return 0;
+}
+
+// A late save with thousands of entries crosses the mailbox in one reply.
+static uint32_t counts(DaveStock *out, unsigned capacity, unsigned *count) {
+    unsigned n = 0;
+    out[n++] = (DaveStock){STORE_INGREDIENTS, 1023001, 12};
+    if (ore) out[n++] = (DaveStock){STORE_INVENTORY, 1015001, ore};
+    while (n < capacity) {
+        out[n] = (DaveStock){STORE_JUNGLE_ITEMS, 410000000 + (int32_t)n, 9999};
+        ++n;
+    }
+    *count = n;
+    return 1u << STORE_INGREDIENTS | 1u << STORE_INVENTORY | 1u << STORE_JUNGLE_ITEMS;
+}
+
 int fixtureStart(const char *path, char *diagnostic, size_t capacity) {
-    DaveRuntime api = {readFrame, protect, edit, scale, effects, NULL};
+    DaveRuntime api = {readFrame, protect, edit, scale, effects, share, farm, stock, counts};
     return MGTDaveStart(path, api, diagnostic, capacity);
 }
 
@@ -120,6 +170,11 @@ int fixtureStep(int step) {
         case 23: frame.accessory++; frame.value[BATTERY] = 25; break;
         case 24: return (int)frame.value[BATTERY];
         case 25: frame.value[GOLD] -= 12; break;
+        case 26: return (int)(moneyNow * 10000 + itemsNow * 100);
+        case 27: return jobs;
+        case 28: ore = 0; break;
+        case 29: return ore;
+        case 30: return refusals;
         case 12: return (int)(frame.value[DRONES] * 100 + frame.value[TRAPS]);
     }
     MGTDaveUpdate();

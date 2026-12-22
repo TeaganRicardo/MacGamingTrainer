@@ -141,10 +141,52 @@ if CommandLine.arguments.count == 4 {
     model.setValue(.bei, 1.1)
     model.setValue(.gold, 10000000)
     precondition(step(20) == 9999999 && model.hostActionsEnabled)
+    // Owned items arrive once after the connection and again with each scene.
+    let items = try! DaveItem.shipped.get().items
+    let ore = items.first { $0.id == "inventory/1015001" }!, fish = items.first { $0.id == "ingredients/1023001" }!
+    waitFor("owned items") { model.itemCount(ore) == 4 && model.hostActionsEnabled }
+    precondition(model.itemCount(fish) == 12 && model.itemCounts["jungleItems"]?.count == 4094)
+    let absent = items.first { $0.store == "seaPeople" }!
+    precondition(model.itemCount(absent) == nil && model.itemReason(absent)?.key == "daveTheDiver.status.storage")
+    for (count, kept) in [(40, 40), (5000, 99), (0, 0), (7, 7)] {
+        model.setItem(ore, count: count)
+        waitFor("item count \(count)") { model.itemCount(ore) == kept && model.hostActionsEnabled }
+        precondition(step(29) == kept)
+    }
+    model.setItem(ore, count: 10000)
+    model.setItem(ore, count: 7)
+    precondition(model.hostActionsEnabled)
+    model.setItem(fish, count: 3)
+    waitFor("refused item") { step(30) == 1 && model.hostActionsEnabled }
+    precondition(model.connected && model.itemCount(fish) == 12)
+    _ = step(28)
+    model.refreshFromHost()
+    waitFor("manual refresh reads items again") { model.itemCount(ore) == 0 && model.hostActionsEnabled }
+    let ripen = DaveTheDiverCheats.farmActions.first { $0.id == "ripenCrops" }!
+    let breed = DaveTheDiverCheats.farmActions.first { $0.id == "breedFish" }!
+    precondition(model.actionReason(ripen) == nil && model.actionReason(breed)?.key == "daveTheDiver.status.fishFarm")
+    model.run(ripen)
+    model.run(breed)
+    waitFor("one harvest") { step(27) == 1 && model.hostActionsEnabled }
+    // Gains follow their switch across scenes. A rate alone changes nothing.
+    model.setRate(.moneyMultiplier, 4)
+    waitFor("staged rate") { model.rate(.moneyMultiplier) == 4 && model.hostActionsEnabled }
+    precondition(step(26) == 10100 && model.active.isEmpty)
+    model.performShortcut("itemMultiplier")
+    waitFor("item gain") { model.active == ["itemMultiplier"] && model.hostActionsEnabled }
+    precondition(step(26) == 10200)
+    model.setRate(.itemMultiplier, 3.5)
+    model.performShortcut("moneyMultiplier")
+    waitFor("both gains") { model.active == ["itemMultiplier", "moneyMultiplier"] && model.hostActionsEnabled }
+    precondition(model.rate(.itemMultiplier) == 3.5 && step(26) == 40350)
     _ = step(19)
     model.setValue(.gold, 42)
     waitFor("replacement profile rejected") { model.values[.gold] == 200 && model.hostActionsEnabled }
     precondition(step(20) == 200)
+    precondition(model.active == ["itemMultiplier", "moneyMultiplier"] && step(26) == 40350)
+    model.disableAll()
+    waitFor("release gains") { model.active.isEmpty && model.hostActionsEnabled }
+    precondition(step(26) == 10100 && model.rate(.itemMultiplier) == 2)
     _ = step(15)
     model.performShortcut("patientCustomers")
     waitFor("enter service without activating MGT") { model.active == ["patientCustomers"] && model.hostActionsEnabled }
@@ -180,9 +222,9 @@ if CommandLine.arguments.count == 4 {
     model.showShortcuts = false
     precondition(step(9) == 400410)
     model.refreshFromHost()
-    waitFor("entry protection") { model.available.isEmpty && model.hostActionsEnabled }
+    waitFor("entry protection") { model.available == DaveTheDiverCheats.everywhere && model.hostActionsEnabled }
     model.performShortcut("oxygen")
-    waitFor("still protected") { model.switches["oxygen"]!.desired && model.available.isEmpty && model.hostActionsEnabled }
+    waitFor("still protected") { model.switches["oxygen"]!.desired && !model.available.contains("oxygen") && model.hostActionsEnabled }
     precondition(step(7) == 0 && step(8) == 33)
     precondition(step(10) == 400410)
     // The protection drops and maintenance arms the switch without a second click.
@@ -338,12 +380,7 @@ model.applyBackendPayload(["connected": false, "liveAvailable": false, "directSt
                            "preparation": "missing", "canLaunch": false])
 precondition(model.launchActionFromHost == nil && !model.liveAvailable)
 let search = DaveTheDiverGameModule.workbenchSearch(model: model)!
-let rawSearchIDs = search.search("", localization).map(\.id)
-precondition(rawSearchIDs.contains("daveTheDiver.search.infiniteToolCharges"), "Missing merged tool charges search")
-precondition(rawSearchIDs.contains("daveTheDiver.search.liveItems"), "Missing live items search")
-precondition(!rawSearchIDs.contains("daveTheDiver.search.infiniteBattery"), "Hidden infiniteBattery should not appear in search")
-precondition(!rawSearchIDs.contains("daveTheDiver.search.infiniteItems"), "Hidden infiniteItems should not appear in search")
-verifyCheatCatalog(searchIDs: rawSearchIDs + ["daveTheDiver.search.infiniteBattery", "daveTheDiver.search.infiniteItems"])
+verifyCheatCatalog(searchIDs: search.search("", localization).map(\.id))
 for (alias, feature) in [("currency", "gold"), ("currency", "bei"), ("threeStars", "perfectCatch"),
                          ("condiment", "infiniteWasabi")] {
     let query = localization.string("daveTheDiver.search." + alias)
@@ -789,19 +826,22 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     manifest.write_text(json.dumps(declaration))
     harness = directory / "main.swift"
     catalog = catalog_rows_contract(
-        [[key, "toggle", "set_feature", "", key if key not in ("infiniteBattery", "infiniteItems") else ""] for key in (
+        [[key, "toggle", "set_feature", "", key] for key in (
             "oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps", "weightless", "stealth",
-            "perfectCatch", "infiniteBattery", "autoHarpoon", "freezeFish", "infiniteItems", "noMaterialConsume",
-            "infiniteWasabi", "infiniteStamina", "patientCustomers", "perfectServiceResult",
+            "perfectCatch", "infiniteBattery", "autoHarpoon", "freezeFish", "infiniteItems",
+            "infiniteWasabi", "infiniteStamina", "patientCustomers", "moneyMultiplier", "itemMultiplier",
+            "noMaterialConsume", "perfectServiceResult", "fishFarmIgnoreDensity",
         )]
-        + [[key, "value", "set_game_speed" if key == "gameSpeed" else "set_value", "value",
-            key if key in ("moneyMultiplier", "itemMultiplier") else ""] for key in (
+        + [["waterCrops", "one_shot", "water_crops", "", ""], ["ripenCrops", "one_shot", "ripen_crops", "", ""],
+           ["breedFish", "one_shot", "breed_fish", "", ""]]
+        + [[key, "value", "set_game_speed" if key == "gameSpeed" else "set_value", "value", ""] for key in (
             "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "swimSpeed", "drones", "traps",
             "depthBonus", "hitGrace", "breathTime", "gameSpeed", "carryCapacity", "gold", "bei", "chefFlame",
             "followers", "wasabi", "stamina", "lootPrice", "cargoPrice", "research", "trust", "serving", "likes",
-            "charm", "tips", "otherSales", "battery", "damageMultiplier", "itemCount", "moneyMultiplier", "itemMultiplier",
-        )],
-        "DaveTheDiver", "daveTheDiver", ["infiniteToolCharges", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
+            "charm", "tips", "otherSales", "battery", "damageMultiplier", "itemCount",
+        )]
+        + [[key, "value", "set_multiplier", "value", ""] for key in ("moneyMultiplierRate", "itemMultiplierRate")],
+        "DaveTheDiver", "daveTheDiver", ["decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
     )
     harness.write_text(HARNESS + catalog + main_actor_entrypoint(LIVE + JOURNEY))
     binary = directory / "DaveHost"
