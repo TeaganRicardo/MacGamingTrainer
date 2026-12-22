@@ -91,4 +91,4 @@ The second command limits the graph to the portable Host, storage and Reference 
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) for the development guide: layout, build, tests, CI, adding a game, versions and the hard rules.
+See [AGENTS.md](AGENTS.md) for the development guide: what agents can do, ownership, versions, guarantees, and how to verify and merge.

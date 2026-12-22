@@ -17,6 +17,6 @@ This runbook updates **native game compatibility**, not the MacGamingTrainer pro
 
 ## Validate and hand off
 
-8. Run `python3 Tools/supported_build.py` and `bash Tools/validate_game_module.sh --all`; these check the manifest, game-owned catalog/reference identity and generated headers. When testing is authorized, run the portable and macOS test runners, `./build.sh` and any native/game test needed to verify the changed ABI and behavior. Use temporary save trees for write tests. Avoid repeated intermediate CI pushes.
+8. Run `python3 Tools/supported_build.py` and `bash Tools/validate_game_module.sh --all`; these check the manifest, game-owned catalog/reference identity and generated headers. Run the portable and macOS test runners, `./build.sh` and any native/game test needed to verify the changed ABI and behavior. While the new build is unverified, use temporary save trees for write tests. Avoid repeated intermediate CI pushes.
 9. Fix inconsistent native catalog/reference metadata at its generator or actual source, not by weakening the drift check. A changed game image is **unverified** until symbols, offsets and relevant behavior are proven. Record the precise source SHA, game build identifiers, reference hashes, generated data, checks performed and remaining acceptance work in the owning issue/PR.
-10. Do not change `Info.plist` merely because the supported **game** build changes. App product SemVer/build and release tags advance only in a separate deliberate release (see Versions in `AGENTS.md`).
+10. Do not change `Info.plist` merely because the supported **game** build changes. App product SemVer/build and release tags advance only in a separate deliberate release (see [Versions](../../AGENTS.md#versions)).
