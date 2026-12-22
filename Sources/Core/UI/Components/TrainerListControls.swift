@@ -40,14 +40,16 @@ package struct TrainerSectionButton: View {
     let detail: String?
     let icon: TrainerSemanticIcon
     let selected: Bool
+    let compact: Bool
     let action: () -> Void
 
     package init(title: String, detail: String? = nil, icon: TrainerSemanticIcon, selected: Bool = false,
-         action: @escaping () -> Void) {
+         compact: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.detail = detail
         self.icon = icon
         self.selected = selected
+        self.compact = compact
         self.action = action
     }
 
@@ -62,8 +64,9 @@ package struct TrainerSectionButton: View {
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
             }
+            .padding(.vertical, compact ? 6 : 0)
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-            .padding(.vertical, 6)
+            .padding(.vertical, compact ? 0 : 6)
             .contentShape(Rectangle())
             .overlay(alignment: .leading) {
                 if selected {

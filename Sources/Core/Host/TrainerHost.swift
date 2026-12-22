@@ -51,8 +51,8 @@ struct TrainerHostSidebarSections<Module: TrainerGameModule>: View {
     var body: some View {
         let sections = Module.workbenchSections(model: context.model)
         let selectedSection = navigation.selection
-        if !sections.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
+        TrainerHostSidebarSectionStack(feedback: context.feedback, diagnostics: context.services.diagnostics) {
+            if !sections.isEmpty {
                 Divider().padding(.vertical, 2)
                 ForEach(sections) { section in
                     if section.separatedFromPrevious { Divider().padding(.vertical, 2) }
@@ -60,7 +60,8 @@ struct TrainerHostSidebarSections<Module: TrainerGameModule>: View {
                         title: localization.string(section.titleKey),
                         icon: section.icon,
                         selected: selectedSection == section.id
-                            || (selectedSection == nil && section.id == sections.first?.id)
+                            || (selectedSection == nil && section.id == sections.first?.id),
+                        compact: true
                     ) {
                         section.onSelect?()
                         navigation.navigate(to: section.id)
@@ -72,10 +73,7 @@ struct TrainerHostSidebarSections<Module: TrainerGameModule>: View {
                         button
                     }
                 }
-                TrainerHostSidebarIssuesEntry(feedback: context.feedback, diagnostics: context.services.diagnostics)
             }
-        } else {
-            TrainerHostSidebarIssuesEntry(feedback: context.feedback, diagnostics: context.services.diagnostics)
         }
     }
 }

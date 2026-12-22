@@ -3,7 +3,9 @@ import TrainerCore
 
 struct DaveTheDiverGameModule: TrainerGameModule {
     static let quitResetSettingsPaths = ["\(descriptor.id)/dave-settings.json"]
-    static let presentation = TrainerGamePresentation(moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns")
+    static let presentation = TrainerGamePresentation(
+        moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns", sidebarIconIsPixelArt: true
+    )
     static let presentationKeyPrefix = "daveTheDiver."
     private static let strings = TrainerModuleStringTable(moduleID: descriptor.id)
 

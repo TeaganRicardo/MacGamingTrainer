@@ -30,6 +30,7 @@ struct TrainerSidebarCard<Actions: View>: View {
     @State private var measuredActionHeight: CGFloat = 0
     @Environment(\.trainerTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let descriptor: GameModuleDescriptor
     let presentation: TrainerGamePresentation
@@ -107,13 +108,14 @@ struct TrainerSidebarCard<Actions: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onSelect) {
                 HStack(spacing: 12) {
-                    if let sidebarIcon = presentation.sidebarIcon {
+                    if let sidebarIcon = presentation.sidebarIcon(displayScale: displayScale) {
                         Image(nsImage: sidebarIcon)
                             .renderingMode(.original)
                             .resizable()
                             .interpolation(.high)
                             .scaledToFit()
-                            .frame(width: 24, height: 24)
+                            .frame(width: TrainerGamePresentation.sidebarIconSize,
+                                   height: TrainerGamePresentation.sidebarIconSize)
                             .accessibilityHidden(true)
                     }
                     Text(descriptor.displayName)
