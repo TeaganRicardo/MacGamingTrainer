@@ -50,14 +50,14 @@ if mode in {'inherited', 'continuous'}:
             time.sleep(0.001)
     os._exit(7)
 if mode == 'stop':
-    def ignore_term(*_):
-        sys.stderr.write('tail-stop\n')
-        sys.stderr.flush()
-    signal.signal(signal.SIGTERM, ignore_term)
-    # Installing a handler does not unblock an inherited signal mask. This
-    # fixture must receive TERM to write its tail before the forced stop.
-    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+    # Take TERM with sigwait: a Python handler runs only between bytecodes, so
+    # a TERM landing just before sleep's system call would wait out the sleep.
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     print(json.dumps({'mode': mode}), flush=True)
+    signal.sigwait({signal.SIGTERM})
+    sys.stderr.write('tail-stop\n')
+    sys.stderr.flush()
+    # Outlive TERM; only the forced stop ends this worker.
     while True:
         time.sleep(1)
 for sequence in range(32):
