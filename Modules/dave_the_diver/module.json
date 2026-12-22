@@ -8,8 +8,9 @@
     "enumName": "DaveTheDiverCommand",
     "portableNumericTest": "test_dave_the_diver_workbench.py",
     "sharedNumericEditorInventory": {
-      "Services/DaveWorkbenchPercent.swift": {"TrainerPercentField": 2},
+      "Services/DaveWorkbenchPercent.swift": {"TrainerPercentField": 3},
       "Views/DaveTheDiverCommonSection.swift": {"TrainerTimeWarpRow": 1},
+      "Views/DaveTheDiverItemsSection.swift": {"TrainerCheatMultiplierRow": 1},
       "Views/DaveTheDiverValuesSection.swift": {"TrainerAmountMetricCard": 1, "TrainerCounterMetricCard": 1, "TrainerStatMetricCard": 1, "TrainerVitalMetricCard": 1}
     },
     "defaultTimeoutSeconds": 6.0
@@ -66,6 +67,10 @@
     {
       "source": "@supportedBuild/installed_source_hashes.json",
       "destination": "dave_the_diver.installed_source_hashes.json"
+    },
+    {
+      "source": "@supportedBuild/item_catalog.json",
+      "destination": "dave_the_diver.item_catalog.json"
     },
     {
       "source": "frontend/Presentation/Localization/dave_the_diver.en.json",

@@ -39,6 +39,7 @@ typedef struct {
     Object *(*runtime_invoke)(const Method *, void *, void **, Exception **);
     void *(*object_unbox)(Object *);
     Field *(*class_get_field_from_name)(Class *, const char *);
+    size_t (*field_get_offset)(Field *);
     const Type *(*field_get_type)(Field *);
     void (*field_static_get_value)(Field *, void *);
     Class *(*class_get_parent)(Class *);

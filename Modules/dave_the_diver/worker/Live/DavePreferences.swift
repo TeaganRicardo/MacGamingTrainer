@@ -4,23 +4,34 @@ import Foundation
 /// Switches survive a worker restart within one trainer launch. Starting a
 /// new trainer, even after a crash, must never arm a previous session's plan.
 struct DavePreferences: Equatable {
+    static let defaultRates: [String: Float] = ["moneyMultiplier": 2, "itemMultiplier": 2]
     private(set) var switches: Set<String> = []
     private(set) var speed: Float = 1
+    private(set) var rates = Self.defaultRates
 
-    var payload: [String: Any] { ["desired": switches.sorted(), "desiredSpeed": speed] }
+    var payload: [String: Any] { ["desired": switches.sorted(), "desiredSpeed": speed, "desiredRates": rates] }
 
     static func load(_ store: VersionedDocumentStore, trainer: String) throws -> Self {
         guard let saved = try store.load() else { return Self() }
         guard let names = saved.document["desired"] as? [String],
               Set(names).isSubset(of: DaveLive.toggles),
-              let speed = rate(saved.document["desiredSpeed"]) else { throw BackendStorageError.malformed }
+              let speed = number(saved.document["desiredSpeed"], in: speeds) else { throw BackendStorageError.malformed }
+        var rates = defaultRates
+        if saved.version >= 3 {
+            guard let raw = saved.document["desiredRates"] as? [String: Any], Set(raw.keys) == Set(rates.keys)
+            else { throw BackendStorageError.malformed }
+            for (name, value) in raw {
+                guard let rate = number(value, in: gains) else { throw BackendStorageError.malformed }
+                rates[name] = rate
+            }
+        }
         // Version 1 had no trainer owner. Do not run those settings on first
         // launch after the upgrade. Leave the old file untouched until an edit.
         if saved.version == 1 { return Self() }
         guard let previous = saved.document["trainer"] as? String, !previous.isEmpty
         else { throw BackendStorageError.malformed }
         guard previous == trainer else { return Self() }
-        return Self(switches: Set(names), speed: speed)
+        return Self(switches: Set(names), speed: speed, rates: rates)
     }
 
     func save(_ store: VersionedDocumentStore, trainer: String) throws {
@@ -29,10 +40,15 @@ struct DavePreferences: Equatable {
         try store.save(document, requireSupportedVersion: true)
     }
 
-    private static func rate(_ raw: Any?) -> Float? {
+    // The game speed and the gain rates are factors, and Float on the wire.
+    private static let speeds: ClosedRange<Double> = 0.1...5
+    private static let gains: ClosedRange<Double> = 1...100
+
+    private static func number(_ raw: Any?, in range: ClosedRange<Double>) -> Float? {
         guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         let value = number.floatValue
-        guard (0.1...5).contains(number.doubleValue), (Float(0.1)...Float(5)).contains(value) else { return nil }
+        guard range.contains(number.doubleValue), (Float(range.lowerBound)...Float(range.upperBound)).contains(value)
+        else { return nil }
         return value
     }
 
@@ -48,8 +64,14 @@ struct DavePreferences: Equatable {
                 return next
             }
         case .setGameSpeed:
-            if params.count == 1, let newSpeed = Self.rate(params["value"]) {
+            if params.count == 1, let newSpeed = Self.number(params["value"], in: Self.speeds) {
                 next.speed = newSpeed
+                return next
+            }
+        case .setMultiplier:
+            if params.count == 2, let name = params["feature"] as? String, next.rates[name] != nil,
+               let rate = Self.number(params["value"], in: Self.gains) {
+                next.rates[name] = rate
                 return next
             }
         default: return nil

@@ -7,18 +7,31 @@ extension DaveLive {
         "oxygen": 1, "ammo": 2, "gameSpeed": 4, "infiniteDrones": 8, "damage": 32, "infiniteTraps": 64,
         "weightless": 128, "stealth": 256, "perfectCatch": 512, "infiniteWasabi": 1024,
         "infiniteStamina": 2048, "patientCustomers": 4096, "infiniteBattery": 8192,
-        "damageMultiplier": 1 << 14, "autoHarpoon": 1 << 15, "freezeFish": 1 << 16, "infiniteItems": 1 << 17
+        "damageMultiplier": 1 << 14, "autoHarpoon": 1 << 15, "freezeFish": 1 << 16, "infiniteItems": 1 << 17,
+        "moneyMultiplier": 1 << 18, "itemMultiplier": 1 << 19,
+        "noMaterialConsume": 1 << 20, "perfectServiceResult": 1 << 21, "fishFarmIgnoreDensity": 1 << 22
     ]
+    // What the loaded save accepts now. Reported with the features, never switched.
+    static let actions: [String: UInt32] = ["crops": 1 << 23, "breeding": 1 << 24, "storage": 1 << 25]
+    // Ordered like DaveStore in DaveRuntime.h. item_catalog.json uses these names.
+    static let stores = ["ingredients", "inventory", "seaPeople", "jungleIngredients", "jungleItems"]
     static let toggles = Set(features.keys).subtracting(["gameSpeed", "damageMultiplier"])
     private static let switches = toggles.reduce(UInt32.zero) { $0 | features[$1]! }
     private static let reset: UInt32 = 16
+    private static let counts: UInt32 = 0x0400_0000
+    private static let stock: UInt32 = 0x0800_0000
+    private static let run: UInt32 = 0x1000_0000
     private static let plan: UInt32 = 0x2000_0000
     private static let lock: UInt32 = 0x4000_0000
     private static let edit: UInt32 = 0x8000_0000
     private static let featureMask = features.values.reduce(0, |)
-    private static let restaurantMask = ["infiniteWasabi", "infiniteStamina", "patientCustomers"]
+    private static let actionMask = actions.values.reduce(0, |)
+    private static let restaurantMask = ["infiniteWasabi", "infiniteStamina", "patientCustomers", "perfectServiceResult"]
         .reduce(UInt32.zero) { $0 | features[$1]! }
-    private static let diveMask = featureMask & ~(restaurantMask | features["gameSpeed"]!)
+    // These rules belong to the process, not to a scene.
+    private static let sharedMask = ["moneyMultiplier", "itemMultiplier", "noMaterialConsume", "fishFarmIgnoreDensity"]
+        .reduce(UInt32.zero) { $0 | features[$1]! }
+    private static let diveMask = featureMask & ~(restaurantMask | sharedMask | features["gameSpeed"]!)
     // Matches DaveMetric in DaveRuntime.h. A missing field is unavailable.
     private static let fields = ["oxygenLevel", "oxygenCapacity", "rounds", "magazine", "drones", "traps",
                                  "swimSpeed", "depthBonus", "hitGrace", "breathTime", "gameSpeed",
@@ -33,29 +46,34 @@ extension DaveLive {
 
     // Paired vitals and supplies use their native toggle instead.
     private static let lockable = Set(fields).subtracting([
-        "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "gameSpeed", "drones", "traps",
-        "wasabi", "stamina", "battery", "itemCount"
+        "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "gameSpeed",
+        "drones", "traps", "wasabi", "stamina", "battery", "itemCount"
     ])
 
     static func settingsPacket(_ settings: DavePreferences) -> Packet {
         let mask = settings.switches.reduce(plan) { $0 | features[$1]! }
-        return Packet(action: mask, value: settings.speed)
+        return Packet(action: mask, value: settings.speed, first: settings.rates["moneyMultiplier"]!.bitPattern,
+                      second: settings.rates["itemMultiplier"]!.bitPattern)
     }
 
     struct Packet {
         var action: UInt32 = 0
         var enabled: Bool = false
         var value: Float = 0
+        var first: UInt32 = 0
+        var second: UInt32 = 0
 
-        static let tag: UInt8 = 0xd9
+        static let counts = Packet(action: DaveLive.counts)
+        static let tag: UInt8 = 0xda
         var frame: [UInt8] {
             var data: [UInt8] = [Self.tag, enabled ? 1 : 0, 0, 0]
-            withUnsafeBytes(of: action.littleEndian) { data.append(contentsOf: $0) }
-            withUnsafeBytes(of: value.bitPattern.littleEndian) { data.append(contentsOf: $0) }
+            for word in [action, value.bitPattern, first, second] {
+                withUnsafeBytes(of: word.littleEndian) { data.append(contentsOf: $0) }
+            }
             return data
         }
 
-        var echo: [UInt32] { [UInt32(Self.tag), action, enabled ? 1 : 0, value.bitPattern] }
+        var echo: [UInt32] { [UInt32(Self.tag), action, enabled ? 1 : 0, value.bitPattern, first, second] }
     }
 
     struct Snapshot {
@@ -68,45 +86,55 @@ extension DaveLive {
         var locked = [String]()
         var readOnly = [String]()
         var values = [String: Float]()
+        // Rates that are running now, and the outcome of an item or farm request.
+        var rates = [String: Float]()
+        let results: [UInt32]
 
         init(_ reply: [UInt32], request: Packet) throws {
             let names = DaveLive.fields
-            let headerCount = 19
-            guard reply.count == headerCount + names.count, reply.starts(with: request.echo), reply[4] <= 1,
-                  reply[5] & ~DaveLive.featureMask == 0, reply[6] & ~reply[5] == 0, reply[7] & ~33 == 0,
-                  reply[7] & reply[5] == reply[6] & 33, reply[8] >> names.count == 0 else {
+            let headerCount = 25, actions = DaveLive.actionMask
+            guard reply.count == headerCount + names.count, reply.starts(with: request.echo), reply[6] <= 1,
+                  reply[7] & ~(DaveLive.featureMask | actions) == 0, reply[8] & ~(reply[7] & ~actions) == 0,
+                  reply[9] & ~33 == 0, reply[9] & reply[7] == reply[8] & 33 else {
                 throw DaveLive.unavailable
             }
-            accepted = reply[4] == 1
-            available = reply[5]
-            active = reply[6]
-            baseRounds = reply[9]
-            generation = reply[10]
-            region = reply[11]
-            maxWasabi = reply[12]
-            releases = reply[15]
-            requested = reply[16]
-            frozenFish = reply[17]
-            removedStops = reply[18]
+            accepted = reply[6] == 1
+            available = reply[7]
+            active = reply[8]
+            baseRounds = reply[11]
+            generation = reply[12]
+            region = reply[13]
+            maxWasabi = reply[14]
+            releases = reply[17]
+            requested = reply[18]
+            frozenFish = reply[19]
+            removedStops = reply[20]
+            results = [reply[23], reply[24]]
             guard frozenFish <= 2048, frozenFish == 0 || active & DaveLive.features["freezeFish"]! != 0,
                   removedStops == 0 || region == 1
             else { throw DaveLive.unavailable }
-            guard reply[13] & ~reply[8] == 0, reply[14] & ~reply[8] == 0, reply[13] & reply[14] == 0,
+            guard reply[15] & ~reply[10] == 0, reply[16] & ~reply[10] == 0, reply[15] & reply[16] == 0,
                   releases & ~511 == 0, requested & ~DaveLive.switches == 0,
                   active & DaveLive.switches & ~requested == 0 else { throw DaveLive.unavailable }
+            for (name, reported) in [("moneyMultiplier", reply[21]), ("itemMultiplier", reply[22])] {
+                let rate = Float(bitPattern: reported)
+                guard (1...100).contains(rate) else { throw DaveLive.unavailable }
+                if active & DaveLive.features[name]! != 0 { rates[name] = rate }
+                else if rate != 1 { throw DaveLive.unavailable }
+            }
             for (index, name) in names.enumerated() {
-                if reply[13] & (1 << index) != 0 {
+                if reply[15] & (1 << index) != 0 {
                     guard DaveLive.lockable.contains(name) else { throw DaveLive.unavailable }
                     locked.append(name)
                 }
-                if reply[14] & (1 << index) != 0 { readOnly.append(name) }
+                if reply[16] & (1 << index) != 0 { readOnly.append(name) }
                 let number = Float(bitPattern: reply[index + headerCount])
                 guard number.isFinite else { throw DaveLive.unavailable }
-                if reply[8] & (1 << index) != 0 { values[name] = number }
+                if reply[10] & (1 << index) != 0 { values[name] = number }
                 else if number != 0 { throw DaveLive.unavailable }
             }
             let dive = region == 1, restaurant = region == 2
-            guard region <= 3, region != 0 || (values.isEmpty && available == 0),
+            guard region <= 3, region != 0 || (values.isEmpty && available & ~(DaveLive.sharedMask | actions) == 0),
                   dive || (available & DaveLive.diveMask == 0 && names.prefix(10).allSatisfy { values[$0] == nil }
                            && values["carryCapacity"] == nil && values["lootPrice"] == nil && values["cargoPrice"] == nil
                            && values["battery"] == nil && values["damageMultiplier"] == nil && values["itemCount"] == nil),
@@ -144,10 +172,11 @@ extension DaveLive {
                     else { throw DaveLive.unavailable }
                 } else if available & bit != 0 { throw DaveLive.unavailable }
             }
-            for (name, limit) in [("gameSpeed", Float(5)), ("damageMultiplier", Float(100))] {
+            for (name, lower, limit) in [("gameSpeed", Float(0.1), Float(5)),
+                                         ("damageMultiplier", Float(0.1), Float(100))] {
                 let bit = DaveLive.features[name]!
                 if let rate = values[name] {
-                    guard available & bit != 0, (0.1...limit).contains(rate), (rate != 1) == (active & bit != 0)
+                    guard available & bit != 0, (lower...limit).contains(rate), (rate != 1) == (active & bit != 0)
                     else { throw DaveLive.unavailable }
                 } else if available & bit != 0 { throw DaveLive.unavailable }
             }
@@ -157,7 +186,10 @@ extension DaveLive {
                 else { throw DaveLive.unavailable }
             } else if bit & DaveLive.plan != 0 {
                 guard accepted, bit == DaveLive.plan | requested,
-                      values["gameSpeed"].map({ $0 == request.value }) ?? true else { throw DaveLive.unavailable }
+                      values["gameSpeed"].map({ $0 == request.value }) ?? true,
+                      rates["moneyMultiplier"].map({ $0.bitPattern == request.first }) ?? true,
+                      rates["itemMultiplier"].map({ $0.bitPattern == request.second }) ?? true
+                else { throw DaveLive.unavailable }
             } else if accepted && bit & DaveLive.lock != 0 {
                 let index = Int(bit - DaveLive.lock)
                 guard names.indices.contains(index), locked.contains(names[index]) == request.enabled
@@ -174,7 +206,29 @@ extension DaveLive {
                 default: 0
                 }
                 guard abs(observed - request.value) <= tolerance else { throw DaveLive.unavailable }
-            } else if accepted { throw DaveLive.unavailable }
+            } else if accepted && bit & (DaveLive.run | DaveLive.stock) == 0 { throw DaveLive.unavailable }
+        }
+    }
+
+    /// Owned items by store. A store that the game has not loaded is absent,
+    /// and an item without an entry in a present store has a count of zero.
+    struct ItemCounts {
+        private(set) var stores = [String: [String: Int]]()
+
+        init(_ reply: [UInt32]) throws {
+            guard reply.count >= 4, reply[0] == UInt32(Packet.tag), reply[1] == DaveLive.counts,
+                  reply[2] >> DaveLive.stores.count == 0, reply.count == 4 + 3 * Int(reply[3])
+            else { throw DaveLive.unavailable }
+            for (index, name) in DaveLive.stores.enumerated() where reply[2] & (1 << index) != 0 { stores[name] = [:] }
+            for entry in stride(from: 4, to: reply.count, by: 3) {
+                let index = Int(reply[entry])
+                guard DaveLive.stores.indices.contains(index), reply[2] & (1 << index) != 0,
+                      let id = Int32(exactly: reply[entry + 1]), id > 0,
+                      let count = Int32(exactly: reply[entry + 2]), count > 0,
+                      stores[DaveLive.stores[index]]?[String(id)] == nil
+                else { throw DaveLive.unavailable }
+                stores[DaveLive.stores[index]]?[String(id)] = Int(count)
+            }
         }
     }
 
@@ -183,7 +237,7 @@ extension DaveLive {
         // last snapshot by the time an edit from the old UI reaches us.
         // Reject it before creating a journal entry or sending any write.
         var params = params
-        if command == .setValue || command == .setLock {
+        if command == .setValue || command == .setLock || command == .setItemCount {
             guard let observed else { throw Self.unavailable }
             guard let raw = params.removeValue(forKey: "generation") as? NSNumber,
                   CFGetTypeID(raw) != CFBooleanGetTypeID(), let generation = UInt32(exactly: raw.doubleValue)
@@ -209,8 +263,24 @@ extension DaveLive {
                (value.doubleValue.rounded() == value.doubleValue && Double(value.floatValue) == value.doubleValue) {
                 return Packet(action: Self.edit + UInt32(index), value: value.floatValue)
             }
+        case .setItemCount:
+            if params.count == 3, let store = (params["store"] as? String).flatMap({ Self.stores.firstIndex(of: $0) }),
+               let id = Self.whole(params["item"], in: 1...Int(Int32.max)),
+               let count = Self.whole(params["count"], in: 0...9999) {
+                return Packet(action: Self.stock | UInt32(store), first: UInt32(id), second: UInt32(count))
+            }
+        case .waterCrops, .ripenCrops, .breedFish:
+            // Ordered like DaveRun in DaveRuntime.h.
+            let index = [SelectedWorkerCommand.waterCrops, .ripenCrops, .breedFish].firstIndex(of: command)!
+            if params.isEmpty { return Packet(action: Self.run | UInt32(index + 1)) }
         default: break
         }
         throw WorkerFailure.invalid("Invalid live feature or value.")
+    }
+
+    private static func whole(_ raw: Any?, in range: ClosedRange<Int>) -> Int? {
+        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let value = Int(exactly: number.doubleValue), range.contains(value) else { return nil }
+        return value
     }
 }

@@ -184,10 +184,11 @@ static bool editActivity(Scene *s, DaveFrame f, DaveMetric key, float value) {
 
 static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     bool changedOwner = effects.actor != f.actor || effects.profile != f.profile;
-    // Release both scene rules before any cleanup that might fail.
+    // Release every scene rule before any cleanup that might fail.
     bool released = true;
     if (changedOwner || !(mask & DAVE_CATCH)) released &= setRule(DAVE_CATCH, false);
     if (changedOwner || !(mask & DAVE_WASABI)) released &= setRule(DAVE_WASABI, false);
+    if (changedOwner || !(mask & DAVE_PERFECT_SERVICE)) released &= setPerfectService(false);
     if (!released) return false;
     if (frozenCount && (changedOwner || !(mask & DAVE_FREEZE)) && !freezeFish(false)) return false;
     if (waitingCount && (changedOwner || !(mask & DAVE_PATIENCE)) && !patientGuests(false)) return false;
@@ -237,6 +238,7 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     // Completing a fight can award the first catch synchronously.
     if ((changed & mask & DAVE_CATCH) && !setRule(DAVE_CATCH, true)) return false;
     if ((changed & mask & DAVE_WASABI) && !setRule(DAVE_WASABI, true)) return false;
+    if ((changed & mask & DAVE_PERFECT_SERVICE) && !setPerfectService(true)) return false;
     if ((mask & DAVE_HARPOON) && f.harpoonFight && !finishHarpoon(s->player)) {
         if (changed & mask & DAVE_CATCH) (void)setRule(DAVE_CATCH, false);
         return false;

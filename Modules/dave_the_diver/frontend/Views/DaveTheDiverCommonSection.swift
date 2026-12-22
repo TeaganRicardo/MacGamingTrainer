@@ -30,7 +30,7 @@ struct DaveTheDiverToggleSection: View {
     }
 }
 
-private struct DaveToggleGroup: View {
+struct DaveToggleGroup: View {
     let model: DaveTheDiverModel
     let definitions: [TrainerCheatDefinition]
 

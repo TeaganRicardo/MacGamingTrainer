@@ -19,9 +19,11 @@ static int mgtMailboxStatusProvesUnevaluated(int32_t status) { return status == 
 static int mgtMailboxIsReady(void) { return runtime.read != NULL; }
 
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
-    char reply[DAVE_REPLY_BYTES];
+    static char reply[DAVE_COUNTS_BYTES > DAVE_REPLY_BYTES ? DAVE_COUNTS_BYTES : DAVE_REPLY_BYTES];
+    const uint8_t *packet = (const uint8_t *)request->source;
     size_t length = 0;
-    int result = daveCommand((const uint8_t *)request->source, request->length, reply, &length);
+    int result = isCountsRequest(packet, request->length) ? daveCounts(packet, request->length, reply, &length)
+                                                          : daveCommand(packet, request->length, reply, &length);
     if (result) {
         const char *error = result == INVALID_PACKET ? "invalid" : "readback";
         finishRequest(lease, request, result == READBACK_FAILED ? MGT_MAILBOX_UNKNOWN : MGT_MAILBOX_ERROR,
@@ -311,6 +313,8 @@ EXPORT void UnityPluginUnload(void) {
     if (pthread_main_np() && runtime.read) {
         bool released = setRule(DAVE_CATCH, false);
         released &= setRule(DAVE_WASABI, false);
+        released &= setPerfectService(false);
+        shareRules(0, 1, 1);
         if (!released) process_tainted = 1;
     }
     if (playerTimer) {

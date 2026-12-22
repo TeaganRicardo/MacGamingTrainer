@@ -11,12 +11,17 @@ enum {
     INVALID_PACKET = -1000, READBACK_FAILED = -1001,
     PROTECTION = DAVE_OXYGEN | DAVE_DAMAGE,
     PERIODIC = DAVE_PATIENCE | DAVE_HARPOON | DAVE_FREEZE,
-    EFFECTS = DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_WASABI | PERIODIC,
-    TOGGLES = PROTECTION | EFFECTS | DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS | DAVE_STAMINA | DAVE_BATTERY | DAVE_ITEMS
+    EFFECTS = DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_WASABI | DAVE_PERFECT_SERVICE | PERIODIC,
+    // Owned by one scene, and released with it.
+    SCENE_TOGGLES = PROTECTION | EFFECTS | DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS | DAVE_STAMINA | DAVE_BATTERY | DAVE_ITEMS,
+    // Owned by the process. Never part of `active`.
+    SHARED = DAVE_MONEY_MULT | DAVE_ITEM_MULT | DAVE_NO_CONSUME | DAVE_DENSITY,
+    ACTIONS = DAVE_CROPS | DAVE_BREEDING | DAVE_STORAGE,
+    TOGGLES = SCENE_TOGGLES | SHARED
 };
 static DaveRuntime runtime;
 static DaveFlags active, requested;
-static float requestedRate = 1;
+static float requestedRate = 1, moneyRate = 1, itemRate = 1;
 static bool deferredSpeedRelease;
 static uint32_t locked, lockedReport, releases;
 static float targetValue[METRIC_COUNT];
@@ -58,7 +63,7 @@ static uint32_t metrics(DaveFrame f) {
     return f.metrics;
 }
 
-static DaveFlags available(DaveFrame f) {
+static DaveFlags sceneControls(DaveFrame f) {
     if (!ready(f)) return 0;
     DaveFlags mask = f.region == DIVING ? PROTECTION & (~f.protected | active) & ~f.blockedProtection : 0;
     if (runtime.effects) mask |= f.supported & EFFECTS;
@@ -68,6 +73,7 @@ static DaveFlags available(DaveFrame f) {
         mask &= ~DAVE_WASABI;
     if (metrics(f) & (1u << SPEED)) mask |= DAVE_SPEED;
     if (f.buffs && (metrics(f) & (1u << POWER))) mask |= DAVE_POWER;
+    if (f.region != RESTAURANT) mask &= ~DAVE_PERFECT_SERVICE;
     for (size_t i = 0; i < SUPPLY_COUNT; i++) {
         DaveMetric key = supplies[i].field;
         DaveFlags bit = supplies[i].bit;
@@ -75,6 +81,10 @@ static DaveFlags available(DaveFrame f) {
         if ((f.metrics & (1u << key)) && (f.value[key] > 0 || (active & bit))) mask |= bit;
     }
     return mask;
+}
+
+static DaveFlags available(DaveFrame f) {
+    return sceneControls(f) | (runtime.share ? f.sharable & SHARED : 0) | (f.actions & ACTIONS);
 }
 
 static bool sameScene(DaveFrame f, DaveFrame previous) {
@@ -126,6 +136,7 @@ static bool reset(void) {
     wasabiService = 0;
     requestedRate = 1;
     releases = 0;
+    if (runtime.share) runtime.share(0, 1, 1);
     return releaseCurrent();
 }
 
@@ -303,7 +314,7 @@ static bool keepValues(DaveFrame f) {
 // retain an earlier scene's numeric inputs, equipment floors or report totals.
 static bool applyPlan(DaveFrame f) {
     if (!ready(f)) return true;
-    DaveFlags changes = (active & TOGGLES) ^ (requested & available(f));
+    DaveFlags changes = (active & SCENE_TOGGLES) ^ (requested & sceneControls(f));
     if (changes & requested & DAVE_WEIGHT) locked &= ~(1u << LOAD_LIMIT);
     while (changes) {
         DaveFlags bit = changes & (0u - changes);
@@ -316,8 +327,8 @@ static bool applyPlan(DaveFrame f) {
 }
 
 static bool maintain(void) {
-    if (!hasSettings()) return true;
-    DaveFlags watch = active | requested | (requestedRate != 1 || deferredSpeedRelease ? DAVE_SPEED : 0);
+    if (!active && !locked && !(requested & SCENE_TOGGLES) && requestedRate == 1 && !deferredSpeedRelease) return true;
+    DaveFlags watch = active | (requested & SCENE_TOGGLES) | (requestedRate != 1 || deferredSpeedRelease ? DAVE_SPEED : 0);
     DaveFrame f = runtime.read(locked ? 0 : watch);
     // A story lock can outlast the session. Only release a controller that
     // is still ours, and never retry a removal with an unknown result.
@@ -333,7 +344,7 @@ static bool maintain(void) {
         // Two valid owners can follow each other without an empty frame.
         // Re-read after release: the old guards, clock and supply floors no
         // longer describe this scene. applyPlan still checks entry protection.
-        if (!requested && requestedRate == 1) return true;
+        if (!(requested & SCENE_TOGGLES) && requestedRate == 1) return true;
         return applyPlan(runtime.read(0));
     }
     if (!ready(f)) return true;
@@ -360,7 +371,7 @@ static bool maintain(void) {
     if (!(f.metrics & (1u << ITEMS)) || f.value[ITEMS] <= 0) active &= ~DAVE_ITEMS;
     if (!(active & DAVE_ITEMS)) extraUse = false;
     DaveFlags effects = active & EFFECTS;
-    DaveFlags mask = available(f);
+    DaveFlags mask = sceneControls(f);
     if (active & ~mask) releases |= LOST_CONTROL;
     active &= mask;
     DaveFlags remaining = active & EFFECTS;
@@ -391,29 +402,69 @@ static uint32_t bits(float number) {
     return raw;
 }
 
-// Little-endian Dave payload. Keep this private format in sync with DavePacket.swift.
-// Each unsigned 32-bit reply field needs at most ten digits and a separator.
-enum { DAVE_PACKET_TAG = 0xd9, DAVE_REPLY_BYTES = 12 * (20 + METRIC_COUNT) };
-static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY_BYTES], size_t *written) {
-    if (size != 12 || packet[0] != DAVE_PACKET_TAG || packet[1] > 1 || packet[2] || packet[3])
-        return INVALID_PACKET;
-    bool enable = packet[1];
-    DaveFlags action;
-    memcpy(&action, packet + 4, sizeof(action));
-    bool numeric = (action & DAVE_EDIT) != 0, locking = (action & DAVE_LOCK) != 0;
-    bool plan = (action & DAVE_PLAN) != 0;
-    DaveMetric key = (DaveMetric)(action & ~(DAVE_EDIT | DAVE_LOCK));
+static uint32_t word(const uint8_t *packet, unsigned index) {
+    uint32_t raw;
+    memcpy(&raw, packet + 4 * index, sizeof(raw));
+    return raw;
+}
+
+static float fromBits(uint32_t raw) {
     float value;
-    memcpy(&value, packet + 8, sizeof(value));
+    memcpy(&value, &raw, sizeof(value));
+    return value;
+}
+
+static DaveFlags runAvailability(DaveRun action) { return action == BREED_FISH ? DAVE_BREEDING : DAVE_CROPS; }
+
+// Little-endian Dave payload. Keep this private format in sync with DavePacket.swift.
+// tag, enable, 0, 0, action, value, first, second.
+//   plan:  value = game speed, first and second = money and item rates
+//   edit:  value = the new number        lock: enable
+//   stock: action holds the store, first = item, second = count
+// Each unsigned 32-bit reply field needs at most ten digits and a separator.
+enum {
+    DAVE_PACKET_TAG = 0xda, DAVE_PACKET_BYTES = 20, DAVE_REPLY_HEADER = 25,
+    DAVE_REPLY_BYTES = 12 * (DAVE_REPLY_HEADER + 1 + METRIC_COUNT)
+};
+
+static bool validPacket(const uint8_t *packet, size_t size) {
+    return size == DAVE_PACKET_BYTES && packet[0] == DAVE_PACKET_TAG && packet[1] <= 1 && !packet[2] && !packet[3];
+}
+
+static bool validRate(float value) { return value >= 1 && value <= 100; }
+
+static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY_BYTES], size_t *written) {
+    if (!validPacket(packet, size)) return INVALID_PACKET;
+    bool enable = packet[1];
+    DaveFlags action = word(packet, 1);
+    float value = fromBits(word(packet, 2));
+    uint32_t first = word(packet, 3), second = word(packet, 4);
+    bool numeric = (action & DAVE_EDIT) != 0, locking = (action & DAVE_LOCK) != 0;
+    bool plan = (action & DAVE_PLAN) != 0, running = (action & DAVE_RUN) != 0, stocking = (action & DAVE_STOCK) != 0;
+    if (numeric + locking + plan + running + stocking > 1) return INVALID_PACKET;
+    DaveMetric key = (DaveMetric)(action & ~(DAVE_EDIT | DAVE_LOCK));
+    DaveRun job = (DaveRun)(action & ~DAVE_RUN);
+    DaveStock wanted = {action & ~DAVE_STOCK, (int32_t)first, (int32_t)second};
+    if (!plan && !stocking && (first || second)) return INVALID_PACKET;
+    if (enable && !locking) return INVALID_PACKET;
     if (plan) {
-        if (enable || (action & ~(DAVE_PLAN | TOGGLES)) || !(value >= 0.1f && value <= 5)) return INVALID_PACKET;
+        if ((action & ~(DAVE_PLAN | TOGGLES)) || !(value >= 0.1f && value <= 5) ||
+            !validRate(fromBits(first)) || !validRate(fromBits(second))) return INVALID_PACKET;
     } else if (numeric || locking) {
-        if (numeric == locking || key >= METRIC_COUNT || key == SPEED || (numeric && (enable || !isfinite(value))) ||
+        if (key >= METRIC_COUNT || key == SPEED || (numeric && !isfinite(value)) ||
             (locking && (!canLock(key) || bits(value)))) return INVALID_PACKET;
-    } else if (bits(value) || enable || (action && action != DAVE_RESET)) return INVALID_PACKET;
+    } else if (bits(value)) {
+        return INVALID_PACKET;
+    } else if (running) {
+        if (job < WATER_CROPS || job >= RUN_COUNT) return INVALID_PACKET;
+    } else if (stocking) {
+        if (wanted.store >= STORE_COUNT || wanted.id <= 0 || wanted.count < 0 || wanted.count > DAVE_STOCK_LIMIT)
+            return INVALID_PACKET;
+    } else if (action && action != DAVE_RESET) return INVALID_PACKET;
 
     DaveFrame frame = runtime.read(0);
     bool accepted = true, ok = true;
+    uint32_t results[2] = {0};
     if (numeric) {
         accepted = canEdit(frame, key, value);
         if (accepted) {
@@ -422,12 +473,27 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         }
     } else if (locking) {
         accepted = lockField(frame, key, enable);
+    } else if (running) {
+        int outcome = runtime.run && (frame.actions & runAvailability(job)) ? runtime.run(job, &results[0]) : 1;
+        accepted = outcome == 0;
+        ok = outcome >= 0;
+    } else if (stocking) {
+        int32_t before = 0, after = 0;
+        int outcome = runtime.stock && (frame.actions & DAVE_STORAGE) ? runtime.stock(wanted, &before, &after) : 1;
+        accepted = outcome == 0;
+        ok = outcome >= 0;
+        results[0] = (uint32_t)before;
+        results[1] = (uint32_t)after;
     } else if (action == DAVE_RESET) {
+        moneyRate = itemRate = 1;
         ok = reset();
     } else if (plan) {
         requested = action & TOGGLES;
         if (!(requested & DAVE_WASABI)) wasabiService = 0;
         requestedRate = value;
+        moneyRate = fromBits(first);
+        itemRate = fromBits(second);
+        if (runtime.share) runtime.share(requested & SHARED, moneyRate, itemRate);
         ok = applyPlan(frame);
     }
     DaveFrame next = action ? runtime.read(0) : frame;
@@ -438,7 +504,7 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         sameScene(next, frame) && sameSource(key, next, frame) && matches(key, next.value[key], value)) {
         for (size_t i = 0; i < SUPPLY_COUNT; ++i) {
             DaveFlags bit = supplies[i].bit;
-            if (key == supplies[i].field && key != ITEMS && (requested & ~active & bit & available(next))) {
+            if (key == supplies[i].field && key != ITEMS && (requested & ~active & bit & sceneControls(next))) {
                 ok = toggle(bit, true, next);
                 break;
             }
@@ -447,9 +513,12 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
     if (!sameScene(next, observed) || next.weapon != observed.weapon ||
         next.accessory != observed.accessory || next.report != observed.report || next.buffs != observed.buffs) ++generation;
     observed = next;
-    DaveFlags mask = available(observed);
+    DaveFlags mask = available(observed), shared = observed.shared & SHARED;
     uint32_t fields = metrics(observed);
     if (!ok || (active & ~mask) || (active & PROTECTION & ~observed.protected) ||
+        shared != (requested & SHARED & mask) ||
+        ((shared & DAVE_MONEY_MULT) && observed.moneyRate != moneyRate) ||
+        ((shared & DAVE_ITEM_MULT) && observed.itemRate != itemRate) ||
         ((active & DAVE_SPEED) && observed.value[SPEED] != ownedRate) ||
         ((active & DAVE_POWER) && (observed.buffs != buffs || observed.value[POWER] != ownedPower)) ||
         ((active & DAVE_ITEMS) && (observed.accessory != accessory || observed.value[ITEMS] < 2)) ||
@@ -465,20 +534,49 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         mask &= ~DAVE_SPEED;
         fields &= ~(1u << SPEED);
     }
-    int length = snprintf(reply, DAVE_REPLY_BYTES, "[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",
-                          DAVE_PACKET_TAG, action, enable, bits(value), accepted, mask, active & mask,
-                          observed.protected, fields,
-                          (fields & (1u << MAGAZINE)) ? (unsigned)observed.base_rounds : 0, generation,
-                          fields ? (unsigned)observed.region : 0,
-                          (fields & (1u << WASABI)) ? (unsigned)observed.max_wasabi : 0);
-    length += snprintf(reply + length, DAVE_REPLY_BYTES - (size_t)length, ",%u,%u,%u,%u,%u,%u",
-                       locked, observed.readOnly & fields, releases, requested,
-                       (active & DAVE_FREEZE) ? observed.frozenFish : 0,
-                       fields && observed.region == DIVING ? observed.removedStops : 0);
+    const uint32_t header[] = {
+        DAVE_PACKET_TAG, action, enable, bits(value), first, second,
+        accepted, mask, (active & mask) | shared, observed.protected, fields,
+        (fields & (1u << MAGAZINE)) ? (uint32_t)observed.base_rounds : 0, generation,
+        fields ? (uint32_t)observed.region : 0,
+        (fields & (1u << WASABI)) ? (uint32_t)observed.max_wasabi : 0,
+        locked, observed.readOnly & fields, releases, requested,
+        (active & DAVE_FREEZE) ? observed.frozenFish : 0,
+        fields && observed.region == DIVING ? observed.removedStops : 0,
+        bits((shared & DAVE_MONEY_MULT) ? observed.moneyRate : 1), bits((shared & DAVE_ITEM_MULT) ? observed.itemRate : 1),
+        results[0], results[1],
+    };
+    _Static_assert(sizeof(header) / sizeof(*header) == DAVE_REPLY_HEADER, "Dave reply header changed");
+    int length = 0;
+    for (unsigned i = 0; i < DAVE_REPLY_HEADER + METRIC_COUNT; ++i) {
+        unsigned metric = i - DAVE_REPLY_HEADER;
+        uint32_t field = i < DAVE_REPLY_HEADER ? header[i] : (fields & (1u << metric)) ? bits(observed.value[metric]) : 0;
+        length += snprintf(reply + length, DAVE_REPLY_BYTES - (size_t)length, "%c%u", i ? ',' : '[', field);
+    }
     releases = 0;
-    for (unsigned i = 0; i < METRIC_COUNT; i++)
-        length += snprintf(reply + length, DAVE_REPLY_BYTES - (size_t)length, ",%u",
-                           (fields & (1u << i)) ? bits(observed.value[i]) : 0);
+    reply[length++] = ']';
+    *written = (size_t)length;
+    return 0;
+}
+
+// tag, action, mask of readable stores, entries, then store, item and count for
+// each owned item. Read-only: a full inventory needs no paging or session state.
+enum { DAVE_COUNTS_BYTES = 12 * (5 + 3 * DAVE_STOCK_CAPACITY) };
+static bool isCountsRequest(const uint8_t *packet, size_t size) {
+    return validPacket(packet, size) && word(packet, 1) == DAVE_COUNTS;
+}
+
+static int daveCounts(const uint8_t *packet, size_t size, char reply[DAVE_COUNTS_BYTES], size_t *written) {
+    if (!isCountsRequest(packet, size) || packet[1] || word(packet, 2) || word(packet, 3) || word(packet, 4))
+        return INVALID_PACKET;
+    static DaveStock items[DAVE_STOCK_CAPACITY];
+    unsigned count = 0;
+    uint32_t stores = runtime.counts ? runtime.counts(items, DAVE_STOCK_CAPACITY, &count) : 0;
+    if (!stores) count = 0;
+    int length = snprintf(reply, DAVE_COUNTS_BYTES, "[%u,%u,%u,%u", DAVE_PACKET_TAG, DAVE_COUNTS, stores, count);
+    for (unsigned i = 0; i < count; ++i)
+        length += snprintf(reply + length, DAVE_COUNTS_BYTES - (size_t)length, ",%u,%u,%u",
+                           items[i].store, (uint32_t)items[i].id, (uint32_t)items[i].count);
     reply[length++] = ']';
     *written = (size_t)length;
     return 0;

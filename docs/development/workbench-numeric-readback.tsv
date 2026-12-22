@@ -1,5 +1,8 @@
 module	area	field	kind	source	absence / interpretation
 dave_the_diver	common	gameSpeed	target + reported coefficient	desiredSpeed + scene values[gameSpeed]	missing coefficient is not desiredSpeed or effective clock speed
+dave_the_diver	resources	item[store,id]	snapshot	items[store][id] from observe_items	blank when the game has not loaded that store; an unlisted item in a loaded store is zero
+dave_the_diver	resources	itemMultiplier	trainer setting	desiredRates[itemMultiplier], gain factor	no per-event total
+dave_the_diver	resources	moneyMultiplier	trainer setting	desiredRates[moneyMultiplier], gain factor	no per-event total
 dave_the_diver	values	battery	snapshot	scene values[battery], percent of available capacity	missing is blank; observed zero is zero
 dave_the_diver	values	bei	snapshot	scene values[bei]	blank when absent in this scene
 dave_the_diver	values	breathTime	reported coefficient	scene values[breathTime], underlying coefficient	no effective speed, damage, interval or final price

@@ -19,7 +19,7 @@ enum DaveNumericFixture {
         precondition(Set(DaveValue.allCases.filter(\.usesIntegers)) == integers)
         let fields = Dictionary(uniqueKeysWithValues: DaveValue.allCases.compactMap { value in
             DaveWorkbenchPercent.field(value).map { (value.rawValue, $0) }
-        })
+        } + DaveGain.allCases.map { ($0.rawValue, DaveWorkbenchPercent.field($0)) })
         try checkWorkbenchMatrix("dave_the_diver", fields: fields, matrixPath: matrixPath)
         for (key, range) in expected {
             let field = fields[key.rawValue]!
@@ -45,6 +45,14 @@ enum DaveNumericFixture {
             precondition((try? field.parse("1.5×")) == nil)
             precondition((try? field.parse("10001%")) == nil)
             if key != .gameSpeed { precondition((try? field.parse("")) == nil) }
+        }
+        // A gain below 100% would take earnings away. Each switch owns one rate.
+        precondition(DaveGain.allCases.map(\.rawValue) == ["moneyMultiplier", "itemMultiplier"])
+        for gain in DaveGain.allCases {
+            let field = fields[gain.rawValue]!
+            precondition(field.binding?.toggleID == gain.rawValue && field.binding?.valueID == gain.rawValue + "Rate")
+            let factor = try field.parse("250%")
+            precondition(factor == 2.5 && (try? field.parse("")) == nil && (try? field.parse("99.99%")) == nil)
         }
         let speed = DaveWorkbenchPercent.gameSpeed
         let reset = try speed.parse("")
