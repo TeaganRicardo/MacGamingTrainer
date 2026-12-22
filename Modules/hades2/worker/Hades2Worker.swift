@@ -290,7 +290,8 @@ final class Hades2Worker: WorkerAdapter {
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
-        // The Host's timer for this command started when it sent the request.
+        // The Host stops waiting at this command's contract timeout, counted from
+        // when it sent the request. Leave a second for the reply itself.
         Hades2Mailbox.requestDeadline = SelectedWorkerCommand(rawValue: request.command).map {
             ContinuousClock.now.advanced(by: .seconds($0.timeout - 1))
         }

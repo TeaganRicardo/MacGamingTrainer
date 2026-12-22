@@ -189,7 +189,8 @@ final class CommandMailbox {
                 // once, regardless of who won, without ever republishing.
                 let cancel = mgt_mailbox_cancel(slot.memory, slot.hi, slot.lo, sequence)
                 let cancelled = cancel == MGT_MAILBOX_OK
-                // BUSY: the game owns this request and is still running it.
+                // BUSY: the game claimed this request and is still running it.
+                // Its own receipt, within the claimed budget, decides the outcome.
                 if cancel == MGT_MAILBOX_BUSY, !targetLost, !Task.isCancelled, deadline < claimedDeadline, try !read() {
                     deadline = claimedDeadline
                     continue
