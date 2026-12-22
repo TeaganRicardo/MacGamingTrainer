@@ -6,7 +6,8 @@ package, and SwiftPM owns compiler artifacts and incremental invalidation.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from base64 import b64encode
 from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
@@ -14,7 +15,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -66,60 +66,30 @@ def _runner_flags(flags: Sequence[str], count: int) -> tuple[str, ...]:
     return base + (WHOLE_MODULE if count > 1 else ())
 
 
-def _swift_strings(strings: Sequence[str]) -> str:
-    # These values are source names, Swift arguments, or module identifiers,
-    # never shell snippets. Escape Swift interpolation and control characters.
-    def quote(value: str) -> str:
-        return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + '"'
-    return "[" + ", ".join(quote(s) for s in strings) + "]"
+def _target_plan(name: str, dependencies: Sequence[str], flags: Sequence[str], *,
+                 sources: Sequence[Path] = (), snapshot: Sequence[tuple[str, bytes]] = (),
+                 kind: str = "target", output: Path | None = None) -> dict[str, object]:
+    return {
+        "name": name, "dependencies": dependencies, "flags": tuple(map(str, flags)), "kind": kind,
+        "sources": ([{"path": str(path)} for path in sources]
+                    + [{"name": name, "bytes": b64encode(contents).decode("ascii")} for name, contents in snapshot]),
+        "publishTo": str(output) if output is not None else None,
+    }
 
 
-def _target(name: str, dependencies: Sequence[str], files: Sequence[str], flags: Sequence[str], *,
-            executable: bool = False) -> str:
-    settings = []
-    linker = []
-    arguments = iter(str(flag) for flag in flags)
-    for argument in arguments:
-        if argument == "-Xlinker":
-            linker.append(next(arguments))
-        else:
-            settings.append(argument)
-    link_settings = f", linkerSettings: [.unsafeFlags({_swift_strings(linker)})]" if linker else ""
-    kind = "executableTarget" if executable else "target"
-    target_name = _swift_strings([name])[1:-1]
-    return (
-        f".{kind}(name: {target_name}, dependencies: {_swift_strings(dependencies)}, "
-        f"path: {target_name}, sources: {_swift_strings(files)}, "
-        f"swiftSettings: [.unsafeFlags({_swift_strings(settings)})]{link_settings})"
-    )
-
-
-def _write(path: Path, data: bytes) -> None:
-    # Retain input mtimes when another fixture has exactly the same module.
-    if not path.is_file() or path.read_bytes() != data:
-        path.write_bytes(data)
-
-
-def _stage(folder: Path, sources: Sequence[Path], imports: Sequence[str] = ()) -> list[str]:
-    return _stage_contents(folder, ((source.name, source.read_bytes()) for source in sources), imports)
-
-
-def _stage_contents(folder: Path, sources: Iterable[tuple[str, bytes]], imports: Sequence[str] = ()) -> list[str]:
-    folder.mkdir(exist_ok=True)
-    prelude = "".join(f"@testable import {module}\n" for module in imports).encode()
-    names = []
-    for basename, contents in sources:
-        name = basename
-        count = 0
-        while name in names:
-            count += 1
-            name = f"{count}_{basename}"
-        names.append(name)
-        _write(folder / name, prelude + contents)
-    for obsolete in folder.glob("*.swift"):
-        if obsolete.name not in names:
-            obsolete.unlink()
-    return names
+def _native_graph(swift: Path, env: dict[str, str], sdk: str, root: Path,
+                  targets: Sequence[Mapping[str, object]], *, cwd: Path | None = None,
+                  filter: str | None = None, diagnostic: Path | None = None,
+                  capture: bool = False) -> subprocess.CompletedProcess[str]:
+    payload = {
+        "swift": str(swift), "sdk": sdk, "workspace": str(root), "packageName": SWIFT_PACKAGE_NAME,
+        "targets": targets, "filter": filter, "diagnostic": str(diagnostic) if diagnostic is not None else None,
+        "workingDirectory": str(cwd) if cwd is not None else None,
+    }
+    return subprocess.run([str(swift), str(ROOT / "tests/swiftpm_fixture_builder.swift")],
+                          input=json.dumps(payload), env=env, text=True, check=not capture,
+                          stdout=subprocess.PIPE if capture else None,
+                          stderr=subprocess.STDOUT if capture else None)
 
 
 @contextmanager
@@ -137,43 +107,11 @@ def _graph_root(signature: str, *, private: bool):
         yield root
 
 
-def _package_platform(swift: Path, env: dict[str, str], sdk: str) -> str:
-    if sdk:
-        # Match the host deployment of the original standalone compiler.
-        info = json.loads(subprocess.check_output([str(swift.with_name("swiftc")), "-print-target-info"], env=env))
-        match = re.search(r"apple-macosx([\d.]+)", info["target"]["triple"])
-        if match:
-            return f'platforms: [.macOS("{match[1]}")], '
-    return ""
-
-
 def _fixture_target(profile: str, slot: int = 0) -> str:
     # Distinct fixtures can use the same support target without evicting each
     # other's staged sources and compiled runner. The published names stay put.
     key = hashlib.sha256(json.dumps([profile, slot]).encode()).hexdigest()[:16]
     return RUNNER + key
-
-
-def _build_graph(
-    swift: Path, env: dict[str, str], sdk: str, package: Path, scratch: Path,
-    targets: Sequence[str], products: Sequence[str], *, cwd: Path | None,
-) -> Path:
-    platform = _package_platform(swift, env, sdk)
-    declarations = ", ".join(f'.executable(name: "{name}", targets: ["{name}"])' for name in products)
-    manifest = ("// swift-tools-version: 6.1\nimport PackageDescription\n"
-                f'let package = Package(name: "{SWIFT_PACKAGE_NAME}", {platform}'
-                f'products: [{declarations}], targets: [{", ".join(targets)}], swiftLanguageModes: [.v5])\n')
-    _write(package / "Package.swift", manifest.encode())
-    # Keep WMO on the native builder, which does not require per-file .d outputs.
-    # This generated manifest is static; all graph changes change its bytes.
-    command = [str(swift), "build", "--build-system", "native", "--package-path", str(package),
-               "--scratch-path", str(scratch), "--manifest-cache", "local",
-               "--configuration", "debug", "--disable-index-store"]
-    if sdk:
-        command += ["--sdk", sdk]
-    selection = ["--product", products[0]] if len(products) == 1 else []
-    subprocess.run([*command, *selection], check=True, env=env, cwd=cwd)
-    return Path(subprocess.check_output([*command, "--show-bin-path"], env=env, cwd=cwd, text=True).strip())
 
 
 def _fixture_workspace_key(swift: Path, env: dict[str, str], sdk: str, primary, flags, profile: str) -> str:
@@ -241,19 +179,11 @@ def build_offline_executables(
         ]
         key = "batch-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:20]
     with _graph_root(key, private=private) as root:
-        package = root / SWIFT_PACKAGE_NAME
-        package.mkdir(exist_ok=True)
-        targets = [
-            _target(name, imports, _stage_contents(package / name, sources), flags)
-            for name, (imports, sources, flags) in libraries.items()
-        ]
-        targets += [
-            _target(name, imports, _stage_contents(package / name, sources, imports), flags, executable=True)
-            for name, imports, sources, flags, _ in runners
-        ]
-        output_root = _build_graph(swift, env, sdk, package, root / "build", targets, names, cwd=cwd)
-        for name, _, _, _, output in runners:
-            shutil.copy2(output_root / name, output)
+        targets = [_target_plan(name, imports, flags, snapshot=sources)
+                   for name, (imports, sources, flags) in libraries.items()]
+        targets += [_target_plan(name, imports, flags, snapshot=sources, kind="executableTarget", output=output)
+                    for name, imports, sources, flags, output in runners]
+        _native_graph(swift, env, sdk, root, targets, cwd=cwd)
 
 
 def build_offline_fixture(
@@ -292,35 +222,14 @@ def build_offline_fixture(
             swift, env, sdk, [[m.name, m.dependencies, [s.name for s in m.sources]] for m in library[:1]],
             library_flags, profile,
         )
+        output = Path(output)
         with _graph_root(signature, private=private) as root:
-            package = root / SWIFT_PACKAGE_NAME
-            package.mkdir(exist_ok=True)
-            names = []
-            targets = []
-            for module in library:
-                staged = _stage(package / module.name, module.sources)
-                targets.append(_target(module.name, module.dependencies, staged, library_flags))
-                names.append(module.name)
-            runner = _fixture_target(profile)
-            staged = _stage(package / runner, harness_sources, names)
-            targets.append(_target(runner, names, staged, _runner_flags(flags, len(staged)), executable=True))
-            output_root = _build_graph(swift, env, sdk, package, root / "build", targets, [runner], cwd=cwd)
-            if diagnostic_fixture is not None:
-                # A deliberately rejected Swift call is not an executable
-                # target. Check it against the exact SwiftPM-built API.
-                verifier_flags = ["-Xfrontend", "-verify"]
-                if sdk:
-                    # The mounted macOS API produces external declaration notes.
-                    verifier_flags += ["-Xfrontend", "-verify-ignore-unrelated"]
-                # SwiftPM derives the package identity from the lowercased
-                # package directory, not the display name in the manifest.
-                subprocess.run([
-                    str(swift.with_name("swiftc")), *(["-sdk", sdk] if sdk else ()),
-                    "-package-name", package.name.lower(), "-typecheck", *verifier_flags,
-                    "-I", str(output_root / "Modules"), str(diagnostic_fixture),
-                ], check=True, env=env, cwd=cwd)
-            output = Path(output)
-            shutil.copy2(output_root / runner, output)
+            targets = [_target_plan(module.name, module.dependencies, library_flags, sources=module.sources)
+                       for module in library]
+            targets.append(_target_plan(_fixture_target(profile), tuple(module.name for module in library),
+                                    _runner_flags(flags, len(harness_sources)), sources=harness_sources,
+                                    kind="executableTarget", output=output))
+            _native_graph(swift, env, sdk, root, targets, diagnostic=diagnostic_fixture, cwd=cwd)
         for resource in resources:
             destination = output.parent / "Modules" / resource["moduleID"] / resource["destination"]
             destination.parent.mkdir(parents=True, exist_ok=True)

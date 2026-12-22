@@ -2,6 +2,9 @@
 
 from contextlib import contextmanager, redirect_stdout
 import io
+import json
+import os
+import signal
 from pathlib import Path
 import re
 import subprocess
@@ -11,7 +14,7 @@ from unittest.mock import patch
 import offline_xctest
 import swiftpm_offline_fixture
 from offline_xctest import _capture_graph, _graph_signature, run_offline_xctest
-from swift_fixture_layout import SWIFT_PACKAGE_NAME, SwiftModule
+from swift_fixture_layout import ROOT, SWIFT_PACKAGE_NAME, SwiftModule
 
 
 CASE = """
@@ -24,9 +27,36 @@ final class FixtureContracts: XCTestCase {
 """
 
 
+def verify_compiler_inherits_lane_process_group(folder: Path) -> None:
+    # The CI offline lane cancels its process group, not just the immediate
+    # Python driver. A Foundation Process would move this compiler out of it.
+    tool, env, _ = swiftpm_offline_fixture._driver(None)
+    cwd = folder / "fixture cwd"
+    cwd.mkdir()
+    fake = folder / "compiler"
+    fake.write_text('#!/bin/sh\nps -o pgid= -p "$$"\npwd\n', encoding="utf-8")
+    fake.chmod(0o755)
+    request = {"swift": str(fake), "sdk": "", "workspace": str(folder), "packageName": "GroupProbe",
+               "targets": [], "filter": "probe", "workingDirectory": str(cwd)}
+    with subprocess.Popen([str(tool), str(ROOT / "tests/swiftpm_fixture_builder.swift")],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, env=env, start_new_session=True) as process:
+        try:
+            stdout, stderr = process.communicate(json.dumps(request), timeout=15)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
+        assert process.returncode == 0, (stdout, stderr)
+        group, directory = stdout.splitlines()
+        assert int(group) == process.pid and Path(directory).resolve() == cwd.resolve(), (stdout, stderr)
+    print("offline_swiftpm_fixture_process_group_and_cwd_ok")
+
+
 def verify_offline_xctest_graph_and_runner():
     with TemporaryDirectory(prefix="mgt-native-graph-contract-") as temporary:
         folder = Path(temporary)
+        verify_compiler_inherits_lane_process_group(folder)
         core = folder / "Core.swift"
         adapter = folder / "Adapter.swift"
         cases = folder / "Cases.swift"

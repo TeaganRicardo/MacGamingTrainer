@@ -8,11 +8,10 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
 import sys
 
-from swift_fixture_layout import SWIFT_PACKAGE_NAME, SwiftModule
-from swiftpm_offline_fixture import _driver, _graph_root, _stage_contents, _support_flags, _swift_strings, _target, _write
+from swift_fixture_layout import SwiftModule
+from swiftpm_offline_fixture import _driver, _graph_root, _native_graph, _support_flags, _target_plan
 
 
 SUITE = "FixtureContracts"
@@ -77,38 +76,13 @@ def run_offline_xctest(
     snapshot = _capture_graph(modules, test_sources, support_flags)
     signature = _graph_signature(profile, swift, sdk, env.get("DEVELOPER_DIR", ""), snapshot)
     with _graph_root("xctest-" + signature, private=any(m.private for m in snapshot.modules)) as root:
-        package = root / SWIFT_PACKAGE_NAME
-        package.mkdir(exist_ok=True)
-        names, targets = [], []
-        for module in snapshot.modules:
-            files = _stage_contents(package / module.name, module.sources)
-            targets.append(_target(module.name, module.dependencies, files, _support_flags(snapshot.flags)))
-            names.append(module.name)
-        files = _stage_contents(package / TARGET, snapshot.tests, names)
-        targets.append(
-            f'.testTarget(name: "{TARGET}", dependencies: {_swift_strings(names)}, '
-            f'path: "{TARGET}", sources: {_swift_strings(files)})'
-        )
-        platform = ""
-        if sdk:
-            info = json.loads(subprocess.check_output(
-                [str(swift.with_name("swiftc")), "-print-target-info"], env=env,
-            ))
-            match = re.search(r"apple-macosx([\d.]+)", info["target"]["triple"])
-            if match:
-                platform = f'platforms: [.macOS("{match[1]}")], '
-        manifest = ("// swift-tools-version: 6.1\nimport PackageDescription\n"
-                    f'let package = Package(name: "{SWIFT_PACKAGE_NAME}", {platform}'
-                    f'targets: [{", ".join(targets)}], swiftLanguageModes: [.v5])\n')
-        _write(package / "Package.swift", manifest.encode())
+        flags = _support_flags(snapshot.flags)
+        targets = [_target_plan(module.name, module.dependencies, flags, snapshot=module.sources)
+                   for module in snapshot.modules]
+        names = tuple(module.name for module in snapshot.modules)
+        targets.append(_target_plan(TARGET, names, (), snapshot=snapshot.tests, kind="testTarget"))
         selector = f"{SUITE}/(" + "|".join(re.escape(method) for method in methods) + ")$"
-        command = [str(swift), "test", "--build-system", "native", "--package-path", str(package),
-                   "--scratch-path", str(root / "build"), "--manifest-cache", "none",
-                   "--filter", selector]
-        if sdk:
-            command += ["--sdk", sdk]
-        result = subprocess.run(command, env=env, cwd=cwd, text=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT)
+        result = _native_graph(swift, env, sdk, root, targets, cwd=cwd, filter=selector, capture=True)
         print(result.stdout, end="", flush=True)
         result.check_returncode()
         # XCTest selection can exit successfully when it discovers no cases.

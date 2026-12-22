@@ -48,6 +48,14 @@ Core admission adapter also verifies graph identity/reuse, changes made at the l
 boundary,
 a failure followed by a passing sentinel, and rejection of a zero-case filter.
 
+## Shared fixture execution
+
+The standalone fixture and XCTest adapters share `tests/swiftpm_fixture_builder.swift`
+for staging source bytes, writing the manifest, invoking SwiftPM and publishing
+executables. Cache signatures, the graph lease and caller-owned fixture data
+stay unchanged. The executor keeps compiler children in the CI lane's process
+group; fixture runtime watchdogs still belong to the original callers.
+
 ## Different test boundaries
 
 - **Independent integration executables:** Host/Worker lifecycle, owned child
