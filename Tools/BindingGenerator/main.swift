@@ -272,8 +272,11 @@ func generate(root: URL, name: String, target: URL, games: [String]) throws -> [
     }
     _ = try MGTBuildManifest.publicMetadata(raw: manifest)
     let (enumName, contract) = try commands(module.appendingPathComponent("commands.json"), manifest: manifest)
-    let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: root.appendingPathComponent("Info.plist")), format: nil) as? [String: Any]
-    let version = plist?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+    let plist = (try? Data(contentsOf: root.appendingPathComponent("Info.plist")))
+        .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+    let candidate = plist?["CFBundleShortVersionString"] as? String ?? ""
+    let parts = candidate.components(separatedBy: ".")
+    let version = parts.count == 3 && parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) ? candidate : "0.0.0"
     let worker = contract + """
 
     typealias SelectedWorkerCommand = \(enumName)
@@ -305,7 +308,7 @@ do {
     let args = CommandLine.arguments
     guard args.count >= 5 else { throw GenerationError("Usage: BindingGenerator root destination target-name target-path [game ...]") }
     let root = URL(fileURLWithPath: args[1]).resolvingSymlinksInPath(), output = URL(fileURLWithPath: args[2])
-    let sources = try generate(root: root, name: args[3], target: URL(fileURLWithPath: args[4]), games: Array(args.dropFirst(5)))
+    let sources = try generate(root: root, name: args[3], target: URL(fileURLWithPath: args[4]).resolvingSymlinksInPath(), games: Array(args.dropFirst(5)))
     let fm = FileManager.default
     try fm.createDirectory(at: output, withIntermediateDirectories: true)
     for previous in try fm.contentsOfDirectory(at: output, includingPropertiesForKeys: nil) where previous.pathExtension == "swift" && sources[previous.lastPathComponent] == nil { try fm.removeItem(at: previous) }
