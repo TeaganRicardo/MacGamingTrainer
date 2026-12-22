@@ -2,6 +2,11 @@ import Foundation
 
 enum MGTMetadataJSON {
     static func decode(_ data: Data) throws -> Any {
+        // The previous tool passed UTF-8 text to json.loads, not auto-detected JSON bytes.
+        guard !data.starts(with: [0xef, 0xbb, 0xbf]), !data.contains(0),
+              String(data: data, encoding: .utf8) != nil else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Expected UTF-8 JSON without a byte-order mark."))
+        }
         // Keep JSONSerialization's lexical distinction between integer and floating values,
         // but don't let its platform-dependent duplicate-key handling pick the wrong member.
         let decoded = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
@@ -21,8 +26,6 @@ private struct JSONDuplicateMembers {
     init(_ data: Data) { bytes = Array(data) }
 
     mutating func removingEarlierMembers() throws -> Data? {
-        // Build declarations are UTF-8. Recognize a UTF-8 BOM if Foundation accepted it.
-        if bytes.starts(with: [0xef, 0xbb, 0xbf]) { index = 3 }
         try value()
         guard !removed.isEmpty else { return nil }
         var result = Data()
@@ -49,6 +52,11 @@ private struct JSONDuplicateMembers {
         }
         return start..<index
     }
+    func requireValue(afterCommaBefore closing: UInt8) throws {
+        if current == closing {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "JSON does not allow a trailing comma."))
+        }
+    }
     mutating func value() throws {
         whitespace()
         switch current {
@@ -73,6 +81,7 @@ private struct JSONDuplicateMembers {
                 }
                 guard comma else { break }
                 whitespace()
+                try requireValue(afterCommaBefore: 125)
             }
             if current == 125 { index += 1 } // }
         case 91: // [
@@ -83,6 +92,8 @@ private struct JSONDuplicateMembers {
                 whitespace()
                 while current == 44 {
                     index += 1
+                    whitespace()
+                    try requireValue(afterCommaBefore: 93)
                     try value()
                     whitespace()
                 }
