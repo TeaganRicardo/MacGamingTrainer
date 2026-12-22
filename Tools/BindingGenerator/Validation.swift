@@ -32,10 +32,17 @@ func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: 
                 try check(kind == "value", "Unsupported control kind")
                 let n = try number(item["default"], "default"), isInt = !floating(n)
                 guard let bounds = item["bounds"] as? [Any], bounds.count == 2,
-                      let numeric = item["numeric"] as? [String: Any], Set(numeric.keys) == numericFields else { throw GenerationError("Explicit numeric declaration required") }
+                      let numeric = item["numeric"] as? [String: Any], Set(numeric.keys) == numericFields else { throw GenerationError("\(id): explicit numeric declaration required") }
                 let lo = try number(bounds[0], "lower bound"), hi = try number(bounds[1], "upper bound")
-                if isInt { try check(!floating(lo) && !floating(hi) && lo.doubleValue >= -9223372036854775808 && hi.doubleValue < 9223372036854775808, "Integer bounds required") }
-                try check(lo.doubleValue <= n.doubleValue && n.doubleValue <= hi.doubleValue, "Default outside bounds")
+                if isInt {
+                    guard !floating(lo), !floating(hi), let lower = Int64(lo.stringValue),
+                          let upper = Int64(hi.stringValue), let value = Int64(n.stringValue) else {
+                        throw GenerationError("\(id): integer bounds and default must fit Int64.")
+                    }
+                    try check(lower <= value && value <= upper, "\(id): default outside bounds")
+                } else {
+                    try check(lo.doubleValue <= n.doubleValue && n.doubleValue <= hi.doubleValue, "\(id): default outside bounds")
+                }
                 let meaning = try text(numeric["meaning"], "meaning"), unit = try text(numeric["unit"], "unit")
                 try check(units[meaning]?.contains(unit) == true, "Invalid numeric meaning/unit")
                 try check(numeric["storageUnit"] as? String == unit && numeric["precision"] as? String == (isInt ? "integer" : "roundTrip") && numeric["rounding"] as? String == "reject" && numeric["lock"] as? String == "unsupported", "Invalid numeric encoding")
