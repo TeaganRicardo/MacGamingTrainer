@@ -957,8 +957,8 @@ struct Runner {
                 let issue = TrainerCurrentIssue(id: "geometry", text: TrainerTextToken(key: "host.feedback.currentIssues"))
                 context.feedback.setIssueProvider { [issue] }
                 let populated = height(sidebar)
-                let entry = TrainerHostSidebarIssuesEntry(feedback: context.feedback, diagnostics: context.services.diagnostics)
-                    .buttonStyle(.plain)
+                let entry = TrainerCurrentIssuesEntry(issues: [issue], detailsPresented: false, onShowDetails: {},
+                                                     onCloseDetails: {}, onOpenLog: {}).buttonStyle(.plain)
                 check(abs(populated - empty - height(entry) - 4) < 0.5, "populated issues lost the 4pt gap")
                 context.feedback.setIssueProvider { [] }
 
@@ -1017,6 +1017,25 @@ struct Runner {
             let section = nativeAccessibilityControls(sidebarHosting).first { $0.identifier == "trainer.section.extra" }
             check(section?.press() == true, "sidebar section refused activation")
             waitUntil(message: "sidebar section requests navigation") { context.navigation.request?.destination == "extra" }
+
+            let issuesTitle = localization.localized("host.feedback.currentIssues")
+            check(namedNativeControl(sidebarHosting, role: "AXButton", name: issuesTitle) == nil,
+                  "empty issues created a sidebar button")
+            context.feedback.setIssueProvider {
+                [TrainerCurrentIssue(id: "sidebar-fixture", text: TrainerTextToken(key: "lifecycleFixture.detail"))]
+            }
+            waitWindow(sidebarHosting, message: "populated issues add a sidebar button") {
+                namedNativeControl(sidebarHosting, role: "AXButton", name: issuesTitle) != nil
+            }
+            check(namedNativeControl(sidebarHosting, role: "AXButton", name: issuesTitle)?.press() == true,
+                  "Current Issues button refused activation")
+            waitUntil(message: "Current Issues details open") { context.feedback.detailsPresented }
+            context.feedback.setIssueProvider { [] }
+            waitWindow(sidebarHosting, message: "resolved issues close and remove their sidebar entry") {
+                !context.feedback.detailsPresented
+                    && namedNativeControl(sidebarHosting, role: "AXButton", name: issuesTitle) == nil
+            }
+
             check(!hasAXText(localization.localized("host.gameLibrary"), in: sidebarHosting),
                   "sidebar card must not inject host.gameLibrary heading")
             check(namedNativeControl(sidebarHosting, role: "AXButton",
