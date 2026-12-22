@@ -323,6 +323,11 @@ jobs:
         if: toJSON(matrix.job.scopes) != '["core"]'
         run: bash Tools/ci_prerequisites/lua52.sh
 
+      - name: Record actual macOS lane toolchain (report only)
+        if: runner.environment == 'github-hosted' && matrix.job.name == 'core+dave_the_diver+hades2'
+        continue-on-error: true
+        run: python3 Tools/ci_reuse_macos_lane.py --emit-toolchain-witness
+
       - name: Run macOS tests (${{ matrix.job.name }})
         env:
           MGT_TEST_RECEIPT_DIR: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('{0}/mgt-test-receipt-scopes', runner.temp) || '' }}
