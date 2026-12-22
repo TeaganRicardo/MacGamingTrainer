@@ -180,6 +180,13 @@ private struct KeyboardActionProbe: View {
             check(heroReadback.health == 47 && heroReadback.editorValue(.health, ready: detachedScene.heroReady) == nil
                   && heroReadback.source(for: [.health], ready: detachedScene.heroReady) == .historical("47"),
                   "detached telemetry was discarded or put back in a current editor")
+            // A target change retires even the historical sample: nothing is left to present.
+            heroReadback.clearRuntime()
+            let heroFields: [HadesHeroValue] = [.health, .maxHealth, .money, .rerolls, .godGauge]
+            check(heroFields.allSatisfy { heroReadback.observed($0) == nil && heroReadback.editorValue($0, ready: true) == nil }
+                  && heroReadback.source(for: [.health, .maxHealth], ready: false) == .unavailable
+                  && heroReadback.source(for: heroFields, ready: true) == .unavailable,
+                  "a retired hero sample was still presented after clearRuntime")
         }
         let coldSearch = HadesGameModule.workbenchSearch(model: coldModel)!
         check(coldModel.workbenchDisplay.resources.count == 7 && !coldModel.backendAvailable,
