@@ -1,5 +1,6 @@
 """Compatibility adapter for callers of the native test Worker compiler."""
 
+from __future__ import annotations
 from pathlib import Path
 import subprocess
 
