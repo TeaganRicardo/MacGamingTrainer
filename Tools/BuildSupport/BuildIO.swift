@@ -6,7 +6,7 @@ struct BuildToolError: Error, CustomStringConvertible {
 }
 
 enum BuildIO {
-    static let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_BUILD_ROOT"] ?? FileManager.default.currentDirectoryPath).standardizedFileURL
+    static let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_BUILD_ROOT"] ?? FileManager.default.currentDirectoryPath).standardizedFileURL.resolvingSymlinksInPath()
     static func fail(_ message: String) throws -> Never { throw BuildToolError(message) }
     static func json(_ path: String) throws -> [String: Any] {
         guard let result = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [String: Any] else {
