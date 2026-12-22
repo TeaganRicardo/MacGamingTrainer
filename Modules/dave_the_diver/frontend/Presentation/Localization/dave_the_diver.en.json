@@ -38,7 +38,7 @@
     "daveTheDiver.feature.infiniteWasabi": "Unlimited Wasabi",
     "daveTheDiver.feature.infiniteWasabi.help": "Cooking in the main restaurant uses no wasabi. An empty grater is filled once when activated.",
     "daveTheDiver.feature.itemMultiplier": "Item Gain",
-    "daveTheDiver.feature.itemMultiplier.help": "Multiply ingredients and materials from pickups, catches, harvests and rewards. Purchases, crafting and refunds are unchanged.",
+    "daveTheDiver.feature.itemMultiplier.help": "Multiply ingredients and materials from pickups, catches, harvests and rewards. Purchases, crafting and refunds are unchanged. Some result windows still show the base amount.",
     "daveTheDiver.feature.moneyMultiplier": "Money Gain",
     "daveTheDiver.feature.moneyMultiplier.help": "Multiply the gold and Bei you earn. Balances edited here are unchanged.",
     "daveTheDiver.feature.noMaterialConsume": "Keep Materials",

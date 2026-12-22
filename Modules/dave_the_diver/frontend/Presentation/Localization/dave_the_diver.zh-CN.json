@@ -38,7 +38,7 @@
     "daveTheDiver.feature.infiniteWasabi": "无限芥末",
     "daveTheDiver.feature.infiniteWasabi.help": "本店营业时做菜不消耗芥末。开启时若已用完，自动补满一次。",
     "daveTheDiver.feature.itemMultiplier": "物品倍率",
-    "daveTheDiver.feature.itemMultiplier.help": "放大拾取、捕获、收获和奖励所得的食材与材料。购买、制作和退还不受影响。",
+    "daveTheDiver.feature.itemMultiplier.help": "放大拾取、捕获、收获和奖励所得的食材与材料。购买、制作和退还不受影响。部分结果窗口仍显示原始数量。",
     "daveTheDiver.feature.moneyMultiplier": "金钱倍率",
     "daveTheDiver.feature.moneyMultiplier.help": "放大获得的金币与鲛人币。在此修改的余额不受影响。",
     "daveTheDiver.feature.noMaterialConsume": "材料不消耗",

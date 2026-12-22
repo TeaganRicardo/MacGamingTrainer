@@ -55,6 +55,7 @@ static const uint32_t lootMoves[] = {
 };
 static const uint32_t plainBanners[] = {
     0x153255c, // The drone's fish card. Its drops have their own banners.
+    0x1594ef8, // CombatResultPanel.OnOKButton: the one insect won in a battle
     0x1b9226c, // Crafted fertilizer
 };
 static const uint32_t forcedLootGains[] = {
@@ -118,13 +119,18 @@ static const uint32_t inventoryCosts[] = {
 // Breeding and roe collection. The gauge keeps showing the real density.
 static const uint32_t densityChecks[] = {0x1872acc, 0x19ae734};
 
-// Quest, key, recipe, equipment and furniture items are unique progress. Only
-// scale the kinds that stack as ordinary supplies (ItemType in the game's data).
-static bool stacksAsSupply(int32_t type, int32_t stack) {
+// Quest, key, recipe, equipment, insect and furniture items are unique progress,
+// and jungle gold is paid out as money. Only scale ordinary supplies. The Items row
+// keeps ItemType at 0x38 and MaxCount, how many a save may hold, at 0x70. Its stack
+// size does not tell them apart: sea farm seeds have a stack of one.
+static bool ordinarySupply(const void *row) {
+    int32_t type, most;
+    memcpy(&type, (const uint8_t *)row + 0x38, sizeof(type));
+    memcpy(&most, (const uint8_t *)row + 0x70, sizeof(most));
     switch (type) {
         case 0: case 2: case 3: case 4: case 5: case 6: case 9: case 11: case 17: case 23: case 24:
-        case 41: case 42: case 43: case 61: case 62: case 80: case 81:
-            return stack > 1;
+        case 42: case 43: case 61: case 62: case 80: case 81:
+            return most > 1;
         default: return false;
     }
 }
@@ -163,18 +169,13 @@ static struct {
     Density density;
 } original;
 static FindItem findItem;
-static Class *itemData;
+static Class *itemData, *itemRow;
 
 #define CALLER ((uint32_t)((uintptr_t)__builtin_return_address(0) - gameBase))
 
-// IntegratedItem caches ItemMaxStackCount at 0x68 and its type at 0x74.
 static bool scalableItem(int32_t id) {
     Object *data = existing(itemData), *item = data ? findItem(data, id, NULL) : NULL;
-    int32_t stack, type;
-    if (!item) return false;
-    memcpy(&stack, (const uint8_t *)item + 0x68, sizeof(stack));
-    memcpy(&type, (const uint8_t *)item + 0x74, sizeof(type));
-    return stacksAsSupply(type, stack);
+    return item && engine.object_get_class(item) == itemRow && ordinarySupply(item);
 }
 
 static int32_t itemGain(int32_t id, int32_t count, bool gain) {
@@ -318,7 +319,8 @@ static void bindEconomy(const Image *game) {
     if (!text || size < 16 || gameBase) return;
     gameBase = (uintptr_t)h;
     itemData = engine.class_from_name(game, "", "DataManager");
-    findItem = (FindItem)(gameBase + 0x1c7e150); // DataManager.GetIntegratedItem
+    itemRow = engine.class_from_name(game, "DR", "Items");
+    findItem = (FindItem)(gameBase + 0x1c840e0); // DataManager.GetItemV2
 #define HOOK(feature, offset, a, b, c, d, name, slot) {feature, offset, {a, b, c, d}, (void *)name, (void **)&original.slot}
     const DaveHook hooks[] = {
         HOOK(DAVE_MONEY_MULT, 0x1caeed8, 0xd10283ff, 0xa9065ff8, 0xa90757f6, 0xa9084ff4, addGoods, goods),

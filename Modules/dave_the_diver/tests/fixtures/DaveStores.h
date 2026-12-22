@@ -373,8 +373,17 @@ static void farmWork(void) {
 static void gains(void) {
     assert(scaledGain(3, 1.5f) == 5 && scaledGain(0, 5) == 0 && scaledGain(-3, 5) == -3 && scaledGain(7, 1) == 7);
     assert(scaledGain(INT32_MAX, 100) == INT32_MAX && scaledGain(1, 1.1f) == 1);
-    // Materials (6) and seeds stack. A key item or a single-stack item stays as it is.
-    assert(stacksAsSupply(6, 9999) && !stacksAsSupply(6, 1) && !stacksAsSupply(7, 9999) && !stacksAsSupply(8, 9999));
+    // The game's Items row: a material (6) and a sea farm seed (17, stack of one) are
+    // supplies. Unique boss meat, a key item, an insect and jungle gold are not.
+    struct { uint8_t head[0x38]; int32_t type; uint8_t gap[0xc]; int32_t stack; uint8_t rest[0x24]; int32_t most; } row = {0};
+    static const int32_t kinds[][4] = {
+        {6, 9999, 9999, true}, {17, 1, 9999, true}, {4, 1, 1, false}, {10, 9999, 9999, false},
+        {50, 9999, 9999, false}, {41, 9999, 9999, false}, {8, 9999, 9999, false},
+    };
+    for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); ++i) {
+        row.type = kinds[i][0], row.stack = kinds[i][1], row.most = kinds[i][2];
+        assert(ordinarySupply(&row) == kinds[i][3]);
+    }
     DaveFrame f = {0};
     economy.hooked = DAVE_MONEY_MULT | DAVE_ITEM_MULT | DAVE_PERFECT_SERVICE;
     shareRules(DAVE_MONEY_MULT | DAVE_NO_CONSUME | DAVE_DENSITY, 2, 3);

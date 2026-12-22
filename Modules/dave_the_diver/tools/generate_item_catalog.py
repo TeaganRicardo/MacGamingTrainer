@@ -3,6 +3,9 @@
 
 Reads two Unity asset bundles from an installed copy. No game launch:
     uv run --python 3.12 --with UnityPy python Modules/dave_the_diver/tools/generate_item_catalog.py
+
+A game update can rename both bundles and add items without a name in both App
+languages. Review the skipped items that this prints before accepting a new catalog.
 """
 import argparse
 import json
@@ -38,6 +41,8 @@ GROUPS = ('Ingredients_SeaFood', 'Ingredients_Vegetable', 'Ingredients_Condiment
 
 def objects(path, kind):
     import UnityPy
+    if not path.is_file():
+        raise SystemExit(f'{path} is missing. This build may use another name for the bundle.')
     return [item for item in UnityPy.load(str(path)).objects if item.type.name == kind]
 
 
@@ -64,11 +69,12 @@ def clean(names):
 
 
 def generate(items, ingredients, text):
-    rows = []
+    rows, skipped = [], []
 
     def add(store, identifier, name, group, place=None):
         names = clean(text.get(name, {}))
         if not names.get('en') or not names.get('zh-CN'):
+            skipped.append(f'{store} {identifier} {name}')
             return
         rows.append(((PLACES.index(place), GROUPS.index(group), store, identifier), names))
 
@@ -103,7 +109,7 @@ def generate(items, ingredients, text):
         groups[key] = {language: ' · '.join(title[language] for title in titles) for language in names}
         # The store names match DaveLive.stores, in the order of DaveStore in native/DaveRuntime.h.
         output.append({'store': store, 'id': identifier, 'group': key, 'names': names})
-    return {'groups': [{'id': key, 'names': names} for key, names in groups.items()], 'items': output}
+    return {'groups': [{'id': key, 'names': names} for key, names in groups.items()], 'items': output}, skipped
 
 
 def main():
@@ -112,11 +118,12 @@ def main():
     parser.add_argument('--bundles', type=Path, default=BUNDLES)
     parser.add_argument('--output', type=Path, default=MODULE / build['referenceDirectory'] / 'item_catalog.json')
     options = parser.parse_args()
-    catalog = generate(*sheets(options.bundles / SHEETS), texts(options.bundles / TEXTS))
+    catalog, skipped = generate(*sheets(options.bundles / SHEETS), texts(options.bundles / TEXTS))
     lines = [f' "{name}": [\n  ' + ',\n  '.join(json.dumps(row, ensure_ascii=False) for row in catalog[name]) + '\n ]'
              for name in ('groups', 'items')]
     options.output.write_text('{\n' + ',\n'.join(lines) + '\n}\n', encoding='utf-8')
     print(f'{options.output.name}: {len(catalog["items"])} items in {len(catalog["groups"])} groups')
+    print(f'Skipped without both names: {len(skipped)}', *skipped, sep='\n  ')
 
 
 if __name__ == '__main__':
