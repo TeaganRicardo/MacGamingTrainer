@@ -12,7 +12,8 @@ struct PythonFacts {
         let header = Self.platformHeader(lines)
         var reader = PythonSourceReader(text)
         let statements = reader.statements()
-        platform = header ?? (reader.uncertain ? "both" : Self.legacyPlatform(statements))
+        platform = header ?? (reader.uncertain || statements.contains(where: Self.hasUnfinishedAssignment)
+                              ? "both" : Self.legacyPlatform(statements))
         guard text.contains("tests") else { directories = []; return }
         if reader.uncertain { directories = ["tests"]; return }
 
@@ -115,29 +116,41 @@ struct PythonFacts {
         tokens.indices.filter { tokens[$0].depth == 0 && tokens[$0].symbol == "=" }
     }
 
+    private static func hasUnfinishedAssignment(_ statement: PythonStatement) -> Bool {
+        // We need evidence of Linux-only at both revisions before skipping a
+        // Mac run. A source ending at an assignment operator is not evidence.
+        guard let last = statement.tokens.last, let symbol = last.symbol else { return false }
+        return ["=", ":=", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=", "**=", "//=", "<<=", ">>="].contains(symbol)
+    }
+
+    private static func unwrapParentheses(_ tokens: ArraySlice<PythonToken>) -> ArraySlice<PythonToken> {
+        var tokens = tokens
+        while let first = tokens.first, let last = tokens.last,
+              first.symbol == "(", last.symbol == ")", last.depth == first.depth + 1,
+              tokens.count > 2, tokens.dropFirst().dropLast().allSatisfy({ $0.depth > first.depth }) {
+            tokens = tokens.dropFirst().dropLast()
+        }
+        return tokens
+    }
+
     private static func legacyPlatform(_ statements: [PythonStatement]) -> String {
         var values: [String] = []
         for statement in statements where statement.topLevel {
             let tokens = statement.tokens
-            let equals = assignments(tokens)
             let marker = "MGT_PLATFORM"
-            if !tokens.contains(where: { $0.depth == 0 && $0.name == marker }) { continue }
+            guard tokens.contains(where: { $0.name == marker }) else { continue }
             var start = 0
             var count = 0
-            for end in equals {
-                let target = tokens[start..<end]
-                if target.first?.name == marker,
-                   target.count == 1 || target.dropFirst().first?.symbol == ":" { count += 1 }
+            for end in assignments(tokens) {
+                let target = tokens[start..<end].prefix { $0.symbol != ":" || $0.depth != 0 }
+                let name = unwrapParentheses(target)
+                if name.count == 1, name.first?.name == marker { count += 1 }
                 start = end + 1
             }
-            // Ambiguous historical annotation or nonliteral declaration cannot
-            // establish that the path was Linux-only.
-            if count == 0 {
-                if tokens.first?.name == marker { return "both" }
-                continue
-            }
-            let rhs = tokens[start...].filter { !["(", ")"].contains($0.symbol ?? "") }
-            guard count == 1, rhs.count == 1, let literal = rhs[0].literal,
+            // A marker in an unrecognized top-level form cannot prove Linux.
+            guard count > 0 else { return "both" }
+            let rhs = unwrapParentheses(tokens[start...])
+            guard count == 1, rhs.count == 1, let literal = rhs.first?.literal,
                   ["macos", "both"].contains(literal) else { return "both" }
             values.append(literal)
         }

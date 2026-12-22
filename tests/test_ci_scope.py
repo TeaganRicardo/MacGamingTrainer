@@ -522,6 +522,9 @@ def check_linux_only_test_scoping(root: Path) -> None:
     for before_src, after_src in (
         ("assert True  # before\n", 'MGT_PLATFORM = "macos"\n'),
         ('MGT_PLATFORM = "macos"\n', "assert True\n"),
+        ('(MGT_PLATFORM) = "macos"\n', "pass\n"),
+        ('((MGT_PLATFORM)) = ("macos")\n', "pass\n"),
+        ("x =\n", "pass\n"),
     ):
         git("checkout", "-q", "--detach", base)
         write(ALPHA, before_src)
