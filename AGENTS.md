@@ -10,6 +10,8 @@
 
 Open issues are the work queue. Agents may develop, review and merge work on open issues. For a reproduced defect with a clear scope, open a focused PR directly; describe the reproduction and verification there. Use an issue first when the scope or desired behavior is unclear. The owner decides scope for new features, new games, refactors, and new gates, process tests or governance docs. Fix defects at their source; don't add checks for hypothetical failures.
 
+Issue #1 is the long-term task index: a map that links long-running tracker issues as sub-issues, grouped by area; open issues remain the work queue. Post progress on the tracker itself, or a short comment on #1 when the map should change. One session curates #1's body; other agents comment rather than edit it. Link each new long-running tracker as a sub-issue of #1.
+
 Use the local project environment directly for development, troubleshooting, smoke tests and acceptance. Treat local MacGamingTrainer data and saves as backed-up test data: agents may read and modify them without separate permission for ordinary project work. Smoke tests do not require a temporary home, separate bundle ID or cloned data. CI continues to use fixtures. Save writes still follow the recovery rules below.
 
 Ordinary App and game launches and UI checks do not need separate sign-off. Attaching to inject code into a game process is not part of unattended smoke testing and requires explicit authorization and verified compatibility.
