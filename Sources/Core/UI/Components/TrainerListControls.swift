@@ -62,8 +62,8 @@ package struct TrainerSectionButton: View {
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             .contentShape(Rectangle())
             .overlay(alignment: .leading) {
                 if selected {
