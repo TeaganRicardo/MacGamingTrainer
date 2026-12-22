@@ -7,24 +7,29 @@ extension DaveLive {
         "oxygen": 1, "ammo": 2, "gameSpeed": 4, "infiniteDrones": 8, "damage": 32, "infiniteTraps": 64,
         "weightless": 128, "stealth": 256, "perfectCatch": 512, "infiniteWasabi": 1024,
         "infiniteStamina": 2048, "patientCustomers": 4096, "infiniteBattery": 8192,
-        "damageMultiplier": 1 << 14, "autoHarpoon": 1 << 15, "freezeFish": 1 << 16, "infiniteItems": 1 << 17
+        "damageMultiplier": 1 << 14, "autoHarpoon": 1 << 15, "freezeFish": 1 << 16, "infiniteItems": 1 << 17,
+        "moneyMultiplier": 1 << 18, "itemMultiplier": 1 << 19,
+        "noMaterialConsume": 1 << 20, "perfectServiceResult": 1 << 21
     ]
-    static let toggles = Set(features.keys).subtracting(["gameSpeed", "damageMultiplier"])
+    static let toggles = Set(features.keys).subtracting(["gameSpeed", "damageMultiplier", "moneyMultiplier", "itemMultiplier"])
     private static let switches = toggles.reduce(UInt32.zero) { $0 | features[$1]! }
     private static let reset: UInt32 = 16
     private static let plan: UInt32 = 0x2000_0000
     private static let lock: UInt32 = 0x4000_0000
     private static let edit: UInt32 = 0x8000_0000
     private static let featureMask = features.values.reduce(0, |)
-    private static let restaurantMask = ["infiniteWasabi", "infiniteStamina", "patientCustomers"]
+    private static let restaurantMask = ["infiniteWasabi", "infiniteStamina", "patientCustomers", "perfectServiceResult"]
         .reduce(UInt32.zero) { $0 | features[$1]! }
-    private static let diveMask = featureMask & ~(restaurantMask | features["gameSpeed"]!)
+    private static let sharedMask = ["gameSpeed", "moneyMultiplier", "itemMultiplier", "noMaterialConsume"]
+        .reduce(UInt32.zero) { $0 | features[$1]! }
+    private static let diveMask = featureMask & ~(restaurantMask | sharedMask)
     // Matches DaveMetric in DaveRuntime.h. A missing field is unavailable.
     private static let fields = ["oxygenLevel", "oxygenCapacity", "rounds", "magazine", "drones", "traps",
                                  "swimSpeed", "depthBonus", "hitGrace", "breathTime", "gameSpeed",
                                  "carryCapacity", "gold", "bei", "chefFlame", "followers", "wasabi", "stamina",
                                  "lootPrice", "cargoPrice", "research", "trust", "serving", "likes",
-                                 "charm", "tips", "otherSales", "battery", "damageMultiplier", "itemCount"]
+                                 "charm", "tips", "otherSales", "battery", "damageMultiplier", "itemCount",
+                                 "moneyMultiplier", "itemMultiplier"]
     private static let integerFields: Set<String> = [
         "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "drones", "traps",
         "gold", "bei", "chefFlame", "followers", "wasabi", "research", "trust", "likes", "charm", "tips", "otherSales",
@@ -33,8 +38,8 @@ extension DaveLive {
 
     // Paired vitals and supplies use their native toggle instead.
     private static let lockable = Set(fields).subtracting([
-        "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "gameSpeed", "drones", "traps",
-        "wasabi", "stamina", "battery", "itemCount"
+        "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "gameSpeed", "moneyMultiplier", "itemMultiplier",
+        "drones", "traps", "wasabi", "stamina", "battery", "itemCount"
     ])
 
     static func settingsPacket(_ settings: DavePreferences) -> Packet {
@@ -74,7 +79,7 @@ extension DaveLive {
             let headerCount = 19
             guard reply.count == headerCount + names.count, reply.starts(with: request.echo), reply[4] <= 1,
                   reply[5] & ~DaveLive.featureMask == 0, reply[6] & ~reply[5] == 0, reply[7] & ~33 == 0,
-                  reply[7] & reply[5] == reply[6] & 33, reply[8] >> names.count == 0 else {
+                  reply[7] & reply[5] == reply[6] & 33 else {
                 throw DaveLive.unavailable
             }
             accepted = reply[4] == 1
@@ -144,10 +149,13 @@ extension DaveLive {
                     else { throw DaveLive.unavailable }
                 } else if available & bit != 0 { throw DaveLive.unavailable }
             }
-            for (name, limit) in [("gameSpeed", Float(5)), ("damageMultiplier", Float(100))] {
+            for (name, lower, limit) in [("gameSpeed", Float(0.1), Float(5)),
+                                         ("damageMultiplier", Float(0.1), Float(100)),
+                                         ("moneyMultiplier", Float(1), Float(100)),
+                                         ("itemMultiplier", Float(1), Float(100))] {
                 let bit = DaveLive.features[name]!
                 if let rate = values[name] {
-                    guard available & bit != 0, (0.1...limit).contains(rate), (rate != 1) == (active & bit != 0)
+                    guard available & bit != 0, (lower...limit).contains(rate), (rate != 1) == (active & bit != 0)
                     else { throw DaveLive.unavailable }
                 } else if available & bit != 0 { throw DaveLive.unavailable }
             }

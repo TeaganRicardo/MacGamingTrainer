@@ -88,7 +88,7 @@ static DaveFrame diving(unsigned owner, unsigned rounds) {
 }
 
 int main(void) {
-    runtime = (DaveRuntime){sample, protect, setField, scale, updateEffects};
+    runtime = (DaveRuntime){sample, protect, setField, scale, updateEffects, NULL};
     const DaveFlags dive = DAVE_OXYGEN | DAVE_AMMO | DAVE_CATCH | DAVE_HARPOON | DAVE_FREEZE;
     const DaveFlags service = DAVE_STAMINA | DAVE_WASABI | DAVE_PATIENCE;
     const DaveFlags preset = dive | service | DAVE_DRONES | DAVE_TRAPS;

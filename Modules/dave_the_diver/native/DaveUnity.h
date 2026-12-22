@@ -31,6 +31,7 @@ static bool resolve(void *image) {
     BIND(runtime_invoke);
     BIND(object_unbox);
     BIND(class_get_field_from_name);
+    engine.field_get_offset = dlsym(image, "il2cpp_field_get_offset");
     BIND(field_get_type);
     BIND(field_static_get_value);
     BIND(class_get_parent);
@@ -47,6 +48,8 @@ static void bindGameRules(void);
 static void bindUnityUI(const Image *unity, Class *object, Class *type);
 static void bindGameTime(const Image *game, const Image *core, const Image *unity);
 static void bindActivities(const Image *game, const Image *core, Class *object, Class *type);
+static void bindLiveItems(const Image *game, const Image *core);
+static void bindSlice3(const Image *game, const Image *core);
 
 static bool bindDive(char *error, size_t size) {
     Domain *domain = engine.domain_get();
@@ -136,10 +139,16 @@ static bool bindDive(char *error, size_t size) {
     bindActivities(game, core, object, type);
     bindGameTime(game, core, unity);
     bindUnityUI(unity, object, type);
+    bindLiveItems(game, core);
+    bindSlice3(game, core);
     return true;
 }
 
 #include "DaveActivities.h"
+#include "DaveItemsLive.h"
+#define MGT_DAVE_SLICE3_LIVE 1
+#include "DaveSlice3.h"
+#undef MGT_DAVE_SLICE3_LIVE
 
 static void bindUnityUI(const Image *unity, Class *object, Class *type) {
     Class *inactive = engine.class_from_name(unity, "UnityEngine", "FindObjectsInactive");
@@ -216,18 +225,18 @@ static DaveFrame sample(Scene *scene) {
     DaveFrame frame = {0};
     if (!pthread_main_np() || !engine.thread_current() || !engine.domain_get()) return frame;
     DaveRegion room = currentRoom();
-    if (room == RESTAURANT || room == BOAT) {
-        frame.region = room;
-        if (room == RESTAURANT) readRestaurant(scene, &frame);
-        readBalances(scene, &frame);
-        if (!frame.actor && frame.profile) frame.actor = frame.profile;
-    } else if (room != NONE) {
+    if (room == NONE) {
+        readGameTime(&frame);
+        return frame;
+    }
+    if (room == DIVING) {
         frame = sampleDive(scene);
         if (frame.actor && frame.actor == actor && active &&
             (frame.protected == PROTECTION || (active & DAVE_HARPOON)))
             frame.harpoonFight = inHarpoonFight(scene->player);
         if (ready(frame)) {
             readBalances(scene, &frame);
+            readEconomy(scene, &frame);
             if (!scene->locks || (scene->locks & (DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH))) readCargo(scene, &frame);
             if (!scene->locks || (scene->locks & (DAVE_BATTERY | DAVE_ITEMS))) readAccessory(scene, &frame);
             readCombat(scene, &frame);
@@ -235,8 +244,18 @@ static DaveFrame sample(Scene *scene) {
                 frame.removedStops = removedStops;
                 if (effects.mask & DAVE_FREEZE) frame.frozenFish = (uint32_t)frozenCount;
             }
+            readGameTime(&frame);
+            return frame;
         }
+        // Not actively diving (Farm, Village, Yacht, Boat exterior, Branch, DLC hub,
+        // or scene transition): fall through to continuous global save readback.
+        frame = (DaveFrame){0};
     }
+    frame.region = room == RESTAURANT ? RESTAURANT : BOAT;
+    if (frame.region == RESTAURANT) readRestaurant(scene, &frame);
+    readBalances(scene, &frame);
+    readEconomy(scene, &frame);
+    if (!frame.actor && frame.profile) frame.actor = frame.profile;
     readGameTime(&frame);
     return frame;
 }
@@ -288,6 +307,6 @@ static bool MGTDaveUnityRuntime(DaveRuntime *api, char *error, size_t size) {
     if (!bindDive(error, size)) return false;
     if (size) error[0] = 0;
     *api = (DaveRuntime){.read = readScene, .protect = protectDive, .edit = editDive,
-                         .scale = scaleDive, .effects = updateEffects};
+                         .scale = scaleDive, .effects = updateEffects, .resetEconomy = resetEconomy};
     return true;
 }

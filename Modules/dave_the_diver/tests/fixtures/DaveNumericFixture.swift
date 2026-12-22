@@ -4,7 +4,7 @@ import TrainerCore
 enum DaveNumericFixture {
     static func verify(matrixPath: String) throws {
         let expected: [DaveValue: ClosedRange<Double>] = [
-            .gameSpeed: 0.1...5, .damageMultiplier: 0.1...100, .swimSpeed: 0.1...5,
+            .gameSpeed: 0.1...5, .damageMultiplier: 0.1...100, .moneyMultiplier: 1...100, .itemMultiplier: 1...100, .swimSpeed: 0.1...5,
             .breathTime: 0.1...10, .cargoPrice: 0.1...10, .lootPrice: 0.1...10,
             .battery: 0...100, .stamina: 0...1,
         ]
@@ -24,7 +24,7 @@ enum DaveNumericFixture {
         for (key, range) in expected {
             let field = fields[key.rawValue]!
             precondition(DaveWorkbenchPercent.encodedBounds(key, active: []) == range)
-            for encoded in [range.lowerBound, range.upperBound, key == .battery ? 61.25 : 0.6125] {
+            for encoded in [range.lowerBound, range.upperBound, key == .battery ? 61.25 : (range.lowerBound >= 1 ? 1.6125 : 0.6125)] {
                 let roundTrip = try field.parse(field.editable(encoded))
                 precondition(roundTrip == encoded)
             }

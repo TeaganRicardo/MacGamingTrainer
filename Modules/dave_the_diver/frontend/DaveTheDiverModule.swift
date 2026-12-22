@@ -33,13 +33,19 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     static let restaurant = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-restaurant", titleKey: "daveTheDiver.section.restaurant", icon: .fork
     )
+    static let slice3 = TrainerWorkbenchSectionItem(
+        id: "\(descriptor.id)-workbench-slice3", titleKey: "daveTheDiver.section.slice3", icon: .sprout
+    )
+    static let items = TrainerWorkbenchSectionItem(
+        id: "\(descriptor.id)-workbench-items", titleKey: "daveTheDiver.section.items", icon: .archive
+    )
     static let management = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-management", titleKey: "daveTheDiver.section.management",
         icon: TrainerSemanticIcon.Section.settings, separatedFromPrevious: true
     )
 
     static func workbenchSections(model: DaveTheDiverModel) -> [TrainerWorkbenchSectionItem] {
-        [values, common, fishing, restaurant, management]
+        [values, common, fishing, restaurant, slice3, items, management]
     }
 
     static func workbenchSearch(model: DaveTheDiverModel) -> TrainerWorkbenchSearchCatalog? {
@@ -71,7 +77,14 @@ struct DaveTheDiverGameModule: TrainerGameModule {
             let restaurantControls = toggles(DaveTheDiverCheats.restaurantToggles, in: restaurant)
             let speed = entry(DaveValue.gameSpeed.definition.label.rawKey, common, DaveValue.gameSpeed.icon,
                               id: "daveTheDiver.search.gameSpeed", reason: model.valueReason(.gameSpeed))
-            let entries = numeric + commonControls + [speed] + fishingControls + restaurantControls + [
+            let slice3Controls = [
+                entry("daveTheDiver.slice3.farmWaterAll", slice3, .sprout, id: "daveTheDiver.search.farmWaterAll", reason: model.slice3UnavailableReason),
+                entry("daveTheDiver.slice3.farmInstantRipe", slice3, .sprout, id: "daveTheDiver.search.farmInstantRipe", reason: model.slice3UnavailableReason),
+                entry("daveTheDiver.slice3.fishFarmBreedHatch", slice3, .fish, id: "daveTheDiver.search.fishFarmBreedHatch", reason: model.slice3UnavailableReason),
+                entry("daveTheDiver.slice3.fishFarmIgnoreDensity", slice3, .fish, id: "daveTheDiver.search.fishFarmIgnoreDensity", reason: model.slice3UnavailableReason)
+            ]
+            let liveItems = entry(items.titleKey, items, items.icon, id: "daveTheDiver.search.liveItems")
+            let entries = numeric + commonControls + [speed] + fishingControls + restaurantControls + slice3Controls + [liveItems] + [
                 entry("host.saveManagement", management, .archive,
                       reason: model.admission.issue(for: DaveTheDiverCommand.status, connected: false)),
                 entry("host.refreshStatus", management, .refresh, reason: model.unavailableReason(.status)),
@@ -117,7 +130,9 @@ struct DaveTheDiverGameModule: TrainerGameModule {
             return ["daveTheDiver.search.harpoon"]
         case "freezeFish":
             return ["daveTheDiver.search.freeze"]
-        case "infiniteItems", "itemCount":
+        case "infiniteToolCharges":
+            return ["daveTheDiver.search.items", "daveTheDiver.feature.infiniteBattery", "daveTheDiver.feature.infiniteItems"]
+        case "itemCount":
             return ["daveTheDiver.search.items"]
         case "perfectCatch":
             return ["daveTheDiver.search.threeStars"]

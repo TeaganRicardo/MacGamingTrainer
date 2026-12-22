@@ -20,6 +20,7 @@ typedef struct {
     bool rooms, dining, hasSignal, places;
 } Activity;
 static Activity gameAPI;
+static void bindEconomy(const Image *game);
 
 static bool enumValue(Class *type, const char *name, int32_t *out) {
     Field *f = type ? engine.class_get_field_from_name(type, name) : NULL;
@@ -172,6 +173,7 @@ static void bindActivities(const Image *game, const Image *core, Class *object, 
     a->hasSignal = enumValue(a->signal, "PlayerCamouflage", &a->camouflage);
     bindProtection(game);
     bindRestaurant(game, core, object);
+    bindEconomy(game);
     bindCombat(game, core, object);
 }
 
@@ -180,7 +182,9 @@ static DaveRegion currentRoom(void) {
     Object *loader = a->rooms ? findActive(a->loader) : NULL;
     int32_t room;
     if (!loader || !readValue(a->room, loader, &room, sizeof(room))) return DIVING;
-    if (room == a->title || flag(loader, a->changing, true)) return NONE;
+    // Keep persistent save/economy/time readback alive across scene transitions;
+    // only return NONE on the actual title screen.
+    if (room == a->title) return NONE;
     if (room == a->lobby) return BOAT;
     if (room == a->restaurant) return RESTAURANT;
     return DIVING; // The diver and breath checks are still mandatory.
@@ -247,4 +251,5 @@ static void readBalances(Scene *scene, DaveFrame *f) {
 #include "DaveCatch.h"
 #include "DaveRestaurant.h"
 #include "DaveCombat.h"
+#include "DaveEconomy.h"
 #include "DaveCargo.h"

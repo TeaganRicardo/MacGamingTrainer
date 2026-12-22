@@ -9,7 +9,7 @@
     "portableNumericTest": "test_dave_the_diver_workbench.py",
     "sharedNumericEditorInventory": {
       "Services/DaveWorkbenchPercent.swift": {"TrainerPercentField": 2},
-      "Views/DaveTheDiverCommonSection.swift": {"TrainerTimeWarpRow": 1},
+      "Views/DaveTheDiverCommonSection.swift": {"TrainerPercentField": 1, "TrainerTimeWarpRow": 1},
       "Views/DaveTheDiverValuesSection.swift": {"TrainerAmountMetricCard": 1, "TrainerCounterMetricCard": 1, "TrainerStatMetricCard": 1, "TrainerVitalMetricCard": 1}
     },
     "defaultTimeoutSeconds": 6.0

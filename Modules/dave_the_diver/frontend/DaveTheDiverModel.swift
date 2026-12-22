@@ -17,7 +17,14 @@ final class DaveTheDiverModel: TrainerHostModel {
     private(set) var settingsAvailable = true
     @ObservationIgnored private var runtimeLog = DaveRuntimeLog()
     var numericControlsExpanded = false
+    var selectedItemGroup = ""
+    var itemSearchQuery = ""
+    private(set) var liveItems: [DaveLiveItem] = []
+    private(set) var itemsLoading = false
+    @ObservationIgnored private var itemsRequestGeneration: UInt64 = 0
     private(set) var values: [DaveValue: Double] = [:]
+    var rememberedMultipliers: [DaveValue: Double] = [.moneyMultiplier: 2.0, .itemMultiplier: 2.0]
+    private(set) var armedMultipliers: Set<DaveValue> = []
     private(set) var maxWasabi = 0.0
     private(set) var baseRounds: Double = 0
     private(set) var editGeneration: UInt64 = 0
@@ -151,6 +158,12 @@ final class DaveTheDiverModel: TrainerHostModel {
         maxWasabi = 0
         baseRounds = 0
         scene = nil
+        liveItems = []
+        armedMultipliers.removeAll()
+        fishFarmIgnoreDensityEnabled = false
+        lastRipenedCount = nil
+        itemsLoading = false
+        itemsRequestGeneration &+= 1
         editGeneration &+= 1
     }
 
@@ -320,6 +333,136 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     var disableAllReason: TrainerTextToken? { unavailableReason(.disableAll) }
 
+    var itemsUnavailableReason: TrainerTextToken? {
+        if !connected { return .init(key: "daveTheDiver.status.unavailable") }
+        return unavailableReason(.listItems)
+    }
+
+    var filteredLiveItems: [DaveLiveItem] {
+        let query = itemSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return liveItems.filter { item in
+            if !selectedItemGroup.isEmpty && item.group != selectedItemGroup { return false }
+            if query.isEmpty { return true }
+            return item.nameEN.lowercased().contains(query)
+                || item.nameZH.lowercased().contains(query)
+                || item.textID.lowercased().contains(query)
+                || String(item.itemID).contains(query)
+        }
+    }
+
+    func loadItems() {
+        guard itemsUnavailableReason == nil, !itemsLoading else { return }
+        itemsLoading = true
+        itemsRequestGeneration &+= 1
+        let requestID = itemsRequestGeneration
+        let target = services.targetObservation
+        services.session.send(
+            DaveTheDiverCommand.listItems, connected: true, params: [:],
+            operation: "daveTheDiver.items.refresh", announceSuccess: false,
+            reply: { [weak self] reply in
+                guard let self, requestID == itemsRequestGeneration,
+                      target == services.targetObservation else { return }
+                let rows = (reply.result?["items"] as? [[String: Any]]) ?? []
+                liveItems = rows.compactMap(DaveLiveItem.init(dictionary:))
+            },
+            completion: { [weak self] _ in
+                guard let self, requestID == itemsRequestGeneration,
+                      target == services.targetObservation else { return }
+                itemsLoading = false
+            }
+        )
+    }
+
+    func setItemCount(_ item: DaveLiveItem, count: Int) {
+        guard itemsUnavailableReason == nil, unavailableReason(.setItemCount) == nil,
+              (0...999999).contains(count) else { return }
+        let target = services.targetObservation
+        services.session.send(
+            DaveTheDiverCommand.setItemCount, connected: true,
+            params: ["item_id": item.itemID, "kind": item.kind, "count": count],
+            operation: "daveTheDiver.items.apply", announceSuccess: false,
+            reply: { [weak self] reply in
+                guard let self, target == services.targetObservation,
+                      reply.result?["ok"] as? Bool == true,
+                      let updated = reply.result?["new_count"] as? Int else { return }
+                if let index = liveItems.firstIndex(where: { $0.id == item.id }) {
+                    let old = liveItems[index]
+                    liveItems[index] = DaveLiveItem(dictionary: [
+                        "item_id": old.itemID, "kind": old.kind, "group": old.group,
+                        "text_id": old.textID, "name_en": old.nameEN, "name_zh": old.nameZH,
+                        "count": updated, "max_count": old.maxCount,
+                        "is_use": old.isUse
+                    ]) ?? old
+                }
+            }
+        )
+    }
+
+    var fishFarmIgnoreDensityEnabled: Bool = false
+    var lastRipenedCount: Int? = nil
+    @ObservationIgnored private var fishFarmIgnoreDensityGeneration: UInt64 = 0
+
+    private static let slice3OperationKeys: [String: String] = [
+        "farm_water_all": "daveTheDiver.slice3.farmWaterAll",
+        "farm_instant_ripe": "daveTheDiver.slice3.farmInstantRipe",
+        "fishfarm_breed_hatch": "daveTheDiver.slice3.fishFarmBreedHatch",
+        "fishfarm_ignore_density": "daveTheDiver.slice3.fishFarmIgnoreDensity"
+    ]
+
+    var slice3UnavailableReason: TrainerTextToken? {
+        guard connected, scene?.ready == true else { return .init(key: "daveTheDiver.status.unavailable") }
+        return unavailableReason(.slice3Action)
+    }
+
+    func runSlice3Action(_ cmd: String) {
+        guard slice3UnavailableReason == nil,
+              let operation = Self.slice3OperationKeys[cmd] else { return }
+        let target = services.targetObservation
+        services.session.send(
+            DaveTheDiverCommand.slice3Action, connected: true,
+            params: ["cmd": cmd], operation: operation, announceSuccess: true,
+            reply: { [weak self] reply in
+                guard let self, target == self.services.targetObservation,
+                      cmd == "farm_instant_ripe",
+                      reply.result?["ok"] as? Bool == true,
+                      let count = reply.result?["ripened"] as? Int else { return }
+                self.lastRipenedCount = count
+            }
+        )
+    }
+
+    func setFishFarmIgnoreDensity(_ enabled: Bool) {
+        guard slice3UnavailableReason == nil else { return }
+        let previous = fishFarmIgnoreDensityEnabled
+        fishFarmIgnoreDensityGeneration &+= 1
+        let generation = fishFarmIgnoreDensityGeneration
+        let target = services.targetObservation
+        fishFarmIgnoreDensityEnabled = enabled
+        var confirmedValue: Bool?
+        services.session.send(
+            DaveTheDiverCommand.slice3Action, connected: true,
+            params: ["cmd": "fishfarm_ignore_density", "enabled": enabled],
+            operation: "daveTheDiver.slice3.fishFarmIgnoreDensity", announceSuccess: true,
+            reply: { [weak self] reply in
+                guard let self, generation == self.fishFarmIgnoreDensityGeneration,
+                      target == self.services.targetObservation else { return }
+                if reply.result?["ok"] as? Bool == true,
+                   let confirmed = reply.result?["enabled"] as? Bool {
+                    confirmedValue = confirmed
+                    self.fishFarmIgnoreDensityEnabled = confirmed
+                } else {
+                    self.fishFarmIgnoreDensityEnabled = previous
+                }
+            },
+            completion: { [weak self] _ in
+                guard let self, generation == self.fishFarmIgnoreDensityGeneration,
+                      target == self.services.targetObservation,
+                      confirmedValue == nil else { return }
+                self.fishFarmIgnoreDensityEnabled = previous
+            }
+        )
+    }
+
     func toggleLock(_ key: DaveValue) {
         guard connected, let scene, scene.ready, valueReason(key) == nil, unavailableReason(.setLock) == nil else { return }
         send(.setLock, operation: key.definition.label.rawKey,
@@ -328,7 +471,43 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     func disableAll() {
         guard disableAllReason == nil else { return }
+        armedMultipliers.removeAll()
+        fishFarmIgnoreDensityEnabled = false
         send(.disableAll, operation: "host.disableAll")
+    }
+
+    func multiplierEnabled(_ key: DaveValue) -> Bool {
+        if armedMultipliers.contains(key) { return true }
+        return (values[key] ?? 1.0) > 1.0
+    }
+
+    func multiplierDisplayText(_ key: DaveValue) -> String {
+        guard let field = DaveWorkbenchPercent.field(key, active: active) else { return observedText(key) }
+        if let current = values[key], current > 1.0 { return field.editable(current) }
+        return field.editable(rememberedMultipliers[key] ?? 2.0)
+    }
+
+    func toggleMultiplier(_ key: DaveValue) {
+        guard key == .moneyMultiplier || key == .itemMultiplier else { return }
+        guard connected, unavailableReason(.setValue) == nil, !readOnly.contains(key) else { return }
+        if multiplierEnabled(key) {
+            if let current = values[key], current > 1.0 {
+                rememberedMultipliers[key] = current
+            }
+            armedMultipliers.remove(key)
+            if let scene, scene.ready, values[key] != nil, (values[key] ?? 1.0) > 1.0 {
+                send(.setValue, operation: key.definition.label.rawKey,
+                     params: ["field": key.rawValue, "value": 1.0, "generation": scene.generation])
+            }
+        } else {
+            let target = max(2.0, rememberedMultipliers[key] ?? 2.0)
+            rememberedMultipliers[key] = target
+            armedMultipliers.insert(key)
+            if let scene, scene.ready, values[key] != nil {
+                send(.setValue, operation: key.definition.label.rawKey,
+                     params: ["field": key.rawValue, "value": target, "generation": scene.generation])
+            }
+        }
     }
 
     func setValue(_ key: DaveValue, _ value: Double) {
@@ -348,7 +527,22 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     func toggle(_ feature: TrainerCheatDefinition) {
-        guard feature.kind == .toggle, let control = switches[feature.id], featureReason(feature.id) == nil else { return }
+        guard feature.kind == .toggle, featureReason(feature.id) == nil else { return }
+        if feature.id == DaveShortcut.infiniteToolCharges.rawValue {
+            guard let battery = switches[DaveShortcut.infiniteBattery.rawValue],
+                  let items = switches[DaveShortcut.infiniteItems.rawValue] else { return }
+            let next = !(battery.enabled || items.enabled)
+            let bID = battery.enqueue(next)
+            send(.setFeature, operation: feature.label.rawKey, params: ["feature": DaveShortcut.infiniteBattery.rawValue, "enabled": next]) {
+                battery.settle(bID)
+            }
+            let iID = items.enqueue(next)
+            send(.setFeature, operation: feature.label.rawKey, params: ["feature": DaveShortcut.infiniteItems.rawValue, "enabled": next]) {
+                items.settle(iID)
+            }
+            return
+        }
+        guard let control = switches[feature.id] else { return }
         let next = !control.enabled
         let id = control.enqueue(next)
         send(.setFeature, operation: feature.label.rawKey, params: ["feature": feature.id, "enabled": next]) {
@@ -493,6 +687,7 @@ final class DaveTheDiverModel: TrainerHostModel {
             let changed = scene != nextScene
             if changed {
                 scene = nextScene
+                lastRipenedCount = nil
                 editGeneration &+= 1
             }
             let ready = nextScene?.ready == true
@@ -518,6 +713,15 @@ final class DaveTheDiverModel: TrainerHostModel {
                 }
             }
             if values != next { values = next }
+            if nextScene?.ready == true, let generation = nextScene?.generation {
+                for key in armedMultipliers where next[key] != nil {
+                    let target = max(2.0, rememberedMultipliers[key] ?? 2.0)
+                    if let current = next[key], abs(current - target) > 0.001, unavailableReason(.setValue) == nil {
+                        send(.setValue, operation: key.definition.label.rawKey,
+                             params: ["field": key.rawValue, "value": target, "generation": generation])
+                    }
+                }
+            }
             func fields(_ key: String) -> Set<DaveValue> {
                 Set((payload[key] as? [String] ?? []).compactMap(DaveValue.init(rawValue:))).intersection(next.keys)
             }

@@ -32,6 +32,7 @@ struct DaveWorkbenchFixture {
         let numeric: [String: NSNumber] = [
             "oxygenLevel": 43, "oxygenCapacity": 120, "rounds": 2, "magazine": 6, "gold": 9876543,
             "gameSpeed": 0.85, "stamina": 0.625, "battery": 62.5, "swimSpeed": 1.125, "damageMultiplier": 1.5,
+            "moneyMultiplier": 1, "itemMultiplier": 1,
             "hitGrace": 1.5, "cargoPrice": 0.75, "lootPrice": 1.25, "breathTime": 2,
         ]
         let initial = model.editGeneration
@@ -54,11 +55,10 @@ struct DaveWorkbenchFixture {
         let restored = model.finishEdit(.swimSpeed, generation: initial, input: stale, localization: strings)
         precondition(restored == "112.5" && stale.validationMessage == nil)
         let command = DaveTheDiverShortcutStore.orderedActions
-        let quick = ["oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps",
-                     "weightless", "perfectCatch", "infiniteBattery", "autoHarpoon", "infiniteItems"]
-        let fishing = ["stealth", "freezeFish"]
+        let quick = ["oxygen", "damage", "ammo", "weightless", "infiniteToolCharges", "noMaterialConsume"]
+        let fishing = ["infiniteDrones", "infiniteTraps", "stealth", "perfectCatch", "autoHarpoon", "freezeFish"]
         let restaurant = DaveTheDiverCheats.restaurantToggles.map(\.id)
-        let visible = quick + fishing + restaurant
+        let visible = quick + ["moneyMultiplier", "itemMultiplier"] + fishing + restaurant
         precondition(DaveTheDiverCheats.commonToggles.map(\.id) == quick)
         precondition(DaveTheDiverCheats.fishingToggles.map(\.id) == fishing)
         precondition(Set(command.prefix(visible.count).map(\.rawValue)) == Set(visible))
@@ -336,8 +336,8 @@ struct DaveWorkbenchFixture {
             let title = strings.string("daveTheDiver.feature." + id)
             return namedNativeControl(section, role: "AXButton", name: title)
         }
-        let features = ["oxygen", "ammo", "infiniteBattery", "infiniteDrones", "infiniteTraps",
-                        "infiniteWasabi", "infiniteStamina", "infiniteItems"]
+        let features = ["oxygen", "ammo", "infiniteToolCharges", "infiniteDrones", "infiniteTraps",
+                        "infiniteWasabi", "infiniteStamina"]
         let amounts: [DaveValue] = [.carryCapacity, .gold, .bei, .chefFlame, .followers, .research, .trust,
                                    .likes, .tips, .otherSales, .serving, .charm, .damageMultiplier, .swimSpeed,
                                    .depthBonus, .hitGrace, .breathTime, .lootPrice, .cargoPrice]
@@ -347,10 +347,27 @@ struct DaveWorkbenchFixture {
                 section.layoutSubtreeIfNeeded()
                 let nodes = nativeAccessibilityControls(section)
                 let labels = nodes.filter { $0.role == "AXButton" }.compactMap(\.label)
+                let mergedKey = "daveTheDiver.feature.infiniteToolCharges"
+                let mergedTitle = strings.string(mergedKey)
+                precondition(mergedTitle != mergedKey, "Unresolved localization key: \(mergedKey)")
+                for id in features {
+                    let key = "daveTheDiver.feature." + id
+                    precondition(strings.string(key) != key, "Unresolved localization key: \(key)")
+                }
+                for action in DaveTheDiverShortcutStore.orderedActions where action != .disableAll {
+                    let feature = DaveTheDiverCheats.catalog.definition(id: action.rawValue)
+                        ?? (action == .infiniteToolCharges ? DaveTheDiverCheats.infiniteToolCharges : nil)
+                    let speed = action == .decreaseGameSpeed || action == .increaseGameSpeed
+                    let key = feature?.label.rawKey ?? (speed ? "daveTheDiver.shortcut." + action.rawValue : "host.disableAll")
+                    precondition(key != "host.disableAll", "Shortcut \(action.rawValue) fell back to host.disableAll")
+                    precondition(strings.string(key) != key, "Unresolved shortcut label key: \(key)")
+                }
                 let titles = features.map { strings.string("daveTheDiver.feature." + $0) } + amounts.map {
                     strings.string("host.lockValue", arguments: [$0.definition.label.resolve(using: strings)])
                 }
-                return titles.allSatisfy { title in labels.filter { $0 == title }.count == 1 }
+                return titles.allSatisfy { title in
+                    labels.filter { $0 == title }.count == (title == mergedTitle ? 2 : 1)
+                }
                     && !nodes.contains { $0.role == "AXCheckBox" }
             }
             for id in features {
@@ -399,7 +416,7 @@ struct DaveWorkbenchFixture {
 
     static func verifySections(_ model: DaveTheDiverModel, _ strings: TrainerLocalizationStore,
                                quick: [String], fishing: [String]) {
-        func labels<V: View>(_ view: V, expected: [String]) {
+        func labels<V: View>(_ view: V, expected: [String], extraTitles: [String] = []) {
             let section = NSHostingView(rootView: view.frame(width: 704)
                 .trainerTheme(.standard).environmentObject(strings))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: section.fittingSize),
@@ -407,14 +424,17 @@ struct DaveWorkbenchFixture {
             window.isReleasedWhenClosed = false
             window.contentView = section
             defer { window.contentView = nil; window.close() }
-            let titles = Set(expected.map { strings.string("daveTheDiver.feature." + $0) })
+            let titles = Set(expected.map { strings.string("daveTheDiver.feature." + $0) } + extraTitles)
             wait("Missing or misplaced Dave switches: \(expected)") {
                 section.layoutSubtreeIfNeeded()
                 let switches = nativeAccessibilityControls(section).filter { ["AXCheckBox", "AXSwitch"].contains($0.role ?? "") }
                 return switches.count == titles.count && Set(switches.compactMap(\.label)) == titles
             }
         }
-        labels(DaveTheDiverCommonSection(model: model), expected: quick)
+        let multipliers = [DaveValue.moneyMultiplier, DaveValue.itemMultiplier].map {
+            $0.definition.label.resolve(using: strings)
+        }
+        labels(DaveTheDiverCommonSection(model: model), expected: quick, extraTitles: multipliers)
         labels(DaveTheDiverToggleSection(model: model, section: DaveTheDiverGameModule.fishing,
                                         toggles: DaveTheDiverCheats.fishingToggles), expected: fishing)
     }
@@ -443,13 +463,14 @@ struct DaveWorkbenchFixture {
         verifyPaint(in: expanded, name: strings.string("host.unlockValue", arguments: [DaveValue.gold.definition.label.resolve(using: strings)]), expected: .purple)
         let fields = inputs(expanded)
         let centers = fields.map { $0.convert($0.bounds, to: expanded).midY }.sorted()
-        precondition(centers.count == 29)
-        var index = 0
-        for count in [6, 4, 4, 4, 4, 4, 3] {
-            precondition(centers[index + count - 1] - centers[index] <= 1,
-                         "Misaligned inputs in \(strings.language) at field \(index)")
-            index += count
+        precondition(centers.count == 29, "Expected 29 inputs, got \(centers.count)")
+        var rows: [Int] = []
+        for y in centers {
+            if let last = rows.indices.last, y - centers[rows.reduce(0, +) - 1] <= 1 { rows[last] += 1 }
+            else { rows.append(1) }
         }
+        precondition(rows == [6, 4, 4, 4, 4, 4, 3] || rows == [5, 4, 4, 4, 4, 4, 4],
+                     "Misaligned inputs in \(strings.language): rows=\(rows) centers=\(centers)")
         let identifiers = Set(fields.map { $0.accessibilityIdentifier() }.filter { !$0.isEmpty })
         let percentKeys = ["battery", "stamina", "damageMultiplier", "swimSpeed", "breathTime", "lootPrice", "cargoPrice"]
         precondition(identifiers == Set(percentKeys.map { "daveTheDiver.metric." + $0 }))

@@ -25,6 +25,8 @@ static const DaveRule rules[] = {
     {DAVE_CATCH,  0x152e5c0, 0x0b080121, 0x52800061}, // card grade
     {DAVE_WASABI, 0x21d7594, 0x12800002, 0x4b0103e2}, // SushiBarStaff.StartCook
     {DAVE_WASABI, 0x21d765c, 0x12800002, 0x4b0103e2}, // OperationData.UsingWasabiInCooking
+    {DAVE_PERFECT_SERVICE, 0x21a9b3c, 0xbd402401, 0x1e229000}, // SushiBarAnalyticsTodayData.CalcRating: fmov s0, #5.0
+    {DAVE_PERFECT_SERVICE, 0x21a9b40, 0x1e2e1000, 0xd65f03c0}, // SushiBarAnalyticsTodayData.CalcRating: ret
 };
 enum { RULE_COUNT = sizeof(rules) / sizeof(*rules) };
 static uint32_t *ruleWords[RULE_COUNT];

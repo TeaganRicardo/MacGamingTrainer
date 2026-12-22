@@ -7,7 +7,8 @@ extension DaveValue {
         case .rounds, .magazine: .charges
         case .swimSpeed: .waves
         case .damageMultiplier: .hit
-        case .itemCount: .box
+        case .itemCount, .itemMultiplier: .box
+        case .moneyMultiplier: .coin
         case .drones: .wingedShoe
         case .traps: .box
         case .depthBonus: .level
@@ -37,7 +38,8 @@ extension DaveValue {
         .init(id: rawValue, kind: .value, label: .key("daveTheDiver.metric.\(rawValue)"),
               help: .key("daveTheDiver.metric.\(rawValue).help"), icon: icon,
               action: .init(command: (self == .gameSpeed ? DaveTheDiverCommand.setGameSpeed : .setValue).rawValue,
-                            valueParam: "value"))
+                            valueParam: "value"),
+              shortcutID: (self == .moneyMultiplier || self == .itemMultiplier) ? rawValue : nil)
     }
 }
 
@@ -49,15 +51,29 @@ enum DaveTheDiverCheats {
         feature(.infiniteBattery, .bolt)
     ]
     static let restaurantToggles = [
-        feature(.infiniteWasabi, .sprout), feature(.infiniteStamina, .bolt), feature(.patientCustomers, .timerOff)
+        feature(.infiniteWasabi, .sprout), feature(.infiniteStamina, .bolt), feature(.patientCustomers, .timerOff),
+        feature(.perfectServiceResult, .starBase)
     ]
     private static let extraDiveToggles = [
-        feature(.autoHarpoon, .focus), feature(.freezeFish, .pause), feature(.infiniteItems, .box)
+        feature(.autoHarpoon, .focus), feature(.freezeFish, .pause), feature(.infiniteItems, .box),
+        feature(.noMaterialConsume, .shield)
     ]
     private static let diveToggles = initialToggles + extraDiveToggles
-    // These switches alter fish behaviour, rather than maintaining ordinary dive supplies.
-    private static let fishingIDs: Set<String> = [DaveShortcut.stealth.rawValue, DaveShortcut.freezeFish.rawValue]
-    static let commonToggles = diveToggles.filter { !fishingIDs.contains($0.id) }
+    // Keep common toggles focused on core survival & supplies (10 rows total with multipliers + speed).
+    private static let fishingIDs: Set<String> = [
+        DaveShortcut.infiniteDrones.rawValue,
+        DaveShortcut.infiniteTraps.rawValue,
+        DaveShortcut.stealth.rawValue,
+        DaveShortcut.perfectCatch.rawValue,
+        DaveShortcut.autoHarpoon.rawValue,
+        DaveShortcut.freezeFish.rawValue,
+    ]
+    static let infiniteToolCharges = feature(.infiniteToolCharges, .bolt)
+    static let commonToggles = diveToggles.compactMap { item -> TrainerCheatDefinition? in
+        if fishingIDs.contains(item.id) || item.id == DaveShortcut.infiniteItems.rawValue { return nil }
+        if item.id == DaveShortcut.infiniteBattery.rawValue { return infiniteToolCharges }
+        return item
+    }
     static let fishingToggles = diveToggles.filter { fishingIDs.contains($0.id) }
     // Keep the original catalog order: it allocates default shortcut chords.
     static let toggles = diveToggles + restaurantToggles
@@ -67,6 +83,7 @@ enum DaveTheDiverCheats {
         let id = action.rawValue
         return .init(id: id, kind: .toggle, label: .key("daveTheDiver.feature.\(id)"),
                      help: .key("daveTheDiver.feature.\(id).help"), icon: icon,
-                     action: .init(command: DaveTheDiverCommand.setFeature.rawValue), shortcutID: id)
+                     action: .init(command: DaveTheDiverCommand.setFeature.rawValue),
+                     shortcutID: (action == .infiniteBattery || action == .infiniteItems) ? nil : id)
     }
 }
