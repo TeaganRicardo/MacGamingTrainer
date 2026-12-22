@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Hades II native Time Warp authority and receipts through a stand-in target."""
 
 from __future__ import annotations
@@ -23,7 +24,6 @@ import tempfile
 import time
 from uuid import UUID
 
-MGT_PLATFORM = "macos"
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Tools"))

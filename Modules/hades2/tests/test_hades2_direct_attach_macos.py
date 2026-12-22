@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Qualify Hades II Direct arm64 Mach attach and safe-point hook install (#1488 First Step)."""
 
 from __future__ import annotations
@@ -19,7 +20,6 @@ import time
 from typing import Any
 from uuid import UUID
 
-MGT_PLATFORM = "macos"
 
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades2"

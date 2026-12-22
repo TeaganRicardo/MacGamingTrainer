@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run every macOS test (MGT_PLATFORM = "macos" or "both"). Tests get a private HOME and
+# Run every declared macOS or dual-platform test. Tests get a private HOME and
 # TMPDIR so nothing can reach real saves or ~/Library. Tests run serially by
 # default. --overlap-offline adds one slot for named, isolated headless fixtures;
 # all other tests, including every native numeric journey, stay in sequence.
@@ -57,11 +57,11 @@ fi
 
 # Build the test list for the active scope, then optionally shard it.
 if [ "$scope" = "all" ]; then
-  tests="$(python3 Tools/test_platform.py macos --scope all)" && [ -n "$tests" ] || { echo "ERROR: no macOS tests found or discovery failed" >&2; exit 2; }
+  tests="$(bash Tools/test_platform.sh macos --scope all)" && [ -n "$tests" ] || { echo "ERROR: no macOS tests found or discovery failed" >&2; exit 2; }
 else
-  tests="$(python3 Tools/test_platform.py macos --scope "$scope")" || { echo "ERROR: macOS test discovery failed for scope '$scope'" >&2; exit 2; }
+  tests="$(bash Tools/test_platform.sh macos --scope "$scope")" || { echo "ERROR: macOS test discovery failed for scope '$scope'" >&2; exit 2; }
 fi
-if ! numeric_contracts="$(python3 Tools/test_platform.py macos --scope "$scope" --native-numeric-coverage)"; then
+if ! numeric_contracts="$(bash Tools/test_platform.sh macos --scope "$scope" --native-numeric-coverage)"; then
   echo "ERROR: required native numeric test discovery failed for scope '$scope'" >&2
   exit 2
 fi
@@ -70,7 +70,7 @@ if [ -n "$receipt_checkout" ]; then
 fi
 printf '%s\n' "$tests" > "$LANE_TMP/full-tests"
 if [ -n "$shard" ] && [ "$shard" != "1/1" ]; then
-  tests="$(python3 Tools/test_platform.py macos --scope "$scope" --shard "$shard")" ||
+  tests="$(bash Tools/test_platform.sh macos --scope "$scope" --shard "$shard")" ||
     { echo "ERROR: could not shard the macOS tests" >&2; exit 2; }
 fi
 

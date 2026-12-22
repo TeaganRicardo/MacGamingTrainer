@@ -8,9 +8,12 @@ into a native unit test.
 
 ## Native contracts in this batch
 
-The existing tracked `test_*.py` adapters still own CI discovery, synthetic
-input construction and independent expected data. The Swift assertions run in
-a SwiftPM `.testTarget` under `swift test --filter`. The fixture driver checks that
+The existing tracked `test_*.py` adapters still construct synthetic inputs and
+independent expected data. CI discovers them by path with
+`bash Tools/test_platform.sh`; a `# mgt-test:` header declares a non-default
+platform and any required native journey, without executing Python. The Swift
+assertions run in a SwiftPM `.testTarget` under `swift test --filter`. The
+fixture driver checks that
 each requested XCTest case actually ran, not just the process exit status.
 No production target or app package is added to these fixture graphs.
 

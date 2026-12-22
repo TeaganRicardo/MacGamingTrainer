@@ -1,7 +1,6 @@
+# mgt-test: both dave_the_diver.workbench dave_workbench_ok
 """Exercise Dave's production SwiftUI sections with local observations only."""
 
-MGT_PLATFORM = "both"
-MGT_NATIVE_NUMERIC_COVERAGE = ("dave_the_diver.workbench", "dave_workbench_ok")
 
 import json
 import os
@@ -15,12 +14,15 @@ MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
-from macos_fixture_policy import FixtureWorker, launch_fixture
+from macos_fixture_policy import FixtureWorker, launch_fixture, native_numeric_contract
 from manifest_contract import HOST_PROTOCOL_VERSION
 from numeric_catalog_fixtures import swift_enum_cases, verify_readback_inventory
 from offline_xctest import run_offline_xctest
 from swiftpm_offline_fixture import build_offline_fixture
 from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
+
+NATIVE_NUMERIC_COVERAGE = native_numeric_contract(__file__)
+
 
 MATRIX = ROOT / "tests/fixtures/percent_migration_paths.tsv"
 EXPECTATIONS = ROOT / "tests/fixtures/PercentPathExpectations.swift"
@@ -167,14 +169,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
         ],
     )
     result = launch_fixture(
-        [binary, home, FixtureWorker(sys.executable), MATRIX], journey=MGT_NATIVE_NUMERIC_COVERAGE[0],
+        [binary, home, FixtureWorker(sys.executable), MATRIX], journey=NATIVE_NUMERIC_COVERAGE[0],
         env=dict(os.environ, HOME=scratch, CFFIXED_USER_HOME=scratch),
         budgets={"dave_the_diver.workbench": 15.0}, text=True, capture_output=True,
-        native_completion=MGT_NATIVE_NUMERIC_COVERAGE[1],
+        native_completion=NATIVE_NUMERIC_COVERAGE[1],
     )
     if result.returncode:
         raise SystemExit(result.stdout + "\n" + result.stderr)
-    assert MGT_NATIVE_NUMERIC_COVERAGE[1] in result.stdout.splitlines(), result.stdout
+    assert NATIVE_NUMERIC_COVERAGE[1] in result.stdout.splitlines(), result.stdout
     print(result.stdout.strip())
     edits = [json.loads(line) for line in (home / "edits").read_text().splitlines()]
     assert edits == [

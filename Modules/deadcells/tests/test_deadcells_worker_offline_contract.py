@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Exercise the Swift Host and Worker without the Python adapter or runtime package."""
 
 from pathlib import Path
@@ -5,7 +6,6 @@ import shutil
 import sys
 import tempfile
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 from build_swift_worker import build_worker  # noqa: E402

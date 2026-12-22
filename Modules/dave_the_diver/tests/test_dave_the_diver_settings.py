@@ -1,6 +1,6 @@
+# mgt-test: both
 """Run the Dave preference and snapshot contracts without launching a worker or a game."""
 
-MGT_PLATFORM = "both"
 
 from pathlib import Path
 import shutil

@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Real macOS arm64 & Rosetta x86_64 AF_UNIX rendezvous, SCM_RIGHTS, wakeup & taint tests.
 
 The owned native consumer is built from Native/CommandMailbox. The shipped Swift
@@ -23,7 +24,6 @@ import sys
 import tempfile
 import time
 
-MGT_PLATFORM = "macos"
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))

@@ -1,7 +1,11 @@
 # Report-only hooks, sourced only when a lane has an artifact destination.
 # Test exit status remains authoritative; capture errors only omit evidence.
 receipt_begin() {
-  receipt_checkout="$(python3 Tools/ci_test_receipt.py checkout)" || receipt_checkout=
+  receipt_tool="${MGT_CI_EVIDENCE:-$LANE_TMP/mgt-ci-evidence}"
+  if [ -z "${MGT_CI_EVIDENCE:-}" ]; then
+    bash Tools/CIEvidence/compile.sh "$receipt_tool" || { receipt_checkout=; return; }
+  fi
+  receipt_checkout="$("$receipt_tool" checkout)" || receipt_checkout=
   if [ -n "$receipt_checkout" ]; then
     mkdir "$LANE_TMP/markers" && : > "$LANE_TMP/receipt-started" || receipt_checkout=
   fi
@@ -27,7 +31,7 @@ receipt_started() {
 
 receipt_finish() {
   if [ -n "$receipt_checkout" ]; then
-    python3 Tools/ci_test_receipt.py scope "$1" "$scope" "$2" "$receipt_checkout" "$LANE_TMP" "$receipt_destination" ||
+    "$receipt_tool" scope "$1" "$scope" "$2" "$receipt_checkout" "$LANE_TMP" "$receipt_destination" ||
       echo "::warning::No CI test receipt for $scope." >&2
   fi
 }

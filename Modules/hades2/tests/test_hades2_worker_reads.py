@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Exercise Hades II Swift worker Host replies and session recovery contracts."""
 
 import json
@@ -9,7 +10,6 @@ import sys
 import tempfile
 from unittest.mock import patch
 
-MGT_PLATFORM = "macos"
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades2"
 FIXTURES = MODULE / "tests/fixtures"

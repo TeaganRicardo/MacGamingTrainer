@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# mgt-test: both
 """Portable Core percent fields and control presentation contracts."""
 
 from copy import deepcopy
@@ -9,7 +10,6 @@ import sys
 import tempfile
 from unittest import TestCase
 
-MGT_PLATFORM = "both"
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
