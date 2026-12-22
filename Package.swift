@@ -67,7 +67,13 @@ let minimum = games.map(\.frontend.minimumMacOS).reduce(deployment) {
 }
 let bindings: [Target.PluginUsage] = [.plugin(name: "GenerateBindings")]
 var targets: [Target] = offlineModuleTests ? [] : [
-    .plugin(name: "GenerateBindings", capability: .buildTool()),
+    .executableTarget(name: "BindingGenerator", path: "Tools",
+                      exclude: try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Tools").path)
+                        .filter { !["BindingGenerator", "BuildSupport"].contains($0) }
+                        + FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Tools/BuildSupport").path)
+                            .filter { !["Manifest.swift", "SupportedBuild.swift"].contains($0) }.map { "BuildSupport/" + $0 },
+                      sources: ["BindingGenerator", "BuildSupport/Manifest.swift", "BuildSupport/SupportedBuild.swift"]),
+    .plugin(name: "GenerateBindings", capability: .buildTool(), dependencies: ["BindingGenerator"]),
 ]
 var products: [Product] = []
 
