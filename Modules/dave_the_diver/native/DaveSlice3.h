@@ -25,6 +25,52 @@ typedef struct {
 
 static DaveSlice3Runtime daveSlice3Runtime;
 
+static bool daveSlice3ReadBool(const char *json, size_t len, const char *key, bool *out) {
+    if (!json || !key || !out) return false;
+    size_t keyLen = strlen(key);
+    const char *end = json + len;
+    const char *p = json;
+    while (p < end) {
+        if (*p == '"') {
+            const char *ks = ++p;
+            while (p < end && *p != '"') {
+                if (*p == '\\' && p + 1 < end) p += 2;
+                else ++p;
+            }
+            if (p >= end) return false;
+            size_t foundLen = (size_t)(p - ks);
+            ++p; // closing quote
+            while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) ++p;
+            if (p < end && *p == ':') {
+                ++p;
+                while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) ++p;
+                if (foundLen == keyLen && memcmp(ks, key, keyLen) == 0) {
+                    if ((size_t)(end - p) >= 4 && memcmp(p, "true", 4) == 0) {
+                        char next = (p + 4 < end) ? p[4] : '\0';
+                        if (next == ',' || next == '}' || next == ' ' || next == '\t' || next == '\r' || next == '\n' || next == '\0') {
+                            *out = true;
+                            return true;
+                        }
+                        return false;
+                    }
+                    if ((size_t)(end - p) >= 5 && memcmp(p, "false", 5) == 0) {
+                        char next = (p + 5 < end) ? p[5] : '\0';
+                        if (next == ',' || next == '}' || next == ' ' || next == '\t' || next == '\r' || next == '\n' || next == '\0') {
+                            *out = false;
+                            return true;
+                        }
+                        return false;
+                    }
+                    return false;
+                }
+            }
+            continue;
+        }
+        ++p;
+    }
+    return false;
+}
+
 static int daveSlice3Error(char *reply, size_t cap, size_t *outLen, const char *code) {
     int n = snprintf(reply, cap, "{\"ok\":false,\"error\":\"%s\"}", code);
     if (n < 0 || (size_t)n >= cap) return -1;
@@ -80,15 +126,8 @@ static int daveSlice3Command(const uint8_t *source, size_t length, char *reply, 
 
     if (!strcmp(cmd, "fishfarm_ignore_density")) {
         bool enabled = false;
-        const char *p = strstr(req, "\"enabled\"");
-        if (!p) return daveSlice3Error(reply, capacity, outLength, "invalid_request");
-        p = strchr(p + 9, ':');
-        if (!p) return daveSlice3Error(reply, capacity, outLength, "invalid_request");
-        ++p;
-        while (*p == ' ' || *p == '\t') ++p;
-        if (!strncmp(p, "true", 4)) enabled = true;
-        else if (!strncmp(p, "false", 5)) enabled = false;
-        else return daveSlice3Error(reply, capacity, outLength, "invalid_request");
+        if (!daveSlice3ReadBool(req, length, "enabled", &enabled))
+            return daveSlice3Error(reply, capacity, outLength, "invalid_request");
 
         if (!daveSlice3Runtime.fishFarmSetIgnoreDensity)
             return daveSlice3Error(reply, capacity, outLength, "not_ready");
@@ -112,6 +151,8 @@ static int daveSlice3Command(const uint8_t *source, size_t length, char *reply, 
 static struct {
     Class *farmCoreCls, *farmCellCls;
     size_t cellMapOff;
+    size_t fishFarmSaveOff;
+    size_t fishFarmAreaSaveOff;
     const Method *farmWaterAll, *farmGetMap;
     const Method *cellGetHasCrop, *cellSetHarvestable, *cellSetHasWater;
     const Method *saveUpdateAreaDate;
@@ -195,9 +236,20 @@ static int daveSlice3LiveFarmInstantRipe(int32_t *ripenedOut) {
 }
 
 static int daveSlice3LiveFishFarmBreedHatch(void) {
-    if (!daveSlice3.saveUpdateAreaDate || !pthread_main_np() || !engine.thread_current()) return -1;
+    if (!daveSlice3.saveUpdateAreaDate || !daveSlice3.fishFarmSaveOff ||
+        !daveSlice3.fishFarmAreaSaveOff || !pthread_main_np() || !engine.thread_current()) return -1;
     Object *save = daveLiveSaveData();
     if (!save) return -1;
+    void *ffSave = daveReadPtr(save, daveSlice3.fishFarmSaveOff);
+    if (!ffSave) return -1;
+    void *areas = daveReadPtr(ffSave, daveSlice3.fishFarmAreaSaveOff);
+    if (!areas) return -1;
+    // Require initialized FishFarm area save entries before calling UpdateAreaDate(false).
+    if (daveSlice3ClassStartsWith(areas, "List`1")) {
+        if (daveReadI32(areas, 0x18) <= 0) return -1;
+    } else if (daveSlice3ClassStartsWith(areas, "Dictionary`2")) {
+        if (daveReadI32(areas, 0x20) <= 0) return -1;
+    }
     bool isFirstUpdate = false;
     return invoke(daveSlice3.saveUpdateAreaDate, save, (void *[]){&isFirstUpdate}) ? 0 : -1;
 }
@@ -221,6 +273,15 @@ static void bindSlice3(const Image *game, const Image *core) {
     if (farmMapCls) {
         // Verified from global-metadata.dat: Farm.FarmMap field is "m_CellMap".
         (void)daveFieldOffset(farmMapCls, "m_CellMap", &daveSlice3.cellMapOff);
+    }
+    if (saveCls) {
+        // Verified from il2cpp_index.jsonl.gz: SaveData.m_FishFarmSaveData (0xf0).
+        (void)daveFieldOffset(saveCls, "m_FishFarmSaveData", &daveSlice3.fishFarmSaveOff);
+    }
+    Class *ffSaveCls = engine.class_from_name(game, "", "FishFarmSave");
+    if (ffSaveCls) {
+        // Verified from il2cpp_index.jsonl.gz: FishFarmSave.m_FishFarmAreaSaveData (0x40).
+        (void)daveFieldOffset(ffSaveCls, "m_FishFarmAreaSaveData", &daveSlice3.fishFarmAreaSaveOff);
     }
     if (saveCls && boolClass) {
         // Verified from global-metadata.dat: SaveData.UpdateAreaDate(bool isFirstUpdate).

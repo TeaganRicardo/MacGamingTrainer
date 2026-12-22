@@ -15,7 +15,9 @@
 //     Global ARM64 detours on LootBox.Add_Impl (0x1f67470, x1=DR.IItemBase*, w2=count),
 //     SaveData.AddInventoryItemSaveData (0x186b884, with deny-list),
 //     IngredientsStorage.Add (0x21bb338, skips AddFromLootBox 0x21bb318 to avoid double-scaling),
-//     JDLC.JungleIngredientStorage.Add (0x16a003c), and MVInventoryItemStorage.Upsert (0x1c07fe4).
+//     JDLC.JungleIngredientStorage.Add (0x16a003c, skips AddFromLootBox 0x16a001c and
+//     both SyncWithInventory overloads 0x169faec / caller 0x1559fe8), and
+//     MVInventoryItemStorage.Upsert (0x1c07fe4).
 //   - noMaterialConsume: ARM64 detours on IngredientsStorage.Decrease
 //     (0x21bbc20, 0x21bbd94) and SaveData.RemoveInventoryItemSaveData
 //     (0x187569c, 0x1878af4) guarded by a strict caller return-address allowlist.
@@ -31,9 +33,11 @@
 static struct {
     _Atomic float moneyRate, itemRate;
     _Atomic bool noConsume, perfectService, fishFarmIgnoreDensity;
-    bool moneyHooked, itemHooked, noConsumeHooked, likeHooked, fishFarmDensityHooked, getInfoShowHooked;
+    bool moneyHooked, itemHooked, noConsumeHooked, likeHooked, fishFarmDensityHooked;
     uint32_t profile;
 } economy = {.moneyRate = 1.0f, .itemRate = 1.0f};
+
+#define DAVE_PENDING_GET_INFO_CAP 8u
 
 typedef struct {
     int32_t itemID;
@@ -41,14 +45,65 @@ typedef struct {
     int32_t liftType;
     int32_t origCount;
     int32_t scaledCount;
-    bool valid;
 } DavePendingGetInfo;
 
-static _Thread_local DavePendingGetInfo davePendingGetInfo;
+static _Thread_local DavePendingGetInfo davePendingGetInfo[DAVE_PENDING_GET_INFO_CAP];
+static _Thread_local size_t davePendingGetInfoHead;
+static _Thread_local size_t davePendingGetInfoCount;
 
 static void daveClearPendingGetInfo(void) {
-    davePendingGetInfo = (DavePendingGetInfo){0};
+    memset(davePendingGetInfo, 0, sizeof(davePendingGetInfo));
+    davePendingGetInfoHead = 0;
+    davePendingGetInfoCount = 0;
 }
+
+#if (defined(__APPLE__) && defined(__aarch64__) && !defined(DAVE_RULE_FIXTURE)) || defined(DAVE_ECONOMY_UNIT_TEST)
+static void daveRecordPendingGetInfo(int32_t itemID, int32_t bonusGrade, int32_t liftType, int32_t origCount, int32_t scaledCount) {
+    size_t idx = (davePendingGetInfoHead + davePendingGetInfoCount) % DAVE_PENDING_GET_INFO_CAP;
+    if (davePendingGetInfoCount == DAVE_PENDING_GET_INFO_CAP) {
+        davePendingGetInfoHead = (davePendingGetInfoHead + 1u) % DAVE_PENDING_GET_INFO_CAP;
+    } else {
+        ++davePendingGetInfoCount;
+    }
+    davePendingGetInfo[idx] = (DavePendingGetInfo){
+        .itemID = itemID,
+        .bonusGrade = bonusGrade,
+        .liftType = liftType,
+        .origCount = origCount,
+        .scaledCount = scaledCount,
+    };
+}
+
+static int32_t daveConsumePendingGetInfo(int32_t getID, int32_t bonusGrade, int32_t count, int32_t liftType) {
+    for (size_t i = 0; i < davePendingGetInfoCount; ++i) {
+        size_t idx = (davePendingGetInfoHead + i) % DAVE_PENDING_GET_INFO_CAP;
+        DavePendingGetInfo entry = davePendingGetInfo[idx];
+        if (getID == entry.itemID &&
+            bonusGrade == entry.bonusGrade &&
+            liftType == entry.liftType &&
+            count == entry.origCount) {
+            for (size_t j = i; j + 1u < davePendingGetInfoCount; ++j) {
+                size_t dst = (davePendingGetInfoHead + j) % DAVE_PENDING_GET_INFO_CAP;
+                size_t src = (davePendingGetInfoHead + j + 1u) % DAVE_PENDING_GET_INFO_CAP;
+                davePendingGetInfo[dst] = davePendingGetInfo[src];
+            }
+            --davePendingGetInfoCount;
+            size_t tail = (davePendingGetInfoHead + davePendingGetInfoCount) % DAVE_PENDING_GET_INFO_CAP;
+            davePendingGetInfo[tail] = (DavePendingGetInfo){0};
+            return entry.scaledCount;
+        }
+    }
+    return count;
+}
+
+static bool daveShouldSkipJungleIngredientsCaller(uintptr_t callerOff) {
+    // AddFromLootBox (0x169fdec): BL 0x16a003c at 0x16a0018 -> ret 0x16a001c.
+    // SyncWithInventory() (0x169f8c8): BL 0x16a003c at 0x169fae8 -> ret 0x169faec.
+    // SyncWithInventory(int itemID) (0x16a0a28): tail-call B 0x16a003c at 0x16a0b3c;
+    // caller 0x1559cb8 invokes BL 0x16a0a28 at 0x1559fe4 -> ret 0x1559fe8.
+    return callerOff == 0x16a001cu || callerOff == 0x169faecu || callerOff == 0x1559fe8u;
+}
+#endif
 
 static void resetEconomy(void) {
     atomic_store_explicit(&economy.moneyRate, 1.0f, memory_order_release);
@@ -56,7 +111,6 @@ static void resetEconomy(void) {
     atomic_store_explicit(&economy.noConsume, false, memory_order_release);
     atomic_store_explicit(&economy.perfectService, false, memory_order_release);
     atomic_store_explicit(&economy.fishFarmIgnoreDensity, false, memory_order_release);
-    economy.getInfoShowHooked = false;
     daveClearPendingGetInfo();
 }
 
@@ -95,35 +149,12 @@ static RemoveInventoryItemIntFn origRemoveInventoryItemInt;
 static SNSAddLikeCountFn origSNSAddLikeCount;
 static LootBoxAddImplFn origLootBoxAddImpl;
 static GetInfoShowFn origGetInfoShow;
-
-static void daveRecordPendingGetInfo(int32_t itemID, int32_t bonusGrade, int32_t liftType, int32_t origCount, int32_t scaledCount) {
-    davePendingGetInfo.itemID = itemID;
-    davePendingGetInfo.bonusGrade = bonusGrade;
-    davePendingGetInfo.liftType = liftType;
-    davePendingGetInfo.origCount = origCount;
-    davePendingGetInfo.scaledCount = scaledCount;
-    davePendingGetInfo.valid = true;
-}
-
-static int32_t daveConsumePendingGetInfo(int32_t getID, int32_t bonusGrade, int32_t count, int32_t liftType) {
-    if (davePendingGetInfo.valid &&
-        getID == davePendingGetInfo.itemID &&
-        bonusGrade == davePendingGetInfo.bonusGrade &&
-        liftType == davePendingGetInfo.liftType &&
-        count == davePendingGetInfo.origCount) {
-        int32_t scaled = davePendingGetInfo.scaledCount;
-        daveClearPendingGetInfo();
-        return scaled;
-    }
-    return count;
-}
 static MVInventoryUpsertFn origMVInventoryUpsert;
 static DataManagerGetIntegratedItemFn daveGetIntegratedItemFn;
 static Class *daveEconDataManagerClass;
 static Class *daveEconDrItemsClass;
 static size_t daveEconItemDicOff;
 static size_t daveEconItemTypeOff;
-static size_t daveEconItemMaxStackOff;
 
 static int32_t scalePositiveInt(int32_t value, float rate) {
     if (value <= 0 || !(rate > 1.0f) || !isfinite(rate)) return value;
@@ -249,7 +280,6 @@ static bool daveIsLootBoxAddDeniedCaller(uintptr_t off) {
 }
 
 static void detourLootBoxAddImpl(void *self, void *itemData, int32_t count, int32_t bonusGrade, int32_t liftType, void *getTimes, bool bUpdateMissionCnt, const void *method) {
-    daveClearPendingGetInfo();
     if (!daveInEditorWrite && count > 0) {
         float rate = atomic_load_explicit(&economy.itemRate, memory_order_acquire);
         int32_t itemID = daveLootBoxItemID(itemData);
@@ -280,8 +310,10 @@ static void detourIngredientsAdd(void *self, int32_t id, int32_t parentID, int32
 }
 
 static void detourJungleIngredientsAdd(void *self, int32_t id, int32_t parentID, int32_t rank, int32_t grade, int32_t count, const void *method) {
-    if (!daveInEditorWrite && count > 0)
-        count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
+    if (!daveInEditorWrite && count > 0) {
+        if (!daveShouldSkipJungleIngredientsCaller(callerOffset(__builtin_return_address(0))))
+            count = scalePositiveInt(count, atomic_load_explicit(&economy.itemRate, memory_order_acquire));
+    }
     origJungleIngredientsAdd(self, id, parentID, rank, grade, count, method);
 }
 
@@ -488,8 +520,6 @@ static void bindEconomy(const Image *game) {
     if (daveEconDrItemsClass && engine.class_get_field_from_name && engine.field_get_offset) {
         Field *ft = engine.class_get_field_from_name(daveEconDrItemsClass, "<ItemType>k__BackingField");
         if (ft) daveEconItemTypeOff = engine.field_get_offset(ft);
-        Field *fm = engine.class_get_field_from_name(daveEconDrItemsClass, "<ItemMaxStackCount>k__BackingField");
-        if (fm) daveEconItemMaxStackOff = engine.field_get_offset(fm);
     }
 
     static const uint32_t ingAddPrologue[4] = {0xd10183ffu, 0xa90167fau, 0xa9025ff8u, 0xa90357f6u};
@@ -539,7 +569,6 @@ static void bindEconomy(const Image *game) {
     economy.noConsumeHooked = d1 && d2 && d3 && d4;
     economy.likeHooked = installDetour(h, text, size, 0x21535a0u, snsAddLikePrologue, (void *)detourSNSAddLikeCount, (void **)&origSNSAddLikeCount);
     // Hook GetInfoPanelUI.ShowGetInfoAnimaiton/4 only when its IL2CPP MethodInfo pointer matches 0x1dd1f10.
-    bool getInfoHooked = false;
     Class *getInfoCls = engine.class_from_name(game, "", "GetInfoPanelUI");
     if (getInfoCls && engine.class_get_methods && engine.method_get_name && engine.method_get_param_count) {
         uintptr_t expectedPtr = daveGameBase + 0x1dd1f10u;
@@ -549,14 +578,12 @@ static void bindEconomy(const Image *game) {
             if (strcmp(engine.method_get_name(m), "ShowGetInfoAnimaiton") == 0 && engine.method_get_param_count(m) == 4) {
                 uintptr_t methodPtr = 0;
                 memcpy(&methodPtr, m, sizeof(methodPtr));
-                if (methodPtr == expectedPtr) {
-                    getInfoHooked = installDetour(h, text, size, 0x1dd1f10u, getInfoShowPrologue, (void *)detourGetInfoShow, (void **)&origGetInfoShow) && origGetInfoShow != NULL;
-                }
+                if (methodPtr == expectedPtr)
+                    (void)installDetour(h, text, size, 0x1dd1f10u, getInfoShowPrologue, (void *)detourGetInfoShow, (void **)&origGetInfoShow);
                 break;
             }
         }
     }
-    economy.getInfoShowHooked = getInfoHooked;
 }
 #else
 static void bindEconomy(const Image *game) { (void)game; }

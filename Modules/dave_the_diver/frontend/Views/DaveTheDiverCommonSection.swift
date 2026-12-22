@@ -68,15 +68,20 @@ private struct DaveCommonQuickGroup: View {
         let armable = model.connected && model.unavailableReason(.setValue) == nil && !model.readOnly.contains(key)
         let interactive = issue == nil || armable
         let enabled = model.multiplierEnabled(key)
-        let state = TrainerFeatureControlState(
-            isOn: enabled,
-            isInteractive: interactive,
-            canEditValue: interactive,
-            opacity: interactive ? 1.0 : 0.45,
-            indicatorColor: enabled ? theme.accent : theme.inactive,
-            helpText: interactive ? (definition.help?.resolve(using: localization) ?? "") : (issue.map { localization.string($0) } ?? ""),
-            isWarning: false
+        let observedActive = (model.values[key] ?? 1.0) > 1.0
+        let canActivate = model.values[key] != nil && issue == nil
+        let presentation = TrainerFeaturePresentation(
+            enabled: enabled,
+            supported: true,
+            connected: model.connected,
+            active: model.connected && observedActive,
+            dormant: enabled && !observedActive,
+            activationPending: false,
+            canActivate: canActivate,
+            canEditDesired: interactive,
+            unavailableReason: interactive ? nil : issue
         )
+        let state = presentation.trainerControlState(using: theme, localization: localization)
         let generation = model.editGeneration
         let toggleID = "\(definition.id)Toggle"
         let toggleDefinition = TrainerCheatDefinition(
