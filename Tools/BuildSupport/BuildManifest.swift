@@ -53,7 +53,7 @@ extension MGTBuildManifest {
         var product: Object?
         if fm.fileExists(atPath: productURL.path) {
             product = try json(productURL)
-            try check((product?["schemaVersion"] as? NSNumber)?.intValue == 1, "app.json schemaVersion must be 1.")
+            try validateProductSchema(product!)
             let p = try app(product!, id: "product", displayName: "Product", executable: executable)
             for field in ["displayName", "bundleIdentifier"] { try check(folded(p[field] as! String) != folded(application[field] as! String), "Selected module App identity conflicts with product.") }
         }

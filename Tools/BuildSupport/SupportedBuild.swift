@@ -41,7 +41,7 @@ extension MGTBuildManifest {
             let symbols = try json(symbolsURL)
             try check(Set(symbols.keys).isDisjoint(with: ["uuid", "architecture", "steamBuildID", "bundleVersion", "contentBuildInfo", "buildVersion"]), "Build identity duplicated in symbols.json.")
         }
-        if fm.fileExists(atPath: catalogURL.path), let catalog = try JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? Object,
+        if fm.fileExists(atPath: catalogURL.path), let catalog = try decodeJSON(Data(contentsOf: catalogURL)) as? Object,
            !Set(catalog.keys).isDisjoint(with: ["sourceEvidence", "steamBuildID", "buildVersion"]) {
             try check(catalog[steam != nil ? "steamBuildID" : "buildVersion"] as? String == (steam ?? fullVersion), "Source-backed catalog build differs from supportedBuild.")
         }
