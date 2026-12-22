@@ -63,10 +63,8 @@ private func run(_ executable: URL, _ arguments: [String], cwd: String? = nil, c
     // group instead so CI timeout/cancellation still reaches the compiler tree.
     #if os(Linux)
     var actions = posix_spawn_file_actions_t()
-    let environment = environ
     #else
     var actions: posix_spawn_file_actions_t? = nil
-    let environment = _NSGetEnviron().pointee
     #endif
     try checkPOSIX(posix_spawn_file_actions_init(&actions), "spawn file actions")
     defer { posix_spawn_file_actions_destroy(&actions) }
@@ -83,9 +81,15 @@ private func run(_ executable: URL, _ arguments: [String], cwd: String? = nil, c
     defer { for pointer in argv { free(pointer) } }
     guard argv.allSatisfy({ $0 != nil }) else { throw DriverError(message: "Cannot allocate fixture process arguments") }
     argv.append(nil)
+    // Swift's Darwin module does not expose _NSGetEnviron on every SDK.
+    // Build the POSIX environment vector from the inherited fixture environment.
+    var envp = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") }
+    defer { for pointer in envp { free(pointer) } }
+    guard envp.allSatisfy({ $0 != nil }) else { throw DriverError(message: "Cannot allocate fixture process environment") }
+    envp.append(nil)
     var pid: pid_t = 0
     try withDirectory(cwd) {
-        try checkPOSIX(posix_spawn(&pid, executable.path, &actions, nil, &argv, environment), executable.path)
+        try checkPOSIX(posix_spawn(&pid, executable.path, &actions, nil, &argv, &envp), executable.path)
     }
     var bytes = Data()
     if capture {

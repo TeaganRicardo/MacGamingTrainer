@@ -31,10 +31,11 @@ def verify_compiler_inherits_lane_process_group(folder: Path) -> None:
     # The CI offline lane cancels its process group, not just the immediate
     # Python driver. A Foundation Process would move this compiler out of it.
     tool, env, _ = swiftpm_offline_fixture._driver(None)
+    env["MGT_FIXTURE_ENV_PROBE"] = "spaces = 中文"
     cwd = folder / "fixture cwd"
     cwd.mkdir()
     fake = folder / "compiler"
-    fake.write_text('#!/bin/sh\nps -o pgid= -p "$$"\npwd\n', encoding="utf-8")
+    fake.write_text('#!/bin/sh\nps -o pgid= -p "$$"\npwd\n/usr/bin/printenv MGT_FIXTURE_ENV_PROBE\n', encoding="utf-8")
     fake.chmod(0o755)
     request = {"swift": str(fake), "sdk": "", "workspace": str(folder), "packageName": "GroupProbe",
                "targets": [], "filter": "probe", "workingDirectory": str(cwd)}
@@ -48,8 +49,9 @@ def verify_compiler_inherits_lane_process_group(folder: Path) -> None:
             process.communicate()
             raise
         assert process.returncode == 0, (stdout, stderr)
-        group, directory = stdout.splitlines()
+        group, directory, forwarded = stdout.splitlines()
         assert int(group) == process.pid and Path(directory).resolve() == cwd.resolve(), (stdout, stderr)
+        assert forwarded == env["MGT_FIXTURE_ENV_PROBE"], (stdout, stderr)
     print("offline_swiftpm_fixture_process_group_and_cwd_ok")
 
 
