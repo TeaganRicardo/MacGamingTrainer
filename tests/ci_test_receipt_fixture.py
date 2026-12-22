@@ -38,8 +38,7 @@ def check_test_receipts(work: Path) -> None:
     _git(root, "init", "-q")
     for name in ("ci_test_receipt.sh", "ci_test_receipt.py", "run_linux_checks.sh", "run_macos_checks.sh"):
         shutil.copy2(ROOT / "Tools" / name, root / "Tools" / name)
-    for name in ("macos_fixture_policy.py", "macos_fixture_worker.py"):
-        shutil.copy2(ROOT / "tests" / name, root / "tests" / name)
+    shutil.copy2(ROOT / "tests" / "macos_fixture_policy.py", root / "tests" / "macos_fixture_policy.py")
     (root / "Tools/test_platform.py").write_text(
         'import os, sys\n'
         'if "--native-numeric-coverage" in sys.argv:\n'

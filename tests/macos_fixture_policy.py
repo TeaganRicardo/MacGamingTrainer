@@ -15,12 +15,14 @@ which is a different outcome from a failed semantic assertion.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
 import platform
 import select
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -84,7 +86,7 @@ class FixtureWorker:
 
 
 class _WorkerGroup:
-    def __init__(self, group: int, request: Path) -> None:
+    def __init__(self, group: int, request: Path, bootstrap: Path) -> None:
         self.group = group
         self.request = request
         self.retained = False
@@ -92,9 +94,8 @@ class _WorkerGroup:
         # Foundation signals its child's original group. Keep that group and
         # let only its worker receive SIGTERM; this retained child holds the
         # group identity until the watchdog's final signal and reap.
-        bootstrap = Path(__file__).with_name("macos_fixture_worker.py")
         self.anchor = subprocess.Popen(
-            [sys.executable, "-I", "-S", str(bootstrap), "--anchor", str(group), str(request)],
+            [str(bootstrap), "--anchor", str(group), str(request)],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
 
@@ -121,8 +122,9 @@ class _WorkerGroup:
 
 
 class _WorkerOwner:
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, bootstrap: Path) -> None:
         self.directory = directory
+        self.bootstrap = bootstrap
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._groups: dict[Path, _WorkerGroup] = {}
@@ -140,7 +142,7 @@ class _WorkerOwner:
                         group = int(request.read_text(encoding="ascii"))
                         if group <= 0:
                             raise ValueError("worker group must be its positive PID")
-                        self._groups[request] = _WorkerGroup(group, request)
+                        self._groups[request] = _WorkerGroup(group, request, self.bootstrap)
                     except (OSError, ValueError) as error:
                         request.with_suffix(".failed").write_text(str(error), encoding="utf-8")
             with self._lock:
@@ -188,9 +190,7 @@ class _WorkerOwner:
                 command.append(argument)
                 continue
             launcher = self.directory / f"worker-{index}"
-            bootstrap = Path(__file__).with_name("macos_fixture_worker.py")
-            arguments = [sys.executable, "-I", "-S", str(bootstrap),
-                         str(self.directory), argument.executable]
+            arguments = [str(self.bootstrap), str(self.directory), argument.executable]
             launcher.write_text("#!/bin/sh\nexec " + shlex.join(arguments) + ' "$@"\n', encoding="utf-8")
             launcher.chmod(0o700)
             command.append(str(launcher))
@@ -406,6 +406,33 @@ def _signal_group(group: int, number: int) -> None:
         pass
 
 
+def _install_worker_launcher(destination: Path) -> None:
+    """Build one source/toolchain-keyed launcher and install a private copy."""
+    # Most watchdog calls never own a worker group and need no compiler here.
+    from swift_test_toolchain import probe_toolchain
+    from swiftpm_offline_fixture import _driver, _graph_root
+
+    source = Path(__file__).with_name("fixtures") / "watchdog" / "WorkerLauncher.swift"
+    contents = source.read_bytes()
+    swift, env, sdk = _driver(None)
+    compiler = str(swift.with_name("swiftc"))
+    identity = probe_toolchain(compiler, sdk_root=sdk, environ=env)
+    material = json.dumps([identity, hashlib.sha256(contents).hexdigest()], sort_keys=True).encode()
+    signature = "watchdog-launcher-v1-" + hashlib.sha256(material).hexdigest()[:24]
+    with _graph_root(signature, private=False) as cache:
+        cached = cache / "worker-launcher"
+        if not cached.is_file() or not os.access(cached, os.X_OK):
+            with tempfile.TemporaryDirectory(prefix="compile-", dir=cache) as temporary:
+                staged = Path(temporary) / source.name
+                staged.write_bytes(contents)
+                binary = Path(temporary) / "worker-launcher"
+                subprocess.run([compiler, str(staged), "-o", str(binary)],
+                               env=env, check=True, timeout=60)
+                binary.replace(cached)
+        shutil.copyfile(cached, destination)
+    destination.chmod(0o700)
+
+
 @contextmanager
 def _fixture_worker_owner() -> Iterator[_WorkerOwner]:
     """Retain each worker's original group without changing native semantics.
@@ -419,7 +446,9 @@ def _fixture_worker_owner() -> Iterator[_WorkerOwner]:
         with tempfile.TemporaryDirectory(prefix="mgt-worker-") as temporary:
             directory = Path(temporary) / "owner"
             directory.mkdir()
-            owner = _WorkerOwner(directory)
+            bootstrap = directory / "worker-launcher"
+            _install_worker_launcher(bootstrap)
+            owner = _WorkerOwner(directory, bootstrap)
             registrar = threading.Thread(target=owner.register_workers, daemon=True)
             registrar.start()
             try:
@@ -542,10 +571,11 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
         kwargs.setdefault("stdout", subprocess.PIPE)
         kwargs.setdefault("stderr", subprocess.PIPE)
     text_capture = _raw_text_capture(kwargs)
-    started = time.monotonic()
-    deadline = started + budget.seconds
     ownership = _fixture_worker_owner() if any(isinstance(argument, FixtureWorker) for argument in argv) else nullcontext()
     with ownership as owner:
+        # Bootstrapping an owned test helper is build time, not child runtime.
+        started = time.monotonic()
+        deadline = started + budget.seconds
         command = owner.arguments(argv) if owner is not None else list(argv)
         process = subprocess.Popen(command, **kwargs)
         try:

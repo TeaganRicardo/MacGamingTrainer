@@ -8,6 +8,7 @@ from multiprocessing import get_context
 import os
 from pathlib import Path
 import subprocess
+import time
 import sys
 import tempfile
 import traceback
@@ -221,6 +222,71 @@ def check_replay_phase():
             assert normal.stdout == "direct child\n"
 
 
+def check_owned_fixture_worker():
+    # Foundation launches the real private child group. The only worker is an
+    # owned probe whose process identity is recorded in a private directory.
+    from swiftpm_offline_fixture import build_offline_fixture
+
+    source = Path(__file__).with_name("fixtures") / "watchdog" / "OwnershipProbe.swift"
+    with tempfile.TemporaryDirectory(prefix="mgt-fixture-ownership-") as temporary:
+        root = Path(temporary)
+        host = root / "native-probe"
+        build_offline_fixture("watchdog_worker_ownership", modules=(), harness_sources=[source],
+                              flags=(), output=host)
+        for mode in ("graceful", "timeout", "held-pipe"):
+            ready = root / (mode + ".ready")
+            witness = root / (mode + ".receipt")
+            witness.touch()
+            step = "audit-" + mode
+            seconds = 5.0 if mode == "graceful" else 2.0
+            transcript = io.StringIO()
+            # Record into our private witness without publishing fixture-of-the-fixture
+            # lines into the parent lane's independently cross-checked log.
+            with patch.dict(os.environ, {"MGT_TEST_WATCHDOG_RECEIPT": str(witness)}), \
+                    redirect_stdout(transcript), redirect_stderr(transcript), patch.object(sys, "__stdout__", transcript):
+                try:
+                    result = policy.launch_fixture(
+                        [str(host), "host", policy.FixtureWorker(str(host)), mode, str(ready)],
+                        journey=journey, budgets={journey: seconds}, environ=hosted, capture_output=True,
+                        text=True, check=True, wrapper_step=step, native_completion="fixture-host-done",
+                    )
+                except policy.FixtureWatchdogExpired as error:
+                    assert mode != "graceful" and error.elapsed < 4, (mode, error, transcript.getvalue())
+                    assert "fixture-worker-ready" in error.stdout
+                else:
+                    assert mode == "graceful" and result.returncode == 0
+                    assert "fixture-worker-graceful-stop" in result.stdout and "fixture-host-done" in result.stdout
+
+            pid, group = map(int, ready.read_text().split())
+            assert pid == group, (pid, group)
+            end = time.monotonic() + 2
+            while True:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                if sys.platform == "linux":
+                    # Some container init processes do not reap orphaned children.
+                    stat = Path(f"/proc/{pid}/stat")
+                    try:
+                        if stat.read_text().rsplit(") ", 1)[-1].startswith("Z "):
+                            break
+                    except FileNotFoundError:
+                        break
+                assert time.monotonic() < end, f"owned {mode} worker still running"
+                time.sleep(0.01)
+
+            rows = witness.read_text().splitlines()
+            assert rows[0] == (f"macos_fixture_watchdog_start journey={journey} profile=xcode-27 "
+                               f"budget={seconds:g}s wrapper_step={step}"), rows
+            if mode == "graceful":
+                assert len(rows) == 2 and rows[1].startswith(
+                    f"macos_fixture_watchdog_done journey={journey} profile=xcode-27 budget={seconds:g}s elapsed=")
+                assert rows[1].endswith(f" returncode=0 wrapper_step={step} native_completion=fixture-host-done")
+            else:
+                assert len(rows) == 1, rows
+
+
 @dataclass(frozen=True)
 class CheckFailure:
     case: str
@@ -246,6 +312,7 @@ def main():
         (check_text_encoding, ()),
         (check_wrapper_steps, ()),
         (check_replay_phase, ()),
+        (check_owned_fixture_worker, ()),
     )
     if os.environ.get(policy.TIMINGS_VARIABLE, "").strip():
         # This opt-in diagnostic stream keeps its original append order.
