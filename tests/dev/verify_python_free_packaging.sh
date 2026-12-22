@@ -34,6 +34,8 @@ for id in all hades hades2 deadcells dave_the_diver; do
     source="$ROOT"; [[ "$kind" != baseline ]] || source="$BASELINE"
     (cd "$source"; MGT_BUILD_ROOT="$source" sandbox-exec -p "$PROFILE" "$SCRATCH/build-tool" verify-module-build "$id" --archive "$OUTPUT/$id-$kind.zip" --linked-sdk "$SDK" --require-python-free --require-lldb-free --verify-host-selection --probe-local-swift-workers) >"$OUTPUT/$id-$kind-verify.log" 2>&1
   done
+  # The unchanged Python validator must independently accept the same candidate App.
+  (cd "$BASELINE"; python3 Tools/verify_module_build.py "$id" --dist-dir "$ROOT/dist" --archive "$OUTPUT/$id-candidate-python.zip" --linked-sdk "$SDK" --require-python-free --require-lldb-free --verify-host-selection --probe-local-swift-workers) >"$OUTPUT/$id-candidate-python-verify.log" 2>&1
   "$SCRATCH/compare" "$BASELINE/dist/$name.app" "$ROOT/dist/$name.app" | tee "$OUTPUT/$id-compare.log"
 done
-printf 'PASS five package selections without Python; fresh ZIPs, signatures, eight Worker hello/EOF checks per builder\n'
+printf 'PASS five package selections without Python; fresh ZIPs, signatures, both validators, 24 Worker hello/EOF checks\n'
