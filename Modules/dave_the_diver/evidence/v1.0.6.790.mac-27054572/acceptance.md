@@ -68,19 +68,22 @@ values, Ignore Tank Density and the App window.
 | Item Gain | 300%: farm harvests 14 → +42 and 7 → +21, one ore → 3. 250%: rice +13, which fits a harvest of 5 rounded up. 100×: one fish or ore → 100, with the same count in the banner. The dive's 206 fish and 203 ore reached storage unmultiplied. Harvest windows show the base count. |
 | Keep Materials | A dish took nothing with the switch on and its normal ingredients with it off. |
 | Perfect Service | Both evenings closed at 5.0. |
-| Items | Counts matched the save, apart from five entries the save holds as -1. Three edits, one in each store, changed only their own item and were restored. |
+| Items | Counts matched the save, apart from five entries the save holds as -1. One edit each in ingredients, inventory and sea people items changed only that item and was restored. |
 | Farm | Ripen changed 37 crops and then none. Breed added fish. With Ignore Tank Density a full farm kept accepting fish (336, then 339). Water found no dry crop. |
 | Ignore Weight | At 163.6 of 155 kg the game's overload icon appeared with the switch off and disappeared with it on. The HUD keeps showing 155. |
-| Dive switches | All became active without another click. Oxygen held at 424, fish stopped, and knife catches had three stars. |
+| Dive switches | Oxygen, damage, ammo, drones, traps, weight, stealth, Perfect Catches, Freeze Fish and harpoon QTE became active by themselves. Oxygen held at 424, fish stopped, and knife catches had three stars. |
 | Values | Gold, Bei, chef flames, followers and research read back each edit. An edit from an earlier scene was refused. |
 
 The diagnostic App connected to the same game. Its item count matched storage,
 and Money Gain, Ignore Tank Density, Breed and Disable All worked from its window.
 
-Not observed: watering a dry crop, Item Gain on fish-farm deliveries, any
+Not observed: editing either jungle store, watering a dry crop, Item Gain on fish-farm deliveries, any
 sea people village or jungle reward, Auto-Complete Harpoon QTEs, the effect of
 the damage, ammo, drone, trap, battery and tool switches, numeric locks, typing
-a number in the App window, and global shortcuts.
+a number in the App window, and global shortcuts. The fixtures do not compile
+the economy detours, so only a real game run exercises their arguments and call
+sites. Two refusals were added after this session and have fixture evidence
+only: Ripen Crops on a farm it cannot read, and an item edit from an earlier scene.
 
 ## Expanded module verification
 
@@ -318,5 +321,6 @@ effects below have code-level evidence unless the
    the live effects. Quit the trainer and confirm a fresh launch is neutral.
 
 Completed catches and one-time edits may persist in later game saves. The
-trainer does not edit save files through these controls. DLC-specific
-controls remain outside this build.
+trainer does not edit save files through these controls. The held-item
+editor, the gains and Keep Materials reach some sea people village and jungle
+items. Other DLC controls remain outside this build.

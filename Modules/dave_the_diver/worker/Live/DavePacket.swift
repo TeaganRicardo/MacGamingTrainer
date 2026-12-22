@@ -237,7 +237,7 @@ extension DaveLive {
         // last snapshot by the time an edit from the old UI reaches us.
         // Reject it before creating a journal entry or sending any write.
         var params = params
-        if command == .setValue || command == .setLock {
+        if command == .setValue || command == .setLock || command == .setItemCount {
             guard let observed else { throw Self.unavailable }
             guard let raw = params.removeValue(forKey: "generation") as? NSNumber,
                   CFGetTypeID(raw) != CFBooleanGetTypeID(), let generation = UInt32(exactly: raw.doubleValue)

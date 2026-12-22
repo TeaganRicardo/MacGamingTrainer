@@ -29,6 +29,9 @@ final class DaveTheDiverModel: TrainerHostModel {
     /// store that the game has not loaded is absent, which differs from empty.
     private(set) var actions: Set<String> = []
     private(set) var itemCounts: [String: [String: Int]] = [:]
+    /// The scene the counts were read in. An edit names it, so the worker can
+    /// refuse a count that belongs to an earlier save.
+    @ObservationIgnored private var itemScene: UInt32?
     @ObservationIgnored private var itemsStale = true
     @ObservationIgnored private var readingItems = false
     var itemSearch = ""
@@ -162,6 +165,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         scene = nil
         actions = []
         itemCounts = [:]
+        itemScene = nil
         itemsStale = true
         editGeneration &+= 1
     }
@@ -384,9 +388,10 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     func setItem(_ item: DaveItem, count: Int) {
-        guard itemReason(item) == nil, DaveItem.counts.contains(count), count != itemCount(item) else { return }
+        guard itemReason(item) == nil, let itemScene, DaveItem.counts.contains(count),
+              count != itemCount(item) else { return }
         send(.setItemCount, operation: "daveTheDiver.metric.ownedItems",
-             params: ["store": item.store, "item": item.itemID, "count": count])
+             params: ["store": item.store, "item": item.itemID, "count": count, "generation": itemScene])
     }
 
     func run(_ action: TrainerCheatDefinition) {
@@ -405,13 +410,14 @@ final class DaveTheDiverModel: TrainerHostModel {
               unavailableReason(.observeItems) == nil else { return }
         itemsStale = false
         readingItems = true
+        let generation = scene?.generation
         services.session.send(
             DaveTheDiverCommand.observeItems, connected: true, operation: "host.refreshStatus",
             coalesceKey: DaveTheDiverCommand.observeItems.rawValue, announceSuccess: false,
             completion: { [weak self] success in
                 guard let self else { return }
                 readingItems = false
-                guard !success else { return }
+                if success { itemScene = generation; return }
                 // Read the status once. Only a new connection, a new scene or
                 // the player may ask for the items again.
                 refreshFromHost()

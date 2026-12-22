@@ -178,10 +178,11 @@ for (index, invalid) in [(22, Float(2).bitPattern), (7, mask | scaled), (8, scal
     XCTAssertTrue((try? DaveLive.Snapshot(bad, request: rates)) == nil)
 }
 
-let shells: [String: Any] = ["store": "inventory", "item": 1015001, "count": 40]
+let shells: [String: Any] = ["store": "inventory", "item": 1015001, "count": 40, "generation": 1]
 let order = try DaveLive.packet(.setItemCount, shells, observed: snap)
 XCTAssertTrue(order.action == 0x0800_0001 && order.first == 1015001 && order.second == 40)
-let refusedItems: [(String, Any)] = [("store", "crew"), ("item", 0), ("item", 1.5), ("count", -1), ("count", 10000), ("count", true)]
+let refusedItems: [(String, Any)] = [("store", "crew"), ("item", 0), ("item", 1.5), ("count", -1), ("count", 10000), ("count", true),
+                                    ("generation", 0), ("generation", 2), ("generation", NSNull())]
 for (key, invalid) in refusedItems {
     var bad = shells
     bad[key] = invalid

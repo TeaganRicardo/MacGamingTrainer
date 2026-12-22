@@ -354,6 +354,11 @@ static void farmWork(void) {
     stubborn = &cells[1][0]; // The first plot has already ripened.
     assert(runFarm(RIPEN_CROPS, &changed) == -1 && cells[0][0].ripe);
     stubborn = NULL;
+    loadSave();
+    int32_t planted = plotList.count;
+    plotList.count = -1; // An unreadable farm is refused before any crop changes.
+    assert(runFarm(RIPEN_CROPS, &changed) == 1 && !changed && !cells[0][0].ripe);
+    plotList.count = planted;
     spawn = 5;
     assert(!runFarm(BREED_FISH, &changed) && changed == 5);
     tables[STORE_COUNT + 2].count = 0;

@@ -49,6 +49,14 @@ static bool countDry(Object *cell, int32_t field, uint32_t *changed) {
     return true;
 }
 
+static bool countUnripe(Object *cell, int32_t field, uint32_t *changed) {
+    (void)field;
+    uint8_t ripe;
+    peek(cell, farm.ripe, &ripe, sizeof(ripe));
+    if (!ripe) ++*changed;
+    return true;
+}
+
 static bool ripen(Object *cell, int32_t field, uint32_t *changed) {
     (void)field;
     uint8_t ripe;
@@ -74,6 +82,13 @@ static int waterCrops(Object *save, uint32_t *changed) {
     if (!done || !eachCrop(save, countDry, &after) || after > before) return -1;
     *changed = before - after;
     return 0;
+}
+
+// Reading every crop first tells a refusal from a change that stopped halfway.
+static int ripenCrops(Object *save, uint32_t *changed) {
+    uint32_t unripe = 0;
+    if (!eachCrop(save, countUnripe, &unripe)) return 1;
+    return !unripe || eachCrop(save, ripen, changed) ? 0 : -1;
 }
 
 static bool countFish(Object *save, int32_t *areas, int32_t *fish) {
@@ -114,8 +129,7 @@ static int runFarm(DaveRun action, uint32_t *changed) {
     if (action == BREED_FISH) return verifiedAssembly && farm.breed ? breedFish(save, changed) : 1;
     if (!cropsBound()) return 1;
     if (action == WATER_CROPS) return waterCrops(save, changed);
-    // A crop that fails after others have ripened leaves a partial change.
-    return action != RIPEN_CROPS ? 1 : eachCrop(save, ripen, changed) ? 0 : -1;
+    return action == RIPEN_CROPS ? ripenCrops(save, changed) : 1;
 }
 
 static void readActions(DaveFrame *f) {

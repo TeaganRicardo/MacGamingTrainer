@@ -188,7 +188,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
         ["set_game_speed", {"value": 1}],
         ["set_lock", {"field": "gold", "locked": False, "generation": 1}],
         ["set_feature", {"feature": "ammo", "enabled": False}],
-        ["set_item_count", {"store": "inventory", "item": 1015001, "count": 5000}],
+        ["set_item_count", {"store": "inventory", "item": 1015001, "count": 5000, "generation": 4}],
         ["set_multiplier", {"feature": "itemMultiplier", "value": 2.5}],
         ["ripen_crops", {}],
     ], edits

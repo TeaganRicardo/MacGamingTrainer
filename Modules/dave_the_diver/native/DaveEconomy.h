@@ -1,8 +1,9 @@
 // Gains, costs and breeding for Steam 27054572. These rules follow a switch, not
 // a scene: rewards, sales, crafting and the fish farm's day all run between dives
-// and while loading. Each hook changes one argument or result of a game method,
-// and only for the call sites chosen here. Shops, refunds, crafting, moving cargo
-// and restoring a dive keep the original behavior.
+// and while loading. Each hook changes one argument or result of a game method.
+// Money Gain scales every amount paid into the wallet and leaves costs alone. The
+// other rules act by call site, so item purchases, refunds, crafting, moving cargo
+// and restoring a dive keep the original counts.
 #include <limits.h>
 #include <stdatomic.h>
 
