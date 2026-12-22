@@ -137,7 +137,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     }}
     if (strcmp(source, "marker") == 0) {{
         /* A Lua error keeps its chunk prefix. Only the module's classifier reads it. */
-        const char *msg = "[string \"MacGamingTrainer\"]:1: MGT_OUTCOME_UNKNOWN: x";
+        const char *msg = "[string \\"MacGamingTrainer\\"]:1: MGT_OUTCOME_UNKNOWN: x";
         finishRequest(lease, request, MGT_MAILBOX_ERROR, 1, msg, strlen(msg), started);
         return;
     }}
