@@ -300,8 +300,8 @@ if CommandLine.arguments.count == 4 {
     precondition(model.connected && !model.backendStatus.requiresTargetRestart && model.unavailableReason(.setValue) == nil)
     _ = step(32)
     model.refreshFromHost()
-    waitFor("loaded") { model.connected && model.active.isEmpty && model.hostActionsEnabled }
-    precondition(step(7) == quiet && step(8) == 0)
+    waitFor("loaded") { !model.backendStatus.busy && model.active.isEmpty && model.hostActionsEnabled }
+    precondition(model.connected && !model.switches["oxygen"]!.desired && step(7) == quiet && step(8) == 0)
     model.toggle(oxygen)
     waitFor("edit after loading") { model.active == ["oxygen"] && model.hostActionsEnabled }
     precondition(step(7) == quiet + 1 && step(8) == 1)

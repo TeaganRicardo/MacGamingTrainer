@@ -292,9 +292,11 @@ final class DaveLive {
             try session.complete(request, for: owner)
             try session.observe(result, for: owner, verifiedReady: true)
         } catch let idle as DaveDirect.NotStarted {
-            // The setting did not change either. A later connection must not apply it.
-            try? saveSettings(previous)
-            throw refused(idle)
+            let failure = refused(idle)
+            // The setting did not change either. A later connection must not
+            // apply it, so a failure to put it back is the one to report.
+            try saveSettings(previous)
+            throw failure
         } catch {
             close()
             throw Self.unknown

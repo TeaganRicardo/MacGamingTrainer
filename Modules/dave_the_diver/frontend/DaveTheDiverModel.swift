@@ -417,7 +417,7 @@ final class DaveTheDiverModel: TrainerHostModel {
             reply: { [weak self] reply in
                 guard let self, reply.success else { return }
                 // A loading game may not start the read. Ask again after the
-                // next scene read, which shows that the game answers.
+                // next scene read, whether or not the game answers that one.
                 if reply.result?["items"] != nil { itemScene = generation } else { itemsStale = true }
             }, completion: { [weak self] success in
                 guard let self else { return }
