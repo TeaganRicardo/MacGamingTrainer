@@ -130,12 +130,30 @@ struct Hades2Connection {
                 return false
             }
             guard try journal.settleOwnedMailbox(owner, key: key, receipt: proven, release: {
-                try source.resolveRetained(retained, accept: true)
+                try self.acceptRetained(source, retained, owner: owner, until: deadline)
             }) else {
                 try source.resolveRetained(retained, accept: false)
                 return false
             }
             return true
+        }
+    }
+
+    /// Retry ACCEPT while the game main thread is transiently busy (`MGT_RDV_WAITING`).
+    /// `settleOwnedMailbox` has already recorded the row as confirmed, so returning
+    /// `waiting` to the Host would strand the row on retry even though the game
+    /// never dequeued ACCEPT.
+    private func acceptRetained(_ source: any Hades2ConnectingSource, _ key: MailboxRetainedKey,
+                                owner: ProcessLifetime, until deadline: ContinuousClock.Instant) throws {
+        while true {
+            do {
+                try source.resolveRetained(key, accept: true)
+                return
+            } catch MailboxFailure.rejected(let status, let detail) where status == MGT_RDV_WAITING {
+                guard peer.current()?.same(owner) == true else { throw MailboxFailure.notSent(ESRCH) }
+                guard now() < deadline else { throw MailboxFailure.rejected(status, detail) }
+                Thread.sleep(forTimeInterval: 0.2)
+            }
         }
     }
 

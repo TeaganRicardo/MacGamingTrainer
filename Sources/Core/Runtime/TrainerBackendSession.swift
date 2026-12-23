@@ -606,7 +606,10 @@ package final class TrainerBackendSession {
                      return
                  }
                  self.configuration?.log("Outcome recovery did not prove request \(requestID); the target still requires a restart.")
-                 guard reply.failure?.code == "waiting", attempt < Self.outcomeRecoveryRetries else { return }
+                 guard reply.failure?.code == "waiting", attempt < Self.outcomeRecoveryRetries else {
+                     self.unknownOutcomeRequestID = nil
+                     return
+                 }
                  let deadline = SuspendingClock.now + .seconds(0.5)
                  Task { @MainActor [weak self] in
                      do { try await Task.sleep(until: deadline, clock: .suspending) }
