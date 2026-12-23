@@ -54,6 +54,7 @@ static void freshProcess(void) {
     process_tainted = 0;
     receipt_pending = 0;
     memset(&retained_receipt, 0, sizeof(retained_receipt));
+    memset(&completed_receipt, 0, sizeof(completed_receipt));
     in_pump = installing = fail_growth = query_status = 0;
     fixture_main_thread = 1;
     fixture_state = lua_newstate(allocateLua, NULL);
@@ -362,6 +363,25 @@ static void testRetainedReceipt(void) {
                      MGT_RDV_RETAINED_ACCEPT, NULL, -1, NULL) == MGT_RDV_MISMATCH);
     assert(resolve(9, key, -1, NULL) == INSTALL_FAILURE);
     assert(receipt_pending && !process_tainted);
+    /* No path install can take over: its lease could never resolve the record. */
+    assert(mgtMailboxRefuseUnresolvableInstall(output, sizeof(output)) == INSTALL_RESTART_REQUIRED);
+    assert(strstr(output, "restart") != NULL && receipt_pending && !process_tainted);
+
+    /* The game writes only into a private file with no name and no content. */
+    char linked_path[] = "/tmp/mgt-retained-linked-XXXXXX";
+    int linked = mkstemp(linked_path);
+    assert(linked >= 0 && fchmod(linked, 0600) == 0);
+    assert(resolve(MGT_RDV_RETAINED_READ, key, linked, NULL) == INSTALL_FAILURE);
+    struct stat untouched;
+    assert(fstat(linked, &untouched) == 0 && untouched.st_size == 0);
+    close(linked);
+    assert(unlink(linked_path) == 0);
+    int nonempty = privateFile();
+    assert(write(nonempty, "save", 4) == 4);
+    assert(resolve(MGT_RDV_RETAINED_READ, key, nonempty, NULL) == INSTALL_FAILURE);
+    assert(fstat(nonempty, &untouched) == 0 && untouched.st_size == 4);
+    close(nonempty);
+    assert(receipt_pending && !process_tainted);
 
     /* READ copies the game's own record and changes nothing. */
     int descriptor = privateFile();
@@ -413,6 +433,92 @@ static void testRetainedReceipt(void) {
     assert(resolve(MGT_RDV_RETAINED_ACCEPT, key, -1, NULL) == INSTALL_RESTART_REQUIRED);
 }
 
+/* A closed lease's producer is gone or leaving, so it cannot resolve the record. */
+static void testClosedLeaseCannotResolve(void) {
+    char output[256];
+    freshProcess();
+    MGTMailboxRdvRetainedKey key = completeAndLoseProducer("return 'closed lease'");
+    installLease();
+    mgt_mailbox_close(active_lease.slot, active_lease.hi, active_lease.lo);
+    for (uint32_t subop = MGT_RDV_RETAINED_READ; subop <= MGT_RDV_RETAINED_REJECT; ++subop) {
+        int descriptor = privateFile();
+        assert(resolve(subop, key, descriptor, NULL) == MGT_RDV_UNAUTHORIZED);
+        struct stat metadata;
+        assert(fstat(descriptor, &metadata) == 0 && metadata.st_size == 0);
+        close(descriptor);
+    }
+    assert(receipt_pending && !process_tainted && retained_receipt.sequence == key.sequence);
+    assert(mgtMailboxRefuseUnresolvableInstall(output, sizeof(output)) == INSTALL_RESTART_REQUIRED);
+    /* Nothing pending: other installations proceed as before. */
+    freshProcess();
+    assert(mgtMailboxRefuseUnresolvableInstall(output, sizeof(output)) == 0);
+}
+
+/* A kept record belongs to one retired lease; it never excuses another lease's
+ * unacknowledged receipt, even one the producer forged as a clean SUCCESS. */
+static void testPendingRecordMeetsOtherReceipt(void) {
+    char output[256];
+    freshProcess();
+    MGTMailboxRdvRetainedKey key = completeAndLoseProducer("return 'first lease'");
+    installLease();
+    MGTMailboxSlot *slot = active_lease.slot;
+    submit("return 'never claimed'");
+    for (int frame = 0; frame < 3; ++frame) mgtCommandMailboxPump();
+    assert(mgt_mailbox_state(slot) == MGT_MAILBOX_POSTED && query_calls == 0);
+    /* The producer writes a SUCCESS receipt the game never produced. */
+    memcpy(slot->result, "first lease", 11);
+    slot->result_length = 11;
+    slot->outcome = MGT_MAILBOX_SUCCESS;
+    slot->status = 0;
+    slot->sequence = key.sequence;
+    atomic_store(&slot->control, MGT_MAILBOX_COMPLETE);
+    slot->producer_pid = (uint32_t)exitedProducer();
+    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
+    assert(mgt_mailbox_flags(slot) & MGT_MAILBOX_POISONED_FLAG);
+}
+
+/* After completion a closed but live producer may still rewrite its slot.
+ * Retirement uses the game's own record of what it completed. */
+static void testProducerRewritesCompletedSlot(void) {
+    char output[256];
+    static const char text[] = "definite receipt";
+    const uint32_t lengths[] = { 4, MGT_MAILBOX_RESULT_CAPACITY, MGT_MAILBOX_RESULT_CAPACITY + 1, UINT32_MAX };
+    for (size_t index = 0; index < sizeof(lengths) / sizeof(lengths[0]); ++index) {
+        freshProcess();
+        MGTMailboxRdvRetainedKey key = completeAndLoseProducer("return 'definite receipt'");
+        active_lease.slot->result_length = lengths[index];
+        assert(canRetireLease(output, sizeof(output)) == 0 && receipt_pending && !process_tainted);
+        assert(retained_receipt.length == sizeof(text) - 1);
+        assert(memcmp(retained_receipt.bytes, text, sizeof(text) - 1) == 0);
+        assert(retained_receipt.bytes[sizeof(text) - 1] == 0);
+        installLease();
+        int descriptor = privateFile();
+        uint32_t length = 0;
+        assert(resolve(MGT_RDV_RETAINED_READ, key, descriptor, &length) == 0);
+        struct stat metadata;
+        assert(fstat(descriptor, &metadata) == 0);
+        assert(length == sizeof(text) - 1
+               && metadata.st_size == (off_t)(sizeof(MGTMailboxRdvRetainedHeader) + length));
+        close(descriptor);
+    }
+
+    /* A failure rewritten as SUCCESS stays a failure. */
+    freshProcess();
+    completeAndLoseProducer("error('plain failure')");
+    assert(active_lease.slot->outcome == MGT_MAILBOX_ERROR);
+    active_lease.slot->outcome = MGT_MAILBOX_SUCCESS;
+    active_lease.slot->status = 0;
+    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
+    assert(!receipt_pending);
+
+    /* A receipt moved to another sequence is not the one the game completed. */
+    freshProcess();
+    completeAndLoseProducer("return 'moved receipt'");
+    active_lease.slot->sequence += 1;
+    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
+    assert(!receipt_pending);
+}
+
 /* Receipts that are not a clean SUCCESS still require a restart. */
 static void testIndefiniteReceiptsTaint(void) {
     static const char *sources[] = {
@@ -422,6 +528,9 @@ static void testIndefiniteReceiptsTaint(void) {
         "return 'action: MGT_OUTCOME_UNKNOWN: inside the text'",
         "return 'cleanup MGT_RESIDENT_RESTART_REQUIRED: inside the text'",
         "error('a plain classified Lua error')",
+        "return ''",
+        "return 'invalid \\xff utf-8'",
+        "return 'overlong \\xc0\\x80 nul'",
     };
     char output[256];
     for (size_t index = 0; index < sizeof(sources) / sizeof(sources[0]); ++index) {
@@ -452,7 +561,27 @@ static void testIndefiniteReceiptsTaint(void) {
 
     const unsigned char clean[] = "ok";
     assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, clean, 2) == 1);
-    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, NULL, 0) == 1);
+    /* An empty or unreadable receipt cannot name what happened. */
+    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, NULL, 0) == 0);
+    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, clean, 0) == 0);
+    static const char *valid_utf8[] = {
+        "a\xc3\xa9", "\xe2\x82\xac", "\xed\x9f\xbf", "\xee\x80\x80",
+        "\xf0\x9f\x98\x80", "\xf4\x8f\xbf\xbf", "\xc2\x80",
+    };
+    for (size_t index = 0; index < sizeof(valid_utf8) / sizeof(valid_utf8[0]); ++index)
+        assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, (const unsigned char *)valid_utf8[index],
+                                           strlen(valid_utf8[index])) == 1);
+    static const char *invalid_utf8[] = {
+        "\xff", "\x80", "ok\xc3", "\xe2\x82", "\xc0\x80", "\xc1\xbf", "\xe0\x80\x80",
+        "\xe0\x9f\xbf", "\xf0\x80\x80\x80", "\xf0\x8f\xbf\xbf", "\xed\xa0\x80",
+        "\xed\xbf\xbf", "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xe2\x28\xa1", "\xc3\x28",
+    };
+    for (size_t index = 0; index < sizeof(invalid_utf8) / sizeof(invalid_utf8[0]); ++index)
+        assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, (const unsigned char *)invalid_utf8[index],
+                                           strlen(invalid_utf8[index])) == 0);
+    /* The marker search still covers the whole length-bounded buffer. */
+    const unsigned char hidden[] = "ok\0MGT_RESIDENT_RESTART_REQUIRED:";
+    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, hidden, sizeof(hidden) - 1) == 0);
     assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 1, clean, 2) == 0);
     assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_UNKNOWN, 0, clean, 2) == 0);
     assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_ERROR, 2, clean, 2) == 0);
@@ -482,10 +611,13 @@ int main(void) {
     testErrorsAndBounds();
     testLeaseRecovery();
     testRetainedReceipt();
+    testClosedLeaseCannotResolve();
+    testPendingRecordMeetsOtherReceipt();
+    testProducerRewritesCompletedSlot();
     testIndefiniteReceiptsTaint();
     testProtectedRegistryAllocation();
     free(active_lease.slot); active_lease.slot = NULL;
     lua_close(fixture_state); fixture_state = NULL;
-    puts("mailbox_runtime_ok: idle/main-thread/clock, actual queue/execution timing, exactly-once claim, Lua stack/errors/bounds, registry generation/OOM, producer death, unacknowledged lease, retained receipt proof/reject/taint");
+    puts("mailbox_runtime_ok: idle/main-thread/clock, actual queue/execution timing, exactly-once claim, Lua stack/errors/bounds, registry generation/OOM, producer death, unacknowledged lease, retained receipt proof/reject/taint/closed lease/foreign receipt/rewritten slot/UTF-8");
     return 0;
 }

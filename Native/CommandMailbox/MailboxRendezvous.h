@@ -16,6 +16,12 @@
 
 #include "MailboxRendezvousProtocol.h"
 
+#if defined(MGT_MAILBOX_RETAINS_RECEIPT) && !defined(MGT_MAILBOX_HAS_CONTROL)
+/* A retained receipt is resolved only by the peer that installed the active
+ * lease, which control records; the slot's producer_pid is producer-written. */
+#error "MGT_MAILBOX_RETAINS_RECEIPT requires MGT_MAILBOX_HAS_CONTROL"
+#endif
+
 /* Main-thread work that carries an opcode and payload besides installation. */
 #if (defined(MGT_MAILBOX_HAS_CONTROL) && !defined(MGT_MAILBOX_CONTROL_ON_LISTENER)) \
     || defined(MGT_MAILBOX_RETAINS_RECEIPT)
@@ -249,11 +255,9 @@ static int mgtRdvExecuteRetained(uint32_t peer_pid, uint64_t hi, uint64_t lo, ui
     if (!control_locked)
         return failure(diag, diag_size, MGT_RDV_WAITING, "Time Warp control owns the current mailbox lease");
 #endif
-#if defined(MGT_MAILBOX_HAS_CONTROL)
-    if (peer_pid != mgt_rdv_control_owner_pid)
+    if (peer_pid == 0 || peer_pid != mgt_rdv_control_owner_pid)
         return failure(diag, diag_size, MGT_RDV_UNAUTHORIZED,
                        "Retained receipt request does not belong to the active mailbox lease");
-#endif
     MGTMailboxRdvRetainedKey key;
     if (payload_len != sizeof(key))
         return failure(diag, diag_size, MGT_RDV_FAILURE, "Retained receipt request requires its key");
