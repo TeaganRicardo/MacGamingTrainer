@@ -57,7 +57,8 @@ for raw in sys.stdin:
         continue
     print(json.dumps({"type": "result", "id": request["id"], "ok": True,
         "protocolVersion": 6, "moduleProtocolVersion": 1, "gameID": args.game,
-        "result": {}}), flush=True)
+        "result": {"requestId": request["params"]["requestId"], "settled": True}
+            if request["command"] == "core.runtime.recover_outcome" else {}}), flush=True)
 '''
 
 HARNESS = r'''
@@ -209,6 +210,7 @@ enum LifecycleStubModule: TrainerGameModule {
         expectedModuleProtocolVersion: 1,
         supportsSaveManagement: false
     )
+    static let recoversLostOutcomes = true
     static let presentation = TrainerGamePresentation()
     static func makeModel(services: TrainerModuleServices) -> LifecycleStubModel { LifecycleStubModel() }
     static func makeContent(model: LifecycleStubModel) -> some View {
@@ -1618,6 +1620,16 @@ struct Runner {
             let afterLaunch = sendRuntimeRequest("allowed-after-launch")
             check(afterLaunch.completed && afterLaunch.failure == nil,
                   "runtime request failed after definitive launch released trust gate")
+
+            // A new worker that proves the lost request releases the gate too.
+            // The module then reads its state again: an earlier read may say restart.
+            sendOutcomeUnknown()
+            let refreshes = model.refreshCount
+            context.restartBackend()
+            waitUntil(message: "proven outcome refreshes the module") { model.refreshCount > refreshes }
+            check(model.refreshCount == refreshes + 1 && !context.backendStatus.requiresTargetRestart
+                      && context.backendStatus.errorCode == nil,
+                  "proven outcome did not refresh the module once: \(context.backendStatus)")
         }
 
         recordPhase("complete")

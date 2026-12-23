@@ -103,6 +103,8 @@ package final class TrainerBackendSession {
         let applyStalePayload: (([String: Any], Bool) -> Void)?
         let targetPresence: (() -> (running: Bool, pid: Int?))?
         let resetGameState: () -> Void
+        /// A lost outcome was proved, so the target no longer needs a restart.
+        let outcomeRecovered: (() -> Void)?
         let log: (String) -> Void
         let backendLog: (String) -> Void
         let unscopedBackendLog: ((String) -> Void)?
@@ -309,7 +311,8 @@ package final class TrainerBackendSession {
         unscopedBackendLog: ((String) -> Void)? = nil,
         targetPresence: (() -> (running: Bool, pid: Int?))? = nil,
         applyStalePayload: (([String: Any], Bool) -> Void)? = nil,
-        applyDecodedReply: ((BackendReply) -> Bool)? = nil
+        applyDecodedReply: ((BackendReply) -> Bool)? = nil,
+        outcomeRecovered: (() -> Void)? = nil
     ) throws {
         guard !terminationRequested, !client.isStarted else { return }
         let scriptURL: URL
@@ -328,6 +331,7 @@ package final class TrainerBackendSession {
             applyStalePayload: applyStalePayload,
             targetPresence: targetPresence,
             resetGameState: resetGameState,
+            outcomeRecovered: outcomeRecovered,
             log: log,
             backendLog: backendLog ?? log,
             unscopedBackendLog: unscopedBackendLog
@@ -603,6 +607,7 @@ package final class TrainerBackendSession {
                          $0.errorArguments = []
                      }
                      self.configuration?.log("Outcome recovery proved request \(requestID); no target restart is required.")
+                     self.configuration?.outcomeRecovered?()
                      return
                  }
                  self.configuration?.log("Outcome recovery did not prove request \(requestID); the target still requires a restart.")

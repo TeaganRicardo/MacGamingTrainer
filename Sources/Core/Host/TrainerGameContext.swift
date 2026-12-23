@@ -243,6 +243,13 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
                         self.connectionPolicy.retainTargetExitRefresh()
                     }
                     return true
+                },
+                outcomeRecovered: { [weak self] in
+                    // A status read before the proof can still say that the game
+                    // needs a restart. Ask now, so that a pending automatic
+                    // connect waits for the current state.
+                    guard let self, !self.terminationRequested else { return }
+                    self.model.refreshFromHost()
                 }
             )
             return true

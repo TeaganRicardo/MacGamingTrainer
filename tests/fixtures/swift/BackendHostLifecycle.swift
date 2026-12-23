@@ -810,9 +810,14 @@ private func checkOutcomeRecovery(args: [String]) throws {
         executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
         argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
     var hostLogs: [String] = []
+    var recovered = 0
     try session.start(descriptor: descriptor, recoversLostOutcomes: true,
                       backendScriptURL: URL(fileURLWithPath: args[1]),
-                      applyPayload: { _ in }, resetGameState: {}, log: { hostLogs.append($0) })
+                      applyPayload: { _ in }, resetGameState: {}, log: { hostLogs.append($0) },
+                      outcomeRecovered: {
+                          if session.currentStatus.requiresTargetRestart { fail("recovery was reported before its fence lifted") }
+                          recovered += 1
+                      })
 
     func lose(_ name: String, recovery: String, before: (() -> Void)? = nil) {
         let logged = hostLogs.count
@@ -891,6 +896,7 @@ private func checkOutcomeRecovery(args: [String]) throws {
     try Data("crash".utf8).write(to: mode)
     lose("crashed", recovery: "was lost with the worker")
     fenced("crashed")
+    if recovered != 2 { fail("only the proven and retried outcomes are recovered, not \(recovered)") }
 
     session.stop()
     _ = waitUntil(2.0) { !session.isStarted }

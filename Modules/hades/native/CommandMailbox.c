@@ -193,8 +193,8 @@ static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
 
 /* Whether an exited worker's last command allows the game to reset the speed
  * that worker set. A new worker can settle a finished command and keep this
- * game, so the speed must not outlive its owner. A command that failed needs a
- * restart, so change nothing more. */
+ * game, so the speed must not outlive its owner. After a Lua error the game
+ * needs a restart, so change nothing more. */
 static int mgtHadesExitAllowsSpeedReset(const MGTMailboxSlot *slot) {
     uint32_t state = mgt_mailbox_state(slot);
     return state == MGT_MAILBOX_IDLE
