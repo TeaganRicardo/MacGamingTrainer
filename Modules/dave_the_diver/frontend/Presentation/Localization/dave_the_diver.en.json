@@ -9,6 +9,7 @@
     "daveTheDiver.error.attachDenied": "Connection denied. Quit the game, use Prepare Debug Signature, then start it again.",
     "daveTheDiver.error.integer": "Enter a whole number from {0} to {1}.",
     "daveTheDiver.error.itemKept": "The game kept this item’s count.",
+    "daveTheDiver.error.notStarted": "The game has not executed this action. Try again when the game is ready.",
     "daveTheDiver.error.pluginConflict": "The game files or the plug-in don’t match this version. Check the Steam installation and the original backup.",
     "daveTheDiver.error.range": "Enter a number from {0} to {1}.",
     "daveTheDiver.feature.ammo": "Infinite Ammo",

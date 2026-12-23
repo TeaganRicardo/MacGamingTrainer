@@ -414,10 +414,15 @@ final class DaveTheDiverModel: TrainerHostModel {
         services.session.send(
             DaveTheDiverCommand.observeItems, connected: true, operation: "host.refreshStatus",
             coalesceKey: DaveTheDiverCommand.observeItems.rawValue, announceSuccess: false,
-            completion: { [weak self] success in
+            reply: { [weak self] reply in
+                guard let self, reply.success else { return }
+                // A loading game may not start the read. Ask again after the
+                // next scene read, whether or not the game answers that one.
+                if reply.result?["items"] != nil { itemScene = generation } else { itemsStale = true }
+            }, completion: { [weak self] success in
                 guard let self else { return }
                 readingItems = false
-                if success { itemScene = generation; return }
+                if success { return }
                 // Read the status once. Only a new connection, a new scene or
                 // the player may ask for the items again.
                 refreshFromHost()

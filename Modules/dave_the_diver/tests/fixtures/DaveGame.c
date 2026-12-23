@@ -12,6 +12,7 @@ static DaveFrame frame = {
               [CARGO_PRICE] = 1, [GOLD] = 100, [BEI] = 7, [BATTERY] = 75, [POWER] = 1}
 };
 static int delay_scale;
+static bool loading;
 static const DaveFlags sharable = DAVE_MONEY_MULT | DAVE_ITEM_MULT | DAVE_NO_CONSUME | DAVE_DENSITY;
 static DaveFlags shared;
 static float moneyNow = 1, itemsNow = 1;
@@ -175,8 +176,12 @@ int fixtureStep(int step) {
         case 28: ore = 0; break;
         case 29: return ore;
         case 30: return refusals;
+        // A loading game starts nothing it was sent.
+        case 31: loading = true; break;
+        case 32: loading = false; break;
+        case 33: ore = 9; break;
         case 12: return (int)(frame.value[DRONES] * 100 + frame.value[TRAPS]);
     }
-    MGTDaveUpdate();
+    if (!loading) MGTDaveUpdate();
     return (int)frame.value[AIR] * 10000 + frame.value[ROUNDS] * 100 + (int)(frame.value[SPEED] * 10);
 }
