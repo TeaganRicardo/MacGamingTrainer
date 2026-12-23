@@ -33,7 +33,8 @@ final class HadesColdConnect {
         init(_ bytes: Data, id: String, read: Exchange, pid: Int32) throws {
             let envelope = try BackendFiles.json(bytes)
             guard Set(envelope.keys) == ["__mgtReceipt", "result"],
-                  envelope["__mgtReceipt"] as? [String: String] == ["id": id, "method": read.wireMethod],
+                  let header = envelope["__mgtReceipt"] as? [String: String], header.count == 2,
+                  header["id"]?.utf8.elementsEqual(id.utf8) == true, header["method"] == read.wireMethod,
                   let state = envelope["result"] as? [String: Any], state["needsBootstrap"] == nil,
                   let scene = state["scene"] as? String,
                   let hero = state["heroId"] as? String, let owned = state["heroReady"] as? NSNumber,
@@ -199,7 +200,9 @@ final class HadesColdConnect {
     /// Check the owner of the operation before dispatch and before confirmation.
     /// Session settings can be cleared even during a scene transition.
     func perform(
-        _ method: String, scope: Scope = .hero, requestID: String? = nil, deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
+        _ method: String, scope: Scope = .hero, requestID: String? = nil,
+        nextReceiptKey: MailboxRetainedKey? = nil,
+        deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
         validate: (Observation) -> Bool, dispatch: (String) throws -> Receipt
     ) throws -> Observation {
         let disconnected = WorkerFailure("not_connected", "hades.error.notConnected")
@@ -210,9 +213,11 @@ final class HadesColdConnect {
         case .session: break
         }
         func valid() -> Bool { isCurrent(owner, deadline: deadline, current: current) }
+        let receiptKey = OwnedMailboxReceiptKey(nextReceiptKey, requestID: requestID, lifetime: owner.lifetime)
         do {
             try session.observe(previous, for: owner, verifiedReady: false)
-            return try receive(.command(method), owner: owner, valid: valid, requestID: requestID, validate: {
+            return try receive(.command(method), owner: owner, valid: valid, requestID: requestID,
+                               receiptKey: receiptKey, validate: {
                 switch scope {
                 case .session: return validate($0)
                 case .loadedSave: return $0.hasLoadedResources && validate($0)
@@ -260,21 +265,25 @@ final class HadesColdConnect {
     // never resend a missing reply, even when the caller requested a read.
     @discardableResult
     private func receive(_ read: Exchange, owner: Session.Binding, valid: () -> Bool,
-                         requestID: String? = nil, validate: (Observation) -> Bool = { _ in true },
+                         requestID: String? = nil, receiptKey: OwnedMailboxReceiptKey? = nil,
+                         validate: (Observation) -> Bool = { _ in true },
                          renew: (() throws -> Void)? = nil, dispatch: (String) throws -> Receipt) throws -> Observation {
         let disconnected = WorkerFailure("not_connected", "hades.error.notConnected")
         let unknown = WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown")
         let lost = WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
         guard valid() else { throw disconnected }
         let pending: RecoveryRequest
-        do { pending = try journal.begin(owner.lifetime, method: read.method) }
+        do {
+            pending = try journal.begin(owner.lifetime, method: read.method, receiptKey: receiptKey)
+        }
         catch RecoveryFailure.unknown { throw WorkerFailure("restart_required", "hades.error.restartRequired") }
         catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
         guard valid() else {
             guard (try? journal.finish(pending)) == true else { throw unknown }
             throw disconnected
         }
-        let id = pending.dispatchID.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        // A keyed request carries the Host's own ID, so that its receipt names it.
+        let id = receiptKey?.requestID ?? pending.dispatchID.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let receipt: Receipt
         do { receipt = try dispatch(id) }
         catch let refusal as NotStarted {

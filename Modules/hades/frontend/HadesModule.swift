@@ -5,6 +5,8 @@ struct HadesGameModule: TrainerGameModule {
     static let presentation = TrainerGamePresentation(moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns")
     static let presentationKeyPrefix = "hades."
     static let quitResetSettingsPaths = ["\(descriptor.id)/preferences.json"]
+    // The worker settles a lost worker's single-submission room/world request from the game's kept mailbox receipt.
+    static let recoversLostOutcomes = true
 
     static func makeModel(services: TrainerModuleServices) -> HadesModel { HadesModel(services: services) }
     static func makeContent(model: HadesModel) -> HadesView { HadesView(model: model) }

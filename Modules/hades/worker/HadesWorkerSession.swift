@@ -15,7 +15,17 @@ protocol HadesDirectMailbox: AnyObject {
     func send(_ id: String, method: String, values: [String: Any],
               deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt
     func setSpeed(_ value: Double, journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double
+    /// The key of the next command's receipt.
+    var nextReceiptKey: MailboxRetainedKey? { get }
+    /// A separate lease on a mailbox already in the game, only to settle a lost
+    /// worker's receipt. Nil without a healthy mailbox.
+    func recoveryLease() throws -> (any RetainedReceiptLease)?
     func close() throws
+}
+
+extension HadesDirectMailbox {
+    var nextReceiptKey: MailboxRetainedKey? { nil }
+    func recoveryLease() throws -> (any RetainedReceiptLease)? { nil }
 }
 
 final class HadesWorkerSession {
@@ -286,6 +296,7 @@ extension HadesWorkerSession {
         case .spawnReward, .generateFishing, .generateChaosGate, .generateChamberObject,
              .applyWorldExit, .cancelWorldExit, .applyWorldOccurrence, .cancelWorldOccurrence:
             _ = try connection.roomChoice(action, params: params, requestID: requestID, catalog: catalog,
+                                          nextReceiptKey: mailbox.nextReceiptKey,
                                           deadline: deadline, current: current) { try send($0, action.rawValue, $1) }
         case .addTrait, .updateTrait, .removeTrait, .setTraitUses, .expireTrait, .refreshTrait,
              .addChaosPair, .openSellTraits:

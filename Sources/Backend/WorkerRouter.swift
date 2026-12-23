@@ -53,6 +53,16 @@ final class WorkerRouter {
         return data
     }
 
+    private func recoverOutcome(_ params: BackendFields) throws -> any WorkerResponse {
+        guard params.count == 1, case .string(let requestID)? = params["requestId"],
+              Self.validID(requestID) != nil else {
+            throw WorkerFailure.invalid("requestId must be a UTF-8 string of 1 to 128 characters")
+        }
+        let settled = try adapter.recoverOutcome(requestID: requestID)
+        return TypedWorkerReply(body: BackendOutcomeRecovery.Reply(requestId: requestID, settled: settled),
+                                target: .independent)
+    }
+
     func route(_ request: BackendInboundRequest) throws -> Data {
         guard let id = request.id else {
             return try errorReply(nil, .invalid("request id must be a UTF-8 string of 1 to 128 characters"))
@@ -85,6 +95,7 @@ final class WorkerRouter {
         do {
             let result: any WorkerResponse
             if command == "hello" { result = hello }
+            else if command == BackendOutcomeRecovery.command { result = try recoverOutcome(params) }
             else {
                 result = try adapter.response(WorkerInvocation(id: id, command: command, params: params,
                                                               saveIntegerWitness: wideIntegers,

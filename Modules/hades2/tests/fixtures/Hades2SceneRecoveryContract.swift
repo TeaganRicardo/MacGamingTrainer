@@ -31,7 +31,7 @@ private func makeJournal(_ root: URL, _ name: String) -> (URL, RuntimeRecoveryJo
     let dir = root.appendingPathComponent(name)
     try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let path = dir.appendingPathComponent("runtime-recovery.json")
-    return (path, RuntimeRecoveryJournal(path: path, codec: JournalFormat.receipts(version: 1)))
+    return (path, RuntimeRecoveryJournal(path: path, codec: Hades2RecoveryJournal.format))
 }
 
 private func checkRecoveryContracts(_ root: URL) throws {
@@ -91,7 +91,7 @@ private func checkRecoveryContracts(_ root: URL) throws {
         let requests = doc["requests"] as! [[String: Any]]
         check(requests.count == 1 && requests[0]["outcome"] as? String == "unknown",
               "begin did not persist unknown outcome")
-        let reopened = RuntimeRecoveryJournal(path: path, codec: JournalFormat.receipts(version: 1))
+        let reopened = RuntimeRecoveryJournal(path: path, codec: Hades2RecoveryJournal.format)
         expectUnknownRefusal({ try reopened.prepare(owner) }, "reopened journal must block prepare")
         expectUnknownRefusal({ _ = try reopened.begin(owner, method: "spawn_reward", requestID: "retry") },
                              "reopened journal must block mutation")
@@ -103,7 +103,7 @@ private func checkRecoveryContracts(_ root: URL) throws {
         let (path, oldJournal) = makeJournal(root, "late-old-reply")
         let oldOwner = ProcessLifetime(pid: 4242, identity: "birth-A")
         let oldRequest = try oldJournal.begin(oldOwner, method: "spawn_reward", requestID: "old-action")
-        let replacementJournal = RuntimeRecoveryJournal(path: path, codec: JournalFormat.receipts(version: 1))
+        let replacementJournal = RuntimeRecoveryJournal(path: path, codec: Hades2RecoveryJournal.format)
         let newOwner = ProcessLifetime(pid: 4242, identity: "birth-B")
         try replacementJournal.prepare(newOwner)
         _ = try replacementJournal.begin(newOwner, method: "spawn_reward", requestID: "replacement-action")

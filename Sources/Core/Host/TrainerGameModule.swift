@@ -333,6 +333,11 @@ package protocol TrainerGameModule {
     /// Settings paths relative to the Trainer data directory. If any exist,
     /// the Host starts a dormant worker on quit so the module can reset them.
     static var quitResetSettingsPaths: [String] { get }
+    /// Whether this module's worker can settle a lost worker's unknown outcome
+    /// from the game's own kept receipt (`core.runtime.recover_outcome`). The
+    /// Host asks only such modules; for the others an unknown outcome keeps
+    /// requiring a target restart, with no extra round trip.
+    static var recoversLostOutcomes: Bool { get }
     @MainActor static func makeModel(services: TrainerModuleServices) -> Model
     @MainActor static func makeContent(model: Model) -> ContentView
     @MainActor static func workbenchSections(model: Model) -> [TrainerWorkbenchSectionItem]
@@ -361,6 +366,7 @@ package protocol TrainerGameModule {
 
 extension TrainerGameModule {
     package static var quitResetSettingsPaths: [String] { [] }
+    package static var recoversLostOutcomes: Bool { false }
     @MainActor package static func workbenchSections(model: Model) -> [TrainerWorkbenchSectionItem] { [] }
     @MainActor package static func workbenchSearch(model: Model) -> TrainerWorkbenchSearchCatalog? { nil }
     @MainActor package static func makeManagementCatalog(

@@ -50,16 +50,25 @@ struct HadesResidentProgram {
         return number.stringValue
     }
 
-    static func unavailable(_ id: String) -> String {
-        #"{"__mgtReceipt":{"id":"\#(id)","method":"status"},"needsBootstrap":true}"#
+    private static func header(_ id: String, method: String) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: ["id": id, "method": method], options: [.sortedKeys]),
+               as: UTF8.self)
     }
+
+    /// The resident's answer when it is missing or of another revision.
+    static func unavailable(_ id: String) throws -> String {
+        #"{"__mgtReceipt":\#(try header(id, method: "status")),"needsBootstrap":true}"#
+    }
+
+    /// The answer of a command whose Hero is gone. Nothing ran.
+    static func stale(_ id: String) -> String { "stale:" + id }
 
     // The Host can only choose a declared command. Names and the order of
     // positional arguments come from this module, never from user text.
     func command(_ id: String, method: String, values: [String: Any]) throws -> String {
-        var source = verified(id)
+        var source = try verified(id)
         if let scope = values["target"] as? [String: Any], let hero = scope["heroId"] as? String {
-            source += "\nif runtime.status().heroId ~= \(try Self.literal(hero)) then return 'stale:\(id)' end"
+            source += "\nif runtime.status().heroId ~= \(try Self.literal(hero)) then return \(try Self.literal(Self.stale(id))) end"
         }
         let keys: [String]
         var deferred = false
@@ -86,22 +95,22 @@ struct HadesResidentProgram {
              "generate_chamber_object", "apply_world_exit", "cancel_world_exit",
              "apply_world_occurrence", "cancel_world_occurrence":
             let params = values.filter { $0.key != "target" }
-            return source + "\nlocal result=runtime.\(method)(\(try Self.literal(params)))\n" + receipt(id, method: method)
+            return try source + "\nlocal result=runtime.\(method)(\(Self.literal(params)))\n" + receipt(id, method: method)
         default: throw BackendStorageError.malformed
         }
         let args = try keys.map { try Self.literal(values[$0] ?? NSNull()) }.joined(separator: ",")
         if deferred {
             return source + "\nreturn runtime.json(runtime.submit_trait_command('\(id)','\(method)',table.pack(\(args))))"
         }
-        return source + "\nlocal result=runtime.\(method)(\(args))\n" + receipt(id, method: method)
+        return try source + "\nlocal result=runtime.\(method)(\(args))\n" + receipt(id, method: method)
     }
 
-    private func verified(_ id: String) -> String {
+    private func verified(_ id: String) throws -> String {
         """
         local runtime=rawget(_G,"MacGamingTrainerHades")
         if type(runtime)~="table" or runtime.revision~="\(revision)" or not runtime.bootstrapId
           or not runtime.worldDefinitions or runtime.worldDefinitionsIdentity~="\(definitionsID)" then
-          return '\(Self.unavailable(id))'
+          return \(try Self.literal(Self.unavailable(id)))
         end
         """
     }
@@ -116,7 +125,7 @@ struct HadesResidentProgram {
         """
     }
 
-    func status(_ id: String, resuming: Bool) -> String {
+    func status(_ id: String, resuming: Bool) throws -> String {
         // Only the first status on a newly verified slot may initialize an
         // empty Lua world. Never replace an existing table, even a stale one.
         let initialize = resuming ? """
@@ -126,9 +135,9 @@ struct HadesResidentProgram {
         """ : ""
         return """
         \(initialize)
-        \(verified(id))
+        \(try verified(id))
         local result=runtime.status()
-        \(receipt(id, method: "status"))
+        \(try receipt(id, method: "status"))
         """
     }
 
@@ -136,14 +145,15 @@ struct HadesResidentProgram {
         """
         \(install(id))
         local result=runtime.configure(\(try Self.literal(features)))
-        \(receipt(id, method: "configure"))
+        \(try receipt(id, method: "configure"))
         """
     }
 
-    private func receipt(_ id: String, method: String) -> String {
-        """
+    private func receipt(_ id: String, method: String) throws -> String {
+        let prefix = "{\"__mgtReceipt\":\(try Self.header(id, method: method)),\"result\":"
+        return """
         result.runtimeRevision="\(revision)"
-        return '{"__mgtReceipt":{"id":"\(id)","method":"\(method)"},"result":'..runtime.json(result)..'}'
+        return \(try Self.literal(prefix))..runtime.json(result)..'}'
         """
     }
 }

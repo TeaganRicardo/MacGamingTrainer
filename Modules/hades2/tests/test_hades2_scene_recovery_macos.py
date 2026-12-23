@@ -43,6 +43,7 @@ def main() -> None:
                 MODULE / "worker/Hades2Preferences.swift",
                 MODULE / "worker/Hades2DesiredReconciler.swift",
                 MODULE / "worker/Hades2LuaCodec.swift",
+                MODULE / "worker/Hades2RecoveryJournal.swift",
                 FIXTURES / "Hades2SceneRecoveryContract.swift",
             ],
             cwd=ROOT,

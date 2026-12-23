@@ -1,12 +1,97 @@
 import CoreFoundation
 import Foundation
 
+/// What a room command's status shows once the command has run. The worker
+/// that sent it checks its reply here, and a later worker checks the receipt a
+/// lost one left. Neither may accept less than the status can show.
+enum HadesRoomEffect {
+    typealias World = [String: Any]
+    static let objects: Set<String> = ["trove", "well", "purge"]
+    static let existingObject = "hades.error.chamberObjectExists"
+
+    /// The room the Hero is in during a run.
+    static func room(_ state: HadesColdConnect.Observation) -> (id: String, world: World)? {
+        guard state.scene == "run", let world = state.fields["world"] as? World,
+              let id = world["roomId"] as? String, !id.isEmpty else { return nil }
+        return (id, world)
+    }
+
+    /// The House or Courtyard. A hub retains the ended run but no room.
+    static func hub(_ state: HadesColdConnect.Observation) -> Bool {
+        ["house", "courtyard"].contains(state.scene) && state.fields["world"] == nil
+    }
+
+    /// Why each facility cannot be placed. Every facility appears exactly
+    /// once, as a choice or a refusal.
+    static func objectReasons(_ world: World) -> [String: String]? {
+        let reasons = [existingObject, "hades.error.chamberObjectPlacement", "hades.error.chamberObjectData"]
+        guard let offered = world["objects"] as? [String],
+              let blocked = world["objectReasons"] as? [String: String],
+              offered.count + blocked.count == objects.count,
+              Set(offered).union(blocked.keys) == objects,
+              blocked.values.allSatisfy(reasons.contains) else { return nil }
+        return blocked
+    }
+
+    static func canGenerate(_ action: SelectedWorkerCommand, _ world: World) -> (allowed: Bool, reason: String?)? {
+        let (flag, reason) = action == .generateFishing ? ("canFish", "fishingReason") : ("canChaos", "chaosReason")
+        guard let value = world[flag] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID(),
+              world[reason] == nil || world[reason] is String else { return nil }
+        return (value.boolValue, world[reason] as? String)
+    }
+
+    /// A blocked placement or changed progression can also disable Generate.
+    /// Only the resident's existing point or gate confirms it.
+    static func generated(_ action: SelectedWorkerCommand, _ world: World) -> Bool {
+        guard let state = canGenerate(action, world) else { return false }
+        return !state.allowed && state.reason == "existing"
+    }
+
+    /// The target of the occurrence this request reserved.
+    static func occurrence(_ world: World, requestID: String) -> String? {
+        guard let lease = world["occurrence"] as? World, let target = lease["target"] as? String, !target.isEmpty,
+              let token = lease["leaseToken"] as? String,
+              token.utf8.elementsEqual("occurrence:\(requestID)".utf8) else { return nil }
+        return target
+    }
+}
+
 extension HadesColdConnect {
+    /// The record to journal for a lost worker's room command, or nil when its
+    /// receipt does not show the command's effect. The row does not say which
+    /// Hero, room or choice the worker sent, so those cannot be compared. The
+    /// resident checked them before it changed anything.
+    static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String, pid: Int32) -> [String: Any]? {
+        guard let action = SelectedWorkerCommand(rawValue: method),
+              let state = try? Observation(bytes, id: requestID, read: .command(method), pid: pid),
+              state.ready else { return nil }
+        let shown: Bool
+        if let world = HadesRoomEffect.room(state)?.world {
+            switch action {
+            case .spawnReward: shown = true
+            case .generateChamberObject:
+                shown = HadesRoomEffect.objectReasons(world)?.values.contains(HadesRoomEffect.existingObject) == true
+            case .generateFishing, .generateChaosGate: shown = HadesRoomEffect.generated(action, world)
+            case .applyWorldOccurrence: shown = HadesRoomEffect.occurrence(world, requestID: requestID) != nil
+            case .cancelWorldOccurrence: shown = world["occurrence"] == nil
+            case .applyWorldExit: shown = HadesExitChoice.applied(world, requestID: requestID)
+            case .cancelWorldExit: shown = HadesExitChoice.readable(world)
+            default: shown = false
+            }
+        } else {
+            shown = action == .spawnReward && HadesRoomEffect.hub(state)
+        }
+        guard shown else { return nil }
+        return ["method": method, "requestId": requestID, "connected": true, "heroId": state.heroID]
+    }
+
     /// Run actions belong to the room where the player made the choice.
     /// Only a hub reward can follow the Hero without a run-room token.
     func roomChoice(
         _ action: SelectedWorkerCommand, params: [String: Any], requestID: String,
-        catalog: HadesCatalog, deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
+        catalog: HadesCatalog,
+        nextReceiptKey: MailboxRetainedKey? = nil,
+        deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
         dispatch: (String, [String: Any]) throws -> Receipt
     ) throws -> Observation {
         guard ready, let prior = observed else { throw WorkerFailure("not_connected", "hades.error.notConnected") }
@@ -34,9 +119,8 @@ extension HadesColdConnect {
         }
         let stale = WorkerFailure("runtime_not_ready", "hades.error.staleRoom")
         func ownedWorld(_ state: Observation) -> [String: Any]? {
-            guard let room, state.scene == "run", let world = state.fields["world"] as? [String: Any],
-                  let active = world["roomId"] as? String, active.utf8.elementsEqual(room.utf8) else { return nil }
-            return world
+            guard let room, let active = HadesRoomEffect.room(state), active.id.utf8.elementsEqual(room.utf8) else { return nil }
+            return active.world
         }
         if let room { values["roomId"] = room }
         if action == .spawnReward {
@@ -46,52 +130,34 @@ extension HadesColdConnect {
                 if !roomless { return ownedWorld(state) != nil }
                 // perform verifies the same Hero and lifetime. Walking between
                 // the House and Courtyard does not change this ownership.
-                return ["house", "courtyard"].contains(state.scene) && state.fields["world"] == nil
+                return HadesRoomEffect.hub(state)
             }
             // The resident returns status, not an ID for the spawned pickup.
             guard ownsReward(prior) else { throw stale }
-            return try perform(action.rawValue, requestID: id, deadline: deadline, current: current,
+            return try perform(action.rawValue, requestID: id, nextReceiptKey: nextReceiptKey,
+                               deadline: deadline, current: current,
                                validate: ownsReward, dispatch: { try dispatch($0, values) })
         }
         guard let world = ownedWorld(prior) else { throw stale }
         let matches: ([String: Any]) -> Bool
         switch action {
         case .generateChamberObject:
-            let kinds: Set<String> = ["trove", "well", "purge"]
-            guard let kind = params["object"] as? String, kinds.contains(kind) else {
+            guard let kind = params["object"] as? String, HadesRoomEffect.objects.contains(kind) else {
                 throw WorkerFailure("invalid_value", "hades.error.invalidValue")
             }
-            let existing = "hades.error.chamberObjectExists"
-            let reasons = [existing, "hades.error.chamberObjectPlacement", "hades.error.chamberObjectData"]
-            func unavailable(_ state: [String: Any]) -> [String: String]? {
-                // Every facility appears exactly once, as a choice or a refusal.
-                guard let offered = state["objects"] as? [String],
-                      let blocked = state["objectReasons"] as? [String: String],
-                      offered.count + blocked.count == kinds.count,
-                      Set(offered).union(blocked.keys) == kinds,
-                      blocked.values.allSatisfy(reasons.contains) else { return nil }
-                return blocked
-            }
-            guard let blocked = unavailable(world) else {
+            guard let blocked = HadesRoomEffect.objectReasons(world) else {
                 throw WorkerFailure("runtime_not_ready", "hades.error.worldUnavailable")
             }
             if let reason = blocked[kind] { throw WorkerFailure("runtime_not_ready", reason) }
             values["object"] = kind
             // The last pedestal can remove several choices. Only 'exists'
             // on the requested one confirms its placement.
-            matches = { unavailable($0)?[kind] == existing }
+            matches = { HadesRoomEffect.objectReasons($0)?[kind] == HadesRoomEffect.existingObject }
         case .generateFishing, .generateChaosGate:
-            let (flag, reason) = action == .generateFishing ? ("canFish", "fishingReason") : ("canChaos", "chaosReason")
-            func available(_ state: [String: Any]) -> Bool? {
-                guard let value = state[flag] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
-                return value.boolValue
-            }
-            guard available(world) == true, world[reason] == nil else {
+            guard let state = HadesRoomEffect.canGenerate(action, world), state.allowed, state.reason == nil else {
                 throw WorkerFailure("runtime_not_ready", "hades.error.worldUnavailable")
             }
-            // A blocked placement or changed progression can also disable
-            // Generate. Only the resident's existing point/gate confirms it.
-            matches = { available($0) == false && $0[reason] as? String == "existing" }
+            matches = { HadesRoomEffect.generated(action, $0) }
         case .applyWorldOccurrence:
             guard let choice = params["targetID"] as? String,
                   let targets = world["occurrenceTargets"] as? [[String: Any]],
@@ -102,11 +168,7 @@ extension HadesColdConnect {
                 throw WorkerFailure("runtime_not_ready", "hades.error.worldUnavailable")
             }
             values["targetID"] = choice
-            matches = { result in
-                guard let lease = result["occurrence"] as? [String: Any], lease["target"] as? String == choice,
-                      let token = lease["leaseToken"] as? String else { return false }
-                return token.utf8.elementsEqual("occurrence:\(id)".utf8)
-            }
+            matches = { HadesRoomEffect.occurrence($0, requestID: id) == choice }
         case .cancelWorldOccurrence:
             guard let token = params["leaseToken"] as? String, (1...384).contains(token.unicodeScalars.count) else {
                 throw WorkerFailure("stale_target", "hades.error.staleTarget")
@@ -124,9 +186,9 @@ extension HadesColdConnect {
         default: throw WorkerFailure.invalid("Expected a room choice")
         }
 
-        // Keep the Host request distinct from the dispatch nonce. A lost
-        // or mismatched readback must not be retried.
-        return try perform(action.rawValue, requestID: id, deadline: deadline, current: current, validate: { row in
+        // A lost or mismatched readback must not be retried.
+        return try perform(action.rawValue, requestID: id, nextReceiptKey: nextReceiptKey,
+                           deadline: deadline, current: current, validate: { row in
             guard let result = ownedWorld(row) else { return false }
             return matches(result)
         }, dispatch: { try dispatch($0, values) })

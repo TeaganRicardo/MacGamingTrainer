@@ -19,7 +19,7 @@ from offline_xctest import run_offline_xctest
 STUBS = r'''
 import Foundation
 
-enum SelectedWorkerCommand {
+enum SelectedWorkerCommand: String, CaseIterable {
     case disableAll, disconnect, setFeature, setGameSpeed, setLock, setMultiplier, setValue, status
     case setItemCount, waterCrops, ripenCrops, breedFish
 }
@@ -216,6 +216,41 @@ let receipts = try replies.filter { !isCount($0) }.map { words -> (request: Dave
     return (request, try DaveLive.Snapshot(words, request: request))
 }
 let frames = receipts.map(\.frame)
+// A later worker proves a lost command with the checks of a live reply, and only
+// for a command that sends this kind of packet.
+let settings: Set<SelectedWorkerCommand> = [.setFeature, .setGameSpeed, .setMultiplier]
+var kinds = Set<Set<SelectedWorkerCommand>>()
+for (request, frame) in receipts {
+    var words = try XCTUnwrap(replies.first { $0.starts(with: request.echo) && $0[12] == UInt32(frame.generation) })
+    func prove(_ command: SelectedWorkerCommand) throws -> [String: Any]? {
+        DaveLive.Snapshot.provenRetainedReceipt(try JSONEncoder().encode(words), method: command.rawValue,
+                                                requestID: "lost", sequence: 4)
+    }
+    let kind: Set<SelectedWorkerCommand>
+    switch request.action {
+    case 16: kind = [.disableAll, .disconnect]
+    case 0x1000_0001: kind = [.waterCrops]
+    case 0x1000_0002: kind = [.ripenCrops]
+    case 0x1000_0003: kind = [.breedFish]
+    case let action where action >> 31 == 1: kind = [.setValue]
+    case let action where action >> 30 == 1: kind = [.setLock]
+    case let action where action >> 29 == 1: kind = settings
+    case let action where action >> 27 == 1: kind = [.setItemCount]
+    default: kind = []
+    }
+    kinds.insert(kind)
+    for command in SelectedWorkerCommand.allCases {
+        let record = try prove(command)
+        XCTAssertTrue((record != nil) == kind.contains(command), "\(command) \(request)")
+        guard let record else { continue }
+        XCTAssertTrue(record["accepted"] is Bool && record["generation"] as? Int == Int(frame.generation))
+        XCTAssertTrue(record["requestId"] as? String == "lost" && record["method"] as? String == command.rawValue)
+    }
+    words[words.count - 1] = Float.nan.bitPattern
+    for command in kind { let record = try prove(command); XCTAssertTrue(record == nil) }
+}
+XCTAssertTrue(kinds.isSuperset(of: [settings, [.setValue], [.setLock], [.setItemCount], [.ripenCrops], [.breedFish],
+                                    [.disableAll, .disconnect]]))
 XCTAssertTrue(Set(frames.map(\.region)) == [0, 1, 2, 3])
 let counted = try replies.filter(isCount).map { try DaveLive.ItemCounts($0).stores }
 XCTAssertTrue(counted == [["ingredients": ["1023001": 12], "inventory": ["1015001": 99], "jungleItems": [:]]])

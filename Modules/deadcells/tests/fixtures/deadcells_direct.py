@@ -563,6 +563,36 @@ def unknown(session, worker):
         assert session.line() == "bootstrapped"
 
 
+def lost_worker(session, worker):
+    """A new worker settles a killed worker's refill from the receipt the game kept, and sends nothing again."""
+    line, marker = session.line, session.marker
+    with session:
+        with session.start(worker) as lost:
+            session.read(lost, money=606)
+            assert line() == "bootstrapped" and line().split()[0] == "connected" and line() == "delivered 1"
+            session.touch("hold")
+            lost.stdin.write(json.dumps(dict(command="live_refill_flasks", id="refill", params=dict(runId=12))).encode()
+                             + b"\n")
+            assert line() == "delivered 2" and line() == "holding"
+            lost.kill()
+        session.remove("hold")
+        pending = session.pending("live_refill_flasks")
+        assert json.loads(pending)["requestId"] == "refill", pending
+
+        def recover(worker_process, name):
+            row = session.request(worker_process, "core.runtime.recover_outcome", requestId=name)
+            assert row["ok"] and row["result"]["requestId"] == name, row
+            return row["result"]["settled"]
+
+        with session.start(worker) as later:
+            assert not recover(later, "other") and marker.read_bytes() == pending
+            assert recover(later, "refill") and not marker.exists()
+            assert not recover(later, "refill")
+            session.read(later, money=606, healings=3)
+            assert line() == "delivered 3"
+        session.assert_running()
+
+
 def bundled(root, target, worker):
     """A player can wrap the bare game in an app bundle. Its libraries are linked there; hlboot.dat stays in the
     game's folder."""
@@ -587,6 +617,7 @@ def run(root, target, worker):
         journey(session, worker, report)
     with session:
         live_test(session, worker, report)
+    lost_worker(session, worker)
     bundled(session.root, target, worker)
     unknown(session, worker)
     return report

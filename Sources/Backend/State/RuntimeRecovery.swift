@@ -85,6 +85,50 @@ struct OwnedMailboxReceiptKey: Equatable {
     }
 }
 
+/// Names a retired lease's receipt: that lease's generation and the sequence
+/// of its command. A worker journals it before it submits the command.
+struct MailboxRetainedKey: Equatable {
+    let generationHigh: UInt64
+    let generationLow: UInt64
+    let sequence: UInt64
+}
+
+/// The game's copy of a receipt whose producer was lost before acknowledging it.
+struct MailboxRetainedReceipt: Equatable {
+    let key: MailboxRetainedKey
+    let outcome: UInt32
+    let status: Int32
+    let bytes: Data
+}
+
+/// The lease through which a restarted worker reads and resolves the receipt a
+/// lost worker left in the game.
+protocol RetainedReceiptLease: AnyObject {
+    var receiptPending: Bool { get }
+    func readRetained(_ key: MailboxRetainedKey) throws -> MailboxRetainedReceipt
+    func resolveRetained(_ key: MailboxRetainedKey, accept: Bool) throws
+    func close() throws
+}
+
+extension OwnedMailboxReceiptKey {
+    /// The key a restarted worker can settle `requestID` with, from the lease's
+    /// next receipt key. Nil when no receipt could prove the request later.
+    ///
+    /// Key a request only if its one submission is its whole durable effect and
+    /// its receipt, without the lost worker's memory, shows how it ended. A
+    /// command that saves a setting after its receipt, polls, or sends more than
+    /// once stays unkeyed: a proven receipt would hide its missing part.
+    init?(_ next: MailboxRetainedKey?, requestID: String?, lifetime: ProcessLifetime) {
+        guard let next, let requestID, lifetime.nativeReceiptStartToken != nil else { return nil }
+        self.init(generationHigh: next.generationHigh, generationLow: next.generationLow,
+                  sequence: next.sequence, requestID: requestID)
+    }
+
+    var retained: MailboxRetainedKey {
+        MailboxRetainedKey(generationHigh: generationHigh, generationLow: generationLow, sequence: sequence)
+    }
+}
+
 enum OwnedMailboxReceipt: Equatable {
     case completedOK(Data)
     case completedError(status: Int32, detail: Data)
@@ -225,10 +269,17 @@ final class RuntimeRecoveryJournal {
         }
     }
 
+    /// A `receiptKey` lets a later worker settle this request from the game's
+    /// retained receipt. A format that cannot store it leaves the row unprovable.
     func begin(
-        _ lifetime: ProcessLifetime, method: String, requestID: String? = nil, allowConfirmed: Bool = false
+        _ lifetime: ProcessLifetime, method: String, requestID: String? = nil,
+        receiptKey: OwnedMailboxReceiptKey? = nil, allowConfirmed: Bool = false
     ) throws -> RecoveryRequest {
-        try begin(lifetime, method: method, requestID: requestID, allowConfirmed: allowConfirmed, ownedMailbox: nil)
+        if let receiptKey, codec.supportsOwnedMailbox {
+            return try beginOwnedMailbox(lifetime, method: method, key: receiptKey)
+        }
+        return try begin(lifetime, method: method, requestID: requestID, allowConfirmed: allowConfirmed,
+                         ownedMailbox: nil)
     }
 
     /// Persist the binding before the application-owned native peer admits
@@ -236,7 +287,7 @@ final class RuntimeRecoveryJournal {
     func beginOwnedMailbox(
         _ lifetime: ProcessLifetime, method: String, key: OwnedMailboxReceiptKey
     ) throws -> RecoveryRequest {
-        guard codec.supportsOwnedMailbox, !codec.exclusive, lifetime.nativeReceiptStartToken != nil,
+        guard codec.supportsOwnedMailbox, lifetime.nativeReceiptStartToken != nil,
               !method.isEmpty else {
             throw RecoveryFailure.unknown
         }
@@ -289,6 +340,49 @@ final class RuntimeRecoveryJournal {
             return .inFlightOrUnknown
         }
         return observed
+    }
+
+    /// The only row a lost worker's retained receipt can settle: this lifetime's
+    /// one unknown row, keyed before its submission, without a recorded receipt,
+    /// whose request ID has exactly these bytes. Anything else proves nothing.
+    func ownedMailboxRow(_ lifetime: ProcessLifetime, requestID: String) throws -> RecoveryDocument.Entry? {
+        guard codec.supportsOwnedMailbox, let document = try read() else { return nil }
+        return Self.ownedMailboxRow(in: document, lifetime, requestID: requestID).map { document.requests[$0] }
+    }
+
+    private static func ownedMailboxRow(in document: RecoveryDocument, _ lifetime: ProcessLifetime,
+                                        requestID: String) -> Int? {
+        guard lifetime.same(document.lifetime) else { return nil }
+        let unknown = document.requests.indices.filter { document.requests[$0].outcome == .unknown }
+        guard unknown.count == 1, let index = unknown.first else { return nil }
+        let row = document.requests[index]
+        guard row.receipt == nil, let key = row.ownedMailbox,
+              row.requestID?.utf8.elementsEqual(requestID.utf8) == true,
+              key.requestID.utf8.elementsEqual(requestID.utf8) else { return nil }
+        return index
+    }
+
+    /// Settle the row `ownedMailboxRow` returned, as an acknowledged success
+    /// settles: record the proven receipt, let `release` unblock the game, then
+    /// retire the row. Returns false, having changed nothing, when the journal
+    /// no longer holds exactly that row. If `release` fails, the row stays
+    /// confirmed: its outcome is known even though the game still holds it.
+    func settleOwnedMailbox(_ lifetime: ProcessLifetime, key: OwnedMailboxReceiptKey, receipt: [String: Any],
+                            release: () throws -> Void) throws -> Bool {
+        let request: RecoveryRequest? = try locked {
+            guard codec.supportsOwnedMailbox, var document = try read(),
+                  let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
+                  document.requests[index].ownedMailbox == key else { return nil }
+            document.requests[index].outcome = .confirmed
+            document.requests[index].receipt = receipt
+            let request = RecoveryRequest(lifetime: document.lifetime, identifier: document.requests[index].id)
+            try write(document, owner: request.dispatchID)
+            return request
+        }
+        guard let request else { return false }
+        try release()
+        guard try finish(request) else { throw RecoveryFailure.lifetime }
+        return true
     }
 
     private func ownedRow(_ request: RecoveryRequest) throws -> (RecoveryDocument, Int)? {

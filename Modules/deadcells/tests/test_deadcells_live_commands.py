@@ -69,7 +69,7 @@ final class FakeRoute: DeadCellsLiveRoute {
         let reply = exchange([
             "call": "perform", "sequence": Int(sequence), "method": request.method,
             "operation": Int(request.operation), "value": Int(request.value), "run": Int(request.run),
-            "target": Int(request.target),
+            "target": Int(request.target), "recoverable": request.recoverableID == "host-request",
             "payload": request.payload.map { String(format: "%02x", $0) }.joined(),
         ])
         if let failure = failure(reply) { throw failure }
@@ -78,7 +78,17 @@ final class FakeRoute: DeadCellsLiveRoute {
             fenced = true
             throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome")
         }
-        switch verdict(receipt) {
+        let verdict = verdict(receipt)
+        // Whatever this worker may settle, a later one must be able to prove.
+        if let id = request.recoverableID {
+            switch verdict {
+            case .stale, .contradicted: break
+            default:
+                precondition(DeadCellsLiveObservation.provenRetainedReceipt(
+                    Data(text.utf8), method: request.method, requestID: id, sequence: sequence) != nil, text)
+            }
+        }
+        switch verdict {
         case .accepted:
             return .ready(pid: pid, receipt: receipt)
         case .stale:
@@ -119,11 +129,18 @@ while let line = readLine() {
     do {
         let reply: WorkerReply
         switch command {
+        case "prove":
+            let record = DeadCellsLiveObservation.provenRetainedReceipt(
+                Data((params["receipt"] as! String).utf8), method: params["method"] as! String,
+                requestID: "lost", sequence: 3)
+            emit(["proven": record.map { $0 as Any } ?? NSNull()])
+            continue
         case "status": reply = preferences.observation()
         case "restore_desired": reply = try preferences.restore(params)
         case "set_desired": reply = try preferences.set(params)
         case "disable_all": reply = preferences.commit(DeadCellsPreferences.defaults)
-        default: reply = try controller.dispatch(command, params: params, preferences: &preferences)
+        default: reply = try controller.dispatch(command, params: params, requestID: "host-request",
+                                                           preferences: &preferences)
         }
         emit(["ok": true, "result": reply.payload, "target": reply.target, "desired": preferences.desired])
     } catch let failure as WorkerFailure {
@@ -746,6 +763,68 @@ def packet(reply, operation, value=0, run=12, target=0, payload=""):
 
 
 
+def check_lost_command_proofs(binary, work):
+    """Receipts that show how a lost worker's command ended, and near misses that do not."""
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    # The Host may send only one-packet commands to recovery; preferences are reapplied instead.
+    harness.ok("live_state")
+    for command, params, recoverable in (
+        ("live_set", dict(field="money", value=9), True),
+        ("live_set", dict(field="gameSpeed", value=2), False),
+        ("live_set", dict(field="noMalaise", value=True), False),
+        ("live_disable", dict(), True),
+        ("live_disable", dict(resetDesired=True), False),
+        ("live_grant_rune", dict(runId=12, profileGeneration=41, runeId="LadderKey"), True),
+    ):
+        assert perform(harness.ok(command, **params))["recoverable"] is recoverable, (command, params)
+
+    def proven(method, outcome, detail="-", sequence=3, **changes):
+        overlay = Overlay()
+        overlay.spawned, overlay.outcome, overlay.detail = ["-", "0"], outcome, detail
+        for name, value in changes.items():
+            setattr(overlay, name, value)
+        record = harness.send("prove", method=method, receipt=overlay.receipt(sequence))["proven"]
+        if record is not None:
+            assert record == dict(method=method, requestId="lost", ackSequence=3, runId=12, outcome=outcome), record
+        return record is not None
+
+    rune = {"LadderKey": {"available": False, "owned": True, "active": True}}
+    legendary = [dict(overlay.loadout[0], affixes=["Legendary", "Colorless"]), None, None, None, None, None]
+    locked = Overlay().runes
+    locked["TeleportKey"] = dict(locked["TeleportKey"], active=False)
+    for method, accepted, rejected in (
+        ("live_set", [("blocked",), ("-",), ("ok",), ("stale_item",)], [("blocked", "-,IceShield"), ("lost",)]),
+        ("live_disable", [("blocked",)], [("ok",), ("blocked", "-,IceShield"), ("stale_scene",)]),
+        ("live_refill_flasks", [("ok",), ("blocked",), ("stale_scene",)], [("-",), ("invalid",), ("ok", "-", 4)]),
+        ("live_refresh_shop", [("ok", "2,1"), ("shop_unavailable",)], [("ok",), ("ok", "2"), ("ok", "2,x")]),
+        ("live_restock_shop", [("ok", "2")], [("ok",), ("ok", "4")]),
+        ("live_blueprint_discovery", [("ok", "IceShield"), ("ok", "-,IceShield,GuillainThief")],
+         [("ok",), ("ok", "QuickSword"), ("ok", "-,IceShield,QuickSword")]),
+    ):
+        for case in accepted:
+            assert proven(method, *case), (method, case)
+        for case in rejected:
+            assert not proven(method, *case), (method, case)
+    assert proven("live_spawn_equipment", "ok", "1", spawned=["QuickSword", "3"])
+    assert not proven("live_spawn_equipment", "ok", "1")
+    assert proven("live_make_legendary", "ok", loadout=legendary) and not proven("live_make_legendary", "ok")
+    assert proven("live_grant_rune", "ok", runes=locked | rune)
+    assert not proven("live_grant_rune", "ok", runes=locked)
+    assert proven("live_outfit", "ok") and not proven("live_outfit", "ok", wardrobe=None)
+    paid = [7, "QuickSword", 20, 0, True, True]
+    assert proven("live_complete_collector", "ok", "QuickSword", collector=paid)
+    assert not proven("live_complete_collector", "ok", "Whip", collector=paid)
+    assert not proven("live_complete_collector", "ok", "QuickSword")
+    whole = Overlay()
+    whole.spawned, whole.outcome, whole.detail = ["-", "0"], "ok", "-"
+    text = whole.receipt(3)
+    for broken in ("", "ok", text.rpartition("\x1f")[0], text + "\x1f-", text.replace("PrisonStart", "", 1)):
+        assert harness.send("prove", method="live_refill_flasks", receipt=broken)["proven"] is None, broken[:40]
+    harness.close()
+    print("deadcells_lost_command_proofs_ok")
+
+
 def check_workbench_percent_writes(binary, work):
     """Check actual controller output against an independent synthetic peer."""
     harness = Harness(binary, work)
@@ -859,6 +938,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
                           harness_sources=[main, *sources], output=binary)
 
     check_read_only_observations(binary, work)
+    check_lost_command_proofs(binary, work)
     check_workbench_percent_writes(binary, work)
 
     # --- Status, launch and the full payload ---------------------------------

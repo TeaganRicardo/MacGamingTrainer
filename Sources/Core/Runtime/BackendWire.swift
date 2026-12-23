@@ -274,6 +274,24 @@ struct BackendHello: Codable {
     }
 }
 
+/// A Core runtime command. After a worker is lost with a request's outcome
+/// unknown, its replacement may settle that one request from the game's own
+/// retained receipt and its journal. It never sends the request again. A
+/// module that cannot prove it answers `settled: false`.
+enum BackendOutcomeRecovery {
+    static let command = "core.runtime.recover_outcome"
+    /// How long the Host waits for the answer before it treats the worker as lost.
+    static let hostTimeout: TimeInterval = 20
+    /// The worker's own deadline for the proof. It stays well inside the Host's
+    /// so that a Host timeout never kills a worker in the middle of a proof.
+    static let workerDeadline: TimeInterval = hostTimeout - 5
+
+    struct Reply: Codable {
+        let requestId: String
+        let settled: Bool
+    }
+}
+
 /// Open module data retains signed and unsigned 64-bit integers without a Double round trip.
 /// The request tokenizer also distinguishes integer tokens from 1.0 and 1e0.
 typealias BackendFields = [String: BackendValue]

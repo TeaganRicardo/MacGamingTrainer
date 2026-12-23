@@ -93,10 +93,21 @@ final class Hades2ResourceRecovery {
         throw WorkerFailure("restart_required", "hades2.error.restartRequired")
     }
 
-    func send(method: String, requestID: String?, tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
+    /// A captured command also records a durable preference after its receipt,
+    /// so it stays unkeyed.
+    static func recoverableKey(_ next: MailboxRetainedKey, command: String, requestID: String?,
+                               lifetime: ProcessLifetime) -> OwnedMailboxReceiptKey? {
+        guard !Hades2Profiles.capturedCommands.contains(command) else { return nil }
+        return OwnedMailboxReceiptKey(next, requestID: requestID, lifetime: lifetime)
+    }
+
+    /// `receiptKey` names the receipt of the one submission `execute` makes.
+    func send(method: String, requestID: String?, receiptKey: OwnedMailboxReceiptKey? = nil,
+              tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
         let request: RecoveryRequest
-        do { request = try journal.begin(lifetime, method: method, requestID: requestID) }
-        catch RecoveryFailure.unknown {
+        do {
+            request = try journal.begin(lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
+        } catch RecoveryFailure.unknown {
             throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
         } catch RecoveryFailure.confirmed {
             throw WorkerFailure("restart_required", "hades2.error.restartRequired")
@@ -260,9 +271,10 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         Hades2LuaCodec.literal(value)
     }
 
-    private func execute(_ source: String, timeout overrideTimeout: TimeInterval? = nil) throws -> Data {
+    private func execute(_ source: String, timeout overrideTimeout: TimeInterval? = nil,
+                         on lease: CommandMailbox? = nil) throws -> Data {
         let budget = try effectiveTimeout(override: overrideTimeout)
-        let activeMailbox = try ensureMailbox()
+        let activeMailbox = try lease ?? ensureMailbox()
         var slotClosed = false
         let reply: MailboxCommandReply
         do {
@@ -377,8 +389,13 @@ final class Hades2Mailbox: Hades2ConnectingSource {
             generation: generation,
             acknowledgedRevision: acknowledgedRevision
         )
-        return try resourceRecovery.send(method: command, requestID: requestID, tainted: { self.tainted }) {
-            try self.execute(source, timeout: overrideTimeout)
+        // Journal the key of the receipt this exact lease will write, before submitting.
+        let activeMailbox = try ensureMailbox()
+        let key = Hades2ResourceRecovery.recoverableKey(activeMailbox.nextReceiptKey, command: command,
+                                                        requestID: requestID, lifetime: lifetime)
+        return try resourceRecovery.send(method: command, requestID: requestID, receiptKey: key,
+                                         tainted: { self.tainted }) {
+            try self.execute(source, timeout: overrideTimeout, on: activeMailbox)
         }
     }
 
@@ -405,6 +422,8 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         guard endpoint.isCurrent() else { throw RecoveryFailure.lifetime }
         try resourceRecovery.acknowledge(receipt) { try activeMailbox.acknowledge(ticket) }
     }
+
+    var recoveryLease: (any RetainedReceiptLease)? { mailbox }
 }
 
 extension Hades2Mailbox {

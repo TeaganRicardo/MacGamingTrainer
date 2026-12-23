@@ -5,6 +5,12 @@ import MGTMailboxClient
 /// and ACK. Only a promoted lease may switch to ordinary per-command budgets.
 protocol Hades2ConnectingSource: Hades2ResidentSource {
     func didConnect()
+    /// The lease that can resolve a lost worker's retained receipt.
+    var recoveryLease: (any RetainedReceiptLease)? { get }
+}
+
+extension Hades2ConnectingSource {
+    var recoveryLease: (any RetainedReceiptLease)? { nil }
 }
 
 /// A prepared, build-verified target, not a discovery or debugger interface.
@@ -89,6 +95,22 @@ struct Hades2Connection {
         } catch RecoveryFailure.confirmed, MailboxFailure.restartRequired {
             throw WorkerFailure("restart_required", "hades2.error.restartRequired")
         }
+    }
+
+    /// Settle a lost worker's request from the game's retained receipt. Warm
+    /// attach only: a game without a healthy resident mailbox has no receipt.
+    func recoverOutcome(_ target: BackendTarget, requestID: String) throws -> Bool {
+        let owner = target.lifetime
+        guard owner.pid > 0, peer.current()?.same(owner) == true else { return false }
+        return try journal.recoverOutcome(owner, requestID: requestID, now: now, acquire: { deadline in
+            guard let warm = try peer.warmPing(until: deadline), warm.status == MGT_RDV_OK,
+                  warm.value == owner.pid, !warm.tainted else { return nil }
+            guard warm.ready else { throw MailboxFailure.rejected(Int32(MGT_RDV_WAITING), "Game mailbox is not ready") }
+            let checkCurrent = peer.currentProvider
+            return try peer.acquire(until: deadline, isCurrent: { checkCurrent()?.same(owner) == true }).recoveryLease
+        }, prove: { method, receipt in
+            Hades2SnapshotReader.provenRetainedReceipt(receipt.bytes, method: method, requestID: requestID)
+        })
     }
 
     private func acquire(_ target: BackendTarget) throws -> Candidate {

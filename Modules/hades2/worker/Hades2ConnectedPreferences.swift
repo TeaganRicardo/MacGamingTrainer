@@ -179,9 +179,18 @@ extension Hades2Profiles {
         try saveCurrent()
     }
 
+    /// Commands whose confirmed receipt can also change durable preferences.
+    /// Only these reach `captureCommandPreferences`; a receipt alone does not
+    /// complete one, so a lost worker's retained receipt never settles it.
+    static let capturedCommands: Set<String> = [
+        "set_stat", "set_vital", "lock_vital", "set_resource", "lock_resource", "lock_biome_time",
+        "set_rerolls", "lock_rerolls", "set_element", "lock_element",
+    ]
+
     /// Captures durable lock updates owned by one confirmed runtime mutation.
     /// Returns true if `values` changed and must be persisted.
     func captureCommandPreferences(command: String, params: Fields, decoded: Fields) -> Bool {
+        guard Self.capturedCommands.contains(command) else { return false }
         switch command {
         case "set_stat":
             guard let stat = params["stat"] as? String else { return false }

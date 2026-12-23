@@ -36,7 +36,7 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         steamAppID = (fields["steamAppId"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "588650"
         helper = manifest.deletingLastPathComponent().appendingPathComponent(DeadCellsDirect.helper)
         journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("direct-request.json"),
-                                         codec: JournalFormat.singleRequest(version: 1))
+                                         codec: DeadCellsRecoveryJournal.format)
     }
 
     func launch() throws {
@@ -78,6 +78,18 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
                  verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead {
         guard let session, session.isCurrent else { throw WorkerFailure("not_connected", "deadcells.live.ioError") }
         return try keeping(session) { try session.perform(request, verdict: verdict) }
+    }
+
+    /// Settle a lost worker's command from the game's retained receipt. Warm
+    /// attach only.
+    func recoverOutcome(requestID: String) throws -> Bool {
+        guard session == nil, let target = try locate() else { return false }
+        return try journal.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
+            try DeadCellsLiveSession.endpoint(target, game: game, helper: helper).recoveryLease()
+        }, prove: { method, receipt in
+            DeadCellsLiveObservation.provenRetainedReceipt(receipt.bytes, method: method, requestID: requestID,
+                                                           sequence: receipt.key.sequence)
+        })
     }
 
     func revert() throws -> UInt32 {
@@ -162,19 +174,21 @@ final class DeadCellsLiveSession {
             throw WorkerFailure("incompatible", "deadcells.live.unsupportedBuild",
                                 diagnostic: "Missing packaged Dead Cells mailbox library.")
         }
-        let owner = target.lifetime, executable = target.executable.url
-        do {
-            endpoint = try MailboxEndpoint(tag: "dc", pid: owner.pid, game: game, helperFile: helper,
-                                           cpu: CPU_TYPE_X86_64) {
-                guard ProcessLifetime.identify(owner.pid)?.same(owner) == true,
-                      let path = TrainerTargetExecutable.path(for: owner.pid) else { return false }
-                return TrainerTargetExecutable(path).url == executable
-            }
-        } catch { throw DeadCellsLiveSession.transport(error) }
+        do { endpoint = try Self.endpoint(target, game: game, helper: helper) }
+        catch { throw Self.transport(error) }
         self.target = target
         self.journal = journal
         self.handoff = handoff
         session = Session(journal: journal, desired: ())
+    }
+
+    static func endpoint(_ target: BackendTarget, game: UUID, helper: URL) throws -> MailboxEndpoint {
+        let owner = target.lifetime, executable = target.executable.url
+        return try MailboxEndpoint(tag: "dc", pid: owner.pid, game: game, helperFile: helper, cpu: CPU_TYPE_X86_64) {
+            guard ProcessLifetime.identify(owner.pid)?.same(owner) == true,
+                  let path = TrainerTargetExecutable.path(for: owner.pid) else { return false }
+            return TrainerTargetExecutable(path).url == executable
+        }
     }
 
     /// Reuse a mailbox already in the game, even one a previous worker
@@ -271,7 +285,7 @@ final class DeadCellsLiveSession {
             throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
         }
         do {
-            return try exchange(request.method, deadline: deadline, packet: { sequence in
+            return try exchange(request.method, recoverableID: request.recoverableID, deadline: deadline, packet: { sequence in
                 DeadCellsLivePacket.encode(sequence: sequence, operation: request.operation, value: request.value,
                                            run: request.run, target: request.target, payload: request.payload)
             }, verdict: verdict)
@@ -296,11 +310,13 @@ final class DeadCellsLiveSession {
     /// One journaled command. The record is written before the packet and
     /// stays unknown unless the consumer proves that nothing ran or a decoded
     /// receipt confirms it. Nothing is ever sent again for an unknown one.
-    private func exchange(_ method: String, deadline: ContinuousClock.Instant, packet: (UInt64) -> Data?,
+    private func exchange(_ method: String, recoverableID: String? = nil, deadline: ContinuousClock.Instant,
+                          packet: (UInt64) -> Data?,
                           verdict: (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead {
         guard let owner = session.binding, let lease, valid(owner, deadline) else { throw Self.disconnected }
+        let receiptKey = OwnedMailboxReceiptKey(lease.nextReceiptKey, requestID: recoverableID, lifetime: owner.lifetime)
         let pending: RecoveryRequest
-        do { pending = try journal.begin(owner.lifetime, method: method) }
+        do { pending = try journal.begin(owner.lifetime, method: method, receiptKey: receiptKey) }
         catch is RecoveryFailure { throw Self.restartRequired }
         catch { throw WorkerFailure("recovery_failed", "deadcells.live.ioError", diagnostic: String(describing: error)) }
         // Nothing reached the game: withdraw this reservation, and only this one.

@@ -51,6 +51,8 @@ typedef struct {
 } MailboxLease;
 
 #define MGT_MAILBOX_IMAGE_NAME "Dead Cells"
+/* A successful Bridge receipt can be proven by a new worker's journal. */
+#define MGT_MAILBOX_RETAINS_RECEIPT 1
 #include "MailboxConsumer.h"
 
 #if !defined(MAP_ANON) && defined(MAP_ANONYMOUS)
@@ -1312,6 +1314,19 @@ static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
         || status == DC_NOT_STARTED;
 }
 
+/* Only a clean, nonempty UTF-8 SUCCESS receipt without unknown/abort/restart
+ * markers is definite for reconnect proof. */
+static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
+                                       const unsigned char *result, size_t length) {
+    return outcome == MGT_MAILBOX_SUCCESS && status == 0
+        && result != NULL && length > 0 && mgtMailboxIsStrictUtf8(result, length)
+        && !mgtMailboxContainsMarker(result, length, "MGT_OUTCOME_UNKNOWN:")
+        && !mgtMailboxContainsMarker(result, length, "MGT_RESIDENT_RESTART_REQUIRED:")
+        && !mgtMailboxContainsMarker(result, length, "outcome_unknown")
+        && !mgtMailboxContainsMarker(result, length, "restart_required")
+        && !mgtMailboxContainsMarker(result, length, "aborted");
+}
+
 static void dcRefuse(MailboxLease *lease, const MGTMailboxRequest *request, int status, const char *message,
                      uint64_t started) {
     finishRequest(lease, request, MGT_MAILBOX_ERROR, status, message, strlen(message), started);
@@ -1626,7 +1641,8 @@ static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi
     }
     result = dcCheckInstalled(output, capacity);
     if (result != 0) goto close_fds;
-    if (!overlay.patched) {
+    /* A lease that only settles a retained receipt needs no overlay. */
+    if (!overlay.patched && !atomic_load_explicit(&receipt_pending, memory_order_acquire)) {
         result = dcReapplyOverlay(&runtime, output, capacity);
         if (result != 0) goto close_fds;
     }

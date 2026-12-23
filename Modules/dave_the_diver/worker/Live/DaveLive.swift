@@ -20,7 +20,7 @@ final class DaveLive {
         trainer = ProcessLifetime.identify(host)?.identity.map { "\(host)/\($0)" } ?? UUID().uuidString
         direct = try DaveDirect(manifest: WorkerConfiguration.manifestURL, directory: directory)
         journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("runtime-recovery.json"),
-                                         codec: JournalFormat.receipts(version: 1))
+                                         codec: DaveRecoveryJournal.format)
         store = VersionedDocumentStore(path: directory.appendingPathComponent("dave-settings.json"), versions: 1...3)
         do {
             let settings = try DavePreferences.load(store, trainer: trainer)
@@ -258,8 +258,11 @@ final class DaveLive {
         guard session.ready else { throw Self.unknown }
         if let settings { try saveSettings(settings) }
         let result: Snapshot
+        // Settings are already saved, and every command is one packet.
+        let receiptKey = OwnedMailboxReceiptKey(direct.nextReceiptKey, requestID: requestID, lifetime: owner.lifetime)
         do {
-            let request = try session.begin(owner, method: command.rawValue, requestID: requestID)
+            let request = try session.begin(owner, method: command.rawValue, requestID: requestID,
+                                            receiptKey: receiptKey)
             result = try exchange(packet)
             try session.complete(request, for: owner)
             try session.observe(result, for: owner, verifiedReady: true)
@@ -296,5 +299,21 @@ final class DaveLive {
             close()
             throw Self.unavailable
         }
+    }
+
+    /// Settle a lost worker's request from the game's retained receipt. Warm
+    /// attach only.
+    func recoverOutcome(requestID: String) throws -> Bool {
+        #if canImport(Darwin)
+        guard session.binding == nil, let target = try direct.running() else { return false }
+        return try journal.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
+            try direct.recoveryLease(target)
+        }, prove: { method, receipt in
+            Snapshot.provenRetainedReceipt(receipt.bytes, method: method, requestID: requestID,
+                                           sequence: receipt.key.sequence)
+        })
+        #else
+        return false
+        #endif
     }
 }

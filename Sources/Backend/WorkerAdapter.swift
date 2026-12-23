@@ -9,11 +9,16 @@ protocol WorkerAdapter: AnyObject {
     func close()
     /// A worker may start a copy of itself for one bounded task. Returns the exit status.
     static func helper(_ mode: String) -> Int32
+    /// Settle the outcome a lost worker left unknown for `requestID` from the
+    /// game's own retained receipt, never by sending anything again. True only
+    /// when that exact request is now settled. Modules without proof say false.
+    func recoverOutcome(requestID: String) throws -> Bool
 }
 
 extension WorkerAdapter {
     func stateForError() -> WorkerErrorObservation? { nil }
     func replyReplayed() {}
+    func recoverOutcome(requestID: String) throws -> Bool { false }
     static func helper(_ mode: String) -> Int32 { 64 }
 }
 

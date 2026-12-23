@@ -61,6 +61,10 @@ final class DaveTheDiverWorker: WorkerAdapter {
         }
     }
 
+    func recoverOutcome(requestID: String) throws -> Bool {
+        try live.recoverOutcome(requestID: requestID)
+    }
+
     func close() { live.close() }
 
     static func helper(_ mode: String) -> Int32 {

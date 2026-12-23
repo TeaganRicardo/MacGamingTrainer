@@ -39,22 +39,6 @@ struct MailboxReply {
     var receiptPending: Bool = false
 }
 
-/// Names a retired lease's receipt: that lease's generation and the sequence
-/// of its command. A worker journals it before it submits the command.
-struct MailboxRetainedKey: Equatable {
-    let generationHigh: UInt64
-    let generationLow: UInt64
-    let sequence: UInt64
-}
-
-/// The game's copy of a receipt whose producer was lost before acknowledging it.
-struct MailboxRetainedReceipt: Equatable {
-    let key: MailboxRetainedKey
-    let outcome: UInt32
-    let status: Int32
-    let bytes: Data
-}
-
 /// The adapter binds isCurrent to its observed process lifetime, not just PID.
 /// Only bootstrap can use a debugger. Every installation uses a fresh slot.
 struct MailboxEndpoint {

@@ -126,6 +126,131 @@ private func retained(_ mode: String, peer: MailboxEndpoint, journal: URL) throw
     }
 }
 
+/// The same loss, settled by the shared recovery that every game's worker calls.
+private func recovered(_ mode: String, peer: MailboxEndpoint, pid: pid_t, journal path: URL) throws {
+    let owner = ProcessLifetime(pid: pid, identity: "birth-A")
+    let journal = RuntimeRecoveryJournal(path: path, codec: JournalFormat.ownedMailboxRequest(version: 1))
+    if mode == "recover_loss" {
+        let box = try CommandMailbox(peer)
+        _ = try journal.begin(owner, method: "retain",
+                              receiptKey: OwnedMailboxReceiptKey(box.nextReceiptKey, requestID: "lost", lifetime: owner))
+        _ = try execute(box, "retain:proof")
+        _exit(0)
+    }
+    func recover(_ requestID: String, _ record: [String: Any]?) throws -> Bool {
+        try journal.recoverOutcome(owner, requestID: requestID, acquire: { _ in try peer.recoveryLease() }) {
+            method, receipt in
+            method == "retain" && receipt.bytes == Data("echo:retain:proof".utf8) ? record : nil
+        }
+    }
+    try require(try !recover("another", ["requestId": "another"]))
+    try require(journal.ownedMailboxRow(owner, requestID: "lost") != nil)
+    let proven = mode == "recover_settle"
+    try require(try recover("lost", proven ? ["requestId": "lost"] : nil) == proven)
+    let after = try peer.ping()
+    try require(after?.receiptPending == false && after?.tainted == !proven)
+    if proven {
+        try journal.requireClear(owner)
+        let box = try CommandMailbox(peer)
+        _ = try accepted(box, "after")
+        try box.close()
+    } else {
+        // The outcome stays unknown, and the game takes no more commands.
+        try require(try !recover("lost", ["requestId": "lost"]) && peer.recoveryLease() == nil)
+        do { try journal.requireClear(owner); throw Failure.check(#line) } catch RecoveryFailure.unknown {}
+    }
+}
+
+/// A lease that answers as scripted: each call throws the next failure, or
+/// succeeds when there is none.
+private final class ScriptedLease: RetainedReceiptLease {
+    var receiptPending = true
+    var receipt: MailboxRetainedReceipt
+    var reads = [MailboxFailure](), accepts = [MailboxFailure](), rejects = [MailboxFailure]()
+    var calls = [String]()
+
+    init(_ receipt: MailboxRetainedReceipt) { self.receipt = receipt }
+
+    func readRetained(_ key: MailboxRetainedKey) throws -> MailboxRetainedReceipt {
+        calls.append("read")
+        if !reads.isEmpty { throw reads.removeFirst() }
+        return receipt
+    }
+
+    func resolveRetained(_ key: MailboxRetainedKey, accept: Bool) throws {
+        calls.append(accept ? "accept" : "reject")
+        if accept, !accepts.isEmpty { throw accepts.removeFirst() }
+        if !accept, !rejects.isEmpty { throw rejects.removeFirst() }
+    }
+
+    func close() { calls.append("close") }
+}
+
+private func checkRecoveryRules(in directory: URL) throws {
+    let owner = ProcessLifetime(pid: 42, identity: "birth-A")
+    let busy = MailboxFailure.rejected(Int32(MGT_RDV_WAITING), "main thread is busy")
+    let key = MailboxRetainedKey(generationHigh: 7, generationLow: 9, sequence: 3)
+    func receipt(_ key: MailboxRetainedKey, _ outcome: UInt32 = MGT_MAILBOX_SUCCESS.rawValue,
+                 status: Int32 = 0) -> MailboxRetainedReceipt {
+        MailboxRetainedReceipt(key: key, outcome: outcome, status: status, bytes: Data("done".utf8))
+    }
+    enum Answer: Equatable { case settled, unproven, waiting, failed(MailboxFailure) }
+    var count = 0
+    /// Returns the answer, the lease's calls and the row's outcome afterwards.
+    func run(proves: Bool = true, noLease: Bool = false, acquireFails: MailboxFailure? = nil, expired: Bool = false,
+             _ script: (ScriptedLease) -> Void = { _ in }) throws -> (Answer, String, RecoveryOutcome?) {
+        count += 1
+        let journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("rules-\(count).json"),
+                                             codec: JournalFormat.ownedMailboxReceipts(version: 1))
+        _ = try journal.begin(owner, method: "write",
+                              receiptKey: OwnedMailboxReceiptKey(key, requestID: "lost", lifetime: owner))
+        let lease = ScriptedLease(receipt(key))
+        script(lease)
+        // Once recovery has computed its deadline, no further exchange fits before it.
+        let start = ContinuousClock.now
+        let late = BackendOutcomeRecovery.workerDeadline - MailboxEndpoint.exchangeSeconds
+        var asked = 0
+        let answer: Answer
+        do {
+            answer = try journal.recoverOutcome(owner, requestID: "lost", now: {
+                asked += 1
+                return expired && asked > 1 ? start.advanced(by: .seconds(late)) : start
+            }, acquire: { deadline in
+                try require(deadline == start.advanced(by: .seconds(BackendOutcomeRecovery.workerDeadline)))
+                if let acquireFails { throw acquireFails }
+                return noLease ? nil : lease
+            }, prove: { method, _ in proves && method == "write" ? ["requestId": "lost"] : nil }) ? .settled : .unproven
+        } catch let failure as WorkerFailure {
+            try require(failure.fields["code"] as? String == "waiting")
+            answer = .waiting
+        } catch let failure as MailboxFailure { answer = .failed(failure) }
+        return (answer, lease.calls.joined(separator: " "), try journal.read()?.requests.first?.outcome)
+    }
+    let other = MailboxRetainedKey(generationHigh: 7, generationLow: 9, sequence: 4)
+    let lost = MailboxFailure.rejected(Int32(MGT_RDV_FAILURE), "gone")
+    let cases: [(line: Int, actual: (Answer, String, RecoveryOutcome?), expected: (Answer, String, RecoveryOutcome?))] = [
+        (#line, try run(), (.settled, "read accept close", nil)),
+        // Nothing is settled while the game is too busy, so the Host may ask again.
+        (#line, try run(acquireFails: busy), (.waiting, "", .unknown)),
+        (#line, try run { $0.reads = [busy] }, (.waiting, "read close", .unknown)),
+        (#line, try run(proves: false) { $0.rejects = [busy] }, (.waiting, "read reject close", .unknown)),
+        // Once the row is confirmed, only this call can still release the game.
+        (#line, try run { $0.accepts = [busy, busy] }, (.settled, "read accept accept accept close", nil)),
+        (#line, try run(expired: true) { $0.accepts = [busy, busy] }, (.failed(busy), "read accept close", .confirmed)),
+        (#line, try run { $0.accepts = [lost] }, (.failed(lost), "read accept close", .confirmed)),
+        // No receipt, or another key's: there is nothing to prove or to drop.
+        (#line, try run(noLease: true), (.unproven, "", .unknown)),
+        (#line, try run { $0.receiptPending = false }, (.unproven, "close", .unknown)),
+        (#line, try run { $0.reads = [.receiptMismatch] }, (.unproven, "read close", .unknown)),
+        // This key's receipt that shows no outcome is rejected.
+        (#line, try run(proves: false), (.unproven, "read reject close", .unknown)),
+        (#line, try run { $0.receipt = receipt(key, MGT_MAILBOX_ERROR.rawValue) }, (.unproven, "read reject close", .unknown)),
+        (#line, try run { $0.receipt = receipt(key, status: 1) }, (.unproven, "read reject close", .unknown)),
+        (#line, try run { $0.receipt = receipt(other) }, (.unproven, "read reject close", .unknown)),
+    ]
+    for (line, actual, expected) in cases { try require(actual == expected, line: line) }
+}
+
 private func descriptorCount() throws -> Int {
     try FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count
 }
@@ -151,6 +276,14 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         let peer = try endpoint(pid)
         if mode.hasPrefix("retained_") {
             try retained(mode, peer: peer, journal: URL(fileURLWithPath: params["journal"] as! String))
+            return WorkerReply([:])
+        }
+        if mode == "recovery_rules" {
+            try checkRecoveryRules(in: URL(fileURLWithPath: params["journal"] as! String).deletingLastPathComponent())
+            return WorkerReply([:])
+        }
+        if mode.hasPrefix("recover_") {
+            try recovered(mode, peer: peer, pid: pid, journal: URL(fileURLWithPath: params["journal"] as! String))
             return WorkerReply([:])
         }
         if mode == "mutation" || mode == "count" {

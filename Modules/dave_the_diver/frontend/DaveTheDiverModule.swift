@@ -3,6 +3,8 @@ import TrainerCore
 
 struct DaveTheDiverGameModule: TrainerGameModule {
     static let quitResetSettingsPaths = ["\(descriptor.id)/dave-settings.json"]
+    // The worker settles a lost worker's request from the game's kept mailbox receipt.
+    static let recoversLostOutcomes = true
     static let presentation = TrainerGamePresentation(
         moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns", sidebarIconIsPixelArt: true
     )

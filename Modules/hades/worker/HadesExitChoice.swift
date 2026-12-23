@@ -18,6 +18,12 @@ struct HadesExitChoice {
         func editsReward(in door: Row) -> Bool {
             reward != nil && (room == "current" || room == door["roomKind"] as? String)
         }
+
+        /// The native reward shows an immediate edit. A reservation projects a
+        /// preview only.
+        func shows(_ actual: String) -> Bool {
+            reward.map { actual == $0 || actual == $0 + "RunProgress" } ?? false
+        }
     }
 
     /// Duplicate door or lease tokens make the entire receipt ambiguous, even
@@ -54,7 +60,7 @@ struct HadesExitChoice {
         before = doors
         switch action {
         case .applyWorldExit:
-            let leaseToken = Data(("exit:" + requestID).utf8)
+            let leaseToken = Self.token(requestID)
             guard doors.leases[doorToken] == nil, !doors.tokens.contains(leaseToken) else { throw stale }
             guard let room = params["room"] as? String,
                   ["current", "combat", "story", "shop", "reprieve", "miniboss"].contains(room) else { throw invalid }
@@ -106,9 +112,21 @@ struct HadesExitChoice {
             guard let cancelled = before.leases[doorToken], !after.tokens.contains(cancelled.token) else { return false }
             return cancelled.editsReward(in: prior) || actual == prior["reward"] as? String
         }
-        if let reward = expected.reward, expected.editsReward(in: prior) {
-            return actual == reward || actual == reward + "RunProgress"
-        }
+        if expected.editsReward(in: prior) { return expected.shows(actual) }
         return actual == prior["reward"] as? String
     }
+
+    private static func token(_ requestID: String) -> Data { Data(("exit:" + requestID).utf8) }
+
+    /// Whether some door carries this request's choice, for a worker that did
+    /// not see the doors before it.
+    static func applied(_ world: Row, requestID: String) -> Bool {
+        guard let doors = Doors(world), let (key, lease) = doors.leases.first(where: { $0.value.token == token(requestID) }),
+              let door = doors.rows[key], let actual = door["reward"] as? String else { return false }
+        return !lease.editsReward(in: door) || lease.shows(actual)
+    }
+
+    /// Whether the doors are unambiguous. A cancelled lease leaves nothing
+    /// else to compare.
+    static func readable(_ world: Row) -> Bool { Doors(world) != nil }
 }

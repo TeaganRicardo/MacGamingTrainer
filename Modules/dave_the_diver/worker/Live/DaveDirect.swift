@@ -201,6 +201,26 @@ final class DaveDirect {
     func ping() throws -> MailboxReply? {
         try endpoint?.ping()
     }
+
+    private func makeEndpoint(_ target: BackendTarget) throws -> MailboxEndpoint {
+        let lifetime = target.lifetime
+        return try MailboxEndpoint(
+            tag: "dave", pid: lifetime.pid, game: uuid,
+            helperFile: helper,
+            cpu: CPU_TYPE_ARM64, isCurrent: {
+                guard ProcessLifetime.identify(lifetime.pid)?.same(lifetime) == true,
+                      let path = TrainerTargetExecutable.path(for: lifetime.pid) else { return false }
+                return TrainerTargetExecutable(path).url == target.executable.url
+            }
+        )
+    }
+
+    /// The running, verified game, whether or not its mailbox answers.
+    func running() throws -> BackendTarget? { try probe.locate(verifyBuild: verify) }
+
+    func recoveryLease(_ target: BackendTarget) throws -> (any RetainedReceiptLease)? {
+        try makeEndpoint(target).recoveryLease()
+    }
     #endif
 
     func locate() throws -> BackendTarget? {
@@ -213,17 +233,10 @@ final class DaveDirect {
         verified = lifetime
         observedPID = lifetime.pid
         state = .verified
-        let endpoint = try MailboxEndpoint(
-            tag: "dave", pid: lifetime.pid, game: uuid,
-            helperFile: helper,
-            cpu: CPU_TYPE_ARM64, isCurrent: {
-                guard ProcessLifetime.identify(lifetime.pid)?.same(lifetime) == true,
-                      let path = TrainerTargetExecutable.path(for: lifetime.pid) else { return false }
-                return TrainerTargetExecutable(path).url == target.executable.url
-            }
-        )
+        let endpoint = try makeEndpoint(target)
         if let ping = try endpoint.ping() {
-            guard !ping.tainted else { state = .restart; return target }
+            // A kept receipt that recovery did not settle blocks every command.
+            guard !ping.tainted, !ping.receiptPending else { state = .restart; return target }
             guard ping.ready else { return nil }
             self.endpoint = endpoint
             isWarmReady = true
@@ -255,6 +268,14 @@ final class DaveDirect {
         #endif
     }
 
+    var nextReceiptKey: MailboxRetainedKey? {
+        #if canImport(Darwin)
+        mailbox?.nextReceiptKey
+        #else
+        nil
+        #endif
+    }
+
     func close() {
         #if canImport(Darwin)
         try? mailbox?.close()
@@ -265,10 +286,16 @@ final class DaveDirect {
     func exchange<Result>(_ frame: [UInt8], decode: ([UInt32]) throws -> Result) throws -> Result {
         #if canImport(Darwin)
         guard let mailbox else { throw DaveLive.unavailable }
-        let reply = try mailbox.execute(
-            timeout: 2, classifyError: { _, reason in .unknown(reason) },
-            packet: { _ in Data(frame) }
-        )
+        let reply: MailboxCommandReply
+        do {
+            reply = try mailbox.execute(
+                timeout: 2, classifyError: { _, reason in .unknown(reason) },
+                packet: { _ in Data(frame) }
+            )
+        } catch MailboxFailure.restartRequired {
+            // Nothing was sent: the game still keeps a lost worker's receipt.
+            throw DaveLive.unknown
+        }
         let result = try decode(JSONDecoder().decode([UInt32].self, from: Data(reply.text.utf8)))
         try mailbox.acknowledge(reply.ticket)
         return result

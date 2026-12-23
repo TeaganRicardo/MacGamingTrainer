@@ -88,6 +88,48 @@ for raw in sys.stdin:
 '''
 
 
+# Exits while a trusted request is in flight, and answers the Host's outcome
+# recovery as the scratch "mode" file says. Every request is logged in order.
+OUTCOME_WORKER = r'''
+import argparse, json, os, sys, time
+from pathlib import Path
+p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.parse_args()
+scratch = Path(os.environ['MGT_OUTCOME_SCRATCH'])
+
+def reply(req, **fields):
+    print(json.dumps({'type':'result', 'id':req['id'], 'protocolVersion':6, 'moduleProtocolVersion':5,
+                      'gameID':args.game, **fields}), flush=True)
+
+for raw in sys.stdin:
+    req = json.loads(raw)
+    command = req.get('command', '')
+    with (scratch / 'commands.jsonl').open('a', encoding='utf-8') as log:
+        log.write(json.dumps({'id': req['id'], 'command': command, 'params': req.get('params', {})}) + '\n')
+    if command == 'mutate-then-exit':
+        sys.exit(7)
+    if command == 'core.runtime.recover_outcome':
+        mode = (scratch / 'mode').read_text(encoding='utf-8').strip()
+        if mode == 'crash':
+            sys.exit(9)
+        if mode == 'waiting-once':
+            (scratch / 'mode').write_text('settle', encoding='utf-8')
+            reply(req, ok=False, error={'code': 'waiting', 'presentation': 'fixture.waiting'})
+            continue
+        if mode == 'hold':
+            (scratch / 'holding').touch()
+            deadline = time.monotonic() + 10
+            while not (scratch / 'release').exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            mode = 'settle'
+        requested = req['params']['requestId']
+        echoed = 'another-request' if mode == 'other-request' else requested
+        reply(req, ok=True, result={'requestId': echoed, 'settled': mode != 'refuse'},
+              targetScope={'kind': 'independent'})
+        continue
+    reply(req, ok=True, result={'command': command})
+'''
+
+
 class BackendHostLifecycle(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -179,6 +221,50 @@ class BackendHostLifecycle(unittest.TestCase):
             for required in ('ping-after-crash', 'ping-after-timeout', 'ping-after-manual', 'independent-across-target', 'fresh-target-ping'):
                 if commands.count(required) != 1:
                     raise AssertionError(f'missing/duplicate post-recovery request {required}: {commands!r}')
+
+    def test_outcome_recovery(self):
+        with tempfile.TemporaryDirectory(prefix="mgt-outcome-recovery-") as root:
+            scratch = Path(root)
+            worker = scratch / "worker.py"
+            worker.write_text(OUTCOME_WORKER, encoding="utf-8")
+            env = dict(os.environ, MGT_OUTCOME_SCRATCH=str(scratch), MGT_DEV8_PYTHON=self.python)
+            self.run_case(["outcome", worker, scratch], "backend_outcome_recovery_ok", env=env, timeout=90)
+            rows = [json.loads(line) for line in (scratch / "commands.jsonl").read_text(encoding="utf-8").splitlines()]
+            lost = [row for row in rows if row["command"] == "mutate-then-exit"]
+            self.assertEqual([row["params"]["case"] for row in lost],
+                             ["proven", "other", "refused", "waiting", "replaced", "crashed"], rows)
+            # Each lost request is asked about by its own ID, and never sent again.
+            expected = {"proven": 1, "other": 1, "refused": 1, "waiting": 2, "replaced": 1, "crashed": 1}
+            for index, row in enumerate(rows):
+                if row["command"] != "mutate-then-exit":
+                    continue
+                following = []
+                for later in rows[index + 1:]:
+                    if later["command"] == "mutate-then-exit":
+                        break
+                    following.append(later)
+                asked = [later["params"] for later in following if later["command"] == "core.runtime.recover_outcome"]
+                self.assertEqual(asked, [{"requestId": row["id"]}] * expected[row["params"]["case"]], rows)
+            for name in ("blocked-other", "blocked-refused"):
+                self.assertNotIn(name, [row["command"] for row in rows])
+            for name in ("after-proven", "fresh-target"):
+                self.assertEqual([row["command"] for row in rows].count(name), 1, rows)
+
+    def test_outcome_recovery_needs_module_support(self):
+        with tempfile.TemporaryDirectory(prefix="mgt-outcome-unsupported-") as root:
+            scratch = Path(root)
+            worker = scratch / "worker.py"
+            worker.write_text(OUTCOME_WORKER, encoding="utf-8")
+            env = dict(os.environ, MGT_OUTCOME_SCRATCH=str(scratch), MGT_DEV8_PYTHON=self.python)
+            self.run_case(["outcome-unsupported", worker, scratch], "backend_outcome_recovery_unsupported_ok",
+                          env=env, timeout=60)
+            commands = [json.loads(line)["command"]
+                        for line in (scratch / "commands.jsonl").read_text(encoding="utf-8").splitlines()]
+            # The lost request is never resent and the restarted worker is never asked about it.
+            self.assertNotIn("core.runtime.recover_outcome", commands)
+            self.assertNotIn("blocked-unsupported", commands)
+            self.assertEqual(commands.count("mutate-then-exit"), 1, commands)
+            self.assertEqual(commands.count("probe"), 1, commands)
 
 
 if __name__ == "__main__":

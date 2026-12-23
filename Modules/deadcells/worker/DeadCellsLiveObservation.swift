@@ -40,6 +40,10 @@ struct DeadCellsLiveObservation: Equatable {
         let affixes: [String]
         let inactiveAffixes: [String]
         let compatibleAffixes: [String]
+        /// A legendary conversion also makes the item colorless and drops its quality.
+        var isLegendary: Bool {
+            affixes.contains("Legendary") && affixes.contains("Colorless") && !affixes.contains("QualityUp")
+        }
     }
 
     struct Ammunition: Equatable {
@@ -323,5 +327,72 @@ private extension DeadCellsLiveFieldKind {
         case .number: return .number
         case .boolean: return .boolean
         }
+    }
+}
+
+extension DeadCellsLiveObservation {
+    /// The outcomes with which the overlay refuses an action, and their messages.
+    static let refusals: [String: String] = [
+        "stale_item": "staleItem", "stale_profile": "staleProfile", "stale_scene": "staleScene",
+        "blocked": "actionUnavailable", "exit_unavailable": "exitUnavailable",
+        "scroll_unavailable": "scrollUnavailable", "shop_unavailable": "shopUnavailable",
+        "shop_restock_unavailable": "shopRestockUnavailable", "outfit_unavailable": "outfitUnavailable",
+        "head_unavailable": "headUnavailable",
+    ]
+
+    /// Whether the overlay finished a plain value write. The values it reports
+    /// say whether the game kept the change.
+    var isPlainWrite: Bool { outcome == "blocked" || outcome == "-" }
+
+    /// Whether an "ok" receipt has what every successful `method` reports, no
+    /// matter which target or value was asked for.
+    func reportsSuccess(of method: String) -> Bool {
+        switch method {
+        case "live_complete_collector":
+            guard let collectorSelection else { return false }
+            return collectorSelection.unlocked && collectorSelection.investedCells == 0
+                && detail == collectorSelection.id
+        case "live_refresh_shop": return shopReroll != nil
+        case "live_restock_shop": return ["1", "2", "3"].contains(detail)
+        case "live_spawn_equipment":
+            return spawnedItem != nil && spawnedLevel != nil && ["0", "1", "2", "3"].contains(detail)
+        case "live_make_legendary": return loadout.contains(where: \.isLegendary)
+        case "live_grant_rune": return permanentRunes.grants.contains { $0.owned && $0.active }
+        case "live_outfit", "live_head": return wardrobeWitness != nil
+        default: return true
+        }
+    }
+
+    /// The merchant's previous and remaining rerolls, as a refresh reports them.
+    var shopReroll: (previous: Int, remaining: Int)? {
+        let parts = detail.split(separator: ",", omittingEmptySubsequences: false).map { Int($0) }
+        guard parts.count == 2, let previous = parts[0], let remaining = parts[1] else { return nil }
+        return (previous, remaining)
+    }
+
+    /// The record to journal for a lost worker's command, or nil when its
+    /// receipt does not show how the command ended. "-" names no outcome, so it
+    /// proves no action.
+    static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String,
+                                      sequence: UInt64) -> [String: Any]? {
+        guard let text = String(validating: bytes, as: UTF8.self),
+              let receipt = DeadCellsLiveReceipt(text, sequence: sequence),
+              let observation = DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: sequence) else { return nil }
+        let action = observation.outcome == "ok" ? observation.reportsSuccess(of: method)
+            : refusals[observation.outcome] != nil
+        let shown: Bool
+        switch method {
+        case "live_disable": shown = observation.isPlainWrite && observation.detail == "-"
+        // Ammunition is an action; every other recoverable field is a plain write.
+        case "live_set": shown = observation.isPlainWrite ? observation.detail == "-" : action
+        // Discovering one blueprint reports its ID, listing them reports them all.
+        case "live_blueprint_discovery" where observation.outcome == "ok":
+            let found = detailIdentifiers(observation.detail)
+            shown = !found.isEmpty && found.allSatisfy(DeadCellsLiveFields.discoverableBlueprints.contains)
+        default: shown = action
+        }
+        guard shown else { return nil }
+        return ["method": method, "requestId": requestID, "ackSequence": sequence, "runId": observation.runID,
+                "outcome": observation.outcome]
     }
 }
