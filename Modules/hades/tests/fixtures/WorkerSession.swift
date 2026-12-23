@@ -21,7 +21,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
     let home = HadesWorkerRuntime.home
     private var clockScenario: Bool { home.lastPathComponent == "clock-readback" }
     private var clockExit: Bool { home.lastPathComponent.hasPrefix("clock-exit-") }
-    private var speed = 1.0
+    private lazy var speed = home.lastPathComponent == "clock-exit-refused" ? 2.5 : 1.0
     private var invincible = false
 
     init(_ owner: ProcessLifetime) { self.owner = owner }
@@ -151,6 +151,10 @@ private final class OwnedMailbox: HadesDirectMailbox {
 
     func setSpeed(_ value: Double, journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double {
         if clockExit {
+            if value != 1 && home.lastPathComponent == "clock-exit-refused" {
+                try HadesWorkerRuntime.record("claim-refused")
+                throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
+            }
             if value == 1 && home.lastPathComponent == "clock-exit-interrupted" {
                 // End only this disposable test worker before it confirms the reset.
                 try HadesWorkerRuntime.record("interrupted")

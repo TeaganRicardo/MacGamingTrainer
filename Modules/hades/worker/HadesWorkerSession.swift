@@ -135,10 +135,11 @@ final class HadesWorkerSession {
             // A changed speed belongs to the lease that wrote it, and the game
             // resets it only for that lease's worker. Write a matching speed
             // too, so this lease owns the reset if its worker exits.
+            // Until that write succeeds, close still resets the speed seen here.
+            resetSpeedOnClose = value != 1
             if desired != 1 || abs(value - 1) > 1e-6 {
                 return try setSpeed(desired, deadline: deadline)
             }
-            resetSpeedOnClose = value != 1
         }
         return sample
     }
