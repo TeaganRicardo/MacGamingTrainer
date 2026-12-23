@@ -563,6 +563,21 @@ def unknown(session, worker):
         assert session.line() == "bootstrapped"
 
 
+def bundled(root, target, worker):
+    """A player can wrap the bare game in an app bundle. Its libraries are linked there; hlboot.dat stays in the
+    game's folder."""
+    program = target.parent / "Dead Cells.app/Contents/MacOS" / target.name
+    program.parent.mkdir(parents=True)
+    shutil.copy2(target, program)
+    (program.parent / "libSDL2-2.0.0.dylib").symlink_to("../../../libSDL2-2.0.0.dylib")
+    session = Session(root, program)
+    with session, session.start(worker) as first:
+        session.read(first, money=606)
+        assert session.line() == "bootstrapped"
+        assert session.line().split()[0] == "connected" and session.line() == "delivered 1"
+        session.assert_running()
+
+
 def run(root, target, worker):
     report = {}
     session = Session(root.resolve(), target)
@@ -572,5 +587,6 @@ def run(root, target, worker):
         journey(session, worker, report)
     with session:
         live_test(session, worker, report)
+    bundled(session.root, target, worker)
     unknown(session, worker)
     return report

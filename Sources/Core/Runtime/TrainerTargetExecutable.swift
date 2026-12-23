@@ -20,6 +20,10 @@ struct TrainerTargetExecutable {
             && root.pathExtension == "app" ? root : nil
     }
 
+    /// The folder the game is installed in: the program's own, or the one that
+    /// holds its app bundle.
+    var folder: URL { (bundle ?? url).deletingLastPathComponent() }
+
     static func path(for pid: pid_t) -> String? {
         #if canImport(Darwin)
         var buffer = [CChar](repeating: 0, count: 4096)
@@ -38,7 +42,11 @@ struct TrainerTargetExecutable {
     }
 
     func matches(suffix: String, bundleID: String, processName: String = "", presenceOnly: Bool = false) -> Bool {
-        if !suffix.isEmpty && !url.path.hasSuffix("/" + suffix) { return false }
+        if !suffix.isEmpty {
+            // A bare game program can be wrapped in an app bundle where it was installed.
+            let unwrapped = folder.appendingPathComponent(url.lastPathComponent)
+            guard [url, unwrapped].contains(where: { $0.path.hasSuffix("/" + suffix) }) else { return false }
+        }
         guard !bundleID.isEmpty else { return !suffix.isEmpty }
         let info = bundleInfo()
         let actual = (info?["CFBundleIdentifier"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
