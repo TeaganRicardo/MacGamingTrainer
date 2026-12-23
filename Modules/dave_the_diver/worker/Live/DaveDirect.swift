@@ -11,6 +11,10 @@ final class DaveDirect {
     enum State: String { case absent, unsupported, incompatible, verified, ready, restart }
     enum PreparationState: String { case missing, stock, prepared, repair, conflict }
 
+    /// The game never started this packet: a loading game answers nothing for
+    /// a while. Core withdrew it, so nothing is unknown and the lease stays good.
+    struct NotStarted: Error { let targetLost: Bool }
+
     private let probe: BackendTargetProbe
     private let uuid: UUID
     private let hash: String
@@ -292,6 +296,8 @@ final class DaveDirect {
                 timeout: 2, classifyError: { _, reason in .unknown(reason) },
                 packet: { _ in Data(frame) }
             )
+        } catch MailboxFailure.notStarted(let targetLost) {
+            throw NotStarted(targetLost: targetLost)
         } catch MailboxFailure.restartRequired {
             // Nothing was sent: the game still keeps a lost worker's receipt.
             throw DaveLive.unknown
