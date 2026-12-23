@@ -87,6 +87,8 @@ static NativeQueryInstaller cached_query_installer;
 static char registry_key;
 
 #define MGT_MAILBOX_IMAGE_NAME "Hades"
+/* A successful Lua receipt can be proven by a new worker's journal. */
+#define MGT_MAILBOX_RETAINS_RECEIPT 1
 #include "MailboxConsumer.h"
 
 /* The helper stays loaded for process lifetime. The trampoline uses code
@@ -225,6 +227,24 @@ static int installHook(uintptr_t base, char *output, size_t capacity) {
 /* Only a changed Lua generation proves that a Hades II request never ran. */
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
     return status == GENERATION_CHANGED;
+}
+
+static int containsMarker(const unsigned char *bytes, size_t length, const char *marker) {
+    size_t size = strlen(marker);
+    for (size_t offset = 0; length >= size && offset <= length - size; ++offset)
+        if (memcmp(bytes + offset, marker, size) == 0) return 1;
+    return 0;
+}
+
+/* Only a clean Lua string receipt is definite. Hades II reports an unknown
+ * or restart-required outcome anywhere in the text: error() prefixes the
+ * chunk position, and some handlers return the marker as a value. */
+static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
+                                       const unsigned char *result, size_t length) {
+    return outcome == MGT_MAILBOX_SUCCESS && status == 0
+        && (result != NULL || length == 0)
+        && !containsMarker(result, length, "MGT_OUTCOME_UNKNOWN:")
+        && !containsMarker(result, length, "MGT_RESIDENT_RESTART_REQUIRED:");
 }
 
 static int writeRegistryToken(lua_State *state) {

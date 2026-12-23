@@ -52,6 +52,8 @@ static void freshProcess(void) {
     if (fixture_state) lua_close(fixture_state);
     memset(&active_lease, 0, sizeof(active_lease));
     process_tainted = 0;
+    receipt_pending = 0;
+    memset(&retained_receipt, 0, sizeof(retained_receipt));
     in_pump = installing = fail_growth = query_status = 0;
     fixture_main_thread = 1;
     fixture_state = lua_newstate(allocateLua, NULL);
@@ -266,16 +268,197 @@ static void testLeaseRecovery(void) {
     receipt(MGT_MAILBOX_SUCCESS, 0, output, sizeof(output));
     assert(canRetireLease(output, sizeof(output)) == INSTALL_FAILURE && !process_tainted);
     mgt_mailbox_close(active_lease.slot, active_lease.hi, active_lease.lo);
-    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
-    /* Even acknowledging later cannot erase process-level uncertainty. */
-    acknowledge();
-    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED);
+    /* A definite receipt is kept for proof rather than erased or trusted. */
+    assert(canRetireLease(output, sizeof(output)) == 0 && !process_tainted && receipt_pending);
 
     freshProcess();
     submit("error('ordinary Lua failure')"); mgtCommandMailboxPump();
     receipt(MGT_MAILBOX_ERROR, LUA_ERRRUN, output, sizeof(output));
     mgt_mailbox_close(active_lease.slot, active_lease.hi, active_lease.lo);
     assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
+}
+
+static MGTMailboxRdvRetainedKey currentKey(void) {
+    return (MGTMailboxRdvRetainedKey){ active_lease.hi, active_lease.lo, active_lease.slot->sequence };
+}
+
+/* What a successful installation does after canRetireLease: a new slot and
+ * Lua registry generation become the active lease of a live producer. */
+static void installLease(void) {
+    char output[256];
+    assert(canRetireLease(output, sizeof(output)) == 0);
+    MGTMailboxSlot *slot = calloc(1, sizeof(*slot));
+    assert(slot && mgt_mailbox_init(slot, 0x1234, ++generation,
+                                    (uint32_t)getpid(), (uint32_t)getpid()) == MGT_MAILBOX_OK);
+    free(active_lease.slot);
+    active_lease = (MailboxLease){ slot, fixture_state, 0x1234, generation, queryInstaller };
+    assert(bindGeneration(&active_lease) == LUA_OK);
+    query_calls = 0;
+}
+
+static int resolveAs(uint32_t peer, uint64_t hi, uint64_t lo, uint32_t subop,
+                     const MGTMailboxRdvRetainedKey *key, int descriptor, uint32_t *length) {
+    char output[256];
+    return mgtMailboxResolveRetained(peer, hi, lo, subop, key, descriptor, length, output, sizeof(output));
+}
+
+static int resolve(uint32_t subop, MGTMailboxRdvRetainedKey key, int descriptor, uint32_t *length) {
+    return resolveAs((uint32_t)getpid(), active_lease.hi, active_lease.lo, subop, &key, descriptor, length);
+}
+
+static int privateFile(void) {
+    char path[] = "/tmp/mgt-retained-XXXXXX";
+    int descriptor = mkstemp(path);
+    assert(descriptor >= 0 && unlink(path) == 0);
+    return descriptor;
+}
+
+/* Leave a SUCCESS receipt unread and unacknowledged, then lose its producer. */
+static MGTMailboxRdvRetainedKey completeAndLoseProducer(const char *source) {
+    submit(source);
+    mgtCommandMailboxPump();
+    assert(mgt_mailbox_state(active_lease.slot) == MGT_MAILBOX_COMPLETE);
+    MGTMailboxRdvRetainedKey key = currentKey();
+    active_lease.slot->producer_pid = (uint32_t)exitedProducer();
+    return key;
+}
+
+static void testRetainedReceipt(void) {
+    char output[256];
+    freshProcess();
+    MGTMailboxRdvRetainedKey key = completeAndLoseProducer("marker = 1; return 'definite receipt'");
+    MGTMailboxSlot *retired = active_lease.slot;
+    assert(canRetireLease(output, sizeof(output)) == 0);
+    assert(!process_tainted && receipt_pending);
+    assert(mgt_mailbox_flags(retired) == MGT_MAILBOX_CLOSED_FLAG);
+    /* A failed installation leaves this lease active; a retry keeps the record. */
+    assert(canRetireLease(output, sizeof(output)) == 0 && receipt_pending && !process_tainted);
+    installLease();
+
+    /* The new lease is usable for proof only: its request is never claimed. */
+    submit("marker = 100; return 'after proof'");
+    for (int frame = 0; frame < 10; ++frame) mgtCommandMailboxPump();
+    assert(mgt_mailbox_state(active_lease.slot) == MGT_MAILBOX_POSTED);
+    assert(query_calls == 0 && atomic_load(&active_lease.slot->claimed_count) == 0);
+
+    /* Only the exact, nonzero key of the retired lease matches. */
+    MGTMailboxRdvRetainedKey wrong[] = {
+        { key.generation_hi ^ 1, key.generation_lo, key.sequence },
+        { key.generation_hi, key.generation_lo ^ 1, key.sequence },
+        { key.generation_hi, key.generation_lo, key.sequence + 1 },
+        { 0, 0, 0 },
+        currentKey(),
+    };
+    for (size_t index = 0; index < sizeof(wrong) / sizeof(wrong[0]); ++index)
+        for (uint32_t subop = MGT_RDV_RETAINED_READ; subop <= MGT_RDV_RETAINED_REJECT; ++subop)
+            assert(resolve(subop, wrong[index], -1, NULL) == MGT_RDV_MISMATCH);
+    assert(receipt_pending && !process_tainted);
+    /* Only the active lease's own producer may resolve it. */
+    assert(resolveAs((uint32_t)exitedProducer(), active_lease.hi, active_lease.lo,
+                     MGT_RDV_RETAINED_ACCEPT, &key, -1, NULL) == MGT_RDV_UNAUTHORIZED);
+    assert(resolveAs((uint32_t)getpid(), key.generation_hi, key.generation_lo,
+                     MGT_RDV_RETAINED_ACCEPT, &key, -1, NULL) == MGT_RDV_UNAUTHORIZED);
+    assert(resolveAs((uint32_t)getpid(), active_lease.hi, active_lease.lo,
+                     MGT_RDV_RETAINED_ACCEPT, NULL, -1, NULL) == MGT_RDV_MISMATCH);
+    assert(resolve(9, key, -1, NULL) == INSTALL_FAILURE);
+    assert(receipt_pending && !process_tainted);
+
+    /* READ copies the game's own record and changes nothing. */
+    int descriptor = privateFile();
+    assert(fchmod(descriptor, 0644) == 0);
+    assert(resolve(MGT_RDV_RETAINED_READ, key, descriptor, NULL) == INSTALL_FAILURE);
+    assert(fchmod(descriptor, 0600) == 0);
+    uint32_t length = 0;
+    assert(resolve(MGT_RDV_RETAINED_READ, key, descriptor, &length) == 0);
+    assert(length == strlen("definite receipt") && receipt_pending);
+    MGTMailboxRdvRetainedHeader header;
+    char bytes[64] = {0};
+    assert(pread(descriptor, &header, sizeof(header), 0) == (ssize_t)sizeof(header));
+    assert(pread(descriptor, bytes, sizeof(bytes), sizeof(header)) == (ssize_t)length);
+    close(descriptor);
+    assert(header.magic == MGT_RDV_RETAINED_MAGIC && header.version == MGT_RDV_RETAINED_VERSION);
+    assert(header.generation_hi == key.generation_hi && header.generation_lo == key.generation_lo);
+    assert(header.sequence == key.sequence && header.outcome == MGT_MAILBOX_SUCCESS);
+    assert(header.status == 0 && header.length == length && header.reserved == 0);
+    assert(strcmp(bytes, "definite receipt") == 0);
+
+    /* ACCEPT clears the record; the waiting request then runs exactly once. */
+    assert(resolve(MGT_RDV_RETAINED_ACCEPT, key, -1, NULL) == 0);
+    assert(!receipt_pending && !process_tainted && retained_receipt.length == 0);
+    assert(resolve(MGT_RDV_RETAINED_ACCEPT, key, -1, NULL) == INSTALL_FAILURE);
+    mgtCommandMailboxPump();
+    receipt(MGT_MAILBOX_SUCCESS, 0, output, sizeof(output));
+    assert(strcmp(output, "after proof") == 0 && query_calls == 1);
+    lua_getglobal(fixture_state, "marker");
+    assert(lua_tointeger(fixture_state, -1) == 100); lua_pop(fixture_state, 1);
+    acknowledge();
+
+    /* A record survives an intervening lease that ran nothing. */
+    freshProcess();
+    key = completeAndLoseProducer("return 'kept across leases'");
+    installLease();
+    active_lease.slot->producer_pid = (uint32_t)exitedProducer();
+    installLease();
+    assert(receipt_pending && !process_tainted && retained_receipt.sequence == key.sequence);
+    assert(resolve(MGT_RDV_RETAINED_READ, key, -1, NULL) == INSTALL_FAILURE);
+    assert(resolve(MGT_RDV_RETAINED_ACCEPT, key, -1, NULL) == 0 && !receipt_pending);
+
+    /* REJECT leaves the outcome unknown for the rest of this process. */
+    freshProcess();
+    key = completeAndLoseProducer("return 'not in my journal'");
+    installLease();
+    assert(resolve(MGT_RDV_RETAINED_REJECT, key, -1, NULL) == 0);
+    assert(process_tainted && !receipt_pending && retained_receipt.sequence == 0);
+    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED);
+    assert(resolve(MGT_RDV_RETAINED_ACCEPT, key, -1, NULL) == INSTALL_RESTART_REQUIRED);
+}
+
+/* Receipts that are not a clean SUCCESS still require a restart. */
+static void testIndefiniteReceiptsTaint(void) {
+    static const char *sources[] = {
+        "error('MGT_OUTCOME_UNKNOWN: prefixed by Lua with its chunk position')",
+        "error('MGT_OUTCOME_UNKNOWN: raised without a position', 0)",
+        "return 'MGT_OUTCOME_UNKNOWN: returned as a value; do not retry'",
+        "return 'action: MGT_OUTCOME_UNKNOWN: inside the text'",
+        "return 'cleanup MGT_RESIDENT_RESTART_REQUIRED: inside the text'",
+        "error('a plain classified Lua error')",
+    };
+    char output[256];
+    for (size_t index = 0; index < sizeof(sources) / sizeof(sources[0]); ++index) {
+        freshProcess();
+        completeAndLoseProducer(sources[index]);
+        assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED);
+        assert(process_tainted && !receipt_pending && retained_receipt.length == 0);
+    }
+    /* Lua's position prefix is really there, so a prefix-only check would miss it. */
+    freshProcess();
+    submit("error('MGT_OUTCOME_UNKNOWN: x')"); mgtCommandMailboxPump();
+    receipt(MGT_MAILBOX_ERROR, LUA_ERRRUN, output, sizeof(output));
+    assert(strncmp(output, "[string ", 8) == 0 && strstr(output, "]:1: MGT_OUTCOME_UNKNOWN: x"));
+
+    /* An unknown outcome poisons its lease and is never retained. */
+    freshProcess();
+    completeAndLoseProducer("return 123");
+    process_tainted = 0;
+    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
+    assert(!receipt_pending);
+
+    /* A poisoned lease is never retained, even with a clean receipt. */
+    freshProcess();
+    completeAndLoseProducer("return 'clean but poisoned'");
+    mgt_mailbox_poison(active_lease.slot, active_lease.hi, active_lease.lo);
+    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
+    assert(!receipt_pending);
+
+    const unsigned char clean[] = "ok";
+    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, clean, 2) == 1);
+    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, NULL, 0) == 1);
+    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 1, clean, 2) == 0);
+    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_UNKNOWN, 0, clean, 2) == 0);
+    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_ERROR, 2, clean, 2) == 0);
+    const unsigned char tail[] = "xxMGT_OUTCOME_UNKNOWN:";
+    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, tail, sizeof(tail) - 1) == 0);
+    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, tail, sizeof(tail) - 2) == 1);
 }
 
 static void testProtectedRegistryAllocation(void) {
@@ -298,9 +481,11 @@ int main(void) {
     testGeneration();
     testErrorsAndBounds();
     testLeaseRecovery();
+    testRetainedReceipt();
+    testIndefiniteReceiptsTaint();
     testProtectedRegistryAllocation();
     free(active_lease.slot); active_lease.slot = NULL;
     lua_close(fixture_state); fixture_state = NULL;
-    puts("mailbox_runtime_ok: idle/main-thread/clock, actual queue/execution timing, exactly-once claim, Lua stack/errors/bounds, registry generation/OOM, producer death, unacknowledged lease");
+    puts("mailbox_runtime_ok: idle/main-thread/clock, actual queue/execution timing, exactly-once claim, Lua stack/errors/bounds, registry generation/OOM, producer death, unacknowledged lease, retained receipt proof/reject/taint");
     return 0;
 }
