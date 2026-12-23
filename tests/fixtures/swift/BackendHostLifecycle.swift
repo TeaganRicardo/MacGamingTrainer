@@ -796,6 +796,101 @@ private func checkSessionRecovery(args: [String]) throws {
     print("backend_session_recovery_ok")
 }
 
+// A trusted request lost with its worker fences its target. The restarted
+// worker is asked once to prove that request's outcome; it is never resent.
+// Only a settled reply that echoes the same request ID, on the same target
+// lifetime, lifts the fence.
+@MainActor
+private func checkOutcomeRecovery(args: [String]) throws {
+    if args.count != 3 { fail("expected worker and scratch paths") }
+    let scratch = URL(fileURLWithPath: args[2], isDirectory: true)
+    let mode = scratch.appendingPathComponent("mode")
+    let descriptor = GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5)
+    let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+        executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
+        argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
+    var hostLogs: [String] = []
+    try session.start(descriptor: descriptor, backendScriptURL: URL(fileURLWithPath: args[1]),
+                      applyPayload: { _ in }, resetGameState: {}, log: { hostLogs.append($0) })
+
+    func lose(_ name: String, recovery: String, before: (() -> Void)? = nil) {
+        let logged = hostLogs.count
+        var done: Bool?
+        session.send("mutate-then-exit", params: ["case": name], operation: name, timeout: requestTimeout,
+                     completion: { done = $0 })
+        before?()
+        let settled = waitUntil(waitBudget * 2) {
+            done != nil && hostLogs.dropFirst(logged).contains { $0.hasPrefix("Outcome recovery") && $0.contains(recovery) }
+                && session.currentStatus.backendAvailable && !session.currentStatus.busy
+        }
+        if !settled || done != false { fail("\(name): the lost request or its recovery did not settle: \(hostLogs)") }
+    }
+    /// Whether trusted work for the target was sent, and whether it succeeded.
+    func trusted(_ name: String) -> (started: Bool, ok: Bool) {
+        var done: Bool?
+        var started = false
+        session.send(name, operation: name, started: { started = true }, completion: { done = $0 })
+        if !waitUntil(waitBudget, { done != nil }) { fail("\(name) did not settle") }
+        return (started, done == true)
+    }
+    func fenced(_ name: String) {
+        let status = session.currentStatus
+        if !status.requiresTargetRestart || status.errorCode != "outcome_unknown" {
+            fail("\(name): an unproven outcome released its target: \(status)")
+        }
+        let blocked = trusted("blocked-\(name)")
+        if blocked.started || blocked.ok { fail("\(name): trusted work crossed an unproven outcome") }
+        session.targetLifetimeChanged()
+    }
+
+    // The worker proves the lost request: the fence lifts with no target restart.
+    try Data("settle".utf8).write(to: mode)
+    lose("proven", recovery: "proved")
+    if session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil {
+        fail("a proven receipt did not lift its fence: \(session.currentStatus)")
+    }
+    let afterProven = trusted("after-proven")
+    if !afterProven.started || !afterProven.ok { fail("trusted work stayed blocked after a proven receipt") }
+
+    // A settled reply for another request ID, or no proof, keeps the fence.
+    try Data("other-request".utf8).write(to: mode)
+    lose("other", recovery: "did not prove")
+    fenced("other")
+    try Data("refuse".utf8).write(to: mode)
+    lose("refused", recovery: "did not prove")
+    fenced("refused")
+
+    // A worker still waiting for the game is asked again, briefly, for the same request.
+    try Data("waiting-once".utf8).write(to: mode)
+    lose("waiting", recovery: "proved")
+    if session.currentStatus.requiresTargetRestart { fail("a retried proof did not lift its fence") }
+
+    // A new target lifetime clears the fence by itself; a late proof for the old one lifts nothing.
+    try Data("hold".utf8).write(to: mode)
+    let holding = scratch.appendingPathComponent("holding")
+    let beforeReplacement = hostLogs.count
+    lose("replaced", recovery: "ended after the target changed") {
+        if !waitUntil(waitBudget * 2, { FileManager.default.fileExists(atPath: holding.path) }) {
+            fail("the recovery request never reached the worker")
+        }
+        if !session.currentStatus.requiresTargetRestart { fail("the fence lifted before any proof") }
+        session.targetLifetimeChanged()
+        if session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil {
+            fail("a new target lifetime did not clear the fence: \(session.currentStatus)")
+        }
+        try? Data().write(to: scratch.appendingPathComponent("release"))
+    }
+    if hostLogs.dropFirst(beforeReplacement).contains(where: { $0.contains("proved request") }) {
+        fail("a late proof was applied to the replacement target")
+    }
+    let fresh = trusted("fresh-target")
+    if !fresh.started || !fresh.ok { fail("the replacement target stayed blocked") }
+
+    session.stop()
+    _ = waitUntil(2.0) { !session.isStarted }
+    print("backend_outcome_recovery_ok")
+}
+
 @main
 struct BackendHostLifecycle {
     @MainActor
@@ -824,6 +919,8 @@ struct BackendHostLifecycle {
             try checkReplyCallbacks(args: args)
         case "session":
             try checkSessionRecovery(args: args)
+        case "outcome":
+            try checkOutcomeRecovery(args: args)
         default:
             fail("unknown Host lifecycle case")
         }
