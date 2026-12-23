@@ -9,6 +9,7 @@
     "daveTheDiver.error.attachDenied": "连接被拒绝。请先退出游戏，使用“准备调试签名”，再重新启动。",
     "daveTheDiver.error.integer": "请输入 {0} 至 {1} 之间的整数。",
     "daveTheDiver.error.itemKept": "游戏未改动该物品的数量。",
+    "daveTheDiver.error.notStarted": "游戏尚未执行此次操作，请在游戏就绪后重试。",
     "daveTheDiver.error.pluginConflict": "游戏文件或插件与此版本不匹配。请检查 Steam 安装和原始备份。",
     "daveTheDiver.error.range": "请输入 {0} 至 {1} 之间的数值。",
     "daveTheDiver.feature.ammo": "无限弹药",

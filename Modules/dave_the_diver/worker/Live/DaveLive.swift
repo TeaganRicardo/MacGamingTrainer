@@ -5,6 +5,7 @@ import Foundation
 final class DaveLive {
     static let unavailable = WorkerFailure("runtime_unavailable", "daveTheDiver.status.unavailable")
     static let unknown = WorkerFailure("outcome_unknown", "daveTheDiver.status.restart")
+    private static let notStarted = WorkerFailure("not_ready", "daveTheDiver.error.notStarted")
     private let direct: DaveDirect
     private let journal: RuntimeRecoveryJournal
     private let session: RuntimeTargetSession<DavePreferences, Snapshot>
@@ -116,6 +117,9 @@ final class DaveLive {
                 stage = .observation
                 try session.observe(snapshot, for: owner, verifiedReady: true)
                 return reply(pid: target.lifetime.pid, restart: !session.ready)
+            } catch let idle as DaveDirect.NotStarted where !idle.targetLost {
+                // Keep the last observation. The next scene read replaces it.
+                return reply(pid: target.lifetime.pid)
             } catch {
                 close()
                 return reply(pid: target.lifetime.pid, issue: stage)
@@ -126,6 +130,22 @@ final class DaveLive {
 
     private func exchange(_ request: Packet) throws -> Snapshot {
         try direct.exchange(request.frame) { try Snapshot($0, request: request) }
+    }
+
+    /// Withdraw the record of a packet the game never started.
+    private func exchange(_ packet: Packet, _ request: RecoveryRequest,
+                          for owner: RuntimeTargetSession<DavePreferences, Snapshot>.Binding) throws -> Snapshot {
+        do { return try exchange(packet) }
+        catch let idle as DaveDirect.NotStarted {
+            try session.complete(request, for: owner)
+            throw idle
+        }
+    }
+
+    private func refused(_ idle: DaveDirect.NotStarted) -> WorkerFailure {
+        guard idle.targetLost else { return Self.notStarted }
+        close()
+        return Self.unavailable
     }
 
     func prepare(restore: Bool) throws -> WorkerReply {
@@ -213,6 +233,9 @@ final class DaveLive {
         } catch RecoveryFailure.confirmed {
             close()
             throw Self.unknown
+        } catch let idle as DaveDirect.NotStarted {
+            close()
+            throw refused(idle)
         } catch {
             close()
             throw (error as? WorkerFailure) ?? Self.unavailable
@@ -223,11 +246,12 @@ final class DaveLive {
         guard let owner = session.binding, session.desired != DavePreferences(), session.pending else { return }
         do {
             var result: Snapshot?
-            try session.restoreIfReady(owner, method: "restore_desired") { [self] settings, _ in
-                result = try exchange(Self.settingsPacket(settings))
+            try session.restoreIfReady(owner, method: "restore_desired") { [self] settings, request in
+                result = try exchange(Self.settingsPacket(settings), request, for: owner)
             }
             if let result { try session.observe(result, for: owner, verifiedReady: true) }
-        } catch { throw Self.unknown }
+        } catch let idle as DaveDirect.NotStarted { throw idle }
+        catch { throw Self.unknown }
     }
 
     private func saveSettings(_ settings: DavePreferences) throws {
@@ -245,7 +269,8 @@ final class DaveLive {
     }
 
     func change(_ command: SelectedWorkerCommand, params: [String: Any], requestID: String) throws -> WorkerReply {
-        let settings = try session.desired.setting(command, params)
+        let previous = session.desired
+        let settings = try previous.setting(command, params)
         if let settings, session.binding == nil {
             try saveSettings(settings)
             return WorkerReply(settings.payload, target: ["kind": "independent"])
@@ -263,9 +288,15 @@ final class DaveLive {
         do {
             let request = try session.begin(owner, method: command.rawValue, requestID: requestID,
                                             receiptKey: receiptKey)
-            result = try exchange(packet)
+            result = try exchange(packet, request, for: owner)
             try session.complete(request, for: owner)
             try session.observe(result, for: owner, verifiedReady: true)
+        } catch let idle as DaveDirect.NotStarted {
+            let failure = refused(idle)
+            // The setting did not change either. A later connection must not
+            // apply it, so a failure to put it back is the one to report.
+            try saveSettings(previous)
+            throw failure
         } catch {
             close()
             throw Self.unknown
@@ -295,6 +326,9 @@ final class DaveLive {
         do {
             let counts = try direct.exchange(Packet.counts.frame) { try ItemCounts($0) }
             return WorkerReply(["items": counts.stores], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
+        } catch let idle as DaveDirect.NotStarted where !idle.targetLost {
+            // No counts yet, as for a scene read. The App asks again.
+            return reply(pid: target.lifetime.pid)
         } catch {
             close()
             throw Self.unavailable
