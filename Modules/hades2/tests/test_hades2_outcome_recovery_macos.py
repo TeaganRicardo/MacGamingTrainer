@@ -72,7 +72,8 @@ if count == 2 and tamper:
     if tamper == "requestId":
         row["requestId"] = "another-request"
     else:
-        row["ownedMailbox"][tamper] = str(int(row["ownedMailbox"][tamper]) ^ 1)
+        value = int(row["ownedMailbox"][tamper])
+        row["ownedMailbox"][tamper] = str(value + 1 if value < 2**64 - 1 else value - 1)
     journal.write_text(json.dumps(document), encoding="utf-8")
 
 worker = subprocess.Popen(sys.argv[1:])
