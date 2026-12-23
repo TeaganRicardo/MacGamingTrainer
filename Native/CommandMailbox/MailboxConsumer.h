@@ -13,8 +13,8 @@
  * MGT_MAILBOX_RUNTIME_TEST builds the consumer without Mach APIs so tests can
  * drive the pump against a real payload runtime and temporary slots.
  *
- * A module may also define MGT_MAILBOX_RETAINS_RECEIPT and the hook
- * mgtMailboxReceiptIsDefinite. Then a dead or closed producer's definite,
+ * A module with MGT_MAILBOX_HAS_CONTROL may also define
+ * MGT_MAILBOX_RETAINS_RECEIPT and the hook mgtMailboxReceiptIsDefinite. Then a dead or closed producer's definite,
  * unacknowledged receipt no longer forces a restart: the game keeps a copy,
  * lets the next lease install, and runs nothing until that lease's producer
  * names the receipt's exact key and accepts or rejects it. */
@@ -56,6 +56,11 @@ static int installing;
 static _Atomic int process_tainted = 0;
 
 #if defined(MGT_MAILBOX_RETAINS_RECEIPT)
+#if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && !defined(MGT_MAILBOX_HAS_CONTROL)
+/* Without control the only producer identity is the slot's own producer_pid,
+ * which the producer writes. Resolving a receipt needs the rendezvous peer. */
+#error "MGT_MAILBOX_RETAINS_RECEIPT requires MGT_MAILBOX_HAS_CONTROL"
+#endif
 #include "MailboxRendezvousProtocol.h"
 /* Whether a completed receipt is a definite outcome a new producer can prove
  * from its own journal. Return 1 only when it states what happened. */
@@ -73,22 +78,39 @@ static struct {
 } retained_receipt;
 static _Atomic int receipt_pending = 0;
 
+/* What the game itself last completed, recorded by finishRequest on the main
+ * thread. Retirement trusts this record, never the slot header a closed but
+ * live producer can still rewrite. Only the result bytes are copied from the
+ * slot, bounded by this length, and judged on the game's copy; copying every
+ * result at completion would add up to 256 KiB to each command. */
+static struct {
+    uint64_t generation_hi, generation_lo, sequence;
+    uint32_t outcome;
+    int32_t status;
+    uint32_t length;
+} completed_receipt;
+
 /* Keep a definite receipt from a closed or dead producer's COMPLETE slot. An
  * installation that fails after retiring keeps that lease active, so a later
  * attempt finds the same receipt already kept. */
 static int mgtMailboxRetainReceipt(const MGTMailboxSlot *slot) {
+    /* The slot's sequence is producer-writable: load it once. */
+    uint64_t sequence = *(const volatile uint64_t *)&slot->sequence;
     if (atomic_load_explicit(&receipt_pending, memory_order_acquire))
         return retained_receipt.generation_hi == active_lease.hi
             && retained_receipt.generation_lo == active_lease.lo
-            && retained_receipt.sequence == slot->sequence;
-    if (slot->result_length > MGT_MAILBOX_RESULT_CAPACITY || slot->sequence == 0
-        || (active_lease.hi == 0 && active_lease.lo == 0)) return 0;
+            && retained_receipt.sequence == sequence;
+    if (sequence == 0 || completed_receipt.sequence != sequence
+        || (active_lease.hi == 0 && active_lease.lo == 0)
+        || completed_receipt.generation_hi != active_lease.hi
+        || completed_receipt.generation_lo != active_lease.lo
+        || completed_receipt.length > MGT_MAILBOX_RESULT_CAPACITY) return 0;
     retained_receipt.generation_hi = active_lease.hi;
     retained_receipt.generation_lo = active_lease.lo;
-    retained_receipt.sequence = slot->sequence;
-    retained_receipt.outcome = slot->outcome;
-    retained_receipt.status = slot->status;
-    retained_receipt.length = slot->result_length;
+    retained_receipt.sequence = sequence;
+    retained_receipt.outcome = completed_receipt.outcome;
+    retained_receipt.status = completed_receipt.status;
+    retained_receipt.length = completed_receipt.length;
     memcpy(retained_receipt.bytes, slot->result, retained_receipt.length);
     /* Judge the game's copy, never bytes the producer can still change. */
     if (mgtMailboxReceiptIsDefinite(retained_receipt.outcome, retained_receipt.status,
@@ -266,9 +288,12 @@ static int mgtMailboxWriteAll(int descriptor, const void *bytes, size_t length, 
 /* Copy the retained receipt into the producer's private file. */
 static int mgtMailboxWriteRetained(int descriptor, char *output, size_t capacity) {
     struct stat metadata;
+    /* Unlinked and empty: the game never writes into a file with a name, such as a save. */
     if (descriptor < 0 || fstat(descriptor, &metadata) != 0 || !S_ISREG(metadata.st_mode)
-        || metadata.st_uid != getuid() || (metadata.st_mode & 0777) != 0600)
-        return failure(output, capacity, INSTALL_FAILURE, "Invalid retained receipt file ownership or mode");
+        || metadata.st_uid != getuid() || (metadata.st_mode & 0777) != 0600
+        || metadata.st_nlink != 0 || metadata.st_size != 0)
+        return failure(output, capacity, INSTALL_FAILURE,
+                       "Retained receipt file must be private, unlinked and empty");
     MGTMailboxRdvRetainedHeader header = {
         .magic = MGT_RDV_RETAINED_MAGIC, .version = MGT_RDV_RETAINED_VERSION,
         .generation_hi = retained_receipt.generation_hi, .generation_lo = retained_receipt.generation_lo,
@@ -334,12 +359,37 @@ static int mgtMailboxResolveRetained(uint32_t peer_pid, uint64_t hi, uint64_t lo
 }
 #endif
 
+/* Only a rendezvous lease's producer can resolve a retained receipt. Any other
+ * installation, such as a debugger's path install, could never unblock it. */
+__attribute__((unused)) static int mgtMailboxRefuseUnresolvableInstall(char *output, size_t capacity) {
+#if defined(MGT_MAILBOX_RETAINS_RECEIPT)
+    if (atomic_load_explicit(&receipt_pending, memory_order_acquire))
+        return failure(output, capacity, INSTALL_RESTART_REQUIRED,
+                       "A previous command receipt waits for a rendezvous producer; "
+                       "this installation cannot resolve it, so restart the game");
+#else
+    (void)output; (void)capacity;
+#endif
+    return 0;
+}
+
 static void finishRequest(MailboxLease *lease, const MGTMailboxRequest *request,
                           uint32_t outcome, int status, const char *result,
                           size_t length, uint64_t started) {
     if (outcome == MGT_MAILBOX_UNKNOWN) process_tainted = 1;
     int completed = mgt_mailbox_complete(lease->slot, lease->hi, lease->lo,
         request->sequence, outcome, status, result, length, mgt_mailbox_monotonic_ns() - started);
+#if defined(MGT_MAILBOX_RETAINS_RECEIPT)
+    memset(&completed_receipt, 0, sizeof(completed_receipt));
+    if (completed == MGT_MAILBOX_OK) {
+        completed_receipt.generation_hi = lease->hi;
+        completed_receipt.generation_lo = lease->lo;
+        completed_receipt.sequence = request->sequence;
+        completed_receipt.outcome = outcome;
+        completed_receipt.status = status;
+        completed_receipt.length = (uint32_t)length;
+    }
+#endif
     if (completed != MGT_MAILBOX_OK || (mgt_mailbox_flags(lease->slot) & MGT_MAILBOX_POISONED_FLAG)) {
         process_tainted = 1;
         mgt_mailbox_poison(lease->slot, lease->hi, lease->lo);
@@ -452,6 +502,8 @@ static int mgtMailboxMapSlotFd(int descriptor, uint64_t hi, uint64_t lo, uint32_
  * initialized for this target and never used. */
 __attribute__((unused)) static int mgtMailboxMapSlot(const char *path, uint64_t hi, uint64_t lo, MGTMailboxSlot **mapped,
                              char *output, size_t capacity) {
+    int refused = mgtMailboxRefuseUnresolvableInstall(output, capacity);
+    if (refused != 0) return refused;
     if (path == NULL || path[0] != '/' || strnlen(path, PATH_MAX) == PATH_MAX)
         return failure(output, capacity, INSTALL_FAILURE, "Invalid mailbox mapping path");
     int descriptor = open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
