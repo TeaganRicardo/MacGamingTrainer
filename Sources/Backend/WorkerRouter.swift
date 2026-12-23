@@ -87,7 +87,8 @@ final class WorkerRouter {
             if command == "hello" { result = hello }
             else {
                 result = try adapter.response(WorkerInvocation(id: id, command: command, params: params,
-                                                              saveIntegerWitness: wideIntegers))
+                                                              saveIntegerWitness: wideIntegers,
+                                                              deadline: request.deadline))
             }
             dispatched = true
             reply = try result.encode(id: id, identity: identity)

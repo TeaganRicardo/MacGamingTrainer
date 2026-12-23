@@ -20,6 +20,16 @@ private func execute(_ box: CommandMailbox, _ source: String, timeout: Double = 
     }
 }
 
+/// The game claims at once and finishes 800 ms later. Its classifier, not
+/// the transport, still decides what a late error means.
+private func slow(_ box: CommandMailbox, _ word: String, claimed: Double) throws -> MailboxCommandReply {
+    try box.execute("slow:\(word)", timeout: 0.3, claimedTimeout: claimed) { status, message in
+        if message.contains("MGT_OUTCOME_UNKNOWN:") { return .unknown(message) }
+        if status == -1000 { return .refusal(Failure.refused) }
+        return .unknown(message)
+    }
+}
+
 private func accepted(_ box: CommandMailbox, _ text: String) throws -> MailboxCommandReply {
     let response = try execute(box, text)
     try require(response.text == "echo:\(text)")
@@ -159,6 +169,35 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             return WorkerReply([:])
         }
         try require(try peer.ping()?.ready == true)
+        if mode == "fresh" {
+            let box = try CommandMailbox(peer)
+            _ = try accepted(box, "fresh")
+            try box.close()
+            return WorkerReply([:])
+        }
+        if mode.hasPrefix("slow_") {
+            let box = try CommandMailbox(peer)
+            let word = String(mode.dropFirst(5))
+            let start = mgt_mailbox_monotonic_ns()
+            do {
+                let reply = try slow(box, word, claimed: word == "overrun" ? 0.5 : 3)
+                try require(word == "success" && reply.text == "echo:success")
+                try require(mgt_mailbox_monotonic_ns() - start >= 800_000_000)
+                try box.acknowledge(reply.ticket)
+            } catch Failure.refused {
+                try require(word == "refuse")
+            } catch MailboxFailure.unknown {
+                // Past its claimed budget, or a definite unknown: never settled, never replayed.
+                try require(["unknown", "marker", "overrun"].contains(word) && box.tainted)
+                try expect(.restartRequired) { _ = try execute(box, "must-not-replay") }
+                try box.close()
+                return WorkerReply([:])
+            }
+            try require(!box.tainted)
+            _ = try accepted(box, "after")
+            try box.close()
+            return WorkerReply([:])
+        }
         if mode != "normal" {
             let box = try CommandMailbox(peer)
             if mode == "worker_loss" {
@@ -213,6 +252,14 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         replaced = false
         _ = try accepted(box, "pause")
         try expect(.notStarted(targetLost: false)) { _ = try execute(box, "cancelled", timeout: 0.01) }
+        _ = try accepted(box, "resumed")
+        // A claimed budget never delays cancelling a request the game has not claimed.
+        _ = try accepted(box, "pause")
+        let cancelling = mgt_mailbox_monotonic_ns()
+        try expect(.notStarted(targetLost: false)) {
+            _ = try box.execute("cancelled", timeout: 0.01, claimedTimeout: 3) { _, message in .unknown(message) }
+        }
+        try require(mgt_mailbox_monotonic_ns() - cancelling < 1_000_000_000)
         _ = try accepted(box, "resumed")
         let idle = clock()
         usleep(100000)
