@@ -8,6 +8,7 @@ state = {
     "baseline": "gen-1",
     "query_count": 0,
     "apply_count": 0,
+    "source_sha": "abc123",
     "staged": [],
     "fail_query": False,
     "target": {"rootId": "main", "relativePath": "Profile1.sav"},
@@ -157,7 +158,7 @@ for raw in sys.stdin:
             "workspaceId": "ws-1",
             "baselineGeneration": state["baseline"],
             "source": {"kind": "currentFile", "snapshotId": None, **source},
-            "sourceSHA256": "abc123",
+            "sourceSHA256": state["source_sha"],
             "target": params.get("target"),
             "domains": ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history", "advanced"],
             "review": review_payload(),
@@ -176,7 +177,7 @@ for raw in sys.stdin:
                 "workspaceId": "ws-1",
                 "baselineGeneration": state["baseline"],
                 "source": {"kind": "currentFile", "snapshotId": None, "rootId": "main", "relativePath": "Profile1.sav"},
-                "sourceSHA256": "abc123",
+                "sourceSHA256": state["source_sha"],
                 "target": state["target"],
                 "domains": ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history", "advanced"],
                 "review": review_payload(),
@@ -241,11 +242,16 @@ for raw in sys.stdin:
         staged_count = len(state["staged"])
         state["staged"] = []
         draft_ids = params.get("draftEntryIds", [])
+        installed = "d" * 64
+        if state["target"]["relativePath"] == "Profile1.sav":
+            state["source_sha"] = installed
+        else:
+            installed = "f" * 64
         result = {
             "baselineGeneration": state["baseline"],
             "applied": True,
             "verified": True,
-            "installedSHA256": "def456",
+            "installedSHA256": installed,
             "source": {"kind": "currentFile", "snapshotId": None, "rootId": "main", "relativePath": "Profile1.sav"},
             "hot": pathlib.Path(__file__).with_suffix(".running").exists(),
             "runtimeReloaded": False,
@@ -888,11 +894,14 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
               && namedNativeControl(root, role: "AXStaticText", name: expectedDisk) != nil
               && namedNativeControl(root, role: "AXStaticText", name: expectedRecovery) != nil,
               "rich apply receipt lines missing")
-        let receiptSHALines = nativeAccessibilityControls(root).filter {
-            ($0.label ?? "").contains("def456") || ($0.text ?? "").contains("def456")
+        let installedDigest = String(repeating: "d", count: 64)
+        check(editor.sourceSHA256 == installedDigest, "header kept the digest from before Apply")
+        let installedSHALines = nativeAccessibilityControls(root).filter {
+            ($0.label ?? "").contains(installedDigest) || ($0.text ?? "").contains(installedDigest)
         }
-        check(receiptSHALines.isEmpty,
-              "receipt still rendered raw installed SHA-256 instead of rich summary: \(receiptSHALines.count)")
+        check(installedSHALines.count == 1
+              && namedNativeControl(root, role: "AXStaticText", name: "SHA-256 · " + installedDigest) != nil,
+              "installed SHA-256 must appear in the header only, not in the receipt: \(installedSHALines.count)")
 
         wait("post-apply query settled") { !editor.busy && !editor.queryLoading }
         guard let switchForSecondApply = namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch"),
@@ -1001,6 +1010,10 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         check(editor.receipt?.target.id == "main/Profile2.sav" && reviewedChanges == 1
               && editor.receipt?.changeCount == 1 && !hiddenStage && !toggleWasEnabled,
               "target change: enabled toggle=\(toggleWasEnabled), queued Stage=\(hiddenStage), reviewed=\(reviewedChanges), applied=\(String(describing: editor.receipt?.changeCount))")
+
+        check(editor.receipt?.installedSHA256 == String(repeating: "f", count: 64)
+              && editor.sourceSHA256 == installedDigest,
+              "Apply to another file changed the source digest")
 
         wait("post-Apply page settled") { !editor.busy && !editor.queryLoading && editor.canEditRows }
         // A read submitted while Retarget is in flight belongs to the old

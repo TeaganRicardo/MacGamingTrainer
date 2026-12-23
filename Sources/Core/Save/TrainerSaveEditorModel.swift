@@ -1048,12 +1048,16 @@ package final class TrainerSaveEditorModel: ObservableObject {
             guard let receipt: TrainerSaveEditorReceipt = TrainerStructuredSaveEditorClient.decode(TrainerSaveEditorReceipt.self, from: result),
                   receipt.applied,
                   receipt.verified,
+                  TrainerSaveRecoveryPlan.isDigest(receipt.installedSHA256),
                   receipt.baselineGeneration != baseline else {
                 self.applyUnconfirmed()
                 return
             }
             self.client.bind(workspaceID: workspaceID, baselineGeneration: receipt.baselineGeneration)
             self.receipt = receipt
+            if let source = self.source, source.snapshotId == nil, source.id == receipt.target.id {
+                self.sourceSHA256 = receipt.installedSHA256
+            }
             self.applying = false
             self.review = TrainerSaveEditorReview(
                 baselineGeneration: receipt.baselineGeneration,
