@@ -105,3 +105,23 @@ Unavailable environments remain unverified. No real-game acceptance or default s
 | `disconnect` + post-disconnect warm reconnect (Worker 2) | PASS | `2.98 ms` / `28.22 ms` (`connected=true`, `scene="run"`, `money=269`) |
 
 - **Scope & Remaining Gaps:** Tested windowed/borderless with Game Mode Off on the owner's build Mac. Game Mode On, destructive Save Editor write/reload, and an independent clean runtime Mac without Xcode/CLT remain unverified.
+
+## Worker crash during a command, real game · 2026-12-23 and 24 — **PASS**
+
+- **App:** unified App built from `d1ccaf2c`, started with `open`. Its Hades and shared code is the same as `main` at `1758d9d5`.
+- **Host:** Apple Silicon, macOS 27.3 (`26C62`). Hades version `38284`, windowed, launched from the App's sidebar.
+- **Method:** a script outside the trainer waited for the command's recovery record, let the game finish the command, then killed the Hades worker with `SIGKILL`. It did not touch the game's data. "Proven" means that the Host logged `Outcome recovery proved request …`, the recovery record was cleared and no command was sent again. The owner played the game and reported the drops, gold and speed.
+
+| Check | Result |
+| --- | --- |
+| Launch from the App and automatic connect; gold shown against the game | Pass. Connected in 0.74 s; both showed 2524. |
+| Worker killed during `spawn_reward` (obols), three times | Pass. Each outcome was proven within 1 s and the game kept running. |
+| Reconnect | With the trainer in front, by itself in about 1 s (two runs). With it in the background, only once it came to the front (one run). |
+| Each reward is given once | Pass. The first two crash runs and one ordinary spawn between them took gold from 2524 to 2824, at 100 a drop. The third crash run started from an empty floor: one drop, 2824 to 2924. |
+| Game speed 2×, quit to the main menu, continue the run | Pass. The game was still fast after the load. |
+| Worker then killed while idle, with the trainer in the background ([#2098](https://github.com/TeaganRicardo/MacGamingTrainer/pull/2098)) | Pass. The game was back at normal speed and no worker had reconnected. |
+| Trainer brought to the front, speed set to 1×, disconnect | Pass. The trainer's stored settings were then byte-identical to the copy taken before the test. |
+
+Drops from repeated spawns land on the same spot and can look like one, so count by gold.
+
+Not covered: the other seven recoverable commands, a crash during a setting change, a crash in which the game reports an error, and a crash between a save load and the first status read in play, where #2098 says the speed can stay changed. Speed was judged by eye, and the time until it returned to normal was not measured.

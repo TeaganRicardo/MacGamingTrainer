@@ -85,6 +85,28 @@ the economy detours, so only a real game run exercises their arguments and call
 sites. Two refusals were added after this session and have fixture evidence
 only: Ripen Crops on a farm it cannot read, and an item edit from an earlier scene.
 
+## Worker crash during a command, 2026-12-23
+
+The unified App built from `304d2b66` launched the game on macOS 27.3 (`26C62`)
+and connected at the title screen. On the boat, a script outside the trainer let
+the game finish a command, then killed the worker with `SIGKILL`.
+
+| Check | Observed |
+| --- | --- |
+| Keep Materials on | Reported active by the game. Its effect was not checked. |
+| Worker killed during `set_feature` (Ignore Tank Density) | The outcome was proven from the game's kept receipt. The trainer reconnected by itself in about 2 s with both switches active. Nothing was sent again. |
+| Worker killed during `set_lock` (gold) | Proven and reconnected the same way. The lock was not on afterwards: a new connection releases locks, and only switches, speed and rates are stored. |
+| Gold | 163,622 in the App and the game before, and in the App after both crashes. |
+| Disable All | Every switch went off, and the stored switches and speed were back to their defaults. |
+
+Loading for more than 2 s ended the connection in this run, and in several local
+sessions since 2026-12-20. [#2100](https://github.com/TeaganRicardo/MacGamingTrainer/pull/2100)
+fixed it. With the App from `d1ccaf2c`, a scene read used the full 2 s about 10 s
+after launch, the connection stayed up and the owned items were read next.
+
+Not covered: a crash during a value or item edit, a crash during a dive, and an
+edit made while the game is loading (fixture only).
+
 ## Expanded module verification
 
 The earlier 28-value, 12-switch version had code-level checks of the slider,
