@@ -797,7 +797,9 @@ final class HadesSaveEditorModel: ObservableObject {
             guard let receipt: HadesSaveEditorReceipt = self.decode(result, scope: "apply") else {
                 self.applyUnconfirmed(); return
             }
-            guard receipt.applied, receipt.verified, receipt.baselineGeneration != baseline else {
+            guard receipt.applied, receipt.verified,
+                  TrainerSaveRecoveryPlan.isDigest(receipt.installedSHA256),
+                  receipt.baselineGeneration != baseline else {
                 self.applyUnconfirmed(); return
             }
             let continuous = Set(receipt.continuousDraftEntryIds ?? [])
@@ -816,6 +818,9 @@ final class HadesSaveEditorModel: ObservableObject {
             }
             self.client.bind(workspaceID: workspaceID, baselineGeneration: receipt.baselineGeneration)
             self.receipt = receipt; self.applying = false
+            if let source = self.source, source.snapshotId == nil, source.id == receipt.target.id {
+                self.sourceSHA256 = receipt.installedSHA256
+            }
             self.review = .init(baselineGeneration: receipt.baselineGeneration, actions: [], count: 0, effectCount: 0)
             self.typedEntries = []; self.editRevision += 1; self.dismissDetail()
             self.parentID = nil; self.breadcrumbs = []; self.query()

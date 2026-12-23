@@ -727,13 +727,19 @@ for raw in sys.stdin:
         pending_operation = None
         result = {
             'applied': True,
+            'verified': True,
             'changeCount': 1,
             'fileCount': 1,
             'relativePath': 'Profile1.sav',
             'hot': apply_count == 1 or pathlib.Path(__file__).with_suffix('.running').exists(),
             'runtimeReloaded': False,
             'previousSnapshotId': 'snapshot-hot' if apply_count == 1 else 'snapshot-cold',
+            'installedSHA256': format(apply_count, '064x'),
         }
+        # Like the real worker, later target replies carry the hash this Apply left in its own live source.
+        edited, destination = opened_summary['source'], opened_summary['target']
+        if edited.get('snapshotId') is None and destination and edited['relativePath'] == destination['relativePath']:
+            opened_summary['sourceSHA256'] = result['installedSHA256']
     else:
         result = {}
     if command.startswith('save_editor_') and command not in ('save_editor_inventory', 'save_editor_close'):
@@ -741,6 +747,19 @@ for raw in sys.stdin:
     if command == 'save_editor_apply':
         result['continuousDraftEntryIds'] = [entry for entry in req['params']['draftEntryIds']
             if not retired_fixture_applied or not entry.startswith('advanced:retire-')]
+        bad_receipt = pathlib.Path(__file__).with_suffix('.bad-apply-receipt')
+        if bad_receipt.exists():
+            defect = bad_receipt.read_text()
+            bad_receipt.unlink()
+            if defect == 'unverified':
+                result['verified'] = False
+            elif defect == 'numeric-verification':
+                result['verified'] = 1
+            elif defect == 'missing-verification':
+                del result['verified']
+            else:
+                assert defect == 'malformed-sha'
+                result['installedSHA256'] = 'F' * 64
         drop_reply = pathlib.Path(__file__).with_suffix('.drop-apply')
         if drop_reply.exists():
             pathlib.Path(__file__).with_suffix('.applied-evidence').write_text(str(resource_value))
@@ -1595,6 +1614,12 @@ enum Hades2SaveEditorUI {
             || hotReceipt.fileCount != 1 {
             fail("hot Apply receipt was not decoded faithfully: \(hotReceipt)")
         }
+        let installedSHA = String(repeating: "0", count: 63) + "1"
+        window.contentView?.layoutSubtreeIfNeeded()
+        if model.sourceSHA256 != installedSHA
+            || namedNativeControl(window.contentView!, role: "AXStaticText", name: "SHA-256 · " + installedSHA) == nil {
+            fail("header kept the digest from before Apply: \(model.sourceSHA256)")
+        }
         let appliedCommands = commands(at: commandLog)
         if appliedCommands.suffix(2).compactMap({ $0["command"] as? String }) != [
             "save_editor_apply", "save_editor_query"
@@ -1683,8 +1708,12 @@ enum Hades2SaveEditorUI {
             || model.operationFailures[.saveEditorApply]?.arguments != ["/tmp/mgt-recovery/save-600"] {
             fail("An unrelated successful Changes refresh cleared Apply recovery evidence")
         }
+        // The third Apply was the last one written; the fourth rolled back.
+        let lastInstalledSHA = String(repeating: "0", count: 63) + "3"
+        if model.sourceSHA256 != lastInstalledSHA { fail("a failed Apply changed the header digest: \(model.sourceSHA256)") }
         model.selectTarget("main/Profile2.sav")
         pumpUntil { !model.busy && model.selectedTargetID == "main/Profile2.sav" }
+        if model.sourceSHA256 != lastInstalledSHA { fail("retargeting replaced the header digest: \(model.sourceSHA256)") }
         guard let recovery = model.operationFailures[.saveEditorApply],
               namedNativeControl(window.contentView!, role: "AXStaticText", name: localization.string(recovery)) != nil else {
             fail("A successful target change hid the native Apply recovery notice")
@@ -2788,6 +2817,38 @@ enum Hades2SaveEditorUI {
         if installedEvidence != "876" || firstDocument.documentCurrent || firstDocument.lastApplyReceipt != nil
             || firstDocument.pendingCount != 1 { fail("lost Apply result became success or silently replayable edits") }
         enumWindow.close()
+
+        recordPhase("unverified and malformed Apply receipts retain draft and digest")
+        for (index, defect) in ["unverified", "numeric-verification", "missing-verification", "malformed-sha"].enumerated() {
+            let invalid = Hades2SaveEditorModel(session: session)
+            invalid.open(language: .en)
+            pumpUntil { invalid.documentCurrent && !invalid.busy && !invalid.querying }
+            invalid.selectDomain(.resources)
+            pumpUntil { !invalid.querying && invalid.items.contains { $0.id == "resource:MetaCurrency" } }
+            guard let edited = invalid.items.first(where: { $0.id == "resource:MetaCurrency" }),
+                  let baseline = invalid.baselineGeneration,
+                  !invalid.loadedSourceID.isEmpty, invalid.loadedSourceID == invalid.selectedTargetID else {
+                fail("invalid receipt fixture did not select its own live source")
+            }
+            invalid.stage(entryID: edited.id, operation: "set", value: 765 + index, baseline: baseline)
+            pumpUntil { !invalid.busy && invalid.pendingCount == 1 }
+            invalid.retainTextDraft("unfinished " + defect, for: edited)
+            let sourceDigest = invalid.sourceSHA256
+            let drafts = invalid.textDrafts
+            let receiptFile = worker.deletingPathExtension().appendingPathExtension("bad-apply-receipt")
+            try defect.write(to: receiptFile, atomically: true, encoding: .utf8)
+            invalid.apply(baseline: baseline)
+            pumpUntil { !invalid.busy && !invalid.querying }
+            if FileManager.default.fileExists(atPath: receiptFile.path)
+                || invalid.operationFailures[.saveEditorApply]?.key != "host.save.error.applyUnconfirmed"
+                || invalid.documentCurrent || invalid.lastApplyReceipt != nil || invalid.pendingCount != 1
+                || drafts[edited.id] != "unfinished " + defect || invalid.textDrafts != drafts
+                || invalid.baselineGeneration != baseline || invalid.sourceSHA256 != sourceDigest
+                || !invalid.retiredDrafts.isEmpty {
+                fail("invalid Apply receipt replaced the baseline, digest or drafts: \(defect)")
+            }
+            invalid.close()
+        }
 
         recordPhase("restore source selection after transport failure")
         let sourceFailureModel = Hades2SaveEditorModel(session: session)

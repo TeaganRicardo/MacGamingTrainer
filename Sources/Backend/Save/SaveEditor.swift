@@ -164,7 +164,8 @@ private final class SaveDocument<Codec: SaveEditorCodec> {
     let id = saveNonce()
     var generation = saveNonce()
     let source: [String: String]
-    let sourceHash: String
+    let liveSource: SaveKey?  // nil when reading a managed backup
+    var sourceHash: String
     var original: Codec.Document
     var destination: SaveTarget?
     var recovery = [String]()
@@ -177,6 +178,7 @@ private final class SaveDocument<Codec: SaveEditorCodec> {
         metadata["kind"] = snapshotID == nil ? "currentFile" : "managedBackup"
         metadata["snapshotId"] = snapshotID
         self.source = metadata
+        liveSource = snapshotID == nil ? source : nil
         sourceHash = saveHash(raw)
         original = try codec.decode(raw)
     }
@@ -551,6 +553,8 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         output["changeCount"] = count
         if !displayChanges.isEmpty { output["displayChanges"] = displayChanges }
         if planner != nil { output["continuousDraftEntryIds"] = continuous }
+        // The receipt names the bytes this edit started from. Later replies describe the source file as it left it.
+        if destination.key == doc.liveSource { doc.sourceHash = hash }
         return output
     }
 
