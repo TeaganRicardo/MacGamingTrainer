@@ -226,8 +226,8 @@ extension Hades2Worker {
             })
         let presence = Hades2Presence(directory: dataDirectory, probe: probe, refusedImage: recorded?.refused)
         if let recorded, recorded.scripted {
-            let journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-recovery.json"),
-                                                 codec: JournalFormat.receipts(version: 1))
+            // The worker's own journal, as production shares it: one file, one format.
+            let journal = presence.journal
             let text = Hades2InstalledText(game: root.appendingPathComponent("Fixture.app"))
             recorded.resourceRecovery = Hades2ResourceRecovery(journal: journal, lifetime: recorded.lifetime)
             let attempt = Hades2Connection(peer: recorded, journal: journal, text: text, now: { recorded.now(journal: journal) })
@@ -255,7 +255,7 @@ extension Hades2Worker {
         let target = BackendTarget(lifetime: lifetime,
                                    executable: TrainerTargetExecutable(TrainerTargetExecutable.path(for: pid)!))
         let journal = RuntimeRecoveryJournal(path: root.appendingPathComponent("recovery-\(info[1]).json"),
-                                             codec: JournalFormat.receipts(version: 1))
+                                             codec: Hades2RecoveryJournal.format)
         let session = RuntimeTargetSession<Void, String>(journal: journal, desired: ())
         let binding = try session.bind(target)
         let endpoint = try MailboxEndpoint(

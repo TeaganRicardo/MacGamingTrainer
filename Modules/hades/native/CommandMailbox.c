@@ -80,6 +80,8 @@ static _Atomic int hook_installed;
 static char registry_key;
 
 #define MGT_MAILBOX_IMAGE_NAME "Hades"
+/* A successful Lua receipt can be proven by a new worker's journal. */
+#define MGT_MAILBOX_RETAINS_RECEIPT 1
 #include "MailboxConsumer.h"
 
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)
@@ -175,6 +177,29 @@ static int installHook(uintptr_t base, char *output, size_t capacity) {
  * never ran. */
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
     return status == GENERATION_CHANGED || status == STACK_UNAVAILABLE;
+}
+
+/* Only a clean, nonempty UTF-8 Lua string receipt without unknown or
+ * restart-required markers is definite for reconnect proof. */
+static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
+                                       const unsigned char *result, size_t length) {
+    return outcome == MGT_MAILBOX_SUCCESS && status == 0
+        && result != NULL && length > 0 && mgtMailboxIsStrictUtf8(result, length)
+        && !mgtMailboxContainsMarker(result, length, "hades.error.outcomeUnknown")
+        && !mgtMailboxContainsMarker(result, length, "hades.error.restartRequired")
+        && !mgtMailboxContainsMarker(result, length, "MGT_OUTCOME_UNKNOWN:")
+        && !mgtMailboxContainsMarker(result, length, "MGT_RESIDENT_RESTART_REQUIRED:");
+}
+
+/* Whether an exited worker's last command allows the game to reset the speed
+ * that worker set. A new worker can settle a finished command and keep this
+ * game, so the speed must not outlive its owner. After a Lua error the game
+ * needs a restart, so change nothing more. */
+static int mgtHadesExitAllowsSpeedReset(const MGTMailboxSlot *slot) {
+    uint32_t state = mgt_mailbox_state(slot);
+    return state == MGT_MAILBOX_IDLE
+        || (state == MGT_MAILBOX_COMPLETE
+            && (slot->outcome != MGT_MAILBOX_ERROR || mgtMailboxStatusProvesUnevaluated(slot->status)));
 }
 
 static int writeRegistryToken(lua_State *state) {
@@ -601,8 +626,7 @@ static void mgtHadesCheckExitedClockOwner(void) {
     // If the kernel watch is unavailable, only a confirmed absent PID is
     // enough. A reused PID then delays cleanup; it does not authorize a write.
     if (h1_clock_owner.exit_watch < 0 && producerAlive(h1_clock_owner.pid)) return;
-    int can_reset = h1_clock_owner.acknowledged
-        && mgt_mailbox_state(active_lease.slot) == MGT_MAILBOX_IDLE;
+    int can_reset = h1_clock_owner.acknowledged && mgtHadesExitAllowsSpeedReset(active_lease.slot);
     releaseH1ClockOwner();
     if (can_reset) {
         uint32_t result = 0;

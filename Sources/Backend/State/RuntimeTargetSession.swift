@@ -79,13 +79,14 @@ final class RuntimeTargetSession<Settings, Observation> {
 
     /// Persist the unknown record before dispatch and keep it on timeout or
     /// worker exit. Only an authoritative result can complete this request.
-    func begin(_ owner: Binding, method: String, requestID: String? = nil) throws -> RecoveryRequest {
+    func begin(_ owner: Binding, method: String, requestID: String? = nil,
+               receiptKey: OwnedMailboxReceiptKey? = nil) throws -> RecoveryRequest {
         guard binding == owner else { throw RecoveryFailure.lifetime }
         guard ready else {
             try journal.requireClear(owner.lifetime)
             throw RecoveryFailure.lifetime
         }
-        let request = try journal.begin(owner.lifetime, method: method, requestID: requestID)
+        let request = try journal.begin(owner.lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
         inFlight = request
         return request
     }

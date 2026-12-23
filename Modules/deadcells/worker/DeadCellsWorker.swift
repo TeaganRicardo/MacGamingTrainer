@@ -157,7 +157,7 @@ final class DeadCellsWorker: WorkerAdapter {
             }
             hasPolledLiveState = true
             guard let controller else { return preferences.observation(live: ["phase": "stopped", "rows": []]) }
-            return try controller.dispatch(command, params: params, preferences: &preferences)
+            return try controller.dispatch(command, params: params, requestID: requestID, preferences: &preferences)
         case .liveLaunch, .liveApplyPreferences, .liveSet, .liveDisable, .liveEncounter, .liveMutation,
              .liveResetMutations, .liveGrantRune, .liveCompleteCollector, .liveBlueprintDiscovery, .liveAffix,
              .liveAddScroll, .liveRefillFlasks, .liveRefreshShop, .liveRestockShop, .liveGearLevel,
@@ -166,7 +166,7 @@ final class DeadCellsWorker: WorkerAdapter {
                 throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                                     diagnostic: "Dead Cells Swift worker does not implement \(command) yet.")
             }
-            return try controller.dispatch(command, params: params, preferences: &preferences)
+            return try controller.dispatch(command, params: params, requestID: requestID, preferences: &preferences)
         case .restoreDesired:
             // Only a fresh worker can be seeded. Even a stopped observation starts the session.
             guard !hasPolledLiveState else { throw DeadCellsPreferences.invalid }
@@ -258,6 +258,11 @@ final class DeadCellsWorker: WorkerAdapter {
         var payload = observation.payload
         payload["diagnostics"] = ["checks": checks, "state": observation.payload]
         return WorkerReply(payload, target: observation.target)
+    }
+
+    func recoverOutcome(requestID: String) throws -> Bool {
+        guard let live else { return false }
+        return try live.recoverOutcome(requestID: requestID)
     }
 
     func close() {

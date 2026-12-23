@@ -411,7 +411,7 @@ def retained_worker(worker, directory, mode, target, dylib, arch, journal):
                   journal=str(journal))
     output = subprocess.check_output(worker, input=json.dumps(dict(id=mode, command=mode, params=params)) + "\n",
                                      env=env, text=True)
-    if mode == "retained_loss":
+    if mode.endswith("_loss"):
         assert not output
         return
     replies = [json.loads(row) for row in output.splitlines()]
@@ -442,6 +442,16 @@ def check_retained_receipt(dylib, host, worker, arch):
                 after = wait_for_taint(path, helper) if resolution == "retained_reject" else \
                     rendezvous(path, helper, GAME_UUID_RAW)
                 assert not after["pending"] and after["tainted"] == (resolution == "retained_reject"), after
+
+
+def check_recovered_outcome(dylib, host, worker, arch):
+    """The shared recovery over the same real consumer, then its rules over a scripted lease."""
+    for modes in (("recover_loss", "recover_settle"), ("recover_loss", "recover_unproven"), ("recovery_rules",)):
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="mgt-recover-") as tmp_dir:
+            directory = Path(tmp_dir)
+            with owned_host(dylib, host, arch, directory, "recover") as target:
+                for mode in modes:
+                    retained_worker(worker, directory, mode, target, dylib, arch, directory / "journal.json")
 
 
 def check_swift_client(dylib, host, worker, arch):
@@ -521,5 +531,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-rdv-build-") as temp:
         check_wire(universal_lib, host, arch)
         check_swift_client(universal_lib, host, worker, arch)
         check_retained_receipt(universal_lib, host, worker, arch)
+        check_recovered_outcome(universal_lib, host, worker, arch)
 
 print("mailbox_rendezvous_macos_ok")

@@ -796,6 +796,161 @@ private func checkSessionRecovery(args: [String]) throws {
     print("backend_session_recovery_ok")
 }
 
+// A trusted request lost with its worker fences its target. The restarted
+// worker is asked once to prove that request's outcome; it is never resent.
+// Only a settled reply that echoes the same request ID, on the same target
+// lifetime, lifts the fence.
+@MainActor
+private func checkOutcomeRecovery(args: [String]) throws {
+    if args.count != 3 { fail("expected worker and scratch paths") }
+    let scratch = URL(fileURLWithPath: args[2], isDirectory: true)
+    let mode = scratch.appendingPathComponent("mode")
+    let descriptor = GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5)
+    let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+        executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
+        argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
+    var hostLogs: [String] = []
+    var recovered = 0
+    try session.start(descriptor: descriptor, recoversLostOutcomes: true,
+                      backendScriptURL: URL(fileURLWithPath: args[1]),
+                      applyPayload: { _ in }, resetGameState: {}, log: { hostLogs.append($0) },
+                      outcomeRecovered: {
+                          if session.currentStatus.requiresTargetRestart { fail("recovery was reported before its fence lifted") }
+                          recovered += 1
+                      })
+
+    func lose(_ name: String, recovery: String, before: (() -> Void)? = nil) {
+        let logged = hostLogs.count
+        var done: Bool?
+        session.send("mutate-then-exit", params: ["case": name], operation: name, timeout: requestTimeout,
+                     completion: { done = $0 })
+        before?()
+        let settled = waitUntil(waitBudget * 2) {
+            done != nil && hostLogs.dropFirst(logged).contains { $0.hasPrefix("Outcome recovery") && $0.contains(recovery) }
+                && session.currentStatus.backendAvailable && !session.currentStatus.busy
+        }
+        if !settled || done != false { fail("\(name): the lost request or its recovery did not settle: \(hostLogs)") }
+    }
+    /// Whether trusted work for the target was sent, and whether it succeeded.
+    func trusted(_ name: String) -> (started: Bool, ok: Bool) {
+        var done: Bool?
+        var started = false
+        session.send(name, operation: name, started: { started = true }, completion: { done = $0 })
+        if !waitUntil(waitBudget, { done != nil }) { fail("\(name) did not settle") }
+        return (started, done == true)
+    }
+    func fenced(_ name: String) {
+        let status = session.currentStatus
+        if !status.requiresTargetRestart || status.errorCode != "outcome_unknown" {
+            fail("\(name): an unproven outcome released its target: \(status)")
+        }
+        let blocked = trusted("blocked-\(name)")
+        if blocked.started || blocked.ok { fail("\(name): trusted work crossed an unproven outcome") }
+        session.targetLifetimeChanged()
+    }
+
+    // The worker proves the lost request: the fence lifts with no target restart.
+    try Data("settle".utf8).write(to: mode)
+    lose("proven", recovery: "proved")
+    if session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil {
+        fail("a proven receipt did not lift its fence: \(session.currentStatus)")
+    }
+    let afterProven = trusted("after-proven")
+    if !afterProven.started || !afterProven.ok { fail("trusted work stayed blocked after a proven receipt") }
+
+    // A settled reply for another request ID, or no proof, keeps the fence.
+    try Data("other-request".utf8).write(to: mode)
+    lose("other", recovery: "did not prove")
+    fenced("other")
+    try Data("refuse".utf8).write(to: mode)
+    lose("refused", recovery: "did not prove")
+    fenced("refused")
+
+    // A worker still waiting for the game is asked again, briefly, for the same request.
+    try Data("waiting-once".utf8).write(to: mode)
+    lose("waiting", recovery: "proved")
+    if session.currentStatus.requiresTargetRestart { fail("a retried proof did not lift its fence") }
+
+    // A new target lifetime clears the fence by itself; a late proof for the old one lifts nothing.
+    try Data("hold".utf8).write(to: mode)
+    let holding = scratch.appendingPathComponent("holding")
+    let beforeReplacement = hostLogs.count
+    lose("replaced", recovery: "ended after the target changed") {
+        if !waitUntil(waitBudget * 2, { FileManager.default.fileExists(atPath: holding.path) }) {
+            fail("the recovery request never reached the worker")
+        }
+        if !session.currentStatus.requiresTargetRestart { fail("the fence lifted before any proof") }
+        session.targetLifetimeChanged()
+        if session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil {
+            fail("a new target lifetime did not clear the fence: \(session.currentStatus)")
+        }
+        try? Data().write(to: scratch.appendingPathComponent("release"))
+    }
+    if hostLogs.dropFirst(beforeReplacement).contains(where: { $0.contains("proved request") }) {
+        fail("a late proof was applied to the replacement target")
+    }
+    let fresh = trusted("fresh-target")
+    if !fresh.started || !fresh.ok { fail("the replacement target stayed blocked") }
+
+    // A worker lost while answering keeps the fence, and its replacement is not asked again.
+    try Data("crash".utf8).write(to: mode)
+    lose("crashed", recovery: "was lost with the worker")
+    fenced("crashed")
+    if recovered != 2 { fail("only the proven and retried outcomes are recovered, not \(recovered)") }
+
+    session.stop()
+    _ = waitUntil(2.0) { !session.isStarted }
+    print("backend_outcome_recovery_ok")
+}
+
+// A module that does not declare outcome recovery is never asked: its lost
+// request keeps the target fenced until the target restarts, exactly as before,
+// and its restarted worker gets no extra round trip.
+@MainActor
+private func checkOutcomeRecoveryUnsupported(args: [String]) throws {
+    if args.count != 3 { fail("expected worker and scratch paths") }
+    let scratch = URL(fileURLWithPath: args[2], isDirectory: true)
+    // The worker would settle the request if it were asked.
+    try Data("settle".utf8).write(to: scratch.appendingPathComponent("mode"))
+    let descriptor = GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5)
+    let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+        executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
+        argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
+    var hostLogs: [String] = []
+    try session.start(descriptor: descriptor, backendScriptURL: URL(fileURLWithPath: args[1]),
+                      applyPayload: { _ in }, resetGameState: {}, log: { hostLogs.append($0) })
+
+    var lost: Bool?
+    session.send("mutate-then-exit", params: ["case": "unsupported"], operation: "unsupported",
+                 timeout: requestTimeout, completion: { lost = $0 })
+    let restarted = waitUntil(waitBudget * 2) {
+        lost != nil && session.currentStatus.backendAvailable && !session.currentStatus.busy
+    }
+    if !restarted || lost != false { fail("the lost request or the worker restart did not settle: \(hostLogs)") }
+    // The client is serial: once this untrusted probe answers, any recovery
+    // request queued at the restart would already have been sent.
+    var probed: Bool?
+    session.send("probe", operation: "probe", requiresTrustedTarget: false, completion: { probed = $0 })
+    if !waitUntil(waitBudget, { probed != nil }) || probed != true { fail("the untrusted probe did not answer") }
+    if hostLogs.contains(where: { $0.hasPrefix("Outcome recovery") }) {
+        fail("a module without outcome recovery was asked to recover: \(hostLogs)")
+    }
+    let status = session.currentStatus
+    if !status.requiresTargetRestart || status.errorCode != "outcome_unknown" {
+        fail("an unknown outcome released its target without recovery: \(status)")
+    }
+    var blockedStarted = false
+    var blocked: Bool?
+    session.send("blocked-unsupported", operation: "blocked-unsupported", started: { blockedStarted = true },
+                 completion: { blocked = $0 })
+    if !waitUntil(waitBudget, { blocked != nil }) || blockedStarted || blocked != false {
+        fail("trusted work crossed an unknown outcome")
+    }
+    session.stop()
+    _ = waitUntil(2.0) { !session.isStarted }
+    print("backend_outcome_recovery_unsupported_ok")
+}
+
 @main
 struct BackendHostLifecycle {
     @MainActor
@@ -824,6 +979,10 @@ struct BackendHostLifecycle {
             try checkReplyCallbacks(args: args)
         case "session":
             try checkSessionRecovery(args: args)
+        case "outcome":
+            try checkOutcomeRecovery(args: args)
+        case "outcome-unsupported":
+            try checkOutcomeRecoveryUnsupported(args: args)
         default:
             fail("unknown Host lifecycle case")
         }

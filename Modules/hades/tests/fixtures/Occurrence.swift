@@ -79,10 +79,20 @@ final class OccurrenceAdapter: WorkerAdapter {
         case "status":
             try connection.status(deadline: until, current: { owner }, read: { try reply($0, [:]) })
         default:
-            return try connection.roomChoice(
+            var last: (id: String, bytes: Data)?
+            let result = try connection.roomChoice(
                 SelectedWorkerCommand(rawValue: command)!, params: params, requestID: requestID,
-                catalog: try Self.catalog.get(), deadline: until, current: { owner }, dispatch: reply
+                catalog: try Self.catalog.get(), deadline: until, current: { owner },
+                dispatch: { nonce, arguments in
+                    let receipt = try reply(nonce, arguments)
+                    last = (nonce, receipt.bytes)
+                    return receipt
+                }
             ).sceneReply()
+            // Whatever this worker accepts, a later one must be able to prove.
+            precondition(HadesColdConnect.provenRetainedReceipt(last!.bytes, method: command, requestID: last!.id,
+                                                                pid: owner.pid) != nil)
+            return result
         }
         return connection.observed!.sceneReply()
     }

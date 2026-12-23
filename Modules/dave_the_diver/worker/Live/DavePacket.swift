@@ -74,6 +74,27 @@ extension DaveLive {
         }
 
         var echo: [UInt32] { [UInt32(Self.tag), action, enabled ? 1 : 0, value.bitPattern, first, second] }
+
+        /// Whether `command` sends this kind of packet.
+        func carries(_ command: SelectedWorkerCommand) -> Bool {
+            func isOne(of names: [String], from base: UInt32) -> Bool {
+                action >= base && action - base < UInt32(names.count)
+            }
+            switch command {
+            case .disableAll, .disconnect: return action == DaveLive.reset
+            case .setFeature, .setGameSpeed, .setMultiplier: return action & ~DaveLive.featureMask == DaveLive.plan
+            case .setLock: return isOne(of: DaveLive.fields, from: DaveLive.lock)
+            case .setValue: return isOne(of: DaveLive.fields, from: DaveLive.edit)
+            case .setItemCount: return isOne(of: DaveLive.stores, from: DaveLive.stock)
+            case .waterCrops, .ripenCrops, .breedFish: return action == DaveLive.farmAction(command)
+            default: return false
+            }
+        }
+    }
+
+    // Ordered like DaveRun in DaveRuntime.h.
+    private static func farmAction(_ command: SelectedWorkerCommand) -> UInt32? {
+        [SelectedWorkerCommand.waterCrops, .ripenCrops, .breedFish].firstIndex(of: command).map { run | UInt32($0 + 1) }
     }
 
     struct Snapshot {
@@ -89,6 +110,19 @@ extension DaveLive {
         // Rates that are running now, and the outcome of an item or farm request.
         var rates = [String: Float]()
         let results: [UInt32]
+
+        /// The record to journal for a lost worker's command, or nil when its
+        /// reply does not show how the command ended. The reply repeats the
+        /// packet it answers, so it must pass every check of a live reply.
+        static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String,
+                                          sequence: UInt64) -> [String: Any]? {
+            guard let command = SelectedWorkerCommand(rawValue: method),
+                  let reply = try? JSONDecoder().decode([UInt32].self, from: bytes),
+                  let packet = Packet(echo: reply), packet.carries(command),
+                  let snapshot = try? Snapshot(reply, request: packet) else { return nil }
+            return ["method": method, "requestId": requestID, "ackSequence": sequence,
+                    "accepted": snapshot.accepted, "generation": Int(snapshot.generation)]
+        }
 
         init(_ reply: [UInt32], request: Packet) throws {
             let names = DaveLive.fields
@@ -270,9 +304,7 @@ extension DaveLive {
                 return Packet(action: Self.stock | UInt32(store), first: UInt32(id), second: UInt32(count))
             }
         case .waterCrops, .ripenCrops, .breedFish:
-            // Ordered like DaveRun in DaveRuntime.h.
-            let index = [SelectedWorkerCommand.waterCrops, .ripenCrops, .breedFish].firstIndex(of: command)!
-            if params.isEmpty { return Packet(action: Self.run | UInt32(index + 1)) }
+            if params.isEmpty, let action = farmAction(command) { return Packet(action: action) }
         default: break
         }
         throw WorkerFailure.invalid("Invalid live feature or value.")
@@ -282,5 +314,14 @@ extension DaveLive {
         guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
               let value = Int(exactly: number.doubleValue), range.contains(value) else { return nil }
         return value
+    }
+}
+
+extension DaveLive.Packet {
+    /// The packet that `reply` answers.
+    init?(echo reply: [UInt32]) {
+        guard reply.count > 5, reply[2] <= 1 else { return nil }
+        self.init(action: reply[1], enabled: reply[2] == 1, value: Float(bitPattern: reply[3]),
+                  first: reply[4], second: reply[5])
     }
 }

@@ -28,7 +28,7 @@ final class HadesWorker: WorkerAdapter {
         preferenceStore = VersionedDocumentStore(path: dataDirectory.appendingPathComponent("preferences.json"),
                                                   versions: HadesPreferences.versions)
         recovery = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-request.json"),
-                                          codec: JournalFormat.singleRequest(version: 2))
+                                          codec: HadesRecoveryJournal.format)
         guard let home = ProcessInfo.processInfo.environment["HOME"] else { throw BackendTargetError.invalidManifest }
         presence = try HadesPresence(manifest: WorkerConfiguration.manifestURL, home: URL(fileURLWithPath: home))
         reload()
@@ -342,6 +342,21 @@ final class HadesWorker: WorkerAdapter {
             try? disconnect()
         }
         return last.reply(preferences: preferences, recovery: record, error: true)
+    }
+
+    /// Settle a lost worker's room or world request from the game's retained
+    /// receipt. Warm attach only.
+    func recoverOutcome(requestID: String) throws -> Bool {
+        guard session == nil else { return false }
+        let current = try presence.observe()
+        guard !current.ambiguous, let target = current.verifiedTarget,
+              let game = (current.build?.uuid).flatMap(UUID.init(uuidString:)) else { return false }
+        return try recovery.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
+            try HadesWorkerRuntime.direct(target, game: game).recoveryLease()
+        }, prove: { method, receipt in
+            HadesColdConnect.provenRetainedReceipt(receipt.bytes, method: method, requestID: requestID,
+                                                   pid: target.lifetime.pid)
+        })
     }
 
     static func helper(_ mode: String) -> Int32 { mode == HadesDirect.mode ? HadesDirect.serve() : 64 }

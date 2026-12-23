@@ -67,6 +67,42 @@ static _Atomic int process_tainted = 0;
 static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
                                        const unsigned char *result, size_t length);
 
+/* For receipts that are text, which may name an unknown outcome anywhere. */
+__attribute__((unused)) static int mgtMailboxContainsMarker(const unsigned char *bytes, size_t length,
+                                                            const char *marker) {
+    size_t size = strlen(marker);
+    for (size_t offset = 0; length >= size && offset <= length - size; ++offset)
+        if (memcmp(bytes + offset, marker, size) == 0) return 1;
+    return 0;
+}
+
+/* Strict UTF-8 (RFC 3629), as the worker decodes a live receipt: no overlong
+ * forms, surrogates, code points past U+10FFFF or truncated sequences. */
+__attribute__((unused)) static int mgtMailboxIsStrictUtf8(const unsigned char *bytes, size_t length) {
+    size_t index = 0;
+    while (index < length) {
+        unsigned char lead = bytes[index];
+        if (lead < 0x80) { ++index; continue; }
+        size_t extra;
+        unsigned char low = 0x80, high = 0xbf;
+        if (lead >= 0xc2 && lead <= 0xdf) extra = 1;
+        else if (lead >= 0xe0 && lead <= 0xef) {
+            extra = 2;
+            if (lead == 0xe0) low = 0xa0;       /* overlong */
+            else if (lead == 0xed) high = 0x9f; /* surrogates */
+        } else if (lead >= 0xf0 && lead <= 0xf4) {
+            extra = 3;
+            if (lead == 0xf0) low = 0x90;       /* overlong */
+            else if (lead == 0xf4) high = 0x8f; /* past U+10FFFF */
+        } else return 0;
+        if (length - index <= extra || bytes[index + 1] < low || bytes[index + 1] > high) return 0;
+        for (size_t next = 2; next <= extra; ++next)
+            if ((bytes[index + next] & 0xc0) != 0x80) return 0;
+        index += extra + 1;
+    }
+    return 1;
+}
+
 /* Game-owned copy of a retired lease's receipt, outside producer memory. Set
  * and cleared only on the game main thread; the listener reads only the flag. */
 static struct {
@@ -310,6 +346,9 @@ static int mgtMailboxWriteRetained(int descriptor, char *output, size_t capacity
  * producer. Only an exact, nonzero key matches; a mismatch changes nothing.
  * Runs on the game main thread. READ writes to `descriptor`, which the caller
  * owns, and reports the result length in `length_out`. */
+#if defined(MGT_MAILBOX_RUNTIME_TEST)
+__attribute__((unused))
+#endif
 static int mgtMailboxResolveRetained(uint32_t peer_pid, uint64_t hi, uint64_t lo, uint32_t subop,
                                      const MGTMailboxRdvRetainedKey *key, int descriptor,
                                      uint32_t *length_out, char *output, size_t capacity) {
@@ -360,7 +399,8 @@ static int mgtMailboxResolveRetained(uint32_t peer_pid, uint64_t hi, uint64_t lo
 #endif
 
 /* Only a rendezvous lease's producer can resolve a retained receipt. Any other
- * installation, such as a debugger's path install, could never unblock it. */
+ * installation, such as a debugger's path install, could never unblock it. A
+ * bootstrap installs no lease: it opens the rendezvous that can. */
 __attribute__((unused)) static int mgtMailboxRefuseUnresolvableInstall(char *output, size_t capacity) {
 #if defined(MGT_MAILBOX_RETAINS_RECEIPT)
     if (atomic_load_explicit(&receipt_pending, memory_order_acquire))

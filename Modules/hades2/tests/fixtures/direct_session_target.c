@@ -1,8 +1,10 @@
 /* Owned arm64 Hades II stand-in with an embedded minimal Lua 5.2 ABI stub for
  * end-to-end Direct Connect / session provider testing (#1500) without
  * requiring external liblua5.2 development headers. */
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -154,6 +156,41 @@ static void append_event(int had_bootstrap, const char *mode, int rev) {
     fclose(f);
 }
 
+/* Copy the text after `marker` up to the next quote, as the worker's Lua
+ * literal writes an ASCII request ID or command name. */
+static int copy_quoted(const char *chunk, const char *marker, char *out, size_t cap) {
+    const char *start = strstr(chunk, marker);
+    if (start == NULL) return 0;
+    start += strlen(marker);
+    const char *end = strchr(start, '"');
+    if (end == NULL || (size_t)(end - start) >= cap) return 0;
+    memcpy(out, start, (size_t)(end - start));
+    out[end - start] = 0;
+    return 1;
+}
+
+/* The game finishes a mutation only after its worker is gone: SIGKILL the
+ * producer the test's wrapper named, then wait until it has been reaped. */
+static void kill_producer(void) {
+    char text[32] = {0};
+    FILE *f = fopen("worker.pid", "r");
+    if (f == NULL) return;
+    size_t n = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[n] = 0;
+    pid_t pid = (pid_t)strtol(text, NULL, 10);
+    if (pid <= 1) return;
+    (void)kill(pid, SIGKILL);
+    for (int attempt = 0; attempt < 500 && (kill(pid, 0) == 0 || errno != ESRCH); ++attempt) usleep(10000);
+}
+
+static void append_mutation(const char *mode, const char *command, const char *request_id) {
+    FILE *f = fopen("eval.log", "a");
+    if (f == NULL) return;
+    fprintf(f, "mutation=%s id=%s mode=%s\n", command, request_id, mode);
+    fclose(f);
+}
+
 EXPORT int mgt_fixture_lua_gettop(lua_State *L) {
     (void)L;
     return g_top;
@@ -291,6 +328,39 @@ EXPORT int mgt_fixture_lua_pcallk(lua_State *L, int nargs, int nresults, int err
                             : 0;
     char mode[64];
     read_scene_mode(mode, sizeof(mode));
+
+    /* A mutation whose worker dies before it reads the receipt. The receipt
+     * echoes the command and its request ID, or deliberately does not. */
+    char command[64], request_id[160];
+    if (strncmp(mode, "kill-producer", 13) == 0
+        && copy_quoted(g_chunk_buf, "m.encodeObservation(m.observe(\"", command, sizeof(command))
+        && copy_quoted(g_chunk_buf, "[\"requestId\"]=\"", request_id, sizeof(request_id))) {
+        write_scene_mode("ready");
+        kill_producer();
+        append_mutation(mode, command, request_id);
+        int other = strcmp(mode, "kill-producer-other-id-once") == 0;
+        int unknown = strcmp(mode, "kill-producer-unknown-once") == 0;
+        int marker = strcmp(mode, "kill-producer-marker-once") == 0;
+        const char *echoed = other ? "another-request" : request_id;
+        g_revision += 1;
+        char receipt[1536];
+        snprintf(
+            receipt,
+            sizeof(receipt),
+            "{\"status\":\"ready\",\"scene\":\"run\",\"health\":88,"
+            "\"runtimeDiagnostics\":{\"revision\":\"fixture\"},"
+            "\"capabilities\":{\"setFeature\":true,\"setResource\":true},"
+            "\"requestId\":\"%s\",\"actionOutcome\":\"completed\",\"applied\":true,\"duplicate\":false,"
+            "\"lastAction\":{\"requestId\":\"%s\",\"command\":\"%s\",\"outcome\":\"completed\",\"duplicate\":false},"
+            "\"runtimeOutcomeUnknown\":%s,%s"
+            "\"__trainerObservation\":{\"generation\":\"%s\",\"revision\":%d,\"retained\":[]}}",
+            echoed, echoed, command, unknown ? "true" : "false",
+            marker ? "\"actionError\":\"resident.lua:1: MGT_OUTCOME_UNKNOWN: lost\"," : "",
+            g_generation, g_revision);
+        if (nresults != 0) push_str_copy(receipt, strlen(receipt));
+        return 0;
+    }
+    if (strncmp(mode, "kill-producer", 13) == 0) strcpy(mode, "ready");
 
     if (strcmp(mode, "booting") == 0) {
         append_event(had_bootstrap, mode, g_revision);
