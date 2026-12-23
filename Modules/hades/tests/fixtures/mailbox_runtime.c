@@ -46,6 +46,9 @@ static void freshProcess(void) {
     if (fixture_state) lua_close(fixture_state);
     memset(&active_lease, 0, sizeof(active_lease));
     process_tainted = 0;
+    receipt_pending = 0;
+    memset(&retained_receipt, 0, sizeof(retained_receipt));
+    memset(&completed_receipt, 0, sizeof(completed_receipt));
     in_pump = installing = fail_growth = 0;
     fixture_main_thread = 1;
     fixture_state = lua_newstate(allocateLua, NULL);
@@ -253,15 +256,56 @@ static void testLeaseRecovery(void) {
     receipt(MGT_MAILBOX_SUCCESS, 0, output, sizeof(output));
     assert(canRetireLease(output, sizeof(output)) == INSTALL_FAILURE && !process_tainted);
     mgt_mailbox_close(active_lease.slot, active_lease.hi, active_lease.lo);
-    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
-    acknowledge();
-    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED);
+    /* A definite receipt is kept for proof rather than erased or trusted. */
+    assert(canRetireLease(output, sizeof(output)) == 0 && !process_tainted && receipt_pending);
+    assert(mgtMailboxRefuseUnresolvableInstall(output, sizeof(output)) == INSTALL_RESTART_REQUIRED);
+
+    /* Only clean text shows how a command ended. */
+    static const char *definite[] = { "{\"result\":{}}", "caf\xc3\xa9" };
+    static const char *unclear[] = {
+        "", "at hades.error.outcomeUnknown", "at hades.error.restartRequired", "x MGT_OUTCOME_UNKNOWN: lost",
+        "x MGT_RESIDENT_RESTART_REQUIRED: reload", "\xff\xfe",
+    };
+    for (size_t index = 0; index < sizeof(definite) / sizeof(definite[0]); ++index) {
+        const unsigned char *text = (const unsigned char *)definite[index];
+        assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, text, strlen(definite[index])) == 1);
+        assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 1, text, strlen(definite[index])) == 0);
+        assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_ERROR, 0, text, strlen(definite[index])) == 0);
+    }
+    for (size_t index = 0; index < sizeof(unclear) / sizeof(unclear[0]); ++index)
+        assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, (const unsigned char *)unclear[index],
+                                           strlen(unclear[index])) == 0);
 
     freshProcess();
     submit("error('ordinary Lua failure')"); mgtCommandMailboxPump();
     receipt(MGT_MAILBOX_ERROR, LUA_ERRRUN, output, sizeof(output));
     mgt_mailbox_close(active_lease.slot, active_lease.hi, active_lease.lo);
     assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
+}
+
+static void testSpeedResetAfterExit(void) {
+    char output[512];
+    freshProcess();
+    assert(mgtHadesExitAllowsSpeedReset(active_lease.slot));
+    submit("return 'finished'");
+    assert(!mgtHadesExitAllowsSpeedReset(active_lease.slot));
+    mgtCommandMailboxPump();
+    receipt(MGT_MAILBOX_SUCCESS, 0, output, sizeof(output));
+    assert(mgtHadesExitAllowsSpeedReset(active_lease.slot));
+
+    freshProcess();
+    active_lease.slot->producer_pid = (uint32_t)exitedProducer();
+    submit("return 'never started'");
+    mgtCommandMailboxPump();
+    receipt(MGT_MAILBOX_CANCELLED, 0, output, sizeof(output));
+    assert(mgtHadesExitAllowsSpeedReset(active_lease.slot));
+
+    freshProcess();
+    submit("error('partial')"); mgtCommandMailboxPump();
+    receipt(MGT_MAILBOX_ERROR, LUA_ERRRUN, output, sizeof(output));
+    assert(!mgtHadesExitAllowsSpeedReset(active_lease.slot));
+    active_lease.slot->status = GENERATION_CHANGED; /* Refused before it ran. */
+    assert(mgtHadesExitAllowsSpeedReset(active_lease.slot));
 }
 
 static void testProtectedRegistryAllocation(void) {
@@ -284,6 +328,7 @@ int main(void) {
     testGeneration();
     testErrorsAndBounds();
     testLeaseRecovery();
+    testSpeedResetAfterExit();
     testProtectedRegistryAllocation();
     free(active_lease.slot); active_lease.slot = NULL;
     lua_close(fixture_state); fixture_state = NULL;

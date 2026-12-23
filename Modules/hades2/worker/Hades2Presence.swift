@@ -54,7 +54,7 @@ final class Hades2Presence {
         self.probe = probe
         self.refusedImage = refusedImage
         journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("runtime-recovery.json"),
-                                         codec: JournalFormat.receipts(version: 1))
+                                         codec: Hades2RecoveryJournal.format)
     }
 
     func recordRefusedImage(_ owner: ProcessLifetime) {

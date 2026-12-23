@@ -9,6 +9,8 @@ struct Hades2GameModule: TrainerGameModule {
     )
     // The backend migrates the legacy root file when it starts.
     static let quitResetSettingsPaths = ["\(descriptor.id)/desired-state.json", "desired-state.json"]
+    // The worker settles a lost worker's request from the game's kept mailbox receipt.
+    static let recoversLostOutcomes = true
 
     /// Hades-owned presentation namespace. The Host registers this so it can
     /// resolve Hades model tokens without Core learning any Hades vocabulary.

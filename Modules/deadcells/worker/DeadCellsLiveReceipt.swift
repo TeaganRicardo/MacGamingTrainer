@@ -251,15 +251,18 @@ struct DeadCellsLiveRequest {
     let run: Int32
     let target: Int32
     let payload: Data
+    /// The Host's ID, when a later worker can settle this command from its receipt.
+    let recoverableID: String?
 
     init(method: String, operation: Int32, value: Int32 = 0, run: Int32, target: Int32 = 0,
-         payload: Data = Data()) {
+         payload: Data = Data(), recoverableID: String? = nil) {
         self.method = method
         self.operation = operation
         self.value = value
         self.run = run
         self.target = target
         self.payload = payload
+        self.recoverableID = recoverableID
     }
 }
 
@@ -301,6 +304,8 @@ protocol DeadCellsLiveRoute: AnyObject {
     /// Send one live command packet in the observed run and classify its receipt.
     func perform(_ request: DeadCellsLiveRequest,
                  verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead
+    /// Settle a lost worker's command from the receipt the game kept.
+    func recoverOutcome(requestID: String) throws -> Bool
     func close()
 }
 
@@ -308,4 +313,5 @@ extension DeadCellsLiveRoute {
     func launch() throws {
         throw WorkerFailure("unsupported_platform", "deadcells.live.unsupportedPlatform")
     }
+    func recoverOutcome(requestID: String) throws -> Bool { false }
 }

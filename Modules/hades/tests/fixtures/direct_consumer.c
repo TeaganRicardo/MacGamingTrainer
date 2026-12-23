@@ -9,6 +9,7 @@
 #define MGT_MAILBOX_IMAGE_NAME "OwnedHades"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #define MGT_MAILBOX_HAS_CONTROL 1
+#define MGT_MAILBOX_RETAINS_RECEIPT 1
 #include "MailboxRendezvousProtocol.h"
 
 typedef struct {
@@ -25,6 +26,9 @@ static int loadWorld(void);
 static int changed;
 static int mgtMailboxIsReady(void) { return state != NULL && access("clock-wait", F_OK) != 0; }
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) { return status == -1000 || status == -1001; }
+static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status, const unsigned char *result, size_t length) {
+    return outcome == MGT_MAILBOX_SUCCESS && status == 0 && result != NULL && length > 0;
+}
 
 static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
                                           uint32_t pid, char *output, size_t size) {
@@ -85,6 +89,13 @@ static int mgtMailboxRendezvousControl(uint32_t op, uint32_t flags, const uint8_
 
 #include "MailboxRendezvous.h"
 
+/* Finish a command only once the test has killed the worker that sent it. */
+static void holdForLostWorker(void) {
+    if (access("hold", F_OK) != 0) return;
+    printf("holding\n");
+    while (access("hold", F_OK) == 0) usleep(1000);
+}
+
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
     if (changed || access("generation", F_OK) == 0 || access("stack", F_OK) == 0) {
         int status = changed || access("generation", F_OK) == 0 ? -1000 : -1001;
@@ -106,6 +117,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     observed_hi = lease->hi;
     observed_lo = lease->lo;
     printf("delivered %u\n", ++delivered);
+    holdForLostWorker();
     if (access("lose", F_OK) == 0)
         finishRequest(lease, request, MGT_MAILBOX_UNKNOWN, 0, "lost", 4, started);
     else

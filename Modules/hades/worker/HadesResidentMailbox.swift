@@ -114,15 +114,19 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         } catch MailboxFailure.rejected, MailboxFailure.invalidRequest {
             // execute() rejected publication before the consumer could claim it.
             throw HadesColdConnect.NotStarted(id: id, failure: notReady)
+        } catch MailboxFailure.restartRequired {
+            // The lease refused before sending: the game still keeps a lost
+            // worker's receipt that nothing here can prove.
+            throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("restart_required", "hades.error.restartRequired"))
         } catch MailboxFailure.notSent {
             throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("not_connected", "hades.error.notConnected"))
         }
         // An incompatible or incomplete resident must never be overwritten.
-        if reply.text == "stale:\(id)" {
+        if reply.text.utf8.elementsEqual(HadesResidentProgram.stale(id).utf8) {
             try lease.acknowledge(reply.ticket)
             throw HadesColdConnect.Refusal(id: id, reason: .staleTarget)
         }
-        if reply.text == HadesResidentProgram.unavailable(id) {
+        if try reply.text.utf8.elementsEqual(HadesResidentProgram.unavailable(id).utf8) {
             try lease.acknowledge(reply.ticket)
             throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("restart_required", "hades.error.restartRequired"))
         }
@@ -130,6 +134,10 @@ final class HadesResidentMailbox: HadesDirectMailbox {
             try lease.acknowledge(reply.ticket)
         }
     }
+
+    var nextReceiptKey: MailboxRetainedKey? { lease?.nextReceiptKey }
+
+    func recoveryLease() throws -> (any RetainedReceiptLease)? { try endpoint.recoveryLease() }
 
     func close() throws {
         try lease?.close()

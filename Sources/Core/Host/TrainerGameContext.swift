@@ -219,6 +219,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         do {
             try session.start(
                 descriptor: services.descriptor,
+                recoversLostOutcomes: Module.recoversLostOutcomes,
                 backendScriptURL: backendScriptURL,
                 applyPayload: { [weak model] in model?.applyBackendPayload($0) },
                 resetGameState: { [weak model, feedback = services.feedback] in
@@ -242,6 +243,13 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
                         self.connectionPolicy.retainTargetExitRefresh()
                     }
                     return true
+                },
+                outcomeRecovered: { [weak self] in
+                    // A status read before the proof can still say that the game
+                    // needs a restart. Ask now, so that a pending automatic
+                    // connect waits for the current state.
+                    guard let self, !self.terminationRequested else { return }
+                    self.model.refreshFromHost()
                 }
             )
             return true
