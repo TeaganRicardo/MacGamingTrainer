@@ -125,25 +125,37 @@ final class CommandMailbox {
         return (reply, pending)
     }
 
-    func execute(_ source: String, timeout: TimeInterval,
+    func execute(_ source: String, timeout: TimeInterval, claimedTimeout: TimeInterval? = nil,
                  classifyError: (Int32, String) -> MailboxErrorVerdict) throws -> MailboxCommandReply {
-        try execute(timeout: timeout, classifyError: classifyError) { _ in Data(source.utf8) }
+        try execute(timeout: timeout, claimedTimeout: claimedTimeout, classifyError: classifyError) { _ in
+            Data(source.utf8)
+        }
     }
 
     /// For a consumer whose request is a binary packet that names its own
     /// command sequence. `packet` gets the sequence this command will carry;
     /// if it throws, nothing was published.
-    func execute(timeout: TimeInterval, classifyError: (Int32, String) -> MailboxErrorVerdict,
+    ///
+    /// `timeout` bounds the wait for the game to claim the request; an
+    /// unclaimed request is cancelled and was never run. A claimed request
+    /// cannot be cancelled, and abandoning it makes the outcome unknown even
+    /// if the game then finishes cleanly. `claimedTimeout`, when longer,
+    /// keeps waiting for that request's own receipt, measured from
+    /// publication. Pass only what the caller's own caller still allows.
+    func execute(timeout: TimeInterval, claimedTimeout: TimeInterval? = nil,
+                 classifyError: (Int32, String) -> MailboxErrorVerdict,
                  packet: (UInt64) throws -> Data) throws -> MailboxCommandReply {
         let slot = try current()
         guard sequence < .max else { throw MailboxFailure.restartRequired }
         let source = try packet(sequence + 1)
         guard !source.isEmpty, source.count <= MGTClientSourceCapacity,
-              timeout > 0, timeout <= 30 else { throw MailboxFailure.invalidRequest }
+              timeout > 0, timeout <= 30,
+              claimedTimeout.map({ $0.isFinite && $0 <= 600 }) ?? true else { throw MailboxFailure.invalidRequest }
         guard !Task.isCancelled else { throw MailboxFailure.notStarted(targetLost: false) }
         sequence += 1
         let started = mgt_mailbox_monotonic_ns()
-        let deadline = started + UInt64(timeout * 1e9)
+        var deadline = started + UInt64(timeout * 1e9)
+        let claimedDeadline = started + UInt64(max(timeout, claimedTimeout ?? 0) * 1e9)
         let published = source.withUnsafeBytes {
             mgt_mailbox_submit(slot.memory, slot.hi, slot.lo, sequence, $0.baseAddress, $0.count)
         }
@@ -175,7 +187,14 @@ final class CommandMailbox {
             if targetLost || now >= deadline || Task.isCancelled {
                 // A claim may race the deadline. Resolve the terminal receipt
                 // once, regardless of who won, without ever republishing.
-                let cancelled = mgt_mailbox_cancel(slot.memory, slot.hi, slot.lo, sequence) == MGT_MAILBOX_OK
+                let cancel = mgt_mailbox_cancel(slot.memory, slot.hi, slot.lo, sequence)
+                let cancelled = cancel == MGT_MAILBOX_OK
+                // BUSY: the game claimed this request and is still running it.
+                // Its own receipt, within the claimed budget, decides the outcome.
+                if cancel == MGT_MAILBOX_BUSY, !targetLost, !Task.isCancelled, deadline < claimedDeadline, try !read() {
+                    deadline = claimedDeadline
+                    continue
+                }
                 guard try read(), !cancelled || receipt.outcome == MGT_MAILBOX_CANCELLED.rawValue else {
                     throw unknown("Lost receipt for command \(sequence)")
                 }
