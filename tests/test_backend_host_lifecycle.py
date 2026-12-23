@@ -109,6 +109,8 @@ for raw in sys.stdin:
         sys.exit(7)
     if command == 'core.runtime.recover_outcome':
         mode = (scratch / 'mode').read_text(encoding='utf-8').strip()
+        if mode == 'crash':
+            sys.exit(9)
         if mode == 'waiting-once':
             (scratch / 'mode').write_text('settle', encoding='utf-8')
             reply(req, ok=False, error={'code': 'waiting', 'presentation': 'fixture.waiting'})
@@ -230,9 +232,9 @@ class BackendHostLifecycle(unittest.TestCase):
             rows = [json.loads(line) for line in (scratch / "commands.jsonl").read_text(encoding="utf-8").splitlines()]
             lost = [row for row in rows if row["command"] == "mutate-then-exit"]
             self.assertEqual([row["params"]["case"] for row in lost],
-                             ["proven", "other", "refused", "waiting", "replaced"], rows)
+                             ["proven", "other", "refused", "waiting", "replaced", "crashed"], rows)
             # Each lost request is asked about by its own ID, and never sent again.
-            expected = {"proven": 1, "other": 1, "refused": 1, "waiting": 2, "replaced": 1}
+            expected = {"proven": 1, "other": 1, "refused": 1, "waiting": 2, "replaced": 1, "crashed": 1}
             for index, row in enumerate(rows):
                 if row["command"] != "mutate-then-exit":
                     continue

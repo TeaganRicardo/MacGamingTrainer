@@ -887,6 +887,11 @@ private func checkOutcomeRecovery(args: [String]) throws {
     let fresh = trusted("fresh-target")
     if !fresh.started || !fresh.ok { fail("the replacement target stayed blocked") }
 
+    // A worker lost while answering keeps the fence, and its replacement is not asked again.
+    try Data("crash".utf8).write(to: mode)
+    lose("crashed", recovery: "was lost with the worker")
+    fenced("crashed")
+
     session.stop()
     _ = waitUntil(2.0) { !session.isStarted }
     print("backend_outcome_recovery_ok")

@@ -569,6 +569,8 @@ package final class TrainerBackendSession {
     /// game's retained receipt. It resends nothing. The gate lifts only when the
     /// worker settles that exact request ID on the same target lifetime, with
     /// no other unknown outcome since; any other answer leaves the restart required.
+    /// A worker lost while answering is not asked again: the next worker would
+    /// meet the same receipt, and asking would only restart it in a loop.
     private func recoverUnknownOutcome(attempt: Int = 0) {
         guard !terminationRequested, configuration?.recoversLostOutcomes == true,
               let requestID = unknownOutcomeRequestID,
@@ -612,6 +614,16 @@ package final class TrainerBackendSession {
                      guard let self, self.lifecycleID == worker else { return }
                      self.recoverUnknownOutcome(attempt: attempt + 1)
                  }
+             },
+             failed: { [weak self] failure in
+                 // Only a request the worker received and never answered ends unknown.
+                 guard let self, failure.outcomeUnknown,
+                       self.untrustedTargetLifetimeID == lockedTargetLifetimeID,
+                       self.targetLifetimeID == lockedTargetLifetimeID,
+                       self.unknownOutcomeRequestID?.utf8.elementsEqual(requestID.utf8) == true else { return }
+                 self.unknownOutcomeRequestID = nil
+                 self.configuration?.log(
+                     "Outcome recovery for request \(requestID) was lost with the worker; the target still requires a restart.")
              })
     }
 
