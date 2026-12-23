@@ -1042,6 +1042,25 @@ final class Hades2Worker: WorkerAdapter {
         }
     }
 
+    /// Only a fresh worker, before it binds the game, settles what its lost
+    /// predecessor left unknown. It attaches warm and resends nothing.
+    func recoverOutcome(requestID: String) throws -> Bool {
+        errorState = nil
+        previous = nil
+        guard session == nil else { return false }
+        let connection: Hades2Connection
+        let target: BackendTarget
+        if let fixed = self.connection {
+            (connection, target) = (fixed, fixed.peer.target)
+        } else if let provider, let profiles {
+            (connection, target) = try provider.prepare(presence: presence, profiles: profiles)
+        } else {
+            return false
+        }
+        defer { profiles?.refreshRecovery(from: presence) }
+        return try connection.recoverOutcome(target, requestID: requestID)
+    }
+
     static func helper(_ mode: String) -> Int32 { mode == Hades2Direct.mode ? Hades2Direct.serve() : 64 }
 
     func stateForError() -> WorkerErrorObservation? { moduleErrorState()?.errorObservation }
@@ -1330,6 +1349,23 @@ final class Hades2SnapshotReader {
                 "applied": ["completed", "opened"].contains(outcome),
             ]
         }
+    }
+
+    /// The receipt of a lost worker's `method` request, proven exactly as a live
+    /// strict receipt is: the same command, these exact request ID bytes in the
+    /// result and its action, a terminal outcome, and nothing reported unknown.
+    /// Returns the receipt to journal, or nil when the bytes prove nothing.
+    static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String) -> Object? {
+        // The game writes the marker anywhere in the text it could not settle.
+        for marker in ["MGT_OUTCOME_UNKNOWN", "MGT_RESIDENT_RESTART_REQUIRED", "outcome_unknown"]
+        where bytes.range(of: Data(marker.utf8)) != nil { return nil }
+        guard let state = (try? TrainerJSON.request(with: bytes)) as? Object,
+              state["__trainerStatusPage"] == nil, state["__trainerTraitTrayHandoff"] == nil,
+              state["runtimeOutcomeUnknown"] == nil || (state["runtimeOutcomeUnknown"] as? NSNumber) === kCFBooleanFalse
+        else { return nil }
+        let spec = ReceiptSpec(command: method, requestID: requestID, generation: "", strict: true,
+                               allowedOutcomes: ["completed", "opened", "accepted", "failed"])
+        return try? spec.extract(from: state)
     }
 
     func setResource(_ resource: String, amount: Int, requestID: String) throws -> WorkerReply {

@@ -91,6 +91,53 @@ struct Hades2Connection {
         }
     }
 
+    /// Settle the outcome a lost worker left unknown for `requestID`, from the
+    /// game's retained receipt alone, and never send anything that could run it
+    /// again. Only this game lifetime's one unknown row, keyed before submission
+    /// with these exact request ID bytes, can be proven, and only by a receipt
+    /// under that key that passes the live strict receipt check. The game is
+    /// told to drop a receipt that fails the check, which leaves it needing a
+    /// restart. Returns true only when the row is settled and the game unblocked.
+    func recoverOutcome(_ target: BackendTarget, requestID: String) throws -> Bool {
+        try translated { () throws -> Bool in
+            let deadline = now().advanced(by: .seconds(SelectedWorkerCommand.connect.timeout))
+            let owner = target.lifetime
+            guard owner.pid > 0, peer.current()?.same(owner) == true,
+                  let row = try journal.ownedMailboxRow(owner, requestID: requestID),
+                  let key = row.ownedMailbox else { return false }
+            // Warm attach only. A game without a healthy resident mailbox has no receipt to read.
+            guard let warm = try peer.warmPing(until: deadline), warm.status == MGT_RDV_OK,
+                  warm.value == owner.pid, !warm.tainted else { return false }
+            let checkCurrent = peer.currentProvider
+            // Installing this lease is what makes the game keep the lost lease's receipt.
+            let source = try peer.acquire(until: deadline, isCurrent: { checkCurrent()?.same(owner) == true })
+            defer { try? source.close(allowSpeedReset: false) }
+            guard source.receiptPending else { return false }
+            let retained = MailboxRetainedKey(generationHigh: key.generationHigh, generationLow: key.generationLow,
+                                              sequence: key.sequence)
+            let receipt: MailboxRetainedReceipt
+            do { receipt = try source.readRetained(retained) }
+            catch MailboxFailure.receiptMismatch {
+                // The game kept another key's receipt. Without that key it cannot be
+                // dropped; it keeps blocking every command until the game restarts.
+                return false
+            }
+            guard receipt.key == retained, receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue, receipt.status == 0,
+                  let proven = Hades2SnapshotReader.provenRetainedReceipt(receipt.bytes, method: row.method,
+                                                                          requestID: requestID) else {
+                try source.resolveRetained(retained, accept: false)
+                return false
+            }
+            guard try journal.settleOwnedMailbox(owner, key: key, receipt: proven, release: {
+                try source.resolveRetained(retained, accept: true)
+            }) else {
+                try source.resolveRetained(retained, accept: false)
+                return false
+            }
+            return true
+        }
+    }
+
     private func acquire(_ target: BackendTarget) throws -> Candidate {
         let deadline = now().advanced(by: .seconds(SelectedWorkerCommand.connect.timeout))
         let lost = WorkerFailure("disconnected", "hades2.error.notAttached")
