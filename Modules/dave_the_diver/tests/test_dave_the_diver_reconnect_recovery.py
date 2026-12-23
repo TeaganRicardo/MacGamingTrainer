@@ -78,6 +78,8 @@ struct DaveReconnectProbe {
         validReply[2] = 1
         validReply[6] = 1
         validReply[12] = 42
+        validReply[21] = Float(1).bitPattern
+        validReply[22] = Float(1).bitPattern
         let goodReply = try JSONEncoder().encode(validReply)
         guard let proven = DaveLive.Snapshot.provenRetainedReceipt(goodReply, method: "set_gold",
                                                                    requestID: "dave-req-1", sequence: 4) else {
@@ -95,6 +97,27 @@ struct DaveReconnectProbe {
         check(DaveLive.Snapshot.provenRetainedReceipt(badTagBytes, method: "set_gold",
                                                       requestID: "dave-req-1", sequence: 4) == nil,
               "wrong tag must be rejected")
+
+        var badFrozen = validReply
+        badFrozen[19] = 2049
+        let badFrozenBytes = try JSONEncoder().encode(badFrozen)
+        check(DaveLive.Snapshot.provenRetainedReceipt(badFrozenBytes, method: "set_gold",
+                                                      requestID: "dave-req-1", sequence: 4) == nil,
+              "frozenFish > 2048 must be rejected")
+
+        var badReleases = validReply
+        badReleases[17] = 512
+        let badReleasesBytes = try JSONEncoder().encode(badReleases)
+        check(DaveLive.Snapshot.provenRetainedReceipt(badReleasesBytes, method: "set_gold",
+                                                      requestID: "dave-req-1", sequence: 4) == nil,
+              "releases & ~511 != 0 must be rejected")
+
+        var badRate = validReply
+        badRate[21] = Float(101).bitPattern
+        let badRateBytes = try JSONEncoder().encode(badRate)
+        check(DaveLive.Snapshot.provenRetainedReceipt(badRateBytes, method: "set_gold",
+                                                      requestID: "dave-req-1", sequence: 4) == nil,
+              "rate outside 1...100 must be rejected")
 
         for bad in ["", "[]", "{}", "[1,2,3]", "[1,-2,3]", "not-json", "[1,\"a\"]"] {
             check(DaveLive.Snapshot.provenRetainedReceipt(Data(bad.utf8), method: "set_gold",

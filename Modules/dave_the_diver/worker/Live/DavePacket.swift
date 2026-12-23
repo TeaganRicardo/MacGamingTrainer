@@ -91,32 +91,29 @@ extension DaveLive {
         let results: [UInt32]
 
         /// Validate a retained reply array whose original packet bytes are not
-        /// re-sent. Checks exact length, protocol tag, accepted flag, and
-        /// consistent feature/action/lock bitmasks.
+        /// re-sent by reusing `init(_:request:)`'s full mask, range, and region
+        /// checks (skipping only the request echo words `reply[1...5]`).
         static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String,
                                           sequence: UInt64) -> [String: Any]? {
-            guard let reply = try? JSONDecoder().decode([UInt32].self, from: bytes) else { return nil }
-            let headerCount = 25, actions = DaveLive.actionMask
-            guard reply.count == headerCount + DaveLive.fields.count,
-                  reply[0] == UInt32(Packet.tag), reply[2] <= 1, reply[6] <= 1,
-                  reply[7] & ~(DaveLive.featureMask | actions) == 0,
-                  reply[8] & ~(reply[7] & ~actions) == 0,
-                  reply[9] & ~33 == 0, reply[9] & reply[7] == reply[8] & 33 else {
+            guard let reply = try? JSONDecoder().decode([UInt32].self, from: bytes),
+                  let snapshot = try? Snapshot(reply, request: nil) else {
                 return nil
             }
             return [
                 "method": method,
                 "ackSequence": sequence,
-                "accepted": reply[6] == 1,
-                "generation": Int(reply[12]),
+                "accepted": snapshot.accepted,
+                "generation": Int(snapshot.generation),
                 "requestId": requestID,
             ]
         }
 
-        init(_ reply: [UInt32], request: Packet) throws {
+        init(_ reply: [UInt32], request: Packet? = nil) throws {
             let names = DaveLive.fields
             let headerCount = 25, actions = DaveLive.actionMask
-            guard reply.count == headerCount + names.count, reply.starts(with: request.echo), reply[6] <= 1,
+            let matchesHeader = request.map { reply.starts(with: $0.echo) }
+                ?? (reply.count > 2 && reply[0] == UInt32(Packet.tag) && reply[2] <= 1)
+            guard reply.count == headerCount + names.count, matchesHeader, reply[6] <= 1,
                   reply[7] & ~(DaveLive.featureMask | actions) == 0, reply[8] & ~(reply[7] & ~actions) == 0,
                   reply[9] & ~33 == 0, reply[9] & reply[7] == reply[8] & 33 else {
                 throw DaveLive.unavailable
@@ -203,6 +200,7 @@ extension DaveLive {
                     else { throw DaveLive.unavailable }
                 } else if available & bit != 0 { throw DaveLive.unavailable }
             }
+            guard let request else { return }
             let bit = request.action
             if bit == 0 || bit == DaveLive.reset {
                 guard accepted, bit == 0 || (active == 0 && locked.isEmpty && requested == 0)
