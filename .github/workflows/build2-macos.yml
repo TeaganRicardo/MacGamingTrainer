@@ -31,6 +31,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      # Optional Bitrise Build Hub pool. Unset MGT_BITRISE_PACKAGING to return
+      # new packaging jobs to GitHub; fork PRs always use the GitHub runner.
+      packaging_runner: ${{ vars.MGT_BITRISE_PACKAGING == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'mgt-bitrise-mac' || 'xcode-27' }}
       run: ${{ steps.scope.outputs.run }}
       app: ${{ steps.scope.outputs.app }}
       diagnostics: ${{ steps.scope.outputs.diagnostics }}
@@ -86,10 +89,10 @@ jobs:
   app:
     needs: scope
     if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app == 'true'
-    runs-on: xcode-27
+    runs-on: ${{ needs.scope.outputs.packaging_runner }}
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: &packaging_developer_dir ${{ needs.scope.outputs.packaging_runner == 'mgt-bitrise-mac' && '/Applications/Xcode-27.2.0.app/Contents/Developer' || '/Applications/Xcode_27.2.app/Contents/Developer' }}
       DIAGNOSTICS_JSON: ${{ needs.scope.outputs.diagnostics }}
     steps:
       - &checkout
@@ -174,14 +177,14 @@ jobs:
   diagnostics:
     needs: scope
     if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app != 'true' && needs.scope.outputs.diagnostics != '[]'
-    runs-on: xcode-27
+    runs-on: ${{ needs.scope.outputs.packaging_runner }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         game: ${{ fromJSON(needs.scope.outputs.diagnostics) }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: *packaging_developer_dir
       MGT_DIAGNOSTIC_GAME: ${{ matrix.game }}
     steps:
       - *checkout
