@@ -113,12 +113,13 @@ final class Hades2ResourceRecovery {
                                       sequence: next.sequence, requestID: requestID)
     }
 
-    /// `receiptKey` names the receipt of the one submission `execute` makes.
+    /// `receiptKey` names the receipt of the one submission `execute` makes. A
+    /// journal format that cannot store it leaves the request unrecoverable.
     func send(method: String, requestID: String?, receiptKey: OwnedMailboxReceiptKey? = nil,
               tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
         let request: RecoveryRequest
         do {
-            if let receiptKey {
+            if let receiptKey, journal.codec.supportsOwnedMailbox {
                 request = try journal.beginOwnedMailbox(lifetime, method: method, key: receiptKey)
             } else {
                 request = try journal.begin(lifetime, method: method, requestID: requestID)
