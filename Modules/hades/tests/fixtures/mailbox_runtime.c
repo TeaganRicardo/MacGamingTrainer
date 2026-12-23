@@ -46,6 +46,9 @@ static void freshProcess(void) {
     if (fixture_state) lua_close(fixture_state);
     memset(&active_lease, 0, sizeof(active_lease));
     process_tainted = 0;
+    receipt_pending = 0;
+    memset(&retained_receipt, 0, sizeof(retained_receipt));
+    memset(&completed_receipt, 0, sizeof(completed_receipt));
     in_pump = installing = fail_growth = 0;
     fixture_main_thread = 1;
     fixture_state = lua_newstate(allocateLua, NULL);
@@ -253,9 +256,9 @@ static void testLeaseRecovery(void) {
     receipt(MGT_MAILBOX_SUCCESS, 0, output, sizeof(output));
     assert(canRetireLease(output, sizeof(output)) == INSTALL_FAILURE && !process_tainted);
     mgt_mailbox_close(active_lease.slot, active_lease.hi, active_lease.lo);
-    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
-    acknowledge();
-    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED);
+    /* A definite receipt is kept for proof rather than erased or trusted. */
+    assert(canRetireLease(output, sizeof(output)) == 0 && !process_tainted && receipt_pending);
+    assert(mgtMailboxRefuseUnresolvableInstall(output, sizeof(output)) == INSTALL_RESTART_REQUIRED);
 
     freshProcess();
     submit("error('ordinary Lua failure')"); mgtCommandMailboxPump();
