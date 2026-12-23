@@ -58,6 +58,13 @@ def check_clock_exit(host, launcher, worker, module):
     assert rows[1]["result"]["features"]["gameSpeed"]["actual"] is None
     assert not (home / "trace").exists()
 
+    # The game already runs at the saved speed, but refuses the new lease's
+    # claim. The worker saw that speed, so it still resets it on the way out.
+    home = prepare("refused")
+    rows = invoke(home, launcher, [seed, connect])
+    assert rows[1]["error"]["code"] == "runtime_not_ready", rows[1]
+    assert (home / "trace").read_text().splitlines() == restore[:-1] + ["claim-refused"] + reset
+
     # A worker exiting mid-reset proves no successful cleanup. Even with the
     # same target still alive the next worker must not invent a readback.
     home = prepare("interrupted")

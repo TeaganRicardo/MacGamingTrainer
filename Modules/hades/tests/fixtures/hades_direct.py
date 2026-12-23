@@ -456,11 +456,10 @@ def reload_world(session, binary):
             assert row["ok"] and not session.marker.exists(), (command, row.get("error"))
             return row["result"]
 
-        def reload():
+        def reload(*expected):
             (session.root / "reload").touch()
-            while (line := session.line()).startswith("delivered "):
-                pass
-            assert line == "reloaded", line
+            events = [row for row in iter(session.line, "reloaded") if not row.startswith("delivered ")]
+            assert events == list(expected), events
 
         menu = send("connect")
         assert session.line().startswith("connected ")
@@ -493,6 +492,17 @@ def reload_world(session, binary):
         assert refused["error"]["code"] == "restart_required" and not session.marker.exists(), refused
         (session.root / "stale").unlink()
         assert send("connect")["invincible"]
+        # A save load keeps the clock but ends the lease that set it. The new
+        # lease writes the same speed once, so the game can still tell whose
+        # exit resets it. Later reads on that lease write nothing.
+        assert send("set_feature", feature="gameSpeed", value=2.5)["features"]["gameSpeed"]["actual"] == 2.5
+        (session.root / "clock-writes").touch()
+        reload()
+        for _ in range(2):
+            assert send("status")["features"]["gameSpeed"]["actual"] == 2.5
+        reload("declined -1000", "speed 2.5")
+        (session.root / "clock-writes").unlink()
+        send("status")
         send("disable_all")
         send("disconnect")
         (session.root / "refuse").unlink()

@@ -69,6 +69,7 @@ static int mgtMailboxRendezvousControl(uint32_t op, uint32_t flags, const uint8_
         memcpy(&speed, payload, sizeof(speed));
         *number = speed;
         *value = pending_speed = ++next_speed;
+        if (access("clock-writes", F_OK) == 0) printf("speed %g\n", speed);
         return MGT_RDV_OK;
     }
     if (length) abort();

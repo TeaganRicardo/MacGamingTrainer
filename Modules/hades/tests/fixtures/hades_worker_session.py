@@ -221,6 +221,8 @@ def check_worker_session(root, launcher, invoke, steam_id):
     assert replies["changed-receipt"]["result"]["status"] == "restart_required"
     trace = (other / "trace").read_text().splitlines()
     assert trace.count("sample") == 9 and trace.count("reset") == 1, trace
+    # The matching first sample still gets one write. Later reads get none.
+    assert trace.count("write") == 1 and trace.index("write") == trace.index("sample") + 1, trace
 
     launch_fixture(
         [sys.executable, "-I", "-S", str(Path(__file__).with_name("hades_clock_exit.py").resolve()),
