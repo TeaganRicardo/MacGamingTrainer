@@ -38,6 +38,9 @@ struct MailboxReply {
 /// The adapter binds isCurrent to its observed process lifetime, not just PID.
 /// Only bootstrap can use a debugger. Every installation uses a fresh slot.
 struct MailboxEndpoint {
+    /// One deadline covers each rendezvous exchange: connect, send and reply.
+    static let exchangeSeconds: TimeInterval = 3
+
     let pid: pid_t
     let path: String
     let isCurrent: () -> Bool
@@ -156,7 +159,7 @@ private final class RendezvousSocket {
     init(path: String, pid: pid_t) throws {
         // A newly bootstrapped Rosetta listener thread starts only after debugserver
         // detaches, so Ping shares Core's 3-second rendezvous budget with Install/Control.
-        deadline = mgt_mailbox_monotonic_ns() + 3_000_000_000
+        deadline = mgt_mailbox_monotonic_ns() + UInt64(MailboxEndpoint.exchangeSeconds * 1e9)
         fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw MailboxFailure.notSent(errno) }
         var yes: Int32 = 1

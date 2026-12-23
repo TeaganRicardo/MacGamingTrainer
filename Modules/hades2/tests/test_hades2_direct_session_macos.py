@@ -617,6 +617,18 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, _ = client.call("status")
             assert row["ok"] is True and row["result"]["status"] == "ready", row
 
+            # A status the game has claimed but is still running at the worker's 2 s mailbox
+            # deadline settles from the game's own receipt while the Host still waits: it is
+            # never reported unknown and needs no game restart.
+            run1.set_scene("slow-once")
+            row, elapsed = client.call("status")
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            assert elapsed >= 2500, elapsed
+            row, _ = client.call("scan")
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            row, _ = client.call("status")
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+
             # Real native Process Time Warp via CommandMailbox.c -> libMGTTimeWarp.dylib:
             # observe 1.0x, apply 2.0x, disconnect automatically resets native speed to 1.0x,
             # and after reset_desired warm reconnect observes 1.0x.

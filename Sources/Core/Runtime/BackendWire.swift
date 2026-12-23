@@ -48,11 +48,32 @@ enum BackendTargetScope {
     }
 }
 
+/// The Host's deadline for a request, on a clock that both processes on this
+/// Mac read alike and that, like the Host's SuspendingClock timer, stops while
+/// the system sleeps. The Host starts the deadline when it dispatches; a
+/// worker reads the request later and must finish before the same instant.
+enum BackendRequestDeadline {
+    static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+
+    static func after(_ seconds: TimeInterval) -> UInt64 {
+        now() &+ UInt64(max(0, seconds) * 1e9)
+    }
+}
+
 /// The two endpoints compile the same envelope. A module owns its body type.
+/// `deadline` is optional: older requests omit it and workers may ignore it.
 struct BackendRequest<Parameters: Codable>: Codable {
     let id: String
     let command: String
     let params: Parameters
+    let deadline: UInt64?
+
+    init(id: String, command: String, params: Parameters, deadline: UInt64? = nil) {
+        self.id = id
+        self.command = command
+        self.params = params
+        self.deadline = deadline
+    }
 }
 
 /// Keep enough of a malformed request to send an error for its valid ID.
@@ -61,7 +82,7 @@ struct BackendInboundRequest {
     let fields: BackendFields
     let saveIntegerWitness: BackendSaveIntegerWitness?
 
-    private enum Key: String { case id, command, params }
+    private enum Key: String { case id, command, params, deadline }
 
     init(fields: BackendFields, saveIntegerWitness: BackendSaveIntegerWitness? = nil) {
         self.fields = fields
@@ -70,6 +91,14 @@ struct BackendInboundRequest {
 
     var id: String? { name(.id) }
     var command: String? { name(.command) }
+    /// The Host's `BackendRequestDeadline`, if it sent one.
+    var deadline: UInt64? {
+        switch fields[Key.deadline.rawValue] {
+        case .integer(let value) where value > 0: return UInt64(value)
+        case .unsigned(let value): return value
+        default: return nil
+        }
+    }
     var parameters: BackendFields? {
         guard case .object(let value) = fields[Key.params.rawValue] ?? .object([:]) else { return nil }
         return value
@@ -193,10 +222,12 @@ struct BackendSaveIntegerWitness {
 /// does not preserve the floating spelling of integral Doubles; use the
 /// BackendFields encoder when the wire must distinguish 1.0 from 1.
 package struct BackendTypedParameters: Sendable {
-    let encode: @Sendable (String, String) throws -> Data
+    let encode: @Sendable (String, String, UInt64?) throws -> Data
 
     init<Fields: Codable & Sendable>(_ fields: Fields) {
-        encode = { id, command in try JSONEncoder().encode(BackendRequest(id: id, command: command, params: fields)) }
+        encode = { id, command, deadline in
+            try JSONEncoder().encode(BackendRequest(id: id, command: command, params: fields, deadline: deadline))
+        }
     }
 }
 

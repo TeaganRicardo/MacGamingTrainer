@@ -1,5 +1,5 @@
 # mgt-test: macos
-"""Real macOS arm64 & Rosetta x86_64 AF_UNIX rendezvous, SCM_RIGHTS, wakeup & taint tests.
+"""Real macOS arm64 & Rosetta x86_64 AF_UNIX rendezvous, SCM_RIGHTS, wakeup, taint & late-receipt tests.
 
 The owned native consumer is built from Native/CommandMailbox. The shipped Swift
 producer (Sources/Backend/Mailbox through tests/fixtures/swift/MailboxClient.swift)
@@ -101,6 +101,11 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     size_t len = request->length < 4096 ? request->length : 4096;
     memcpy(source, request->source, len);
     source[len] = 0;
+    if (strncmp(source, "slow:", 5) == 0) {{
+        /* Run past the client's claim deadline, then finish as the rest says. */
+        usleep(800000);
+        memmove(source, source + 5, len - 4);
+    }}
     static int mutations;
     if (strcmp(source, "mutation") == 0 || strcmp(source, "count") == 0) {{
         if (strcmp(source, "mutation") == 0) mutations++;
@@ -124,6 +129,16 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     }}
     if (strcmp(source, "invalid_utf8") == 0) {{
         finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, "\\xff", 1, started);
+        return;
+    }}
+    if (strcmp(source, "unknown") == 0) {{
+        finishRequest(lease, request, MGT_MAILBOX_UNKNOWN, 0, "x", 1, started);
+        return;
+    }}
+    if (strcmp(source, "marker") == 0) {{
+        /* A Lua error keeps its chunk prefix. Only the module's classifier reads it. */
+        const char *msg = "[string \\"MacGamingTrainer\\"]:1: MGT_OUTCOME_UNKNOWN: x";
+        finishRequest(lease, request, MGT_MAILBOX_ERROR, 1, msg, strlen(msg), started);
         return;
     }}
     if (strcmp(source, "trigger_unknown") == 0) {{
@@ -375,6 +390,10 @@ def check_swift_client(dylib, host, worker, arch):
     modes = ["normal", "late", "malformed", "invalid_utf8", "trigger_unknown", "exit", "worker_loss", "lost_control"]
     if deferred:
         modes.append("tainted_control")
+    # A claimed command outlives the claim deadline, inside or past its claimed budget.
+    settled = ("slow_success", "slow_refuse")
+    unsettled = ("slow_unknown", "slow_marker", "slow_overrun")
+    modes += [*settled, *unsettled]
     for mode in modes:
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="mgt-diff-") as tmp_dir:
             directory = Path(tmp_dir)
@@ -389,10 +408,15 @@ def check_swift_client(dylib, host, worker, arch):
                     assert after["ready"] and not after["tainted"], after
                 else:
                     exercise_worker(worker, directory, mode, target, dylib, arch)
-                    if mode in ("trigger_unknown", "tainted_control"):
+                    if mode in ("trigger_unknown", "tainted_control", *unsettled):
                         tainted = wait_for_taint(path, helper)
                         assert tainted["status"] == RDV_OK and tainted["tainted"], tainted
-                    if mode not in ("exit", "lost_control"):
+                    if mode in settled:
+                        # The game's own receipt settled it: no restart, and a new lease works.
+                        after = rendezvous(path, helper, GAME_UUID_RAW)
+                        assert after["ready"] and not after["tainted"], after
+                        exercise_worker(worker, directory, "fresh", target, dylib, arch)
+                    elif mode not in ("exit", "lost_control"):
                         exercise_worker(worker, directory, "reconnect", target, dylib, arch)
 
 

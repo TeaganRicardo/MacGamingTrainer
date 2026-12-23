@@ -293,9 +293,9 @@ final class BackendClient {
         request.started?()
         onRequestStarted?(TrainerTextToken(key: request.operation, arguments: request.operationArguments), request.announceSuccess)
         let sendStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
-        scheduleTimeout(for: request)
+        let deadline = scheduleTimeout(for: request)
         onLog?("request \(request.command) · \(request.id) · timeout=\(String(format: "%.1f", request.timeout))s")
-        process.send(id: request.id, command: request.command, body: request.body) { [weak self] failure in
+        process.send(id: request.id, command: request.command, body: request.body, deadline: deadline) { [weak self] failure in
             guard let self, self.current?.id == request.id, !self.terminalFailureReported else { return }
             BackendOperationProfile.emit("host.request_encode_write", id: request.id, command: request.command,
                 seconds: BackendOperationProfile.now() - sendStarted, log: self.onLog)
@@ -461,11 +461,13 @@ final class BackendClient {
         if !batch.isEmpty { onScopedStderr(batch, batchID) }
     }
 
-    private func scheduleTimeout(for request: Request) {
+    /// Returns the same deadline for the worker, which reads the request later.
+    private func scheduleTimeout(for request: Request) -> UInt64 {
         cancelCurrentTimeout()
         // The deadline starts at dispatch, even if the actor has not yet
         // scheduled the timer. Like DispatchTime, exclude system sleep.
         let deadline = SuspendingClock.now + .seconds(request.timeout)
+        let workerDeadline = BackendRequestDeadline.after(request.timeout)
         let id = request.id
         timeoutTask = Task { [weak self] in
             do { try await Task.sleep(until: deadline, clock: .suspending) }
@@ -473,6 +475,7 @@ final class BackendClient {
             guard !Task.isCancelled else { return }
             self?.requestTimedOut(id: id)
         }
+        return workerDeadline
     }
 
     private func requestTimedOut(id: String) {

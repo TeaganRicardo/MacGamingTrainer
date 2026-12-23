@@ -177,13 +177,15 @@ final class BackendProcess {
         }, completion: completion)
     }
 
-    func send(id: String, command: String, body: BackendRequestBody,
+    /// `deadline` is the Host's `BackendRequestDeadline` for this request.
+    func send(id: String, command: String, body: BackendRequestBody, deadline: UInt64? = nil,
               completion: @escaping @MainActor @Sendable (SendFailure?) -> Void) {
         switch body {
         case .typed(let parameters):
             let coreReply = command == "hello" || command.hasPrefix("core.save.")
             worker?.pipes.preferTypedReceipt(for: coreReply ? id : nil)
-            send(preparingFrame: { { try $0.frame(parameters.encode(id, command), id: id) } }, completion: completion)
+            send(preparingFrame: { { try $0.frame(parameters.encode(id, command, deadline), id: id) } },
+                 completion: completion)
         case .legacy(let parameters):
             worker?.pipes.preferTypedReceipt(for: nil)
             send(preparingFrame: {
@@ -192,7 +194,7 @@ final class BackendProcess {
                 let fields = try parameters.mapValues(Self.snapshot)
                 return { channel in
                     let request = BackendRequest(id: id, command: command,
-                                                 params: try fields.mapValues(BackendValue.init))
+                                                 params: try fields.mapValues(BackendValue.init), deadline: deadline)
                     return try channel.encode(request)
                 }
             }, completion: completion)
