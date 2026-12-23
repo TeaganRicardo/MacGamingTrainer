@@ -225,14 +225,25 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         return Double(remaining.components.seconds) + Double(remaining.components.attoseconds) / 1e18
     }
 
+    /// Every step of a command, not only the first, must leave the reply
+    /// time to reach the Host before its deadline.
     private func effectiveTimeout(override: TimeInterval? = nil) throws -> TimeInterval {
-        let base = override ?? timeout
-        guard let connectDeadline else { return base }
-        let seconds = Self.seconds(until: connectDeadline)
-        guard seconds > 0.01 else {
-            throw WorkerFailure("disconnected", "hades2.error.notAttached", diagnostic: "Connect deadline expired")
+        var budget = override ?? timeout
+        if let connectDeadline {
+            let seconds = Self.seconds(until: connectDeadline)
+            guard seconds > 0.01 else {
+                throw WorkerFailure("disconnected", "hades2.error.notAttached", diagnostic: "Connect deadline expired")
+            }
+            budget = min(budget, seconds)
         }
-        return min(base, seconds)
+        if let requestDeadline = Self.requestDeadline {
+            let seconds = Self.seconds(until: requestDeadline)
+            guard seconds > 0.01 else {
+                throw WorkerFailure("waiting", "hades2.error.commandNotExecuted", diagnostic: "Host deadline reached")
+            }
+            budget = min(budget, seconds)
+        }
+        return budget
     }
 
     /// Once the game has claimed a command, its own receipt is the only way to
@@ -417,6 +428,12 @@ extension Hades2Mailbox {
         }
         guard !tainted else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
         guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected") }
+        // A control exchange may take the whole rendezvous budget. Do not start
+        // one that could still be running when the Host stops waiting.
+        if let requestDeadline = Self.requestDeadline,
+           Self.seconds(until: requestDeadline) < MailboxEndpoint.exchangeSeconds {
+            throw WorkerFailure("waiting", "hades2.error.commandNotExecuted", diagnostic: "Host deadline reached")
+        }
         let activeMailbox = try ensureMailbox()
         let pending: RecoveryRequest?
         do {

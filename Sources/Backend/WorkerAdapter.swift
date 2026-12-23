@@ -23,6 +23,9 @@ struct WorkerInvocation {
     let command: String
     let params: BackendFields
     let saveIntegerWitness: BackendSaveIntegerWitness?
+    /// The Host's `BackendRequestDeadline`, if it sent one. The Host stops
+    /// waiting then, however late this request arrived.
+    var deadline: UInt64? = nil
 
     /// Old domain implementations may still use local object models. The
     /// lexical refusal belongs at their existing Save codec boundary.
