@@ -810,7 +810,8 @@ private func checkOutcomeRecovery(args: [String]) throws {
         executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
         argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
     var hostLogs: [String] = []
-    try session.start(descriptor: descriptor, backendScriptURL: URL(fileURLWithPath: args[1]),
+    try session.start(descriptor: descriptor, recoversLostOutcomes: true,
+                      backendScriptURL: URL(fileURLWithPath: args[1]),
                       applyPayload: { _ in }, resetGameState: {}, log: { hostLogs.append($0) })
 
     func lose(_ name: String, recovery: String, before: (() -> Void)? = nil) {
@@ -891,6 +892,54 @@ private func checkOutcomeRecovery(args: [String]) throws {
     print("backend_outcome_recovery_ok")
 }
 
+// A module that does not declare outcome recovery is never asked: its lost
+// request keeps the target fenced until the target restarts, exactly as before,
+// and its restarted worker gets no extra round trip.
+@MainActor
+private func checkOutcomeRecoveryUnsupported(args: [String]) throws {
+    if args.count != 3 { fail("expected worker and scratch paths") }
+    let scratch = URL(fileURLWithPath: args[2], isDirectory: true)
+    // The worker would settle the request if it were asked.
+    try Data("settle".utf8).write(to: scratch.appendingPathComponent("mode"))
+    let descriptor = GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5)
+    let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+        executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
+        argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
+    var hostLogs: [String] = []
+    try session.start(descriptor: descriptor, backendScriptURL: URL(fileURLWithPath: args[1]),
+                      applyPayload: { _ in }, resetGameState: {}, log: { hostLogs.append($0) })
+
+    var lost: Bool?
+    session.send("mutate-then-exit", params: ["case": "unsupported"], operation: "unsupported",
+                 timeout: requestTimeout, completion: { lost = $0 })
+    let restarted = waitUntil(waitBudget * 2) {
+        lost != nil && session.currentStatus.backendAvailable && !session.currentStatus.busy
+    }
+    if !restarted || lost != false { fail("the lost request or the worker restart did not settle: \(hostLogs)") }
+    // The client is serial: once this untrusted probe answers, any recovery
+    // request queued at the restart would already have been sent.
+    var probed: Bool?
+    session.send("probe", operation: "probe", requiresTrustedTarget: false, completion: { probed = $0 })
+    if !waitUntil(waitBudget, { probed != nil }) || probed != true { fail("the untrusted probe did not answer") }
+    if hostLogs.contains(where: { $0.hasPrefix("Outcome recovery") }) {
+        fail("a module without outcome recovery was asked to recover: \(hostLogs)")
+    }
+    let status = session.currentStatus
+    if !status.requiresTargetRestart || status.errorCode != "outcome_unknown" {
+        fail("an unknown outcome released its target without recovery: \(status)")
+    }
+    var blockedStarted = false
+    var blocked: Bool?
+    session.send("blocked-unsupported", operation: "blocked-unsupported", started: { blockedStarted = true },
+                 completion: { blocked = $0 })
+    if !waitUntil(waitBudget, { blocked != nil }) || blockedStarted || blocked != false {
+        fail("trusted work crossed an unknown outcome")
+    }
+    session.stop()
+    _ = waitUntil(2.0) { !session.isStarted }
+    print("backend_outcome_recovery_unsupported_ok")
+}
+
 @main
 struct BackendHostLifecycle {
     @MainActor
@@ -921,6 +970,8 @@ struct BackendHostLifecycle {
             try checkSessionRecovery(args: args)
         case "outcome":
             try checkOutcomeRecovery(args: args)
+        case "outcome-unsupported":
+            try checkOutcomeRecoveryUnsupported(args: args)
         default:
             fail("unknown Host lifecycle case")
         }

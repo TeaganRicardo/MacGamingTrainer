@@ -95,12 +95,13 @@ struct Hades2Connection {
     /// game's retained receipt alone, and never send anything that could run it
     /// again. Only this game lifetime's one unknown row, keyed before submission
     /// with these exact request ID bytes, can be proven, and only by a receipt
-    /// under that key that passes the live strict receipt check. The game is
-    /// told to drop a receipt that fails the check, which leaves it needing a
-    /// restart. Returns true only when the row is settled and the game unblocked.
+    /// under that key whose action record passes a strict check (exact request
+    /// ID bytes and command). The game is told to drop a receipt that fails the
+    /// check, which leaves it needing a restart. Returns true only when the row
+    /// is settled and the game unblocked.
     func recoverOutcome(_ target: BackendTarget, requestID: String) throws -> Bool {
         try translated { () throws -> Bool in
-            let deadline = now().advanced(by: .seconds(SelectedWorkerCommand.connect.timeout))
+            let deadline = now().advanced(by: .seconds(BackendOutcomeRecovery.workerDeadline))
             let owner = target.lifetime
             guard owner.pid > 0, peer.current()?.same(owner) == true,
                   let row = try journal.ownedMailboxRow(owner, requestID: requestID),

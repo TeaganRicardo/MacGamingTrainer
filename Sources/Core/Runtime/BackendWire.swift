@@ -280,6 +280,11 @@ struct BackendHello: Codable {
 /// module that cannot prove it answers `settled: false`.
 enum BackendOutcomeRecovery {
     static let command = "core.runtime.recover_outcome"
+    /// How long the Host waits for the answer before it treats the worker as lost.
+    static let hostTimeout: TimeInterval = 20
+    /// The worker's own deadline for the proof. It stays well inside the Host's
+    /// so that a Host timeout never kills a worker in the middle of a proof.
+    static let workerDeadline: TimeInterval = hostTimeout - 5
 
     struct Reply: Codable {
         let requestId: String

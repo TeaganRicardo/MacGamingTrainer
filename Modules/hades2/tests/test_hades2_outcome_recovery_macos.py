@@ -132,6 +132,7 @@ var recoveryLogs: [String] = []
 try session.start(
     descriptor: GameModuleDescriptor(id: "hades2", expectedHostProtocolVersion: Int(args[5])!,
                                      expectedModuleProtocolVersion: Int(args[6])!),
+    recoversLostOutcomes: true,
     backendScriptURL: URL(fileURLWithPath: args[4]),
     applyPayload: { _ in },
     resetGameState: {},

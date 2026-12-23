@@ -26,7 +26,7 @@ Keep product version and build number in `Info.plist`, and change them only in r
 
 ## Keep these guarantees
 
-1. **Do not replay an unknown outcome.** Report a timed-out or lost reply as unknown. Do not retry automatically or allow more writes to that game process until it restarts. Restarting the Swift worker is not enough. Reapply only durable settings, and only after the runtime is verified ready.
+1. **Do not replay an unknown outcome.** Report a timed-out or lost reply as unknown. Never send it again, and allow no more writes to that game process until it restarts; restarting the Swift worker alone is not enough. The one exception is the game's own kept receipt for that exact request: same process lifetime, same mailbox lease generation and sequence journaled before submission, and the same request ID bytes. Reapply only durable settings, and only after the runtime is verified ready.
 2. **Migrate persisted formats.** Test migration from the previous version. Refuse newer versions without overwriting them. Write the new data before removing the old.
 3. **Keep unaffected features available.** A version string mismatch alone must not prevent opening the App, viewing diagnostics or using independently supported features. Keep exact compatibility verification for operations that depend on a particular game image. If compatibility cannot be established, skip only the affected operation and explain why. Follow the supported-build runbook for changes.
 4. **Save writes are recoverable.** Every Save Editor apply and restore goes through Core Save: verified pre-write copy, atomic replace, verification, and rollback on failure. Never delete or restore recovery copies automatically.

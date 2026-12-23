@@ -11,7 +11,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
     init(dataDirectory: URL) throws {
         let path = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("journal.json")
-        journal = RuntimeRecoveryJournal(path: path, codec: JournalFormat.receipts(version: 1))
+        journal = RuntimeRecoveryJournal(path: path, codec: Hades2RecoveryJournal.format)
         session = RuntimeTargetSession(journal: journal, desired: ())
     }
 

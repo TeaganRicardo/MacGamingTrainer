@@ -219,6 +219,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         do {
             try session.start(
                 descriptor: services.descriptor,
+                recoversLostOutcomes: Module.recoversLostOutcomes,
                 backendScriptURL: backendScriptURL,
                 applyPayload: { [weak model] in model?.applyBackendPayload($0) },
                 resetGameState: { [weak model, feedback = services.feedback] in

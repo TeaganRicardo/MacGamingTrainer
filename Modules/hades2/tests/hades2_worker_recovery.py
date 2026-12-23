@@ -50,7 +50,8 @@ def check_record(journal, key, outcome, result):
     row, = doc["requests"]
     token = row.pop("id")
     assert isinstance(token, str) and token
-    expected = dict(schemaVersion=1, pid=4242, identity="birth-A", requests=[
+    # Hades II's journal format (Hades2RecoveryJournal.format); an unkeyed row has no ownedMailbox.
+    expected = dict(schemaVersion=2, pid=4242, identity="birth-A", requests=[
         dict(method="set_resource", requestId=key, outcome=outcome, receipt=result)])
     assert json.dumps(doc, sort_keys=True) == json.dumps(expected, sort_keys=True), (doc, expected)
     return raw

@@ -1351,9 +1351,12 @@ final class Hades2SnapshotReader {
         }
     }
 
-    /// The receipt of a lost worker's `method` request, proven exactly as a live
-    /// strict receipt is: the same command, these exact request ID bytes in the
-    /// result and its action, a terminal outcome, and nothing reported unknown.
+    /// The receipt of a lost worker's `method` request, read under the native key
+    /// journaled before its submission. Its action record is checked strictly:
+    /// the same command, these exact request ID bytes in the result and its
+    /// action, a terminal outcome, and nothing reported unknown. Live value
+    /// commands check their receipt less strictly, and unlike a live reply this
+    /// consumes no observation and matches no observation generation.
     /// Returns the receipt to journal, or nil when the bytes prove nothing.
     static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String) -> Object? {
         // The game writes the marker anywhere in the text it could not settle.

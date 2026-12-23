@@ -248,6 +248,22 @@ class BackendHostLifecycle(unittest.TestCase):
             for name in ("after-proven", "fresh-target"):
                 self.assertEqual([row["command"] for row in rows].count(name), 1, rows)
 
+    def test_outcome_recovery_needs_module_support(self):
+        with tempfile.TemporaryDirectory(prefix="mgt-outcome-unsupported-") as root:
+            scratch = Path(root)
+            worker = scratch / "worker.py"
+            worker.write_text(OUTCOME_WORKER, encoding="utf-8")
+            env = dict(os.environ, MGT_OUTCOME_SCRATCH=str(scratch), MGT_DEV8_PYTHON=self.python)
+            self.run_case(["outcome-unsupported", worker, scratch], "backend_outcome_recovery_unsupported_ok",
+                          env=env, timeout=60)
+            commands = [json.loads(line)["command"]
+                        for line in (scratch / "commands.jsonl").read_text(encoding="utf-8").splitlines()]
+            # The lost request is never resent and the restarted worker is never asked about it.
+            self.assertNotIn("core.runtime.recover_outcome", commands)
+            self.assertNotIn("blocked-unsupported", commands)
+            self.assertEqual(commands.count("mutate-then-exit"), 1, commands)
+            self.assertEqual(commands.count("probe"), 1, commands)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

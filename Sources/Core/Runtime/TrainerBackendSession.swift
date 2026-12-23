@@ -95,6 +95,8 @@ package struct TrainerBackendAdmission: Equatable {
 package final class TrainerBackendSession {
     private struct Configuration {
         let descriptor: GameModuleDescriptor
+        /// Only a module that declares it is asked to settle a lost outcome.
+        let recoversLostOutcomes: Bool
         let scriptURL: URL
         let applyPayload: ([String: Any]) -> Void
         let applyDecodedReply: ((BackendReply) -> Bool)?
@@ -298,6 +300,7 @@ package final class TrainerBackendSession {
 
     func start(
         descriptor: GameModuleDescriptor,
+        recoversLostOutcomes: Bool = false,
         backendScriptURL: URL? = nil,
         applyPayload: @escaping ([String: Any]) -> Void,
         resetGameState: @escaping () -> Void,
@@ -318,6 +321,7 @@ package final class TrainerBackendSession {
         }
         configuration = Configuration(
             descriptor: descriptor,
+            recoversLostOutcomes: recoversLostOutcomes,
             scriptURL: scriptURL,
             applyPayload: applyPayload,
             applyDecodedReply: applyDecodedReply,
@@ -566,12 +570,14 @@ package final class TrainerBackendSession {
     /// worker settles that exact request ID on the same target lifetime, with
     /// no other unknown outcome since; any other answer leaves the restart required.
     private func recoverUnknownOutcome(attempt: Int = 0) {
-        guard !terminationRequested, let requestID = unknownOutcomeRequestID,
+        guard !terminationRequested, configuration?.recoversLostOutcomes == true,
+              let requestID = unknownOutcomeRequestID,
               untrustedTargetLifetimeID == targetLifetimeID else { return }
         let lockedTargetLifetimeID = targetLifetimeID
         let worker = lifecycleID
         send(BackendOutcomeRecovery.command, params: ["requestId": requestID],
-             operation: "host.backend.operation.recover", announceSuccess: false, timeout: 20,
+             operation: "host.backend.operation.recover", announceSuccess: false,
+             timeout: BackendOutcomeRecovery.hostTimeout,
              requiresTrustedTarget: false, requiresTargetOwnership: true,
              reply: { [weak self] reply in
                  guard let self else { return }
