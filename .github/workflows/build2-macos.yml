@@ -31,6 +31,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      # Optional Bitrise Build Hub pool. Unset MGT_BITRISE_PACKAGING to return
+      # new packaging jobs to GitHub; fork PRs always use the GitHub runner.
+      packaging_runner: ${{ vars.MGT_BITRISE_PACKAGING == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'mgt-bitrise-mac' || 'xcode-27' }}
+      # Test capacity is independent of packaging; both remain GitHub-hosted by default.
+      test_runner: ${{ vars.MGT_BITRISE_TESTS == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'mgt-bitrise-mac' || 'xcode-27' }}
       run: ${{ steps.scope.outputs.run }}
       app: ${{ steps.scope.outputs.app }}
       diagnostics: ${{ steps.scope.outputs.diagnostics }}
@@ -86,10 +91,10 @@ jobs:
   app:
     needs: scope
     if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app == 'true'
-    runs-on: xcode-27
+    runs-on: ${{ needs.scope.outputs.packaging_runner }}
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: &packaging_developer_dir ${{ needs.scope.outputs.packaging_runner == 'mgt-bitrise-mac' && '/Applications/Xcode-27.2.0.app/Contents/Developer' || '/Applications/Xcode_27.2.app/Contents/Developer' }}
       DIAGNOSTICS_JSON: ${{ needs.scope.outputs.diagnostics }}
     steps:
       - &checkout
@@ -174,14 +179,14 @@ jobs:
   diagnostics:
     needs: scope
     if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app != 'true' && needs.scope.outputs.diagnostics != '[]'
-    runs-on: xcode-27
+    runs-on: ${{ needs.scope.outputs.packaging_runner }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         game: ${{ fromJSON(needs.scope.outputs.diagnostics) }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: *packaging_developer_dir
       MGT_DIAGNOSTIC_GAME: ${{ matrix.game }}
     steps:
       - *checkout
@@ -207,7 +212,7 @@ jobs:
     name: tests (${{ matrix.job.name }})
     needs: scope
     if: needs.scope.outputs.run == 'true' && needs.scope.outputs.macos_jobs != '[]'
-    runs-on: xcode-27
+    runs-on: ${{ needs.scope.outputs.test_runner }}
     timeout-minutes: 45
     strategy:
       # Report every failing test in one run while limiting concurrent macOS runner pressure.
@@ -216,21 +221,21 @@ jobs:
       matrix:
         job: ${{ fromJSON(needs.scope.outputs.macos_jobs) }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: ${{ needs.scope.outputs.test_runner == 'mgt-bitrise-mac' && '/Applications/Xcode-27.2.0.app/Contents/Developer' || '/Applications/Xcode_27.2.app/Contents/Developer' }}
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
       LANGUAGE: en
       LANE_SCOPES: ${{ toJSON(matrix.job.scopes) }}
       LANE_SHARD: ${{ matrix.job.shard }}
       # tests/macos_fixture_policy.py checks this against its hosted profile.
-      MGT_MACOS_RUNNER_LABEL: xcode-27
+      MGT_MACOS_RUNNER_LABEL: ${{ needs.scope.outputs.test_runner }}
     steps:
       - *checkout
       - uses: ./.github/actions/macos-python
 
-      # This account belongs to one disposable hosted test VM, not a developer.
+      # Both supported profiles are disposable VMs; never change a developer account.
       - name: Set Foundation's language for the hosted test job
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' || (runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac')
         run: |
           defaults write NSGlobalDomain AppleLanguages -array en
           defaults write NSGlobalDomain AppleLocale -string en_US
@@ -305,7 +310,7 @@ jobs:
         run: bash Tools/ci_prerequisites/lua52.sh
 
       - name: Record actual macOS lane toolchain (report only)
-        if: runner.environment == 'github-hosted' && matrix.job.name == 'core+dave_the_diver+hades2'
+        if: (runner.environment == 'github-hosted' || (runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac')) && matrix.job.name == 'core+dave_the_diver+hades2'
         continue-on-error: true
         timeout-minutes: 1
         run: bash Tools/ci_macos_toolchain_witness.sh
@@ -329,7 +334,7 @@ jobs:
 
       - name: Assemble test evidence (report only)
         id: test-receipt
-        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: success() && (runner.environment == 'github-hosted' || (runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         env:
           MGT_RECEIPT_MATRIX: ${{ needs.scope.outputs.macos_jobs }}

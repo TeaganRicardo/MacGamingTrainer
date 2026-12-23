@@ -185,7 +185,9 @@ enum Receipt {
         let path = ".github/workflows/" + workflow
         let repository = try ci("GITHUB_REPOSITORY", "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
         let ref = try ci("GITHUB_WORKFLOW_REF"), runner = try ci("RUNNER_ENVIRONMENT")
-        try require(ref.hasPrefix("\(repository)/\(path)@") && runner == "github-hosted"
+        let bitrise = platform == "macos" && runner == "self-hosted"
+            && env["MGT_MACOS_RUNNER_LABEL"] == "mgt-bitrise-mac" && env["RUNNER_ARCH"] == "ARM64"
+        try require(ref.hasPrefix("\(repository)/\(path)@") && (runner == "github-hosted" || bitrise)
                     && env["RUNNER_OS"] == (platform == "linux" ? "Linux" : "macOS"), "Unexpected workflow or runner")
         let source = try scopes(json(ci("LANE_SCOPES")))
         let matrix: [Object] = try checked(json(ci("MGT_RECEIPT_MATRIX")), "Invalid test job matrix")
@@ -230,6 +232,7 @@ enum Receipt {
             "python": ci("MGT_RECEIPT_PYTHON"), "test_full": ci("MGT_CI_FULL", "[01]") == "1",
             "swift": metadata(identity["swiftc_version"] ?? "", "Swift version"),
         ]
+        if bitrise { runnerInfo["pool_label"] = env["MGT_MACOS_RUNNER_LABEL"] }
         if platform == "macos" {
             runnerInfo["sdk"] = try metadata(identity["sdk_version"] ?? "", "SDK version")
             runnerInfo["sdk_build"] = try ci("MGT_RECEIPT_SDK_BUILD")
