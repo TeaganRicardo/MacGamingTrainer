@@ -12,6 +12,19 @@ ROOT = Path(__file__).resolve().parents[3]
 SWIFT_HARNESS = r"""
 import Foundation
 
+enum SelectedWorkerCommand: Equatable {
+    case disableAll, disconnect, setFeature, setGameSpeed, setLock, setMultiplier, setValue, status
+    case setItemCount, waterCrops, ripenCrops, breedFish
+}
+struct DavePreferences {
+    let switches: [String] = []
+    let speed: Float = 1
+    let rates: [String: Float] = [:]
+    let locks: Set<String> = []
+    let values: [String: Double] = [:]
+}
+final class DaveLive { static let unavailable = WorkerFailure.invalid("unavailable") }
+
 @main
 struct DaveReconnectProbe {
     static func check(_ condition: @autoclosure () throws -> Bool, _ message: String) rethrows {
@@ -60,16 +73,32 @@ struct DaveReconnectProbe {
         check(released, "release must run on exact key")
         try check(journal.ownedMailboxRow(owner, requestID: "dave-req-1") == nil, "settled row must be cleared")
 
-        let goodReply = Data("[1,2,3,4,5]".utf8)
-        let proven = Snapshot.provenRetainedReceipt(goodReply, method: "set_gold",
-                                                    requestID: "dave-req-1", sequence: 4)
-        check(proven != nil, "valid uint32 JSON array must be accepted")
-        check(proven?["requestId"] as? String == "dave-req-1", "requestId mismatch")
-        check(proven?["method"] as? String == "set_gold", "method mismatch")
+        var validReply = Array(repeating: UInt32(0), count: 25 + 30)
+        validReply[0] = UInt32(DaveLive.Packet.tag)
+        validReply[2] = 1
+        validReply[6] = 1
+        validReply[12] = 42
+        let goodReply = try JSONEncoder().encode(validReply)
+        guard let proven = DaveLive.Snapshot.provenRetainedReceipt(goodReply, method: "set_gold",
+                                                                   requestID: "dave-req-1", sequence: 4) else {
+            fputs("FAIL: valid Dave reply array must be accepted\n", stderr)
+            exit(1)
+        }
+        check((proven["requestId"] as? String) == "dave-req-1", "requestId mismatch")
+        check((proven["method"] as? String) == "set_gold", "method mismatch")
+        check((proven["accepted"] as? Bool) == true, "accepted mismatch")
+        check((proven["generation"] as? Int) == 42, "generation mismatch")
 
-        for bad in ["", "[]", "{}", "[1,-2,3]", "not-json", "[1,\"a\"]"] {
-            check(Snapshot.provenRetainedReceipt(Data(bad.utf8), method: "set_gold",
-                                                 requestID: "dave-req-1", sequence: 4) == nil,
+        var badTag = validReply
+        badTag[0] = 0
+        let badTagBytes = try JSONEncoder().encode(badTag)
+        check(DaveLive.Snapshot.provenRetainedReceipt(badTagBytes, method: "set_gold",
+                                                      requestID: "dave-req-1", sequence: 4) == nil,
+              "wrong tag must be rejected")
+
+        for bad in ["", "[]", "{}", "[1,2,3]", "[1,-2,3]", "not-json", "[1,\"a\"]"] {
+            check(DaveLive.Snapshot.provenRetainedReceipt(Data(bad.utf8), method: "set_gold",
+                                                          requestID: "dave-req-1", sequence: 4) == nil,
                   "must reject: \(bad)")
         }
 
@@ -83,7 +112,6 @@ C_HARNESS = r"""
 #include <pthread.h>
 #include <stdint.h>
 #include <stddef.h>
-#define MGT_MAILBOX_RUNTIME_TEST 1
 #include "CommandMailbox.c"
 
 #if !defined(MGT_MAILBOX_HAS_CONTROL) || !defined(MGT_MAILBOX_RETAINS_RECEIPT)
