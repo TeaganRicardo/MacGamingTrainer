@@ -36,6 +36,7 @@ from typing import Iterable, Iterator, Mapping, Sequence
 
 # The hosted macOS runner that .github/workflows/build2-macos.yml uses.
 HOSTED_PROFILE = "xcode-27"
+BITRISE_PROFILE = "mgt-bitrise-mac"
 HOSTED_ARCH = "ARM64"
 LINUX_PROFILE = "ubuntu-latest"
 LOCAL_PROFILE = "local"
@@ -267,7 +268,11 @@ def resolve_profile(environ: Mapping[str, str] | None = None) -> str:
     architecture = env.get("RUNNER_ARCH", "").strip()
     if env.get("RUNNER_OS") == "Linux" and architecture == "X64" and not label:
         return LINUX_PROFILE
-    if label != HOSTED_PROFILE:
+    if label == BITRISE_PROFILE:
+        if (env.get("RUNNER_ENVIRONMENT"), env.get("RUNNER_OS"), architecture) != ("self-hosted", "macOS", HOSTED_ARCH):
+            raise FixturePolicyError(f"{BITRISE_PROFILE} requires a self-hosted arm64 macOS runner")
+        return BITRISE_PROFILE
+    if label != HOSTED_PROFILE or env.get("RUNNER_ENVIRONMENT") == "self-hosted":
         raise FixturePolicyError(
             f"unknown hosted macOS runner profile {label or '<unset>'!r}; declare "
             f"{PROFILE_VARIABLE}={HOSTED_PROFILE} and add verified budgets before "
@@ -308,7 +313,7 @@ def resolve_budget(journey: str, environ: Mapping[str, str] | None = None, *,
         else:
             raise FixturePolicyError(f"undeclared macOS fixture journey: {journey!r}")
     profile = resolve_profile(environ)
-    if profile == HOSTED_PROFILE:
+    if profile in (HOSTED_PROFILE, BITRISE_PROFILE):
         seconds = hosted
     else:
         seconds = min(MAXIMUM_BUDGET_SECONDS, max(hosted, LOCAL_MINIMUM_SECONDS))
