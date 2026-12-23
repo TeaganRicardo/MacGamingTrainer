@@ -11,7 +11,17 @@
 enum {
     MGT_RDV_PING = 1u,
     MGT_RDV_INSTALL_SLOT = 2u,
-    MGT_RDV_CONTROL = 3u
+    MGT_RDV_CONTROL = 3u,
+    MGT_RDV_RETAINED_RECEIPT = 4u
+};
+
+/* Subops of MGT_RDV_RETAINED_RECEIPT. Each carries a MGTMailboxRdvRetainedKey
+ * payload, and the header names the current lease. READ also carries one
+ * descriptor: a private regular file that receives the header and bytes. */
+enum {
+    MGT_RDV_RETAINED_READ = 1u,
+    MGT_RDV_RETAINED_ACCEPT = 2u,
+    MGT_RDV_RETAINED_REJECT = 3u
 };
 
 enum {
@@ -25,7 +35,9 @@ enum {
 
 enum {
     MGT_RDV_RESP_READY = 1u << 0,
-    MGT_RDV_RESP_TAINTED = 1u << 1
+    MGT_RDV_RESP_TAINTED = 1u << 1,
+    /* A retired lease's receipt waits for the current producer to resolve it. */
+    MGT_RDV_RESP_RECEIPT_PENDING = 1u << 2
 };
 
 typedef struct {
@@ -55,5 +67,32 @@ typedef struct {
 
 _Static_assert(sizeof(MGTMailboxRdvRequest) == 72, "Rendezvous request ABI mismatch");
 _Static_assert(sizeof(MGTMailboxRdvResponse) == 64, "Rendezvous response ABI mismatch");
+
+/* The retired lease's generation and the sequence of its receipt. */
+typedef struct {
+    uint64_t generation_hi;
+    uint64_t generation_lo;
+    uint64_t sequence;
+} MGTMailboxRdvRetainedKey;
+
+#define MGT_RDV_RETAINED_MAGIC UINT32_C(0x4d475252)
+#define MGT_RDV_RETAINED_VERSION UINT32_C(1)
+
+/* Written at offset 0 of a READ descriptor; `length` result bytes follow. */
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint64_t generation_hi;
+    uint64_t generation_lo;
+    uint64_t sequence;
+    uint32_t outcome;
+    int32_t status;
+    uint32_t length;
+    uint32_t reserved;
+} MGTMailboxRdvRetainedHeader;
+
+_Static_assert(sizeof(MGTMailboxRdvRetainedKey) == 24, "Retained receipt key ABI mismatch");
+_Static_assert(sizeof(MGTMailboxRdvRetainedKey) <= MGT_RDV_MAX_PAYLOAD, "Retained receipt key exceeds payload");
+_Static_assert(sizeof(MGTMailboxRdvRetainedHeader) == 48, "Retained receipt header ABI mismatch");
 
 #endif

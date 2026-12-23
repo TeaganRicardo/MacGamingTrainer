@@ -14,6 +14,8 @@ enum MailboxFailure: Error, Equatable {
     case unacknowledged
     case unknown(String)
     case restartRequired
+    /// The game retains a different receipt than the key named; nothing changed.
+    case receiptMismatch
 }
 
 struct MailboxControl {
@@ -33,6 +35,24 @@ struct MailboxReply {
     let ready: Bool
     let tainted: Bool
     let diagnostic: String
+    /// A retired lease's receipt waits for this producer to accept or reject it.
+    var receiptPending: Bool = false
+}
+
+/// Names a retired lease's receipt: that lease's generation and the sequence
+/// of its command. A worker journals it before it submits the command.
+struct MailboxRetainedKey: Equatable {
+    let generationHigh: UInt64
+    let generationLow: UInt64
+    let sequence: UInt64
+}
+
+/// The game's copy of a receipt whose producer was lost before acknowledging it.
+struct MailboxRetainedReceipt: Equatable {
+    let key: MailboxRetainedKey
+    let outcome: UInt32
+    let status: Int32
+    let bytes: Data
 }
 
 /// The adapter binds isCurrent to its observed process lifetime, not just PID.
@@ -97,13 +117,46 @@ struct MailboxEndpoint {
 
     private typealias Generation = (hi: UInt64, lo: UInt64)
 
-    func install(generation: (UInt64, UInt64), slot: Int32, wake: Int32) throws {
+    @discardableResult
+    func install(generation: (UInt64, UInt64), slot: Int32, wake: Int32) throws -> MailboxReply {
         let reply = try exchange(opcode: UInt32(MGT_RDV_INSTALL_SLOT), generation: generation,
                                  descriptors: (slot, wake))
         if reply.tainted || reply.status == MGT_MAILBOX_INSTALL_RESTART_REQUIRED.rawValue {
             throw MailboxFailure.restartRequired
         }
         guard reply.status == MGT_RDV_OK else { throw MailboxFailure.rejected(reply.status, reply.diagnostic) }
+        return reply
+    }
+
+    /// Copy the retained receipt named by `key`, for the active lease `generation`.
+    /// Changes nothing in the game.
+    func readRetained(_ key: MailboxRetainedKey, generation: (UInt64, UInt64)) throws -> MailboxRetainedReceipt {
+        let file = try RetainedReceiptFile()
+        let reply = try retained(UInt32(MGT_RDV_RETAINED_READ), key, generation: generation, file: file.descriptor)
+        return try file.receipt(key, length: reply.value)
+    }
+
+    /// Accept unblocks the game's mailbox; reject leaves the game needing a restart.
+    func resolveRetained(_ key: MailboxRetainedKey, generation: (UInt64, UInt64), accept: Bool) throws {
+        let operation = accept ? MGT_RDV_RETAINED_ACCEPT : MGT_RDV_RETAINED_REJECT
+        _ = try retained(UInt32(operation), key, generation: generation, file: nil)
+    }
+
+    private func retained(_ operation: UInt32, _ key: MailboxRetainedKey, generation: (UInt64, UInt64),
+                          file: Int32?) throws -> MailboxReply {
+        var wire = MGTMailboxRdvRetainedKey(generation_hi: key.generationHigh, generation_lo: key.generationLow,
+                                            sequence: key.sequence)
+        let payload = withUnsafeBytes(of: &wire) { Data($0) }
+        let reply = try exchange(opcode: UInt32(MGT_RDV_RETAINED_RECEIPT), generation: generation,
+                                 descriptors: file.map { ($0, Int32(-1)) }, control: MailboxControl(operation, payload: payload))
+        guard reply.status == MGT_RDV_OK else {
+            if reply.status == MGT_RDV_MISMATCH { throw MailboxFailure.receiptMismatch }
+            if reply.tainted || reply.status == MGT_MAILBOX_INSTALL_RESTART_REQUIRED.rawValue {
+                throw MailboxFailure.restartRequired
+            }
+            throw MailboxFailure.rejected(reply.status, reply.diagnostic)
+        }
+        return reply
     }
 
     func control(_ request: MailboxControl, generation: (UInt64, UInt64), mutating: Bool) throws -> MailboxReply {
@@ -133,8 +186,10 @@ struct MailboxEndpoint {
             try socket.send(message, descriptors: descriptors)
             var response = MGTMailboxRdvResponse()
             try withUnsafeMutableBytes(of: &response) { try socket.receive($0) }
+            // A retained receipt request may name another key; the identities still must match.
             guard response.magic == request.magic, response.version == request.version,
-                  response.status != MGT_RDV_MISMATCH, response.diag_len <= MGT_RDV_MAX_DIAG,
+                  response.status != MGT_RDV_MISMATCH || opcode == UInt32(MGT_RDV_RETAINED_RECEIPT),
+                  response.diag_len <= MGT_RDV_MAX_DIAG,
                   UUID(uuid: response.dylib_uuid) == helper, UUID(uuid: response.game_uuid) == game else {
                 throw MailboxFailure.incompatible
             }
@@ -143,11 +198,54 @@ struct MailboxEndpoint {
             return MailboxReply(status: response.status, value: response.u32_value, number: response.f64_value,
                                 ready: response.flags & UInt32(MGT_RDV_RESP_READY) != 0,
                                 tainted: response.flags & UInt32(MGT_RDV_RESP_TAINTED) != 0,
-                                diagnostic: String(decoding: diagnostic, as: UTF8.self))
+                                diagnostic: String(decoding: diagnostic, as: UTF8.self),
+                                receiptPending: response.flags & UInt32(MGT_RDV_RESP_RECEIPT_PENDING) != 0)
         } catch {
             if mutating { throw MailboxFailure.unknown("Lost control receipt: \(error)") }
             throw error
         }
+    }
+}
+
+/// An unlinked private file the game writes a retained receipt into.
+private final class RetainedReceiptFile {
+    let descriptor: Int32
+    private static let headerSize = MemoryLayout<MGTMailboxRdvRetainedHeader>.size
+
+    init() throws {
+        var template = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-receipt-XXXXXX").path.utf8CString
+        descriptor = template.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
+        guard descriptor >= 0 else { throw MailboxFailure.notSent(errno) }
+        guard template.withUnsafeBufferPointer({ unlink($0.baseAddress!) }) == 0,
+              fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0, fchmod(descriptor, 0o600) == 0 else {
+            throw MailboxFailure.notSent(errno)
+        }
+    }
+
+    deinit { if descriptor >= 0 { Darwin.close(descriptor) } }
+
+    private func readExactly(_ bytes: UnsafeMutableRawBufferPointer, at offset: Int) throws {
+        var done = 0
+        while done < bytes.count {
+            let count = pread(descriptor, bytes.baseAddress! + done, bytes.count - done, off_t(offset + done))
+            if count < 0 && errno == EINTR { continue }
+            guard count > 0 else { throw MailboxFailure.incompatible }
+            done += count
+        }
+    }
+
+    func receipt(_ key: MailboxRetainedKey, length: UInt32) throws -> MailboxRetainedReceipt {
+        var header = MGTMailboxRdvRetainedHeader()
+        try withUnsafeMutableBytes(of: &header) { try readExactly($0, at: 0) }
+        guard header.magic == UInt32(MGTClientRetainedMagic), header.version == UInt32(MGTClientRetainedVersion),
+              header.reserved == 0, header.length == length, length <= UInt32(MGTClientResultCapacity),
+              MailboxRetainedKey(generationHigh: header.generation_hi, generationLow: header.generation_lo,
+                                 sequence: header.sequence) == key else {
+            throw MailboxFailure.incompatible
+        }
+        var bytes = Data(count: Int(length))
+        try bytes.withUnsafeMutableBytes { try readExactly($0, at: Self.headerSize) }
+        return MailboxRetainedReceipt(key: key, outcome: header.outcome, status: header.status, bytes: bytes)
     }
 }
 
