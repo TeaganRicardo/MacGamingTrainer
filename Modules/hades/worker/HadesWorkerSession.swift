@@ -131,11 +131,15 @@ final class HadesWorkerSession {
             try self.mailbox.send($0, method: $1, values: $2, deadline: deadline)
         }
         let sample = try readClock(deadline: deadline)
-        if case .observed(let value) = sample, let desired = settings["gameSpeed"] as? NSNumber {
-            if abs(value - desired.doubleValue) > 1e-6 {
-                return try setSpeed(desired.doubleValue, deadline: deadline)
-            }
+        if case .observed(let value) = sample, let desired = (settings["gameSpeed"] as? NSNumber)?.doubleValue {
+            // A changed speed belongs to the lease that wrote it, and the game
+            // resets it only for that lease's worker. Write a matching speed
+            // too, so this lease owns the reset if its worker exits.
+            // Until that write succeeds, close still resets the speed seen here.
             resetSpeedOnClose = value != 1
+            if desired != 1 || abs(value - 1) > 1e-6 {
+                return try setSpeed(desired, deadline: deadline)
+            }
         }
         return sample
     }
