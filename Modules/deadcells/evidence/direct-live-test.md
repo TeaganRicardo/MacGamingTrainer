@@ -1,13 +1,36 @@
 # Dead Cells Direct: first installed-game test
 
-A hand-run test path for the first Direct attach to the installed game. It is
-not a product route. The App keeps the launch-time overlay for Dead Cells and
-declares no Dead Cells Swift worker, so this test uses a worker built from the
-checkout. **Executed on 2026-12-16 for the #1719 Route C go/no-go gate — PASS.**
-Full read-only binary inspection, live `#1708` attach baseline, and Rosetta 2
-JIT cache invalidation (`spike Q4`) evidence are recorded under `## Results`.
+> **Current state.** Route C has shipped. The App runs Dead Cells through a
+> Swift worker (`buildRequirements.swiftWorker` in `module.json`). The App
+> starts the game through Steam and attaches to it (`.attachable`). On first
+> use the worker attaches through Core's `RosettaDirectBootstrap` and loads
+> the thin mailbox library built from `native/CommandMailbox.c`
+> (`libMGTDeadCellsCommandMailbox.dylib`). The mailbox installs the slim
+> HashLink 1.10 JIT overlay in the game process; the worker builds that overlay
+> from the installed `hlboot.dat` and `data/direct_overlay_patch.json`.
+> This shipped with the #1724 cutover (PR #1779; packaging evidence PR #1797),
+> which retired the launch-time overlay. The legacy Python backend was deleted
+> in #1728 (PR #1944). Route C as a whole is tracked in #1718; the module's open
+> work is in #2080.
+>
+> The procedure below is a historical record, written for the 2026-12-16 #1719
+> gate before the cutover. The `--direct-live-test` steps still exist in the
+> worker (`worker/DeadCellsLiveTest.swift`) and drive the same
+> `DeadCellsDirectRoute` as the App's worker, but the prerequisites and build
+> steps have not been rechecked since. The worker now also accepts
+> `toggle:<invincible|infiniteGold>:<0|1>` and `revert`, which this procedure
+> does not cover.
 
-The test runs the same `DeadCellsDirectRoute` the worker will use:
+A hand-run test path for the first Direct attach to the installed game. It is
+not a product route. When it was written, the App kept the launch-time overlay
+for Dead Cells and declared no Dead Cells Swift worker, so this test used a
+worker built from the checkout. **Executed on 2026-12-16 for the #1719 Route C
+go/no-go gate — PASS.** Full read-only binary inspection, live `#1708` attach
+baseline, and Rosetta 2 JIT cache invalidation (`spike Q4`) evidence are
+recorded under `## Results`.
+
+The test runs `DeadCellsDirectRoute`, the route that the App's worker now
+uses. As run on 2026-12-16:
 
 - `--direct-live-test=status` finds the one running Dead Cells whose x86_64
   executable UUID matches `supportedBuild.uuid` in `module.json`. On first use
@@ -57,7 +80,8 @@ Each step prints one JSON object on its own line. Nothing is retried.
    If any of them differs, it refuses and changes nothing (`incompatible`).
 3. Quit the MacGamingTrainer App first. Start Dead Cells **from Steam**, not
    from the App: a game the App started runs the overlay boot asset, and the
-   consumer refuses that bytecode.
+   consumer refuses that bytecode. (True on 2026-12-16. The launch-time
+   overlay is now retired, and the App starts Dead Cells through Steam.)
 4. For the gold step, be in a run, not in a menu or on a loading screen.
 5. Build the App and the worker from the same commit.
 
