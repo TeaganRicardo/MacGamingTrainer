@@ -169,6 +169,10 @@ private final class OwnedMailbox: HadesDirectMailbox {
                 try HadesWorkerRuntime.record("reset")
                 return 1
             }
+            if value == 2.5 {
+                try HadesWorkerRuntime.record("write")
+                return value
+            }
             throw WorkerFailure("time_warp_verify_failed", "host.timeWarp.error.verifyFailed")
         }
         throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
