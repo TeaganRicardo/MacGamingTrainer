@@ -993,7 +993,7 @@ EXPORTED int fixtureReconnect(MGTMailboxSlot *slot, uint64_t hi, uint64_t lo, ch
         return failure(output, capacity, INSTALL_RESTART_REQUIRED, "Dead Cells bridge has an unfinished command");
     result = dcCheckInstalled(output, capacity);
     if (result != 0) return result;
-    if (!overlay.patched) {
+    if (!overlay.patched && !atomic_load_explicit(&receipt_pending, memory_order_acquire)) {
         result = dcReapplyOverlay(&runtime, output, capacity);
         if (result != 0) return result;
     }
@@ -1008,4 +1008,17 @@ EXPORTED int fixtureRefusal(int which) {
     const int statuses[] = { DC_NOT_IN_RUN, DC_MALFORMED, DC_LAYOUT_MISMATCH, DC_EXECUTION_ABORTED,
                              DC_NOT_STARTED };
     return statuses[which];
+}
+
+EXPORTED int fixtureReceiptPending(void) {
+    return atomic_load_explicit(&receipt_pending, memory_order_acquire) != 0;
+}
+
+EXPORTED int fixtureReceiptIsDefinite(uint32_t outcome, int32_t status,
+                                      const unsigned char *bytes, size_t length) {
+    return mgtMailboxReceiptIsDefinite(outcome, status, bytes, length);
+}
+
+EXPORTED int fixtureRefuseUnresolvableInstall(char *output, size_t capacity) {
+    return mgtMailboxRefuseUnresolvableInstall(output, capacity);
 }

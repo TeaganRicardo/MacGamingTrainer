@@ -78,6 +78,11 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
             getattr(api, name).restype = None
         api.fixtureSetGameTime.argtypes = [ctypes.c_double]
         api.fixtureGameTime.restype = ctypes.c_double
+        api.fixtureReceiptPending.restype = ctypes.c_int
+        api.fixtureReceiptIsDefinite.argtypes = [ctypes.c_uint32, ctypes.c_int32, ctypes.c_char_p, ctypes.c_size_t]
+        api.fixtureReceiptIsDefinite.restype = ctypes.c_int
+        api.fixtureRefuseUnresolvableInstall.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+        api.fixtureRefuseUnresolvableInstall.restype = ctypes.c_int
         api.fixtureSetup()
         self.diagnostic = ctypes.create_string_buffer(256)
         self.sequence = 0
@@ -399,12 +404,38 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertEqual((int(tokens[0]), self.field(tokens, "money")), (1, "250"))
         self.assertGreater(int(self.field(tokens, "runeProfileGeneration")), first_generation)
 
-        # Unacknowledged success cannot be retired by a new connection.
+        # Unacknowledged definite success is retained on warm reconnect without
+        # reapplying a reverted overlay while receipt_pending is set.
         sequence = self.submit(MONEY, 251)
         self.read(sequence, acknowledge=False)
+        self.assertEqual(self.api.fixtureRevert(), 60)
         self.assertEqual(self.api.MGTMailboxClose(*self.lease), OK)
-        self.assertEqual(self.connect(4), INSTALL_RESTART_REQUIRED)
-        self.assertTrue(self.api.fixtureTainted())
+        self.assertEqual(self.connect(4), INSTALL_SUCCESS, self.diagnostic.value)
+        self.assertTrue(self.api.fixtureReceiptPending())
+        self.assertFalse(self.api.fixtureTainted())
+        self.assertFalse(self.api.fixtureOverlayPatched())
+
+        # An unresolvable install while a receipt is pending refuses with restart required.
+        self.assertEqual(
+            self.api.fixtureRefuseUnresolvableInstall(self.diagnostic, len(self.diagnostic)),
+            INSTALL_RESTART_REQUIRED,
+        )
+
+    def test_retained_receipt_definite_filter(self):
+        good = b"1 2 3 4"
+        self.assertEqual(self.api.fixtureReceiptIsDefinite(SUCCESS, 0, good, len(good)), 1)
+        self.assertEqual(self.api.fixtureReceiptIsDefinite(ERROR, 0, good, len(good)), 0)
+        self.assertEqual(self.api.fixtureReceiptIsDefinite(SUCCESS, 1, good, len(good)), 0)
+        self.assertEqual(self.api.fixtureReceiptIsDefinite(SUCCESS, 0, b"", 0), 0)
+        for bad in (
+            b"MGT_OUTCOME_UNKNOWN: lost",
+            b"MGT_RESIDENT_RESTART_REQUIRED: reload",
+            b"status outcome_unknown here",
+            b"status restart_required here",
+            b"command aborted mid-frame",
+            b"\xff\xfe invalid utf8",
+        ):
+            self.assertEqual(self.api.fixtureReceiptIsDefinite(SUCCESS, 0, bad, len(bad)), 0, bad)
 
 
 if __name__ == "__main__":

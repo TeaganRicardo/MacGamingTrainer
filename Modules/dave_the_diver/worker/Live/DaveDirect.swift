@@ -255,6 +255,35 @@ final class DaveDirect {
         #endif
     }
 
+    var nextReceiptKey: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64)? {
+        #if canImport(Darwin)
+        guard let next = mailbox?.nextReceiptKey else { return nil }
+        return (next.generationHigh, next.generationLow, next.sequence)
+        #else
+        return nil
+        #endif
+    }
+
+    var receiptPending: Bool {
+        #if canImport(Darwin)
+        return mailbox?.receiptPending ?? false
+        #else
+        return false
+        #endif
+    }
+
+    #if canImport(Darwin)
+    func readRetained(_ key: MailboxRetainedKey) throws -> MailboxRetainedReceipt {
+        guard let mailbox else { throw MailboxFailure.restartRequired }
+        return try mailbox.readRetained(key)
+    }
+
+    func resolveRetained(_ key: MailboxRetainedKey, accept: Bool) throws {
+        guard let mailbox else { throw MailboxFailure.restartRequired }
+        try mailbox.resolveRetained(key, accept: accept)
+    }
+    #endif
+
     func close() {
         #if canImport(Darwin)
         try? mailbox?.close()

@@ -131,6 +131,29 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         }
     }
 
+    var nextReceiptKey: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64)? {
+        guard let next = lease?.nextReceiptKey else { return nil }
+        return (next.generationHigh, next.generationLow, next.sequence)
+    }
+
+    var receiptPending: Bool { lease?.receiptPending ?? false }
+
+    func readRetained(_ key: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64)) throws -> (outcome: UInt32, status: Int32, bytes: Data) {
+        guard let lease else { throw MailboxFailure.restartRequired }
+        let retained = MailboxRetainedKey(generationHigh: key.generationHigh, generationLow: key.generationLow,
+                                          sequence: key.sequence)
+        let receipt = try lease.readRetained(retained)
+        guard receipt.key == retained else { throw MailboxFailure.receiptMismatch }
+        return (receipt.outcome, receipt.status, receipt.bytes)
+    }
+
+    func resolveRetained(_ key: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64), accept: Bool) throws {
+        guard let lease else { throw MailboxFailure.restartRequired }
+        let retained = MailboxRetainedKey(generationHigh: key.generationHigh, generationLow: key.generationLow,
+                                          sequence: key.sequence)
+        try lease.resolveRetained(retained, accept: accept)
+    }
+
     func close() throws {
         try lease?.close()
         lease = nil

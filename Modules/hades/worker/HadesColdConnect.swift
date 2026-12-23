@@ -199,7 +199,9 @@ final class HadesColdConnect {
     /// Check the owner of the operation before dispatch and before confirmation.
     /// Session settings can be cleared even during a scene transition.
     func perform(
-        _ method: String, scope: Scope = .hero, requestID: String? = nil, deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
+        _ method: String, scope: Scope = .hero, requestID: String? = nil,
+        nextReceiptKey: (() -> (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64)?)? = nil,
+        deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
         validate: (Observation) -> Bool, dispatch: (String) throws -> Receipt
     ) throws -> Observation {
         let disconnected = WorkerFailure("not_connected", "hades.error.notConnected")
@@ -210,9 +212,17 @@ final class HadesColdConnect {
         case .session: break
         }
         func valid() -> Bool { isCurrent(owner, deadline: deadline, current: current) }
+        let receiptKey: OwnedMailboxReceiptKey?
+        if let requestID, owner.lifetime.nativeReceiptStartToken != nil, let next = nextReceiptKey?() {
+            receiptKey = OwnedMailboxReceiptKey(generationHigh: next.generationHigh, generationLow: next.generationLow,
+                                                sequence: next.sequence, requestID: requestID)
+        } else {
+            receiptKey = nil
+        }
         do {
             try session.observe(previous, for: owner, verifiedReady: false)
-            return try receive(.command(method), owner: owner, valid: valid, requestID: requestID, validate: {
+            return try receive(.command(method), owner: owner, valid: valid, requestID: requestID,
+                               receiptKey: receiptKey, validate: {
                 switch scope {
                 case .session: return validate($0)
                 case .loadedSave: return $0.hasLoadedResources && validate($0)
@@ -260,21 +270,28 @@ final class HadesColdConnect {
     // never resend a missing reply, even when the caller requested a read.
     @discardableResult
     private func receive(_ read: Exchange, owner: Session.Binding, valid: () -> Bool,
-                         requestID: String? = nil, validate: (Observation) -> Bool = { _ in true },
+                         requestID: String? = nil, receiptKey: OwnedMailboxReceiptKey? = nil,
+                         validate: (Observation) -> Bool = { _ in true },
                          renew: (() throws -> Void)? = nil, dispatch: (String) throws -> Receipt) throws -> Observation {
         let disconnected = WorkerFailure("not_connected", "hades.error.notConnected")
         let unknown = WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown")
         let lost = WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
         guard valid() else { throw disconnected }
         let pending: RecoveryRequest
-        do { pending = try journal.begin(owner.lifetime, method: read.method) }
+        do {
+            if let receiptKey, journal.codec.supportsOwnedMailbox {
+                pending = try journal.beginOwnedMailbox(owner.lifetime, method: read.method, key: receiptKey)
+            } else {
+                pending = try journal.begin(owner.lifetime, method: read.method)
+            }
+        }
         catch RecoveryFailure.unknown { throw WorkerFailure("restart_required", "hades.error.restartRequired") }
         catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
         guard valid() else {
             guard (try? journal.finish(pending)) == true else { throw unknown }
             throw disconnected
         }
-        let id = pending.dispatchID.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let id = receiptKey?.requestID ?? pending.dispatchID.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let receipt: Receipt
         do { receipt = try dispatch(id) }
         catch let refusal as NotStarted {
@@ -307,5 +324,33 @@ final class HadesColdConnect {
         do { try session.observe(observation, for: owner, verifiedReady: observation.ready) }
         catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
         return observation
+    }
+
+    /// Strict verification of a lost worker's retained receipt for a single-submission
+    /// room/world command. Rejects any unknown/restart marker, verifies byte-exact
+    /// `__mgtReceipt` id and method, and parses a valid `Observation`.
+    static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String,
+                                      pid: Int32, sequence: UInt64) -> [String: Any]? {
+        for marker in [
+            "hades.error.outcomeUnknown", "hades.error.restartRequired",
+            "MGT_OUTCOME_UNKNOWN:", "MGT_RESIDENT_RESTART_REQUIRED:", "outcome_unknown",
+        ] where bytes.range(of: Data(marker.utf8)) != nil { return nil }
+        guard let envelope = try? BackendFiles.json(bytes),
+              Set(envelope.keys) == ["__mgtReceipt", "result"],
+              let header = envelope["__mgtReceipt"] as? [String: String],
+              Set(header.keys) == ["id", "method"],
+              header["id"]?.utf8.elementsEqual(requestID.utf8) == true,
+              header["method"]?.utf8.elementsEqual(method.utf8) == true,
+              let observation = try? Observation(bytes, id: requestID, read: .command(method), pid: pid) else {
+            return nil
+        }
+        return [
+            "method": method,
+            "ackId": requestID,
+            "ackSequence": sequence,
+            "connected": true,
+            "heroId": observation.heroID,
+            "requestId": requestID,
+        ]
     }
 }

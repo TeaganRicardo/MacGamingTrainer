@@ -236,7 +236,7 @@ final class RuntimeRecoveryJournal {
     func beginOwnedMailbox(
         _ lifetime: ProcessLifetime, method: String, key: OwnedMailboxReceiptKey
     ) throws -> RecoveryRequest {
-        guard codec.supportsOwnedMailbox, !codec.exclusive, lifetime.nativeReceiptStartToken != nil,
+        guard codec.supportsOwnedMailbox, lifetime.nativeReceiptStartToken != nil,
               !method.isEmpty else {
             throw RecoveryFailure.unknown
         }
@@ -324,8 +324,9 @@ final class RuntimeRecoveryJournal {
                   document.requests[index].ownedMailbox == key else { return nil }
             document.requests[index].outcome = .confirmed
             document.requests[index].receipt = receipt
-            try write(document)
-            return RecoveryRequest(lifetime: document.lifetime, identifier: document.requests[index].id)
+            let request = RecoveryRequest(lifetime: document.lifetime, identifier: document.requests[index].id)
+            try write(document, owner: request.dispatchID)
+            return request
         }
         guard let request else { return false }
         try release()

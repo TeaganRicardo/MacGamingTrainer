@@ -4,6 +4,8 @@ import TrainerCore
 
 struct DeadCellsGameModule: TrainerGameModule {
     static let presentation = TrainerGamePresentation(moduleID: descriptor.id, sidebarIconResource: "SidebarIcon.icns")
+    // The worker settles a lost worker's request from the game's kept mailbox receipt.
+    static let recoversLostOutcomes = true
 
     static func makeModel(services: TrainerModuleServices) -> DeadCellsModel {
         DeadCellsModel(services: services)

@@ -310,7 +310,7 @@ static int mgtMailboxWriteRetained(int descriptor, char *output, size_t capacity
  * producer. Only an exact, nonzero key matches; a mismatch changes nothing.
  * Runs on the game main thread. READ writes to `descriptor`, which the caller
  * owns, and reports the result length in `length_out`. */
-static int mgtMailboxResolveRetained(uint32_t peer_pid, uint64_t hi, uint64_t lo, uint32_t subop,
+__attribute__((unused)) static int mgtMailboxResolveRetained(uint32_t peer_pid, uint64_t hi, uint64_t lo, uint32_t subop,
                                      const MGTMailboxRdvRetainedKey *key, int descriptor,
                                      uint32_t *length_out, char *output, size_t capacity) {
     if (process_tainted)

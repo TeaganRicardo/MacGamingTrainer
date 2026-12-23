@@ -51,6 +51,8 @@ typedef struct {
 } MailboxLease;
 
 #define MGT_MAILBOX_IMAGE_NAME "Dead Cells"
+/* A successful Bridge receipt can be proven by a new worker's journal. */
+#define MGT_MAILBOX_RETAINS_RECEIPT 1
 #include "MailboxConsumer.h"
 
 #if !defined(MAP_ANON) && defined(MAP_ANONYMOUS)
@@ -1312,6 +1314,52 @@ static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
         || status == DC_NOT_STARTED;
 }
 
+static int dcContainsMarker(const unsigned char *bytes, size_t length, const char *marker) {
+    size_t size = strlen(marker);
+    for (size_t offset = 0; length >= size && offset <= length - size; ++offset)
+        if (memcmp(bytes + offset, marker, size) == 0) return 1;
+    return 0;
+}
+
+/* Strict UTF-8 (RFC 3629), as the worker decodes a live receipt. */
+static int dcIsStrictUtf8(const unsigned char *bytes, size_t length) {
+    size_t index = 0;
+    while (index < length) {
+        unsigned char lead = bytes[index];
+        if (lead < 0x80) { ++index; continue; }
+        size_t extra;
+        unsigned char low = 0x80, high = 0xbf;
+        if (lead >= 0xc2 && lead <= 0xdf) extra = 1;
+        else if (lead >= 0xe0 && lead <= 0xef) {
+            extra = 2;
+            if (lead == 0xe0) low = 0xa0;
+            else if (lead == 0xed) high = 0x9f;
+        } else if (lead >= 0xf0 && lead <= 0xf4) {
+            extra = 3;
+            if (lead == 0xf0) low = 0x90;
+            else if (lead == 0xf4) high = 0x8f;
+        } else return 0;
+        if (length - index <= extra || bytes[index + 1] < low || bytes[index + 1] > high) return 0;
+        for (size_t next = 2; next <= extra; ++next)
+            if ((bytes[index + next] & 0xc0) != 0x80) return 0;
+        index += extra + 1;
+    }
+    return 1;
+}
+
+/* Only a clean, nonempty UTF-8 SUCCESS receipt without unknown/abort/restart
+ * markers is definite for reconnect proof. */
+static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
+                                       const unsigned char *result, size_t length) {
+    return outcome == MGT_MAILBOX_SUCCESS && status == 0
+        && result != NULL && length > 0 && dcIsStrictUtf8(result, length)
+        && !dcContainsMarker(result, length, "MGT_OUTCOME_UNKNOWN:")
+        && !dcContainsMarker(result, length, "MGT_RESIDENT_RESTART_REQUIRED:")
+        && !dcContainsMarker(result, length, "outcome_unknown")
+        && !dcContainsMarker(result, length, "restart_required")
+        && !dcContainsMarker(result, length, "aborted");
+}
+
 static void dcRefuse(MailboxLease *lease, const MGTMailboxRequest *request, int status, const char *message,
                      uint64_t started) {
     finishRequest(lease, request, MGT_MAILBOX_ERROR, status, message, strlen(message), started);
@@ -1626,7 +1674,7 @@ static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi
     }
     result = dcCheckInstalled(output, capacity);
     if (result != 0) goto close_fds;
-    if (!overlay.patched) {
+    if (!overlay.patched && !atomic_load_explicit(&receipt_pending, memory_order_acquire)) {
         result = dcReapplyOverlay(&runtime, output, capacity);
         if (result != 0) goto close_fds;
     }
@@ -1723,6 +1771,8 @@ static int dcReadOverlayFile(const char *path, uint8_t **out_bytes, size_t *out_
 EXPORT int MGTCommandMailboxBootstrap(uintptr_t base, const char *socket_path, const char *overlay_path,
                                       char *output, size_t capacity) {
     int result = mgtMailboxBeginInstall(output, capacity);
+    if (result != 0) return result;
+    result = mgtMailboxRefuseUnresolvableInstall(output, capacity);
     if (result != 0) return result;
     if (socket_path == NULL || socket_path[0] == 0)
         return failure(output, capacity, INSTALL_FAILURE, "Dead Cells mailbox requires a rendezvous socket path");

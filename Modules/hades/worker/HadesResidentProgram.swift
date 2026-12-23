@@ -51,7 +51,9 @@ struct HadesResidentProgram {
     }
 
     static func unavailable(_ id: String) -> String {
-        #"{"__mgtReceipt":{"id":"\#(id)","method":"status"},"needsBootstrap":true}"#
+        let data = try? JSONSerialization.data(withJSONObject: ["id": id, "method": "status"], options: [.sortedKeys])
+        let header = data.map { String(decoding: $0, as: UTF8.self) } ?? #"{"id":"","method":"status"}"#
+        return #"{"__mgtReceipt":\#(header),"needsBootstrap":true}"#
     }
 
     // The Host can only choose a declared command. Names and the order of
@@ -59,7 +61,7 @@ struct HadesResidentProgram {
     func command(_ id: String, method: String, values: [String: Any]) throws -> String {
         var source = verified(id)
         if let scope = values["target"] as? [String: Any], let hero = scope["heroId"] as? String {
-            source += "\nif runtime.status().heroId ~= \(try Self.literal(hero)) then return 'stale:\(id)' end"
+            source += "\nif runtime.status().heroId ~= \(try Self.literal(hero)) then return \(try Self.literal("stale:" + id)) end"
         }
         let keys: [String]
         var deferred = false
@@ -97,11 +99,12 @@ struct HadesResidentProgram {
     }
 
     private func verified(_ id: String) -> String {
-        """
+        let fallback = (try? Self.literal(Self.unavailable(id))) ?? "'\(Self.unavailable(id))'"
+        return """
         local runtime=rawget(_G,"MacGamingTrainerHades")
         if type(runtime)~="table" or runtime.revision~="\(revision)" or not runtime.bootstrapId
           or not runtime.worldDefinitions or runtime.worldDefinitionsIdentity~="\(definitionsID)" then
-          return '\(Self.unavailable(id))'
+          return \(fallback)
         end
         """
     }
@@ -141,9 +144,12 @@ struct HadesResidentProgram {
     }
 
     private func receipt(_ id: String, method: String) -> String {
-        """
+        let data = try? JSONSerialization.data(withJSONObject: ["id": id, "method": method], options: [.sortedKeys])
+        let header = data.map { String(decoding: $0, as: UTF8.self) } ?? #"{"id":"","method":""}"#
+        let prefix = (try? Self.literal("{\"__mgtReceipt\":\(header),\"result\":")) ?? "'{\"__mgtReceipt\":{\"id\":\"\(id)\",\"method\":\"\(method)\"},\"result\":'"
+        return """
         result.runtimeRevision="\(revision)"
-        return '{"__mgtReceipt":{"id":"\(id)","method":"\(method)"},"result":'..runtime.json(result)..'}'
+        return \(prefix)..runtime.json(result)..'}'
         """
     }
 }

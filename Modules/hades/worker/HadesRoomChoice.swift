@@ -6,7 +6,9 @@ extension HadesColdConnect {
     /// Only a hub reward can follow the Hero without a run-room token.
     func roomChoice(
         _ action: SelectedWorkerCommand, params: [String: Any], requestID: String,
-        catalog: HadesCatalog, deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
+        catalog: HadesCatalog,
+        nextReceiptKey: (() -> (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64)?)? = nil,
+        deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
         dispatch: (String, [String: Any]) throws -> Receipt
     ) throws -> Observation {
         guard ready, let prior = observed else { throw WorkerFailure("not_connected", "hades.error.notConnected") }
@@ -50,7 +52,8 @@ extension HadesColdConnect {
             }
             // The resident returns status, not an ID for the spawned pickup.
             guard ownsReward(prior) else { throw stale }
-            return try perform(action.rawValue, requestID: id, deadline: deadline, current: current,
+            return try perform(action.rawValue, requestID: id, nextReceiptKey: nextReceiptKey,
+                               deadline: deadline, current: current,
                                validate: ownsReward, dispatch: { try dispatch($0, values) })
         }
         guard let world = ownedWorld(prior) else { throw stale }
@@ -126,7 +129,8 @@ extension HadesColdConnect {
 
         // Keep the Host request distinct from the dispatch nonce. A lost
         // or mismatched readback must not be retried.
-        return try perform(action.rawValue, requestID: id, deadline: deadline, current: current, validate: { row in
+        return try perform(action.rawValue, requestID: id, nextReceiptKey: nextReceiptKey,
+                           deadline: deadline, current: current, validate: { row in
             guard let result = ownedWorld(row) else { return false }
             return matches(result)
         }, dispatch: { try dispatch($0, values) })

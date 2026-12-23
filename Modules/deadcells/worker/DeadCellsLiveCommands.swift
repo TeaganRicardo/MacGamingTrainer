@@ -79,6 +79,7 @@ final class DeadCellsLiveController {
     private var pid: Int32?
     private var lastObservedPID: Int32?
     private var errorState: WorkerReply?
+    private var activeRequestID: String?
 
     init(route: any DeadCellsLiveRoute, catalogLoader: @escaping () throws -> DeadCellsLiveCatalog) {
         self.route = route
@@ -104,9 +105,11 @@ final class DeadCellsLiveController {
         route.close()
     }
 
-    func dispatch(_ command: String, params: [String: Any],
+    func dispatch(_ command: String, params: [String: Any], requestID: String? = nil,
                   preferences: inout DeadCellsPreferences) throws -> WorkerReply {
         errorState = nil
+        activeRequestID = requestID
+        defer { activeRequestID = nil }
         do {
             switch command {
             case "live_launch": return try launch(params, preferences: &preferences)
@@ -277,7 +280,7 @@ final class DeadCellsLiveController {
         throws -> (pid: Int32, observation: DeadCellsLiveObservation) {
         let request = DeadCellsLiveRequest(method: method, operation: operation, value: value, run: run,
                                            target: target, payload: payload)
-        let read = try route.perform(request, verdict: verdict)
+        let read = try route.perform(request, requestID: activeRequestID, verdict: verdict)
         guard case .ready(let pid, let receipt) = read,
               let observation = Self.decodeObservation(receipt) else {
             throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome",

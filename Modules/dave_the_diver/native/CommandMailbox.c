@@ -7,6 +7,8 @@
 
 #define MGT_MAILBOX_IMAGE_NAME "DAVE THE DIVER"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
+#define MGT_MAILBOX_HAS_CONTROL 1
+#define MGT_MAILBOX_RETAINS_RECEIPT 1
 typedef struct {
     MGTMailboxSlot *slot;
     uint64_t hi, lo;
@@ -17,6 +19,18 @@ typedef struct {
 
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) { return status == INVALID_PACKET; }
 static int mgtMailboxIsReady(void) { return runtime.read != NULL; }
+
+/* Only a clean, nonempty JSON uint32 array receipt is definite for reconnect proof. */
+static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
+                                       const unsigned char *result, size_t length) {
+    if (outcome != MGT_MAILBOX_SUCCESS || status != 0 || result == NULL || length < 2
+        || result[0] != '[' || result[length - 1] != ']') return 0;
+    for (size_t index = 0; index < length; ++index) {
+        unsigned char byte = result[index];
+        if (!((byte >= '0' && byte <= '9') || byte == '[' || byte == ']' || byte == ',' || byte == ' ')) return 0;
+    }
+    return 1;
+}
 
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
     static char reply[DAVE_COUNTS_BYTES > DAVE_REPLY_BYTES ? DAVE_COUNTS_BYTES : DAVE_REPLY_BYTES];
@@ -49,11 +63,23 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
     }
     installing = 1;
     MailboxLease candidate = {slot, hi, lo};
-    if (!reset()) {
+    if (!atomic_load_explicit(&receipt_pending, memory_order_acquire) && !reset()) {
         process_tainted = 1;
-        return mgtMailboxFinishInstallWithWake(&candidate, wake, INSTALL_RESTART_REQUIRED);
+        return mgtMailboxFinishRendezvousInstall(&candidate, wake, INSTALL_RESTART_REQUIRED, owner);
     }
-    return mgtMailboxFinishInstallWithWake(&candidate, wake, 0);
+    return mgtMailboxFinishRendezvousInstall(&candidate, wake, 0, owner);
+}
+
+static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uint8_t *payload,
+                                       uint32_t payload_len, uint32_t *u32_out, double *f64_out,
+                                       char *output, size_t capacity) {
+    (void)subop;
+    (void)flags;
+    (void)payload;
+    (void)payload_len;
+    if (u32_out != NULL) *u32_out = 0;
+    if (f64_out != NULL) *f64_out = 0.0;
+    return failure(output, capacity, MGT_RDV_UNSUPPORTED, "Unsupported Dave control sub-operation");
 }
 
 #include "MailboxRendezvous.h"
@@ -83,7 +109,8 @@ EXPORT int MGTDaveStart(const char *path, DaveRuntime api, char *diagnostic, siz
 EXPORT void MGTDaveUpdate(void) {
     if (!pthread_main_np() || !runtime.read || in_pump || installing) return;
     MGTMailboxSlot *slot = active_lease.slot;
-    if (hasSettings() && (!slot || mgt_mailbox_flags(slot) || process_tainted || !producerAlive(slot->producer_pid)))
+    if (hasSettings() && !atomic_load_explicit(&receipt_pending, memory_order_acquire)
+        && (!slot || mgt_mailbox_flags(slot) || process_tainted || !producerAlive(slot->producer_pid)))
         { if (!reset()) process_tainted = 1; }
     if (!maintain()) process_tainted = 1;
     mgtCommandMailboxPump();
@@ -217,6 +244,8 @@ static int directBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t ca
     if (!locked) return failure(output, capacity, INSTALL_NOT_READY, "Another mailbox operation is running");
     if (atomic_load_explicit(&process_tainted, memory_order_acquire))
         return failure(output, capacity, INSTALL_RESTART_REQUIRED, "The game's previous command outcome is unknown");
+    int refused = mgtMailboxRefuseUnresolvableInstall(output, capacity);
+    if (refused != 0) return refused;
     if (args->socket_path[0] != '/' || memchr(args->socket_path, 0, sizeof(args->socket_path)) == NULL)
         return failure(output, capacity, INSTALL_FAILURE, "Direct bootstrap arguments are invalid");
     if (!mgtRdvEnsureUuids()
