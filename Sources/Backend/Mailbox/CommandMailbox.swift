@@ -44,14 +44,41 @@ final class CommandMailbox {
     private var sequence: UInt64 = 0
     private var pending: MailboxTicket?
     private(set) var tainted = false
+    /// The game keeps a lost worker's receipt and runs nothing until this
+    /// lease accepts or rejects it. Until then, commands and controls fail
+    /// as restartRequired before they are sent.
+    private(set) var receiptPending: Bool
+    private let generation: (UInt64, UInt64)
 
     init(_ endpoint: MailboxEndpoint) throws {
         self.endpoint = endpoint
-        slot = try MailboxSlot(endpoint)
+        let slot = try MailboxSlot(endpoint)
+        self.slot = slot
+        generation = (slot.hi, slot.lo)
+        receiptPending = slot.receiptPending
+    }
+
+    /// The key of the next command's receipt. Journal it before execute().
+    var nextReceiptKey: MailboxRetainedKey {
+        MailboxRetainedKey(generationHigh: generation.0, generationLow: generation.1, sequence: sequence &+ 1)
+    }
+
+    func readRetained(_ key: MailboxRetainedKey) throws -> MailboxRetainedReceipt {
+        guard !tainted else { throw MailboxFailure.restartRequired }
+        return try endpoint.readRetained(key, generation: generation)
+    }
+
+    /// Accept only a receipt the caller's journal proves; anything else is rejected
+    /// and the game then needs a restart.
+    func resolveRetained(_ key: MailboxRetainedKey, accept: Bool) throws {
+        guard !tainted else { throw MailboxFailure.restartRequired }
+        if !accept { tainted = true }
+        try endpoint.resolveRetained(key, generation: generation, accept: accept)
+        if accept { receiptPending = false }
     }
 
     private func current() throws -> MailboxSlot {
-        guard !tainted else { throw MailboxFailure.restartRequired }
+        guard !tainted, !receiptPending else { throw MailboxFailure.restartRequired }
         guard pending == nil else { throw MailboxFailure.unacknowledged }
         guard let slot, endpoint.isCurrent() else { throw MailboxFailure.notSent(ESRCH) }
         return slot
@@ -216,6 +243,7 @@ private final class MailboxSlot {
     let output: UnsafeMutableRawPointer
     let hi = UInt64.random(in: 0 ... .max)
     let lo = UInt64.random(in: 1 ... .max)
+    private(set) var receiptPending = false
     private var wake: Int32 = -1
     private static let size = MemoryLayout<MGTMailboxSlot>.size
 
@@ -240,7 +268,7 @@ private final class MailboxSlot {
         guard fcntl(wake, F_SETFD, FD_CLOEXEC) == 0, fcntl(pair[1], F_SETFD, FD_CLOEXEC) == 0 else {
             throw MailboxFailure.notSent(errno)
         }
-        try endpoint.install(generation: (hi, lo), slot: fd, wake: pair[1])
+        receiptPending = try endpoint.install(generation: (hi, lo), slot: fd, wake: pair[1]).receiptPending
     }
 
     private var closed = false
