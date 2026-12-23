@@ -58,6 +58,74 @@ private func checkControls(_ box: CommandMailbox, speedHelper: UUID?) throws {
     try require(reset.status == 0 && reset.number == 1)
 }
 
+/// A worker journals the key before it submits, loses the receipt, and a
+/// later worker proves or rejects it through the game's retained copy.
+private func retained(_ mode: String, peer: MailboxEndpoint, journal: URL) throws {
+    func load(_ name: String) throws -> [UInt64] {
+        try String(contentsOf: journal.appendingPathExtension(name), encoding: .utf8)
+            .split(separator: " ").map { UInt64($0)! }
+    }
+    func save(_ name: String, _ values: [UInt64]) throws {
+        try values.map { String($0) }.joined(separator: " ")
+            .write(to: journal.appendingPathExtension(name), atomically: true, encoding: .utf8)
+    }
+    let box = try CommandMailbox(peer)
+    if mode == "retained_loss" {
+        try require(!box.receiptPending)
+        let key = box.nextReceiptKey
+        try save("key", [key.generationHigh, key.generationLow, key.sequence])
+        _ = try execute(box, "retain:proof")
+        _exit(0)  // Definite receipt in the game: no read, ACK or close.
+    }
+    let saved = try load("key")
+    let key = MailboxRetainedKey(generationHigh: saved[0], generationLow: saved[1], sequence: saved[2])
+    let announced = try peer.ping()?.receiptPending
+    try require(box.receiptPending && announced == true)
+    // Nothing runs, and no control starts, until the receipt is resolved.
+    try expect(.restartRequired) { _ = try execute(box, "blocked") }
+    try expect(.restartRequired) { _ = try box.control(.init(1), mutating: false) { _ in .accepted } }
+    let current = box.nextReceiptKey
+    let refused = try peer.control(.init(1), generation: (current.generationHigh, current.generationLow), mutating: false)
+    try require(refused.status == MGT_RDV_FAILURE && refused.diagnostic.contains("receipt"))
+    for wrong in [
+        MailboxRetainedKey(generationHigh: key.generationHigh ^ 1, generationLow: key.generationLow, sequence: key.sequence),
+        MailboxRetainedKey(generationHigh: key.generationHigh, generationLow: key.generationLow ^ 1, sequence: key.sequence),
+        MailboxRetainedKey(generationHigh: key.generationHigh, generationLow: key.generationLow, sequence: key.sequence + 1),
+        MailboxRetainedKey(generationHigh: 0, generationLow: 0, sequence: 0),
+    ] {
+        try expect(.receiptMismatch) { _ = try box.readRetained(wrong) }
+        try expect(.receiptMismatch) { try box.resolveRetained(wrong, accept: true) }
+    }
+    // The header must name the active lease, not the retired one.
+    do {
+        _ = try peer.readRetained(key, generation: (key.generationHigh, key.generationLow))
+        throw Failure.check(#line)
+    } catch MailboxFailure.rejected(let code, _) { try require(code == MGT_RDV_UNAUTHORIZED) }
+    let receipt = try box.readRetained(key)
+    try require(receipt == MailboxRetainedReceipt(key: key, outcome: MGT_MAILBOX_SUCCESS.rawValue, status: 0,
+                                                  bytes: Data("echo:retain:proof".utf8)))
+    try require(box.receiptPending)
+    switch mode {
+    case "retained_hold":
+        // Leave it unresolved for the next lease; the record outlives this one.
+        try save("lease", [current.generationHigh, current.generationLow])
+        try box.close()
+    case "retained_accept":
+        try box.resolveRetained(key, accept: true)
+        let cleared = try peer.ping()?.receiptPending
+        try require(!box.receiptPending && !box.tainted && cleared == false)
+        _ = try accepted(box, "after")
+        try box.close()
+    case "retained_reject":
+        try box.resolveRetained(key, accept: false)
+        let tainted = try peer.ping()?.tainted
+        try require(box.tainted && tainted == true)
+        try expect(.restartRequired) { _ = try execute(box, "must-not-run") }
+        try box.close()
+    default: throw Failure.check(#line)
+    }
+}
+
 private func descriptorCount() throws -> Int {
     try FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count
 }
@@ -81,6 +149,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                                 isCurrent: { !replaced && kill(target, 0) == 0 })
         }
         let peer = try endpoint(pid)
+        if mode.hasPrefix("retained_") {
+            try retained(mode, peer: peer, journal: URL(fileURLWithPath: params["journal"] as! String))
+            return WorkerReply([:])
+        }
         if mode == "mutation" || mode == "count" {
             let box = try CommandMailbox(peer)
             let result = try execute(box, mode)

@@ -63,8 +63,12 @@ RDV_OK = _native_int("MGT_RDV_OK")
 RDV_FAILURE = _native_int("MGT_MAILBOX_INSTALL_FAILURE")
 RDV_MISMATCH = _native_int("MGT_RDV_MISMATCH")
 RDV_UNSUPPORTED = _native_int("MGT_RDV_UNSUPPORTED")
+RDV_UNAUTHORIZED = _native_int("MGT_RDV_UNAUTHORIZED")
+RDV_RETAINED = _native_int("MGT_RDV_RETAINED_RECEIPT")
+RDV_RETAINED_ACCEPT = _native_int("MGT_RDV_RETAINED_ACCEPT")
 RDV_READY = _native_flag("MGT_RDV_RESP_READY")
 RDV_TAINTED = _native_flag("MGT_RDV_RESP_TAINTED")
+RDV_PENDING = _native_flag("MGT_RDV_RESP_RECEIPT_PENDING")
 # MGTMailboxRdvRequest / MGTMailboxRdvResponse, little-endian with no padding.
 RDV_REQUEST = struct.Struct("<6I2Q16s16s")
 RDV_RESPONSE = struct.Struct("<2Ii3Id16s16s")
@@ -82,6 +86,7 @@ _LIB_SOURCE = f"""
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #define MGT_MAILBOX_HAS_CONTROL 1
 #define MGT_SUPPORTED_GAME_UUID_BYTES {GAME_UUID_BYTES}
+#define MGT_MAILBOX_RETAINS_RECEIPT 1
 
 typedef struct {{
     MGTMailboxSlot *slot;
@@ -200,6 +205,12 @@ static int mgtMailboxRendezvousControl(uint32_t op, uint32_t flags, const uint8_
     return 0;
 }}
 
+/* Only a "retain:" command's receipt is definite; "mutation" stays unknown. */
+static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
+                                       const unsigned char *result, size_t length) {{
+    return outcome == MGT_MAILBOX_SUCCESS && status == 0 && length > 12 && memcmp(result, "echo:retain:", 12) == 0;
+}}
+
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {{
     return status == -1000;
 }}
@@ -284,19 +295,21 @@ def _recv_exact(sock: socket.socket, count: int) -> bytes:
 
 
 def rendezvous(path: Path, helper: bytes, game: bytes, *, opcode: int = RDV_PING, subop: int = 0,
-               magic: int = RDV_MAGIC) -> dict:
+               magic: int = RDV_MAGIC, payload: bytes = b"", generation: tuple = (0, 0)) -> dict:
     """Send one fixed 72-byte request and decode the fixed 64-byte reply."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(2.5)
         sock.connect(os.fsencode(path))
-        sock.sendall(RDV_REQUEST.pack(magic, RDV_VERSION, opcode, subop, 0, 0, 0, 0, helper, game))
+        sock.sendall(RDV_REQUEST.pack(magic, RDV_VERSION, opcode, subop, len(payload), 0, *generation,
+                                      helper, game) + payload)
         fields = RDV_RESPONSE.unpack(_recv_exact(sock, RDV_RESPONSE.size))
         magic_out, version, status, flags, value, length, number, dylib_out, game_out = fields
         assert (magic_out, version) == (RDV_MAGIC, RDV_VERSION), fields
         assert length < RDV_MAX_DIAG, fields
         diagnostic = _recv_exact(sock, length).decode("utf-8") if length else ""
     return dict(status=status, ready=bool(flags & RDV_READY), tainted=bool(flags & RDV_TAINTED),
-                unknown_flags=flags & ~(RDV_READY | RDV_TAINTED), value=value, number=number,
+                pending=bool(flags & RDV_PENDING),
+                unknown_flags=flags & ~(RDV_READY | RDV_TAINTED | RDV_PENDING), value=value, number=number,
                 helper=dylib_out, game=game_out, diagnostic=diagnostic)
 
 
@@ -309,8 +322,8 @@ def check_wire(dylib: Path, host: Path, arch: str):
             path = directory / "wire.sock"
             identity = dict(helper=helper, game=GAME_UUID_RAW)
             ping = rendezvous(path, helper, GAME_UUID_RAW)
-            assert ping == dict(status=RDV_OK, ready=True, tainted=False, unknown_flags=0, value=target.pid,
-                                number=0.0, diagnostic="", **identity), ping
+            assert ping == dict(status=RDV_OK, ready=True, tainted=False, pending=False, unknown_flags=0,
+                                value=target.pid, number=0.0, diagnostic="", **identity), ping
             # Either identity mismatch is refused; the reply names the loaded target.
             for wrong_helper, wrong_game in ((bytes(16), GAME_UUID_RAW), (helper, bytes(16))):
                 refused = rendezvous(path, wrong_helper, wrong_game)
@@ -321,6 +334,13 @@ def check_wire(dylib: Path, host: Path, arch: str):
                 assert malformed["status"] == RDV_FAILURE and malformed["diagnostic"], (request, malformed)
             unsupported = rendezvous(path, helper, GAME_UUID_RAW, opcode=9)
             assert unsupported["status"] == RDV_UNSUPPORTED, unsupported
+            # A retained receipt request needs its 24-byte key, and only the lease's producer may send it.
+            for subop in (0, RDV_RETAINED_ACCEPT, 4):
+                malformed = rendezvous(path, helper, GAME_UUID_RAW, opcode=RDV_RETAINED, subop=subop)
+                assert malformed["status"] == RDV_FAILURE and malformed["diagnostic"], malformed
+            stranger = rendezvous(path, helper, GAME_UUID_RAW, opcode=RDV_RETAINED, subop=RDV_RETAINED_ACCEPT,
+                                  payload=struct.pack("<3Q", 1, 2, 3))
+            assert stranger["status"] == RDV_UNAUTHORIZED and not stranger["pending"], stranger
             assert rendezvous(path, helper, GAME_UUID_RAW) == ping
 
 
@@ -380,6 +400,48 @@ def exercise_worker(worker, directory, mode, target, dylib, arch, other=None):
         assert replies[1] == replies[2]
         assert [reply["result"]["count"] for reply in replies[1:]] == ["1", "1", "1"]
         report_samples(arch, "swift", replies[0]["result"])
+
+
+def retained_worker(worker, directory, mode, target, dylib, arch, journal):
+    session = directory / f"session-{mode}"
+    session.mkdir(mode=0o700)
+    (session / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=1048576, hostPID=os.getpid())))
+    env = dict(os.environ, MGT_MAILBOX_RENDEZVOUS_DIR=str(directory), MGT_JSONL_SESSION_V1=str(session))
+    params = dict(pid=target.pid, helper=str(dylib), uuid=str(uuid.UUID(bytes=GAME_UUID_RAW)), arch=arch,
+                  journal=str(journal))
+    output = subprocess.check_output(worker, input=json.dumps(dict(id=mode, command=mode, params=params)) + "\n",
+                                     env=env, text=True)
+    if mode == "retained_loss":
+        assert not output
+        return
+    replies = [json.loads(row) for row in output.splitlines()]
+    assert len(replies) == 1 and replies[0]["ok"], replies
+
+
+def check_retained_receipt(dylib, host, worker, arch):
+    """A lost worker's definite receipt: proven and accepted, or rejected, by a later lease."""
+    helper = helper_uuid(dylib, arch)
+    for resolution in ("retained_accept", "retained_reject"):
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="mgt-retain-") as tmp_dir:
+            directory = Path(tmp_dir)
+            journal = directory / "journal"
+            with owned_host(dylib, host, arch, directory, "retain") as target:
+                path = directory / "retain.sock"
+                retained_worker(worker, directory, "retained_loss", target, dylib, arch, journal)
+                if resolution == "retained_accept":
+                    # The record outlives a lease that leaves it unresolved.
+                    retained_worker(worker, directory, "retained_hold", target, dylib, arch, journal)
+                    key = [int(value) for value in Path(f"{journal}.key").read_text().split()]
+                    lease = [int(value) for value in Path(f"{journal}.lease").read_text().split()]
+                    stranger = rendezvous(path, helper, GAME_UUID_RAW, opcode=RDV_RETAINED, subop=RDV_RETAINED_ACCEPT,
+                                          payload=struct.pack("<3Q", *key), generation=tuple(lease))
+                    assert stranger["status"] == RDV_UNAUTHORIZED, stranger
+                    held = rendezvous(path, helper, GAME_UUID_RAW)
+                    assert held["pending"] and not held["tainted"], held
+                retained_worker(worker, directory, resolution, target, dylib, arch, journal)
+                after = wait_for_taint(path, helper) if resolution == "retained_reject" else \
+                    rendezvous(path, helper, GAME_UUID_RAW)
+                assert not after["pending"] and after["tainted"] == (resolution == "retained_reject"), after
 
 
 def check_swift_client(dylib, host, worker, arch):
@@ -458,5 +520,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-rdv-build-") as temp:
     for arch, host in hosts.items():
         check_wire(universal_lib, host, arch)
         check_swift_client(universal_lib, host, worker, arch)
+        check_retained_receipt(universal_lib, host, worker, arch)
 
 print("mailbox_rendezvous_macos_ok")

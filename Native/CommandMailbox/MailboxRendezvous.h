@@ -16,6 +16,18 @@
 
 #include "MailboxRendezvousProtocol.h"
 
+#if defined(MGT_MAILBOX_RETAINS_RECEIPT) && !defined(MGT_MAILBOX_HAS_CONTROL)
+/* A retained receipt is resolved only by the peer that installed the active
+ * lease, which control records; the slot's producer_pid is producer-written. */
+#error "MGT_MAILBOX_RETAINS_RECEIPT requires MGT_MAILBOX_HAS_CONTROL"
+#endif
+
+/* Main-thread work that carries an opcode and payload besides installation. */
+#if (defined(MGT_MAILBOX_HAS_CONTROL) && !defined(MGT_MAILBOX_CONTROL_ON_LISTENER)) \
+    || defined(MGT_MAILBOX_RETAINS_RECEIPT)
+#define MGT_RDV_WORK_HAS_REQUEST 1
+#endif
+
 typedef enum {
     MGT_RDV_WORK_NONE = 0,
     MGT_RDV_WORK_QUEUED = 1,
@@ -25,7 +37,7 @@ typedef enum {
 
 typedef struct {
     MGTRdvWorkState state;
-#if defined(MGT_MAILBOX_HAS_CONTROL) && !defined(MGT_MAILBOX_CONTROL_ON_LISTENER)
+#if defined(MGT_RDV_WORK_HAS_REQUEST)
     uint32_t opcode;
     uint32_t subop;
     uint32_t payload_len;
@@ -91,7 +103,7 @@ static void mgtRdvCloseFds(int fd0, int fd1) {
     if (fd1 >= 0) close(fd1);
 }
 
-#if defined(MGT_MAILBOX_HAS_CONTROL)
+#if defined(MGT_MAILBOX_HAS_CONTROL) || defined(MGT_MAILBOX_RETAINS_RECEIPT)
 static int mgtRdvReadExact(int fd, void *buffer, size_t size) {
     uint8_t *cursor = buffer;
     size_t received = 0;
@@ -179,6 +191,10 @@ static void mgtRdvSendReply(int client_fd, int32_t status, uint32_t value, doubl
     response.status = status;
     if (mgtMailboxIsReady()) response.flags |= MGT_RDV_RESP_READY;
     if (process_tainted) response.flags |= MGT_RDV_RESP_TAINTED;
+#if defined(MGT_MAILBOX_RETAINS_RECEIPT)
+    if (atomic_load_explicit(&receipt_pending, memory_order_acquire))
+        response.flags |= MGT_RDV_RESP_RECEIPT_PENDING;
+#endif
     response.u32_value = value;
     response.f64_value = speed;
     memcpy(response.dylib_uuid, mgt_rdv_self_uuid, sizeof(response.dylib_uuid));
@@ -217,7 +233,36 @@ static int mgtRdvExecuteControl(uint32_t peer_pid, uint64_t hi, uint64_t lo, uin
                          ? INSTALL_RESTART_REQUIRED : MGT_RDV_UNAUTHORIZED;
         return failure(diag, diag_size, status, "Control request belongs to a closed mailbox lease");
     }
+#if defined(MGT_MAILBOX_RETAINS_RECEIPT)
+    /* Control is a mutation too; it waits until the receipt is resolved. */
+    if (atomic_load_explicit(&receipt_pending, memory_order_acquire))
+        return failure(diag, diag_size, MGT_RDV_FAILURE,
+                       "A previous command receipt must be resolved before control");
+#endif
     return mgtMailboxRendezvousControl(subop, 0, payload, payload_len, u32_out, f64_out, diag, diag_size);
+}
+#endif
+
+#if defined(MGT_MAILBOX_RETAINS_RECEIPT)
+/* Authorized like control: only the producer that installed the active lease. */
+static int mgtRdvExecuteRetained(uint32_t peer_pid, uint64_t hi, uint64_t lo, uint32_t subop,
+                                 const uint8_t *payload, uint32_t payload_len, int descriptor,
+                                 uint32_t *u32_out, char *diag, size_t diag_size) {
+#if defined(MGT_MAILBOX_CONTROL_ON_LISTENER)
+    /* Control and installation hold this lock while they read the lease. */
+    int control_locked __attribute__((cleanup(mgtMailboxUnlockControl))) =
+        pthread_mutex_trylock(&mgt_mailbox_control_lock) == 0;
+    if (!control_locked)
+        return failure(diag, diag_size, MGT_RDV_WAITING, "Time Warp control owns the current mailbox lease");
+#endif
+    if (peer_pid == 0 || peer_pid != mgt_rdv_control_owner_pid)
+        return failure(diag, diag_size, MGT_RDV_UNAUTHORIZED,
+                       "Retained receipt request does not belong to the active mailbox lease");
+    MGTMailboxRdvRetainedKey key;
+    if (payload_len != sizeof(key))
+        return failure(diag, diag_size, MGT_RDV_FAILURE, "Retained receipt request requires its key");
+    memcpy(&key, payload, sizeof(key));
+    return mgtMailboxResolveRetained(peer_pid, hi, lo, subop, &key, descriptor, u32_out, diag, diag_size);
 }
 #endif
 
@@ -233,6 +278,14 @@ static void mgtRdvDrainMainThread(void) {
     pthread_mutex_unlock(&mgt_rdv_work_lock);
 
     MGTRdvMainWork *work = &mgt_rdv_work;
+#if defined(MGT_MAILBOX_RETAINS_RECEIPT)
+    if (work->opcode == MGT_RDV_RETAINED_RECEIPT) {
+        work->status = mgtRdvExecuteRetained(
+            work->peer_pid, work->hi, work->lo, work->subop, work->payload, work->payload_len,
+            work->slot_fd, &work->u32_value, work->diag, sizeof(work->diag));
+        mgtRdvCloseFds(work->slot_fd, work->wake_fd);
+    } else
+#endif
 #if defined(MGT_MAILBOX_HAS_CONTROL) && !defined(MGT_MAILBOX_CONTROL_ON_LISTENER)
     if (work->opcode == MGT_RDV_CONTROL) {
         work->status = mgtRdvExecuteControl(
@@ -260,11 +313,11 @@ static int mgtRdvSubmitMainThread(const MGTMailboxRdvRequest *request, uint32_t 
         .peer_pid = peer_pid,
         .hi = request->hi, .lo = request->lo,
         .slot_fd = slot_fd, .wake_fd = wake_fd,
-#if defined(MGT_MAILBOX_HAS_CONTROL) && !defined(MGT_MAILBOX_CONTROL_ON_LISTENER)
+#if defined(MGT_RDV_WORK_HAS_REQUEST)
         .opcode = request->opcode, .subop = request->subop, .payload_len = request->payload_len,
 #endif
     };
-#if defined(MGT_MAILBOX_HAS_CONTROL) && !defined(MGT_MAILBOX_CONTROL_ON_LISTENER)
+#if defined(MGT_RDV_WORK_HAS_REQUEST)
     if (request->payload_len != 0) memcpy(mgt_rdv_work.payload, payload, request->payload_len);
 #else
     (void)payload;
@@ -294,7 +347,7 @@ static int mgtRdvSubmitMainThread(const MGTMailboxRdvRequest *request, uint32_t 
         pthread_cond_wait(&mgt_rdv_work_done, &mgt_rdv_work_lock);
 
     int status = mgt_rdv_work.status;
-#if defined(MGT_MAILBOX_HAS_CONTROL) && !defined(MGT_MAILBOX_CONTROL_ON_LISTENER)
+#if defined(MGT_RDV_WORK_HAS_REQUEST)
     if (u32_out != NULL) *u32_out = mgt_rdv_work.u32_value;
     if (f64_out != NULL) *f64_out = mgt_rdv_work.f64_value;
 #endif
@@ -337,7 +390,8 @@ static void mgtRdvHandleClient(int client_fd) {
     if (!mgtRdvRecvHeaderAndFds(client_fd, &req, &fd0, &fd1, &nfds)) return;
     if (req.magic != MGT_RDV_MAGIC || req.version != MGT_RDV_VERSION
         || req.reserved || req.payload_len > MGT_RDV_MAX_PAYLOAD
-        || (req.opcode != MGT_RDV_CONTROL && (req.subop || req.payload_len))) {
+        || (req.opcode != MGT_RDV_CONTROL && req.opcode != MGT_RDV_RETAINED_RECEIPT
+            && (req.subop || req.payload_len))) {
         mgtRdvCloseFds(fd0, fd1);
         mgtRdvSendReply(client_fd, MGT_RDV_FAILURE, 0, 0.0, "Invalid rendezvous request header");
         return;
@@ -365,6 +419,30 @@ static void mgtRdvHandleClient(int client_fd) {
         mgtRdvSendReply(client_fd, status, 0, 0.0, diag);
         return;
     }
+#if defined(MGT_MAILBOX_RETAINS_RECEIPT)
+    if (req.opcode == MGT_RDV_RETAINED_RECEIPT) {
+        uint8_t payload[MGT_RDV_MAX_PAYLOAD];
+        int reads = req.subop == MGT_RDV_RETAINED_READ;
+        if (req.subop < MGT_RDV_RETAINED_READ || req.subop > MGT_RDV_RETAINED_REJECT
+            || req.payload_len != sizeof(MGTMailboxRdvRetainedKey)
+            || (reads ? nfds != 1 || fd0 < 0 : nfds != 0)) {
+            mgtRdvCloseFds(fd0, fd1);
+            mgtRdvSendReply(client_fd, MGT_RDV_FAILURE, 0, 0.0,
+                            "Retained receipt request requires its key, and a file only to read");
+            return;
+        }
+        if (!mgtRdvReadExact(client_fd, payload, req.payload_len)) {
+            mgtRdvCloseFds(fd0, fd1);
+            return;
+        }
+        char diag[MGT_RDV_MAX_DIAG] = {0};
+        uint32_t value = 0;
+        int status = mgtRdvSubmitMainThread(&req, (uint32_t)peer_pid, fd0, -1, payload,
+                                            &value, NULL, diag, sizeof(diag));
+        mgtRdvSendReply(client_fd, status, value, 0.0, diag);
+        return;
+    }
+#endif
     mgtRdvCloseFds(fd0, fd1);
 #if defined(MGT_MAILBOX_HAS_CONTROL)
     if (req.opcode == MGT_RDV_CONTROL && nfds == 0) {

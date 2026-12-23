@@ -87,6 +87,8 @@ static NativeQueryInstaller cached_query_installer;
 static char registry_key;
 
 #define MGT_MAILBOX_IMAGE_NAME "Hades"
+/* A successful Lua receipt can be proven by a new worker's journal. */
+#define MGT_MAILBOX_RETAINS_RECEIPT 1
 #include "MailboxConsumer.h"
 
 /* The helper stays loaded for process lifetime. The trampoline uses code
@@ -225,6 +227,52 @@ static int installHook(uintptr_t base, char *output, size_t capacity) {
 /* Only a changed Lua generation proves that a Hades II request never ran. */
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
     return status == GENERATION_CHANGED;
+}
+
+static int containsMarker(const unsigned char *bytes, size_t length, const char *marker) {
+    size_t size = strlen(marker);
+    for (size_t offset = 0; length >= size && offset <= length - size; ++offset)
+        if (memcmp(bytes + offset, marker, size) == 0) return 1;
+    return 0;
+}
+
+/* Strict UTF-8 (RFC 3629), as the worker decodes a live receipt: no overlong
+ * forms, surrogates, code points past U+10FFFF or truncated sequences. */
+static int isStrictUtf8(const unsigned char *bytes, size_t length) {
+    size_t index = 0;
+    while (index < length) {
+        unsigned char lead = bytes[index];
+        if (lead < 0x80) { ++index; continue; }
+        size_t extra;
+        unsigned char low = 0x80, high = 0xbf;
+        if (lead >= 0xc2 && lead <= 0xdf) extra = 1;
+        else if (lead >= 0xe0 && lead <= 0xef) {
+            extra = 2;
+            if (lead == 0xe0) low = 0xa0;       /* overlong */
+            else if (lead == 0xed) high = 0x9f; /* surrogates */
+        } else if (lead >= 0xf0 && lead <= 0xf4) {
+            extra = 3;
+            if (lead == 0xf0) low = 0x90;       /* overlong */
+            else if (lead == 0xf4) high = 0x8f; /* past U+10FFFF */
+        } else return 0;
+        if (length - index <= extra || bytes[index + 1] < low || bytes[index + 1] > high) return 0;
+        for (size_t next = 2; next <= extra; ++next)
+            if ((bytes[index + next] & 0xc0) != 0x80) return 0;
+        index += extra + 1;
+    }
+    return 1;
+}
+
+/* Only a clean, nonempty Lua string receipt is definite; the worker treats
+ * invalid UTF-8 as unknown. Hades II reports an unknown or restart-required
+ * outcome anywhere in the text: error() prefixes the chunk position, and some
+ * handlers return the marker as a value. */
+static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
+                                       const unsigned char *result, size_t length) {
+    return outcome == MGT_MAILBOX_SUCCESS && status == 0
+        && result != NULL && length > 0 && isStrictUtf8(result, length)
+        && !containsMarker(result, length, "MGT_OUTCOME_UNKNOWN:")
+        && !containsMarker(result, length, "MGT_RESIDENT_RESTART_REQUIRED:");
 }
 
 static int writeRegistryToken(lua_State *state) {
