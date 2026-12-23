@@ -73,9 +73,7 @@ enum DeadCellsDirect {
     static func materializeOverlay(executablePath: String, patchURL: URL) throws -> URL {
         let patch = try JSONDecoder().decode(OverlayPatch.self, from: Data(contentsOf: patchURL))
         guard patch.abiVersion == 1 else { throw OverlayError.unsupportedABI }
-        let hlbootURL = URL(fileURLWithPath: executablePath)
-            .deletingLastPathComponent()
-            .appendingPathComponent("hlboot.dat")
+        let hlbootURL = TrainerTargetExecutable(executablePath).folder.appendingPathComponent("hlboot.dat")
         let source = try Data(contentsOf: hlbootURL)
         guard sha256Hex(source) == patch.sourceSHA256.lowercased() else {
             throw OverlayError.shaMismatch

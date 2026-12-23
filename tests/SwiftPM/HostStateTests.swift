@@ -72,4 +72,21 @@ final class HostStateTests: XCTestCase {
         XCTAssertEqual(TrainerDesiredIntents.settle(reserved, in: &queue), 3)
         XCTAssertNil(queue)
     }
+
+    func testGameProgramMatchesInsideAnAppBundleInItsFolder() {
+        func matches(_ path: String, suffix: String = "Sample Game/sample") -> Bool {
+            TrainerTargetExecutable("/Library/" + path).matches(suffix: suffix, bundleID: "")
+        }
+        let bundled = "Sample Game/Sample Game.app/Contents/MacOS/sample"
+        XCTAssertTrue(matches("Sample Game/sample"))
+        XCTAssertTrue(matches(bundled))
+        XCTAssertTrue(matches(bundled, suffix: bundled))
+        XCTAssertFalse(matches("Sample Game/sample", suffix: bundled))
+        XCTAssertFalse(matches("Other Game/Sample Game.app/Contents/MacOS/sample"))
+        XCTAssertFalse(matches("Sample Game/Sample Game.app/Contents/MacOS/launcher"))
+        XCTAssertFalse(matches("Sample Game/tools/sample"))
+        for path in ["Sample Game/sample", bundled] {
+            XCTAssertEqual(TrainerTargetExecutable("/Library/" + path).folder.path, "/Library/Sample Game")
+        }
+    }
 }
