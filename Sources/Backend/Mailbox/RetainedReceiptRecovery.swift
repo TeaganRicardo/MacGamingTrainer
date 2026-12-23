@@ -63,12 +63,14 @@ extension RuntimeRecoveryJournal {
     }
 
     /// The row is already confirmed, so another attempt would no longer find
-    /// it. Retry here while the game's main thread has not taken the request.
+    /// it. Retry here while the game's main thread has not taken the request
+    /// and another exchange still fits before the deadline.
     private static func accept(_ key: MailboxRetainedKey, on lease: any RetainedReceiptLease,
                                until deadline: ContinuousClock.Instant, now: () -> ContinuousClock.Instant) throws {
         while true {
             do { return try lease.resolveRetained(key, accept: true) }
-            catch MailboxFailure.rejected(let status, _) where status == MGT_RDV_WAITING && now() < deadline {
+            catch MailboxFailure.rejected(let status, _) where status == MGT_RDV_WAITING
+                && now().advanced(by: .seconds(MailboxEndpoint.exchangeSeconds)) < deadline {
                 Thread.sleep(forTimeInterval: 0.2)
             }
         }

@@ -283,6 +283,31 @@ static void testLeaseRecovery(void) {
     assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
 }
 
+static void testSpeedResetAfterExit(void) {
+    char output[512];
+    freshProcess();
+    assert(mgtHadesExitAllowsSpeedReset(active_lease.slot));
+    submit("return 'finished'");
+    assert(!mgtHadesExitAllowsSpeedReset(active_lease.slot));
+    mgtCommandMailboxPump();
+    receipt(MGT_MAILBOX_SUCCESS, 0, output, sizeof(output));
+    assert(mgtHadesExitAllowsSpeedReset(active_lease.slot));
+
+    freshProcess();
+    active_lease.slot->producer_pid = (uint32_t)exitedProducer();
+    submit("return 'never started'");
+    mgtCommandMailboxPump();
+    receipt(MGT_MAILBOX_CANCELLED, 0, output, sizeof(output));
+    assert(mgtHadesExitAllowsSpeedReset(active_lease.slot));
+
+    freshProcess();
+    submit("error('partial')"); mgtCommandMailboxPump();
+    receipt(MGT_MAILBOX_ERROR, LUA_ERRRUN, output, sizeof(output));
+    assert(!mgtHadesExitAllowsSpeedReset(active_lease.slot));
+    active_lease.slot->status = GENERATION_CHANGED; /* Refused before it ran. */
+    assert(mgtHadesExitAllowsSpeedReset(active_lease.slot));
+}
+
 static void testProtectedRegistryAllocation(void) {
     freshProcess();
     MailboxLease candidate = active_lease;
@@ -303,6 +328,7 @@ int main(void) {
     testGeneration();
     testErrorsAndBounds();
     testLeaseRecovery();
+    testSpeedResetAfterExit();
     testProtectedRegistryAllocation();
     free(active_lease.slot); active_lease.slot = NULL;
     lua_close(fixture_state); fixture_state = NULL;

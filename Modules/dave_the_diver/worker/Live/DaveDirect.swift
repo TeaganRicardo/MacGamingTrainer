@@ -235,7 +235,8 @@ final class DaveDirect {
         state = .verified
         let endpoint = try makeEndpoint(target)
         if let ping = try endpoint.ping() {
-            guard !ping.tainted else { state = .restart; return target }
+            // A kept receipt that recovery did not settle blocks every command.
+            guard !ping.tainted, !ping.receiptPending else { state = .restart; return target }
             guard ping.ready else { return nil }
             self.endpoint = endpoint
             isWarmReady = true

@@ -206,14 +206,15 @@ private func checkRecoveryRules(in directory: URL) throws {
                               receiptKey: OwnedMailboxReceiptKey(key, requestID: "lost", lifetime: owner))
         let lease = ScriptedLease(receipt(key))
         script(lease)
-        // The clock passes the deadline as soon as recovery has computed it.
+        // Once recovery has computed its deadline, no further exchange fits before it.
         let start = ContinuousClock.now
+        let late = BackendOutcomeRecovery.workerDeadline - MailboxEndpoint.exchangeSeconds
         var asked = 0
         let answer: Answer
         do {
             answer = try journal.recoverOutcome(owner, requestID: "lost", now: {
                 asked += 1
-                return expired && asked > 1 ? start.advanced(by: .seconds(BackendOutcomeRecovery.workerDeadline)) : start
+                return expired && asked > 1 ? start.advanced(by: .seconds(late)) : start
             }, acquire: { deadline in
                 try require(deadline == start.advanced(by: .seconds(BackendOutcomeRecovery.workerDeadline)))
                 if let acquireFails { throw acquireFails }

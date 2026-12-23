@@ -191,6 +191,17 @@ static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
         && !mgtMailboxContainsMarker(result, length, "MGT_RESIDENT_RESTART_REQUIRED:");
 }
 
+/* Whether an exited worker's last command allows the game to reset the speed
+ * that worker set. A new worker can settle a finished command and keep this
+ * game, so the speed must not outlive its owner. A command that failed needs a
+ * restart, so change nothing more. */
+static int mgtHadesExitAllowsSpeedReset(const MGTMailboxSlot *slot) {
+    uint32_t state = mgt_mailbox_state(slot);
+    return state == MGT_MAILBOX_IDLE
+        || (state == MGT_MAILBOX_COMPLETE
+            && (slot->outcome != MGT_MAILBOX_ERROR || mgtMailboxStatusProvesUnevaluated(slot->status)));
+}
+
 static int writeRegistryToken(lua_State *state) {
     uint64_t token[2] = { installing_lease->hi, installing_lease->lo };
     lua.pushlightuserdata(state, &registry_key);
@@ -615,8 +626,7 @@ static void mgtHadesCheckExitedClockOwner(void) {
     // If the kernel watch is unavailable, only a confirmed absent PID is
     // enough. A reused PID then delays cleanup; it does not authorize a write.
     if (h1_clock_owner.exit_watch < 0 && producerAlive(h1_clock_owner.pid)) return;
-    int can_reset = h1_clock_owner.acknowledged
-        && mgt_mailbox_state(active_lease.slot) == MGT_MAILBOX_IDLE;
+    int can_reset = h1_clock_owner.acknowledged && mgtHadesExitAllowsSpeedReset(active_lease.slot);
     releaseH1ClockOwner();
     if (can_reset) {
         uint32_t result = 0;

@@ -371,8 +371,8 @@ extension DeadCellsLiveObservation {
     }
 
     /// The record to journal for a lost worker's command, or nil when its
-    /// receipt does not show how the command ended. The row does not name the
-    /// run, so "-" may also be a read of a newer run and proves no action.
+    /// receipt does not show how the command ended. "-" names no outcome, so it
+    /// proves no action.
     static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String,
                                       sequence: UInt64) -> [String: Any]? {
         guard let text = String(validating: bytes, as: UTF8.self),
