@@ -181,7 +181,18 @@ def check_test_receipts(work: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert mac_native.read_bytes() == mac_final.read_bytes()
 
+    bitrise = mac_env | {"RUNNER_ENVIRONMENT": "self-hosted", "MGT_MACOS_RUNNER_LABEL": "mgt-bitrise-mac",
+                         "RUNNER_ARCH": "ARM64"}
+    b_oracle, b_native = work / "bitrise-oracle.json", work / "bitrise-native.json"
+    b_job = job_receipt("macos", work / "macos-passing", b_oracle, bitrise, root)
+    assert b_job["runner"]["environment"] == "self-hosted" and b_job["runner"]["pool_label"] == "mgt-bitrise-mac"
+    assert b_job["scopes"] == job_receipt("macos", work / "macos-passing", work / "mac-copy", mac_env, root)["scopes"]
+    result = native("job", "macos", work / "macos-passing", b_native, environment=bitrise)
+    assert result.returncode == 0 and b_native.read_bytes() == b_oracle.read_bytes()
     bad = work / "bad.json"
+    for wrong in ({"RUNNER_ARCH": "X64"}, {"RUNNER_OS": "Linux"}, {"MGT_MACOS_RUNNER_LABEL": "xcode-27"}):
+        _reject(lambda: job_receipt("macos", work / "macos-passing", bad, bitrise | wrong, root))
+        assert native("job", "macos", work / "macos-passing", bad, environment=bitrise | wrong).returncode == 2
     for key, value in (
         ("GITHUB_SHA", "b" * 40), ("RUNNER_ENVIRONMENT", "self-hosted"), ("LANE_SCOPES", '["core","fixture_module"]'),
         ("MGT_RECEIPT_MATRIX", "[]"), ("MGT_RECEIPT_PLAN_FULL", "2"),

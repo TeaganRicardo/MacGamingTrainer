@@ -239,7 +239,10 @@ def job_receipt(
     ]
     repository = ci("GITHUB_REPOSITORY", r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
     workflow_ref = ci("GITHUB_WORKFLOW_REF")
-    if not workflow_ref.startswith(f"{repository}/{workflow}@") or ci("RUNNER_ENVIRONMENT") != "github-hosted":
+    runner = ci("RUNNER_ENVIRONMENT")
+    bitrise = (platform_name == "macos" and runner == "self-hosted"
+               and env.get("MGT_MACOS_RUNNER_LABEL") == "mgt-bitrise-mac" and env.get("RUNNER_ARCH") == "ARM64")
+    if not workflow_ref.startswith(f"{repository}/{workflow}@") or not (runner == "github-hosted" or bitrise):
         raise ValueError("unexpected workflow or runner")
     expected_commit = ci("GITHUB_SHA", SHA.pattern)
     if env.get("RUNNER_OS") != {"linux": "Linux", "macos": "macOS"}[platform_name]:
@@ -278,7 +281,7 @@ def job_receipt(
             "event": ci("GITHUB_EVENT_NAME", r"push|pull_request|schedule|workflow_dispatch"),
         },
         "runner": {
-            "platform": platform_name, "environment": "github-hosted", "arch": ci("RUNNER_ARCH"),
+            "platform": platform_name, "environment": runner, "arch": ci("RUNNER_ARCH"),
             "image_os": ci("ImageOS") if env.get("ImageOS") else None,
             "image_version": ci("ImageVersion") if env.get("ImageVersion") else None, "lang": ci("LANG"),
             "locale": ci("LC_ALL"), "language": ci("LANGUAGE"), "python": platform.python_version(),
@@ -292,6 +295,8 @@ def job_receipt(
     }
     identity = json.loads(env.get("MGT_SWIFT_TEST_JOB_TOOLCHAIN", "{}")).get("identity", {})
     receipt["runner"]["swift"] = metadata_value(identity.get("swiftc_version", ""), "Swift version")
+    if bitrise:
+        receipt["runner"]["pool_label"] = env["MGT_MACOS_RUNNER_LABEL"]
     if platform_name == "macos":
         receipt["runner"]["sdk"] = metadata_value(identity.get("sdk_version", ""), "SDK version")
         receipt["runner"]["sdk_build"] = ci("MGT_RECEIPT_SDK_BUILD")
