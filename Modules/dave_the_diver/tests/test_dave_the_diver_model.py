@@ -275,11 +275,25 @@ if CommandLine.arguments.count == 4 {
     waitFor("release restored speed") { model.active.isEmpty && model.hostActionsEnabled }
     // A game that is loading starts nothing before the worker's deadline.
     // Neither a read nor an edit may then end the connection or block writes.
+    waitFor("items before loading") { model.itemCount(ore) == 0 && model.hostActionsEnabled }
     let quiet = step(7)
+    context.feedback.clearNotice()
     _ = step(31)
+    _ = step(33)
     model.refreshFromHost()
     waitFor("read while loading") { !model.backendStatus.busy && model.canRefreshFromHost }
     precondition(model.connected && model.values[.oxygenLevel] == 20)
+    // The item read that follows is withdrawn too. Nobody asked for it, so it
+    // stays silent, and the scene reads ask again without a manual refresh.
+    let withdrawn = Date().addingTimeInterval(3)
+    waitFor("item read while loading") {
+        precondition(model.connected && context.feedback.notice == nil)
+        return Date() > withdrawn
+    }
+    precondition(model.itemCount(ore) == 0)
+    _ = step(32)
+    waitFor("items after loading") { model.itemCount(ore) == 9 && model.hostActionsEnabled }
+    _ = step(31)
     model.toggle(oxygen)
     precondition(model.switches["oxygen"]!.enabled)
     waitFor("edit while loading") { !model.switches["oxygen"]!.enabled && model.hostActionsEnabled }

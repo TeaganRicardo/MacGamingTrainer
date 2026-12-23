@@ -179,6 +179,7 @@ int fixtureStep(int step) {
         // A loading game starts nothing it was sent.
         case 31: loading = true; break;
         case 32: loading = false; break;
+        case 33: ore = 9; break;
         case 12: return (int)(frame.value[DRONES] * 100 + frame.value[TRAPS]);
     }
     if (!loading) MGTDaveUpdate();

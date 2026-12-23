@@ -324,8 +324,9 @@ final class DaveLive {
         do {
             let counts = try direct.exchange(Packet.counts.frame) { try ItemCounts($0) }
             return WorkerReply(["items": counts.stores], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
-        } catch let idle as DaveDirect.NotStarted {
-            throw refused(idle)
+        } catch let idle as DaveDirect.NotStarted where !idle.targetLost {
+            // No counts yet, as for a scene read. The App asks again.
+            return reply(pid: target.lifetime.pid)
         } catch {
             close()
             throw Self.unavailable
