@@ -15,7 +15,7 @@ import Foundation
 struct DeadCellsReconnectProbe {
     static func check(_ condition: @autoclosure () throws -> Bool, _ message: String) rethrows {
         if try !condition() {
-            fputs("FAIL: \(message)\n", stderr)
+            FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
             exit(1)
         }
     }

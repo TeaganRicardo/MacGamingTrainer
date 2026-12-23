@@ -29,7 +29,7 @@ final class DaveLive { static let unavailable = WorkerFailure.invalid("unavailab
 struct DaveReconnectProbe {
     static func check(_ condition: @autoclosure () throws -> Bool, _ message: String) rethrows {
         if try !condition() {
-            fputs("FAIL: \(message)\n", stderr)
+            FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
             exit(1)
         }
     }
@@ -83,7 +83,7 @@ struct DaveReconnectProbe {
         let goodReply = try JSONEncoder().encode(validReply)
         guard let proven = DaveLive.Snapshot.provenRetainedReceipt(goodReply, method: "set_gold",
                                                                    requestID: "dave-req-1", sequence: 4) else {
-            fputs("FAIL: valid Dave reply array must be accepted\n", stderr)
+            FileHandle.standardError.write(Data("FAIL: valid Dave reply array must be accepted\n".utf8))
             exit(1)
         }
         check((proven["requestId"] as? String) == "dave-req-1", "requestId mismatch")
