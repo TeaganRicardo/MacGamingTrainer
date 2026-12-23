@@ -727,6 +727,7 @@ for raw in sys.stdin:
         pending_operation = None
         result = {
             'applied': True,
+            'verified': True,
             'changeCount': 1,
             'fileCount': 1,
             'relativePath': 'Profile1.sav',
@@ -746,6 +747,19 @@ for raw in sys.stdin:
     if command == 'save_editor_apply':
         result['continuousDraftEntryIds'] = [entry for entry in req['params']['draftEntryIds']
             if not retired_fixture_applied or not entry.startswith('advanced:retire-')]
+        bad_receipt = pathlib.Path(__file__).with_suffix('.bad-apply-receipt')
+        if bad_receipt.exists():
+            defect = bad_receipt.read_text()
+            bad_receipt.unlink()
+            if defect == 'unverified':
+                result['verified'] = False
+            elif defect == 'numeric-verification':
+                result['verified'] = 1
+            elif defect == 'missing-verification':
+                del result['verified']
+            else:
+                assert defect == 'malformed-sha'
+                result['installedSHA256'] = 'F' * 64
         drop_reply = pathlib.Path(__file__).with_suffix('.drop-apply')
         if drop_reply.exists():
             pathlib.Path(__file__).with_suffix('.applied-evidence').write_text(str(resource_value))
@@ -2803,6 +2817,38 @@ enum Hades2SaveEditorUI {
         if installedEvidence != "876" || firstDocument.documentCurrent || firstDocument.lastApplyReceipt != nil
             || firstDocument.pendingCount != 1 { fail("lost Apply result became success or silently replayable edits") }
         enumWindow.close()
+
+        recordPhase("unverified and malformed Apply receipts retain draft and digest")
+        for (index, defect) in ["unverified", "numeric-verification", "missing-verification", "malformed-sha"].enumerated() {
+            let invalid = Hades2SaveEditorModel(session: session)
+            invalid.open(language: .en)
+            pumpUntil { invalid.documentCurrent && !invalid.busy && !invalid.querying }
+            invalid.selectDomain(.resources)
+            pumpUntil { !invalid.querying && invalid.items.contains { $0.id == "resource:MetaCurrency" } }
+            guard let edited = invalid.items.first(where: { $0.id == "resource:MetaCurrency" }),
+                  let baseline = invalid.baselineGeneration,
+                  !invalid.loadedSourceID.isEmpty, invalid.loadedSourceID == invalid.selectedTargetID else {
+                fail("invalid receipt fixture did not select its own live source")
+            }
+            invalid.stage(entryID: edited.id, operation: "set", value: 765 + index, baseline: baseline)
+            pumpUntil { !invalid.busy && invalid.pendingCount == 1 }
+            invalid.retainTextDraft("unfinished " + defect, for: edited)
+            let sourceDigest = invalid.sourceSHA256
+            let drafts = invalid.textDrafts
+            let receiptFile = worker.deletingPathExtension().appendingPathExtension("bad-apply-receipt")
+            try defect.write(to: receiptFile, atomically: true, encoding: .utf8)
+            invalid.apply(baseline: baseline)
+            pumpUntil { !invalid.busy && !invalid.querying }
+            if FileManager.default.fileExists(atPath: receiptFile.path)
+                || invalid.operationFailures[.saveEditorApply]?.key != "host.save.error.applyUnconfirmed"
+                || invalid.documentCurrent || invalid.lastApplyReceipt != nil || invalid.pendingCount != 1
+                || drafts[edited.id] != "unfinished " + defect || invalid.textDrafts != drafts
+                || invalid.baselineGeneration != baseline || invalid.sourceSHA256 != sourceDigest
+                || !invalid.retiredDrafts.isEmpty {
+                fail("invalid Apply receipt replaced the baseline, digest or drafts: \(defect)")
+            }
+            invalid.close()
+        }
 
         recordPhase("restore source selection after transport failure")
         let sourceFailureModel = Hades2SaveEditorModel(session: session)

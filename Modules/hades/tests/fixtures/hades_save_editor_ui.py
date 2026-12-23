@@ -242,11 +242,11 @@ for raw in sys.stdin:
         staged_count = len(state["staged"])
         state["staged"] = []
         draft_ids = params.get("draftEntryIds", [])
-        installed = "def456"
+        installed = "d" * 64
         if state["target"]["relativePath"] == "Profile1.sav":
             state["source_sha"] = installed
         else:
-            installed = "fed789"
+            installed = "f" * 64
         result = {
             "baselineGeneration": state["baseline"],
             "applied": True,
@@ -894,12 +894,13 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
               && namedNativeControl(root, role: "AXStaticText", name: expectedDisk) != nil
               && namedNativeControl(root, role: "AXStaticText", name: expectedRecovery) != nil,
               "rich apply receipt lines missing")
-        check(editor.sourceSHA256 == "def456", "header kept the digest from before Apply")
+        let installedDigest = String(repeating: "d", count: 64)
+        check(editor.sourceSHA256 == installedDigest, "header kept the digest from before Apply")
         let installedSHALines = nativeAccessibilityControls(root).filter {
-            ($0.label ?? "").contains("def456") || ($0.text ?? "").contains("def456")
+            ($0.label ?? "").contains(installedDigest) || ($0.text ?? "").contains(installedDigest)
         }
         check(installedSHALines.count == 1
-              && namedNativeControl(root, role: "AXStaticText", name: "SHA-256 · def456") != nil,
+              && namedNativeControl(root, role: "AXStaticText", name: "SHA-256 · " + installedDigest) != nil,
               "installed SHA-256 must appear in the header only, not in the receipt: \(installedSHALines.count)")
 
         wait("post-apply query settled") { !editor.busy && !editor.queryLoading }
@@ -1010,7 +1011,8 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
               && editor.receipt?.changeCount == 1 && !hiddenStage && !toggleWasEnabled,
               "target change: enabled toggle=\(toggleWasEnabled), queued Stage=\(hiddenStage), reviewed=\(reviewedChanges), applied=\(String(describing: editor.receipt?.changeCount))")
 
-        check(editor.receipt?.installedSHA256 == "fed789" && editor.sourceSHA256 == "def456",
+        check(editor.receipt?.installedSHA256 == String(repeating: "f", count: 64)
+              && editor.sourceSHA256 == installedDigest,
               "Apply to another file changed the source digest")
 
         wait("post-Apply page settled") { !editor.busy && !editor.queryLoading && editor.canEditRows }

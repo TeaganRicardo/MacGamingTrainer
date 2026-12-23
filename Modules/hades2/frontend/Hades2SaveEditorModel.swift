@@ -1571,11 +1571,14 @@ final class Hades2SaveEditorModel: ObservableObject {
         target: String
     ) -> Hades2SaveEditorApplyReceipt? {
         guard result["applied"] as? Bool == true,
+              let verified = result["verified"] as? NSNumber,
+              CFGetTypeID(verified) == CFBooleanGetTypeID(), verified.boolValue,
               let hot = result["hot"] as? Bool,
               let runtimeReloaded = result["runtimeReloaded"] as? Bool,
               let previousSnapshotID = result["previousSnapshotId"] as? String,
               !previousSnapshotID.isEmpty,
               let installedSHA256 = result["installedSHA256"] as? String,
+              TrainerSaveRecoveryPlan.isDigest(installedSHA256),
               let fileCount = Self.intValue(result["fileCount"]),
               fileCount > 0,
               let relativePath = result["relativePath"] as? String,

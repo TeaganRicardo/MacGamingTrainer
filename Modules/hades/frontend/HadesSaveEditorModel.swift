@@ -797,7 +797,9 @@ final class HadesSaveEditorModel: ObservableObject {
             guard let receipt: HadesSaveEditorReceipt = self.decode(result, scope: "apply") else {
                 self.applyUnconfirmed(); return
             }
-            guard receipt.applied, receipt.verified, receipt.baselineGeneration != baseline else {
+            guard receipt.applied, receipt.verified,
+                  TrainerSaveRecoveryPlan.isDigest(receipt.installedSHA256),
+                  receipt.baselineGeneration != baseline else {
                 self.applyUnconfirmed(); return
             }
             let continuous = Set(receipt.continuousDraftEntryIds ?? [])
