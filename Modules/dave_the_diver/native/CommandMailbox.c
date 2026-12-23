@@ -65,22 +65,19 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
     }
     installing = 1;
     MailboxLease candidate = {slot, hi, lo};
-    if (!atomic_load_explicit(&receipt_pending, memory_order_acquire) && !reset()) {
+    if (!reset()) {
         process_tainted = 1;
         return mgtMailboxFinishRendezvousInstall(&candidate, wake, INSTALL_RESTART_REQUIRED, owner);
     }
     return mgtMailboxFinishRendezvousInstall(&candidate, wake, 0, owner);
 }
 
+/* Dave has no controls. Only the control channel's peer check is needed, to
+ * resolve a retained receipt. */
 static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uint8_t *payload,
                                        uint32_t payload_len, uint32_t *u32_out, double *f64_out,
                                        char *output, size_t capacity) {
-    (void)subop;
-    (void)flags;
-    (void)payload;
-    (void)payload_len;
-    if (u32_out != NULL) *u32_out = 0;
-    if (f64_out != NULL) *f64_out = 0.0;
+    (void)subop; (void)flags; (void)payload; (void)payload_len; (void)u32_out; (void)f64_out;
     return failure(output, capacity, MGT_RDV_UNSUPPORTED, "Unsupported Dave control sub-operation");
 }
 
@@ -111,8 +108,7 @@ EXPORT int MGTDaveStart(const char *path, DaveRuntime api, char *diagnostic, siz
 EXPORT void MGTDaveUpdate(void) {
     if (!pthread_main_np() || !runtime.read || in_pump || installing) return;
     MGTMailboxSlot *slot = active_lease.slot;
-    if (hasSettings() && !atomic_load_explicit(&receipt_pending, memory_order_acquire)
-        && (!slot || mgt_mailbox_flags(slot) || process_tainted || !producerAlive(slot->producer_pid)))
+    if (hasSettings() && (!slot || mgt_mailbox_flags(slot) || process_tainted || !producerAlive(slot->producer_pid)))
         { if (!reset()) process_tainted = 1; }
     if (!maintain()) process_tainted = 1;
     mgtCommandMailboxPump();
@@ -246,8 +242,6 @@ static int directBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t ca
     if (!locked) return failure(output, capacity, INSTALL_NOT_READY, "Another mailbox operation is running");
     if (atomic_load_explicit(&process_tainted, memory_order_acquire))
         return failure(output, capacity, INSTALL_RESTART_REQUIRED, "The game's previous command outcome is unknown");
-    int refused = mgtMailboxRefuseUnresolvableInstall(output, capacity);
-    if (refused != 0) return refused;
     if (args->socket_path[0] != '/' || memchr(args->socket_path, 0, sizeof(args->socket_path)) == NULL)
         return failure(output, capacity, INSTALL_FAILURE, "Direct bootstrap arguments are invalid");
     if (!mgtRdvEnsureUuids()

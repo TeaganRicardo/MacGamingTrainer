@@ -498,6 +498,41 @@ def reload_world(session, binary):
         (session.root / "refuse").unlink()
 
 
+def lost_worker(session, binary):
+    """A new worker settles a killed worker's reward from the receipt the game kept, and sends nothing again."""
+    root, marker, line = session.root, session.marker, session.line
+    setup = root / "setup.lua"
+    world = setup.read_text()
+    setup.write_text(world + "\nfunction GiveLoot() end\n")
+    with session:
+        with session.start(binary) as lost:
+            row, _ = session.request(lost, "connect", "before")
+            assert row["ok"] and line().startswith("connected ") and line() == "delivered 1", row
+            (root / "hold").touch()
+            session.send(lost, "spawn_reward", "reward", params={"target": row["result"]["target"],
+                                                                 "reward": "ZeusUpgrade"})
+            assert line() == "delivered 2" and line() == "holding"
+            lost.kill()
+        (root / "hold").unlink()
+        pending = marker.read_bytes()
+        record = json.loads(pending)
+        assert (record["method"], record["requestId"], record["outcome"]) == ("spawn_reward", "reward", "unknown"), record
+
+        def recover(worker, name, ask="recover-"):
+            row, _ = session.request(worker, "core.runtime.recover_outcome", ask + name, params={"requestId": name})
+            assert row["ok"] and row["result"]["requestId"] == name, row
+            return row["result"]["settled"]
+
+        with session.start(binary) as worker:
+            assert not recover(worker, "other") and marker.read_bytes() == pending
+            assert recover(worker, "reward") and not marker.exists()
+            assert not recover(worker, "reward", ask="again-")
+            row, _ = session.request(worker, "connect", "after")
+            assert row["ok"] and row["result"]["heroReady"] and line() == "delivered 3", row
+        session.assert_running()
+    setup.write_text(world)
+
+
 def alternative_plan(session, worker):
     """Core's bootstrap also finds an export in an image named by its file and stops the first thread."""
     with session:
@@ -519,6 +554,7 @@ def run(root, target, worker, unavailable, reads=4, variant=None):
         live_changes(session, worker)
     with session:
         reload_world(session, worker)
+    lost_worker(session, worker)
     if variant:
         alternative_plan(session, variant)
     signalled(session, worker)

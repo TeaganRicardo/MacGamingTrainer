@@ -11,6 +11,7 @@
 #define MGT_MAILBOX_IMAGE_NAME "OwnedDeadCells"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #define MGT_MAILBOX_HAS_CONTROL 1
+#define MGT_MAILBOX_RETAINS_RECEIPT 1
 
 typedef struct {
     MGTMailboxSlot *slot;
@@ -32,6 +33,9 @@ static int present(const char *name) { return access(name, F_OK) == 0; }
 static int mgtMailboxIsReady(void) { return installed; }
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
     return (status <= NOT_IN_RUN && status >= LAYOUT_MISMATCH) || status == NOT_STARTED;
+}
+static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status, const unsigned char *result, size_t length) {
+    return outcome == MGT_MAILBOX_SUCCESS && status == 0 && result != NULL && length > 0;
 }
 
 static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
@@ -209,6 +213,13 @@ static void unconfirmed(MailboxLease *lease, const MGTMailboxRequest *request, u
     finishRequest(lease, request, MGT_MAILBOX_UNKNOWN, WRITE_UNCONFIRMED, "readback", 8, started);
 }
 
+/* Finish a command only once the test has killed the worker that sent it. */
+static void holdForLostWorker(void) {
+    if (!present("hold")) return;
+    printf("holding\n");
+    while (present("hold")) usleep(1000);
+}
+
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
     int32_t header[5];
     if (request->length < sizeof(header)) {
@@ -270,6 +281,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     }
     build_receipt(header[0], run, outcome, detail);
     printf("delivered %u\n", ++delivered);
+    holdForLostWorker();
     if (present("garble"))
         finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, receipt, used - 2, started);
     else

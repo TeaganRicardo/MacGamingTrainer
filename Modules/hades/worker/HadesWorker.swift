@@ -1,5 +1,4 @@
 import Foundation
-import MGTMailboxClient
 
 typealias SelectedWorkerAdapter = HadesWorker
 
@@ -29,7 +28,7 @@ final class HadesWorker: WorkerAdapter {
         preferenceStore = VersionedDocumentStore(path: dataDirectory.appendingPathComponent("preferences.json"),
                                                   versions: HadesPreferences.versions)
         recovery = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-request.json"),
-                                          codec: JournalFormat.singleRequest(version: 2, supportsOwnedMailbox: true))
+                                          codec: HadesRecoveryJournal.format)
         guard let home = ProcessInfo.processInfo.environment["HOME"] else { throw BackendTargetError.invalidManifest }
         presence = try HadesPresence(manifest: WorkerConfiguration.manifestURL, home: URL(fileURLWithPath: home))
         reload()
@@ -345,65 +344,19 @@ final class HadesWorker: WorkerAdapter {
         return last.reply(preferences: preferences, recovery: record, error: true)
     }
 
-    /// Settle a lost worker's single-submission room/world request from the
-    /// game's retained receipt on a fresh worker before binding. Warm-attaches
-    /// only and never resends commands.
+    /// Settle a lost worker's room or world request from the game's retained
+    /// receipt. Warm attach only.
     func recoverOutcome(requestID: String) throws -> Bool {
         guard session == nil else { return false }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(BackendOutcomeRecovery.workerDeadline))
         let current = try presence.observe()
         guard !current.ambiguous, let target = current.verifiedTarget,
-              let uuid = current.build?.uuid, let game = UUID(uuidString: uuid),
-              let row = try recovery.ownedMailboxRow(target.lifetime, requestID: requestID),
-              let key = row.ownedMailbox,
-              HadesWorkerSession.recoverableRoomWorldMethods.contains(row.method) else {
-            return false
-        }
-        let mailbox = try HadesWorkerRuntime.direct(target, game: game)
-        defer { try? mailbox.close() }
-        do {
-            guard try mailbox.ping(mailbox.socketPath, owner: target.lifetime, deadline: deadline) else {
-                return false
-            }
-        } catch {
-            return false
-        }
-        guard mailbox.receiptPending else { return false }
-        let tupleKey = (generationHigh: key.generationHigh, generationLow: key.generationLow, sequence: key.sequence)
-        let receipt: (outcome: UInt32, status: Int32, bytes: Data)
-        do { receipt = try mailbox.readRetained(tupleKey) }
-        catch MailboxFailure.receiptMismatch { return false }
-        guard receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue, receipt.status == 0,
-              let proven = HadesColdConnect.provenRetainedReceipt(receipt.bytes, method: row.method,
-                                                                  requestID: requestID, pid: target.lifetime.pid,
-                                                                  sequence: key.sequence) else {
-            try? mailbox.resolveRetained(tupleKey, accept: false)
-            return false
-        }
-        guard try recovery.settleOwnedMailbox(target.lifetime, key: key, receipt: proven, release: {
-            try self.acceptRetained(mailbox, tupleKey, owner: target.lifetime, until: deadline)
-        }) else {
-            try? mailbox.resolveRetained(tupleKey, accept: false)
-            return false
-        }
-        return true
-    }
-
-    private func acceptRetained(_ mailbox: any HadesDirectMailbox,
-                                _ key: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64),
-                                owner: ProcessLifetime, until deadline: ContinuousClock.Instant) throws {
-        while true {
-            do {
-                try mailbox.resolveRetained(key, accept: true)
-                return
-            } catch MailboxFailure.rejected(let status, let detail) where status == MGT_RDV_WAITING {
-                guard ProcessLifetime.identify(owner.pid)?.same(owner) == true else {
-                    throw MailboxFailure.notSent(ESRCH)
-                }
-                guard ContinuousClock.now < deadline else { throw MailboxFailure.rejected(status, detail) }
-                Thread.sleep(forTimeInterval: 0.2)
-            }
-        }
+              let game = (current.build?.uuid).flatMap(UUID.init(uuidString:)) else { return false }
+        return try recovery.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
+            try HadesWorkerRuntime.direct(target, game: game).recoveryLease()
+        }, prove: { method, receipt in
+            HadesColdConnect.provenRetainedReceipt(receipt.bytes, method: method, requestID: requestID,
+                                                   pid: target.lifetime.pid)
+        })
     }
 
     static func helper(_ mode: String) -> Int32 { mode == HadesDirect.mode ? HadesDirect.serve() : 64 }

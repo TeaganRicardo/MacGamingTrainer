@@ -114,15 +114,19 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         } catch MailboxFailure.rejected, MailboxFailure.invalidRequest {
             // execute() rejected publication before the consumer could claim it.
             throw HadesColdConnect.NotStarted(id: id, failure: notReady)
+        } catch MailboxFailure.restartRequired {
+            // The lease refused before sending: the game still keeps a lost
+            // worker's receipt that nothing here can prove.
+            throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("restart_required", "hades.error.restartRequired"))
         } catch MailboxFailure.notSent {
             throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("not_connected", "hades.error.notConnected"))
         }
         // An incompatible or incomplete resident must never be overwritten.
-        if reply.text == "stale:\(id)" {
+        if reply.text.utf8.elementsEqual(HadesResidentProgram.stale(id).utf8) {
             try lease.acknowledge(reply.ticket)
             throw HadesColdConnect.Refusal(id: id, reason: .staleTarget)
         }
-        if reply.text == HadesResidentProgram.unavailable(id) {
+        if try reply.text.utf8.elementsEqual(HadesResidentProgram.unavailable(id).utf8) {
             try lease.acknowledge(reply.ticket)
             throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("restart_required", "hades.error.restartRequired"))
         }
@@ -131,28 +135,9 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         }
     }
 
-    var nextReceiptKey: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64)? {
-        guard let next = lease?.nextReceiptKey else { return nil }
-        return (next.generationHigh, next.generationLow, next.sequence)
-    }
+    var nextReceiptKey: MailboxRetainedKey? { lease?.nextReceiptKey }
 
-    var receiptPending: Bool { lease?.receiptPending ?? false }
-
-    func readRetained(_ key: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64)) throws -> (outcome: UInt32, status: Int32, bytes: Data) {
-        guard let lease else { throw MailboxFailure.restartRequired }
-        let retained = MailboxRetainedKey(generationHigh: key.generationHigh, generationLow: key.generationLow,
-                                          sequence: key.sequence)
-        let receipt = try lease.readRetained(retained)
-        guard receipt.key == retained else { throw MailboxFailure.receiptMismatch }
-        return (receipt.outcome, receipt.status, receipt.bytes)
-    }
-
-    func resolveRetained(_ key: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64), accept: Bool) throws {
-        guard let lease else { throw MailboxFailure.restartRequired }
-        let retained = MailboxRetainedKey(generationHigh: key.generationHigh, generationLow: key.generationLow,
-                                          sequence: key.sequence)
-        try lease.resolveRetained(retained, accept: accept)
-    }
+    func recoveryLease() throws -> (any RetainedReceiptLease)? { try endpoint.recoveryLease() }
 
     func close() throws {
         try lease?.close()

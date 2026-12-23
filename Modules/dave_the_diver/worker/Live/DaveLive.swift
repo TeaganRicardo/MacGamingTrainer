@@ -1,8 +1,5 @@
 import CoreFoundation
 import Foundation
-#if canImport(Darwin)
-import MGTMailboxClient
-#endif
 
 /// Keep durable settings separate from a session's observations and one-shot edits.
 final class DaveLive {
@@ -23,7 +20,7 @@ final class DaveLive {
         trainer = ProcessLifetime.identify(host)?.identity.map { "\(host)/\($0)" } ?? UUID().uuidString
         direct = try DaveDirect(manifest: WorkerConfiguration.manifestURL, directory: directory)
         journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("runtime-recovery.json"),
-                                         codec: JournalFormat.ownedMailboxReceipts(version: 2, migratesReceipts: 1))
+                                         codec: DaveRecoveryJournal.format)
         store = VersionedDocumentStore(path: directory.appendingPathComponent("dave-settings.json"), versions: 1...3)
         do {
             let settings = try DavePreferences.load(store, trainer: trainer)
@@ -261,13 +258,8 @@ final class DaveLive {
         guard session.ready else { throw Self.unknown }
         if let settings { try saveSettings(settings) }
         let result: Snapshot
-        let receiptKey: OwnedMailboxReceiptKey?
-        if command != .disconnect, owner.lifetime.nativeReceiptStartToken != nil, let next = direct.nextReceiptKey {
-            receiptKey = OwnedMailboxReceiptKey(generationHigh: next.generationHigh, generationLow: next.generationLow,
-                                                sequence: next.sequence, requestID: requestID)
-        } else {
-            receiptKey = nil
-        }
+        // Settings are already saved, and every command is one packet.
+        let receiptKey = OwnedMailboxReceiptKey(direct.nextReceiptKey, requestID: requestID, lifetime: owner.lifetime)
         do {
             let request = try session.begin(owner, method: command.rawValue, requestID: requestID,
                                             receiptKey: receiptKey)
@@ -309,59 +301,19 @@ final class DaveLive {
         }
     }
 
-    /// Settle a lost worker's unknown request from the game's retained receipt
-    /// on a fresh worker before binding. Fails closed when proof is missing,
-    /// non-unique, or invalid.
+    /// Settle a lost worker's request from the game's retained receipt. Warm
+    /// attach only.
     func recoverOutcome(requestID: String) throws -> Bool {
         #if canImport(Darwin)
-        guard session.binding == nil else { return false }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(BackendOutcomeRecovery.workerDeadline))
-        guard let target = try? direct.locate(), direct.isWarmReady, direct.state == .ready,
-              let row = try journal.ownedMailboxRow(target.lifetime, requestID: requestID),
-              let key = row.ownedMailbox else {
-            return false
-        }
-        do { try direct.connect() } catch { return false }
-        defer { direct.close() }
-        guard direct.receiptPending else { return false }
-        let retained = MailboxRetainedKey(generationHigh: key.generationHigh, generationLow: key.generationLow,
-                                          sequence: key.sequence)
-        let receipt: MailboxRetainedReceipt
-        do { receipt = try direct.readRetained(retained) }
-        catch MailboxFailure.receiptMismatch { return false }
-        guard receipt.key == retained, receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue, receipt.status == 0,
-              let proven = Snapshot.provenRetainedReceipt(receipt.bytes, method: row.method,
-                                                          requestID: requestID, sequence: key.sequence) else {
-            try? direct.resolveRetained(retained, accept: false)
-            return false
-        }
-        guard try journal.settleOwnedMailbox(target.lifetime, key: key, receipt: proven, release: {
-            try self.acceptRetained(retained, owner: target.lifetime, until: deadline)
-        }) else {
-            try? direct.resolveRetained(retained, accept: false)
-            return false
-        }
-        return true
+        guard session.binding == nil, let target = try direct.running() else { return false }
+        return try journal.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
+            try direct.recoveryLease(target)
+        }, prove: { method, receipt in
+            Snapshot.provenRetainedReceipt(receipt.bytes, method: method, requestID: requestID,
+                                           sequence: receipt.key.sequence)
+        })
         #else
         return false
         #endif
     }
-
-    #if canImport(Darwin)
-    private func acceptRetained(_ key: MailboxRetainedKey, owner: ProcessLifetime,
-                                until deadline: ContinuousClock.Instant) throws {
-        while true {
-            do {
-                try direct.resolveRetained(key, accept: true)
-                return
-            } catch MailboxFailure.rejected(let status, let detail) where status == MGT_RDV_WAITING {
-                guard ProcessLifetime.identify(owner.pid)?.same(owner) == true else {
-                    throw MailboxFailure.notSent(ESRCH)
-                }
-                guard ContinuousClock.now < deadline else { throw MailboxFailure.rejected(status, detail) }
-                Thread.sleep(forTimeInterval: 0.2)
-            }
-        }
-    }
-    #endif
 }

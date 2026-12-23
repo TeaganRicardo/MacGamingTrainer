@@ -38,13 +38,6 @@ final class DeadCellsLiveController {
         static let setAmmo: [String: Int32] = ["weapon1": 171, "weapon2": 172]
     }
 
-    private static let attemptErrors: [String: String] = [
-        "stale_item": "staleItem", "stale_profile": "staleProfile", "stale_scene": "staleScene",
-        "blocked": "actionUnavailable", "exit_unavailable": "exitUnavailable",
-        "scroll_unavailable": "scrollUnavailable", "shop_unavailable": "shopUnavailable",
-        "shop_restock_unavailable": "shopRestockUnavailable", "outfit_unavailable": "outfitUnavailable",
-        "head_unavailable": "headUnavailable",
-    ]
     private static let targetChanged: Set<String> = [
         "stale_scene", "stale_item", "outfit_unavailable", "head_unavailable",
     ]
@@ -274,13 +267,17 @@ final class DeadCellsLiveController {
 
     // MARK: - Receipt classification
 
+    /// Every command is one packet. Pass `recoverable: false` when the worker
+    /// also changes the desired settings after the receipt, because a worker
+    /// that settles the receipt later cannot make that change.
     private func send(_ method: String, operation: Int32, value: Int32 = 0, payload: Data = Data(),
-                      target: Int32 = 0, run: Int32,
+                      target: Int32 = 0, run: Int32, recoverable: Bool = true,
                       verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict)
         throws -> (pid: Int32, observation: DeadCellsLiveObservation) {
         let request = DeadCellsLiveRequest(method: method, operation: operation, value: value, run: run,
-                                           target: target, payload: payload)
-        let read = try route.perform(request, requestID: activeRequestID, verdict: verdict)
+                                           target: target, payload: payload,
+                                           recoverableID: recoverable ? activeRequestID : nil)
+        let read = try route.perform(request, verdict: verdict)
         guard case .ready(let pid, let receipt) = read,
               let observation = Self.decodeObservation(receipt) else {
             throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome",
@@ -289,7 +286,7 @@ final class DeadCellsLiveController {
         return (pid, observation)
     }
 
-    private func attemptVerdict(run: Int32, blockedFailure: WorkerFailure? = nil,
+    private func attemptVerdict(_ method: String, run: Int32, blockedFailure: WorkerFailure? = nil,
                                 check: @escaping (DeadCellsLiveObservation) -> DeadCellsLiveVerdict?)
         -> (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict {
         { receipt in
@@ -299,10 +296,13 @@ final class DeadCellsLiveController {
             let outcome = observation.outcome
             if outcome == "outcome_unknown" { return .contradicted }
             let runChanged = observation.runID != Int(run)
-            let known = outcome == "ok" || Self.attemptErrors[outcome] != nil || outcome == "-"
+            let known = outcome == "ok" || DeadCellsLiveObservation.refusals[outcome] != nil || outcome == "-"
             guard known, outcome != "-" || runChanged else { return .contradicted }
             if runChanged { return .stale }
-            if outcome == "ok" { return check(observation) ?? .accepted }
+            if outcome == "ok" {
+                guard observation.reportsSuccess(of: method) else { return .contradicted }
+                return check(observation) ?? .accepted
+            }
             let failure = outcome == "blocked" ? (blockedFailure ?? Self.failure(outcome))
                                                : Self.failure(outcome)
             return Self.targetChanged.contains(outcome) ? .targetChanged(failure) : .refused(failure)
@@ -310,15 +310,17 @@ final class DeadCellsLiveController {
     }
 
     private static func failure(_ outcome: String) -> WorkerFailure {
-        WorkerFailure(outcome, "deadcells.live.\(attemptErrors[outcome] ?? "actionUnavailable")")
+        WorkerFailure(outcome, "deadcells.live.\(DeadCellsLiveObservation.refusals[outcome] ?? "actionUnavailable")")
     }
 
     private func attempt(_ method: String, operation: Int32, value: Int32 = 0, payload: Data = Data(),
-                         target: Int32 = 0, run: Int32, blockedFailure: WorkerFailure? = nil,
+                         target: Int32 = 0, run: Int32, recoverable: Bool = true,
+                         blockedFailure: WorkerFailure? = nil,
                          check: @escaping (DeadCellsLiveObservation) -> DeadCellsLiveVerdict? = { _ in nil })
         throws -> (pid: Int32, observation: DeadCellsLiveObservation, detail: String) {
         let result = try send(method, operation: operation, value: value, payload: payload, target: target, run: run,
-                              verdict: attemptVerdict(run: run, blockedFailure: blockedFailure, check: check))
+                              recoverable: recoverable,
+                              verdict: attemptVerdict(method, run: run, blockedFailure: blockedFailure, check: check))
         let recorded = record(result.observation)
         pid = result.pid
         return (result.pid, recorded, recorded.detail)
@@ -329,7 +331,7 @@ final class DeadCellsLiveController {
             guard let next = Self.decodeObservation(receipt) else {
                 return .contradicted
             }
-            guard next.outcome == "blocked" || next.outcome == "-" else { return .contradicted }
+            guard next.isPlainWrite else { return .contradicted }
             let runChanged = next.runID != Int(run)
             guard runChanged || next.detail == "-" else { return .contradicted }
             return runChanged ? .stale : .accepted
@@ -481,6 +483,7 @@ final class DeadCellsLiveController {
         let decimal = field.kind == .number
         let (argument, expected) = Self.argument(value)
         let result = try send("live_set", operation: operation, value: argument, run: run,
+                              recoverable: !DeadCellsPreferences.tracks(field: fieldID),
                               verdict: scalarVerdict(run: run, field: fieldID, expected: expected, before: before,
                                                      decimal: decimal))
         let next = record(result.observation)
@@ -498,7 +501,7 @@ final class DeadCellsLiveController {
             guard let next = Self.decodeObservation(receipt) else {
                 return .contradicted
             }
-            guard next.outcome == "blocked" || next.outcome == "-" else { return .contradicted }
+            guard next.isPlainWrite else { return .contradicted }
             let runChanged = next.runID != Int(run)
             guard runChanged || next.detail == "-" else { return .contradicted }
             if runChanged { return .stale }
@@ -512,7 +515,8 @@ final class DeadCellsLiveController {
         let observation = try requireReady()
         let run = Int32(observation.runID)
         let before = observation.fieldValue("noMalaise")
-        let result = try attempt("live_set", operation: Op.immuneMalaise, value: enabled ? 1 : 0, run: run) { next in
+        let result = try attempt("live_set", operation: Op.immuneMalaise, value: enabled ? 1 : 0, run: run,
+                                 recoverable: false) { next in
             Self.confirmValue(next, field: "noMalaise", expected: .boolean(enabled), before: before, decimal: false)
         }
         try preferences.syncObserved(field: "noMalaise", value: enabled)
@@ -530,7 +534,8 @@ final class DeadCellsLiveController {
         }
         let observation = try requireReady()
         let run = Int32(observation.runID)
-        let result = try send("live_disable", operation: Op.disableEffects, run: run, verdict: scalarVerdict(run: run))
+        let result = try send("live_disable", operation: Op.disableEffects, run: run, recoverable: !reset,
+                              verdict: scalarVerdict(run: run))
         let next = record(result.observation)
         pid = result.pid
         if reset {
@@ -687,7 +692,6 @@ final class DeadCellsLiveController {
                                  value: generation32, payload: Data(identifier.utf8), target: menu32,
                                  run: run) { next in
             guard let after = next.collectorSelection, after.id == identifier, after.menuID == menu,
-                  after.unlocked, after.investedCells == 0, next.detail == identifier,
                   next.permanentRunes.profileGeneration == generation else {
                 return .contradicted
             }
@@ -853,8 +857,7 @@ final class DeadCellsLiveController {
                                  target: token32, run: run) { next in
             guard let converted = next.loadout.first(where: { $0.slot == slot }),
                   converted.itemID == target.itemID, converted.token == token, converted.level == target.level,
-                  converted.affixes.contains("Legendary"), converted.affixes.contains("Colorless"),
-                  !converted.affixes.contains("QualityUp") else { return .contradicted }
+                  converted.isLegendary else { return .contradicted }
             func bindings(_ loadout: [DeadCellsLiveObservation.LoadoutItem]) -> [String] {
                 loadout.filter { $0.slot != slot }.map {
                     "\($0.slot)\u{1f}\($0.token)\u{1f}\($0.itemID)\u{1f}\($0.level)"
@@ -901,23 +904,11 @@ final class DeadCellsLiveController {
         let run = Int32(observation.runID)
         let result = try attempt(refresh ? "live_refresh_shop" : "live_restock_shop",
                                  operation: refresh ? Op.refreshShop : Op.restockShop, target: scene32,
-                                 run: run) { next in
-            if refresh {
-                let parts = next.detail.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-                guard parts.count == 2, Int(parts[0]) != nil, Int(parts[1]) != nil else {
-                    return .contradicted
-                }
-                return nil
-            }
-            return ["1", "2", "3"].contains(next.detail) ? nil : .contradicted
-        }
+                                 run: run)
         var extra = [String: Any]()
         if refresh {
-            let parts = result.detail.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-            guard parts.count == 2, let previous = Int(parts[0]), let remaining = Int(parts[1]) else {
-                throw Self.invalid
-            }
-            extra["shopReroll"] = ["previousUses": previous, "remainingUses": remaining]
+            guard let reroll = result.observation.shopReroll else { throw Self.invalid }
+            extra["shopReroll"] = ["previousUses": reroll.previous, "remainingUses": reroll.remaining]
         } else {
             guard let stocked = Int(result.detail) else { throw Self.invalid }
             extra["shopRestock"] = ["stocked": stocked]

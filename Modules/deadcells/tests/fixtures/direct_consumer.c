@@ -1018,7 +1018,3 @@ EXPORTED int fixtureReceiptIsDefinite(uint32_t outcome, int32_t status,
                                       const unsigned char *bytes, size_t length) {
     return mgtMailboxReceiptIsDefinite(outcome, status, bytes, length);
 }
-
-EXPORTED int fixtureRefuseUnresolvableInstall(char *output, size_t capacity) {
-    return mgtMailboxRefuseUnresolvableInstall(output, capacity);
-}

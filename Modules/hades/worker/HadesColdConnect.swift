@@ -33,7 +33,8 @@ final class HadesColdConnect {
         init(_ bytes: Data, id: String, read: Exchange, pid: Int32) throws {
             let envelope = try BackendFiles.json(bytes)
             guard Set(envelope.keys) == ["__mgtReceipt", "result"],
-                  envelope["__mgtReceipt"] as? [String: String] == ["id": id, "method": read.wireMethod],
+                  let header = envelope["__mgtReceipt"] as? [String: String], header.count == 2,
+                  header["id"]?.utf8.elementsEqual(id.utf8) == true, header["method"] == read.wireMethod,
                   let state = envelope["result"] as? [String: Any], state["needsBootstrap"] == nil,
                   let scene = state["scene"] as? String,
                   let hero = state["heroId"] as? String, let owned = state["heroReady"] as? NSNumber,
@@ -200,7 +201,7 @@ final class HadesColdConnect {
     /// Session settings can be cleared even during a scene transition.
     func perform(
         _ method: String, scope: Scope = .hero, requestID: String? = nil,
-        nextReceiptKey: (() -> (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64)?)? = nil,
+        nextReceiptKey: MailboxRetainedKey? = nil,
         deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
         validate: (Observation) -> Bool, dispatch: (String) throws -> Receipt
     ) throws -> Observation {
@@ -212,13 +213,7 @@ final class HadesColdConnect {
         case .session: break
         }
         func valid() -> Bool { isCurrent(owner, deadline: deadline, current: current) }
-        let receiptKey: OwnedMailboxReceiptKey?
-        if let requestID, owner.lifetime.nativeReceiptStartToken != nil, let next = nextReceiptKey?() {
-            receiptKey = OwnedMailboxReceiptKey(generationHigh: next.generationHigh, generationLow: next.generationLow,
-                                                sequence: next.sequence, requestID: requestID)
-        } else {
-            receiptKey = nil
-        }
+        let receiptKey = OwnedMailboxReceiptKey(nextReceiptKey, requestID: requestID, lifetime: owner.lifetime)
         do {
             try session.observe(previous, for: owner, verifiedReady: false)
             return try receive(.command(method), owner: owner, valid: valid, requestID: requestID,
@@ -279,11 +274,7 @@ final class HadesColdConnect {
         guard valid() else { throw disconnected }
         let pending: RecoveryRequest
         do {
-            if let receiptKey, journal.codec.supportsOwnedMailbox {
-                pending = try journal.beginOwnedMailbox(owner.lifetime, method: read.method, key: receiptKey)
-            } else {
-                pending = try journal.begin(owner.lifetime, method: read.method)
-            }
+            pending = try journal.begin(owner.lifetime, method: read.method, receiptKey: receiptKey)
         }
         catch RecoveryFailure.unknown { throw WorkerFailure("restart_required", "hades.error.restartRequired") }
         catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
@@ -291,6 +282,7 @@ final class HadesColdConnect {
             guard (try? journal.finish(pending)) == true else { throw unknown }
             throw disconnected
         }
+        // A keyed request carries the Host's own ID, so that its receipt names it.
         let id = receiptKey?.requestID ?? pending.dispatchID.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let receipt: Receipt
         do { receipt = try dispatch(id) }
@@ -324,33 +316,5 @@ final class HadesColdConnect {
         do { try session.observe(observation, for: owner, verifiedReady: observation.ready) }
         catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
         return observation
-    }
-
-    /// Strict verification of a lost worker's retained receipt for a single-submission
-    /// room/world command. Rejects any unknown/restart marker, verifies byte-exact
-    /// `__mgtReceipt` id and method, and parses a valid `Observation`.
-    static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String,
-                                      pid: Int32, sequence: UInt64) -> [String: Any]? {
-        for marker in [
-            "hades.error.outcomeUnknown", "hades.error.restartRequired",
-            "MGT_OUTCOME_UNKNOWN:", "MGT_RESIDENT_RESTART_REQUIRED:", "outcome_unknown",
-        ] where bytes.range(of: Data(marker.utf8)) != nil { return nil }
-        guard let envelope = try? BackendFiles.json(bytes),
-              Set(envelope.keys) == ["__mgtReceipt", "result"],
-              let header = envelope["__mgtReceipt"] as? [String: String],
-              Set(header.keys) == ["id", "method"],
-              header["id"]?.utf8.elementsEqual(requestID.utf8) == true,
-              header["method"]?.utf8.elementsEqual(method.utf8) == true,
-              let observation = try? Observation(bytes, id: requestID, read: .command(method), pid: pid) else {
-            return nil
-        }
-        return [
-            "method": method,
-            "ackId": requestID,
-            "ackSequence": sequence,
-            "connected": true,
-            "heroId": observation.heroID,
-            "requestId": requestID,
-        ]
     }
 }

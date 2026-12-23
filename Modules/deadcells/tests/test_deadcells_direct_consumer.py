@@ -81,8 +81,6 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         api.fixtureReceiptPending.restype = ctypes.c_int
         api.fixtureReceiptIsDefinite.argtypes = [ctypes.c_uint32, ctypes.c_int32, ctypes.c_char_p, ctypes.c_size_t]
         api.fixtureReceiptIsDefinite.restype = ctypes.c_int
-        api.fixtureRefuseUnresolvableInstall.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-        api.fixtureRefuseUnresolvableInstall.restype = ctypes.c_int
         api.fixtureSetup()
         self.diagnostic = ctypes.create_string_buffer(256)
         self.sequence = 0
@@ -414,12 +412,6 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertTrue(self.api.fixtureReceiptPending())
         self.assertFalse(self.api.fixtureTainted())
         self.assertFalse(self.api.fixtureOverlayPatched())
-
-        # An unresolvable install while a receipt is pending refuses with restart required.
-        self.assertEqual(
-            self.api.fixtureRefuseUnresolvableInstall(self.diagnostic, len(self.diagnostic)),
-            INSTALL_RESTART_REQUIRED,
-        )
 
     def test_retained_receipt_definite_filter(self):
         good = b"1 2 3 4"

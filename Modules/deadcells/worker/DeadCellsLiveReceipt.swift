@@ -215,26 +215,6 @@ struct DeadCellsLiveReceipt: Equatable {
         rawTokens = tokens
     }
 
-    /// Strictly validate a retained receipt read under the journaled mailbox key.
-    /// Rejects unknown/abort/restart markers, invalid UTF-8, or malformed 82-token lines.
-    static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String,
-                                      sequence: UInt64) -> [String: Any]? {
-        for marker in [
-            "MGT_OUTCOME_UNKNOWN:", "MGT_RESIDENT_RESTART_REQUIRED:",
-            "outcome_unknown", "restart_required", "aborted",
-        ] where bytes.range(of: Data(marker.utf8)) != nil { return nil }
-        guard let text = String(data: bytes, encoding: .utf8),
-              let receipt = DeadCellsLiveReceipt(text, sequence: sequence) else {
-            return nil
-        }
-        return [
-            "method": method,
-            "ackSequence": sequence,
-            "runId": Int(receipt.runID),
-            "requestId": requestID,
-        ]
-    }
-
     /// The worker's live-state shape.
     func live(pid: Int32) -> [String: Any] {
         let rows: [[String: Any]] = Self.observedFields.compactMap { field -> [String: Any]? in
@@ -271,15 +251,18 @@ struct DeadCellsLiveRequest {
     let run: Int32
     let target: Int32
     let payload: Data
+    /// The Host's ID, when a later worker can settle this command from its receipt.
+    let recoverableID: String?
 
     init(method: String, operation: Int32, value: Int32 = 0, run: Int32, target: Int32 = 0,
-         payload: Data = Data()) {
+         payload: Data = Data(), recoverableID: String? = nil) {
         self.method = method
         self.operation = operation
         self.value = value
         self.run = run
         self.target = target
         self.payload = payload
+        self.recoverableID = recoverableID
     }
 }
 
@@ -318,12 +301,10 @@ protocol DeadCellsLiveRoute: AnyObject {
     func observe() throws -> DeadCellsLiveRead
     /// Write one plain field in the observed run and confirm it by readback.
     func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead
-    func set(_ write: DeadCellsLiveWrite, requestID: String?) throws -> DeadCellsLiveRead
     /// Send one live command packet in the observed run and classify its receipt.
     func perform(_ request: DeadCellsLiveRequest,
                  verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead
-    func perform(_ request: DeadCellsLiveRequest, requestID: String?,
-                 verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead
+    /// Settle a lost worker's command from the receipt the game kept.
     func recoverOutcome(requestID: String) throws -> Bool
     func close()
 }
@@ -331,13 +312,6 @@ protocol DeadCellsLiveRoute: AnyObject {
 extension DeadCellsLiveRoute {
     func launch() throws {
         throw WorkerFailure("unsupported_platform", "deadcells.live.unsupportedPlatform")
-    }
-    func set(_ write: DeadCellsLiveWrite, requestID: String?) throws -> DeadCellsLiveRead {
-        try set(write)
-    }
-    func perform(_ request: DeadCellsLiveRequest, requestID: String?,
-                 verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead {
-        try perform(request, verdict: verdict)
     }
     func recoverOutcome(requestID: String) throws -> Bool { false }
 }

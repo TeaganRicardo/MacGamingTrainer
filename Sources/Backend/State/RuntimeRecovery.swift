@@ -85,6 +85,50 @@ struct OwnedMailboxReceiptKey: Equatable {
     }
 }
 
+/// Names a retired lease's receipt: that lease's generation and the sequence
+/// of its command. A worker journals it before it submits the command.
+struct MailboxRetainedKey: Equatable {
+    let generationHigh: UInt64
+    let generationLow: UInt64
+    let sequence: UInt64
+}
+
+/// The game's copy of a receipt whose producer was lost before acknowledging it.
+struct MailboxRetainedReceipt: Equatable {
+    let key: MailboxRetainedKey
+    let outcome: UInt32
+    let status: Int32
+    let bytes: Data
+}
+
+/// The lease through which a restarted worker reads and resolves the receipt a
+/// lost worker left in the game.
+protocol RetainedReceiptLease: AnyObject {
+    var receiptPending: Bool { get }
+    func readRetained(_ key: MailboxRetainedKey) throws -> MailboxRetainedReceipt
+    func resolveRetained(_ key: MailboxRetainedKey, accept: Bool) throws
+    func close() throws
+}
+
+extension OwnedMailboxReceiptKey {
+    /// The key a restarted worker can settle `requestID` with, from the lease's
+    /// next receipt key. Nil when no receipt could prove the request later.
+    ///
+    /// Key a request only if its one submission is its whole durable effect and
+    /// its receipt, without the lost worker's memory, shows how it ended. A
+    /// command that saves a setting after its receipt, polls, or sends more than
+    /// once stays unkeyed: a proven receipt would hide its missing part.
+    init?(_ next: MailboxRetainedKey?, requestID: String?, lifetime: ProcessLifetime) {
+        guard let next, let requestID, lifetime.nativeReceiptStartToken != nil else { return nil }
+        self.init(generationHigh: next.generationHigh, generationLow: next.generationLow,
+                  sequence: next.sequence, requestID: requestID)
+    }
+
+    var retained: MailboxRetainedKey {
+        MailboxRetainedKey(generationHigh: generationHigh, generationLow: generationLow, sequence: sequence)
+    }
+}
+
 enum OwnedMailboxReceipt: Equatable {
     case completedOK(Data)
     case completedError(status: Int32, detail: Data)
@@ -225,10 +269,17 @@ final class RuntimeRecoveryJournal {
         }
     }
 
+    /// A `receiptKey` lets a later worker settle this request from the game's
+    /// retained receipt. A format that cannot store it leaves the row unprovable.
     func begin(
-        _ lifetime: ProcessLifetime, method: String, requestID: String? = nil, allowConfirmed: Bool = false
+        _ lifetime: ProcessLifetime, method: String, requestID: String? = nil,
+        receiptKey: OwnedMailboxReceiptKey? = nil, allowConfirmed: Bool = false
     ) throws -> RecoveryRequest {
-        try begin(lifetime, method: method, requestID: requestID, allowConfirmed: allowConfirmed, ownedMailbox: nil)
+        if let receiptKey, codec.supportsOwnedMailbox {
+            return try beginOwnedMailbox(lifetime, method: method, key: receiptKey)
+        }
+        return try begin(lifetime, method: method, requestID: requestID, allowConfirmed: allowConfirmed,
+                         ownedMailbox: nil)
     }
 
     /// Persist the binding before the application-owned native peer admits

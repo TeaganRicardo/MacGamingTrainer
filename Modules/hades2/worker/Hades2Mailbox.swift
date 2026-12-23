@@ -26,18 +26,10 @@ protocol Hades2ResidentSource: AnyObject {
     func recordUnknown(_ receipt: [String: Any]?) throws
     func invalidateGeneration()
     func close(allowSpeedReset: Bool) throws
-    /// The game keeps a lost worker's receipt and runs nothing until this
-    /// lease accepts or rejects it by its exact key.
-    var receiptPending: Bool { get }
-    func readRetained(_ key: MailboxRetainedKey) throws -> MailboxRetainedReceipt
-    func resolveRetained(_ key: MailboxRetainedKey, accept: Bool) throws
 }
 
 extension Hades2ResidentSource {
     var supportsTimeWarp: Bool { false }
-    var receiptPending: Bool { false }
-    func readRetained(_ key: MailboxRetainedKey) throws -> MailboxRetainedReceipt { throw MailboxFailure.restartRequired }
-    func resolveRetained(_ key: MailboxRetainedKey, accept: Bool) throws { throw MailboxFailure.restartRequired }
     func recordUnknown(_ receipt: [String: Any]?) throws {}
     func invalidateGeneration() {}
     func currentSpeed() throws -> Double {
@@ -101,29 +93,20 @@ final class Hades2ResourceRecovery {
         throw WorkerFailure("restart_required", "hades2.error.restartRequired")
     }
 
-    /// A lost worker's retained receipt can settle only a request it completes:
-    /// one with its own request ID, whose single submission is its whole game
-    /// effect. A command that also records a durable preference after its
-    /// receipt is incomplete without that write, so it is never keyed.
+    /// A captured command also records a durable preference after its receipt,
+    /// so it stays unkeyed.
     static func recoverableKey(_ next: MailboxRetainedKey, command: String, requestID: String?,
                                lifetime: ProcessLifetime) -> OwnedMailboxReceiptKey? {
-        guard let requestID, lifetime.nativeReceiptStartToken != nil,
-              !Hades2Profiles.capturedCommands.contains(command) else { return nil }
-        return OwnedMailboxReceiptKey(generationHigh: next.generationHigh, generationLow: next.generationLow,
-                                      sequence: next.sequence, requestID: requestID)
+        guard !Hades2Profiles.capturedCommands.contains(command) else { return nil }
+        return OwnedMailboxReceiptKey(next, requestID: requestID, lifetime: lifetime)
     }
 
-    /// `receiptKey` names the receipt of the one submission `execute` makes. A
-    /// journal format that cannot store it leaves the request unrecoverable.
+    /// `receiptKey` names the receipt of the one submission `execute` makes.
     func send(method: String, requestID: String?, receiptKey: OwnedMailboxReceiptKey? = nil,
               tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
         let request: RecoveryRequest
         do {
-            if let receiptKey, journal.codec.supportsOwnedMailbox {
-                request = try journal.beginOwnedMailbox(lifetime, method: method, key: receiptKey)
-            } else {
-                request = try journal.begin(lifetime, method: method, requestID: requestID)
-            }
+            request = try journal.begin(lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
         } catch RecoveryFailure.unknown {
             throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
         } catch RecoveryFailure.confirmed {
@@ -440,17 +423,7 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         try resourceRecovery.acknowledge(receipt) { try activeMailbox.acknowledge(ticket) }
     }
 
-    var receiptPending: Bool { mailbox?.receiptPending == true }
-
-    func readRetained(_ key: MailboxRetainedKey) throws -> MailboxRetainedReceipt {
-        guard let mailbox, endpoint.isCurrent() else { throw MailboxFailure.notSent(ESRCH) }
-        return try mailbox.readRetained(key)
-    }
-
-    func resolveRetained(_ key: MailboxRetainedKey, accept: Bool) throws {
-        guard let mailbox, endpoint.isCurrent() else { throw MailboxFailure.notSent(ESRCH) }
-        try mailbox.resolveRetained(key, accept: accept)
-    }
+    var recoveryLease: (any RetainedReceiptLease)? { mailbox }
 }
 
 extension Hades2Mailbox {

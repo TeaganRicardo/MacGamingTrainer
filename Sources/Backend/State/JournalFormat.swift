@@ -2,30 +2,34 @@ import Foundation
 
 /// Existing on-disk envelopes. Modules own the version, path, method names and
 /// interpretation of receipts. The legacy exclusive format has no request ID.
-/// An owned-mailbox journal may also read the `receipts` envelope of the
-/// version it replaced: those rows have no mailbox key and so prove nothing.
+/// An owned-mailbox journal may also read the version it replaced: those rows
+/// have no mailbox key and so prove nothing. The next write uses its own version.
 enum JournalFormat: RecoveryCodec {
-    case singleRequest(version: Int, supportsOwnedMailbox: Bool = false)
+    case singleRequest(version: Int)
+    case ownedMailboxRequest(version: Int, migratesRequest: Int? = nil)
     case receipts(version: Int)
     case ownedMailboxReceipts(version: Int, migratesReceipts: Int? = nil)
 
     var exclusive: Bool {
-        if case .singleRequest = self { return true }
-        return false
+        switch self {
+        case .singleRequest, .ownedMailboxRequest: return true
+        case .receipts, .ownedMailboxReceipts: return false
+        }
     }
 
     var supportsOwnedMailbox: Bool {
         switch self {
-        case .ownedMailboxReceipts: return true
-        case .singleRequest(_, let owned): return owned
-        case .receipts: return false
+        case .ownedMailboxRequest, .ownedMailboxReceipts: return true
+        case .singleRequest, .receipts: return false
         }
     }
 
-    /// The previous `receipts` version this format reads; the next write uses its own.
+    /// The previous version this format still reads.
     private var migratedVersion: Int? {
-        if case .ownedMailboxReceipts(_, let previous) = self { return previous }
-        return nil
+        switch self {
+        case .ownedMailboxRequest(_, let previous), .ownedMailboxReceipts(_, let previous): return previous
+        case .singleRequest, .receipts: return nil
+        }
     }
 
     func decode(_ document: [String: Any]) throws -> RecoveryDocument {
@@ -37,13 +41,15 @@ enum JournalFormat: RecoveryCodec {
         let version = try BackendFiles.schemaVersion(document)
         let rows: [RecoveryDocument.Entry]
         switch self {
-        case .singleRequest(let current, _):
+        case .singleRequest(let current), .ownedMailboxRequest(let current, _):
             let legacy = document["schemaVersion"] == nil
-            guard legacy || version == current else { throw BackendStorageError.unsupportedVersion(version) }
-            let withMailbox = !legacy && supportsOwnedMailbox && document["ownedMailbox"] != nil
-            let baseKeys: Set<String> = ["pid", "identity", "method", "schemaVersion", "outcome", "receipt"]
-            let keys: Set<String> = legacy ? ["pid", "identity", "method"]
-                : (withMailbox ? baseKeys.union(["requestId", "ownedMailbox"]) : baseKeys)
+            guard legacy || version == current || version == migratedVersion else {
+                throw BackendStorageError.unsupportedVersion(version)
+            }
+            let withMailbox = !legacy && supportsOwnedMailbox && version == current && document["ownedMailbox"] != nil
+            var keys: Set<String> = ["pid", "identity", "method"]
+            if !legacy { keys.formUnion(["schemaVersion", "outcome", "receipt"]) }
+            if withMailbox { keys.formUnion(["requestId", "ownedMailbox"]) }
             guard Set(document.keys) == keys, let method = document["method"] as? String, !method.isEmpty else {
                 throw BackendStorageError.malformed
             }
@@ -55,19 +61,14 @@ enum JournalFormat: RecoveryCodec {
                       let outcome = (document["outcome"] as? String).flatMap(RecoveryOutcome.init) else {
                     throw BackendStorageError.malformed
                 }
-                let requestID: String?
-                let ownedMailbox: OwnedMailboxReceiptKey?
+                var requestID = receipt?["requestId"] as? String
+                var ownedMailbox: OwnedMailboxReceiptKey?
                 if withMailbox {
-                    guard let reqID = document["requestId"] as? String,
-                          let stored = document["ownedMailbox"],
-                          let key = OwnedMailboxReceiptKey(storedGeneration: stored, requestID: reqID) else {
-                        throw BackendStorageError.malformed
+                    requestID = document["requestId"] as? String
+                    ownedMailbox = document["ownedMailbox"].flatMap {
+                        OwnedMailboxReceiptKey(storedGeneration: $0, requestID: requestID)
                     }
-                    requestID = reqID
-                    ownedMailbox = key
-                } else {
-                    requestID = receipt?["requestId"] as? String
-                    ownedMailbox = nil
+                    guard ownedMailbox != nil else { throw BackendStorageError.malformed }
                 }
                 rows = [.init(id: method, method: method, requestID: requestID,
                               outcome: outcome, receipt: receipt, ownedMailbox: ownedMailbox)]
@@ -112,14 +113,15 @@ enum JournalFormat: RecoveryCodec {
     func encode(_ document: RecoveryDocument) -> [String: Any] {
         var raw: [String: Any] = ["pid": document.lifetime.pid, "identity": document.lifetime.identity as Any]
         switch self {
-        case .singleRequest(let version, _):
+        case .singleRequest(let version), .ownedMailboxRequest(let version, _):
             let row = document.requests[0]
+            let ownedMailbox = supportsOwnedMailbox ? row.ownedMailbox : nil
             raw["method"] = row.method
-            if row.outcome != .unknown || row.receipt != nil || (supportsOwnedMailbox && row.ownedMailbox != nil) {
+            if row.outcome != .unknown || row.receipt != nil || ownedMailbox != nil {
                 raw["schemaVersion"] = version
                 raw["outcome"] = row.outcome.rawValue
                 raw["receipt"] = row.receipt as Any
-                if supportsOwnedMailbox, let owned = row.ownedMailbox {
+                if let owned = ownedMailbox {
                     raw["requestId"] = row.requestID as Any
                     raw["ownedMailbox"] = owned.storedGeneration
                 }

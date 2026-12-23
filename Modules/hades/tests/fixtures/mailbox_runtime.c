@@ -260,6 +260,22 @@ static void testLeaseRecovery(void) {
     assert(canRetireLease(output, sizeof(output)) == 0 && !process_tainted && receipt_pending);
     assert(mgtMailboxRefuseUnresolvableInstall(output, sizeof(output)) == INSTALL_RESTART_REQUIRED);
 
+    /* Only clean text shows how a command ended. */
+    static const char *definite[] = { "{\"result\":{}}", "caf\xc3\xa9" };
+    static const char *unclear[] = {
+        "", "at hades.error.outcomeUnknown", "at hades.error.restartRequired", "x MGT_OUTCOME_UNKNOWN: lost",
+        "x MGT_RESIDENT_RESTART_REQUIRED: reload", "\xff\xfe",
+    };
+    for (size_t index = 0; index < sizeof(definite) / sizeof(definite[0]); ++index) {
+        const unsigned char *text = (const unsigned char *)definite[index];
+        assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, text, strlen(definite[index])) == 1);
+        assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 1, text, strlen(definite[index])) == 0);
+        assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_ERROR, 0, text, strlen(definite[index])) == 0);
+    }
+    for (size_t index = 0; index < sizeof(unclear) / sizeof(unclear[0]); ++index)
+        assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, (const unsigned char *)unclear[index],
+                                           strlen(unclear[index])) == 0);
+
     freshProcess();
     submit("error('ordinary Lua failure')"); mgtCommandMailboxPump();
     receipt(MGT_MAILBOX_ERROR, LUA_ERRRUN, output, sizeof(output));

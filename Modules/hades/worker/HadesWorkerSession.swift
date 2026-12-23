@@ -15,22 +15,17 @@ protocol HadesDirectMailbox: AnyObject {
     func send(_ id: String, method: String, values: [String: Any],
               deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt
     func setSpeed(_ value: Double, journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double
-    var nextReceiptKey: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64)? { get }
-    var receiptPending: Bool { get }
-    func readRetained(_ key: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64)) throws -> (outcome: UInt32, status: Int32, bytes: Data)
-    func resolveRetained(_ key: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64), accept: Bool) throws
+    /// The key of the next command's receipt.
+    var nextReceiptKey: MailboxRetainedKey? { get }
+    /// A separate lease on a mailbox already in the game, only to settle a lost
+    /// worker's receipt. Nil without a healthy mailbox.
+    func recoveryLease() throws -> (any RetainedReceiptLease)?
     func close() throws
 }
 
 extension HadesDirectMailbox {
-    var nextReceiptKey: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64)? { nil }
-    var receiptPending: Bool { false }
-    func readRetained(_ key: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64)) throws -> (outcome: UInt32, status: Int32, bytes: Data) {
-        throw WorkerFailure("restart_required", "hades.error.restartRequired")
-    }
-    func resolveRetained(_ key: (generationHigh: UInt64, generationLow: UInt64, sequence: UInt64), accept: Bool) throws {
-        throw WorkerFailure("restart_required", "hades.error.restartRequired")
-    }
+    var nextReceiptKey: MailboxRetainedKey? { nil }
+    func recoveryLease() throws -> (any RetainedReceiptLease)? { nil }
 }
 
 final class HadesWorkerSession {
@@ -216,20 +211,6 @@ final class HadesWorkerSession {
 }
 
 extension HadesWorkerSession {
-    /// Only single-submission room/world commands opt into retained-receipt
-    /// reconnect recovery. Commands with post-receipt preference writes and
-    /// `traitAction` poll loops are excluded.
-    static let recoverableRoomWorldMethods: Set<String> = [
-        SelectedWorkerCommand.spawnReward.rawValue,
-        SelectedWorkerCommand.generateFishing.rawValue,
-        SelectedWorkerCommand.generateChaosGate.rawValue,
-        SelectedWorkerCommand.generateChamberObject.rawValue,
-        SelectedWorkerCommand.applyWorldExit.rawValue,
-        SelectedWorkerCommand.cancelWorldExit.rawValue,
-        SelectedWorkerCommand.applyWorldOccurrence.rawValue,
-        SelectedWorkerCommand.cancelWorldOccurrence.rawValue,
-    ]
-
     private func setSpeed(_ value: Double, deadline: ContinuousClock.Instant) throws -> ClockSample {
         try connection.requireClear()
         // A failed write must not leave the earlier speed looking verified.
@@ -315,7 +296,7 @@ extension HadesWorkerSession {
         case .spawnReward, .generateFishing, .generateChaosGate, .generateChamberObject,
              .applyWorldExit, .cancelWorldExit, .applyWorldOccurrence, .cancelWorldOccurrence:
             _ = try connection.roomChoice(action, params: params, requestID: requestID, catalog: catalog,
-                                          nextReceiptKey: { self.mailbox.nextReceiptKey },
+                                          nextReceiptKey: mailbox.nextReceiptKey,
                                           deadline: deadline, current: current) { try send($0, action.rawValue, $1) }
         case .addTrait, .updateTrait, .removeTrait, .setTraitUses, .expireTrait, .refreshTrait,
              .addChaosPair, .openSellTraits:

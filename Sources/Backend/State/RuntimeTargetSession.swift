@@ -86,12 +86,7 @@ final class RuntimeTargetSession<Settings, Observation> {
             try journal.requireClear(owner.lifetime)
             throw RecoveryFailure.lifetime
         }
-        let request: RecoveryRequest
-        if let receiptKey, journal.codec.supportsOwnedMailbox {
-            request = try journal.beginOwnedMailbox(owner.lifetime, method: method, key: receiptKey)
-        } else {
-            request = try journal.begin(owner.lifetime, method: method, requestID: requestID)
-        }
+        let request = try journal.begin(owner.lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
         inFlight = request
         return request
     }
