@@ -75,6 +75,18 @@ def check_child_exits():
     linux = {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64"}
     linux_budget = policy.resolve_budget(journey, linux, budgets={journey: 2})
     assert linux_budget.profile == policy.LINUX_PROFILE and linux_budget.seconds == policy.LOCAL_MINIMUM_SECONDS
+    bitrise = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted", "RUNNER_ARCH": "ARM64",
+               "RUNNER_OS": "macOS", policy.PROFILE_VARIABLE: policy.BITRISE_PROFILE}
+    remote = policy.resolve_budget(journey, bitrise, budgets={journey: 2})
+    assert remote.profile == policy.BITRISE_PROFILE and remote.seconds == 2
+    for wrong in ({"RUNNER_OS": "Linux"}, {"RUNNER_ARCH": "X64"}, {"RUNNER_ENVIRONMENT": "github-hosted"},
+                  {policy.PROFILE_VARIABLE: policy.HOSTED_PROFILE}):
+        try:
+            policy.resolve_profile(bitrise | wrong)
+        except policy.FixturePolicyError:
+            pass
+        else:
+            raise AssertionError(f"accepted wrong Bitrise profile: {wrong}")
     # The real child path preserves success and semantic failure, not timeout.
     for code in (0, 7):
         output = io.StringIO()
