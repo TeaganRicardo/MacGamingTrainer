@@ -1,5 +1,16 @@
 # Dead Cells live controls: overlay today, Direct mechanism needed (#1359)
 
+> **Superseded — historical record.** This desk inventory predates Route C.
+> Its "Overlay today" column describes the launch-time overlay, which the
+> #1724 cutover ([PR #1779](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1779))
+> retired. The `backend/` Python files it cites were deleted in #1728
+> ([PR #1944](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1944)).
+> The §7 build plan was overtaken: the #1719 gate chose Route C and marked
+> its Steps 2–6 superseded. The tables are kept as they were. For the current
+> mechanism, see [direct-live-test.md](direct-live-test.md),
+> [#1718](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1718) and
+> the module tracker [#2080](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2080).
+
 [Source snapshot](https://github.com/TeaganRicardo/MacGamingTrainer/tree/b525087d558c3a94ff9797d79d0b86ce29e3f856) · 2026-12-16 · **Desk inventory, no game run.** Nothing here was observed in Dead Cells or on a Mac. It maps every live command and standard control to what the launch-time overlay does today and to what the native Direct consumer will need. Inputs: the overlay generator, the native consumer from [#1664](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1664) and the unwired worker session from [#1700](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1700) (both merged), and the hot-patch spike on `deadcells/hot-reload-spike` (`ef8f428`, `evidence/20260616-23762174/behaviour-hooks.md` there). Anything not read directly from source is marked *inferred*.
 
 ## How to read this
