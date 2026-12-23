@@ -291,6 +291,48 @@ final class RuntimeRecoveryJournal {
         return observed
     }
 
+    /// The only row a lost worker's retained receipt can settle: this lifetime's
+    /// one unknown row, keyed before its submission, without a recorded receipt,
+    /// whose request ID has exactly these bytes. Anything else proves nothing.
+    func ownedMailboxRow(_ lifetime: ProcessLifetime, requestID: String) throws -> RecoveryDocument.Entry? {
+        guard codec.supportsOwnedMailbox, let document = try read() else { return nil }
+        return Self.ownedMailboxRow(in: document, lifetime, requestID: requestID).map { document.requests[$0] }
+    }
+
+    private static func ownedMailboxRow(in document: RecoveryDocument, _ lifetime: ProcessLifetime,
+                                        requestID: String) -> Int? {
+        guard lifetime.same(document.lifetime) else { return nil }
+        let unknown = document.requests.indices.filter { document.requests[$0].outcome == .unknown }
+        guard unknown.count == 1, let index = unknown.first else { return nil }
+        let row = document.requests[index]
+        guard row.receipt == nil, let key = row.ownedMailbox,
+              row.requestID?.utf8.elementsEqual(requestID.utf8) == true,
+              key.requestID.utf8.elementsEqual(requestID.utf8) else { return nil }
+        return index
+    }
+
+    /// Settle the row `ownedMailboxRow` returned, as an acknowledged success
+    /// settles: record the proven receipt, let `release` unblock the game, then
+    /// retire the row. Returns false, having changed nothing, when the journal
+    /// no longer holds exactly that row. If `release` fails, the row stays
+    /// confirmed: its outcome is known even though the game still holds it.
+    func settleOwnedMailbox(_ lifetime: ProcessLifetime, key: OwnedMailboxReceiptKey, receipt: [String: Any],
+                            release: () throws -> Void) throws -> Bool {
+        let request: RecoveryRequest? = try locked {
+            guard codec.supportsOwnedMailbox, var document = try read(),
+                  let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
+                  document.requests[index].ownedMailbox == key else { return nil }
+            document.requests[index].outcome = .confirmed
+            document.requests[index].receipt = receipt
+            try write(document)
+            return RecoveryRequest(lifetime: document.lifetime, identifier: document.requests[index].id)
+        }
+        guard let request else { return false }
+        try release()
+        guard try finish(request) else { throw RecoveryFailure.lifetime }
+        return true
+    }
+
     private func ownedRow(_ request: RecoveryRequest) throws -> (RecoveryDocument, Int)? {
         guard let data = try BackendFiles.read(path) else { return nil }
         if codec.exclusive {

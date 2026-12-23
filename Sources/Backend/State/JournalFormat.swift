@@ -2,10 +2,12 @@ import Foundation
 
 /// Existing on-disk envelopes. Modules own the version, path, method names and
 /// interpretation of receipts. The legacy exclusive format has no request ID.
+/// An owned-mailbox journal may also read the `receipts` envelope of the
+/// version it replaced: those rows have no mailbox key and so prove nothing.
 enum JournalFormat: RecoveryCodec {
     case singleRequest(version: Int)
     case receipts(version: Int)
-    case ownedMailboxReceipts(version: Int)
+    case ownedMailboxReceipts(version: Int, migratesReceipts: Int? = nil)
 
     var exclusive: Bool {
         if case .singleRequest = self { return true }
@@ -15,6 +17,12 @@ enum JournalFormat: RecoveryCodec {
     var supportsOwnedMailbox: Bool {
         if case .ownedMailboxReceipts = self { return true }
         return false
+    }
+
+    /// The previous `receipts` version this format reads; the next write uses its own.
+    private var migratedVersion: Int? {
+        if case .ownedMailboxReceipts(_, let previous) = self { return previous }
+        return nil
     }
 
     func decode(_ document: [String: Any]) throws -> RecoveryDocument {
@@ -45,8 +53,10 @@ enum JournalFormat: RecoveryCodec {
                 rows = [.init(id: method, method: method, requestID: receipt?["requestId"] as? String,
                               outcome: outcome, receipt: receipt)]
             }
-        case .receipts(let current), .ownedMailboxReceipts(let current):
-            guard version == current else { throw BackendStorageError.unsupportedVersion(version) }
+        case .receipts(let current), .ownedMailboxReceipts(let current, _):
+            guard version == current || version == migratedVersion else {
+                throw BackendStorageError.unsupportedVersion(version)
+            }
             guard Set(document.keys) == ["schemaVersion", "pid", "identity", "requests"],
                   let requests = document["requests"] as? [[String: Any]], !requests.isEmpty else {
                 throw BackendStorageError.malformed
@@ -54,7 +64,7 @@ enum JournalFormat: RecoveryCodec {
             var ids = Set<String>()
             rows = try requests.map { row in
                 let fields: Set<String> = ["id", "method", "requestId", "outcome", "receipt"]
-                let withMailbox = supportsOwnedMailbox && row["ownedMailbox"] != nil
+                let withMailbox = supportsOwnedMailbox && version == current && row["ownedMailbox"] != nil
                 guard Set(row.keys) == (withMailbox ? fields.union(["ownedMailbox"]) : fields),
                       let id = row["id"] as? String, !id.isEmpty, ids.insert(id).inserted,
                       let method = row["method"] as? String, !method.isEmpty,
@@ -91,7 +101,7 @@ enum JournalFormat: RecoveryCodec {
                 raw["outcome"] = row.outcome.rawValue
                 raw["receipt"] = row.receipt as Any
             }
-        case .receipts(let version), .ownedMailboxReceipts(let version):
+        case .receipts(let version), .ownedMailboxReceipts(let version, _):
             raw["schemaVersion"] = version
             raw["requests"] = document.requests.map { row in
                 var value = row.payload
