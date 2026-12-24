@@ -58,6 +58,11 @@ def check_backups(saves, snapshots, request, run):
                     (row["path"], "$path"), (sid, "$snapshot"), (row["createdAt"], "$time"),
                     (row["createdAtNs"], "$tick"), (row["createdAt"][:16].replace("T", " "), "$minute"),
                 ))
+                # Core added these fields after the receipts were captured.
+                assert stable["result"].pop("leftovers") == []
+                usage = stable["result"]["storageUsage"]
+                for field in ("interruptedCount", "interruptedBytes", "unknownInterruptedSizes"):
+                    assert usage.pop(field) == 0
             assert stable == expected, (req["id"], actual)
         return replies
 

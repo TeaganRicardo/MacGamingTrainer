@@ -15,6 +15,7 @@ struct SaveManagementWorkerReply: WorkerResponse {
                 .map { .object(try $0.mapValues(BackendValue.init)) } ?? .null
             reply.pendingRestoreSnapshotIds = observation.pendingRestoreSnapshotIds
             reply.recoveryPaths = observation.recoveryPaths
+            reply.leftovers = try observation.leftovers.map { try $0.mapValues(BackendValue.init) }
             reply.namingWarning = observation.namingWarning
         } else {
             reply.stateRefreshFailed = true
@@ -128,6 +129,9 @@ private extension TrainerSaveRequest {
             self = .protect(id: try id(), protected: value)
         case .delete:
             self = .delete(id: try id())
+        case .deleteLeftover:
+            guard case .string(let name) = field(.name), !name.isEmpty else { throw SaveFailure.request("Missing leftover name.") }
+            self = .deleteLeftover(name: name)
         case .openFolder:
             switch field(.snapshotId) {
             case nil, .null: self = .openFolder(id: nil)

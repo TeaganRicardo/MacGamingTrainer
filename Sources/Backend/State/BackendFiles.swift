@@ -101,6 +101,16 @@ package enum BackendFiles {
         return try version(raw)
     }
 
+    /// The version of a document written by a later release, or nil if this release may read it.
+    package static func newerVersion(of document: [String: Any], than current: Int, missing: Int = 0) throws -> String? {
+        do {
+            let version = try schemaVersion(document, missing: missing)
+            return version > current ? String(version) : nil
+        } catch BackendStorageError.oversizedVersion {
+            return document["schemaVersion"].map { "\($0)" }
+        }
+    }
+
     package static func version(_ raw: Any) throws -> Int {
         if let value = integer(raw), value >= 0 { return value }
         // Python accepts integers wider than Int and UInt64. Never mistake

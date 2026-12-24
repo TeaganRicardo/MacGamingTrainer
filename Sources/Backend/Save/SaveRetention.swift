@@ -3,12 +3,14 @@ import Foundation
 private struct BackupPolicy {
     let maxCount: Int
     let maxBytes: Int
-    let valid: Bool
+    // Empty when the limits were read; otherwise the reason they are unknown.
+    let warning: String
 
+    var valid: Bool { warning.isEmpty }
     var fields: SaveObject { ["maxCount": maxCount, "maxBytes": maxBytes] }
 
-    init(valid: Bool) {
-        self.valid = valid
+    init(warning: String = "") {
+        self.warning = warning
         maxCount = 20
         maxBytes = 256 * 1024 * 1024
     }
@@ -24,12 +26,16 @@ private struct BackupPolicy {
         guard (1...10000).contains(count), (1...9_007_199_254_740_991).contains(bytes) else {
             throw SaveFailure.request("Invalid automatic backup limits.")
         }
-        valid = true
+        warning = ""
         maxCount = count
         maxBytes = bytes
     }
 
     func exceeded(_ count: Int, _ bytes: Int) -> Bool { count > maxCount || bytes > maxBytes }
+}
+
+private func isNewerPolicy(_ document: SaveObject) -> Bool {
+    (document["schemaVersion"] as? NSNumber).map { $0.doubleValue > 1 } ?? false
 }
 
 private func eligible(_ row: SaveObject) -> Bool {
@@ -42,13 +48,14 @@ extension CoreSaveService {
 
     private func policy() -> BackupPolicy {
         do {
-            guard let info = try saveStat(policyURL) else { return BackupPolicy(valid: true) }
-            guard info.saveKind == S_IFREG else { return BackupPolicy(valid: false) }
+            guard let info = try saveStat(policyURL) else { return BackupPolicy() }
+            guard info.saveKind == S_IFREG else { return BackupPolicy(warning: "policy_invalid") }
             let value = try BackendFiles.json(SaveDirectory(root: saveRoot).read(policyURL.lastPathComponent))
-            guard try BackendFiles.schemaVersion(value) == 1 else { return BackupPolicy(valid: false) }
+            if isNewerPolicy(value) { return BackupPolicy(warning: "policy_newer") }
+            guard try BackendFiles.schemaVersion(value) == 1 else { return BackupPolicy(warning: "policy_invalid") }
             return try BackupPolicy(value)
         } catch {
-            return BackupPolicy(valid: false)
+            return BackupPolicy(warning: "policy_invalid")
         }
     }
 
@@ -69,14 +76,15 @@ extension CoreSaveService {
             guard info.saveKind == S_IFREG else { throw SaveFailure.invalid("Unsafe backup policy.") }
             let raw = try SaveDirectory(root: self.saveRoot).read(self.policyURL.lastPathComponent)
             // Explicit configuration may repair malformed settings but never downwrites a future version.
-            if let prior = try? BackendFiles.json(raw), let schema = prior["schemaVersion"] as? NSNumber,
-               schema.doubleValue > 1 { throw SaveFailure.invalid("Newer backup policy.") }
+            if let prior = try? BackendFiles.json(raw), isNewerPolicy(prior) {
+                throw SaveFailure.newer("host.save.error.newerPolicy", "\(prior["schemaVersion"]!)")
+            }
         }
         retentionWarning = ""
         return policy.fields
     }
 
-    func retentionState(rows: [SaveObject], recovery: [URL]) -> (policy: SaveObject, usage: [String: Int]) {
+    func retentionState(rows: [SaveObject], recovery: [URL], interrupted: [SaveObject]) -> (policy: SaveObject, usage: [String: Int]) {
         let policy = policy()
         var usage = [String: Int]()
         func record(_ prefix: String, _ group: [SaveObject]) {
@@ -90,6 +98,8 @@ extension CoreSaveService {
         record("manual", rows.filter { ["manual", "preRestore"].contains($0["origin"] as? String ?? "") })
         record("unclassified", rows.filter { $0["origin"] as? String == "unclassified" })
         usage["unknownSnapshotSizes"] = rows.filter { $0["storageBytes"] is NSNull }.count
+        record("interrupted", interrupted)
+        usage["unknownInterruptedSizes"] = interrupted.filter { $0["storageBytes"] is NSNull }.count
         let known = recovery.compactMap(SaveSnapshot.storageBytes)
         usage["recoveryBytes"] = known.reduce(0, +)
         usage["recoveryCount"] = recovery.count
@@ -97,9 +107,10 @@ extension CoreSaveService {
         var retention = policy.fields
         retention["minimumCount"] = 1
         retention["policyValid"] = policy.valid
-        retention["overBudget"] = policy.exceeded(automatic.count, usage["automaticBytes"]!)
+        // Limits that could not be read are not a budget to exceed.
+        retention["overBudget"] = policy.valid && policy.exceeded(automatic.count, usage["automaticBytes"]!)
         retention["usageComplete"] = automatic.allSatisfy { $0["storageBytes"] is Int }
-        retention["warning"] = policy.valid ? retentionWarning : "policy_invalid"
+        retention["warning"] = policy.valid ? retentionWarning : policy.warning
         return (retention, usage)
     }
 
@@ -119,8 +130,11 @@ extension CoreSaveService {
             let staged = try stagedState()
             let rows = try snapshotRows().filter(eligible)
             let sizes = rows.compactMap { $0["storageBytes"] as? Int }
-            if !policy.valid { retentionWarning = "policy_invalid" }
-            else if try staged.pending?["indeterminate"] as? Bool == true || !unresolved().isEmpty {
+            // The backups that a newer version's queued restore needs are unknown here.
+            let unresolvedRestore = staged.pending?["indeterminate"] as? Bool == true
+                || staged.pending?["newerSchemaVersion"] != nil
+            if !policy.valid { retentionWarning = policy.warning }
+            else if try unresolvedRestore || !unresolved().isEmpty {
                 retentionWarning = "recovery_pending"
             } else if sizes.count != rows.count { retentionWarning = "usage_unavailable" }
             else if !rows.contains(where: { $0["id"] as? String == id }) { retentionWarning = "cleanup_failed" }

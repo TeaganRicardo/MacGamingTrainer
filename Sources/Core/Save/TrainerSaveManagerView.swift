@@ -18,6 +18,7 @@ struct TrainerSaveManagerView: View {
     @State private var deleteIDs: Set<String> = []
     @State private var confirmDelete = false
     @State private var showRetention = false
+    @State private var leftoverToDelete: TrainerSaveLeftover?
 
     var body: some View {
         TrainerSheetScaffold(title: localization.localized("host.saveManagement"), icon: TrainerSemanticIcon.Tool.saveManagement, width: 780) {
@@ -29,7 +30,8 @@ struct TrainerSaveManagerView: View {
             Button { showRetention = true } label: {
                 Label(localization.localized("host.save.retention.title"), trainerIcon: TrainerSemanticIcon.Tool.retention)
             }
-            .disabled(model.busy || model.retention == nil)
+            // The sheet would show and save this version's defaults over the newer policy.
+            .disabled(model.busy || model.retention?.writtenByNewerVersion != false)
             TrainerPrimaryActionButton(
                 title: localization.localized("host.save.createBackup"),
                 enabled: !model.busy,
@@ -38,12 +40,13 @@ struct TrainerSaveManagerView: View {
             )
         } content: {
             if let pending = model.pendingRestore {
-                TrainerInlineNotice(color: pending.indeterminate ? theme.warning : theme.deferred) {
+                let color = pending.needsAttention ? theme.warning : theme.deferred
+                TrainerInlineNotice(color: color) {
                     HStack(spacing: theme.compactControlSpacing) {
                         TrainerGlyph(TrainerSemanticIcon.Tool.saveHistory)
                         Text(pendingRestoreText(pending))
                             .font(.caption)
-                            .foregroundStyle(pending.indeterminate ? theme.warning : theme.deferred)
+                            .foregroundStyle(color)
                         Spacer()
                         if pending.canRetryWhileRunning, let snapshotID = pending.snapshotID {
                             Button(localization.localized("host.save.retryRestore")) {
@@ -51,8 +54,10 @@ struct TrainerSaveManagerView: View {
                             }
                             .disabled(model.busy)
                         }
-                        Button(localization.localized(pending.indeterminate ? "host.clearStatus" : "host.cancel")) { model.cancelStaged() }
-                            .disabled(model.busy)
+                        if pending.newerSchemaVersion == nil && !pending.unreadable {
+                            Button(localization.localized(pending.indeterminate ? "host.clearStatus" : "host.cancel")) { model.cancelStaged() }
+                                .disabled(model.busy)
+                        }
                     }
                 }
             }
@@ -76,6 +81,9 @@ struct TrainerSaveManagerView: View {
                     }
                 }
             }
+
+            leftoverNotice("setAsideRestore", text: "host.save.leftover.setAsideRestore")
+            leftoverNotice("interruptedCapture", text: "host.save.leftover.interruptedCapture")
 
             ForEach(model.unconfirmedWrites) { write in
                 TrainerInlineNotice(color: theme.warning) {
@@ -109,6 +117,9 @@ struct TrainerSaveManagerView: View {
                     Text(localization.localized("host.save.usage.total", arguments: [String(usage.snapshotCount), bytes(usage.snapshotBytes)]))
                     Text(localization.localized("host.save.usage.automatic", arguments: [String(usage.automaticCount), bytes(usage.automaticBytes), String(usage.protectedCount), bytes(usage.protectedBytes)]))
                     Text(localization.localized("host.save.usage.recovery", arguments: [String(usage.recoveryCount), bytes(usage.recoveryBytes)]))
+                    if usage.interruptedCount > 0 {
+                        Text(localization.localized("host.save.usage.interrupted", arguments: [String(usage.interruptedCount), bytes(usage.interruptedBytes)]))
+                    }
                     if usage.unknownSizes > 0 {
                         Text(localization.localized("host.save.usage.unknown")).foregroundStyle(theme.warning)
                     }
@@ -159,7 +170,7 @@ struct TrainerSaveManagerView: View {
         .interactiveDismissDisabled(model.busy || editingID != nil)
         .trainerSheetDoneGestures(
             enabled: !model.busy && editingID == nil && restoreCandidate == nil
-                && !showRetention && !confirmDelete,
+                && !showRetention && !confirmDelete && leftoverToDelete == nil,
             outsideWindowClicks: true,
             perform: closeSheet
         )
@@ -190,12 +201,50 @@ struct TrainerSaveManagerView: View {
         } message: {
             Text(deleteIDs.count > 1 ? localization.localized("host.save.deleteSelectedMessage", arguments: [String(deleteIDs.count)]) : localization.localized("host.save.deleteOneMessage"))
         }
+        .alert(localization.localized("host.save.leftover.deleteTitle"), isPresented: Binding(
+            get: { leftoverToDelete != nil }, set: { if !$0 { leftoverToDelete = nil } }
+        ), presenting: leftoverToDelete) { item in
+            Button(localization.localized("host.cancel"), role: .cancel) {}
+            Button(localization.localized("host.deletePermanently"), role: .destructive) { model.deleteLeftover(name: item.name) }
+        } message: { item in
+            Text(localization.localized("host.save.leftover.deleteMessage", arguments: [item.name]))
+        }
         .onChange(of: model.snapshots.map(\.id), initial: true) { _, ids in
             let current = Set(ids)
             selectedIDs.formIntersection(current)
             pendingRenameNames = pendingRenameNames.filter { current.contains($0.key) }
             if let editingID, !current.contains(editingID) {
                 cancelRename()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func leftoverNotice(_ kind: String, text: String) -> some View {
+        let items = model.leftovers.filter { $0.kind == kind }
+        if !items.isEmpty {
+            TrainerInlineNotice(color: theme.warning) {
+                HStack(alignment: .top, spacing: theme.compactControlSpacing) {
+                    TrainerGlyph(.warning)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(localization.localized(text))
+                            .font(.caption)
+                            .foregroundStyle(theme.warning)
+                        ForEach(items) { item in
+                            HStack(spacing: theme.compactControlSpacing) {
+                                Text(item.path)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .textSelection(.enabled)
+                                Text(item.storageBytes.map(bytes) ?? localization.localized("host.save.usage.sizeUnknown"))
+                                    .font(.caption)
+                                Spacer()
+                                Button(localization.localized("host.delete"), role: .destructive) { leftoverToDelete = item }
+                                    .disabled(model.busy)
+                            }
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
         }
     }
@@ -224,7 +273,7 @@ struct TrainerSaveManagerView: View {
             HStack(alignment: .center, spacing: 14) {
                 TrainerSelectionControl(
                     selected: selectedIDs.contains(snapshot.id),
-                    enabled: !model.busy,
+                    enabled: !model.busy && snapshot.newerSchemaVersion == nil,
                     helpText: localization.localized("host.save.bulkSelectionHelp")
                 ) {
                     toggleSelection(snapshot.id)
@@ -278,7 +327,7 @@ struct TrainerSaveManagerView: View {
                     }
 
                     if !snapshot.valid {
-                        Text(localization.localized("host.save.invalidBackup"))
+                        Text(unavailableText(for: snapshot))
                             .font(.caption)
                             .foregroundStyle(theme.warning)
                             .lineLimit(2)
@@ -293,7 +342,7 @@ struct TrainerSaveManagerView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(model.busy || !snapshot.valid)
-                .help(snapshot.valid ? "" : localization.localized("host.save.invalidBackup"))
+                .help(snapshot.valid ? "" : unavailableText(for: snapshot))
 
                 TrainerOverflowMenu(enabled: !model.busy) {
                     if let managedBackupEditor {
@@ -314,24 +363,28 @@ struct TrainerSaveManagerView: View {
                             Label(localization.localized(snapshot.protected ? "host.save.allowAutomaticCleanup" : "host.save.keepBackup"), trainerIcon: snapshot.protected ? .unlock : .lock)
                         }
                     }
-                    Button {
-                        beginRename(snapshot)
-                    } label: {
-                        Label(localization.localized("host.rename"), trainerIcon: .edit)
+                    if snapshot.newerSchemaVersion == nil {
+                        Button {
+                            beginRename(snapshot)
+                        } label: {
+                            Label(localization.localized("host.rename"), trainerIcon: .edit)
+                        }
                     }
                     Button {
                         model.reveal(id: snapshot.id)
                     } label: {
                         Label(localization.localized("host.showInFinder"), trainerIcon: TrainerSemanticIcon.Tool.saveFolder)
                     }
-                    Divider()
-                    Button(role: .destructive) {
-                        deleteIDs = [snapshot.id]
-                        confirmDelete = true
-                    } label: {
-                        Label(localization.localized("host.delete"), trainerIcon: .trash)
+                    if snapshot.newerSchemaVersion == nil {
+                        Divider()
+                        Button(role: .destructive) {
+                            deleteIDs = [snapshot.id]
+                            confirmDelete = true
+                        } label: {
+                            Label(localization.localized("host.delete"), trainerIcon: .trash)
+                        }
+                        .disabled(model.pendingRestoreSnapshotIDs.contains(snapshot.id))
                     }
-                    .disabled(model.pendingRestoreSnapshotIDs.contains(snapshot.id))
                 }
             }
         }
@@ -345,14 +398,24 @@ struct TrainerSaveManagerView: View {
         localization.localized(deleteIDs.count > 1 ? "host.save.deleteSelectedTitle" : "host.save.deleteTitle")
     }
 
+    private func unavailableText(for snapshot: TrainerSaveSnapshot) -> String {
+        guard let version = snapshot.newerSchemaVersion else { return localization.localized("host.save.invalidBackup") }
+        return localization.localized("host.save.newerBackup", arguments: [version])
+    }
+
     private func pendingRestoreText(_ pending: TrainerPendingRestore) -> String {
+        if let version = pending.newerSchemaVersion {
+            return localization.localized("host.save.pendingNewer", arguments: [version])
+        }
+        if pending.unreadable { return localization.localized("host.save.error.stagedUnreadable") }
         if pending.indeterminate {
             return localization.localized("host.save.pendingIndeterminate")
         }
         let snapshotID = pending.snapshotID!
         let name = model.snapshots.first(where: { $0.id == snapshotID })?
             .displayName(for: localization.language.rawValue) ?? snapshotID
-        let key = pending.canRetryWhileRunning ? "host.save.pendingRetry" : "host.save.pendingWaiting"
+        let key = pending.backupUnavailable ? "host.save.pendingUnavailable"
+            : pending.canRetryWhileRunning ? "host.save.pendingRetry" : "host.save.pendingWaiting"
         return localization.localized(key, arguments: [name])
     }
 
@@ -369,6 +432,7 @@ struct TrainerSaveManagerView: View {
     }
 
     private func beginRename(_ snapshot: TrainerSaveSnapshot) {
+        guard snapshot.newerSchemaVersion == nil else { return }
         editingID = snapshot.id
         renameText = displayName(for: snapshot)
     }
@@ -390,7 +454,7 @@ struct TrainerSaveManagerView: View {
 
     private func closeSheet() {
         guard !model.busy, editingID == nil,
-              restoreCandidate == nil, !showRetention, !confirmDelete else { return }
+              restoreCandidate == nil, !showRetention, !confirmDelete, leftoverToDelete == nil else { return }
         if let closeWindow { closeWindow() } else { dismiss() }
     }
 
@@ -420,11 +484,17 @@ private struct TrainerSaveRestoreConfirmationView: View {
                     }
                     .help(restoreHelp)
                     TrainerRow {
-                        TrainerCheckboxControl(
-                            title: localization.localized("host.save.preserveCurrent"),
-                            isOn: preserveCurrent,
-                            onChange: { preserveCurrent = $0 }
-                        )
+                        VStack(alignment: .leading, spacing: 4) {
+                            TrainerCheckboxControl(
+                                title: localization.localized("host.save.preserveCurrent"),
+                                isOn: preserveCurrent,
+                                onChange: { preserveCurrent = $0 }
+                            )
+                            Text(localization.localized("host.save.preserveCurrentQueued"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
                 .trainerGroupedRows()

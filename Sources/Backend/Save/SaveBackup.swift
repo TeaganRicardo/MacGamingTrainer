@@ -168,7 +168,8 @@ extension CoreSaveService {
         _ = try ensureStorage(create: true)
         _ = try saveDirectory(snapshots, create: true)
         let stage = snapshots.appendingPathComponent(".snapshot-" + saveNonce(), isDirectory: true)
-        guard mkdir(stage.path, 0o700) == 0 else { throw savePOSIXError() }
+        let owner = try openCapture(stage)
+        defer { _ = flock(owner.fd, LOCK_UN) }
         var published = false
         defer {
             if !published {
@@ -220,6 +221,10 @@ extension CoreSaveService {
 
     func deleteSnapshot(_ id: String) throws -> SaveObject {
         let directory = try inventoryFolder(id)
+        if let metadata = try? BackendFiles.json(SaveDirectory(root: directory).read("manifest.json")),
+           let version = SaveSnapshot.newerVersion(metadata) {
+            throw SaveFailure.newer("host.save.error.newerSnapshot", version)
+        }
         let path = directory.savePhysicalPath
         try FileManager.default.removeItem(at: directory)
         return ["deleted": true, "id": id, "path": path]

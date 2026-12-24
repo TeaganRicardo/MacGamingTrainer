@@ -9,6 +9,7 @@ struct SaveManagementObservation {
     let pendingRestore: SaveObject?
     let pendingRestoreSnapshotIds: [String]
     let recoveryPaths: [String]
+    let leftovers: [SaveObject]
     let namingWarning: String
 
     /// Legacy in-process entry points; not used to encode a worker receipt.
@@ -16,7 +17,7 @@ struct SaveManagementObservation {
         ["snapshots": snapshots, "retention": retention, "storageUsage": storageUsage,
          "pendingRestore": pendingRestore as Any? ?? NSNull(),
          "pendingRestoreSnapshotIds": pendingRestoreSnapshotIds, "recoveryPaths": recoveryPaths,
-         "namingWarning": namingWarning]
+         "leftovers": leftovers, "namingWarning": namingWarning]
     }
 }
 
@@ -34,7 +35,7 @@ struct SaveManagementResult {
 }
 
 extension CoreSaveService {
-    private var staged: URL { saveRoot.appendingPathComponent("staged-restore.json") }
+    var staged: URL { saveRoot.appendingPathComponent("staged-restore.json") }
 
     // Stage and claim share one short critical section. Snapshot verification
     // and live-file I/O never run while holding this lock.
@@ -52,38 +53,80 @@ extension CoreSaveService {
             .sorted { $0.path < $1.path }
     }
 
+    private func readMarker(_ url: URL) throws -> (payload: SaveObject, file: FileHandle, newer: String?) {
+        do {
+            guard try saveStat(url)?.saveKind ?? S_IFREG == S_IFREG else { throw BackendStorageError.malformed }
+            let directory = try SaveDirectory(root: saveRoot)
+            let file = try directory.openFile(url.lastPathComponent)
+            let bytes = try file.readToEnd() ?? Data()
+            try directory.verify()
+            let payload = try BackendFiles.json(bytes)
+            // Markers from before the field existed are version 1.
+            return (payload, file, try BackendFiles.newerVersion(of: payload, than: 1, missing: 1))
+        } catch let error as BackendStorageError {
+            throw error
+        } catch {
+            // The contents are unknown, which does not make them wrong.
+            throw SaveFailure("staged_unreadable", "host.save.error.stagedUnreadable", SaveFailure.diagnostic(for: error))
+        }
+    }
+
+    private func writeMarker(_ intent: SaveObject, at url: URL) throws {
+        var document = intent
+        document["schemaVersion"] = 1
+        try writeSaveJSON(document, at: url)
+    }
+
+    // An explicit request may replace a damaged marker, but never one that a
+    // later release wrote or that could not be read.
+    private func refuseNewerMarker(_ url: URL) throws {
+        guard try saveStat(url) != nil else { return }
+        do {
+            if let version = try readMarker(url).newer { throw SaveFailure.newer("host.save.error.stagedNewer", version) }
+        } catch is BackendStorageError {}
+    }
+
     func stagedState() throws -> (pending: SaveObject?, ids: Set<String>, marker: FileHandle?) {
         let applying = try claims()
-        var ids = Set<String>(), pending: SaveObject?, marker: FileHandle?
+        var ids = Set<String>(), pending: SaveObject?, marker: FileHandle?, newer: String?
         var markers = applying
         if try saveStat(staged) != nil { markers.append(staged) }
         for (index, url) in markers.enumerated() {
             do {
-                let directory = try SaveDirectory(root: saveRoot)
-                let file = try directory.openFile(url.lastPathComponent)
-                let bytes = try file.readToEnd() ?? Data()
-                try directory.verify()
-                let payload = try BackendFiles.json(bytes)
+                let (payload, file, version) = try readMarker(url)
                 for key in ["snapshotId", "previousSnapshotId"] {
                     if let value = payload[key] as? String, !value.isEmpty { ids.insert(value) }
                 }
+                if let version {
+                    newer = version
+                    continue
+                }
                 if index != 0 { continue }
-                guard let id = payload["snapshotId"] as? String, let preserve = saveBool(payload["preserveCurrent"]),
+                guard try BackendFiles.schemaVersion(payload, missing: 1) == 1,
+                      let id = payload["snapshotId"] as? String, saveBool(payload["preserveCurrent"]) != nil,
                       let time = payload["stagedAt"] as? String, (1...128).contains(time.count) else {
-                    throw SaveFailure.invalid("Invalid staged restore marker.")
+                    throw BackendStorageError.malformed
                 }
-                _ = try snapshot(id)
-                pending = ["snapshotId": id, "preserveCurrent": preserve, "stagedAt": time]
+                // Older markers can carry an unchecked choice; a queued restore ignores it.
+                var intent: SaveObject = ["snapshotId": id, "preserveCurrent": true, "stagedAt": time]
+                do { _ = try snapshot(id) }
+                catch let failure as SaveFailure where ["invalid_request", "save_not_found"].contains(failure.code) {
+                    throw BackendStorageError.malformed
+                } catch { intent["unavailable"] = true }
+                pending = intent
                 marker = file
-            } catch {
-                if applying.isEmpty {
-                    if error is POSIXError { throw error }
-                    try BackendFiles.quarantine(url)
-                    ids.removeAll()
-                }
+            } catch where !applying.isEmpty {
                 // A lost acknowledgement leaves the claim indeterminate even
                 // if the manifest or the claimed snapshot can no longer be read.
+            } catch is BackendStorageError {
+                // Nothing can use this marker: it is damaged or its backup is gone.
+                try BackendFiles.quarantine(url)
+                ids.removeAll()
             }
+        }
+        if let newer {
+            pending = ["newerSchemaVersion": newer]
+            marker = nil
         }
         if !applying.isEmpty {
             var state = pending ?? [:]
@@ -92,7 +135,7 @@ extension CoreSaveService {
             return (state, ids, nil)
         }
         pending?["indeterminate"] = false
-        pending?["canRetryWhileRunning"] = spec.restorePolicy == "hotPreferred"
+        pending?["canRetryWhileRunning"] = newer == nil && spec.restorePolicy == "hotPreferred"
         return (pending, ids, marker)
     }
 
@@ -100,25 +143,36 @@ extension CoreSaveService {
 
     private func observeManagement() throws -> SaveManagementObservation {
         let rows = try snapshotRows(), recovery = try recoveryFolders()
-        let markers = try stagedState()
-        let retention = retentionState(rows: rows, recovery: recovery)
+        let markers: (pending: SaveObject?, ids: Set<String>, marker: FileHandle?)
+        do { markers = try stagedState() }
+        catch let failure as SaveFailure where failure.code == "staged_unreadable" {
+            // Keep the backups usable while the queue itself cannot be read.
+            markers = (["unreadable": true], [], nil)
+        }
+        // A marker that was just set aside belongs in the same reply.
+        let leftoverRows = try leftovers().map(\.row)
+        let interrupted = leftoverRows.filter { $0["kind"] as? String == SaveLeftover.Kind.interruptedCapture.rawValue }
+        let retention = retentionState(rows: rows, recovery: recovery, interrupted: interrupted)
         return SaveManagementObservation(snapshots: rows, retention: retention.policy, storageUsage: retention.usage,
             pendingRestore: markers.pending, pendingRestoreSnapshotIds: markers.ids.sorted(),
-            recoveryPaths: recovery.map(\.savePhysicalPath),
+            recoveryPaths: recovery.map(\.savePhysicalPath), leftovers: leftoverRows,
             namingWarning: rows.contains { $0["namingWarning"] as? String == "provider_invalid" } ? "provider_invalid" : "")
     }
 
-    private func stage(_ id: String, preserve: Bool) throws -> SaveObject {
+    // The game can save again before a queued restore runs, and nobody is
+    // asked then, so it always keeps a copy of the current save first.
+    private func stage(_ id: String) throws -> SaveObject {
         guard spec.stagedRestore else {
             throw SaveFailure("staged_unavailable", "host.save.error.stagedUnavailable", "Staging is unavailable.")
         }
         _ = try snapshot(id)
-        var intent: SaveObject = ["snapshotId": id, "preserveCurrent": preserve, "stagedAt": saveTime()]
+        var intent: SaveObject = ["snapshotId": id, "preserveCurrent": true, "stagedAt": saveTime()]
         try withStagedLock {
             guard try claims().isEmpty else {
                 throw SaveFailure("staged_indeterminate", "host.save.error.stagedIndeterminate", "Previous restore interrupted.")
             }
-            try writeSaveJSON(intent, at: staged)
+            try refuseNewerMarker(staged)
+            try writeMarker(intent, at: staged)
         }
         intent["staged"] = true
         return intent
@@ -127,14 +181,18 @@ extension CoreSaveService {
     func restore(_ id: String, preserve: Bool) throws -> SaveObject {
         let source = try snapshot(id)
         let hot = try running()
-        if hot && spec.restorePolicy == "stoppedOnly" { return try stage(id, preserve: preserve) }
+        if hot && spec.restorePolicy == "stoppedOnly" { return try stage(id) }
         try withStagedLock {
+            // A newer or unreadable applying claim is just as opaque as a queued marker.
+            // Do not start another restore while its save contract is unknown.
+            try claims().forEach(refuseNewerMarker)
+            try refuseNewerMarker(staged)
             if unlink(staged.path) != 0, errno != ENOENT { throw savePOSIXError() }
         }
         do { return try transact(snapshot: source, preserve: preserve, hot: hot) }
         catch let failure as SaveFailure where failure.code == "save_busy" && spec.stagedRestore {
             guard try hot || running() else { throw failure }
-            return try stage(id, preserve: preserve)
+            return try stage(id)
         }
     }
 
@@ -149,9 +207,11 @@ extension CoreSaveService {
 
     func applyStaged(expected: String?) throws -> SaveObject {
         let observed = try stagedState()
-        guard var intent = observed.pending else { return ["applied": false] }
+        guard let pending = observed.pending else { return ["applied": false] }
+        if let version = pending["newerSchemaVersion"] { return ["applied": false, "newerSchemaVersion": version] }
         guard let marker = observed.marker else { return ["applied": false, "indeterminate": true] }
-        let id = intent["snapshotId"] as! String
+        let id = pending["snapshotId"] as! String
+        var intent = pending.filter { ["snapshotId", "preserveCurrent", "stagedAt"].contains($0.key) }
         if let expected, expected != id { return ["applied": false] }
         let hot = try running()
         if hot, expected == nil || spec.restorePolicy != "hotPreferred" {
@@ -164,7 +224,6 @@ extension CoreSaveService {
             guard try stagedMarkerIsCurrent(marker) else { return ["applied": false] }
             let current = try BackendFiles.json(SaveDirectory(root: saveRoot).read(staged.lastPathComponent))
             guard current["snapshotId"] as? String == id,
-                  saveBool(current["preserveCurrent"]) == saveBool(intent["preserveCurrent"]),
                   current["stagedAt"] as? String == intent["stagedAt"] as? String else { return ["applied": false] }
             try FileManager.default.moveItem(at: staged, to: claim)
             BackendFiles.syncDirectory(saveRoot)
@@ -173,9 +232,9 @@ extension CoreSaveService {
         if let refusal { return refusal }
         let result: SaveObject
         do {
-            result = try transact(snapshot: source, preserve: intent["preserveCurrent"] as! Bool, record: { previous in
+            result = try transact(snapshot: source, preserve: true, record: { previous in
                 intent["previousSnapshotId"] = previous
-                try writeSaveJSON(intent, at: claim)
+                try writeMarker(intent, at: claim)
             }, hot: hot)
         } catch let failure as SaveFailure where failure.code == "rollback_failed" {
             throw failure
@@ -220,6 +279,8 @@ extension CoreSaveService {
         case let .delete(item):
             guard try !stagedState().ids.contains(item) else { throw SaveFailure.request("Pending restore.") }
             answer.operation = try deleteSnapshot(item)
+        case let .deleteLeftover(name):
+            answer.operation = try deleteLeftover(name)
         case let .openFolder(id):
             if let id {
                 answer.folder = try inventoryFolder(id).savePhysicalPath
@@ -234,6 +295,7 @@ extension CoreSaveService {
             let cancelled = try ensureStorage() && withStagedLock {
                 var markers = try claims()
                 if try saveStat(staged) != nil { markers.append(staged) }
+                try markers.forEach(refuseNewerMarker)
                 for url in markers {
                     guard unlink(url.path) == 0 else { throw savePOSIXError() }
                 }

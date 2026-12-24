@@ -49,13 +49,13 @@ import Foundation
                 _ = try service.configureRetention(["maxCount": 2, "maxBytes": 4096])
                 fatalError("accepted a newer backup policy")
             } catch let failure as SaveFailure {
-                precondition(failure.code == "snapshot_invalid")
+                precondition(failure.code == "newer_format")
             }
             // Cross the default 20-snapshot cap: a warning alone does not prove eviction was skipped.
             for gold in 11...31 {
                 let write = try replace(gold)
                 let retention = write["retention"] as! SaveObject
-                try require(retention["warning"] as? String == "policy_invalid", "future policy warning")
+                try require(retention["warning"] as? String == "policy_newer", "future policy warning")
                 try require(retention["deletedIds"] as? [String] == [], "used default policy with newer settings")
             }
             return

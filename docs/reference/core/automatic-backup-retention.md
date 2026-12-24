@@ -49,6 +49,9 @@ Saving a policy does not itself delete anything. Listing, launching the app,
 manually creating a backup, renaming/protecting a backup and ordinary restores
 do not trigger eviction. There is no periodic cleanup or automatic retry.
 Invalid policy data pauses deletion rather than silently applying defaults.
+A policy written by a newer version also pauses deletion, and saving a policy
+over it is refused. A queued restore from a newer version pauses deletion as well,
+because the backups it needs are unknown.
 
 Retention runs after the save transaction has committed, verified and completed
 its rollback cleanup. A maintenance error returns separate retention feedback;
@@ -61,7 +64,10 @@ next successful edit may perform another single sweep.
 Inventory bytes are measured from actual contained directory entries, including
 manifest and extra/invalid files. They are logical file bytes, excluding directory
 and filesystem allocation/compression overhead; symbolic links are not followed.
-Snapshot and recovery counts/bytes are reported separately. A size that cannot
+Snapshot, recovery and interrupted-capture counts/bytes are reported separately.
+Interrupted captures are the `.snapshot-*` and `.preparing-*` directories that no
+running operation owns; the operation holds a lock on its directory. They stay
+until the player deletes them in Save Management. A size that cannot
 be read is explicitly unknown; displayed totals then contain only known bytes.
 Unknown eligible-copy sizes pause eviction. Protected and unclassified storage
 remains visible and may exceed the automatic budget.
@@ -69,6 +75,8 @@ remains visible and may exceed the automatic budget.
 Core protocol commands are `core.save.set_retention` (`maxCount`, `maxBytes`)
 and `core.save.protect` (`snapshotId`, boolean `protected`). The existing inventory
 returns `retention`, `storageUsage` and each snapshot's origin/protection/size.
+Its `leftovers` list interrupted captures and set-aside restore markers, and
+`core.save.delete_leftover` (`name`) deletes one of them.
 The policy sheet preserves a focused draft during background observations and
 refreshes unfocused fields. Its own acknowledged save owns field disabling;
 generic inventory refresh does not interrupt editing. The native control fixture

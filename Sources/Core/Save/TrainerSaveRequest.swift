@@ -8,6 +8,7 @@ enum TrainerSaveRequest: Equatable {
     case retention(maxCount: Int, maxBytes: Int)
     case protect(id: String, protected: Bool)
     case delete(id: String)
+    case deleteLeftover(name: String)
     case openFolder(id: String?)
     case restore(id: String, preserveCurrent: Bool)
     case cancelStaged
@@ -16,6 +17,7 @@ enum TrainerSaveRequest: Equatable {
     enum Command: String, Codable {
         case list = "core.save.list", backup = "core.save.backup", rename = "core.save.rename"
         case retention = "core.save.set_retention", protect = "core.save.protect", delete = "core.save.delete"
+        case deleteLeftover = "core.save.delete_leftover"
         case openFolder = "core.save.open_folder", restore = "core.save.restore"
         case cancelStaged = "core.save.cancel_staged", applyStaged = "core.save.apply_staged"
     }
@@ -43,6 +45,7 @@ enum TrainerSaveRequest: Equatable {
         case let .retention(count, bytes): return (.retention, .init(maxCount: count, maxBytes: bytes))
         case let .protect(id, protected): return (.protect, .init(snapshotId: id, protected: protected))
         case let .delete(id): return (.delete, .init(snapshotId: id))
+        case let .deleteLeftover(name): return (.deleteLeftover, .init(name: name))
         case let .openFolder(id): return (.openFolder, .init(snapshotId: id))
         case let .restore(id, preserve): return (.restore, .init(snapshotId: id, preserveCurrent: preserve))
         case .cancelStaged: return (.cancelStaged, .init())

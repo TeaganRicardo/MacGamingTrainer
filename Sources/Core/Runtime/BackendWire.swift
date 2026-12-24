@@ -607,7 +607,7 @@ struct BackendResult<Body: Codable>: Codable {
 struct BackendSaveReply: Codable {
     enum CodingKeys: String, CodingKey {
         case snapshots, retention, storageUsage, pendingRestore, pendingRestoreSnapshotIds
-        case recoveryPaths, namingWarning, stateRefreshFailed, folder, operation
+        case recoveryPaths, leftovers, namingWarning, stateRefreshFailed, folder, operation
     }
 
     var snapshots: [BackendFields]?
@@ -616,6 +616,7 @@ struct BackendSaveReply: Codable {
     var pendingRestore: BackendValue?
     var pendingRestoreSnapshotIds: [String]?
     var recoveryPaths: [String]?
+    var leftovers: [BackendFields]?
     var namingWarning: String?
     var stateRefreshFailed: Bool?
     var folder: String?
@@ -633,6 +634,7 @@ struct BackendSaveReply: Codable {
         pendingRestore = try? fields.decode(BackendValue.self, forKey: .pendingRestore)
         pendingRestoreSnapshotIds = try? fields.decode([String].self, forKey: .pendingRestoreSnapshotIds)
         recoveryPaths = try? fields.decode([String].self, forKey: .recoveryPaths)
+        leftovers = try? fields.decode([BackendFields].self, forKey: .leftovers)
         namingWarning = try? fields.decode(String.self, forKey: .namingWarning)
         stateRefreshFailed = try? fields.decode(Bool.self, forKey: .stateRefreshFailed)
         folder = try? fields.decode(String.self, forKey: .folder)
