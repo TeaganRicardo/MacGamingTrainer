@@ -117,7 +117,7 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         } catch MailboxFailure.restartRequired {
             // The lease refused before sending: the game still keeps a lost
             // worker's receipt that nothing here can prove.
-            throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("restart_required", "hades.error.restartRequired"))
+            throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired"))
         } catch MailboxFailure.notSent {
             throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("not_connected", "hades.error.notConnected"))
         }
@@ -128,7 +128,7 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         }
         if try reply.text.utf8.elementsEqual(HadesResidentProgram.unavailable(id).utf8) {
             try lease.acknowledge(reply.ticket)
-            throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("restart_required", "hades.error.restartRequired"))
+            throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired"))
         }
         return .init(bytes: Data(reply.text.utf8), sequence: reply.sequence) {
             try lease.acknowledge(reply.ticket)

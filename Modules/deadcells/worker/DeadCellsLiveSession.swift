@@ -163,10 +163,10 @@ final class DeadCellsLiveSession {
     static let exchangeSeconds: Int64 = 5
 
     private static let disconnected = WorkerFailure("not_connected", "deadcells.live.ioError")
-    private static let restartRequired = WorkerFailure("restart_required", "deadcells.live.unknownOutcome")
+    private static let restartRequired = WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
     /// Refuses a request because an earlier one is still unknown. The Host fences
     /// the game on this answer, also when that one is from before the App restarted.
-    private static let earlierUnknown = WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome").aboutEarlierAction
+    private static let earlierUnknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
 
     private struct Refused: Error { let refusal: DeadCellsLiveRefusal }
 
@@ -235,7 +235,7 @@ final class DeadCellsLiveSession {
                 refusedBootstrap = true
                 throw WorkerFailure(code, Self.refusals[code] ?? "deadcells.live.ioError")
             case .unknown:
-                throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome")
+                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
             case .released:
                 guard try acquireLease(owner, deadline) else { throw Self.disconnected }
             }
@@ -439,7 +439,7 @@ final class DeadCellsLiveSession {
     }
 
     private func unknown(_ detail: String) -> WorkerFailure {
-        retire(WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome", diagnostic: detail))
+        retire(WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: detail))
     }
 
     static func transport(_ error: Error) -> WorkerFailure {
@@ -450,7 +450,7 @@ final class DeadCellsLiveSession {
         switch mailbox {
         case .restartRequired: return restartRequired
         case .unknown(let detail):
-            return WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome", diagnostic: detail)
+            return WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: detail)
         case .incompatible: return WorkerFailure("incompatible", "deadcells.live.unsupportedBuild")
         default: return WorkerFailure("not_connected", "deadcells.live.ioError", diagnostic: String(describing: error))
         }

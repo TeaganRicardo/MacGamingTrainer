@@ -142,12 +142,12 @@ private final class LiveLuaSource: Hades2ConnectingSource {
               let ok = envelope["ok"] as? Bool,
               let text = envelope["text"] as? String
         else {
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: "Malformed Lua reply")
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: "Malformed Lua reply")
         }
         if !ok {
             if text.contains("MGT_OUTCOME_UNKNOWN:") {
                 tainted = true
-                throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: text)
+                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: text)
             }
             if text.contains("MGT_RESIDENT_RESTART_REQUIRED:") {
                 throw WorkerFailure("restart_required", "hades2.error.residentCleanupFailed", diagnostic: text)
@@ -236,7 +236,7 @@ private final class LiveLuaSource: Hades2ConnectingSource {
         return try resourceRecovery.send(method: command, requestID: requestID, tainted: { self.tainted }) {
             if self.fixtureState.consumeFlag("loseNextReply") {
                 self.tainted = true
-                throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric",
+                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown",
                                     diagnostic: "Injected lost reply for \(command)")
             }
             if self.fixtureState.consumeString("failNextCommand", matching: command) {

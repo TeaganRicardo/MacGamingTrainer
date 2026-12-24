@@ -4,7 +4,7 @@ import Foundation
 /// Keep durable settings separate from a session's observations and one-shot edits.
 final class DaveLive {
     static let unavailable = WorkerFailure("runtime_unavailable", "daveTheDiver.status.unavailable")
-    static let unknown = WorkerFailure("outcome_unknown", "daveTheDiver.status.restart")
+    static let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
     /// An earlier action's result is unknown, so this request was refused.
     static let earlierUnknown = unknown.aboutEarlierAction
     private static let notStarted = WorkerFailure("not_ready", "daveTheDiver.error.notStarted")
@@ -147,7 +147,30 @@ final class DaveLive {
     private func refused(_ idle: DaveDirect.NotStarted) -> WorkerFailure {
         guard idle.targetLost else { return Self.notStarted }
         close()
+        if idle.priorOutcomeUnknown { return Self.earlierUnknown }
+        if idle.requiresRestart { return WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired") }
         return Self.unavailable
+    }
+
+    /// The journal did not admit a request, so nothing was sent. Only an
+    /// earlier request that is still unresolved makes the outcome unknown.
+    private func notAdmitted(_ error: Error) -> WorkerFailure {
+        switch error {
+        case RecoveryFailure.unknown:
+            close()
+            return Self.earlierUnknown
+        case is RecoveryFailure:
+            close()
+            return Self.unavailable
+        default:
+            return WorkerFailure("recovery_failed", Self.notStarted.presentation, diagnostic: String(describing: error))
+        }
+    }
+
+    private func requireReady(_ owner: RuntimeTargetSession<DavePreferences, Snapshot>.Binding) throws {
+        guard !session.ready else { return }
+        do { try journal.requireClear(owner.lifetime) } catch { throw notAdmitted(error) }
+        throw notAdmitted(RecoveryFailure.lifetime)
     }
 
     func prepare(restore: Bool) throws -> WorkerReply {
@@ -179,19 +202,37 @@ final class DaveLive {
         }
     }
 
-    func connect() throws -> WorkerReply {
-        guard let target = try? direct.locate() else { close(); throw Self.unavailable }
+    /// The Host gives up on this command and locks the game soon after
+    /// `deadline`, so no step may start that could still be running then.
+    func connect(until deadline: ContinuousClock.Instant) throws -> WorkerReply {
+        func requireTime(_ seconds: TimeInterval) throws {
+            guard ContinuousClock.now.advanced(by: .seconds(seconds)) < deadline else { throw Self.notStarted }
+        }
+        try requireTime(DaveDirect.rendezvousSeconds)
+        let target: BackendTarget
+        do {
+            // Build verification can consume time too. Recheck at the actual
+            // rendezvous boundary before starting a Ping.
+            guard let verified = try direct.locate(beforePing: { try requireTime(DaveDirect.rendezvousSeconds) })
+            else { throw Self.unavailable }
+            target = verified
+        } catch {
+            close()
+            throw (error as? WorkerFailure) ?? Self.unavailable
+        }
         guard direct.state != .restart else { close(); throw Self.earlierUnknown }
         do {
             if session.binding?.lifetime.same(target.lifetime) != true {
                 close()
-                let owner = try session.bind(target)
-                do { try journal.prepare(owner.lifetime, allowConfirmed: true) }
-                catch { throw Self.earlierUnknown }
+                let owner: RuntimeTargetSession<DavePreferences, Snapshot>.Binding
+                do {
+                    owner = try session.bind(target)
+                    try journal.prepare(owner.lifetime, allowConfirmed: true)
+                } catch { throw notAdmitted(error) }
                 #if canImport(Darwin) && arch(arm64)
                 if !direct.isWarmReady {
                     guard let socketPath = direct.socketPath else { throw Self.unavailable }
-                    let deadline = ContinuousClock.now.advanced(by: .seconds(SelectedWorkerCommand.connect.timeout))
+                    try requireTime(DaveDirect.rendezvousSeconds) // The Ping after it needs this much.
                     var diagnostic: String?
                     switch try session.bootstrapMailbox(
                         owner,
@@ -216,18 +257,21 @@ final class DaveLive {
                     case .released:
                         break
                     }
+                    try requireTime(DaveDirect.rendezvousSeconds)
                     guard let pong = try direct.ping() else { throw Self.unavailable }
                     guard !pong.tainted else { throw Self.earlierUnknown }
                     guard pong.ready else { throw WorkerFailure("not_ready", "daveTheDiver.status.waiting") }
                 }
                 #endif
+                try requireTime(DaveDirect.rendezvousSeconds)
                 try direct.connect()
             }
             guard let owner = session.binding else { throw Self.unavailable }
+            try requireTime(DaveDirect.packetSeconds)
             let snapshot = try exchange(Packet())
             try session.observe(snapshot, for: owner, verifiedReady: true, retireConfirmed: true)
-            guard session.ready else { throw Self.earlierUnknown }
-            try restoreSettings()
+            try requireReady(owner)
+            try restoreSettings { try requireTime(DaveDirect.packetSeconds) }
             return reply(pid: target.lifetime.pid)
         } catch RecoveryFailure.unknown {
             close()
@@ -244,16 +288,19 @@ final class DaveLive {
         }
     }
 
-    private func restoreSettings() throws {
+    private func restoreSettings(requireTime: () throws -> Void) throws {
         guard let owner = session.binding, session.desired != DavePreferences(), session.pending else { return }
+        try requireTime()
+        var admitted = false
         do {
             var result: Snapshot?
             try session.restoreIfReady(owner, method: "restore_desired") { [self] settings, request in
+                admitted = true
                 result = try exchange(Self.settingsPacket(settings), request, for: owner)
             }
             if let result { try session.observe(result, for: owner, verifiedReady: true) }
         } catch let idle as DaveDirect.NotStarted { throw idle }
-        catch { throw Self.unknown }
+        catch { throw admitted ? Self.unknown : notAdmitted(error) }
     }
 
     private func saveSettings(_ settings: DavePreferences) throws {
@@ -263,6 +310,23 @@ final class DaveLive {
             try settings.save(store, trainer: trainer)
             session.stage(settings)
         } catch { throw WorkerFailure("settings_unavailable", "daveTheDiver.status.settings") }
+    }
+
+    /// The current request never reached the game. Restore its previous
+    /// desired settings, but don't hide an already-unresolved earlier action
+    /// if the local store refuses the rollback.
+    private func rejectUnsent(_ failure: WorkerFailure, previous: DavePreferences) throws -> Never {
+        do { try saveSettings(previous) }
+        catch {
+            if failure.code == "outcome_unknown" && failure.earlierAction {
+                let detail = [failure.diagnostic, "The desired settings could not be restored after the refused request."]
+                    .compactMap { $0 }.joined(separator: "\n")
+                throw WorkerFailure(failure.code, failure.presentation, diagnostic: detail,
+                                    arguments: failure.presentationArguments, recoveryPath: failure.recoveryPath).aboutEarlierAction
+            }
+            throw error
+        }
+        throw failure
     }
 
     func resetDesired() throws -> WorkerReply {
@@ -280,25 +344,27 @@ final class DaveLive {
         let packet: Packet
         if let settings, command != .disableAll { packet = Self.settingsPacket(settings) }
         else { packet = try Self.packet(command, params, observed: session.observed) }
-        guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
+        guard let owner = session.binding, let target = try? direct.locate(),
               target.lifetime.same(owner.lifetime) else { close(); throw Self.unavailable }
-        guard session.ready else { throw Self.earlierUnknown }
+        if direct.state == .restart { close(); throw Self.earlierUnknown }
+        guard direct.state == .ready else { close(); throw Self.unavailable }
+        try requireReady(owner)
         if let settings { try saveSettings(settings) }
         let result: Snapshot
         // Settings are already saved, and every command is one packet.
         let receiptKey = OwnedMailboxReceiptKey(direct.nextReceiptKey, requestID: requestID, lifetime: owner.lifetime)
+        let request: RecoveryRequest
         do {
-            let request = try session.begin(owner, method: command.rawValue, requestID: requestID,
-                                            receiptKey: receiptKey)
+            request = try session.begin(owner, method: command.rawValue, requestID: requestID, receiptKey: receiptKey)
+        } catch {
+            try rejectUnsent(notAdmitted(error), previous: previous)
+        }
+        do {
             result = try exchange(packet, request, for: owner)
             try session.complete(request, for: owner)
             try session.observe(result, for: owner, verifiedReady: true)
         } catch let idle as DaveDirect.NotStarted {
-            let failure = refused(idle)
-            // The setting did not change either. A later connection must not
-            // apply it, so a failure to put it back is the one to report.
-            try saveSettings(previous)
-            throw failure
+            try rejectUnsent(refused(idle), previous: previous)
         } catch {
             close()
             throw Self.unknown
@@ -322,13 +388,16 @@ final class DaveLive {
 
     /// Read every owned item once. The names and groups ship with the App.
     func observeItems() throws -> WorkerReply {
-        guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
+        guard let owner = session.binding, let target = try? direct.locate(),
               target.lifetime.same(owner.lifetime) else { close(); throw Self.unavailable }
-        guard session.ready else { throw Self.earlierUnknown }
+        if direct.state == .restart { close(); throw Self.earlierUnknown }
+        guard direct.state == .ready else { close(); throw Self.unavailable }
+        try requireReady(owner)
         do {
             let counts = try direct.exchange(Packet.counts.frame) { try ItemCounts($0) }
             return WorkerReply(["items": counts.stores], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
-        } catch let idle as DaveDirect.NotStarted where !idle.targetLost {
+        } catch let idle as DaveDirect.NotStarted {
+            if idle.targetLost { throw refused(idle) }
             // No counts yet, as for a scene read. The App asks again.
             return reply(pid: target.lifetime.pid)
         } catch {

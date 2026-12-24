@@ -242,7 +242,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             guard case .action(let reconnectTitle, true, let reconnectHelp, nil)? = model.primaryConnectionAction else {
                 fatalError("restart guidance must keep the Host's manual Connect action")
             }
-            check(reconnectTitle.key == "hades.action.retryAfterRestart" && reconnectHelp?.key == "hades.error.restartRequired",
+            check(reconnectTitle.key == "hades.action.retryAfterRestart" && reconnectHelp?.key == "host.backend.admission.targetRestartRequired",
                   "restart-required status still offers ordinary Connect")
             stopBackend()
             print("hades_automatic_connect_ok")
@@ -1620,8 +1620,25 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             wait("interlock setup: current hero observed") {
                 !model.busy && model.canMutate && model.target?.heroId == "run:hero:2"
             }
+            // A definite invalid read/connection reply no longer describes an
+            // unknown operation. Conversely an actual uncertain write must keep
+            // the full shared inspection/no-retry/restart guidance.
+            let errorLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            errorLocalization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix,
+                resolver: HadesGameModule.presentationText)
+            for language in TrainerPresentationLanguage.allCases {
+                errorLocalization.language = language
+                let definite = errorLocalization.string("hades.error.connectionReplyInvalid")
+                let uncertain = errorLocalization.string("host.backend.error.targetOutcomeUnknown")
+                let restart = errorLocalization.string("host.backend.error.sessionRestartRequired")
+                let unknownWord = language == .en ? "unknown" : "不明"
+                let restartWord = language == .en ? "restart" : "重启"
+                check(!definite.lowercased().contains(unknownWord) && !restart.lowercased().contains(unknownWord)
+                      && uncertain.lowercased().contains(unknownWord) && restart.lowercased().contains(restartWord),
+                      "definite and unknown outcomes received the same advice in \(language)")
+            }
             // The error code, not the choice of presentation key, revokes mutation authority.
-            for (key, code) in [("hades.error.outcomeUnknown", "outcome_unknown"), ("host.timeWarp.error.setFailed", "outcome_unknown"),
+            for (key, code) in [("host.backend.error.targetOutcomeUnknown", "outcome_unknown"), ("hades.error.outcomeUnknown", "outcome_unknown"), ("host.timeWarp.error.setFailed", "outcome_unknown"),
                                 ("host.timeWarp.error.verifyFailed", "outcome_unknown"), ("hades.error.restartRequired", "restart_required"),
                                 ("hades.error.connectionReplyInvalid", "debugger_protocol"), ("hades.error.connectionLost", "debugger_lost"),
                                 ("host.timeWarp.error.disconnected", "outcome_unknown"),
@@ -2601,13 +2618,13 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 "recovery": ["outcome": "unknown", "method": "set_value", "pid": 42],
             ])
             check(model.currentIssues.map(\.id) == ["recovery"]
-                  && model.currentIssues.first?.text.key == "hades.error.restartRequired"
+                  && model.currentIssues.first?.text.key == "host.backend.error.targetOutcomeUnknown"
                   && model.statusTitle.key == "host.status.restartRequired"
                   && model.connectionDetailText == TrainerTextToken(key: "host.status.buildDetailWithPID", arguments: ["38284", "42"]),
                   "unknown recovery payload did not project restartRequired and version/PID detail")
             model.applyBackendPayload(["profiles": []])
             model.backendDidStop()
-            check(model.recoveryText?.key == "hades.error.restartRequired" && model.currentIssues.map(\.id) == ["recovery"],
+            check(model.recoveryText?.key == "host.backend.error.targetOutcomeUnknown" && model.currentIssues.map(\.id) == ["recovery"],
                   "sparse payload or backendDidStop dropped recovery issue")
             model.applyBackendPayload(["connected": false, "heroReady": false, "pid": 42,
                                        "recovery": ["outcome": "confirmed", "method": "add_trait", "pid": 42]])

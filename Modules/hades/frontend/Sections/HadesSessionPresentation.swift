@@ -86,7 +86,9 @@ extension HadesModel {
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
         guard !connected, !exiting, backendAvailable, needsGameRestart, currentLaunch.isRunning else { return nil }
         return .action(title: .init(key: "hades.action.retryAfterRestart"), enabled: true,
-                       help: .init(key: "hades.error.restartRequired"))
+                       help: backendAccess.requiresTargetRestart
+                           ? .init(key: "host.backend.admission.targetRestartRequired")
+                           : recoveryText ?? .init(key: "host.backend.error.sessionRestartRequired"))
     }
 
     var connectionStatus: TrainerConnectionStatus {

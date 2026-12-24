@@ -285,23 +285,13 @@ final class Hades2Worker: WorkerAdapter {
             session = nil
         } catch {
             session = .restartRequired(owner)
-            throw WorkerFailure("restart_required", "hades2.error.restartRequired", diagnostic: String(describing: error))
+            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired", diagnostic: String(describing: error))
         }
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
-        // The Host stops waiting at this command's contract timeout, counted from
-        // when it dispatched the request, which may be well before it arrived
-        // here. Leave a second for the reply itself.
         Hades2Mailbox.requestDeadline = SelectedWorkerCommand(rawValue: request.command).map {
-            command -> ContinuousClock.Instant in
-            let received = ContinuousClock.now
-            var remaining = Duration.seconds(command.timeout)
-            if let deadline = request.deadline {
-                let now = BackendRequestDeadline.now()
-                remaining = min(remaining, .nanoseconds(Int64(clamping: deadline > now ? deadline - now : 0)))
-            }
-            return received.advanced(by: remaining - .seconds(1))
+            request.replyDeadline(timeout: $0.timeout)
         }
         defer { Hades2Mailbox.requestDeadline = nil }
         if request.command.hasPrefix("core.save."), let saves {
@@ -344,7 +334,7 @@ final class Hades2Worker: WorkerAdapter {
                 case .waiting, .observed: throw WorkerFailure.invalid("Already connected")
                 case .restartRequired(let owner):
                     guard target.lifetime.replaces(owner) else {
-                        throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+                        throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
                     }
                     session = nil
                 case nil: break
@@ -378,7 +368,7 @@ final class Hades2Worker: WorkerAdapter {
                     guard target.lifetime.replaces(owner) else {
                         previous = nil
                         errorState = profiles.observation()
-                        throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+                        throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
                     }
                     session = nil
                 }
@@ -443,7 +433,7 @@ final class Hades2Worker: WorkerAdapter {
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                                 diagnostic: "Connect provider is unavailable in this diagnostic fixture.")
         case .disconnect where session != nil:
-            guard let last = latest else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
+            guard let last = latest else { throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired") }
             try retire()
             profiles?.runtimeDirty = true
             if last.connectionLost || last.tainted { session = .restartRequired(last.owner) }

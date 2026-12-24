@@ -8,7 +8,7 @@ final class FakeRoute: DeadCellsLiveRoute {
 
     private func exchange(_ object: [String: Any]) -> [String: Any] {
         if fenced {
-            return ["failure": ["code": "outcome_unknown", "presentation": "deadcells.live.unknownOutcome"]]
+            return ["failure": ["code": "outcome_unknown", "presentation": "host.backend.error.targetOutcomeUnknown"]]
         }
         let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         print(String(decoding: data, as: UTF8.self))
@@ -34,7 +34,7 @@ final class FakeRoute: DeadCellsLiveRoute {
               let observation = DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: receipt.sequence),
               observation.outcome == "-" || observation.outcome == "blocked" else {
             fenced = true
-            throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome")
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
         }
         return .ready(pid: pid, receipt: receipt)
     }
@@ -56,7 +56,7 @@ final class FakeRoute: DeadCellsLiveRoute {
         let text = reply["receipt"] as! String
         guard let receipt = DeadCellsLiveReceipt(text, sequence: sequence) else {
             fenced = true
-            throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome")
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
         }
         let verdict = verdict(receipt)
         // Whatever this worker may settle, a later one must be able to prove.
@@ -79,7 +79,7 @@ final class FakeRoute: DeadCellsLiveRoute {
             throw DeadCellsLiveMismatch(pid: pid, receipt: receipt, failure: failure, stateful: false)
         case .contradicted:
             fenced = true
-            throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome")
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
         }
     }
 
