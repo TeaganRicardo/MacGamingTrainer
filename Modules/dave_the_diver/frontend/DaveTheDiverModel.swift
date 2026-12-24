@@ -82,7 +82,7 @@ final class DaveTheDiverModel: TrainerHostModel {
             switch preparation {
             case "stock", "prepared": return .init(key: "daveTheDiver.status.launchable")
             case "conflict", "repair": return .init(key: "daveTheDiver.status.conflict")
-            case "newer": return .init(key: "daveTheDiver.status.newerPreparation")
+            case "newer": return .init(key: "daveTheDiver.status.newerBackupRecord")
             default: break
             }
         }
@@ -169,6 +169,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     func setupReason(_ command: DaveTheDiverCommand) -> TrainerTextToken? {
         if let issue = unavailableReason(command) { return issue }
         if gameRunning || launching { return .init(key: "daveTheDiver.status.quitFirst") }
+        if preparation == "newer" { return .init(key: "daveTheDiver.error.newerBackupRecord") }
         if preparation == "repair" || preparation == (command == .prepare ? "stock" : "prepared") { return nil }
         return connectionDetailText
     }

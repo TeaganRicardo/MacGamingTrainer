@@ -472,7 +472,7 @@ func verifyCheatCatalog(searchIDs: [String]) {
         model.applyBackendPayload(["connected": false, "liveAvailable": false, "directState": "absent",
                                    "preparation": "newer", "canLaunch": true])
         for command in [DaveTheDiverCommand.prepare, .restore] {
-            precondition(model.setupReason(command)?.key == "daveTheDiver.status.newerPreparation")
+            precondition(model.setupReason(command)?.key == "daveTheDiver.error.newerBackupRecord")
         }
         model.applyBackendPayload(["connected": false, "liveAvailable": false, "directState": "absent",
                                    "preparation": "missing", "canLaunch": false])

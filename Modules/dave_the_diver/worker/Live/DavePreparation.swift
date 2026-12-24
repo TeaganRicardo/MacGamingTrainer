@@ -17,7 +17,7 @@ struct DavePreparation {
     }
 
     static let conflict = WorkerFailure("plugin_conflict", "daveTheDiver.error.pluginConflict")
-    private static let newerRecord = WorkerFailure("newer_format", "daveTheDiver.error.newerPreparation")
+    private static let newerRecord = WorkerFailure("newer_format", "daveTheDiver.error.newerBackupRecord")
     private static let commandTimeoutSeconds: TimeInterval = 30
 
     private let install: SteamBundleInstall
@@ -61,23 +61,29 @@ struct DavePreparation {
         guard let current = try? sha256(of: install.executable) else { return .missing }
 
         let records = records()
-        for (root, record) in records.readable {
-            guard preparedHashes(in: record).contains(current) else { continue }
+        guard records.scannable else { return .newer }
+        let matching = records.readable.filter { preparedHashes(in: $0.1).contains(current) }
+        let proven = matching.filter { installationProof($0.1, current: current, executable: install.executable) != nil }
+        guard proven.count <= 1, !records.opaque || matching.isEmpty || proven.count == 1 else { return .newer }
+        for (root, record) in proven.isEmpty ? matching : proven {
             guard (try? verifyBackup(root: root, record: record)) != nil,
                   let existing = try? entitlements(of: install.executable)
-            else { return .conflict }
+            else { return records.opaque ? .newer : .conflict }
             guard hasRequiredDebugEntitlements(existing) else { return .repair }
             return legacyState == .repair ? .repair : .prepared
         }
 
         if current == originalExecutableSHA256 {
+            // With opaque records this exact original supports a fresh
+            // preparation, but no matching record authorizes Restore.
+            if records.opaque { return .stock }
             switch legacyState {
             case .prepared, .repair: return .repair
             default: return .stock
             }
         }
 
-        if records.newer { return .newer }
+        if records.opaque { return .newer }
         if let existing = try? entitlements(of: install.executable),
            existing["com.apple.security.get-task-allow"] as? Bool == true {
             return .conflict
@@ -88,30 +94,55 @@ struct DavePreparation {
     func prepare(stopped: () throws -> Void) throws {
         try BackendFiles.withLock(at: directory.appendingPathComponent("setup.lock")) {
             try stopped()
-            let records = records()
-            try refuseNewerRecord(records, restoring: false)
-            try restoreLegacyPluginIfNeeded(stopped: stopped)
-
             let current = try sha256(of: install.executable)
-            for (root, var record) in records.readable {
-                guard preparedHashes(in: record).contains(current) else { continue }
+            let records = records()
+            guard records.scannable else { throw Self.newerRecord }
+            let matching = records.readable.filter { preparedHashes(in: $0.1).contains(current) }
+            let proven = matching.filter { installationProof($0.1, current: current, executable: install.executable) != nil }
+            guard proven.count <= 1 else { throw Self.newerRecord }
+            let readable = proven.isEmpty ? matching : proven
+            var requiredIdentity: String?
+            if records.opaque {
+                if let (root, record) = readable.first {
+                    // Preflight the first record that will actually be used
+                    // before removing a legacy plug-in, even for stock.
+                    requiredIdentity = installationProof(record, current: current, executable: install.executable)
+                    guard requiredIdentity != nil, (try? verifyBackup(root: root, record: record)) != nil,
+                          (try? entitlements(of: install.executable)["com.apple.security.get-task-allow"] as? Bool) == true
+                    else { throw Self.newerRecord }
+                } else {
+                    guard current == originalExecutableSHA256,
+                          (try? arm64UUID(of: install.executable)) == expectedUUID else { throw Self.newerRecord }
+                }
+            }
+            try restoreLegacyPluginIfNeeded(stopped: stopped)
+            if let requiredIdentity, fileIdentity(at: install.executable) != requiredIdentity {
+                throw WorkerFailure("operation_failed", "daveTheDiver.error.installationUnverified")
+            }
+
+            for (root, var record) in readable {
                 let original = try verifyBackup(root: root, record: record)
                 let existing = try entitlements(of: install.executable)
                 guard existing["com.apple.security.get-task-allow"] as? Bool == true else {
                     throw Self.conflict
                 }
                 if hasRequiredDebugEntitlements(existing) {
+                    if let requiredIdentity, fileIdentity(at: install.executable) != requiredIdentity {
+                        throw WorkerFailure("operation_failed", "daveTheDiver.error.installationUnverified")
+                    }
                     if record.removeValue(forKey: "previous_prepared_sha256") != nil || record["status"] as? String != "prepared" {
                         record["status"] = "prepared"
-                        try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
+                        try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
                     }
                     return
                 }
                 let staged = try stagePrepared(root: root, record: &record, original: original, previousPreparedSHA256: current)
-                try atomicInstall(source: staged, destination: install.executable, expectedCurrent: current, stopped: stopped)
+                let installed = try atomicInstall(source: staged, destination: install.executable, expectedCurrent: current,
+                                                  expectedIdentity: requiredIdentity, stopped: stopped)
+                record["installedIdentity"] = installed
                 record.removeValue(forKey: "previous_prepared_sha256")
                 record["status"] = "prepared"
-                try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
+                try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
                 return
             }
 
@@ -138,38 +169,64 @@ struct DavePreparation {
 
             let details = try runCommand("/usr/bin/codesign", ["-dvvv", install.executable.path], allowed: [0, 1])
             try (details.stdout + details.stderr).write(to: root.appendingPathComponent("original-signature.txt"))
-            try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
+            try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
 
             let staged = try stagePrepared(root: root, record: &record, original: original)
-            try atomicInstall(source: staged, destination: install.executable, expectedCurrent: current, stopped: stopped)
+            let installed = try atomicInstall(source: staged, destination: install.executable, expectedCurrent: current, stopped: stopped)
+            record["installedIdentity"] = installed
             record["status"] = "prepared"
-            try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
+            try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
         }
     }
 
     func restore(stopped: () throws -> Void) throws {
         try BackendFiles.withLock(at: directory.appendingPathComponent("setup.lock")) {
             try stopped()
-            let records = records()
-            try refuseNewerRecord(records, restoring: true)
-            let hadLegacy = try restoreLegacyPluginIfNeeded(stopped: stopped)
-
             let current = try sha256(of: install.executable)
-            for (root, var record) in records.readable {
+            let records = records()
+            guard records.scannable else { throw Self.newerRecord }
+            let matching = records.readable.filter { preparedHashes(in: $0.1).contains(current) }
+            let proven = matching.filter { installationProof($0.1, current: current, executable: install.executable) != nil }
+            guard proven.count <= 1 else { throw Self.newerRecord }
+            var readable = proven.isEmpty ? records.readable : proven
+            var requiredIdentity: String?
+            if records.opaque {
+                if let original = readable.first(where: { $0.1["original_sha256"] as? String == current }) {
+                    // The installed bytes are already an independently known
+                    // original, but verify its backup before plug-in removal.
+                    guard (try? verifyBackup(root: original.0, record: original.1)) != nil else { throw Self.newerRecord }
+                    readable = [original]
+                } else {
+                    guard proven.count == 1, let (root, record) = proven.first,
+                          (try? verifyBackup(root: root, record: record)) != nil,
+                          let identity = installationProof(record, current: current, executable: install.executable)
+                    else { throw Self.newerRecord }
+                    requiredIdentity = identity
+                    readable = proven
+                }
+            }
+            let hadLegacy = try restoreLegacyPluginIfNeeded(stopped: stopped)
+            if let requiredIdentity, fileIdentity(at: install.executable) != requiredIdentity {
+                throw WorkerFailure("operation_failed", "daveTheDiver.error.installationUnverified")
+            }
+
+            for (root, var record) in readable {
                 if record["original_sha256"] as? String == current { return }
                 guard preparedHashes(in: record).contains(current) else { continue }
                 let original = try verifyBackup(root: root, record: record)
-                try atomicInstall(
+                _ = try atomicInstall(
                     source: original,
                     destination: install.executable,
                     expectedCurrent: current,
+                    expectedIdentity: requiredIdentity,
                     originalSHA256: record["original_sha256"] as? String,
                     originalUUID: record["uuid"] as? String,
                     stopped: stopped
                 )
+                record.removeValue(forKey: "installedIdentity")
                 record.removeValue(forKey: "previous_prepared_sha256")
                 record["status"] = "restored"
-                try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
+                try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
                 return
             }
 
@@ -226,42 +283,69 @@ struct DavePreparation {
         return plist
     }
 
-    /// A newer record may describe any file that no readable record names. Only
-    /// the supported original is known to be untouched, so it can be prepared.
-    private func refuseNewerRecord(_ records: (readable: [(URL, Object)], newer: Bool), restoring: Bool) throws {
-        guard records.newer else { return }
-        let current = try sha256(of: install.executable)
-        if !restoring, current == originalExecutableSHA256 { return }
-        guard records.readable.contains(where: { _, record in
-            preparedHashes(in: record).contains(current)
-                || restoring && record["original_sha256"] as? String == current
-        }) else { throw Self.newerRecord }
+    /// A matching signature hash is not an installation identity: signing
+    /// two originals can yield identical bytes. Record the exact file that
+    /// our own atomic install published, never infer ownership from dates.
+    private func fileIdentity(_ info: stat) -> String? {
+        guard info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return [String(info.st_dev), String(info.st_ino), String(info.st_gen), String(info.st_size),
+                String(info.st_birthtimespec.tv_sec), String(info.st_birthtimespec.tv_nsec),
+                String(info.st_ctimespec.tv_sec), String(info.st_ctimespec.tv_nsec),
+                String(info.st_mtimespec.tv_sec), String(info.st_mtimespec.tv_nsec)].joined(separator: ":")
     }
 
-    /// The records of this game that this version can read, newest first, and
-    /// whether there is one that it cannot.
-    private func records() -> (readable: [(URL, Object)], newer: Bool) {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: backupParent, includingPropertiesForKeys: nil, options: []
-        ) else { return ([], false) }
+    private func fileIdentity(at url: URL) -> String? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        return fileIdentity(info)
+    }
+
+    private func fileIdentity(fd: Int32) -> String? {
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { return nil }
+        return fileIdentity(info)
+    }
+
+    private func installationProof(_ record: Object, current: String, executable: URL) -> String? {
+        guard record["prepared_sha256"] as? String == current,
+              let proof = record["installedIdentity"] as? String,
+              proof == fileIdentity(at: executable) else { return nil }
+        return proof
+    }
+
+    /// Read only records with an unambiguous v1 schema. Unreadable records
+    /// may describe this executable, so retain them and fail closed.
+    private func records() -> (readable: [(URL, Object)], opaque: Bool, scannable: Bool) {
+        let entries: [URL]
+        do {
+            entries = try FileManager.default.contentsOfDirectory(at: backupParent, includingPropertiesForKeys: nil)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return ([], false, true)
+        } catch {
+            return ([], true, false)
+        }
         let sorted = entries
             .filter { $0.lastPathComponent.hasPrefix("signature-") }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         var matched: [(URL, Object)] = []
-        var newer = false
+        var opaque = false
         for root in sorted {
             guard let data = try? Data(contentsOf: root.appendingPathComponent("manifest.json")),
-                  let record = try? BackendFiles.json(data)
-            else { continue }
-            let path = record["game"] as? String
-            // Records from before the field existed are version 1.
-            guard (try? BackendFiles.schemaVersion(record, missing: 1)) == 1 else {
-                newer = newer || path == nil || path == install.bundle.path
+                  (try? TrainerJSON.object(with: data, rejectTrailingCommas: true, uniqueKeys: true,
+                                           number: { _ in NSNumber(value: 0) })) != nil,
+                  let record = try? BackendFiles.json(data),
+                  let path = record["game"] as? String else {
+                opaque = true
                 continue
             }
-            if path == install.bundle.path { matched.append((root, record)) }
+            guard path == install.bundle.path else { continue }
+            guard (try? BackendFiles.schemaVersion(record, missing: 1)) == 1 else {
+                opaque = true
+                continue
+            }
+            matched.append((root, record))
         }
-        return (matched, newer)
+        return (matched, opaque, true)
     }
 
     private func preparedHashes(in record: Object) -> Set<String> {
@@ -323,6 +407,7 @@ struct DavePreparation {
         guard try arm64UUID(of: staged) == recordUUID, hasRequiredDebugEntitlements(verified) else {
             throw Self.conflict
         }
+        record.removeValue(forKey: "installedIdentity")
         record["status"] = "staged"
         record["prepared_sha256"] = try sha256(of: staged)
         if let previousPreparedSHA256 {
@@ -330,7 +415,7 @@ struct DavePreparation {
         } else {
             record.removeValue(forKey: "previous_prepared_sha256")
         }
-        try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
+        try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
         return staged
     }
 
@@ -338,10 +423,11 @@ struct DavePreparation {
         source: URL,
         destination: URL,
         expectedCurrent: String,
+        expectedIdentity: String? = nil,
         originalSHA256: String? = nil,
         originalUUID: String? = nil,
         stopped: () throws -> Void
-    ) throws {
+    ) throws -> String {
         try FileManager.default.createDirectory(at: backupParent, withIntermediateDirectories: true)
         let expectedSource = try sha256(of: source)
         let verificationDir = try makeBackupDirectory(prefix: "verification")
@@ -375,12 +461,26 @@ struct DavePreparation {
         defer { try? handle.close() }
         try handle.synchronize()
 
+        guard fileIdentity(fd: handle.fileDescriptor) != nil else { throw Self.conflict }
         try stopped()
         guard try sha256(of: destination) == expectedCurrent else { throw Self.conflict }
+        if let expectedIdentity, fileIdentity(at: destination) != expectedIdentity {
+            throw WorkerFailure("operation_failed", "daveTheDiver.error.installationUnverified",
+                                diagnostic: "Installed file identity changed during the operation; original backup retained.")
+        }
         guard rename(staged.path, destination.path) == 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
         }
         BackendFiles.syncDirectory(parentDir)
+        // The still-open descriptor belongs to the file just installed.
+        // Do not report success or record false proof if the path no longer
+        // identifies it. The staged record and original backup remain.
+        guard let installed = fileIdentity(fd: handle.fileDescriptor),
+              fileIdentity(at: destination) == installed else {
+            throw WorkerFailure("operation_failed", "daveTheDiver.error.installationUnverified",
+                                diagnostic: "Installed file could not be verified after replacement; original backup retained.")
+        }
+        return installed
     }
 
     private func makeBackupDirectory(prefix: String) throws -> URL {
@@ -398,9 +498,10 @@ struct DavePreparation {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
-    private func writeJSON(_ value: Object, to url: URL) throws {
+    private func writeRecord(_ record: inout Object, to url: URL) throws {
+        record["schemaVersion"] = 1
         let data = try JSONSerialization.data(
-            withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            withJSONObject: record, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         )
         try BackendFiles.write(data, to: url)
     }
