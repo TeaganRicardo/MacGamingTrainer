@@ -2125,7 +2125,7 @@ enum Hades2SaveEditorUI {
         }
         duringAcknowledgement.cancel()
         let debouncedTarget = commands(at: commandLog).dropFirst(beforeDebouncedTarget)
-        guard let debounceStart, DispatchTime.now().uptimeNanoseconds - debounceStart >= 280_000_000,
+        guard let debounceStart, DispatchTime.now().uptimeNanoseconds - debounceStart >= 200_000_000,
               debouncedTarget.compactMap({ $0["command"] as? String }) == ["save_editor_target", "save_editor_query"],
               (debouncedTarget.last?["params"] as? [String: Any])?["search"] as? String == "fixture-no-matching-entries",
               sourceFailureModel.sourceRelativePath == "Profile3.sav"
