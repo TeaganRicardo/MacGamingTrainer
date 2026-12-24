@@ -276,6 +276,149 @@ private func checkSceneOwnerTransport(luaBinary: String, fixtureScript: String, 
     print("hades2_scene_owner_transport_swift_ok")
 }
 
+/// Historical connected-settings replay used a Python backend as its oracle.
+/// Restore the distinct durable/one-shot ownership boundary directly against
+/// the existing Swift reconciler and the real resident in disposable Lua.
+private func checkHistoricalDurableReplay(luaBinary: String, fixtureScript: String, runtimeScript: String) throws {
+    func fresh() throws -> LiveLuaPipe {
+        try LiveLuaPipe(luaBinary: luaBinary, fixtureScript: fixtureScript, runtimeScript: runtimeScript)
+    }
+    func replay(_ lua: LiveLuaPipe, desired: [String: Any]) throws -> [String: Any] {
+        let generation = try lua.eval("gen", "return __MacGamingTrainerV1.traitInventoryGeneration")
+        let observed = try lua.observe()
+        let calls = Hades2DesiredReconciler.executableCalls(desired: desired, observed: observed, forceFull: true)
+        let batch = try Hades2LuaCodec.batchSource(calls: calls, generation: generation, acknowledgedRevision: nil)
+        let result = try lua.eval("historical-replay", batch)
+        return try JSONSerialization.jsonObject(with: Data(result.utf8)) as! [String: Any]
+    }
+    func resource(_ observed: [String: Any]) -> Double? {
+        let rows = observed["resources"] as? [[String: Any]] ?? []
+        return Hades2DesiredReconciler.number(rows.first { $0["id"] as? String == "MetaCurrency" }?["count"])
+    }
+
+    let lua = try fresh()
+    var desired = Hades2Preferences.normalize(["infiniteMana": true,
+        "statLocks": ["grasp": 45], "vitalLocks": ["health": ["current": 90, "max": 100]]],
+        Hades2Preferences.versions.upperBound)
+    _ = try replay(lua, desired: desired)
+    let edit = try lua.eval("temporary-resource", """
+        return __MacGamingTrainerV1.json(__MacGamingTrainerV1.dispatch("set_resource", {
+            resource="MetaCurrency", amount=333, requestId="historical-one-shot", includeCatalogs=false
+        }))
+        """)
+    let edited = try JSONSerialization.jsonObject(with: Data(edit.utf8)) as! [String: Any]
+    check(resource(edited) == 333, "original one-shot resource edit missing")
+
+    _ = try lua.eval("hero-absent", "savedHero = CurrentRun.Hero; CurrentRun.Hero = nil; UpdateTimers(0); return 'ok'")
+    let absent = try lua.observe()
+    let capabilities = absent["capabilities"] as? [String: Any] ?? [:]
+    let active = absent["activeFeatures"] as? [String: Any] ?? [:]
+    check(capabilities["setHealth"] as? Bool == false && capabilities["setMana"] as? Bool == false,
+          "missing Hero unexpectedly admits vitals")
+    check(active["infiniteMana"] as? Bool == false, "missing Hero reported active infinite mana")
+    desired["infiniteHealth"] = true
+    let deferred = try replay(lua, desired: desired)
+    check(!Hades2DesiredReconciler.evaluate(desired: desired, after: deferred, executedBatch: true).confirmed,
+          "missing Hero falsely confirms durable effects")
+    _ = try lua.eval("hero-restored", "CurrentRun.Hero = savedHero; UpdateTimers(0); return 'ok'")
+    let restored = try replay(lua, desired: desired)
+    let restoredFeatures = restored["activeFeatures"] as? [String: Any] ?? [:]
+    check(restoredFeatures["infiniteMana"] as? Bool == true && restoredFeatures["infiniteHealth"] as? Bool == true,
+          "durable Hero features failed to reconcile")
+    check(restored["healthLocked"] as? Bool == true, "historical vital lock lost")
+    check(resource(restored) == 333, "same resident lost the unlocked resource edit")
+
+    // A fresh resident must replay only the durable profile's choices. It
+    // starts with its own independently authored resource balance of 100.
+    let next = try fresh()
+    let replayed = try replay(next, desired: desired)
+    let features = replayed["activeFeatures"] as? [String: Any] ?? [:]
+    let stats = replayed["stats"] as? [String: Any] ?? [:]
+    let grasp = stats["grasp"] as? [String: Any] ?? [:]
+    check(features["infiniteMana"] as? Bool == true && features["infiniteHealth"] as? Bool == true,
+          "replacement resident lost durable features")
+    check(replayed["healthLocked"] as? Bool == true && grasp["locked"] as? Bool == true,
+          "replacement resident lost durable locks")
+    check(resource(replayed) == 100, "one-shot unlocked resource edit replayed after replacement")
+    print("hades2_historical_durable_replay_ok")
+}
+
+/// Preserve the historical trait-tray action boundary without reviving its
+/// retired owned-slot driver. The generated Lua is exactly the Worker source.
+private func checkHistoricalTrayHandoff(luaBinary: String, fixtureScript: String, runtimeScript: String) throws {
+    let lua = try LiveLuaPipe(luaBinary: luaBinary, fixtureScript: fixtureScript, runtimeScript: runtimeScript)
+    let generation = try lua.eval("generation", "return __MacGamingTrainerV1.traitInventoryGeneration")
+    let mutation = try Hades2LuaCodec.mutationSource(command: "set_resource",
+        params: ["resource": "MetaCurrency", "amount": 123, "requestId": "historical-tray"],
+        generation: generation, acknowledgedRevision: nil)
+    _ = try lua.eval("open-tray", """
+        ActiveScreens = { TraitTrayScreen = {} }
+        trayCloses = 0
+        thread = function(f,x) f(x) end
+        TraitTrayScreenClose = function()
+          trayCloses = trayCloses + 1
+          ActiveScreens.TraitTrayScreen = nil
+        end
+        return 'ok'
+        """)
+    let closing = try lua.eval("tray-handoff", mutation)
+    let handoff = try JSONSerialization.jsonObject(with: Data(closing.utf8)) as! [String: Any]
+    check(handoff.count == 1 && handoff["__trainerTraitTrayHandoff"] as? String == "closing",
+          "closing a tray must not claim an action receipt")
+    check(try lua.eval("no-write", "return tostring(GameState.Resources.MetaCurrency)") == "100",
+          "handoff modified resource before a fresh admitted request")
+    check(try lua.eval("close-count", "return tostring(trayCloses)") == "1", "tray was not closed once")
+
+    let installed = try lua.eval("after-handoff", mutation)
+    let receipt = try JSONSerialization.jsonObject(with: Data(installed.utf8)) as! [String: Any]
+    let lastAction = receipt["lastAction"] as? [String: Any]
+    check(receipt["requestId"] as? String == "historical-tray" &&
+          receipt["applied"] as? Bool == true && lastAction?["requestId"] as? String == "historical-tray",
+          "fresh action lost its exact receipt")
+    check(try lua.eval("installed", "return tostring(GameState.Resources.MetaCurrency)") == "123",
+          "resource did not apply after tray was closed")
+
+    // A repeated ID must return its old observation, not perform the write
+    // again against a subsequently changed authoritative resource.
+    _ = try lua.eval("external-value", "GameState.Resources.MetaCurrency = 77; return 'ok'")
+    _ = try lua.eval("duplicate", mutation)
+    check(try lua.eval("no-replay", "return tostring(GameState.Resources.MetaCurrency)") == "77",
+          "duplicate tray action performed a second write")
+    check(try lua.eval("close-count", "return tostring(trayCloses)") == "1", "duplicate action closed tray twice")
+    // Combine the old tray and lost-observation stimuli. The receiver
+    // can see a completed action without a usable resource observation.
+    let lostMutation = try Hades2LuaCodec.mutationSource(command: "set_resource",
+        params: ["resource": "MetaCurrency", "amount": 245, "requestId": "historical-lost-view"],
+        generation: generation, acknowledgedRevision: nil)
+    _ = try lua.eval("reopen-tray", "ActiveScreens.TraitTrayScreen = {}; return 'ok'")
+    let nextClosing = try lua.eval("next-handoff", lostMutation)
+    let nextMarker = try JSONSerialization.jsonObject(with: Data(nextClosing.utf8)) as! [String: Any]
+    check(nextMarker["__trainerTraitTrayHandoff"] as? String == "closing", "second tray did not hand off")
+    check(try lua.eval("no-write", "return tostring(GameState.Resources.MetaCurrency)") == "77",
+          "second handoff performed the action")
+    _ = try lua.eval("lost-observation", """
+        local m = __MacGamingTrainerV1
+        local encode = m.encodeObservation
+        m.encodeObservation = function(r)
+          m.encodeObservation = encode
+          return encode({ requestId=r.requestId, actionOutcome=r.actionOutcome, applied=r.applied,
+                          lastAction=r.lastAction, duplicate=r.duplicate, __trainerActionObservationError="lost view" })
+        end
+        return 'ok'
+        """)
+    let partial = try lua.eval("committed-lost-view", lostMutation)
+    let lost = try JSONSerialization.jsonObject(with: Data(partial.utf8)) as! [String: Any]
+    check(lost["__trainerActionObservationError"] as? String == "lost view" && lost["resources"] == nil,
+          "failed observation invented resource readback")
+    check(lost["requestId"] as? String == "historical-lost-view" && lost["applied"] as? Bool == true,
+          "lost observation discarded successful action receipt")
+    let refreshed = try lua.observe()
+    let rows = refreshed["resources"] as? [[String: Any]] ?? []
+    check(Hades2DesiredReconciler.number(rows.first { $0["id"] as? String == "MetaCurrency" }?["count"]) == 245,
+          "explicit refresh did not observe committed action")
+    print("hades2_historical_tray_handoff_ok")
+}
+
 @main
 struct Hades2SceneRecoveryContractMain {
     static func main() throws {
@@ -287,5 +430,7 @@ struct Hades2SceneRecoveryContractMain {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try checkRecoveryContracts(root)
         try checkSceneOwnerTransport(luaBinary: args[1], fixtureScript: args[2], runtimeScript: args[3])
+        try checkHistoricalDurableReplay(luaBinary: args[1], fixtureScript: args[2], runtimeScript: args[3])
+        try checkHistoricalTrayHandoff(luaBinary: args[1], fixtureScript: args[2], runtimeScript: args[3])
     }
 }
