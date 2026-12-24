@@ -259,8 +259,14 @@ private func checkSessionRecovery(args: [String]) throws {
         guard try String(contentsOf: manifest, encoding: .utf8) == "owned" else { fail("wrong manifest") }
         while let line = readLine() {
             let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+            var result: [String: Any] = ["native": true]
+            if request["command"] as? String == "hello" {
+                result["backendVersion"] = "fixture"
+                result["hostProtocolVersion"] = 6
+                result["game"] = ["id": "test"]
+            }
             let reply: [String: Any] = ["type": "result", "id": request["id"]!, "protocolVersion": 6,
-                "moduleProtocolVersion": 5, "gameID": "test", "ok": true, "result": ["native": true]]
+                "moduleProtocolVersion": 5, "gameID": "test", "ok": true, "result": result]
             FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: reply) + Data([10]))
         }
         return
@@ -454,6 +460,7 @@ private func checkSessionRecovery(args: [String]) throws {
         session.send("slow", operation: "slow", timeout: requestTimeout,
                      started: { events.append("start-slow") },
                      completion: { _ in events.append("finish-slow") })
+        if !waitUntil(waitBudget, { events == ["start-slow"] }) { fail("first business request did not start after greeting") }
         session.send("queued", operation: "queued", timeout: requestTimeout,
                      started: { events.append("start-queued") },
                      completion: { _ in events.append("finish-queued") })

@@ -21,6 +21,13 @@ if args.count == 4 && args[2] == "--game" {
         let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
         let id = request["id"] as! String
         let command = request["command"] as! String
+        if command == "hello" {
+            var reply = fixtureEnvelope(id, ok: true)
+            reply["result"] = ["backendVersion": "fixture", "hostProtocolVersion": identity.hostProtocolVersion,
+                               "game": ["id": identity.gameID]]
+            try emit(reply)
+            continue
+        }
         if command == "missing" { continue }
         if command == "mismatch" {
             var wrong = fixtureEnvelope("PRIVATE-request-id", ok: true)

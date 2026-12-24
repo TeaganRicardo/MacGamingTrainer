@@ -29,6 +29,12 @@ apply_staged_calls=0
 failed_replacement=False
 for raw in sys.stdin:
     req=json.loads(raw)
+    if req["command"] == "hello":
+        print(json.dumps({"type": "result", "id": req["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": 5, "gameID": args.game, "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": args.game}}}), flush=True)
+        continue
     command=req.get('command','')
     params=req.get('params',{})
     if args.game == 'receipt-owner':
@@ -181,6 +187,12 @@ import argparse, json, sys, time
 p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.parse_args()
 for raw in sys.stdin:
     req=json.loads(raw)
+    if req["command"] == "hello":
+        print(json.dumps({"type": "result", "id": req["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": 5, "gameID": args.game, "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": args.game}}}), flush=True)
+        continue
     command=req.get('command','')
     params=req.get('params',{})
     if command == 'core.save.delete':
@@ -200,6 +212,12 @@ import argparse, json, sys
 p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.parse_args()
 for raw in sys.stdin:
     req=json.loads(raw)
+    if req["command"] == "hello":
+        print(json.dumps({"type": "result", "id": req["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": 5, "gameID": args.game, "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": args.game}}}), flush=True)
+        continue
     command=req.get('command','')
     if command == 'core.save.list':
         name='old'

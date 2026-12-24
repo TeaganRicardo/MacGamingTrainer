@@ -3,10 +3,44 @@ p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.par
 game=args.game
 if game == 'timeout':
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+greeted = False
 for raw in sys.stdin:
     req=json.loads(raw)
     rid=req.get('id','')
     cmd=req.get('command','')
+    if cmd == 'hello':
+        assert req['params'] == {} and not greeted
+        greeted = True
+        if game == 'hello-exit':
+            sys.exit(7)
+        if game == 'hello-malformed':
+            print('not-json', flush=True)
+            continue
+        greeting = {'backendVersion':'1.0', 'hostProtocolVersion':6,
+                    'game':{'id':game, 'displayName':'Legacy peer'}, 'futureField':{'ignored':True}}
+        if game == 'hello-empty':
+            greeting = {}
+        elif game == 'hello-invalid-version':
+            greeting['hostProtocolVersion'] = '6'
+        elif game == 'hello-body-mismatch':
+            greeting['hostProtocolVersion'] = 7
+        elif game == 'hello-wrong-module':
+            greeting['game']['id'] = 'other'
+        elif game == 'hello-null-game':
+            greeting['game'] = None
+        elif game == 'hello-blank-version':
+            greeting['backendVersion'] = ''
+        elif game == 'hello-refused':
+            print(json.dumps({'type':'result', 'id':rid, 'protocolVersion':6, 'moduleProtocolVersion':1,
+                              'gameID':game, 'ok':False,
+                              'error':{'code':'refused','presentation':'refused'}}), flush=True)
+            continue
+        print(json.dumps({'type':'result', 'id':rid, 'protocolVersion':99 if game == 'mismatch' else 6,
+                          'moduleProtocolVersion':1, 'gameID':game, 'ok':True, 'result':greeting}), flush=True)
+        continue
+    assert greeted, 'business command preceded hello'
+    assert game not in {'hello-empty','hello-invalid-version','hello-body-mismatch','hello-wrong-module',
+                        'hello-null-game','hello-blank-version','hello-refused','mismatch'}, 'sent command after rejected hello'
     if game == 'timeout':
         time.sleep(5)
         continue
@@ -43,25 +77,6 @@ for raw in sys.stdin:
         result = report if game.endswith('flat') else {'connected':False, 'diagnostics':report}
         print(json.dumps({'type':'result', 'id':rid, 'protocolVersion':6, 'moduleProtocolVersion':1,
                           'gameID':game, 'ok':True, 'result':result}), flush=True)
-        continue
-    if game.startswith('hello-'):
-        assert cmd == 'hello' and req['params'] == {}
-        greeting = {'backendVersion':'1.0', 'hostProtocolVersion':6,
-                    'game':{'id':game, 'displayName':'Legacy peer'}, 'futureField':{'ignored':True}}
-        if game == 'hello-empty':
-            greeting = {}
-        elif game == 'hello-invalid-version':
-            greeting['hostProtocolVersion'] = '6'
-        elif game == 'hello-body-mismatch':
-            greeting['hostProtocolVersion'] = 7
-        elif game == 'hello-wrong-module':
-            greeting['game']['id'] = 'other'
-        elif game == 'hello-null-game':
-            greeting['game'] = None
-        elif game == 'hello-blank-version':
-            greeting['backendVersion'] = ''
-        print(json.dumps({'type':'result', 'id':rid, 'protocolVersion':6, 'moduleProtocolVersion':1,
-                          'gameID':game, 'ok':True, 'result':greeting}), flush=True)
         continue
     def reply(reply_id):
         print(json.dumps({

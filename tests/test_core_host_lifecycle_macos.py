@@ -45,6 +45,12 @@ if Path(__file__).with_suffix(".crash").exists():
     sys.exit(7)
 for raw in sys.stdin:
     request = json.loads(raw)
+    if request["command"] == "hello":
+        print(json.dumps({"type": "result", "id": request["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": 1, "gameID": args.game, "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": args.game}}}), flush=True)
+        continue
     if request["command"] == "wait":
         release = Path(request["params"]["release"])
         deadline = time.monotonic() + 5

@@ -16,6 +16,15 @@ from uuid import uuid4
 directory = Path(os.environ['MGT_JSONL_SESSION_V1'])
 with (Path(__file__).parent / 'sessions.jsonl').open('a') as log:
     log.write(json.dumps(str(directory)) + '\n')
+# Every deliberately broken business-receipt fixture first greets correctly;
+# this keeps the framing and unknown-outcome controls aimed at the business write.
+greet = json.loads(sys.stdin.buffer.readline())
+assert greet["command"] == "hello" and greet["params"] == {}
+sys.stdout.buffer.write(json.dumps(dict(type="result", id=greet["id"], protocolVersion=6,
+    moduleProtocolVersion=1, gameID="fixture", ok=True,
+    result={"backendVersion": "fixture", "hostProtocolVersion": 6, "game": {"id": "fixture"}})).encode() + b"\n")
+sys.stdout.buffer.flush()
+
 if Path(__file__).name == 'blocked.py':
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     child = os.fork()
