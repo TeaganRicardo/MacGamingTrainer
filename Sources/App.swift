@@ -108,7 +108,8 @@ private struct WindowTitleBridge: View {
     }
 
     init() {
-        let localization = TrainerLocalizationStore()
+        let localization = TrainerLocalizationStore(
+            defaultLanguage: .preferred(from: Locale.preferredLanguages))
         _localization = StateObject(wrappedValue: localization)
         _owner = StateObject(wrappedValue: ApplicationOwner(TrainerApplicationCoordinator(
             contexts: TrainerGameCatalog.makeContexts(),

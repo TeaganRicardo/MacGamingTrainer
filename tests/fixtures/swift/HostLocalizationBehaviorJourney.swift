@@ -89,6 +89,28 @@ struct LocalizationBehaviorTest {
         defaults.set("fr", forKey: TrainerLocalizationStore.userDefaultsKey)
         let invalidValue = TrainerLocalizationStore(defaults: defaults)
         precondition(invalidValue.language == .zhCN, "invalid preference must fall back to zh-CN")
+        precondition(TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en).language == .en,
+                     "an invalid preference must use the supplied default")
+
+        let expectedLanguages: [([String], TrainerPresentationLanguage)] = [
+            (["en-US"], .en), (["zh-Hans-CN", "en-CN"], .zhCN), (["en-CN", "zh-Hans-CN"], .en),
+            (["zh-Hant-TW"], .zhCN), (["yue-Hant-HK"], .zhCN),
+            (["fr-FR", "zh-Hans-FR", "en-FR"], .zhCN), (["fr-FR"], .en), ([], .en),
+        ]
+        for (identifiers, expected) in expectedLanguages {
+            precondition(TrainerPresentationLanguage.preferred(from: identifiers) == expected,
+                         "\(identifiers) must select \(expected)")
+        }
+
+        // SwiftUI can write a picker's current value back; that is not a choice.
+        let followingDefaults = InMemoryDefaults()
+        let following = TrainerLocalizationStore(defaults: followingDefaults, defaultLanguage: .en)
+        following.language = .en
+        precondition(followingDefaults.string(forKey: TrainerLocalizationStore.userDefaultsKey) == nil,
+                     "rewriting the current language must not save it")
+        following.language = .zhCN
+        precondition(TrainerLocalizationStore(defaults: followingDefaults, defaultLanguage: .en).language == .zhCN,
+                     "a chosen language must win over the default")
 
         var emitted: [TrainerPresentationLanguage] = []
         let subscription = missingValue.$language.sink { emitted.append($0) }
