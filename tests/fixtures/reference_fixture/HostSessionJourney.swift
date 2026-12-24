@@ -16,6 +16,41 @@ if !descriptor.supportsSaveManagement || ReferenceFixtureGameModule.managedBacku
     fail("The reference module must expose both save management and its backup editor")
 }
 
+// The copyable template must demonstrate real, independently observable
+// section owners rather than merely gathering all state in its coordinator.
+do {
+    @MainActor final class Invalidation { var occurred = false }
+    func track<Value>(_ read: () -> Value) -> Invalidation {
+        let probe = Invalidation()
+        _ = withObservationTracking(read) {
+            MainActor.assumeIsolated { probe.occurred = true }
+        }
+        return probe
+    }
+    let values = ReferenceFixtureValues()
+    let feature = ReferenceFixtureFeatureState()
+    let management = ReferenceFixtureManagementState()
+    let numeric = track { values.gold }
+    let desired = track { feature.visible }
+    let profiles = track { management.profiles }
+    feature.observe(true)
+    guard desired.occurred, !numeric.occurred, !profiles.occurred else {
+        fail("Reference desired intent invalidated independent owners")
+    }
+    values.applyObservation(["gold": 12], connected: true)
+    guard numeric.occurred, !profiles.occurred, values.gold == 12 else {
+        fail("Reference observation did not reach only its numeric owner")
+    }
+    management.setProfiles([.init(id: "one", name: "One", updatedAt: "")])
+    let generation = values.editGeneration
+    values.retireObservation()
+    guard profiles.occurred, values.editGeneration != generation, values.gold == nil,
+          management.profiles.map(\.id) == ["one"], feature.visible else {
+        fail("Reference retired observation erased durable/management state")
+    }
+    print("reference_section_ownership_ok")
+}
+
 // Exercise the actual connection card's callbacks without launching a game.
 // The Host chooses placement and state; an optional module launch action is
 // used only when the target is absent and the backend is available.

@@ -1,0 +1,100 @@
+import SwiftUI
+import TrainerCore
+
+@MainActor
+extension DaveTheDiverGameModule {
+    static func workbenchSections(model: DaveTheDiverModel) -> [TrainerWorkbenchSectionItem] {
+        var expandedValues = values
+        expandedValues.onSelect = { model.numericControlsExpanded = true }
+        return [expandedValues, common, fishing, restaurant, farm, items, management]
+    }
+
+    static func workbenchSearch(model: DaveTheDiverModel) -> TrainerWorkbenchSearchCatalog? {
+        TrainerWorkbenchSearchCatalog(
+            query: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 }),
+            management: .init(sectionID: management.id, titleKey: management.titleKey,
+                resultIDPrefix: presentationKeyPrefix + "search.manage.",
+                existingResultIDs: ["saveManagement": "host.saveManagement", "refreshStatus": "host.refreshStatus",
+                    "prepare": "daveTheDiver.manage.prepare", "restore": "daveTheDiver.manage.restore",
+                    "disableAll": "host.disableAll", "shortcuts": "host.shortcutSettings",
+                    "diagnostics": presentationKeyPrefix + "diagnostics.title"],
+                aliasKeysByActionID: ["saveManagement": ["host.save.createBackup", "host.restore",
+                    "daveTheDiver.saves.steam", "daveTheDiver.saves.local"]])
+        ) { query, localization in
+            var searchKeys: [String: [String]] = [:]
+            @MainActor func entry(_ key: String, _ section: TrainerWorkbenchSectionItem, _ icon: TrainerSemanticIcon,
+                                  id: String? = nil, reason: TrainerTextToken? = nil) -> TrainerWorkbenchSearchCatalog.Result {
+                searchKeys[id ?? key] = [key, section.titleKey]
+                return .init(id: id ?? key, title: localization.string(key), detail: localization.string(section.titleKey),
+                      icon: icon, sectionID: section.id, isAvailable: reason == nil, canNavigate: true,
+                      unavailableReason: reason.map { localization.string($0) }, onNavigate: {})
+            }
+            let numeric = DaveValue.allCases.filter { $0 != .gameSpeed }.map { field in
+                entry(field.definition.label.rawKey, values, field.icon,
+                      id: "daveTheDiver.search." + field.rawValue, reason: model.valueReason(field))
+            }
+            @MainActor func toggles(_ definitions: [TrainerCheatDefinition], in section: TrainerWorkbenchSectionItem)
+                -> [TrainerWorkbenchSearchCatalog.Result] {
+                definitions.map {
+                    entry($0.label.rawKey, section, $0.icon, id: "daveTheDiver.search." + $0.id,
+                          reason: model.featureReason($0.id))
+                }
+            }
+            let commonControls = toggles(DaveTheDiverCheats.commonToggles, in: common)
+            let fishingControls = toggles(DaveTheDiverCheats.fishingToggles, in: fishing)
+            let restaurantControls = toggles(DaveTheDiverCheats.restaurantToggles, in: restaurant)
+            let speed = entry(DaveValue.gameSpeed.definition.label.rawKey, common, DaveValue.gameSpeed.icon,
+                              id: "daveTheDiver.search.gameSpeed", reason: model.valueReason(.gameSpeed))
+            let farmControls = DaveTheDiverCheats.farmActions.map {
+                entry($0.label.rawKey, farm, $0.icon, id: "daveTheDiver.search." + $0.id, reason: model.actionReason($0))
+            } + toggles(DaveTheDiverCheats.farmToggles, in: farm)
+            let itemControls = toggles(
+                DaveGain.allCases.map { DaveTheDiverCheats.gainToggles[$0]! } + [DaveTheDiverCheats.keepMaterials], in: items
+            ) + DaveGain.allCases.map {
+                entry($0.rate.label.rawKey, items, $0.rate.icon, id: "daveTheDiver.search." + $0.rateID,
+                      reason: model.featureReason($0.rawValue))
+            } + [entry("daveTheDiver.metric.ownedItems", items, .chest, reason: model.storageReason)]
+            let sceneControls = commonControls + [speed] + fishingControls + restaurantControls
+            let entries = numeric + sceneControls + farmControls + itemControls
+            guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return entries }
+            return TrainerWorkbenchSearch.matches(query, entries: entries) { item in
+                ((searchKeys[item.id] ?? []) + searchAliases(item.id)).flatMap { key in
+                    TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
+                }
+            }
+        }
+    }
+
+    private static func searchAliases(_ id: String) -> [String] {
+        let prefix = "daveTheDiver.search."
+        guard id.hasPrefix(prefix) else { return [] }
+        switch String(id.dropFirst(prefix.count)) {
+        case "gold", "moneyMultiplier":
+            return ["daveTheDiver.search.currency"]
+        case "bei":
+            return ["daveTheDiver.search.currency", "daveTheDiver.search.seaPeople"]
+        case "trust":
+            return ["daveTheDiver.search.seaPeople"]
+        case "research", "hitGrace":
+            return [id]
+        case "drones", "infiniteDrones":
+            return ["daveTheDiver.search.drones"]
+        case "chefFlame", "followers", "stamina", "serving", "likes", "charm", "tips", "otherSales":
+            return [restaurant.titleKey]
+        case "wasabi", "infiniteWasabi":
+            return [restaurant.titleKey, "daveTheDiver.search.condiment"]
+        case "damageMultiplier":
+            return ["daveTheDiver.search.attack"]
+        case "autoHarpoon":
+            return ["daveTheDiver.search.harpoon"]
+        case "freezeFish":
+            return ["daveTheDiver.search.freeze"]
+        case "infiniteItems", "itemCount":
+            return ["daveTheDiver.search.items"]
+        case "perfectCatch":
+            return ["daveTheDiver.search.threeStars"]
+        default:
+            return []
+        }
+    }
+}

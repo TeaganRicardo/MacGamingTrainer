@@ -40,7 +40,7 @@ struct DaveTheDiverItemsSection: View {
 
     private var catalog: DaveItem.Catalog? { try? DaveItem.shipped.get() }
 
-    private var matching: [DaveItem] { catalog?.items.filter { $0.matches(model.itemSearch) } ?? [] }
+    private var matching: [DaveItem] { catalog?.items.filter { $0.matches(model.inventory.search) } ?? [] }
 
     private var selected: DaveItem? { catalog?.items.first { $0.id == selection } }
 
@@ -76,7 +76,7 @@ struct DaveTheDiverItemsSection: View {
         return TrainerResourceEditor(
             title: localization.string("daveTheDiver.metric.ownedItems"),
             icon: DaveTheDiverGameModule.items.icon,
-            search: Bindable(model).itemSearch,
+            search: Bindable(model.inventory).search,
             selection: $selection,
             amount: $drafts.binding(field, default: item.flatMap(model.itemCount).map(String.init) ?? ""),
             sections: sections,

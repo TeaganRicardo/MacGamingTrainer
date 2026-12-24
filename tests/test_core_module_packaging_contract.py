@@ -62,8 +62,8 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
                 "destination": "reference_fixture.en.json",
             },
             {
-                "source": "Modules/reference_fixture/commands.json",
-                "destination": "commands.json",
+                "source": "Modules/reference_fixture/frontend/Presentation/SidebarIcon.icns",
+                "destination": "SidebarIcon.icns",
             },
         ]
         assert normalized["commandContract"] == {
@@ -111,10 +111,22 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
 
         resources = Path(td) / "Reference.app/Contents/Resources"
         assert not stage_project(project, resources).exists()
-        assert (resources / "Modules" / MODULE_ID / "commands.json").read_bytes() == (module / "commands.json").read_bytes()
+        staged_module = resources / "Modules" / MODULE_ID
+        assert (staged_module / "SidebarIcon.icns").read_bytes() == (frontend / "Presentation/SidebarIcon.icns").read_bytes()
+        assert not (staged_module / "commands.json").exists()
         assert not (resources / "Modules" / MODULE_ID / "backend").exists()
 
         original_manifest = manifest_path.read_text()
+        # Retain independent coverage of staging explicitly declared command
+        # metadata without teaching a new module to ship build-time inputs.
+        with_commands = json.loads(original_manifest)
+        with_commands["appResources"].append({"source": "commands.json", "destination": "commands.json"})
+        manifest_path.write_text(json.dumps(with_commands))
+        command_resources = Path(td) / "DeclaredCommandFixture.app/Contents/Resources"
+        assert not stage_project(project, command_resources).exists()
+        assert (command_resources / "Modules" / MODULE_ID / "commands.json").read_bytes() == (module / "commands.json").read_bytes()
+        manifest_path.write_text(original_manifest)
+
         manifest_path.write_text(json.dumps({**json.loads(original_manifest), "steamAppId": "42/invalid"}))
         refused = subprocess.run(
             [sys.executable, str(tools / "validate_game_module.py"), MODULE_ID],

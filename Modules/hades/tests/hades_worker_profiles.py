@@ -1,12 +1,12 @@
 """Check Hades offline profiles/preferences against the pre-migration wire and disk contract."""
 
-from datetime import datetime
-import gzip
-from hashlib import sha256
 import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from profile_contract_helpers import ProfileArchiveComparator, profile_path, profile_request as request
 
 
 # Historical input domains and defaults, independent of the current implementation.
@@ -56,12 +56,14 @@ def check_profile_worker(native, run, records):
     folder = directory / "profiles"
     folder.mkdir(parents=True)
     fixture = Path(__file__).with_name("fixtures") / "hades_profile_contract.json.gz"
-    with gzip.open(fixture, "rt", encoding="utf-8") as source:
-        archived = iter(json.load(source)["batches"])
-    stamps = {}
+    comparator = ProfileArchiveComparator(
+        fixture, directory, run,
+        saved_name=lambda item, reply: item["params"]["name"].strip(),
+    )
+    compare = comparator.compare
 
     def profile(name):
-        return folder / (sha256(name.encode()).hexdigest() + ".json")
+        return profile_path(folder, name)
 
     chord = {"keyCode": 1, "modifiers": 256, "keyLabel": "S"}
     legacy = {"moneyNoDecrease": chord, "fullHealth": chord, "infiniteHealth": dict(chord, keyCode=2)}
@@ -74,47 +76,6 @@ def check_profile_worker(native, run, records):
     for name, fields in rows.items():
         document = {"gameID": "hades", "name": name, "updatedAt": "2026-12-12", **fields}
         profile(name).write_text(json.dumps(document))
-
-    def request(command, name=None, **params):
-        if name is not None:
-            params["name"] = name
-        return {"command": command, "params": params}
-
-    total = 0
-
-    def expand(value):
-        if isinstance(value, list):
-            return [expand(item) for item in value]
-        if not isinstance(value, dict):
-            return value
-        fields = {key: expand(item) for key, item in value.items()}
-        if fields.get("updatedAt") == "$save-time":
-            fields["updatedAt"] = stamps[fields["name"]]
-        return fields
-
-    def compare(*batch):
-        nonlocal total
-        total += len(batch)
-        for n, item in enumerate(batch):
-            item.setdefault("id", str(n))
-        actual = run(*batch)
-        contract = next(archived)
-        for item, reply, vector in zip(batch, actual, contract["replies"], strict=True):
-            if item["command"] == "save_profile" and reply["ok"]:
-                name = item["params"]["name"].strip()
-                stamp = next(row["updatedAt"] for row in reply["result"]["profiles"] if row["name"] == name)
-                assert datetime.fromisoformat(stamp).tzinfo
-                stamps[name] = stamp
-            # Error code, presentation and arguments are stable, not the OS diagnostic.
-            if "error" in reply:
-                reply = {**reply, "error": {key: value for key, value in reply["error"].items() if key != "diagnostic"}}
-            wanted = expand(vector)
-            assert reply == wanted, (item, {key: (reply.get(key), wanted.get(key)) for key in reply.keys() | wanted.keys()
-                                            if reply.get(key) != wanted.get(key)})
-        documents = {path.relative_to(directory).as_posix(): json.loads(path.read_bytes())
-                     for path in directory.rglob("*.json")}
-        assert documents == expand(contract["documents"]), (batch[-1], documents)
-        return actual
 
     replay = request("load_profile", "旧版")
     future_id = profile("Future").stem
@@ -193,7 +154,7 @@ def check_profile_worker(native, run, records):
     assert restarted[0]["result"]["features"]["gameSpeed"]["desired"] == 2
 
     # §10.1: unlike the legacy writer, never clobber unreadable version metadata.
-    assert next(archived, None) is None, "Unexercised profile contract batches"
+    comparator.assert_exhausted()
     preferences = directory / "preferences.json"
     bad = [b"{}", b'{"schemaVersion":0}', b'{"schemaVersion":true}', b'{"schemaVersion":-1}', b'{"schemaVer']
     attempts = []
@@ -211,7 +172,7 @@ def check_profile_worker(native, run, records):
     assert all(not r["ok"] for r in run(*attempts))
     for i, raw in enumerate(bad):
         assert profile(f"Invalid-{i}").read_bytes() == raw
-    print(f"Hades Swift profiles and preferences: {total} worker replies and persisted documents matched the independent contract; "
+    print(f"Hades Swift profiles and preferences: {comparator.total} worker replies and persisted documents matched the independent contract; "
           f"{len(attempts) + len(bad) * len(writes)} unreadable-version requests refused with bytes intact")
 
 
