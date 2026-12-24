@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
@@ -124,6 +125,31 @@ def check_plugin(worker, root):
     assert not run("restore")[0]["ok"] and executable.read_bytes() == prepared_bytes
     backup_bin.write_bytes(stock_bytes)
 
+    # Ambiguous or unreadable version metadata isn't legacy 1. Raw numeric
+    # spellings and both duplicate-key orders must be refused untouched.
+    opaque_record = backup_dir / "manifest.json"
+    exact = opaque_record.read_bytes()
+    encoded = json.dumps(json.loads(exact)).encode()
+    field = b'"schemaVersion": 1'
+    assert encoded.count(field) == 1
+    opaque_records = [
+        encoded.replace(field, b'"schemaVersion": ' + token)
+        for token in (b"1.0", b"1.0000000000000001", b"1e0", b"true", b"null", b"0",
+                      b"18446744073709551616", b'1, "schemaVersion": 2', b'2, "schemaVersion": 1')
+    ] + [b"{malformed", b'{"schemaVersion":2,"futureOwner":"unknown"}']
+    backup_entries = set(backup_dir.parent.iterdir())
+    for opaque in opaque_records:
+        opaque_record.write_bytes(opaque)
+        original_files = {path.name: path.read_bytes() for path in backup_dir.iterdir()}
+        status, prepare, restore = run("status", "prepare", "restore")
+        assert status["result"]["preparation"] == "newer", status
+        assert all(not row["ok"] and row["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
+                   for row in (prepare, restore)), (opaque, prepare, restore)
+        assert opaque_record.read_bytes() == opaque and executable.read_bytes() == prepared_bytes
+        assert set(backup_dir.parent.iterdir()) == backup_entries
+        assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == original_files
+    opaque_record.write_bytes(exact)
+
     # A record from a later version is neither used nor rewritten.
     record_file = backup_dir / "manifest.json"
     written = json.loads(record_file.read_text())
@@ -138,31 +164,150 @@ def check_plugin(worker, root):
     plugin.write_bytes(b"plugin-1")
     newer_status, *refused = run("status", "prepare", "restore")
     assert newer_status["result"]["preparation"] == "newer", newer_status
-    assert all(not reply["ok"] and reply["error"]["presentation"] == "daveTheDiver.error.newerPreparation"
+    assert all(not reply["ok"] and reply["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
                for reply in refused), refused
     assert executable.read_bytes() == prepared_bytes
-    assert settings.read_bytes() == prepared_settings and plugin.exists()
+    assert settings.read_bytes() == prepared_settings and plugin.read_bytes() == b"plugin-1"
+
+    # Neither an inaccessible backup store nor a matching-but-unverified
+    # readable record gives this worker authority to remove a legacy plugin.
+    for blocked, mode in ((record_file, 0o000), (backup_dir.parent, 0o300)):
+        previous_mode = blocked.stat().st_mode & 0o777
+        blocked.chmod(mode)
+        try:
+            refused = run("prepare", "restore")
+            assert all(not row["ok"] and row["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
+                       for row in refused), refused
+        finally:
+            blocked.chmod(previous_mode)
+        assert executable.read_bytes() == prepared_bytes
+        assert settings.read_bytes() == prepared_settings and plugin.read_bytes() == b"plugin-1"
+        assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
+    corrupt = backup_dir.parent / "signature-99999999-invalid-independent-backup"
+    corrupt.mkdir()
+    (corrupt / "manifest.json").write_text(json.dumps(written))
+    (corrupt / backup_bin.name).write_bytes(b"not the original executable")
+    corrupt_kept = {path.name: path.read_bytes() for path in corrupt.iterdir()}
+    try:
+        status, prepare, restore = run("status", "prepare", "restore")
+        assert status["result"]["preparation"] == "newer", status
+        assert executable.read_bytes() == prepared_bytes
+        assert settings.read_bytes() == prepared_settings and plugin.exists(), "legacy plugin changed before refusal"
+        assert plugin.read_bytes() == b"plugin-1" and legacy_backup.read_bytes() == original
+        assert all(not row["ok"] and row["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
+                   for row in (prepare, restore)), (prepare, restore)
+        assert {path.name: path.read_bytes() for path in corrupt.iterdir()} == corrupt_kept
+        assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
+
+        # Even exact stock cannot justify a plug-in mutation when the actual
+        # prepare loop would first select this corrupt record's claimed hash.
+        (corrupt / "manifest.json").write_text(json.dumps({
+            **written, "prepared_sha256": hashlib.sha256(stock_bytes).hexdigest()
+        }))
+        stock_corrupt_kept = {path.name: path.read_bytes() for path in corrupt.iterdir()}
+        executable.write_bytes(stock_bytes)
+        status, prepare, restore = run("status", "prepare", "restore")
+        assert status["result"]["preparation"] == "newer", status
+        assert executable.read_bytes() == stock_bytes
+        assert settings.read_bytes() == prepared_settings and plugin.exists(), "legacy plugin changed on stock before refusal"
+        assert plugin.read_bytes() == b"plugin-1" and legacy_backup.read_bytes() == original
+        assert all(not row["ok"] and row["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
+                   for row in (prepare, restore)), (prepare, restore)
+        assert {path.name: path.read_bytes() for path in corrupt.iterdir()} == stock_corrupt_kept
+        assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
+    finally:
+        shutil.rmtree(corrupt)
+
     settings.write_bytes(original)
     plugin.unlink()
     legacy_backup.unlink()
     # The supported original can be prepared into a new folder, but the later record restores nothing.
     executable.write_bytes(stock_bytes)
     refusal, setup, restored = run("restore", "prepare", "restore")
-    assert refusal["error"]["presentation"] == "daveTheDiver.error.newerPreparation", refusal
+    assert refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
     assert setup["result"]["preparation"] == "prepared" and restored["result"]["preparation"] == "stock"
     assert executable.read_bytes() == stock_bytes
     second, = set(backup_dir.parent.glob("signature-*")) - {backup_dir}
     assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
     shutil.rmtree(second)
+    # Same bytes in a different installed inode are not our installation.
+    setup, = run("prepare")
+    assert setup["ok"], setup
+    replaced, = set(backup_dir.parent.glob("signature-*")) - {backup_dir}
+    assert json.loads((replaced / "manifest.json").read_text())["installedIdentity"]
+    replacement = executable.with_name("same-prepared-image")
+    shutil.copy2(executable, replacement)
+    os.replace(replacement, executable)
+    status, prepare, restore = run("status", "prepare", "restore")
+    assert status["result"]["preparation"] == "newer", status
+    assert all(not row["ok"] and row["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
+               for row in (prepare, restore)), (prepare, restore)
+    assert executable.read_bytes() == prepared_bytes
+    assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
+    # Only synthetic fixture cleanup; the worker did not replace the image.
+    shutil.rmtree(replaced)
+    executable.write_bytes(prepared_bytes)
     # Records from before the field existed still work.
     del written["schemaVersion"]
+    written.pop("installedIdentity", None)
     record_file.write_text(json.dumps(written))
-    executable.write_bytes(prepared_bytes)
     assert run("status")[0]["result"]["preparation"] == "prepared"
+
+    # An original that differs only in its signature is prepared to the same bytes. A matching
+    # hash therefore does not show that this record, not a later one, installed the file.
+    def backups():
+        files = [path for path in backup_dir.parent.rglob("*") if path.is_file()]
+        return {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in files}
+
+    assert run("restore")[0]["ok"] and executable.read_bytes() == stock_bytes
+    subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", target["bundleIdentifier"] + ".resigned",
+                    "--options", "runtime", str(executable)], check=True, capture_output=True)
+    resigned_bytes = executable.read_bytes()
+    assert resigned_bytes != stock_bytes
+    supported = manifest.read_text()
+    declaration["supportedBuild"]["originalExecutableSHA256"] = hashlib.sha256(resigned_bytes).hexdigest()
+    manifest.write_text(json.dumps(declaration))
+    assert run("prepare")[0]["ok"] and executable.read_bytes() == prepared_bytes
+    manifest.write_text(supported)
+    later, = set(backup_dir.parent.glob("signature-*")) - {backup_dir}
+    later_record = later / "manifest.json"
+    later_record.write_text(json.dumps({**json.loads(later_record.read_text()), "schemaVersion": 2}))
+    kept = backups()
+    refusal, setup = run("restore", "prepare")
+    assert not refusal["ok"] and refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
+    assert not setup["ok"] and setup["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", setup
+    assert backups() == kept and executable.read_bytes() == prepared_bytes
+    # Removing an earlier Unity plug-in is also a mutation that the ambiguous
+    # older signature record cannot authorize.
+    legacy_backup.write_bytes(original)
+    settings.write_bytes(prepared_settings)
+    plugin.write_bytes(b"plugin-1")
+    refusal, = run("prepare")
+    assert not refusal["ok"] and refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
+    assert settings.read_bytes() == prepared_settings and plugin.read_bytes() == b"plugin-1"
+    assert legacy_backup.read_bytes() == original and backups() == kept
+    settings.write_bytes(original)
+    plugin.unlink()
+    legacy_backup.unlink()
+
+    # Renaming the opaque record or changing dates cannot prove installation ownership.
+    past, now = 946_684_800, time.time() + 60
+    earlier, latest = "signature-20000101-000000-abcdef", "signature-99991231-235959-abcdef"
+    same_second = backup_dir.name[:26] + "abcdef"
+    for name, changed in ((latest, past), (same_second, past), (earlier, now), ("signature-other", past), (earlier, past)):
+        later = later.rename(later.with_name(name))
+        os.utime(later / "manifest.json", (changed, changed))
+        refusal, = run("restore")
+        assert refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", (name, refusal)
+        assert executable.read_bytes() == prepared_bytes
+    shutil.rmtree(later)  # Synthetic future record cleanup.
+    assert run("restore")[0]["ok"] and executable.read_bytes() == stock_bytes
+    executable.write_bytes(prepared_bytes)
 
     # 3. Restore returns byte-identical original executable and is idempotent.
     restored, repeated = run("restore", "restore")
     assert restored["ok"] and repeated["ok"], (restored, repeated)
+    assert json.loads(record_file.read_text())["schemaVersion"] == 1
     assert restored["result"]["preparation"] == "stock" and repeated["result"]["preparation"] == "stock"
     assert executable.read_bytes() == stock_bytes
 
