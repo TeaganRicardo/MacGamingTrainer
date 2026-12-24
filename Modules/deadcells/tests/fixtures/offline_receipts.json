@@ -111,6 +111,7 @@
   ["live_state", {"error": {"code": "invalid_value", "presentation": "deadcells.error.invalidValue"}, "ok": false}],
   ["live_state", {"error": {"code": "invalid_value", "presentation": "deadcells.error.invalidValue"}, "ok": false}],
   ["live_state", {"error": {"code": "invalid_value", "presentation": "deadcells.error.invalidValue"}, "ok": false}],
+  ["live_observe", {"error": {"code": "invalid_value", "presentation": "deadcells.error.invalidValue"}, "ok": false}],
   ["restore_desired", {"ok": true, "result": {"connected": false, "desiredChanges": {"infiniteHealth": true}}, "targetScope": {"kind": "observation"}}],
   ["live_state", {"ok": true, "result": {"connected": false, "desiredChanges": {}, "live": {"phase": "stopped", "rows": []}}, "targetScope": {"kind": "observation"}}],
   ["set_desired", {"ok": true, "result": {"desiredChanges": {"gameSpeed": 1.5}}, "targetScope": {"kind": "independent"}}],
@@ -118,5 +119,6 @@
   ["restore_desired", {"error": {"code": "invalid_value", "presentation": "deadcells.error.invalidValue"}, "ok": false}],
   ["live_state", {"ok": true, "result": {"connected": false, "desiredChanges": {"gameSpeed": 1.5}, "live": {"phase": "stopped", "rows": []}}, "targetScope": {"kind": "observation"}}],
   ["live_state", {"ok": true, "result": {"connected": false, "desiredChanges": {}, "live": {"phase": "stopped", "rows": []}}, "targetScope": {"kind": "observation"}}],
+  ["live_observe", {"ok": true, "result": {"connected": false, "desiredChanges": {}, "live": {"phase": "stopped", "rows": []}}, "targetScope": {"kind": "observation"}}],
   ["diagnostics", {"ok": true, "result": {"connected": false, "desiredChanges": {}, "diagnostics": {"checks": [{"detail": "deadcells.diagnostics.session.detail", "id": "backend_session", "name": "deadcells.diagnostics.session.name", "ok": true}, {"detail": "deadcells.status.connectionUnavailable", "id": "game_connection", "name": "deadcells.diagnostics.connection.name", "ok": false, "status": "warning"}, {"detail": "deadcells.diagnostics.profileStore.detail", "detailArguments": ["6"], "id": "profile_store", "name": "deadcells.diagnostics.profileStore.name", "ok": true}], "state": {"connected": false, "desired": {"blueprintDropChance": -1, "cellsMultiplier": 1, "damageMultiplier": 1.0, "equipmentDropChance": -1, "extraFoodDropChance": -1, "extraGemDropChance": -1, "freeMovement": false, "gameSpeed": 1.5, "ignoreDoorConditions": false, "infiniteAmmo": false, "infiniteCells": false, "infiniteGold": false, "infiniteHealth": true, "invincible": false, "invisible": false, "movementSpeed": 1.0, "noKnockback": false, "noMalaise": false, "noSkillCooldowns": false, "oneHitKills": false, "rapidFire": false, "revealHidden": false, "stopGameTime": false, "unlimitedFlasks": false, "unlimitedJumps": false}}}}, "targetScope": {"kind": "observation"}}]
 ]

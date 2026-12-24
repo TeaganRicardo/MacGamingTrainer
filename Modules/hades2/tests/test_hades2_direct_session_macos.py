@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -256,6 +257,7 @@ def _compile_fixture(root: Path) -> dict[str, Any]:
 
     manifest["targetApplication"] = {"processName": process_name, "bundleIdentifier": bundle_id}
     manifest["supportedBuild"]["uuid"] = target_uuid
+    manifest["supportedBuild"]["originalExecutableSHA256"] = hashlib.sha256(exe_path.read_bytes()).hexdigest()
     manifest_path = module_dir / "module.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     for table in (MODULE / "frontend/Presentation/Localization").glob("*.json"):
@@ -479,7 +481,23 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         assert ent.get("com.apple.security.cs.disable-library-validation") is True, ent
         assert ent.get("com.apple.security.cs.allow-unsigned-executable-memory") is True, ent
         backup_dir = Path(op["backup"])
-        assert (backup_dir / "manifest.json").is_file() and (backup_dir / "original-signature.txt").is_file()
+        record_file = backup_dir / "manifest.json"
+        assert record_file.is_file() and (backup_dir / "original-signature.txt").is_file()
+
+        # A record from a later version is neither used nor rewritten.
+        written = json.loads(record_file.read_text(encoding="utf-8"))
+        assert written["schemaVersion"] == 1, written
+        newer = json.dumps({**written, "schemaVersion": 2, "later": [1.0]}).encode() + b"\r\n"
+        prepared_bytes = exe_path.read_bytes()
+        record_file.write_bytes(newer)
+        for command in ("prepare", "restore"):
+            row, _ = client.call(command)
+            assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+            assert record_file.read_bytes() == newer and exe_path.read_bytes() == prepared_bytes
+
+        # Records from before the field existed still work.
+        del written["schemaVersion"]
+        record_file.write_text(json.dumps(written), encoding="utf-8")
 
         row, _ = client.call("prepare")
         assert row["ok"] is True and row["result"]["operation"]["already_prepared"] is True, row
@@ -491,6 +509,23 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
 
         row, _ = client.call("restore")
         assert row["ok"] is True and row["result"]["operation"]["already_restored"] is True, row
+
+        # The supported original can be prepared into a new folder, but the later record restores nothing.
+        legacy = record_file.read_bytes()
+        record_file.write_bytes(newer)
+        kept = {path.name: path.read_bytes() for path in backup_dir.iterdir()}
+        row, _ = client.call("restore")
+        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+        assert exe_path.read_bytes() == original_bytes
+        row, _ = client.call("prepare")
+        assert row["ok"] is True, row
+        second = Path(row["result"]["operation"]["backup"])
+        assert second != backup_dir
+        row, _ = client.call("restore")
+        assert row["ok"] is True and exe_path.read_bytes() == original_bytes, row
+        assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
+        shutil.rmtree(second)
+        record_file.write_bytes(legacy)
 
         # Upgrade path: simulate an older prepared signature with get-task-allow only (missing disable-library-validation)
         old_plist = root / "old-prepared.plist"

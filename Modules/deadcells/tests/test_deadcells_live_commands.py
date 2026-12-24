@@ -194,6 +194,8 @@ class Overlay:
         self.waiting_for_profile = False
 
     def handle(self, call):
+        if call["call"] == "launch":
+            return {}
         if call["call"] == "observe":
             if self.no_game:
                 return {"phase": "stopped"}
@@ -775,7 +777,7 @@ def check_workbench_percent_writes(binary, work):
             ("live_apply_preferences", {"pid": 1234, "runId": 12}),
             ("live_set", {"field": "damageMultiplier", "value": 1.5}),
         ):
-            fenced = harness.fail(command, "restart_required", **params)
+            fenced = harness.fail(command, "outcome_unknown", **params)
             assert fenced["calls"] == [], fenced
     finally:
         harness.close()
@@ -801,6 +803,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     check_lost_command_proofs(binary, work)
     check_workbench_percent_writes(binary, work)
 
+    # --- Only a plain live_state may connect ----------------------------------
+    harness = Harness(binary, work)
+    for command, params, attaching in (("live_observe", {}, False), ("live_state", {"readOnly": True}, False),
+                                       ("live_state", {}, True)):
+        call, = harness.ok(command, **params)["calls"]
+        assert call["call"] == "observe" and call["attaching"] is attaching, (command, params, call)
+    harness.fail("live_observe", "invalid_value", readOnly=True)
+    harness.close()
+
     # --- Status, launch and the full payload ---------------------------------
     harness = Harness(binary, work)
     overlay = harness.overlay
@@ -809,6 +820,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     assert stopped["target"] == {"kind": "independent"}
     assert stopped["result"] == {"connected": False, "desired": stopped["result"]["desired"],
                                  "live": {"phase": "stopped", "rows": []}}, stopped
+    # Launch opens the game and never reads or connects to it.
+    assert [call["call"] for call in stopped["calls"]] == ["launch"], stopped
     harness.overlay.no_game = False
     ready = harness.ok("live_state")
     live = ready["result"]["live"]
@@ -971,7 +984,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     unknown = harness.fail("live_apply_preferences", "outcome_unknown", pid=1234, runId=12)
     assert unknown["error"]["presentation"] == "deadcells.live.unknownOutcome"
     overlay.post.clear()
-    harness.fail("live_state", "restart_required")
+    harness.fail("live_state", "outcome_unknown")
     harness.close()
 
     # --- live_disable, encounter, mutations and shop ------------------------
@@ -1065,7 +1078,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     overlay.detail_override[140] = "0"
     harness.fail("live_restock_shop", "outcome_unknown", runId=12, sceneId=35)
     overlay.detail_override.clear()
-    harness.fail("live_state", "restart_required")
+    harness.fail("live_state", "outcome_unknown")
     harness.close()
 
     harness = Harness(binary, work)
@@ -1074,7 +1087,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     overlay.detail_override[113] = "bad"
     harness.fail("live_refresh_shop", "outcome_unknown", runId=12, sceneId=35)
     overlay.detail_override.clear()
-    harness.fail("live_state", "restart_required")
+    harness.fail("live_state", "outcome_unknown")
     harness.close()
 
     # --- Runes, collector and blueprint discovery ---------------------------

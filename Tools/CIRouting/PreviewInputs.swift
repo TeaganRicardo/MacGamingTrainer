@@ -1,9 +1,27 @@
 import Foundation
 
 extension Router {
-    /// The foreground preview is not a new test scope. Route its real input
-    /// graph onto one already-planned macOS lane. Scenario metadata owns the
-    /// game and scripted-peer selection (the fixture does not mount Dave).
+    /// The foreground preview has its own independent hosted check.
+    /// Scenario metadata owns the game and scripted-peer selection.
+    func nativePreviewOnlyPath(_ path: String) -> Bool {
+        path == ".github/workflows/native-speed-preview.yml" || path.hasPrefix("tests/native_speed_preview/")
+    }
+
+    func nativePreviewPlan(base: String) throws -> [String: Any] {
+        guard try nativePreviewAvailable() else {
+            return ["run": false, "reason": "no native speed preview scenarios"]
+        }
+        if env["MGT_CI_FULL"] == "1" { return ["run": true, "reason": "full run"] }
+        let changed: [String]
+        do { changed = try changedPaths(base) }
+        catch {
+            return ["run": true, "reason": "full preview because inputs could not be determined (\(error))"]
+        }
+        let inputs = try nativePreviewInputs(changed)
+        return ["run": !inputs.isEmpty,
+                "reason": inputs.isEmpty ? "no native speed preview inputs" : "changed native speed preview inputs (\(inputs.count))"]
+    }
+
     func nativePreviewAvailable() throws -> Bool {
         let scenarios = root.appendingPathComponent("tests/native_speed_preview/fixture_scenarios.json")
         let exists = FileManager.default.fileExists(atPath: scenarios.path)
@@ -16,7 +34,8 @@ extension Router {
     func nativePreviewInputs(_ paths: [String]) throws -> Set<String> {
         guard try nativePreviewAvailable() else { return [] }
         var exact: Set<String> = [
-            ".github/workflows/native-speed-preview.yml", ".github/workflows/build2-macos.yml",
+            ".github/workflows/native-speed-preview.yml", "Tools/ci_scope.sh",
+            "Tools/CIRouting/main.swift", "Tools/CIRouting/PreviewInputs.swift",
             ".github/actions/macos-python/action.yml", "Tools/python_runtime.json", "Tools/ci_prerequisites/python.sh",
             "app.json", "Info.plist",
             "Tools/BuildSupport/ModuleManifestContract.swift",

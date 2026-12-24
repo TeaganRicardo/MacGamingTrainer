@@ -107,6 +107,9 @@ final class DeadCellsLiveController {
             switch command {
             case "live_launch": return try launch(params, preferences: &preferences)
             case "live_state": return try state(params, preferences: &preferences)
+            case "live_observe":
+                guard params.isEmpty else { throw Self.invalid }
+                return try read(attaching: false, preferences: &preferences)
             case "live_apply_preferences": return try applyPreferences(params, preferences: &preferences)
             case "live_set": return try set(params, preferences: &preferences)
             case "live_disable": return try disable(params, preferences: &preferences)
@@ -223,7 +226,7 @@ final class DeadCellsLiveController {
                            target: ["kind": "process", "pid": Int(pid)])
     }
 
-    private func observeReply(_ read: DeadCellsLiveRead, readOnly: Bool, independent: Bool,
+    private func observeReply(_ read: DeadCellsLiveRead, readOnly: Bool,
                               preferences: inout DeadCellsPreferences) throws -> WorkerReply {
         switch read {
         case .stopped:
@@ -231,7 +234,7 @@ final class DeadCellsLiveController {
             pid = nil
             lastObservedPID = nil
             presenter.reset()
-            return preferences.observation(live: ["phase": "stopped", "rows": []], independent: independent)
+            return preferences.observation(live: ["phase": "stopped", "rows": []])
         case .waiting(let pid):
             if !readOnly && lastObservedPID != pid && !DeadCellsPreferences.isDefault(preferences.desired) {
                 preferences.markPending(true)
@@ -240,8 +243,7 @@ final class DeadCellsLiveController {
             self.pid = pid
             lastObservedPID = pid
             presenter.reset()
-            return preferences.observation(live: ["phase": "waiting", "pid": Int(pid), "rows": []],
-                                           independent: independent)
+            return preferences.observation(live: ["phase": "waiting", "pid": Int(pid), "rows": []])
         case .ready(let pid, let receipt):
             let catalog = try loadCatalog()
             guard var observation = Self.decodeObservation(receipt) else {
@@ -343,16 +345,9 @@ final class DeadCellsLiveController {
     private func launch(_ params: [String: Any], preferences: inout DeadCellsPreferences) throws -> WorkerReply {
         guard params.isEmpty else { throw Self.invalid }
         presenter.reset()
-        let read = try route.observe()
-        switch read {
-        case .stopped:
-            try route.launch()
-            preferences.markPending(!DeadCellsPreferences.isDefault(preferences.desired))
-            return preferences.observation(live: ["phase": "stopped", "rows": []], independent: true)
-        case .waiting, .ready:
-            preferences.markPending(!DeadCellsPreferences.isDefault(preferences.desired))
-            return try observeReply(read, readOnly: false, independent: true, preferences: &preferences)
-        }
+        try route.launch()
+        preferences.markPending(!DeadCellsPreferences.isDefault(preferences.desired))
+        return preferences.observation(live: ["phase": "stopped", "rows": []], independent: true)
     }
 
     private func state(_ params: [String: Any], preferences: inout DeadCellsPreferences) throws -> WorkerReply {
@@ -365,8 +360,12 @@ final class DeadCellsLiveController {
             }
             readOnly = true
         }
-        let read = try route.observe()
-        return try observeReply(read, readOnly: readOnly, independent: false, preferences: &preferences)
+        return try read(attaching: !readOnly, preferences: &preferences)
+    }
+
+    /// A read that may not connect also leaves the settings that wait for a new game alone.
+    private func read(attaching: Bool, preferences: inout DeadCellsPreferences) throws -> WorkerReply {
+        try observeReply(route.observe(attaching: attaching), readOnly: !attaching, preferences: &preferences)
     }
 
     private func applyPreferences(_ params: [String: Any], preferences: inout DeadCellsPreferences) throws -> WorkerReply {

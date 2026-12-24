@@ -19,8 +19,8 @@ typedef struct {
 } MailboxLease;
 #include "MailboxConsumer.h"
 
-enum { NOT_IN_RUN = -1100, UNSUPPORTED = -1101, MALFORMED = -1102, INVALID_VALUE = -1103,
-       LAYOUT_MISMATCH = -1104, WRITE_UNCONFIRMED = -1105, NOT_STARTED = -1106 };
+enum { NOT_IN_RUN = -1100, MALFORMED = -1102, LAYOUT_MISMATCH = -1104, WRITE_UNCONFIRMED = -1105,
+       NOT_STARTED = -1106 };
 static int32_t money = 606, cells = 1, curse = 3, stopped, invincible, infinite_gold, generation;
 static int32_t healings = 2, cells_multiplier = 1, ammo_current = 7;
 static int32_t game_speed = 100, movement_speed = 100, damage_multiplier = 100;
@@ -32,7 +32,7 @@ static int installed;
 static int present(const char *name) { return access(name, F_OK) == 0; }
 static int mgtMailboxIsReady(void) { return installed; }
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
-    return (status <= NOT_IN_RUN && status >= LAYOUT_MISMATCH) || status == NOT_STARTED;
+    return status == NOT_IN_RUN || status == MALFORMED || status == LAYOUT_MISMATCH || status == NOT_STARTED;
 }
 static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status, const unsigned char *result, size_t length) {
     return outcome == MGT_MAILBOX_SUCCESS && status == 0 && result != NULL && length > 0;
@@ -86,13 +86,13 @@ static int refused(MailboxLease *lease, const MGTMailboxRequest *request, const 
     int status = 0;
     int32_t op = header[1], value = header[2], target = header[4];
     if (header[0] <= 0 || (uint64_t)header[0] != request->sequence || length < 20) status = MALFORMED;
-    else if (!supported_operation(op)) status = UNSUPPORTED;
-    else if (op == 1 && (value < 0 || value > 99999999)) status = INVALID_VALUE;
-    else if ((op == 2 || op == 10) && (value < 0 || value > 99999)) status = INVALID_VALUE;
-    else if (op == 11 && (value < 0 || value > 50000)) status = INVALID_VALUE;
-    else if (op == 12 && (value < 0 || value > 60480000)) status = INVALID_VALUE;
-    else if ((op == 13 || op == 125 || op == 136) && (value < 0 || value > 1)) status = INVALID_VALUE;
-    else if (op == 171 && (value < 0 || value > 12 || target != 2)) status = INVALID_VALUE;
+    else if (!supported_operation(op)) status = MALFORMED;
+    else if (op == 1 && (value < 0 || value > 99999999)) status = MALFORMED;
+    else if ((op == 2 || op == 10) && (value < 0 || value > 99999)) status = MALFORMED;
+    else if (op == 11 && (value < 0 || value > 50000)) status = MALFORMED;
+    else if (op == 12 && (value < 0 || value > 60480000)) status = MALFORMED;
+    else if ((op == 13 || op == 125 || op == 136) && (value < 0 || value > 1)) status = MALFORMED;
+    else if (op == 171 && (value < 0 || value > 12 || target != 2)) status = MALFORMED;
     else if (op != 142 && op != 171 && target != 0) status = MALFORMED;
     else if (op == 171 && length != 20) status = MALFORMED;
     else if ((op == 111 || op == 112) && length != 20) status = MALFORMED;
