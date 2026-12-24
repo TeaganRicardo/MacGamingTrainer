@@ -1169,7 +1169,10 @@ final class Hades2SnapshotReader {
 
     struct InitialStatus {
         let deadline: ContinuousClock.Instant
+        /// Before each request: the lease is held and the deadline has not passed.
         let requireLease: () throws -> Void
+        /// After the reply: the lease is held. The game has already run the status.
+        let requireOwner: () throws -> Void
     }
 
     private func snapshot(_ first: Data, catalogGeneration: String?, initial: InitialStatus? = nil) throws -> Object {
@@ -1246,7 +1249,7 @@ final class Hades2SnapshotReader {
             let raw = try source.status(acknowledgedRevision: observation.revision)
             crossed = true
             let reply = try accept(decodeSnapshot(raw, initial: initial), initial: initial, statusReceipt: pending)
-            try initial?.requireLease()
+            try initial?.requireOwner()
             try finishStatus(pending)
             return reply
         } catch let failure as WorkerFailure where !crossed && !source.tainted &&
@@ -1520,10 +1523,10 @@ final class Hades2SnapshotReader {
                   (capabilities?["setFeature"] as? NSNumber) === kCFBooleanTrue else { throw unresolved() }
         }
         if let statusReceipt {
-            try initial?.requireLease()
+            try initial?.requireOwner()
             let receipt = state.filter { ["requestId", "actionOutcome", "applied", "lastAction"].contains($0.key) }
             try finishStatus(statusReceipt, outcome: .confirmed, receipt: receipt)
-            try initial?.requireLease()
+            try initial?.requireOwner()
         }
         do {
             // ACK failure takes precedence over the observation diagnostic.

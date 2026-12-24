@@ -128,7 +128,7 @@ struct Hades2Connection {
         }
         var enforceDeadline = true
         // Synchronous journal I/O cannot be preempted. Recheck after it rather
-        // than racing an orphaned task or authorizing a late ACK/publication.
+        // than racing an orphaned task or authorizing a late request.
         func requireCurrent() throws {
             guard current(), !enforceDeadline || now() < deadline else { throw lost }
         }
@@ -172,10 +172,15 @@ struct Hades2Connection {
         }
         try requireExchange()
         let source = try peer.acquire(until: deadline, isCurrent: current)
+        // After a reply, only the process and its lease still matter: a passed
+        // deadline cannot make what the game already ran a definite failure.
+        func requireOwner() throws {
+            guard current(), source.lifetime.same(owner.lifetime) else { throw lost }
+            guard !source.tainted else { throw restart }
+        }
         func requireLease() throws {
             try requireCurrent()
-            guard source.lifetime.same(owner.lifetime) else { throw lost }
-            guard !source.tainted else { throw restart }
+            try requireOwner()
         }
         func discard() throws {
             defer { session.detach() }
@@ -192,15 +197,15 @@ struct Hades2Connection {
             let reader = Hades2SnapshotReader(source: source, text: text, journal: journal, releaseOwner: session.detach)
             let initial = Hades2SnapshotReader.InitialStatus(
                 deadline: enforceDeadline ? deadline : now().advanced(by: .seconds(SelectedWorkerCommand.status.timeout)),
-                requireLease: requireLease
+                requireLease: requireLease, requireOwner: requireOwner
             )
             let reply = try reader.status(initial: initial)
-            try requireLease()
+            try requireOwner()
             try session.observe((), for: owner, verifiedReady: true, retireConfirmed: true)
             guard session.ready else { throw restart }
-            try requireLease()
+            try requireOwner()
             markSourceConnected()
-            try requireLease()
+            try requireOwner()
             // The connection is made. Each later command has its own budget.
             enforceDeadline = false
             return (reader, reply)
