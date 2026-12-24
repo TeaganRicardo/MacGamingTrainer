@@ -57,10 +57,12 @@ struct DaveTheDiverGameModule: TrainerGameModule {
             query: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 }),
             placeholderKey: "daveTheDiver.search.placeholder", emptyLabelKey: "daveTheDiver.search.empty"
         ) { query, localization in
+            var searchKeys: [String: [String]] = [:]
             @MainActor func entry(_ key: String, _ section: TrainerWorkbenchSectionItem, _ icon: TrainerSemanticIcon,
                                   id: String? = nil, reason: TrainerTextToken? = nil) -> TrainerWorkbenchSearchCatalog.Result {
-                .init(id: id ?? key, title: localization.string(key), detail: localization.string(section.titleKey),
-                      icon: icon, sectionID: section.id, isAvailable: reason == nil,
+                searchKeys[id ?? key] = [key, section.titleKey]
+                return .init(id: id ?? key, title: localization.string(key), detail: localization.string(section.titleKey),
+                      icon: icon, sectionID: section.id, isAvailable: reason == nil, canNavigate: true,
                       unavailableReason: reason.map { localization.string($0) }, onNavigate: {
                           if section.id == values.id { model.numericControlsExpanded = true }
                       })
@@ -104,7 +106,9 @@ struct DaveTheDiverGameModule: TrainerGameModule {
             ]
             guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return entries }
             return TrainerWorkbenchSearch.matches(query, entries: entries) { item in
-                [item.title, item.detail] + searchAliases(item.id).map { localization.string($0) }
+                ((searchKeys[item.id] ?? []) + searchAliases(item.id)).flatMap { key in
+                    TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
+                }
             }
         }
     }

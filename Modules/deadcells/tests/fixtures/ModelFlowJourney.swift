@@ -82,6 +82,22 @@ import SwiftUI
             fail("Gold is not found by its English name")
         }
 
+        // Match the authoritative title and section in either language, while
+        // presenting the current locale and keeping detached destinations navigable.
+        for language in TrainerPresentationLanguage.allCases {
+            localization.language = language
+            let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
+            let title = localization.string(DeadCellsWorkbench.gold.titleKey, language: alternate)
+            let detail = localization.string(DeadCellsWorkbench.gold.section.titleKey, language: language)
+            guard let gold = search.search(title + " " + detail, localization).first(where: { $0.id == "deadcells.search.gold" }),
+                  gold.title == localization.string(DeadCellsWorkbench.gold.titleKey),
+                  !gold.isAvailable, gold.canNavigate, gold.unavailableReason == localization.string(model.liveValueUnavailableReason),
+                  search.search("", localization).allSatisfy(\.canNavigate) else {
+                fail("bilingual detached search failed in \(language)")
+            }
+        }
+        localization.language = .en
+
         // Workbench rows stay discoverable and unavailable on the page before launch.
         let offlineIDs = Set(DeadCellsCheats.catalog.definitions.filter {
             $0.kind == .toggle || $0.kind == .value

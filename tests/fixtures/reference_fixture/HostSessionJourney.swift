@@ -945,9 +945,23 @@ let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
     }
     let offlinePercents = results.filter { ["referenceFixture.search.sampleScale", "referenceFixture.search.sampleChance"].contains($0.id) }
     guard offlinePercents.count == 2, offlinePercents.allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }) else { return false }
+    // Disabled destinations stay navigable and bilingual without changing the
+    // displayed locale or issuing a game operation.
+    let originalLanguage = searchLocalization.language
+    for language in TrainerPresentationLanguage.allCases {
+        searchLocalization.language = language
+        let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
+        let key = ReferenceFixtureCheats.gold.label.rawKey
+        let query = searchLocalization.string(key, language: alternate) + " " + searchLocalization.string("referenceFixture.section.values")
+        guard let gold = catalog.search(query, searchLocalization).first(where: { $0.id == "referenceFixture.search.gold" }),
+              gold.title == searchLocalization.string(key), !gold.isAvailable, gold.canNavigate,
+              gold.unavailableReason == model.goldUnavailableReason.map({ searchLocalization.string($0) }),
+              catalog.search("", searchLocalization).allSatisfy(\.canNavigate) else { return false }
+    }
+    searchLocalization.language = originalLanguage
     let edits = results.filter { ["referenceFixture.search.gold", "referenceFixture.search.goldPreset"].contains($0.id) }
     guard edits.count == 2, let reason = model.goldUnavailableReason,
-          edits.allSatisfy({ !$0.isAvailable && $0.unavailableReason == searchLocalization.string(reason) })
+          edits.allSatisfy({ !$0.isAvailable && $0.canNavigate && $0.unavailableReason == searchLocalization.string(reason) })
     else { return false }
     edits.forEach { $0.onNavigate() }
     profilesItem.onNavigate()

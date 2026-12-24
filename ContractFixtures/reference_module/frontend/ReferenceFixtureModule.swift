@@ -33,74 +33,45 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             let values = ReferenceFixtureWorkbenchSection.values
             let common = ReferenceFixtureWorkbenchSection.common
             let management = ReferenceFixtureWorkbenchSection.management
-            // Search destinations share availability with their controls.
-            let goldIssue = model.goldUnavailableReason
-            @MainActor func goldResult(_ id: String, _ title: String, _ section: ReferenceFixtureWorkbenchSection)
-                -> TrainerWorkbenchSearchCatalog.Result {
-                .init(id: "referenceFixture.search." + id, title: localization.string(title),
-                      detail: localization.string(section.titleKey), icon: ReferenceFixtureCheats.gold.icon,
-                      sectionID: section.id, isAvailable: goldIssue == nil,
-                      unavailableReason: goldIssue.map { localization.string($0) }, onNavigate: {})
+            // Search destinations share availability with their controls and retain
+            // their source keys for matching every supported presentation language.
+            var searchKeys: [String: [String]] = [:]
+            @MainActor func entry(_ id: String, _ title: String, _ section: ReferenceFixtureWorkbenchSection,
+                                  _ icon: TrainerSemanticIcon, reason: String? = nil) -> TrainerWorkbenchSearchCatalog.Result {
+                let resultID = "referenceFixture.search." + id
+                searchKeys[resultID] = [title, section.titleKey]
+                return .init(id: resultID, title: localization.string(title), detail: localization.string(section.titleKey),
+                    icon: icon, sectionID: section.id, isAvailable: reason == nil, canNavigate: true,
+                    unavailableReason: reason, onNavigate: {})
             }
+            let goldReason = model.goldUnavailableReason.map { localization.string($0) }
             let valueResults = [
-                goldResult(ReferenceFixtureCheats.gold.id, ReferenceFixtureCheats.gold.label.rawKey, values),
-                TrainerWorkbenchSearchCatalog.Result(
-                    id: "referenceFixture.search.profiles",
-                    title: localization.string("referenceFixture.metric.profiles"),
-                    detail: localization.string(values.titleKey),
-                    icon: TrainerSemanticIcon.Tool.profiles,
-                    sectionID: values.id,
-                    onNavigate: {}
-                ),
+                entry(ReferenceFixtureCheats.gold.id, ReferenceFixtureCheats.gold.label.rawKey, values,
+                      ReferenceFixtureCheats.gold.icon, reason: goldReason),
+                entry("profiles", "referenceFixture.metric.profiles", values, TrainerSemanticIcon.Tool.profiles),
             ]
             let cheatResults = ReferenceFixtureCheats.catalog.definitions(ofKind: .toggle).map { cheat in
-                TrainerWorkbenchSearchCatalog.Result(
-                    id: "referenceFixture.search.\(cheat.id)",
-                    title: cheat.label.resolve(using: localization),
-                    detail: localization.string(common.titleKey),
-                    icon: cheat.icon,
-                    sectionID: common.id,
-                    isAvailable: featureUnavailableReason == nil,
-                    unavailableReason: featureUnavailableReason.map { localization.string($0) },
-                    onNavigate: {}
-                )
+                entry(cheat.id, cheat.label.rawKey, common, cheat.icon,
+                      reason: featureUnavailableReason.map { localization.string($0) })
             }
-            let saveEditorUnavailableKey = model.saveEditorUnavailableKey
             let managementResults = [
-                TrainerWorkbenchSearchCatalog.Result(
-                    id: "referenceFixture.search.saveEditor",
-                    title: localization.string("referenceFixture.saveEditor.title"),
-                    detail: localization.string(management.titleKey),
-                    icon: TrainerSemanticIcon.Tool.saveEditor,
-                    sectionID: management.id,
-                    isAvailable: saveEditorUnavailableKey == nil,
-                    unavailableReason: saveEditorUnavailableKey.map { localization.string($0) },
-                    onNavigate: {}
-                ),
-                TrainerWorkbenchSearchCatalog.Result(
-                    id: "referenceFixture.search.diagnostics",
-                    title: localization.string("referenceFixture.manage.diagnostics"),
-                    detail: localization.string(management.titleKey),
-                    icon: TrainerSemanticIcon.Tool.diagnostics,
-                    sectionID: management.id,
-                    isAvailable: diagnosticsUnavailableKey == nil,
-                    unavailableReason: diagnosticsUnavailableKey.map { localization.string($0) },
-                    // Search reveals the Management entry; the player opens the sheet.
-                    onNavigate: {}
-                ),
+                entry("saveEditor", "referenceFixture.saveEditor.title", management, TrainerSemanticIcon.Tool.saveEditor,
+                      reason: model.saveEditorUnavailableKey.map { localization.string($0) }),
+                entry("diagnostics", "referenceFixture.manage.diagnostics", management, TrainerSemanticIcon.Tool.diagnostics,
+                      reason: diagnosticsUnavailableKey.map { localization.string($0) }),
             ]
-            let preset = goldResult("goldPreset", "referenceFixture.feature.goldPreset", common)
+            let preset = entry("goldPreset", "referenceFixture.feature.goldPreset", common,
+                               ReferenceFixtureCheats.gold.icon, reason: goldReason)
             let percentages = ReferencePercent.allCases.map { field in
-                let reason = model.percentUnavailableReason(field)
-                return TrainerWorkbenchSearchCatalog.Result(id: "referenceFixture.search." + field.definition.id,
-                    title: field.definition.label.resolve(using: localization), detail: localization.string(values.titleKey),
-                    icon: field.definition.icon, sectionID: values.id, isAvailable: reason == nil,
-                    unavailableReason: reason.map { localization.string($0) }, onNavigate: {})
+                entry(field.definition.id, field.definition.label.rawKey, values, field.definition.icon,
+                      reason: model.percentUnavailableReason(field).map { localization.string($0) })
             }
             let results = valueResults + percentages + cheatResults + [preset] + managementResults
             guard !normalized.isEmpty else { return results }
-            return TrainerWorkbenchSearch.matches(normalized, entries: results) {
-                [$0.title, $0.detail]
+            return TrainerWorkbenchSearch.matches(normalized, entries: results) { result in
+                (searchKeys[result.id] ?? []).flatMap { key in
+                    TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
+                }
             }
         }
     }

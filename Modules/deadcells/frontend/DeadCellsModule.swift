@@ -33,23 +33,25 @@ struct DeadCellsGameModule: TrainerGameModule {
         ) { query, localization in
             let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
             let management = DeadCellsWorkbenchSection.management
+            var searchKeys: [String: [String]] = [:]
+            @MainActor func entry(id: String, titleKey: String, detailKey: String, icon: TrainerSemanticIcon,
+                                  sectionID: String, isAvailable: Bool, unavailableReason: String?,
+                                  onNavigate: @escaping @MainActor () -> Void = {}) -> TrainerWorkbenchSearchCatalog.Result {
+                searchKeys[id] = [titleKey, detailKey]
+                return .init(id: id, title: localization.string(titleKey), detail: localization.string(detailKey),
+                    icon: icon, sectionID: sectionID, isAvailable: isAvailable, canNavigate: true,
+                    unavailableReason: unavailableReason, onNavigate: onNavigate)
+            }
             let destinations = DeadCellsWorkbench.all.map { function in
                 let reason = model.workbenchUnavailableReason(function)
-                return TrainerWorkbenchSearchCatalog.Result(
-                    id: "deadcells.search.\(function.id)",
-                    title: localization.string(function.titleKey),
-                    detail: localization.string(function.detailKey ?? function.section.titleKey),
-                    icon: function.icon,
-                    sectionID: function.section.id,
-                    isAvailable: reason == nil,
-                    canNavigate: true,
-                    unavailableReason: reason.map { localization.string($0) },
-                    onNavigate: {
+                return entry(id: "deadcells.search.\(function.id)", titleKey: function.titleKey,
+                    detailKey: function.detailKey ?? function.section.titleKey, icon: function.icon,
+                    sectionID: function.section.id, isAvailable: reason == nil,
+                    unavailableReason: reason.map { localization.string($0) }, onNavigate: {
                         if DeadCellsWorkbench.expandedValues.contains(where: { $0.id == function.id }) {
                             model.settings.numericControlsExpanded = true
                         }
-                    }
-                )
+                    })
             }
             let managementUnavailableKey = model.backendActionUnavailableKey
             // Match the Host Save action: the window may open while other commands are busy.
@@ -61,53 +63,25 @@ struct DeadCellsGameModule: TrainerGameModule {
             } else {
                 nil
             }
+            let managementReason = managementUnavailableKey.map { localization.string($0) }
             let managementResults = [
-                TrainerWorkbenchSearchCatalog.Result(
-                    id: "deadcells.search.workshop",
-                    title: localization.string("deadcells.workshop.title"),
-                    detail: localization.string(management.titleKey),
-                    icon: .workshop,
-                    sectionID: management.id, isAvailable: managementUnavailableKey == nil,
-                    canNavigate: true,
-                    unavailableReason: managementUnavailableKey.map { localization.string($0) },
-                    onNavigate: {}
-                ),
-                TrainerWorkbenchSearchCatalog.Result(
-                    id: "deadcells.search.saveEditor",
-                    title: localization.string("deadcells.saveEditor.title"),
-                    detail: localization.string(management.titleKey),
-                    icon: TrainerSemanticIcon.Tool.saveEditor,
-                    sectionID: management.id, isAvailable: managementUnavailableKey == nil,
-                    canNavigate: true,
-                    unavailableReason: managementUnavailableKey.map { localization.string($0) },
-                    onNavigate: {}
-                ),
-                TrainerWorkbenchSearchCatalog.Result(
-                    id: "deadcells.search.diagnostics",
-                    title: localization.string("deadcells.manage.diagnostics"),
-                    detail: localization.string(management.titleKey),
-                    icon: TrainerSemanticIcon.Tool.diagnostics,
-                    sectionID: management.id,
-                    isAvailable: managementUnavailableKey == nil,
-                    unavailableReason: managementUnavailableKey.map { localization.string($0) },
-                    // Search reveals the Management entry; the player opens the sheet.
-                    onNavigate: {}
-                ),
-                TrainerWorkbenchSearchCatalog.Result(
-                    id: "deadcells.search.saveManagement",
-                    title: localization.string("host.saveManagement"),
-                    detail: localization.string(management.titleKey),
-                    icon: TrainerSemanticIcon.Tool.saveManagement,
-                    sectionID: management.id,
+                entry(id: "deadcells.search.workshop", titleKey: "deadcells.workshop.title", detailKey: management.titleKey,
+                    icon: .workshop, sectionID: management.id, isAvailable: managementUnavailableKey == nil, unavailableReason: managementReason),
+                entry(id: "deadcells.search.saveEditor", titleKey: "deadcells.saveEditor.title", detailKey: management.titleKey,
+                    icon: TrainerSemanticIcon.Tool.saveEditor, sectionID: management.id, isAvailable: managementUnavailableKey == nil, unavailableReason: managementReason),
+                entry(id: "deadcells.search.diagnostics", titleKey: "deadcells.manage.diagnostics", detailKey: management.titleKey,
+                    icon: TrainerSemanticIcon.Tool.diagnostics, sectionID: management.id, isAvailable: managementUnavailableKey == nil, unavailableReason: managementReason),
+                entry(id: "deadcells.search.saveManagement", titleKey: "host.saveManagement", detailKey: management.titleKey,
+                    icon: TrainerSemanticIcon.Tool.saveManagement, sectionID: management.id,
                     isAvailable: saveUnavailableKey == nil && model.canAcceptManagementActionsFromHost,
-                    unavailableReason: saveUnavailableKey.map { localization.string($0) },
-                    onNavigate: {}
-                ),
+                    unavailableReason: saveUnavailableKey.map { localization.string($0) }),
             ]
             let results = destinations + managementResults
             guard !normalized.isEmpty else { return results }
-            return TrainerWorkbenchSearch.matches(normalized, entries: results) {
-                [$0.title, $0.detail]
+            return TrainerWorkbenchSearch.matches(normalized, entries: results) { result in
+                (searchKeys[result.id] ?? []).flatMap { key in
+                    TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
+                }
             }
         }
     }
