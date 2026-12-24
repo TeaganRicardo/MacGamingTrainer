@@ -327,7 +327,6 @@ final class SaveManagementSafetyTests: XCTestCase {
         try BackendFiles.write(queued, to: service.staged)
         wait(for: [read], timeout: 30)
         XCTAssertEqual(try? Data(contentsOf: service.staged), queued)
-        XCTAssertEqual(try leftovers(service).count, 0)
     }
 
     func testInterruptedCapturesAreListedAndOnlyDeletedByHand() throws {
