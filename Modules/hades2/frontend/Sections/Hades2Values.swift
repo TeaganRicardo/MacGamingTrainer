@@ -367,7 +367,7 @@ extension Hades2TrainerModel {
             apply = { self.setMultiplier(id, text: $0) }
         case .gameSpeed:
             current = settings.gameSpeed; range = Self.gameSpeedInputRange
-            available = canEditDesired && settings.featureSupport["gameSpeed"] == true
+            available = speedUnavailableReason == nil
             apply = { self.setGameSpeed($0) }
         case let .gathering(family):
             current = rooms.gatheringProbabilities[family]; range = 0...100; available = canEditDesired
