@@ -114,20 +114,25 @@ def verify_source_keys(paths: list[Path], tables: dict[str, dict[str, dict[str, 
     return len(prefixes)
 
 
-# The resident returns this native display alias as a lookup identity, not authored copy.
-WORKER_GAME_IDENTIFIERS = {"Modules/hades2/worker/Hades2CatalogRules.swift": {"卡戎之井"}}
-
-
-def check_swift_no_cjk(swift_dir: Path, *, root: Path = ROOT, excluded_subdirs: tuple[Path, ...] = (), worker: bool = False) -> None:
+def check_swift_no_cjk(
+    swift_dir: Path,
+    *,
+    root: Path = ROOT,
+    excluded_subdirs: tuple[Path, ...] = (),
+    worker: bool = False,
+    native_identities: dict[str, set[str]] | None = None,
+) -> None:
+    allowed = native_identities or {}
     for path in sorted(swift_dir.rglob("*.swift")):
         if any(path.is_relative_to(excluded) for excluded in excluded_subdirs):
             continue
         # Unlike localization-key checking, Worker text checking also inspects
-        # literals in identifier contexts; only the exact native identity below is exempt.
+        # literals in identifier contexts; only module-declared exact native identities are exempt.
         literals = (m.group().strip('"') for m in SWIFT_TOKENS.finditer(path.read_text(encoding="utf-8"))
                     if not m.group().startswith(("//", "/*"))) if worker else extract_code_literals(path)
+        declared = allowed.get(path.relative_to(swift_dir).as_posix(), set())
         for token in literals:
-            assert not CJK_RE.search(token) or (worker and token in WORKER_GAME_IDENTIFIERS.get(path.relative_to(root).as_posix(), ())), (
+            assert not CJK_RE.search(token) or (worker and token in declared), (
                 f"{path.relative_to(root)} hard-codes player text: {token!r}"
             )
 
@@ -138,6 +143,7 @@ def check_module_localization(
     expected_namespace: str | None = None,
     check_swift_cjk: bool = False,
     allow_term_placeholders: bool = False,
+    worker_native_identities: dict[str, set[str]] | None = None,
     root: Path = ROOT,
 ) -> tuple[str, dict[str, dict[str, dict[str, str]]]]:
     from module_support import load_manifest
@@ -173,7 +179,7 @@ def check_module_localization(
     if check_swift_cjk:
         check_swift_no_cjk(root / manifest.frontend.source_directory, root=root)
     if manifest.requirements.swift_worker:
-        check_swift_no_cjk(module / "worker", root=root, worker=True)
+        check_swift_no_cjk(module / "worker", root=root, worker=True, native_identities=worker_native_identities)
     return namespace, tables
 
 
