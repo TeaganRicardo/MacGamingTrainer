@@ -27,15 +27,23 @@ package struct TrainerObservedDrafts<Field: Hashable>: Equatable {
         }
     }
 
-    /// Opt-in for an observation snapshot which covers every focusable field.
-    /// A missing or empty reading retires that field's draft and logical focus;
-    /// a still-observed focused field keeps its draft across ordinary refreshes.
-    package mutating func observe(_ observed: [Field: String], releasingLostFocus focus: inout Field?) {
+    /// Opt-in for a complete snapshot covering every focusable field.
+    /// An absent key retires its old owner even if native focus has already ended.
+    /// An empty reading releases focus; a still-observed focused field retains
+    /// its draft. Update only changed readings after initial population, so an
+    /// unrelated observation cannot overwrite a disclosure-suspended draft.
+    package mutating func observe(_ observed: [Field: String], previous: [Field: String]? = nil,
+                                  releasingLostFocus focus: inout Field?) {
+        values = values.filter { observed[$0.key] != nil }
         if let field = focus, observed[field]?.isEmpty != false {
             values[field] = observed[field]
             focus = nil
         }
-        observe(observed, focused: focus)
+        for (field, text) in observed where field != focus {
+            if previous?[field] != text || values[field] == nil {
+                values[field] = text
+            }
+        }
     }
 
     /// Updates a single field from an observation when it is not focused (or forced).
@@ -88,9 +96,11 @@ extension View {
         observed: [Field: String],
         releasingLostFocus focus: Binding<Field?>
     ) -> some View {
-        onChange(of: observed, initial: true) { _, next in
+        onChange(of: observed, initial: true) { previous, next in
             var current = focus.wrappedValue
-            drafts.wrappedValue.observe(next, releasingLostFocus: &current)
+            // SwiftUI supplies equal old/new values for the initial callback.
+            drafts.wrappedValue.observe(next, previous: previous == next ? nil : previous,
+                                        releasingLostFocus: &current)
             if focus.wrappedValue != current { focus.wrappedValue = current }
         }
     }

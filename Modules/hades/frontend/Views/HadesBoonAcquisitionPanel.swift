@@ -89,8 +89,8 @@ struct HadesBoonAcquisitionPanel: View {
                     enabled: model.boons.acquisitionSupportsLevel,
                     onCommit: { completion in
                         guard completion.changed else { return completion.text }
-                        guard let level = Int(completion.text), (1...100).contains(level) else {
-                            return completion.rejected(message: text("hades.error.invalidValue"))
+                        guard let level = TrainerCountField.integer(completion.text, bounds: 1...100) else {
+                            return completion.rejected(message: localization.string(TrainerCountField.rejection(1...100)))
                         }
                         return String(level)
                     }
@@ -204,8 +204,8 @@ struct HadesBoonAcquisitionPanel: View {
                         enabled: true,
                         onCommit: { completion in
                             guard completion.changed else { return completion.text }
-                            guard let count = Int(completion.text), (1...100).contains(count) else {
-                                return completion.rejected(message: text("hades.error.invalidValue"))
+                            guard let count = TrainerCountField.integer(completion.text, bounds: 1...100) else {
+                                return completion.rejected(message: localization.string(TrainerCountField.rejection(1...100)))
                             }
                             return String(count)
                         }

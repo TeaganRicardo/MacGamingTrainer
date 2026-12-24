@@ -79,11 +79,6 @@ extension HadesModel {
     var requiresTargetRestart: Bool { backendAccess.requiresTargetRestart }
     var currentLaunch: TrainerTargetObservation { services.targetObservation }
 
-    func showWorkbenchSection(_ section: HadesWorkbenchSection) {
-        if section == .values { values.numericControlsExpanded = true }
-        workbenchSearch = ""
-    }
-
     private var needsGameRestart: Bool {
         backendAccess.requiresTargetRestart || recoveryText != nil || status == "restart_required"
     }

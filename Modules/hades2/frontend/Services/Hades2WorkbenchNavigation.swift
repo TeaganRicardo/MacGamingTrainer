@@ -145,7 +145,7 @@ enum Hades2WorkbenchCatalog {
     }
 
     static let entries: [Hades2WorkbenchEntry] = {
-        var result = orderedShortcutActions.filter { $0 != .increaseGameSpeed }.map { action in
+        var result = orderedShortcutActions.filter { $0 != .increaseGameSpeed && $0 != .disableAll }.map { action in
             Hades2WorkbenchEntry(id: "shortcut.\(action.rawValue)", titleKey: titleKey(for: action),
                                  section: section(for: action), shortcut: action, icon: action.icon)
         }
@@ -180,19 +180,6 @@ enum Hades2WorkbenchCatalog {
             (.rooms, [
                 ("hades2.chaosGate.probability", .percent),
             ]),
-            (.management, [
-                ("host.profile.title", TrainerSemanticIcon.Tool.profiles),
-                ("host.saveEditor.title", TrainerSemanticIcon.Tool.saveEditor),
-                ("host.diagnostics.title", TrainerSemanticIcon.Tool.diagnostics),
-                ("hades2.manage.prepareSigning", .signature),
-                ("hades2.manage.restoreSigning", .undo),
-                ("host.saveManagement", TrainerSemanticIcon.Tool.saveManagement),
-                ("host.shortcutSettings", TrainerSemanticIcon.Tool.shortcuts),
-                ("host.viewLog", TrainerSemanticIcon.Tool.log),
-                ("host.viewLogHistory", TrainerSemanticIcon.Tool.logHistory),
-                ("host.clearCompletedLogs", TrainerSemanticIcon.Tool.clearLogs),
-                ("host.refreshStatus", TrainerSemanticIcon.Tool.refreshStatus),
-            ]),
         ]
         for (section, entries) in other {
             result += entries.map {
@@ -204,8 +191,9 @@ enum Hades2WorkbenchCatalog {
         return result
     }()
 
-    static func matches(_ query: String, resolving labels: (String) -> [String]) -> [Hades2WorkbenchEntry] {
-        TrainerWorkbenchSearch.matches(query, entries: entries) { entry in
+    static func matches(_ query: String, includeAllWhenEmpty: Bool = false, resolving labels: (String) -> [String]) -> [Hades2WorkbenchEntry] {
+        if includeAllWhenEmpty && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return entries }
+        return TrainerWorkbenchSearch.matches(query, entries: entries) { entry in
             entry.searchKeys.flatMap(labels)
         }
     }

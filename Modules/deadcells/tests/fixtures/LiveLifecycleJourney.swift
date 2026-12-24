@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 @main struct Main {
     @MainActor static func main() throws {
@@ -191,8 +192,55 @@ import Foundation
             let nameObserver = session.observeStatus { _, current in
                 if current.busy { requestNames.append(current.operation.key) }
             }
-            model.commitValueEdit(.value("money", 4321))
+            let goldHost = NSHostingView(rootView: DeadCellsValuesSection(model: model)
+                .frame(width: 704).environmentObject(localization).trainerTheme(.standard))
+            let goldWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 704, height: goldHost.fittingSize.height),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+            goldWindow.isReleasedWhenClosed = false
+            goldWindow.contentView = goldHost
+            defer { goldWindow.close() }
+            func goldField(in view: NSView) -> NSTextField? {
+                if let field = view as? NSTextField, field.isEditable,
+                   field.accessibilityIdentifier() == localization.string("deadcells.metric.gold") { return field }
+                return view.subviews.lazy.compactMap { goldField(in: $0) }.first
+            }
+            wait("mounted editable Gold count") {
+                goldHost.layoutSubtreeIfNeeded()
+                return goldField(in: goldHost) != nil
+            }
+            func enterGold(_ draft: String) {
+                let input = goldField(in: goldHost)!
+                precondition(goldWindow.makeFirstResponder(input))
+                let editor = input.currentEditor() as! NSTextView
+                editor.insertText(draft, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+                editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            }
+            let beforeGold = mutations()
+            let previousGoldLanguage = localization.language
+            for (language, expected) in [(TrainerPresentationLanguage.en, "Enter a whole number from 0 to 99999999."),
+                                         (.zhCN, "请输入 0 至 99999999 之间的整数。")] {
+                localization.language = language
+                wait("mounted editable Gold count in \(language)") {
+                    goldHost.layoutSubtreeIfNeeded()
+                    return goldField(in: goldHost) != nil
+                }
+                for invalid in ["４３２１.０", "4321.5", "1e2", "inf", "100000000"] {
+                    enterGold(invalid)
+                    wait("invalid Gold count rejected in \(language)") {
+                        goldField(in: goldHost)?.currentEditor() == nil && !model.busy
+                            && goldField(in: goldHost)?.toolTip == expected
+                    }
+                    precondition(mutations() == beforeGold, "invalid Gold count reached the worker: \(invalid)")
+                }
+            }
+            localization.language = previousGoldLanguage
+            wait("mounted editable Gold count in original language") {
+                goldHost.layoutSubtreeIfNeeded()
+                return goldField(in: goldHost) != nil
+            }
+            enterGold(" ４３２１ ")
             wait("live value edit settles") { !model.busy && model.liveValue("money") == 4321 }
+            precondition(mutations() == beforeGold + 1, "full-width Gold did not dispatch exactly once")
             session.removeStatusObserver(nameObserver)
             precondition(requestNames.contains("deadcells.field.money"), "a value edit lost its name: \(requestNames)")
 
@@ -272,7 +320,7 @@ import Foundation
                     precondition(reason?.key == "host.backend.admission.targetRestartRequired")
                     precondition(model.localMultiplierUnavailableReason(.movementSpeed) == reason)
                     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
-                    let search = DeadCellsGameModule.workbenchSearch(model: model)!
+                    let search = context.resolvedWorkbenchSearch(localization: localization)!
                     let result = search.search("", localization).first { $0.id == "deadcells.search.addScroll" }!
                     precondition(result.canNavigate && !result.isAvailable)
                     precondition(result.unavailableReason == reason.map { localization.string($0) })
@@ -708,7 +756,7 @@ import Foundation
 
         if mode == "clean" {
             let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
-            let search = DeadCellsGameModule.workbenchSearch(model: model)!
+            let search = context.resolvedWorkbenchSearch(localization: localization)!
             let actions: [(String, DeadCellsCommand)] = [
                 ("gearLevel", .liveGearLevel), ("quality", .liveGearQuality),
                 ("setModifier", .liveAffix), ("reforge", .liveReforge),

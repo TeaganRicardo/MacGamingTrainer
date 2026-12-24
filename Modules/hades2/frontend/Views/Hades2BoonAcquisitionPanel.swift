@@ -342,9 +342,8 @@ struct Hades2BoonAcquisitionPanel: View {
                     enabled: model.acquisitionSupportsLevel,
                     onCommit: { value in
                         guard value.changed else { return value.text }
-                        guard let level = Int(value.text.trimmingCharacters(in: .whitespacesAndNewlines)),
-                              (1...999_999).contains(level) else {
-                            return value.rejected(message: text("hades2.acquisition.invalidLevel"))
+                        guard let level = TrainerCountField.integer(value.text, bounds: 1...999_999) else {
+                            return value.rejected(message: localization.string(TrainerCountField.rejection(1...999_999)))
                         }
                         return String(level)
                     }

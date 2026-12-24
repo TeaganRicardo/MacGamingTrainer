@@ -16,7 +16,11 @@ struct DeadCellsGameModule: TrainerGameModule {
     }
 
     static func workbenchSections(model: DeadCellsModel) -> [TrainerWorkbenchSectionItem] {
-        DeadCellsWorkbenchSection.allCases.map(\.item)
+        DeadCellsWorkbenchSection.allCases.map { section in
+            var item = section.item
+            if section == .values { item.onSelect = { model.settings.numericControlsExpanded = true } }
+            return item
+        }
     }
 
     /// Search only navigates. Each result reads the same reason as its
@@ -27,10 +31,11 @@ struct DeadCellsGameModule: TrainerGameModule {
             set: { model.searchQuery = $0 }
         )
         return TrainerWorkbenchSearchCatalog(
-            query: queryBinding
+            query: queryBinding,
+            management: .init(sectionID: DeadCellsWorkbenchSection.management.id,
+                              titleKey: DeadCellsWorkbenchSection.management.titleKey, resultIDPrefix: presentationKeyPrefix + "search.")
         ) { query, localization in
             let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            let management = DeadCellsWorkbenchSection.management
             var searchKeys: [String: [String]] = [:]
             @MainActor func entry(id: String, titleKey: String, detailKey: String, icon: TrainerSemanticIcon,
                                   sectionID: String, isAvailable: Bool, unavailableReason: String?,
@@ -45,36 +50,9 @@ struct DeadCellsGameModule: TrainerGameModule {
                 return entry(id: "deadcells.search.\(function.id)", titleKey: function.titleKey,
                     detailKey: function.detailKey ?? function.section.titleKey, icon: function.icon,
                     sectionID: function.section.id, isAvailable: reason == nil,
-                    unavailableReason: reason.map { localization.string($0) }, onNavigate: {
-                        if DeadCellsWorkbench.expandedValues.contains(where: { $0.id == function.id }) {
-                            model.settings.numericControlsExpanded = true
-                        }
-                    })
+                    unavailableReason: reason.map { localization.string($0) })
             }
-            let managementUnavailableKey = model.backendActionUnavailableKey
-            // Match the Host Save action: the window may open while other commands are busy.
-            let admission = model.admission
-            let saveUnavailableKey: String? = if !admission.backendAvailable {
-                "host.backend.error.unavailable"
-            } else if !admission.protocolCompatible {
-                "host.backend.error.protocolMismatch"
-            } else {
-                nil
-            }
-            let managementReason = managementUnavailableKey.map { localization.string($0) }
-            let managementResults = [
-                entry(id: "deadcells.search.workshop", titleKey: "deadcells.workshop.title", detailKey: management.titleKey,
-                    icon: .workshop, sectionID: management.id, isAvailable: managementUnavailableKey == nil, unavailableReason: managementReason),
-                entry(id: "deadcells.search.saveEditor", titleKey: "host.saveEditor.title", detailKey: management.titleKey,
-                    icon: TrainerSemanticIcon.Tool.saveEditor, sectionID: management.id, isAvailable: managementUnavailableKey == nil, unavailableReason: managementReason),
-                entry(id: "deadcells.search.diagnostics", titleKey: "host.diagnostics.title", detailKey: management.titleKey,
-                    icon: TrainerSemanticIcon.Tool.diagnostics, sectionID: management.id, isAvailable: managementUnavailableKey == nil, unavailableReason: managementReason),
-                entry(id: "deadcells.search.saveManagement", titleKey: "host.saveManagement", detailKey: management.titleKey,
-                    icon: TrainerSemanticIcon.Tool.saveManagement, sectionID: management.id,
-                    isAvailable: saveUnavailableKey == nil && model.canAcceptManagementActionsFromHost,
-                    unavailableReason: saveUnavailableKey.map { localization.string($0) }),
-            ]
-            let results = destinations + managementResults
+            let results = destinations
             guard !normalized.isEmpty else { return results }
             return TrainerWorkbenchSearch.matches(normalized, entries: results) { result in
                 (searchKeys[result.id] ?? []).flatMap { key in
@@ -90,21 +68,25 @@ struct DeadCellsGameModule: TrainerGameModule {
         toolWindows: TrainerToolWindowActions
     ) -> TrainerManagementCatalog? {
         let canStartBackendAction = { model.hostActionsEnabled }
+        let backendReason = { model.backendActionUnavailableKey.map { TrainerTextToken(key: $0) } }
         return TrainerManagementCatalog(
             refresh: .init(
                 .refreshStatus,
                 localization: localization,
+                searchUnavailableReason: backendReason,
                 enabled: canStartBackendAction,
                 action: model.refreshFromHost
             ),
             disableAll: .init(
                 .disableAll,
                 localization: localization,
+                searchUnavailableReason: { model.disableAllUnavailableReason },
                 enabled: { model.disableAllUnavailableReason == nil },
                 action: model.disableAll
             ),
-            profiles: .init(.profiles, localization: localization,
-                enabled: canStartBackendAction
+            profiles: .init(
+                .profiles, localization: localization,
+                searchUnavailableReason: backendReason, enabled: canStartBackendAction
             ) {
                 model.profileSection.isPresented = true
                 model.listProfiles()
@@ -112,12 +94,15 @@ struct DeadCellsGameModule: TrainerGameModule {
             shortcuts: .init(.shortcuts, localization: localization) {
                 model.management.shortcutSettingsPresented = true
             },
-            diagnostics: .init(.diagnostics, localization: localization,
+            diagnostics: .init(
+                .diagnostics, localization: localization,
+                searchUnavailableReason: backendReason,
                 enabled: canStartBackendAction,
                 action: model.openDiagnostics
             ),
-            saveEditor: .init(.saveEditor, localization: localization,
-                enabled: canStartBackendAction
+            saveEditor: .init(
+                .saveEditor, localization: localization,
+                searchUnavailableReason: backendReason, enabled: canStartBackendAction
             ) {
                 toolWindows.open("deadcells-save-editor", localization.string("host.saveEditor.title")) {
                     model.makeSettingsEditor()
@@ -126,8 +111,8 @@ struct DeadCellsGameModule: TrainerGameModule {
             additionalMaintenance: [.init(
                 id: "workshop",
                 title: localization.string("deadcells.workshop.title"),
-                icon: .workshop,
-                enabled: canStartBackendAction
+                icon: .workshop, searchTitleKey: "deadcells.workshop.title",
+                searchUnavailableReason: backendReason, enabled: canStartBackendAction
             ) {
                 toolWindows.open("deadcells-workshop", localization.string("deadcells.workshop.title")) {
                     let export = DeadCellsWorkshopWindowState(model: model)

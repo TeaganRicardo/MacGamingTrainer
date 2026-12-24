@@ -34,7 +34,7 @@ struct DaveTheDiverItemsSection: View {
         .onChange(of: matching.map(\.id), initial: true) { _, visible in
             if !visible.contains(selection) { selection = visible.first ?? "" }
         }
-        .trainerObservedDrafts($drafts, observed: readings, focused: focused)
+        .trainerObservedDrafts($drafts, observed: readings, releasingLostFocus: $focused)
         .trainerResetDrafts($drafts, focus: $focused, on: model.editGeneration, to: readings, preserving: \.durable)
     }
 

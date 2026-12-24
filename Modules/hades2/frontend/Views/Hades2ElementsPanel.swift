@@ -11,7 +11,6 @@ struct Hades2ElementsPanel: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var focusedField: EditField?
     @State private var drafts = TrainerObservedDrafts<EditField>()
-    @State private var elementsInitialized = false
 
     var body: some View {
         TrainerMetricGrid(columns: ElementCount.ids.count) {
@@ -20,15 +19,8 @@ struct Hades2ElementsPanel: View {
             }
         }
         .environment(\.trainerDraftGeneration, model.editGeneration)
-        .onChange(of: model.values.elements, initial: true) { _, values in
-            syncElementInputs(values)
-        }
-        .onChange(of: model.editGeneration) { _, _ in
-            focusedField = nil
-            elementsInitialized = false
-            drafts.reset()
-            syncElementInputs(model.values.elements)
-        }
+        .trainerObservedDrafts($drafts, observed: observedDrafts, releasingLostFocus: $focusedField)
+        .trainerResetDrafts($drafts, focus: $focusedField, on: model.editGeneration, to: observedDrafts)
     }
 
     private func elementLabel(_ element: ElementCount) -> String {
@@ -43,13 +35,11 @@ struct Hades2ElementsPanel: View {
         )
     }
 
-    private func syncElementInputs(_ values: [ElementCount]) {
-        let observed = Dictionary(uniqueKeysWithValues: values.map { element in
-            (EditField.element(element.id), element.count.map { Hades2DraftText.number($0) } ?? "")
+    private var observedDrafts: [EditField: String] {
+        Dictionary(uniqueKeysWithValues: model.values.elements.map { element in
+            (EditField.element(element.id), model.connected
+                ? (element.count.map { Hades2DraftText.number($0) } ?? "") : "")
         })
-        let preservedFocus = focusedField.flatMap { observed[$0] == "" ? nil : $0 }
-        drafts.observe(observed, focused: preservedFocus, force: !elementsInitialized)
-        elementsInitialized = true
     }
 
     private func elementMetric(_ element: ElementCount) -> some View {

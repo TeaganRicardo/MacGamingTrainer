@@ -15,8 +15,10 @@ struct HadesGatheringPanel: View {
     private func text(_ key: String) -> String { localization.string(key) }
 
     private func gain() {
-        guard let value = Double(amount), value.isFinite, value.rounded() == value,
-              value >= 1, value <= 1_000_000 else { model.rejectInvalidValue(); return }
+        guard let value = TrainerCountField.number(amount, bounds: 1...1_000_000, whole: true) else {
+            model.presentFeedback(TrainerCountField.rejection(1...1_000_000), tone: .warning)
+            return
+        }
         model.gainResource(resource, amount: value, target: capturedTarget ?? model.target)
     }
 

@@ -41,6 +41,11 @@ package struct TrainerManagementAction: Identifiable {
     package let id: String
     let title: String
     let icon: TrainerSemanticIcon
+    /// Source keys are optional for old catalogs. Opted-in management search
+    /// can resolve them in every language without deriving identity from copy.
+    let searchTitleKey: String?
+    let searchAliasKeys: [String]
+    private let searchReason: () -> TrainerTextToken?
     // Opt-in for actions whose only temporary restriction is a shared
     // reservation. Menus and perform() always use the live admission check.
     package var actionPause: TrainerActionPause?
@@ -48,22 +53,30 @@ package struct TrainerManagementAction: Identifiable {
     private let handler: () -> Void
 
     package init(id: String, title: String, icon: TrainerSemanticIcon,
+         searchTitleKey: String? = nil, searchAliasKeys: [String] = [],
+         searchUnavailableReason: @escaping () -> TrainerTextToken? = { nil },
          enabled: @escaping () -> Bool = { true }, action: @escaping () -> Void) {
         self.id = id
         self.title = title
         self.icon = icon
+        self.searchTitleKey = searchTitleKey
+        self.searchAliasKeys = searchAliasKeys
+        searchReason = searchUnavailableReason
         availability = enabled
         handler = action
     }
 
     @MainActor
     package init(_ common: Common, localization: TrainerLocalizationStore,
+         searchAliasKeys: [String] = [], searchUnavailableReason: @escaping () -> TrainerTextToken? = { nil },
          enabled: @escaping () -> Bool = { true }, action: @escaping () -> Void) {
         self.init(id: common.rawValue, title: localization.localized(common.titleKey),
-                  icon: common.icon, enabled: enabled, action: action)
+                  icon: common.icon, searchTitleKey: common.titleKey, searchAliasKeys: searchAliasKeys,
+                  searchUnavailableReason: searchUnavailableReason, enabled: enabled, action: action)
     }
 
     var isEnabled: Bool { availability() }
+    var searchUnavailableReason: TrainerTextToken? { searchReason() }
 
     func perform() {
         guard isEnabled else { return }

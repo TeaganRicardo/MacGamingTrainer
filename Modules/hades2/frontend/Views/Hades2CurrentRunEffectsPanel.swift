@@ -3,25 +3,28 @@ import TrainerCore
 
 struct Hades2CurrentRunEffectsPanel: View {
     private enum EditField: Hashable {
-        case traitLevel(String), traitRarity(String), traitRemainingUses
+        case traitLevel(String), traitRarity(String)
     }
 
     let model: Hades2TrainerModel
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var focusedField: EditField?
+    // Level and rarity are explicit Apply drafts, not readback fields.
     @State private var drafts = TrainerObservedDrafts<EditField>()
+    @State private var remainingUsesDrafts = TrainerObservedDrafts<String>()
+    @State private var focusedRemainingUses: String?
     @State private var traitSearch = ""
 
     var body: some View {
         currentRunTraitsPanel.trainerPanel()
         .environment(\.trainerActionPause, model.settingPause)
         .environment(\.trainerDraftGeneration, model.editGeneration)
-        .onChange(of: model.editGeneration) { _, _ in
-            focusedField = nil
-            drafts.reset()
-            syncManagedTraitRemainingUsesInput(force: true)
-        }
+        .trainerResetDrafts($drafts, focus: $focusedField, on: model.editGeneration, to: [:])
+        .trainerObservedDrafts($remainingUsesDrafts, observed: observedRemainingUses,
+                               releasingLostFocus: $focusedRemainingUses)
+        .trainerResetDrafts($remainingUsesDrafts, focus: $focusedRemainingUses,
+                            on: model.editGeneration, to: observedRemainingUses)
     }
 
     private func text(_ key: String) -> String {
@@ -30,10 +33,6 @@ struct Hades2CurrentRunEffectsPanel: View {
 
     private func text(_ key: String, arguments: [String]) -> String {
         localization.string(key, arguments: arguments)
-    }
-
-    private func draft(_ field: EditField) -> Binding<String> {
-        $drafts.binding(field)
     }
 
     private func tracking(_ field: EditField) -> (Bool) -> Void {
@@ -166,23 +165,26 @@ struct Hades2CurrentRunEffectsPanel: View {
         return uses.rounded() == uses ? String(Int(uses)) : String(format: "%.1f", uses)
     }
 
-    private func syncManagedTraitRemainingUsesInput(force: Bool = false) {
-        let next = managedCurrentRunTrait.map(renderedTraitRemainingUses) ?? ""
-        drafts.observe(.traitRemainingUses, value: next, focused: focusedField, force: force)
+    private var observedRemainingUses: [String: String] {
+        guard let trait = managedCurrentRunTrait,
+              filteredCurrentRunTraits.contains(where: { $0.id == trait.id }),
+              trait.hasTemporaryContextualControls else { return [:] }
+        return [trait.id: renderedTraitRemainingUses(trait)]
     }
 
     private func canApplyTraitRemainingUses(_ trait: CurrentRunTrait) -> Bool {
         guard model.canMutateTraits(for: .presentation), trait.canSetRemainingUses,
-              let target = Int(drafts[.traitRemainingUses].trimmingCharacters(in: .whitespacesAndNewlines)),
-              (1...999_999).contains(target) else { return false }
+              let target = TrainerCountField.integer(
+                remainingUsesDrafts[trait.id, default: renderedTraitRemainingUses(trait)], bounds: 1...999_999
+              ) else { return false }
         return trait.remainingUses != Double(target)
     }
 
     private func canApplyTraitLevel(_ trait: CurrentRunTrait) -> Bool {
         guard model.canMutateTraits(for: .presentation), trait.canIncreaseLevel,
-              let target = Int(traitLevelInput(trait).wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines))
+              let target = TrainerCountField.integer(traitLevelInput(trait).wrappedValue, bounds: 1...999_999)
         else { return false }
-        return target > trait.level && target <= 999_999
+        return target > trait.level
     }
 
     private func canApplyTraitRarity(_ trait: CurrentRunTrait) -> Bool {
@@ -249,21 +251,9 @@ struct Hades2CurrentRunEffectsPanel: View {
                 }
             }
         }
-        .onAppear {
-            repairManagedTraitSelection()
-            syncManagedTraitRemainingUsesInput(force: true)
-        }
-        .onChange(of: model.traits.currentRunTraits) { _, _ in
-            repairManagedTraitSelection()
-            syncManagedTraitRemainingUsesInput()
-        }
-        .onChange(of: traitSearch) { _, _ in
-            repairManagedTraitSelection()
-            syncManagedTraitRemainingUsesInput(force: true)
-        }
-        .onChange(of: model.traits.selectedManagedTraitID) { _, _ in
-            syncManagedTraitRemainingUsesInput(force: true)
-        }
+        .onAppear { repairManagedTraitSelection() }
+        .onChange(of: model.traits.currentRunTraits) { _, _ in repairManagedTraitSelection() }
+        .onChange(of: traitSearch) { _, _ in repairManagedTraitSelection() }
     }
 
     private func traitControlHelp(_ trait: CurrentRunTrait?, supported: Bool, reason: String) -> String? {
@@ -288,17 +278,16 @@ struct Hades2CurrentRunEffectsPanel: View {
                         .lineLimit(1)
                     TrainerNumberField(
                         numeric: .count(basis: "remaining trait uses"),
-                        text: draft(.traitRemainingUses),
+                        text: $remainingUsesDrafts.binding(trait.id, default: renderedTraitRemainingUses(trait)),
                         placeholder: "—",
                         accessibilityIdentifier: "hades2.traits.remainingUses",
                         width: theme.inlineFieldWidth,
                         enabled: model.canMutateTraits(for: .presentation) && trait.canSetRemainingUses,
-                        onEditingChanged: tracking(.traitRemainingUses),
+                        onEditingChanged: TrainerTextField.editingTracker($focusedRemainingUses, equals: trait.id),
                         onCommit: { completion in
                             guard completion.changed else { return completion.text }
-                            let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard let uses = Int(raw), (1...999_999).contains(uses) else {
-                                return completion.rejected(message: text("hades2.input.invalid"))
+                            guard let uses = TrainerCountField.integer(completion.text, bounds: 1...999_999) else {
+                                return completion.rejected(message: localization.string(TrainerCountField.rejection(1...999_999)))
                             }
                             return String(uses)
                         }
@@ -312,7 +301,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                     ) {
                         model.setTraitRemainingUses(
                             trait,
-                            targetRemainingUses: drafts[.traitRemainingUses]
+                            targetRemainingUses: remainingUsesDrafts[trait.id, default: renderedTraitRemainingUses(trait)]
                         )
                     }
                 }
@@ -376,9 +365,10 @@ struct Hades2CurrentRunEffectsPanel: View {
                     onEditingChanged: trait.map { tracking(.traitLevel($0.id)) } ?? { _ in },
                     onCommit: { completion in
                         guard completion.changed, let trait else { return completion.text }
-                        let raw = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard let level = Int(raw), level > trait.level, level <= 999_999 else {
-                            return completion.rejected(message: text("hades2.input.invalid"))
+                        guard trait.level < 999_999 else { return completion.rejected(message: text("hades2.input.invalid")) }
+                        let bounds = max(1, trait.level + 1)...999_999
+                        guard let level = TrainerCountField.integer(completion.text, bounds: bounds) else {
+                            return completion.rejected(message: localization.string(TrainerCountField.rejection(bounds)))
                         }
                         return String(level)
                     }

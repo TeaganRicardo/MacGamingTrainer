@@ -138,7 +138,7 @@ extension HadesModel {
               let rarity = boons.selectedAcquisitionRarity else { return false }
         let level: Int
         if trait.supportsLevel {
-            guard let amount = Int(boons.acquisitionLevel), (1...100).contains(amount) else { return false }
+            guard let amount = TrainerCountField.integer(boons.acquisitionLevel, bounds: 1...100) else { return false }
             level = amount
         } else {
             level = 1
@@ -157,7 +157,7 @@ extension HadesModel {
               boons.catalog.contains(where: { $0.id == boons.selectedChaosCurse && $0.kind == "curse" }),
               boons.activateAcquisition(.chaos, confirmationRequired: true),
               let rarity = boons.selectedAcquisitionRarity,
-              let encounters = Int(boons.acquisitionEncounters), (1...100).contains(encounters) else { return false }
+              let encounters = TrainerCountField.integer(boons.acquisitionEncounters, bounds: 1...100) else { return false }
         return sendToHero(
             .addChaosPair(blessing: blessing.id, curse: boons.selectedChaosCurse, rarity: rarity, encounters: encounters),
             target: target, operation: "hades.shortcut.acquireChaosPair", warnIfRunOwned: true, completion: completion

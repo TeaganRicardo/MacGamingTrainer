@@ -71,7 +71,11 @@ struct DaveWorkbenchFixture {
         precondition(DaveTheDiverCheats.commonToggles.map(\.id) == quick)
         precondition(DaveTheDiverCheats.fishingToggles.map(\.id) == fishing)
         precondition(Set(command.prefix(original.count).map(\.rawValue)) == Set(original))
-        let search = DaveTheDiverGameModule.workbenchSearch(model: model)!
+        let management = TrainerManagementGroupSource(changes: services.objectWillChange) {
+            DaveTheDiverGameModule.makeManagementCatalog(model: model, localization: strings, toolWindows: .none)?
+                .resolvingHostDefaults(localization: strings, diagnostics: services.diagnostics).groups ?? []
+        }
+        let search = DaveTheDiverGameModule.resolvedWorkbenchSearch(model: model, management: management)!
         for language in TrainerPresentationLanguage.allCases {
             strings.language = language
             let diagnostic = strings.string("host.diagnostics.title")
@@ -102,14 +106,29 @@ struct DaveWorkbenchFixture {
         commit(.swimSpeed, "2×", invalid: true)
         commit(.stamina, "150%", invalid: true)
         commit(.gold, "598.5", invalid: true)
+        commit(.gold, "598.0", invalid: true)
+        commit(.gold, "598.00000000000000001", invalid: true)
+        commit(.gold, "1e2", invalid: true)
+        commit(.gold, "10000000", invalid: true)
+        commit(.gold, "inf", invalid: true)
         commit(.gold, "150%", invalid: true)
+        let previousCountLanguage = strings.language
+        for (language, expected) in [(TrainerPresentationLanguage.en, "Enter a whole number from 0 to 9999999."),
+                                     (.zhCN, "请输入 0 至 9999999 之间的整数。")] {
+            strings.language = language
+            let input = TrainerTextField.Completion(text: "５９８.５", changed: true)
+            let current = model.editorText(.gold)
+            precondition(model.finishEdit(.gold, generation: model.editGeneration, input: input, localization: strings) == current
+                && input.validationMessage == expected, "Gold count rejection did not explain its bounds in \(language)")
+        }
+        strings.language = previousCountLanguage
         commit(.gold, "777", changed: false)
         mountedValues(model, strings) { window, field in
             for (name, text) in [("damageMultiplier", "175%"), ("stamina", "50"), ("battery", "50%")] {
                 type(text, in: field(name), window: window).doCommand(by: #selector(NSResponder.insertNewline(_:)))
             }
         }
-        commit(.gold, "598")
+        commit(.gold, " ５９８ ")
         commit(.gameSpeed, "112.5%")
         wait("Speed acknowledgement") { model.desiredSpeed == 1.125 && !session.currentStatus.busy }
         precondition(model.heldSpeedShortcut(.increaseGameSpeed) != nil
@@ -198,7 +217,45 @@ struct DaveWorkbenchFixture {
             wait("No field shows \(current)") { field(current) != nil }
             type(text, in: field(current)!, window: window).doCommand(by: #selector(NSResponder.insertNewline(_:)))
         }
-        enter("5000", replacing: "4")
+        // A storage observation can disappear without changing the live
+        // generation (the other store remains observed). Don't preserve an
+        // in-progress item draft or dispatch it when that value is withdrawn.
+        wait("Item amount appeared") { field("4") != nil }
+        let amount = field("4")!
+        let generation = model.editGeneration
+        let retiredEditor = type("1234", in: amount, window: window)
+        model.applyBackendPayload(["items": ["inventory": ["1015001": 7], "ingredients": ["1023001": 12]]])
+        wait("same-owner item observation replaced active draft") {
+            amount.currentEditor() != nil && retiredEditor.string == "1234" && model.itemCounts["inventory"]?["1015001"] == 7
+        }
+        model.applyBackendPayload(["items": ["ingredients": ["1023001": 12]]])
+        wait("item observation loss retained native draft") {
+            amount.currentEditor() == nil && amount.stringValue.isEmpty
+        }
+        precondition(model.editGeneration == generation)
+        retiredEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        model.applyBackendPayload(["items": ["inventory": ["1015001": 4], "ingredients": ["1023001": 12]]])
+        wait("returning item reading did not replace retired draft") {
+            field("4") != nil && field("4")?.currentEditor() == nil
+        }
+        print("dave_item_observation_draft_retired_ok")
+        let item = try! DaveItem.shipped.get().items.first { $0.id == "inventory/1015001" }!
+        let previousItemLanguage = strings.language
+        for (language, expected) in [(TrainerPresentationLanguage.en, "Enter a whole number from 0 to 9999."),
+                                     (.zhCN, "请输入 0 至 9999 之间的整数。")] {
+            strings.language = language
+            for text in ["５.５", "１００００", "inf", "1e2"] {
+                let input = TrainerTextField.Completion(text: text, changed: true)
+                precondition(model.finishItem(item, generation: model.editGeneration, input: input, localization: strings) == "4"
+                    && input.validationMessage == expected, "invalid inventory count was not explained: \(text) in \(language)")
+            }
+            enter("５.５", replacing: "4")
+            wait("Mounted inventory count rejection in \(language)") {
+                field("4")?.currentEditor() == nil && field("4")?.toolTip == expected && !session.currentStatus.busy
+            }
+        }
+        strings.language = previousItemLanguage
+        enter("５０００", replacing: "4")
         wait("Kept count did not replace the draft") { field("99") != nil && !session.currentStatus.busy }
         enter("250%", replacing: "110")
         wait("Gain rate") { model.rate(.itemMultiplier) == 2.5 && !session.currentStatus.busy }

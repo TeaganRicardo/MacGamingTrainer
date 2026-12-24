@@ -59,8 +59,37 @@ import SwiftUI
         // Health, Cells and Gold give the same reason in the page and in search.
         let liveReason = localization.string(model.liveValueUnavailableReason)
         if liveReason == model.liveValueUnavailableReason.key { fail("the module string table did not resolve") }
-        guard let search = DeadCellsGameModule.workbenchSearch(model: model) else { fail("search is missing") }
+        guard let search = context.resolvedWorkbenchSearch(localization: localization) else { fail("search is missing") }
         let results = search.search("", localization)
+        let savedLanguage = localization.language
+        for language in TrainerPresentationLanguage.allCases {
+            localization.language = language
+            let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
+            let actions = context.managementGroups(localization: localization).flatMap(\.actions)
+            let projected = search.search("", localization).filter { $0.sectionID == DeadCellsWorkbenchSection.management.id }
+            precondition(projected.map(\.id) == ["refreshStatus", "saveEditor", "saveManagement", "disableAll", "profiles", "shortcuts",
+                "log", "diagnostics", "logHistory", "clearLogs", "workshop"].map { "deadcells.search." + $0 }, "management result inventory differs")
+            precondition(actions.count == projected.count, "management action omitted or duplicated")
+            for (result, action) in zip(projected, actions) {
+                precondition(result.title == action.title && result.icon == action.icon && result.isAvailable == action.isEnabled
+                      && result.canNavigate && (action.isEnabled || result.unavailableReason?.isEmpty == false) && result.unavailableReason == (action.isEnabled ? nil : action.searchUnavailableReason.map { localization.string($0) }),
+                      "management result differs from its actual action: " + action.id)
+                guard let key = action.searchTitleKey else { preconditionFailure("Missing management source key: " + action.id) }
+                precondition(search.search(localization.string(key, language: alternate), localization).contains { $0.id == result.id },
+                             "alternate-language management search omitted " + action.id)
+            }
+        }
+        localization.language = savedLanguage
+
+        let managementBefore = model.busy
+        for result in results where result.sectionID == DeadCellsWorkbenchSection.management.id {
+            search.query.wrappedValue = result.title
+            search.reveal(result, navigate: { precondition($0 == DeadCellsWorkbenchSection.management.id) })
+            precondition(search.query.wrappedValue.isEmpty)
+        }
+        precondition(model.busy == managementBefore && !model.profileSection.isPresented
+                     && !model.management.diagnosticsPresented && !model.management.shortcutSettingsPresented)
+
         verifyCheatCatalog(searchIDs: results.map(\.id))
         guard DeadCellsCheats.refreshShop.icon != DeadCellsCheats.restockShop.icon,
               DeadCellsCheats.infiniteFlasks.icon != DeadCellsCheats.refillFlasks.icon,
@@ -123,8 +152,17 @@ import SwiftUI
         }
         // Search reveals a value under Expand.
         if model.settings.numericControlsExpanded { fail("Values must start collapsed") }
-        results.first(where: { $0.id == "deadcells.search.brutality" })?.onNavigate()
-        if !model.settings.numericControlsExpanded { fail("search did not expand Values for Brutality") }
+        for id in ["deadcells.search.gold", "deadcells.search.brutality"] {
+            let row = results.first { $0.id == id }!
+            model.searchQuery = "Values"
+            search.reveal(row, navigate: { precondition($0 == DeadCellsWorkbenchSection.values.id) })
+            precondition(model.settings.numericControlsExpanded && model.searchQuery.isEmpty)
+            model.settings.numericControlsExpanded = false
+        }
+        let valuesSection = DeadCellsGameModule.workbenchSections(model: model).first { $0.id == DeadCellsWorkbenchSection.values.id }!
+        model.searchQuery = "Values"
+        search.selectSection(valuesSection, navigate: { precondition($0 == valuesSection.id) })
+        precondition(model.settings.numericControlsExpanded && model.searchQuery.isEmpty)
         model.settings.numericControlsExpanded = false
         // Resolve dynamic keys for every shipped destination in both languages.
         let workbench = DeadCellsWorkbench.self

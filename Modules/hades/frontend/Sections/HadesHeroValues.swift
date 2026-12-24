@@ -164,10 +164,13 @@ extension HadesModel {
                 return reject(.init(key: "hades.input.invalid"))
             }
         }
-        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Double(raw), value.isFinite, range.contains(value),
-              !integer || (Int(raw) != nil && value.rounded() == value) else {
-            return reject(.init(key: "hades.input.invalid"))
+        // Gathering and Chaos probabilities retain their existing percentage
+        // entry contract; all other non-percent numeric edits use Core counts.
+        let parsed = optionalCurrent
+            ? Double(text.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isFinite && range.contains($0) ? $0 : nil }
+            : TrainerCountField.number(text, bounds: range, whole: integer)
+        guard let value = parsed else {
+            return reject(optionalCurrent ? .init(key: "hades.input.invalid") : TrainerCountField.rejection(range, whole: integer))
         }
         if current != value { apply(value) }
         return Self.displayText(value)
