@@ -325,6 +325,11 @@ def check_plugin(worker, root):
         refusal, = run("restore")
         assert refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", (name, refusal)
         assert executable.read_bytes() == prepared_bytes
+    # Its manifest can also be lost. The debug entitlements show that this folder got far enough to install.
+    (later / "manifest.json").unlink()
+    refusal, = run("restore")
+    assert not refusal["ok"] and refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
+    assert executable.read_bytes() == prepared_bytes
     shutil.rmtree(later)  # Synthetic future record cleanup.
 
     # With no opaque record, a refusal also comes before the removal of an earlier Unity plug-in.

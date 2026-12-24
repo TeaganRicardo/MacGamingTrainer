@@ -662,6 +662,11 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, _ = client.call("restore")
             assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", (name, row)
             assert exe_path.read_bytes() == prepared_bytes
+        # Its manifest can also be lost. The debug entitlements show that this folder got far enough to install.
+        (later / "manifest.json").unlink()
+        row, _ = client.call("restore")
+        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+        assert exe_path.read_bytes() == prepared_bytes
         shutil.rmtree(later)  # Only the synthetic unknown record is removed by the test.
         row, _ = client.call("restore")
         assert row["ok"] is True and exe_path.read_bytes() == original_bytes, row

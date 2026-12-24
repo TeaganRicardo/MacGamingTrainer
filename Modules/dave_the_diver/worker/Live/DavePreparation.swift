@@ -341,10 +341,11 @@ struct DavePreparation {
         var matched: [(URL, Object)] = []
         var opaque = false
         for root in sorted {
-            // Prepare writes the manifest before it stages or installs anything,
-            // so a folder without one never replaced the game.
+            // Prepare writes the manifest, then the debug entitlements, and only then
+            // installs. A folder with neither never replaced the game. One that lost
+            // only its manifest may have.
             if let names = try? FileManager.default.contentsOfDirectory(atPath: root.path),
-               !names.contains("manifest.json") { continue }
+               !names.contains("manifest.json"), !names.contains("debug-entitlements.plist") { continue }
             guard let data = try? Data(contentsOf: root.appendingPathComponent("manifest.json")),
                   (try? TrainerJSON.object(with: data, rejectTrailingCommas: true, uniqueKeys: true,
                                            number: { _ in NSNumber(value: 0) })) != nil,
