@@ -40,7 +40,7 @@ enum BuildProducts {
         var directories: [URL] = []
         for arch in try BuildIO.strings(frontend["architectures"]) {
             let scratch: URL
-            if let batch = env["MGT_SWIFTPM_BATCH_SCRATCH_DIR"] { scratch = URL(fileURLWithPath: batch).appendingPathComponent(minimum).appendingPathComponent(arch) }
+            if let batch = env["MGT_SWIFTPM_BATCH_SCRATCH_DIR"], !batch.isEmpty { scratch = URL(fileURLWithPath: batch).appendingPathComponent(minimum).appendingPathComponent(arch) }
             else { scratch = root.appendingPathComponent(".build/packaging").appendingPathComponent(ids.joined(separator: ",")).appendingPathComponent(arch) }
             let command = ["xcrun", "swift", "build", "--package-path", root.path, "--scratch-path", scratch.path,
                            "--manifest-cache", "none", "--configuration", "release", "--arch", arch, "--sdk", sdk,

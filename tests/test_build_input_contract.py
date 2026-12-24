@@ -16,7 +16,7 @@ from reference_module_project import MODULE_ID, create_swift_project, stage_proj
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
-from package_app import app_build_identity, build_swift_workers, build_swiftpm_products
+from package_app import app_build_identity, build_swift_workers
 from verify_module_build import _verify_linked_host_modules
 
 
@@ -81,7 +81,7 @@ def test_mounted_core_save_group_is_private_and_complete():
 
 
 
-def test_swiftpm_selected_products():
+def test_swiftpm_selected_products(call, native_env):
     with TemporaryDirectory(prefix="mgt package ") as temporary:
         root = Path(temporary).resolve()
         directories = ["Sources/Core", "Modules/a/frontend", "Modules/b/frontend",
@@ -115,7 +115,7 @@ else:
         "-Xswiftc", "-Xclang-linker", "-Xswiftc", "-isysroot" + option("--sdk")]
     scratch = Path(option("--scratch-path"))
     selection = os.environ["MGT_SWIFTPM_MODULES"]
-    batch = os.environ["MGT_SWIFTPM_BATCH_SCRATCH_DIR"]
+    batch = os.environ.get("MGT_SWIFTPM_BATCH_SCRATCH_DIR")
     expected = Path(batch) / minimum if batch else Path(__file__).parent / ".build" / "packaging" / selection
     assert scratch == expected / option("--arch")
     products = scratch / "build output"
@@ -123,7 +123,7 @@ else:
         print(products)
     else:
         products.mkdir(parents=True, exist_ok=True)
-        paths = ["Sources/Core"] + [f"Modules/{game}/{part}" for game in selection.split(",")
+        paths = ["Sources/Core"] + [f"Modules/{game}/{part}" for game in filter(None, selection.split(","))
                                     for part in ("frontend", "worker")]
         assert json.loads(os.environ["MGT_SWIFTPM_SOURCES"]) == {path: ["Nested/Input.swift"] for path in paths}
         for name in ("TrainerApp", "a-worker", "b-worker", "unrelated-worker"):
@@ -138,6 +138,8 @@ else:
             (["b"], ["arm64"], "27.0", batch),
             (["a"], ["arm64"], "27.1", batch),
             (["a", "b"], ["arm64", "x86_64"], "27.0", batch),
+            (["b", "a"], ["arm64"], "27.0", None),
+            ([], ["arm64"], "27.0", ""),
         )
         for i, (ids, arches, minimum, batch_dir) in enumerate(cases):
             targets = [{"role": "core", "sources": ["Sources/Core"]}]
@@ -149,14 +151,20 @@ else:
                                      "swift": {"modules": targets}},
                          "app": {"executable": "Selected App"}}
             contents = root / f"stage-{i}" / "Contents"
-            with patch.dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
-                            MGT_SWIFTPM_MODULES="unrelated", MGT_SWIFTPM_MINIMUM_MACOS="99.0",
-                            MGT_SWIFTPM_BATCH_SCRATCH_DIR=batch_dir):
-                build_swiftpm_products(selection, contents, root, str(root / "Mac OS.sdk"))
+            manifest = root / f"selection-{i}.json"
+            manifest.write_text(json.dumps(selection))
+            env = {"PATH": str(root) + os.pathsep + native_env["PATH"],
+                   "SDKROOT": str(root / "Mac OS.sdk"), "MGT_SWIFTPM_MODULES": "unrelated",
+                   "MGT_SWIFTPM_MINIMUM_MACOS": "99.0"}
+            if batch_dir is not None:
+                env["MGT_SWIFTPM_BATCH_SCRATCH_DIR"] = batch_dir
+            call(root, "build-swiftpm-products", manifest, contents, extra_env=env,
+                 unset_env=("MGT_SWIFTPM_BATCH_SCRATCH_DIR",) if batch_dir is None else ())
             helpers = contents / "Helpers"
-            assert {p.name for p in helpers.iterdir()} == {f"{game}-worker" for game in ids}
+            helper_paths = list(helpers.iterdir()) if helpers.exists() else []
+            assert {p.name for p in helper_paths} == {f"{game}-worker" for game in ids}
             host = contents / "MacOS/Selected App"
-            for path in (host, *helpers.iterdir()):
+            for path in (host, *helper_paths):
                 product = "TrainerApp" if path == host else path.name
                 assert path.read_text() == "".join(f"{','.join(ids)}/{arch}/{product}\n" for arch in arches)
                 assert os.access(path, os.X_OK)
@@ -682,12 +690,17 @@ def test_native_direct_inputs_and_worker_routes():
         assert control.returncode == 97 and denial.read_text() == "denied"
         denial.unlink()
 
-        def call(root, *args, success=True, extra_env=None):
+        def call(root, *args, success=True, extra_env=None, unset_env=()):
+            env = {**native_env, "MGT_BUILD_ROOT": str(root), **(extra_env or {})}
+            for name in unset_env:
+                env.pop(name, None)
             result = subprocess.run([native, *args], cwd=root, capture_output=True, text=True,
-                                    env={**native_env, "MGT_BUILD_ROOT": str(root), **(extra_env or {})}, timeout=120)
+                                    env=env, timeout=120)
             assert not denial.exists(), "native entry point attempted to execute Python"
             assert (result.returncode == 0) == success, result.stderr + result.stdout
             return result.stdout
+
+        test_swiftpm_selected_products(call, native_env)
 
         def oracle(root, tool_name, *args):
             return subprocess.check_output([sys.executable, "-B", root / "Tools" / tool_name, *args],
@@ -899,7 +912,6 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
 
 if __name__ == "__main__":
     test_native_direct_inputs_and_worker_routes()
-    test_swiftpm_selected_products()
     test_mounted_core_save_group_is_private_and_complete()
     test_linked_host_modules()
     test_swiftpm_manifest_standalone_and_deployment()

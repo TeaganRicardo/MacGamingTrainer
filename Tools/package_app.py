@@ -69,52 +69,6 @@ def _assemble_executable(destination: Path, slices: list[Path]) -> None:
     destination.chmod(0o755)
 
 
-def build_swiftpm_products(selection: dict, contents: Path, root: Path, sdk: str) -> None:
-    """Build one selected package graph per architecture and stage only its App and workers."""
-    from build_inputs import runtime_source_files
-    from swift_module_layout import SWIFT_APP_MODULE
-
-    # An implicit SwiftPM directory scan also compiles untracked files. Supply the
-    # same indexed source lists as a direct build, relative to each package target.
-    targets = [path for module in selection["frontend"]["swift"]["modules"]
-               if module["role"] != "app" for path in module["sources"]]
-    targets.extend(f"{module['moduleDirectory']}/worker" for module in selection["modules"])
-    inputs = {
-        path: [file.relative_to(root / path).as_posix() for file in runtime_source_files(root, root / path)
-               if file.suffix == ".swift"]
-        for path in targets
-    }
-    modules = ",".join(selection["moduleIDs"])
-    environment = dict(os.environ, MGT_SWIFTPM_MODULES=modules, MGT_SWIFTPM_SOURCES=json.dumps(inputs),
-                       MGT_SWIFTPM_MINIMUM_MACOS=selection["frontend"]["minimumMacOS"])
-    directories = []
-    batch = os.environ.get("MGT_SWIFTPM_BATCH_SCRATCH_DIR")
-    for arch in selection["frontend"]["architectures"]:
-        if batch:
-            # Only a fresh, serial CI batch supplies this directory, with one
-            # selected SDK/toolchain. Share compatible objects, not the App
-            # catalog: SwiftPM still gets the selected inputs and a fresh manifest.
-            scratch = Path(batch) / selection["frontend"]["minimumMacOS"] / arch
-        else:
-            scratch = root / ".build" / "packaging" / modules / arch
-        # Swift Build can drop SDKROOT from the final Clang invocation. Give
-        # Clang the same SDK as Swift so it reads the linked SDK from SDKSettings.
-        # Package.swift also reads app.json and module.json, which SwiftPM's
-        # manifest cache does not track. Keep caching compiled products.
-        command = ["xcrun", "swift", "build", "--package-path", root, "--scratch-path", scratch,
-                   "--manifest-cache", "none", "--configuration", "release", "--arch", arch, "--sdk", sdk,
-                   "-Xswiftc", "-Xclang-linker", "-Xswiftc", f"-isysroot{sdk}"]
-        subprocess.run(command, env=environment, check=True)
-        output = subprocess.check_output([*command, "--show-bin-path"], env=environment, text=True)
-        directories.append(Path(output.strip()))
-
-    host = contents / "MacOS" / selection["app"]["executable"]
-    _assemble_executable(host, [directory / SWIFT_APP_MODULE for directory in directories])
-    for game_id in selection["swiftWorkerIDs"]:
-        worker = contents / "Helpers" / f"{game_id}-worker"
-        _assemble_executable(worker, [directory / worker.name for directory in directories])
-
-
 def build_swift_workers(selection: dict, contents: Path, compiler: str, *, typecheck: bool) -> None:
     """Build only the selected workers, with a private slice set per executable."""
     from build_swift_worker import build_worker
@@ -372,10 +326,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_swift.add_argument("generated", type=Path)
     p_swift.add_argument("lists", type=Path)
 
-    p_products = subparsers.add_parser("build-swiftpm-products")
-    p_products.add_argument("manifest", type=Path)
-    p_products.add_argument("contents", type=Path)
-
     p_workers = subparsers.add_parser("build-swift-workers")
     p_workers.add_argument("manifest", type=Path)
     p_workers.add_argument("contents", type=Path)
@@ -432,9 +382,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "prepare-swift-inputs":
             for line in prepare_swift_inputs(args.manifest, args.root, args.generated, args.lists):
                 print(line)
-        elif args.command == "build-swiftpm-products":
-            build_swiftpm_products(json.loads(args.manifest.read_text(encoding="utf-8")), args.contents, ROOT,
-                                   os.environ["SDKROOT"])
         elif args.command == "build-swift-workers":
             selection = json.loads(args.manifest.read_text(encoding="utf-8"))
             build_swift_workers(selection, args.contents, args.compiler, typecheck=args.typecheck)
