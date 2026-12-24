@@ -634,8 +634,12 @@ import SwiftUI
         wait("withdrawing support must disable the native speed editor without changing owner") {
             model.connected && model.canEditDesired && model.settings.featureSupport["gameSpeed"] == false
                 && model.editGeneration == supportedGeneration && speedField()?.isEnabled == false
+                && speedField()?.toolTip == localization.string("hades2.workbench.unsupported")
+                && speedField()?.accessibilityHelp() == speedField()?.toolTip
+                && !model.admitsHeldSpeedShortcut
         }
         let desiredBeforeDisabledRelease = commands("set_desired").count
+        model.performShortcut(.increaseGameSpeed)
         releaseDisabledDrag()
         refreshObservation()
         check(model.settings.gameSpeed == 5 && speedDescription() == "500%"

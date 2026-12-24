@@ -43,88 +43,17 @@ struct Hades2GameSpeedPanel: View {
     let model: Hades2TrainerModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
-    @State private var editing = false
-    @State private var gameSpeedInput = TrainerPercentField.gameSpeed.editable(Hades2MultiplierKey.gameSpeed.defaultValue)
-    @State private var gameSpeedPreview: String?
-
     var body: some View {
-        let definition = Hades2CheatCatalog.definition(id: "gameSpeed")!
-        let generation = model.editGeneration
-        return TrainerTimeWarpRow(
-            title: definition.label.resolve(using: localization),
-            icon: definition.icon,
-            helpText: definition.help?.resolve(using: localization) ?? "",
-            input: gameSpeedInputBinding(generation: generation),
-            sliderValue: gameSpeedSliderValue,
-            mapping: gameSpeedMapping,
-            placeholder: TrainerPercentField.gameSpeed.editable(Hades2MultiplierKey.gameSpeed.defaultValue),
-            accessibilityLabel: text("hades2.gameSpeed.a11y"),
-            accessibilityHint: text("hades2.gameSpeed.hint"),
-            enabled: model.canEditDesired && model.settings.featureSupport["gameSpeed"] == true,
-            emphasized: model.canEditDesired,
-            decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
-            increaseShortcut: model.shortcutText(.increaseGameSpeed),
-            onEditingChanged: { active in
-                guard generation == model.editGeneration else { return }
-                editing = active
-            },
-            onCommit: model.textCompletion(.gameSpeed, localization: localization),
-            onPreviewValue: { preview in
-                guard generation == model.editGeneration else { return }
-                gameSpeedPreview = preview.map(speedNumber)
-                if preview == nil && !editing {
-                    gameSpeedInput = speedNumber(model.settings.gameSpeed)
-                }
-            }
-        )
-        // A slider drag is an unfinished draft too: replace the row so that
-        // releasing the old drag cannot apply it.
-        .id(model.editGeneration)
-        .environment(\.trainerDraftGeneration, model.editGeneration)
-        .onChange(of: model.settings.gameSpeed, initial: true) { _, value in
-            if gameSpeedPreview == nil && !editing { gameSpeedInput = speedNumber(value) }
+        if let definition = Hades2CheatCatalog.definition(id: "gameSpeed") {
+            TrainerTimeWarpRow(definition, owner: { model.editGeneration }, slider: gameSpeedSliderValue,
+                issue: { model.speedUnavailableReason }, decrease: model.shortcutText(.decreaseGameSpeed),
+                increase: model.shortcutText(.increaseGameSpeed), commit: model.textCompletion(.gameSpeed, localization: localization))
         }
-        .onChange(of: model.editGeneration) { _, _ in
-            editing = false
-            gameSpeedPreview = nil
-            gameSpeedInput = speedNumber(model.settings.gameSpeed)
-        }
-    }
-
-    private func text(_ key: String) -> String {
-        localization.string(key)
-    }
-
-    private var gameSpeedMapping: TrainerSliderMapping {
-        TrainerTimeWarpRow.defaultMapping
-    }
-
-    private func gameSpeedInputBinding(generation: UInt64) -> Binding<String> {
-        Binding(
-            get: { gameSpeedPreview ?? gameSpeedInput },
-            set: {
-                guard generation == model.editGeneration else { return }
-                gameSpeedPreview = nil
-                gameSpeedInput = $0
-            }
-        )
     }
 
     var gameSpeedSliderValue: Binding<Double> {
-        let generation = model.editGeneration
-        return Binding(
-            get: { model.settings.gameSpeed },
-            set: {
-                guard generation == model.editGeneration, model.canEditDesired,
-                      model.settings.featureSupport["gameSpeed"] == true else { return }
-                gameSpeedPreview = nil
-                gameSpeedInput = speedNumber($0)
-                model.setGameSpeedValue($0)
-            }
-        )
-    }
-
-    private func speedNumber(_ value: Double) -> String {
-        TrainerPercentField.gameSpeed.editable(value)
+        TrainerTimeWarpRow.slider(generation: model.editGeneration, owner: { model.editGeneration },
+            value: { model.settings.gameSpeed }, admitted: { model.speedUnavailableReason == nil },
+            set: { model.setGameSpeedValue($0) })
     }
 }

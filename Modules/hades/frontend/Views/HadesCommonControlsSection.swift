@@ -5,9 +5,6 @@ struct HadesCommonControlsSection: View {
     let model: HadesModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @State private var gameSpeedInput = "100"
-    @State private var gameSpeedPreview: Double?
-    @State private var gameSpeedEditing = false
 
     private func text(_ key: String) -> String { localization.string(key) }
 
@@ -42,102 +39,15 @@ struct HadesCommonControlsSection: View {
         .trainerSectionTarget(HadesWorkbenchSection.common.id)
     }
 
-    private var gameSpeedMapping: TrainerSliderMapping {
-        TrainerTimeWarpRow.defaultMapping
-    }
-
-    private func speedNumber(_ value: Double) -> String { TrainerPercentField.gameSpeed.editable(value) }
-
-    private var gameSpeedInputBinding: Binding<String> {
-        let generation = model.gameSpeedDraftGeneration
-        return Binding(
-            get: { gameSpeedPreview.map(speedNumber) ?? gameSpeedInput },
-            set: { value in
-                guard generation == model.gameSpeedDraftGeneration else { return }
-                gameSpeedPreview = nil
-                gameSpeedInput = value
-            }
-        )
-    }
-
     var gameSpeedSliderValue: Binding<Double> {
-        let generation = model.gameSpeedDraftGeneration
-        return Binding(
-            // An unfinished text edit is not an observation or a slider starting value.
-            get: { model.settings.number(.gameSpeed) },
-            set: { value in
-                // A gesture that ends before the old row is dismantled still
-                // belongs to the profile and process it started with.
-                guard generation == model.gameSpeedDraftGeneration, model.canEditIntent else { return }
-                gameSpeedPreview = nil
-                gameSpeedInput = speedNumber(value)
-                model.setFeature(.gameSpeed, value: value)
-            }
-        )
+        TrainerTimeWarpRow.slider(generation: model.gameSpeedDraftGeneration, owner: { model.gameSpeedDraftGeneration },
+            value: { model.settings.number(.gameSpeed) }, admitted: { model.canEditIntent },
+            set: { model.setFeature(.gameSpeed, value: $0) })
     }
 
     private var gameSpeedPanel: some View {
-        let definition = HadesFeature.gameSpeed.cheatDefinition
-        let title = definition.label.resolve(using: localization)
-        let generation = model.gameSpeedDraftGeneration
-        let unavailableHelp = model.intentUnavailableReason.map { localization.string($0) }
-        let help = unavailableHelp ?? localization.localized("host.timeWarp.hint")
-        return TrainerTimeWarpRow(
-            title: title,
-            icon: definition.icon,
-            helpText: help,
-            input: gameSpeedInputBinding,
-            sliderValue: gameSpeedSliderValue,
-            mapping: gameSpeedMapping,
-            placeholder: "100",
-            accessibilityLabel: title,
-            accessibilityHint: help,
-            enabled: model.canEditIntent,
-            emphasized: model.canEditIntent,
-            decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
-            increaseShortcut: model.shortcutText(.increaseGameSpeed),
-            onEditingChanged: { active in
-                guard generation == model.gameSpeedDraftGeneration else { return }
-                gameSpeedEditing = active
-                if !active { gameSpeedPreview = nil }
-            },
-            onCommit: { completed in
-                guard completed.changed else { return completed.text }
-                let restored = speedNumber(model.settings.number(.gameSpeed))
-                guard generation == model.gameSpeedDraftGeneration, model.canEditIntent else { return restored }
-                let value: Double
-                do { value = try TrainerPercentField.gameSpeed.parse(completed.text) }
-                catch let error as TrainerPercentField.InputError {
-                    let token = TrainerPercentField.gameSpeed.rejection(error)
-                    return completed.rejected(message: localization.string(token), restoring: restored)
-                } catch {
-                    model.rejectInvalidValue()
-                    return completed.rejected(message: text("hades.error.invalidValue"), restoring: restored)
-                }
-                let normalized = speedNumber(value)
-                gameSpeedInput = normalized
-                if value != model.settings.number(.gameSpeed) { model.setFeature(.gameSpeed, value: value) }
-                return normalized
-            },
-            onPreviewValue: { preview in
-                guard generation == model.gameSpeedDraftGeneration else { return }
-                gameSpeedPreview = preview
-                if preview == nil && !gameSpeedEditing {
-                    gameSpeedInput = speedNumber(model.settings.number(.gameSpeed))
-                }
-            }
-        )
-        .id(generation)
-        .environment(\.trainerDraftGeneration, generation)
-        .onChange(of: generation) { _, _ in
-            gameSpeedEditing = false
-            gameSpeedPreview = nil
-            gameSpeedInput = speedNumber(model.settings.number(.gameSpeed))
-        }
-        .environment(\.trainerUnavailableFieldHelp, unavailableHelp)
-        .onChange(of: model.settings.number(.gameSpeed), initial: true) { _, value in
-            if !gameSpeedEditing && gameSpeedPreview == nil { gameSpeedInput = speedNumber(value) }
-        }
+        TrainerTimeWarpRow(HadesFeature.gameSpeed.cheatDefinition,
+            owner: { model.gameSpeedDraftGeneration }, slider: gameSpeedSliderValue, issue: { model.intentUnavailableReason },
+            decrease: model.shortcutText(.decreaseGameSpeed), increase: model.shortcutText(.increaseGameSpeed))
     }
-
 }
