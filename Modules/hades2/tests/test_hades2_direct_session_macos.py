@@ -729,6 +729,19 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
             assert row["error"]["earlierAction"] is True, row
 
+        # An action whose own receipt says unknown keeps its name; what follows it does not.
+        with TargetAppRun(exe_path, root / "run-3", initial_scene="ready") as run3:
+            row, _ = client.call("connect", {"probeRuntime": True})
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            run3.set_scene("own-unknown-once")
+            row, _ = client.call("open_sell_traits")
+            assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert "earlierAction" not in row["error"], row
+            row, _ = client.call("open_sell_traits")
+            assert row["error"]["code"] == "outcome_unknown" and row["error"]["earlierAction"] is True, row
+            row, _ = client.call("disconnect")
+            assert row["ok"] is True, row
+
         # Final restore brings the disposable executable back to exact original bytes
         row, _ = client.call("restore")
         assert row["ok"] is True and row["result"]["operation"]["restored"] is True, row

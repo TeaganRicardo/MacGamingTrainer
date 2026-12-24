@@ -300,7 +300,7 @@ final class DaveDirect {
             throw NotStarted(targetLost: targetLost)
         } catch MailboxFailure.restartRequired {
             // Nothing was sent: the game still keeps a lost worker's receipt.
-            throw DaveLive.unknown
+            throw DaveLive.earlierUnknown
         }
         let result = try decode(JSONDecoder().decode([UInt32].self, from: Data(reply.text.utf8)))
         try mailbox.acknowledge(reply.ticket)

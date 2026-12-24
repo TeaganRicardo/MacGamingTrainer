@@ -332,14 +332,16 @@ EXPORT int mgt_fixture_lua_pcallk(lua_State *L, int nargs, int nresults, int err
     /* A mutation whose worker dies before it reads the receipt. The receipt
      * echoes the command and its request ID, or deliberately does not. */
     char command[64], request_id[160];
-    if (strncmp(mode, "kill-producer", 13) == 0
+    int own = strcmp(mode, "own-unknown-once") == 0;
+    if ((own || strncmp(mode, "kill-producer", 13) == 0)
         && copy_quoted(g_chunk_buf, "m.encodeObservation(m.observe(\"", command, sizeof(command))
         && copy_quoted(g_chunk_buf, "[\"requestId\"]=\"", request_id, sizeof(request_id))) {
         write_scene_mode("ready");
-        kill_producer();
+        if (!own) kill_producer();
         append_mutation(mode, command, request_id);
         int other = strcmp(mode, "kill-producer-other-id-once") == 0;
-        int unknown = strcmp(mode, "kill-producer-unknown-once") == 0;
+        int unknown = own || strcmp(mode, "kill-producer-unknown-once") == 0;
+        const char *outcome = own ? "outcome_unknown" : "completed", *applied = own ? "false" : "true";
         int marker = strcmp(mode, "kill-producer-marker-once") == 0;
         const char *echoed = other ? "another-request" : request_id;
         g_revision += 1;
@@ -350,11 +352,11 @@ EXPORT int mgt_fixture_lua_pcallk(lua_State *L, int nargs, int nresults, int err
             "{\"status\":\"ready\",\"scene\":\"run\",\"health\":88,"
             "\"runtimeDiagnostics\":{\"revision\":\"fixture\"},"
             "\"capabilities\":{\"setFeature\":true,\"setResource\":true},"
-            "\"requestId\":\"%s\",\"actionOutcome\":\"completed\",\"applied\":true,\"duplicate\":false,"
-            "\"lastAction\":{\"requestId\":\"%s\",\"command\":\"%s\",\"outcome\":\"completed\",\"duplicate\":false},"
+            "\"requestId\":\"%s\",\"actionOutcome\":\"%s\",\"applied\":%s,\"duplicate\":false,"
+            "\"lastAction\":{\"requestId\":\"%s\",\"command\":\"%s\",\"outcome\":\"%s\",\"duplicate\":false},"
             "\"runtimeOutcomeUnknown\":%s,%s"
             "\"__trainerObservation\":{\"generation\":\"%s\",\"revision\":%d,\"retained\":[]}}",
-            echoed, echoed, command, unknown ? "true" : "false",
+            echoed, outcome, applied, echoed, command, outcome, unknown ? "true" : "false",
             marker ? "\"actionError\":\"resident.lua:1: MGT_OUTCOME_UNKNOWN: lost\"," : "",
             g_generation, g_revision);
         if (nresults != 0) push_str_copy(receipt, strlen(receipt));

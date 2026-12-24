@@ -8,6 +8,7 @@ import os
 import plistlib
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -682,6 +683,29 @@ def build_fixture_mailbox(module, declaration, *, cold):
     ], check=True)
 
 
+def lose_reader(worker, manifest, home, reader):
+    """Connect, then have the game kill this worker before it acknowledges an item read."""
+    with tempfile.TemporaryDirectory(prefix="mgt-ipc-") as session:
+        (Path(session) / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=4096, hostPID=os.getpid())))
+        process = subprocess.Popen(
+            [str(worker), str(manifest), "--game", MODULE.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), MGT_JSONL_SESSION_V1=session),
+        )
+        try:
+            process.stdin.write(b'{"command": "connect", "id": "r1"}\n')
+            process.stdin.flush()
+            connected = json.loads(process.stdout.readline())
+            assert connected.get("ok", True), connected
+            reader.write_text(str(process.pid))
+            process.stdin.write(b'{"command": "observe_items", "id": "r2"}\n')
+            process.stdin.flush()
+            assert process.wait(timeout=10) == -signal.SIGKILL
+        finally:
+            process.kill()
+            process.communicate()
+            reader.unlink(missing_ok=True)
+
+
 def check_cold_connect(worker, root):
     """Verify real ARM64 Mach cold bootstrap against running stock and debug-signed processes."""
     home = root / "cold-home"
@@ -805,7 +829,8 @@ def check_cold_connect(worker, root):
                 proc1.wait(timeout=5)
 
             # 3. Replacement process retires prior lifetime block and cold-connects cleanly.
-            proc2 = subprocess.Popen([str(executable)])
+            reader = root / "reader.pid"
+            proc2 = subprocess.Popen([str(executable)], env=dict(os.environ, MGT_DAVE_FIXTURE_READER=str(reader)))
             try:
                 st2, conn2 = run(
                     dict(command="status", id="s4"),
@@ -813,6 +838,13 @@ def check_cold_connect(worker, root):
                 )
                 assert st2["ok"] and not st2["result"]["liveRestartRequired"] and st2["result"]["liveAvailable"], st2
                 assert conn2["ok"] and conn2["result"]["connected"] and conn2["result"]["pid"] == proc2.pid, conn2
+
+                # A worker lost during a read leaves a receipt that only the next Connect meets.
+                lose_reader(signed_worker, manifest, home, reader)
+                kept, again = run(dict(command="connect", id="c5"), dict(command="connect", id="c6"))
+                for refused in (kept, again):
+                    assert refused["error"]["code"] == "outcome_unknown", refused
+                    assert refused["error"]["earlierAction"] is True, refused
             finally:
                 proc2.terminate()
                 proc2.wait(timeout=5)
