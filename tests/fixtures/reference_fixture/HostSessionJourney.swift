@@ -614,7 +614,7 @@ do {
                           styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     defer { window.close() }
-    let host = NSHostingView(rootView: ReferenceFixtureContent(model: model)
+    let host = NSHostingView(rootView: ReferenceFixtureView(model: model)
         .environmentObject(localization).trainerTheme(.standard))
     window.contentView = host
     func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }

@@ -5,7 +5,7 @@ import TrainerCore
 /// The page is one view per workbench section. Each section reads only the
 /// model state it shows, so a change redraws that section, not the page. The
 /// page itself reads only the sheet flags from the model.
-struct ReferenceFixtureContent: View {
+struct ReferenceFixtureView: View {
     @Environment(\.trainerTheme) private var theme
     let model: ReferenceFixtureModel
 

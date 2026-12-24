@@ -56,6 +56,10 @@
       "destination": "reference_fixture.en.json"
     },
     {
+      "source": "commands.json",
+      "destination": "commands.json"
+    },
+    {
       "source": "frontend/Presentation/SidebarIcon.icns",
       "destination": "SidebarIcon.icns"
     }

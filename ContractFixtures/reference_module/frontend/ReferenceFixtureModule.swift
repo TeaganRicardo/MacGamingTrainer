@@ -16,8 +16,8 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
         ReferenceFixtureModel(services: services)
     }
 
-    static func makeContent(model: ReferenceFixtureModel) -> ReferenceFixtureContent {
-        ReferenceFixtureContent(model: model)
+    static func makeContent(model: ReferenceFixtureModel) -> ReferenceFixtureView {
+        ReferenceFixtureView(model: model)
     }
 
     static var managedBackupEditor: (@MainActor (ReferenceFixtureModel, TrainerSaveSnapshot) -> TrainerToolWindowContent)? {
