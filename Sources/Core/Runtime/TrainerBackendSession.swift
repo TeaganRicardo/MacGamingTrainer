@@ -258,6 +258,16 @@ package final class TrainerBackendSession {
         }
     }
 
+    /// Let the next session for this game own its target. The worker must have exited.
+    func releaseTargetOwnership() { targetOwnership = nil }
+
+    /// An unknown outcome locks the game process, not the session that lost it.
+    /// A session that takes over the game starts with the same lock.
+    func requireTargetRestart() {
+        untrustedTargetLifetimeID = targetLifetimeID
+        updateStatus { _ in }
+    }
+
     package var isRunning: Bool { client.isRunning }
     package var isStarted: Bool { client.isStarted }
     package var currentStatus: TrainerBackendStatus { status }
