@@ -428,7 +428,7 @@ final class DeadCellsModel: TrainerHostModel {
         let report = payload["diagnostics"] as? [String: Any]
         let reportState = report?["state"] as? [String: Any]
         let diagnosticDesired = reportState?["desired"] as? [String: Any] ?? desired
-        if let diagnosticSummary { management.apply(diagnosticSummary, desired: diagnosticDesired) }
+        if let diagnosticSummary { management.apply(diagnosticSummary, report: report, desired: diagnosticDesired) }
         else { management.apply(report, desired: diagnosticDesired) }
         if let desired { settings.apply(desired) }
     }

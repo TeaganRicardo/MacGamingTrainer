@@ -434,15 +434,32 @@ for line in sys.stdin:
             checks = [{"name": "hades.diagnostics.connection", "ok": state["connected"], "detail": "42"}]
             speed_diagnostics = state.get("speedDiagnosticFixture")
             if speed_diagnostics is not None:
-                observed = speed_diagnostics == "observed"
+                observed = speed_diagnostics in ("observed", "precise")
                 check = {"id": "speed", "name": "hades.diagnostics.speed", "ok": observed,
                          "detail": "hades.diagnostics.detail.speedObserved" if observed
                          else "hades.diagnostics.detail.speedDesired",
                          "detailArguments": ["1.125", "8"] if observed else ["1.125"]}
                 if not observed:
                     check["status"] = "unknown"
+                if state.get("speedDiagnosticCanonical"):
+                    factors = [float(value) for value in check["detailArguments"]]
+                    if speed_diagnostics == "precise":
+                        # Legacy %g raw evidence has fewer significant digits
+                        # than the Worker's typed observation.
+                        factors[0] = 1.1250001
+                    check["detailPresentation"] = {
+                        "key": check["detail"] + "Percent",
+                        "arguments": [{"kind": "factor", "number": value} for value in factors],
+                    }
                 checks.append(check)
-            result["diagnostics"] = {"gameID": "hades", "checks": checks, "state": state}
+            report = {"gameID": "hades", "checks": checks, "state": state}
+            if state.get("speedDiagnosticCanonical"):
+                checks[0]["id"] = "connection"
+                report.update(schemaVersion=1, protocolVersion=HOST_PROTOCOL_VERSION,
+                              moduleProtocolVersion=MODULE_VERSION, backendVersion="fixture",
+                              generatedAt="2026-01-01T00:00:00Z", supportedBuild=None,
+                              passed=sum(check["ok"] for check in checks), total=len(checks))
+            result["diagnostics"] = report
     else:
         if command in ("spawn_reward", "add_trait") and state.get("slowSpawn"):
             time.sleep(0.25)

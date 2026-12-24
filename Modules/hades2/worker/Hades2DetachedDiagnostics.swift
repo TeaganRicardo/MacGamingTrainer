@@ -4,7 +4,7 @@ import Foundation
 /// Observation only. A previously seen PID is not evidence of a current session.
 extension Hades2DetachedScan {
     func diagnostics(
-        installation: Hades2Installation,
+        diagnosticReport: WorkerDiagnosticsReport, installation: Hades2Installation,
         service: CoreSaveService,
         liveRefresh: (() throws -> [String: Any])? = nil
     ) -> WorkerReply {
@@ -125,6 +125,17 @@ extension Hades2DetachedScan {
                 detail = unavailable
             }
             add("\(domain).\(key)", detail, status: status, name: domain, labels: [label])
+            checks[checks.count - 1]["namePresentation"] = WorkerDiagnosticsReport.presentation(
+                "hades2.diagnostics.check." + domain, [WorkerDiagnosticsReport.localized(label)])
+            // The owner-proven applied speed is an observation, not a requested value.
+            let errors = liveState["featureErrorPresentations"] as? [String: Any]
+            if domain == "featureSupport", key == "gameSpeed", status == "passed", connected,
+               errors?["gameSpeed"] == nil, liveState["preferenceApplyError"] as? String == nil,
+               let number = diag["gameSpeedAppliedValue"] as? NSNumber,
+               CFGetTypeID(number) != CFBooleanGetTypeID(), (0...10).contains(number.doubleValue) {
+                checks[checks.count - 1]["detailPresentation"] = WorkerDiagnosticsReport.presentation(
+                    "hades2.diagnostics.detail.speedApplied", [WorkerDiagnosticsReport.factor(number.doubleValue)])
+            }
         }
 
         for id in Hades2Preferences.toggles + ["damageMultiplier", "gameSpeed"] {
@@ -152,10 +163,6 @@ extension Hades2DetachedScan {
             }
         }
         let target: [String: Any] = livePID.map { ["kind": "process", "pid": Int32($0)] } ?? ["kind": "observation"]
-        return WorkerReply([
-            "checks": checks, "passed": checks.filter { $0["ok"] as? Bool == true }.count, "total": checks.count,
-            "protocolVersion": identity.hostProtocolVersion, "moduleProtocolVersion": identity.moduleProtocolVersion,
-            "backendVersion": WorkerConfiguration.backendVersion, "state": liveState,
-        ], target: target)
+        return WorkerReply(["diagnostics": diagnosticReport.make(checks: checks, state: liveState)], target: target)
     }
 }

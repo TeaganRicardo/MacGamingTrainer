@@ -105,7 +105,7 @@ struct WorkerReply {
 /// Only shared shapes are projected here; irregular or future values stay
 /// exactly where the module put them.
 struct MixedWorkerManagementResponse: WorkerResponse {
-    enum Layout { case profileLoad, flatDiagnostics, nestedDiagnostics }
+    enum Layout { case profileLoad, diagnostics }
     let reply: WorkerReply
     let layout: Layout
 
@@ -214,9 +214,7 @@ struct MixedWorkerManagementResponse: WorkerResponse {
         switch layout {
         case .profileLoad:
             return try TypedWorkerReply(body: ProfileLoad(fields), target: target).encode(id: id, identity: identity)
-        case .flatDiagnostics:
-            return try TypedWorkerReply(body: Diagnostics(fields), target: target).encode(id: id, identity: identity)
-        case .nestedDiagnostics:
+        case .diagnostics:
             return try TypedWorkerReply(body: DiagnosticsEnvelope(fields), target: target).encode(id: id, identity: identity)
         }
     }

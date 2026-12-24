@@ -232,6 +232,34 @@ struct Main {
             fail("backend worker did not receive expected command count \(expected): \(commands(at: commandLog))")
         }
 
+        // Moving Hades II's diagnostics from a flat result into the common
+        // envelope changes its module wire contract. A previous Host must
+        // reject the new Worker at hello rather than silently losing checks.
+        for revision in [Hades2GameModule.descriptor.expectedModuleProtocolVersion - 1,
+                         Hades2GameModule.descriptor.expectedModuleProtocolVersion] {
+            let process = BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10)
+            let client = BackendClient(process: process)
+            var accepted: Bool?
+            var failure: BackendFailure?
+            try client.start(scriptURL: worker,
+                expectation: .init(gameID: Hades2GameModule.descriptor.id,
+                    hostProtocolVersion: Hades2GameModule.descriptor.expectedHostProtocolVersion,
+                    moduleProtocolVersion: revision),
+                onRequestStarted: { _, _ in }, onReply: { _ in },
+                onProtocolMismatch: { failure = $0 }, onStderr: { _ in }, onLog: { _ in },
+                onTermination: { _, _ in }, onClientError: { value, _ in failure = value })
+            client.sendHello { accepted = $0 }
+            let deadline = Date().addingTimeInterval(4)
+            while accepted == nil && Date() < deadline { pump(0.02) }
+            let current = revision == Hades2GameModule.descriptor.expectedModuleProtocolVersion
+            check(accepted == current, "Hades II diagnostic protocol admitted the wrong Host revision")
+            check(current ? failure == nil : failure?.code == "protocol_mismatch",
+                  "Hades II diagnostic protocol mismatch was not explicit")
+            process.stop()
+            pump(0.15)
+        }
+        check(commands(at: commandLog).isEmpty, "diagnostic compatibility probe issued a game command")
+
         func withModel(
             expectedNewCommands: Int, targetOccupied: Bool = false, _ body: (Hades2TrainerModel) -> Void
         ) throws {
@@ -1393,6 +1421,29 @@ struct Main {
         check(discoveryModel.management.diagnostics.first { $0.id == "featureSupport.gameSpeed" }?.detail.key ==
               "fixture.speed.available", "typed diagnostics displayed a cached applied speed despite an error")
         try FileManager.default.removeItem(at: speedError)
+        let canonicalSentinel = discoveryStem.appendingPathExtension("diagnostics_canonical")
+        try Data().write(to: canonicalSentinel)
+        discoveryModel.exportDiagnostics(saveHandler: captureDiagnostics)
+        waitFor("canonical nested diagnostic exported") { !discoveryModel.busy && exportedDiagnostics.count == 3 }
+        let canonicalSpeed = discoveryModel.management.diagnostics.first { $0.id == "featureSupport.gameSpeed" }
+        check(canonicalSpeed?.detail.key == "fixture.speed.available"
+              && canonicalSpeed?.detailPresentation?.key == "hades2.diagnostics.detail.speedApplied"
+              && canonicalSpeed?.detailPresentation?.arguments == [.init(kind: "factor", number: 1.75)],
+              "canonical H2 diagnostic did not retain raw evidence and typed Worker presentation")
+        let canonicalExport = exportedDiagnostics[2]
+        let canonicalIdentity = canonicalExport["workerIdentity"] as? [String: Any]
+        check(canonicalIdentity?["gameID"] as? String == "hades2"
+              && canonicalIdentity?["backendVersion"] as? String == "fixture"
+              && (canonicalExport["state"] as? [String: Any])?["pid"] as? Int == 7171,
+              "canonical H2 support export lost Worker identity or target scope")
+        try Data().write(to: speedError)
+        discoveryModel.runDiagnostics()
+        waitFor("canonical diagnostics speed error settled") { !discoveryModel.busy }
+        let canonicalError = discoveryModel.management.diagnostics.first { $0.id == "featureSupport.gameSpeed" }
+        check(canonicalError?.detail.key == "fixture.speed.available" && canonicalError?.detailPresentation == nil,
+              "canonical H2 diagnostic fabricated applied speed after Worker error")
+        try FileManager.default.removeItem(at: speedError)
+        try FileManager.default.removeItem(at: canonicalSentinel)
         let targetLogs = freshReport["logs"] as! [String: String]
         let targetManifest = try JSONSerialization.jsonObject(with: Data(targetLogs["manifest.json"]!.utf8)) as! [String: Any]
         let bufferedA = try String(contentsOf: oldBundle.appendingPathComponent("backend.log"), encoding: .utf8)

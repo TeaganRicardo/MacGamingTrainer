@@ -81,9 +81,9 @@ final class ReferenceSaveArchiveTests: XCTestCase {
         let malformedOptional: SaveObject = ["profiles": [false, empty], "loadedProfile": empty, "shortcuts": "legacy"]
         let identity = BackendProtocolExpectation(gameID: "reference_fixture", hostProtocolVersion: 1, moduleProtocolVersion: 1)
         let cases: [(MixedWorkerManagementResponse.Layout, SaveObject)] = [
-            (.profileLoad, profile), (.profileLoad, malformedOptional), (.flatDiagnostics, diagnostic),
-            (.nestedDiagnostics, ["diagnostics": diagnostic, "connected": false, "outside": wide]),
-            (.nestedDiagnostics, ["diagnostics": empty]),
+            (.profileLoad, profile), (.profileLoad, malformedOptional),
+            (.diagnostics, ["diagnostics": diagnostic, "connected": false, "outside": wide]),
+            (.diagnostics, ["diagnostics": empty]),
         ]
         for (layout, original) in cases {
             let reply = WorkerReply(original, target: ["kind": "process", "pid": 42])

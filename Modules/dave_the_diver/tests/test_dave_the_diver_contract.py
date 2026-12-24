@@ -13,6 +13,8 @@ MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
 sys.path[:0] = [str(MODULE / "tools"), str(ROOT / "tests"), str(ROOT / "Tools")]
 
+from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
+from headless_worker import WorkerSession  # noqa: E402
 from swiftpm_worker_build import build_swiftpm_worker
 from macho_uuid import CPU_TYPE_ARM64, LC_UUID, MH_MAGIC_64
 from module_contract_helpers import (
@@ -124,13 +126,32 @@ def check_inventory(root):
         (local / name).write_bytes(b"opaque")
     status, report = exchange("status", "diagnostics")
     rows = status["result"]["saveSources"]
-    assert rows == report["result"]["diagnostics"]["checks"]
+    diagnostic = assert_diagnostic_report(report)
+    assert rows == diagnostic["checks"]
+    assert diagnostic["state"]["desired"] == status["result"]["desired"]
+    assert diagnostic["supportedBuild"] == json.loads((MODULE / "module.json").read_text())["supportedBuild"]
     identity = {key: hello[key] for key in ("gameID", "protocolVersion", "moduleProtocolVersion")}
     identity["backendVersion"] = hello["result"]["backendVersion"]
     assert all(report[key] == identity[key] for key in ("gameID", "protocolVersion", "moduleProtocolVersion")), report
     assert {key: report["result"]["diagnostics"].get(key) for key in identity} == identity, report
     assert [row["detailArguments"] for row in rows] == [["3", "1"], []]
     assert "910001" not in json.dumps(report) and str(home) not in json.dumps(report)
+    # A running Worker must not report the supported build from a newer
+    # manifest installed after its handshake. Test only the disposable copy.
+    original_manifest = manifest.read_bytes()
+    replaced = json.loads(original_manifest)
+    replaced["supportedBuild"]["steamBuildID"] = "replacement-after-worker-start"
+    with WorkerSession([str(worker), str(manifest), "--game", MODULE.name], home=home, manifest=manifest) as session:
+        assert session.send(dict(id="identity-hello", command="hello"))["ok"]
+        replacement = manifest.with_suffix(".replacement")
+        replacement.write_text(json.dumps(replaced))
+        replacement.replace(manifest)
+        try:
+            stable = assert_diagnostic_report(session.send(dict(id="identity-report", command="diagnostics")))
+            assert stable["supportedBuild"] == declaration["supportedBuild"], (
+                "running Worker reported replacement manifest", stable["supportedBuild"])
+        finally:
+            manifest.write_bytes(original_manifest)
     outside = home / "unrelated"
     outside.write_bytes(b"untouched")
     (local / "GameSave_00_UP.sav").symlink_to(outside)

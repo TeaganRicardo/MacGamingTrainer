@@ -94,11 +94,10 @@ package final class TrainerModuleServices: ObservableObject {
 
     package func exportDiagnosticReply(
         _ reply: BackendReply,
-        report: ([String: Any]) -> [String: Any]?,
         saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil
     ) {
-        guard reply.success, let payload = reply.result, let report = report(payload),
-              report["checks"] is [[String: Any]] else { return }
+        guard reply.success, let payload = reply.result,
+              let report = TrainerDiagnosticReport.extract(from: payload) else { return }
         guard session.acceptsCurrentReply(reply) else {
             feedback.present(TrainerTextToken(key: "host.diagnostics.targetChanged"), tone: .warning)
             return

@@ -194,6 +194,63 @@ struct HostFeedbackDiagnosticsTest {
         var exportedData: Data?
         var exportedFilename: String?
         let diagnostics = context.diagnostics
+        // The Worker declares rendering without exposing any game-specific
+        // formatter to the Host. Keep raw evidence for the support export.
+        let rawCheck: [String: Any] = ["id": "speed", "name": "stub.speed", "ok": true,
+            "detail": "stub.raw", "detailArguments": ["1.125", "stub.running"],
+            "detailPresentation": ["key": "stub.formatted", "arguments": [
+                ["kind": "factor", "number": 1.125], ["kind": "localized", "text": "stub.running"],
+            ]]]
+        let canonical: [String: Any] = ["schemaVersion": 1, "checks": [rawCheck], "state": ["connected": false]]
+        let envelope: [String: Any] = ["diagnostics": canonical, "connected": false]
+        precondition(TrainerDiagnosticReport.isCanonical(TrainerDiagnosticReport.extract(from: envelope)))
+        precondition(TrainerDiagnosticReport.extract(from: report)?["backendVersion"] as? String == "9.8-worker")
+        precondition(TrainerDiagnosticReport.extract(from: ["diagnostics": NSNull(), "checks": [rawCheck]]) == nil)
+        let locale = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        locale.registerModulePresentation(prefix: "stub.") { key, arguments, language in
+            if key == "stub.running" { return language == .en ? "Running" : "运行中" }
+            if key == "stub.formatted" { return arguments.joined(separator: " · ") }
+            return key
+        }
+        let encoded = try JSONSerialization.data(withJSONObject: envelope)
+        let summary = try JSONDecoder().decode(BackendDiagnosticSummary.self, from: encoded)
+        let projectedCheck = TrainerDiagnosticCheck(wire: summary.checks[0])!
+        precondition(projectedCheck.detail.arguments == ["1.125", "stub.running"], "raw diagnostic evidence changed")
+        for (language, expected) in [(TrainerPresentationLanguage.en, "112.5% · Running"), (.zhCN, "112.5% · 运行中")] {
+            locale.language = language
+            precondition(TrainerDiagnosticEntry(check: projectedCheck, localization: locale).detail == expected)
+            let fallback = TrainerDiagnosticCheck.decode(rawCheck)!
+            precondition(TrainerDiagnosticEntry(check: fallback, localization: locale).detail == expected)
+        }
+        var legacyFlat = report
+        var legacyCheck = rawCheck
+        legacyCheck.removeValue(forKey: "detailPresentation")
+        legacyFlat["checks"] = [legacyCheck]
+        let flat = try JSONDecoder().decode(BackendDiagnosticSummary.self, from: JSONSerialization.data(withJSONObject: legacyFlat))
+        precondition(flat.checks.count == 1 && flat.checks[0].detailPresentation == nil, "legacy flat report refused")
+        precondition(TrainerDiagnosticCheck.decode((report["checks"] as! [[String: Any]])[0]) != nil,
+                     "legacy check without explicit ID refused")
+        precondition(!TrainerDiagnosticReport.isCanonical(["schemaVersion": true]))
+        precondition(!TrainerDiagnosticReport.isLegacy(["schemaVersion": true]))
+        precondition(!TrainerDiagnosticReport.isLegacy(["schemaVersion": 2]))
+        precondition(!TrainerDiagnosticReport.isCanonical(["schemaVersion": 2]))
+        precondition(TrainerDiagnosticReport.isLegacy(report))
+        var invalidCheck = rawCheck
+        invalidCheck["detailPresentation"] = ["key": "stub.formatted", "arguments": [["kind": "unknown", "text": "ignored"]]]
+        precondition(TrainerDiagnosticCheck.decode(invalidCheck)?.detailPresentation == nil,
+                     "unknown rendering instruction should use raw fallback")
+        invalidCheck["detailPresentation"] = ["key": "stub.formatted", "arguments": [["kind": "factor", "number": true]]]
+        precondition(TrainerDiagnosticCheck.decode(invalidCheck)?.detailPresentation == nil,
+                     "boolean should not decode as a diagnostic factor")
+        let invalidWire = try JSONDecoder().decode(BackendDiagnosticCheck.self, from: JSONSerialization.data(withJSONObject: invalidCheck))
+        precondition(invalidWire.detailPresentation == nil && invalidWire.detail == "stub.raw",
+                     "invalid advisory presentation should preserve the wire check")
+        let legacyMissingID = try JSONDecoder().decode(BackendDiagnosticSummary.self, from: JSONSerialization.data(withJSONObject: report))
+        precondition(TrainerDiagnosticCheck(wire: legacyMissingID.checks[0])?.id == "stub.diagnostics.check:arg1")
+        let typedExport = try diagnostics.buildExportData(report: canonical)
+        let typedJSON = try JSONSerialization.jsonObject(with: typedExport) as! [String: Any]
+        precondition(NSDictionary(dictionary: (typedJSON["checks"] as! [[String: Any]])[0]) == NSDictionary(dictionary: rawCheck),
+                     "typed presentation changed raw export")
         diagnostics.exportReport(report, defaultFilename: "Stub-Diagnostics.json") { data, filename, done in
             exportedData = data
             exportedFilename = filename

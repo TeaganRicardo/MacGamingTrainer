@@ -1,4 +1,5 @@
 import AppKit
+import CoreFoundation
 import Foundation
 import UniformTypeIdentifiers
 
@@ -8,11 +9,16 @@ package struct TrainerDiagnosticCheck: Identifiable, Equatable {
     package let status: TrainerDiagnosticStatus
     package var ok: Bool { status == .passed }
     package let detail: TrainerTextToken
+    package let namePresentation: BackendDiagnosticPresentation?
+    package let detailPresentation: BackendDiagnosticPresentation?
 
     package init(
-        id: String, name: TrainerTextToken, ok: Bool, detail: TrainerTextToken, status: TrainerDiagnosticStatus? = nil
+        id: String, name: TrainerTextToken, ok: Bool, detail: TrainerTextToken, status: TrainerDiagnosticStatus? = nil,
+        namePresentation: BackendDiagnosticPresentation? = nil, detailPresentation: BackendDiagnosticPresentation? = nil
     ) {
         self.id = id
+        self.namePresentation = namePresentation?.token == nil ? nil : namePresentation
+        self.detailPresentation = detailPresentation?.token == nil ? nil : detailPresentation
         self.name = name
         self.status = status ?? (ok ? .passed : .failed)
         self.detail = detail
@@ -41,7 +47,8 @@ package struct TrainerDiagnosticCheck: Identifiable, Equatable {
             name: TrainerTextToken(key: row.name, arguments: labels),
             ok: row.ok,
             detail: TrainerTextToken(key: row.detail, arguments: row.detailArguments ?? []),
-            status: row.status.flatMap(TrainerDiagnosticStatus.init(rawValue:))
+            status: row.status.flatMap(TrainerDiagnosticStatus.init(rawValue:)),
+            namePresentation: row.namePresentation, detailPresentation: row.detailPresentation
         )
     }
 
@@ -57,8 +64,69 @@ package struct TrainerDiagnosticCheck: Identifiable, Equatable {
             name: TrainerTextToken(key: name, arguments: nameArguments),
             ok: row["ok"] as? Bool ?? false,
             detail: TrainerTextToken(key: detailKey, arguments: detailArguments),
-            status: (row["status"] as? String).flatMap(TrainerDiagnosticStatus.init(rawValue:))
+            status: (row["status"] as? String).flatMap(TrainerDiagnosticStatus.init(rawValue:)),
+            namePresentation: BackendDiagnosticPresentation.decode(row["namePresentation"]),
+            detailPresentation: BackendDiagnosticPresentation.decode(row["detailPresentation"])
         )
+    }
+}
+
+private extension BackendDiagnosticPresentation {
+    static func decode(_ raw: Any?) -> Self? {
+        guard let raw = raw as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: raw) else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }
+
+    var token: TrainerTextToken? {
+        guard !key.isEmpty else { return nil }
+        let values = arguments.compactMap { argument -> String? in
+            switch argument.kind {
+            case "text", "localized": return argument.text
+            case "factor": return argument.number.flatMap { $0.isFinite ? TrainerPercentField.gameSpeed.display($0) : nil }
+            default: return nil
+            }
+        }
+        guard values.count == arguments.count else { return nil }
+        return .init(key: key, arguments: values)
+    }
+}
+
+extension TrainerDiagnosticCheck {
+    @MainActor func renderedName(using localization: TrainerLocalizationStore) -> String {
+        render(name, presentation: namePresentation, localization: localization)
+    }
+    @MainActor func renderedDetail(using localization: TrainerLocalizationStore) -> String {
+        render(detail, presentation: detailPresentation, localization: localization)
+    }
+    @MainActor private func render(_ token: TrainerTextToken, presentation: BackendDiagnosticPresentation?,
+                                   localization: TrainerLocalizationStore) -> String {
+        guard let presentation, let rendered = presentation.token else { return localization.string(token) }
+        let arguments = zip(rendered.arguments, presentation.arguments).map { value, argument in
+            argument.kind == "localized" ? localization.string(value) : value
+        }
+        return localization.string(rendered.key, arguments: arguments)
+    }
+}
+
+/// Normalize only the report envelope. Legacy Worker reports may be flat or
+/// nested without a schema field. Their contents remain opaque and untouched.
+package enum TrainerDiagnosticReport {
+    package static func extract(from payload: [String: Any]) -> [String: Any]? {
+        if let nested = payload["diagnostics"] {
+            guard let report = nested as? [String: Any], report["checks"] is [[String: Any]] else { return nil }
+            return report
+        }
+        return payload["checks"] is [[String: Any]] ? payload : nil
+    }
+    /// Only unversioned reports use a module's compatibility bridge.
+    /// Unknown/malformed versioned reports retain their raw checks rather
+    /// than being reinterpreted as an older report.
+    package static func isLegacy(_ report: [String: Any]?) -> Bool { report?["schemaVersion"] == nil }
+
+    package static func isCanonical(_ report: [String: Any]?) -> Bool {
+        guard let version = report?["schemaVersion"] as? NSNumber,
+              CFGetTypeID(version) != CFBooleanGetTypeID() else { return false }
+        return version.doubleValue == 1
     }
 }
 
@@ -133,10 +201,26 @@ package final class TrainerDiagnosticsService {
         payload["workerIdentity"] = nil
         if let version = TrainerAppBuildIdentity.token(report["backendVersion"]) {
             var worker: [String: Any] = ["backendVersion": version]
+            if let gameID = report["gameID"] as? String { worker["gameID"] = gameID }
             for key in ["protocolVersion", "moduleProtocolVersion"] {
                 worker[key] = report[key] as? Int
             }
             payload["workerIdentity"] = worker
+        }
+        if let target = expectedTarget {
+            var hostObservation: [String: Any] = ["running": target.running]
+            hostObservation["pid"] = target.pid
+            payload["hostObservation"] = hostObservation
+            let state = report["state"] as? [String: Any] ?? report
+            // Older support reports expose these fields at the top level.
+            // The Worker supplies the connection evidence; OS presence belongs to the Host.
+            if let liveAvailable = state["liveAvailable"] as? Bool,
+               let workerConnected = state["connected"] as? Bool {
+                let connected = target.running && workerConnected
+                payload["gameRunning"] = target.running
+                payload["connected"] = connected
+                payload["liveControlsAvailable"] = connected && liveAvailable
+            }
         }
         let snapshot = logSink.exportSnapshot(expectedTarget: expectedTarget)
         payload["logs"] = snapshot.logs

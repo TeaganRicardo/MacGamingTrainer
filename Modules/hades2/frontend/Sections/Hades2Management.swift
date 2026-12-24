@@ -49,6 +49,8 @@ extension Hades2TrainerModel {
                                           timeout: command.timeout, completion: completion)
     }
     func installDiagnostics(_ checks: [TrainerDiagnosticCheck], report: [String: Any]?) {
+        // Transitional fallback for reports produced before Worker-owned presentation.
+        if !TrainerDiagnosticReport.isLegacy(report) { management.diagnostics = checks; return }
         let state = report?["state"] as? [String: Any]
         let diagnostics = state?["runtimeDiagnostics"] as? [String: Any]
         let errors = state?["featureErrorPresentations"] as? [String: Any]
@@ -56,7 +58,8 @@ extension Hades2TrainerModel {
             && state?["preferenceApplyError"] as? String == nil
             ? TrainerPercentField.gameSpeed.receiptFactor(diagnostics?["gameSpeedAppliedValue"]) : nil
         management.diagnostics = checks.map { check in
-            guard check.id == "featureSupport.gameSpeed", check.status == .passed, let factor else { return check }
+            guard check.detailPresentation == nil, check.id == "featureSupport.gameSpeed",
+                  check.status == .passed, let factor else { return check }
             return .init(id: check.id, name: check.name, ok: check.ok,
                          detail: .init(key: "hades2.diagnostics.detail.speedApplied",
                                        arguments: [TrainerPercentField.gameSpeed.display(factor)]), status: check.status)
@@ -66,7 +69,7 @@ extension Hades2TrainerModel {
     func runDiagnostics() { send(.diagnostics, title: "hades2.op.runDiagnostics") }
     func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
         send(.diagnostics, title: "hades2.op.exportDiagnostics", announceSuccess: false, onReply: { [weak self] reply in
-            self?.services.exportDiagnosticReply(reply, report: { $0 }, saveHandler: saveHandler)
+            self?.services.exportDiagnosticReply(reply, saveHandler: saveHandler)
         })
     }
 

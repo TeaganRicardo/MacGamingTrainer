@@ -445,7 +445,7 @@ final class Hades2TrainerModel: TrainerHostModel {
            let payload = reply.result,
            let summary = reply.decodeManagementResult(BackendDiagnosticSummary.self) {
             if reply.isForCurrentTarget {
-                installDiagnostics(summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)), report: payload)
+                installDiagnostics(summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)), report: TrainerDiagnosticReport.extract(from: payload))
             } else { applyStaleBackendPayload(payload) }
             return true
         }
@@ -506,8 +506,8 @@ final class Hades2TrainerModel: TrainerHostModel {
                                           profileShortcuts: [String: Any]? = nil) {
         let speedWasAdmitted = admitsHeldSpeedShortcut
         defer { invalidateHeldSpeedShortcuts(ifAdmissionWas: speedWasAdmitted) }
-        if let checks = payload["checks"] as? [[String: Any]] {
-            installDiagnostics(checks.compactMap(TrainerDiagnosticCheck.decode), report: payload)
+        if let report = TrainerDiagnosticReport.extract(from: payload), let checks = report["checks"] as? [[String: Any]] {
+            installDiagnostics(checks.compactMap(TrainerDiagnosticCheck.decode), report: report)
             return
         }
         let generation = (payload["catalogGeneration"] as? String).map(Hades2CatalogGeneration.init)

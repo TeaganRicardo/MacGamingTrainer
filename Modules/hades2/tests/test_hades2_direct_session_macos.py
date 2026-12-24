@@ -25,6 +25,7 @@ MODULE = ROOT / "Modules/hades2"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
+from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
 from swiftpm_worker_build import build_swiftpm_worker  # noqa: E402
 from build_module_native import build_process_time_warp  # noqa: E402
 from macho_uuid import MH_DYLIB, macho_slice_uuid  # noqa: E402
@@ -331,6 +332,7 @@ class WorkerClient:
         )
         hello, _ = self.call("hello")
         assert hello.get("ok") is True and hello["result"]["game"]["id"] == "hades2", hello
+        assert hello["moduleProtocolVersion"] == json.loads((MODULE / "module.json").read_text())["protocolVersion"], hello
         return self
 
     def call(
@@ -749,7 +751,18 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             # Diagnostics works while connected and reports live runtime checks
             row, _ = client.call("diagnostics")
             assert row["ok"] is True and row["targetScope"] == {"kind": "process", "pid": run1.pid}, row
-            diag_checks = {c["id"]: c for c in row["result"]["checks"]}
+            report = assert_diagnostic_report(row)
+            diag_checks = {c["id"]: c for c in report["checks"]}
+            assert report["state"]["pid"] == run1.pid and report["state"]["connected"] is True
+            assert diag_checks["featureSupport.gameSpeed"]["namePresentation"] == {
+                "key": "hades2.diagnostics.check.featureSupport",
+                "arguments": [{"kind": "localized", "text": "hades2.gameSpeed.title"}],
+            }
+            if (applied := report["state"].get("runtimeDiagnostics", {}).get("gameSpeedAppliedValue")) is not None:
+                if diag_checks["featureSupport.gameSpeed"]["ok"] and not report["state"].get("featureErrorPresentations", {}).get("gameSpeed") and not report["state"].get("preferenceApplyError"):
+                    assert diag_checks["featureSupport.gameSpeed"]["detailPresentation"] == {
+                        "key": "hades2.diagnostics.detail.speedApplied", "arguments": [{"kind": "factor", "number": applied}],
+                    }
             assert not {"lldb", "lldbPython", "nativeDebugger"} & diag_checks.keys(), diag_checks
             assert diag_checks["runtimeRefresh"]["ok"] is True, diag_checks["runtimeRefresh"]
             assert diag_checks["process"]["detail"] == str(run1.pid), diag_checks["process"]
@@ -760,7 +773,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             run1.set_scene("lua-fail-once")
             row, _ = client.call("diagnostics")
             assert row["ok"] is True, row
-            refresh_check = next(c for c in row["result"]["checks"] if c["id"] == "runtimeRefresh")
+            refresh_check = next(c for c in assert_diagnostic_report(row)["checks"] if c["id"] == "runtimeRefresh")
             assert refresh_check["ok"] is False
             assert refresh_check["detail"] == "hades2.diagnostics.detail.runtimeRefreshFailed", refresh_check
             assert "fixture connect error" in refresh_check["diagnostic"], refresh_check

@@ -580,11 +580,12 @@ final class HadesModel: TrainerHostModel {
             installShortcuts()
         })
         if acceptsTargetObservation, let diagnosticSummary {
-            management.diagnostics = diagnosticSummary.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
+            management.installDiagnostics(diagnosticSummary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)),
+                                          report: TrainerDiagnosticReport.extract(from: payload))
         } else if acceptsTargetObservation,
            let report = payload["diagnostics"] as? [String: Any],
            let checks = report["checks"] as? [[String: Any]] {
-            management.diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
+            management.installDiagnostics(checks.compactMap(TrainerDiagnosticCheck.decode), report: report)
         }
         if payload["catalog"] != nil {
             let decoded = try JSONDecoder().decode(HadesCatalogPayload.self, from: data)

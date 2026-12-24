@@ -81,7 +81,7 @@ struct DeadCellsDiagnosticsView: View {
         TrainerDiagnosticsView(
             labels: .init(localization: localization, explanation: text("deadcells.diagnostics.explanation")),
             checks: model.management.diagnostics.map {
-                TrainerDiagnosticEntry(check: displayCheck($0), localization: localization,
+                TrainerDiagnosticEntry(check: $0, localization: localization,
                                        replacesNativeDetailOnChange: $0.id == "game_connection" || $0.id == "profile_store")
             },
             busy: model.busy,
@@ -98,13 +98,6 @@ struct DeadCellsDiagnosticsView: View {
 
     private func text(_ key: String) -> String { localization.string(key) }
 
-    private func displayCheck(_ check: TrainerDiagnosticCheck) -> TrainerDiagnosticCheck {
-        let args = check.detail.arguments
-        guard check.detail.key == "deadcells.diagnostics.connection.speedTarget", args.count == 2 else { return check }
-        return .init(id: check.id, name: check.name, ok: check.ok,
-                     detail: .init(key: check.detail.key, arguments: [localization.string(args[0]), args[1]]),
-                     status: check.status)
-    }
 }
 
 @MainActor

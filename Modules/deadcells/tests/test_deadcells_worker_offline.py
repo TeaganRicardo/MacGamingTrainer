@@ -15,6 +15,7 @@ import zlib
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "Tools"))
 sys.path.insert(0, str(ROOT / "tests"))
+from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
 from deadcells_save_vectors import check_scalar_edit, scalar_slot, slot  # noqa: E402
 from fixtures.offline_contract import DEFAULTS, FLAGS, pak  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
@@ -545,13 +546,31 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
             payload.update(game=manifest.public_metadata(), hostProtocolVersion=HOST_PROTOCOL_VERSION,
                            backendVersion=product_version(ROOT / "Info.plist"))
         elif command == "diagnostics":
-            # The historical report body is kept intact; the Worker now adds its
-            # own version and identity from the same configuration as hello.
+            # Preserve the complete independent historical receipt, plus the
+            # canonical report metadata and worker-declared check presentation.
             identity = {key: expected[key] for key in ("gameID", "protocolVersion", "moduleProtocolVersion")}
             identity["backendVersion"] = product_version(ROOT / "Info.plist")
-            report = actual["result"]["diagnostics"]
+            report = assert_diagnostic_report(actual)
             assert {key: report.get(key) for key in identity} == identity, report
-            payload["diagnostics"].update(identity)
+            report.pop("generatedAt")  # Checked as a timestamp by the shared assertion.
+            expected_report = payload["diagnostics"]
+            checks = expected_report["checks"]
+            desired = expected_report["state"]["desired"]
+            expected_report.update(identity, schemaVersion=1,
+                supportedBuild=json.loads((ROOT / "Modules/deadcells/module.json").read_text())["supportedBuild"],
+                passed=sum(check["ok"] for check in checks), total=len(checks))
+            checks[1]["detailPresentation"] = {
+                "key": "deadcells.diagnostics.connection.speedTarget", "arguments": [
+                    {"kind": "localized", "text": checks[1]["detail"]},
+                    {"kind": "factor", "number": desired["gameSpeed"]},
+                ],
+            }
+            checks[2]["detailPresentation"] = {
+                "key": "deadcells.diagnostics.profileStore.multiplierTargets", "arguments": [
+                    {"kind": "text", "text": checks[2]["detailArguments"][0]},
+                    *[{"kind": "factor", "number": desired[key]} for key in ("movementSpeed", "damageMultiplier", "cellsMultiplier")],
+                ],
+            }
         if "desiredChanges" in payload:
             previous_desired = {**previous_desired, **payload.pop("desiredChanges")}
             payload["desired"] = previous_desired

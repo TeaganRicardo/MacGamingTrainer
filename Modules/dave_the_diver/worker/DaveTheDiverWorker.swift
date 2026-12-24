@@ -3,6 +3,7 @@ import Foundation
 typealias SelectedWorkerAdapter = DaveTheDiverWorker
 
 final class DaveTheDiverWorker: WorkerAdapter {
+    private let diagnosticReport = WorkerDiagnosticsReport()
     private let live: DaveLive
     private let saves: CoreSaveService
 
@@ -17,7 +18,7 @@ final class DaveTheDiverWorker: WorkerAdapter {
         }
         let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
         if request.command == SelectedWorkerCommand.diagnostics.rawValue {
-            return MixedWorkerManagementResponse(reply: reply, layout: .nestedDiagnostics)
+            return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         }
         return reply.wireResponse
     }
@@ -46,11 +47,9 @@ final class DaveTheDiverWorker: WorkerAdapter {
                 let status = live.status()
                 var payload = status.payload
                 if action == .diagnostics {
-                    var report = payload
-                    report.removeValue(forKey: "pid")
-                    report["checks"] = checks
-                    WorkerDiagnosticsIdentity().add(to: &report)
-                    payload["diagnostics"] = report
+                    var state = payload
+                    state.removeValue(forKey: "pid")
+                    payload["diagnostics"] = diagnosticReport.make(checks: checks, state: state)
                 } else {
                     payload["saveSources"] = checks
                 }

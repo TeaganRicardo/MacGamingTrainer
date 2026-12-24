@@ -1434,14 +1434,21 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     ("desired", "hades.diagnostics.detail.speedDesired", ["1.125"],
                      "Desired 112.5% (not attached)", "目标 112.5%（未附加）"),
                 ]
-                for test in cases {
-                    try modifyState { $0["speedDiagnosticFixture"] = test.kind }
+                let precise = (kind: "precise", key: "hades.diagnostics.detail.speedObserved", values: ["1.125", "8"],
+                               en: "Desired 112.50001% · Applied 800%", zh: "目标 112.50001% · 实测 800%")
+                let reportCases = cases.map { (false, $0) } + (cases + [precise]).map { (true, $0) }
+                for (canonical, test) in reportCases {
+                    try modifyState {
+                        $0["speedDiagnosticFixture"] = test.kind
+                        $0["speedDiagnosticCanonical"] = canonical
+                    }
                     model.runDiagnostics()
                     wait("diagnostic reply retained its distinct raw factors: " + test.kind) {
                         let speedChecks = model.management.diagnostics.filter { $0.id == "speed" }
                         return !model.busy && speedChecks.count == 1 && speedChecks.first?.detail.key == test.key
                             && speedChecks.first?.detail.arguments == test.values
-                            && speedChecks.first?.status == (test.kind == "observed" ? .passed : .unknown)
+                            && speedChecks.first?.status == (test.kind != "desired" ? .passed : .unknown)
+                            && speedChecks.first?.detailPresentation?.key == test.key + "Percent"
                     }
                     for (language, expected) in [(TrainerPresentationLanguage.en, test.en), (.zhCN, test.zh)] {
                         locale.language = language
@@ -1459,8 +1466,8 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                                 $0.contains("%") || $0.contains("Desired") || $0.contains("目标")
                             })).sorted()
                             if speedTexts != lastSpeedTexts {
-                                let rendered = locale.string(test.key + "Percent", arguments: test.kind == "observed"
-                                    ? ["112.5%", "800%"] : ["112.5%"])
+                                let rendered = locale.string(test.key + "Percent", arguments: test.kind == "precise"
+                                    ? ["112.50001%", "800%"] : (test.kind == "observed" ? ["112.5%", "800%"] : ["112.5%"]))
                                 let nodes = controls.compactMap { node -> String? in
                                     guard let text = node.text ?? node.valueText, !text.isEmpty else { return nil }
                                     return "\(node.role ?? "?"): \(text)"
@@ -1471,7 +1478,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                                 lastSpeedTexts = speedTexts
                             }
                             guard visibleText.contains(expected), !visibleText.contains(otherLanguage),
-                                  test.kind == "observed" || !visibleText.contains(where: { $0.contains("800%") })
+                                  test.kind != "desired" || !visibleText.contains(where: { $0.contains("800%") })
                             else { return false }
                             let frames = (labels + [expected]).compactMap { label in
                                 controls.first {
@@ -1493,9 +1500,12 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                         }
                     }
                 }
-                check(tail(readStart) == ["diagnostics", "diagnostics"] && speedWrites() == speedBefore,
-                      "displaying or relocalizing speed diagnostics sent a write or an extra command")
-                try modifyState { $0["speedDiagnosticFixture"] = nil }
+                check(tail(readStart) == Array(repeating: "diagnostics", count: reportCases.count) && speedWrites() == speedBefore,
+                      "displaying or relocalizing legacy/canonical speed diagnostics sent a write or an extra command")
+                try modifyState {
+                    $0["speedDiagnosticFixture"] = nil
+                    $0["speedDiagnosticCanonical"] = nil
+                }
                 print("hades_speed_diagnostics_bilingual_no_write_ok")
             }
 

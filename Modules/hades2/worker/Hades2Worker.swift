@@ -6,6 +6,7 @@ typealias SelectedWorkerAdapter = Hades2Worker
 final class Hades2Worker: WorkerAdapter {
     typealias Object = [String: Any]
     static let actionFields = Hades2PublishedState.actionFields
+    private let diagnosticReport = WorkerDiagnosticsReport()
     private let presence: Hades2Presence
     private let connection: Hades2Connection?
     private let provider: (any Hades2SessionProviding)?
@@ -315,7 +316,7 @@ final class Hades2Worker: WorkerAdapter {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
             return OfflineProfileMetadataResponse(reply: reply)
         case .loadProfile: return MixedWorkerManagementResponse(reply: reply, layout: .profileLoad)
-        case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .flatDiagnostics)
+        case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         default: return reply.wireResponse
         }
     }
@@ -686,7 +687,7 @@ final class Hades2Worker: WorkerAdapter {
             previous = nil
             guard let profiles, let saves else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
             return profiles.scan.diagnostics(
-                installation: saves.codec.installation,
+                diagnosticReport: diagnosticReport, installation: saves.codec.installation,
                 service: saves.worker.service,
                 liveRefresh: reader.map { activeReader in
                     {

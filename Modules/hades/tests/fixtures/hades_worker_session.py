@@ -9,6 +9,7 @@ from time import perf_counter
 from unittest.mock import patch
 
 import build_swift_worker
+from diagnostics_report_contract import assert_diagnostic_report
 from build_inputs import runtime_source_files
 from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
@@ -45,7 +46,7 @@ def check_worker_session(root, launcher, invoke, steam_id):
         assert rows[index]["result"]["connected"] and rows[index]["result"]["target"]["heroId"] == f"hero-{seq}"
     for index in [5, 7, 12, 13]:
         assert not rows[index]["result"]["connected"]
-    report = {check["id"]: check for check in rows[6]["result"]["diagnostics"]["checks"]}
+    report = {check["id"]: check for check in assert_diagnostic_report(rows[6])["checks"]}
     assert report["connection"]["ok"] and report["hero"]["detail"] == "hero-4"
     assert not rows[9]["ok"] and rows[9]["state"]["connected"]
     assert all(rows[i]["error"]["code"] == "restart_required" and not rows[i]["state"]["connected"] for i in [10, 11])

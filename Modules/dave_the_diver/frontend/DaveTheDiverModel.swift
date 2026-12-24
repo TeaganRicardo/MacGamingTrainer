@@ -528,13 +528,7 @@ final class DaveTheDiverModel: TrainerHostModel {
             operation: export ? "host.diagnostics.export" : "host.diagnostics.title",
             announceSuccess: false, reply: { [weak self] reply in
                 guard export, let self else { return }
-                services.exportDiagnosticReply(reply, report: { payload in
-                    guard var report = payload["diagnostics"] as? [String: Any] else { return nil }
-                    report["gameRunning"] = self.gameRunning
-                    report["connected"] = self.connected
-                    report["liveControlsAvailable"] = self.connected && self.connectionMode != .offlineOnly
-                    return report
-                }, saveHandler: saveHandler)
+                self.services.exportDiagnosticReply(reply, saveHandler: saveHandler)
             }, completion: { [weak self] success in
                 guard let self else { return }
                 diagnosticsBusy = false
