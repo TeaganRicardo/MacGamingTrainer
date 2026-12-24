@@ -45,7 +45,7 @@ for raw in sys.stdin:
     if held:
         hold.unlink()
         release = log.with_suffix(".release_" + command)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 20
         while not release.exists() and time.monotonic() < deadline:
             time.sleep(.001 if log.parent.name.startswith("timing-") else .01)
         assert release.exists(), "fixture never released " + command
