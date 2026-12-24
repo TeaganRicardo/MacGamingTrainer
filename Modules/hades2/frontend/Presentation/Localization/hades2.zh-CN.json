@@ -485,6 +485,7 @@
     "hades2.receipt.failed": "{0}失败，请查看日志",
     "hades2.receipt.openChoice": "打开{0}",
     "hades2.receipt.openPurgingPool": "打开净化之池",
+    "hades2.receipt.gatheringAction": "生成采集点",
     "hades2.receipt.opened": "{0}已打开",
     "hades2.receipt.outcomeUnknown": "{0}结果不明，操作可能已执行，未自动重试。请勿重复此操作；请先检查游戏状态，重新启动 Hades II 后再连接。",
     "hades2.receipt.traitDurationAction": "临时效果次数修改",

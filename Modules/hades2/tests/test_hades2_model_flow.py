@@ -2022,6 +2022,21 @@ struct Main {
         check(obsModel.currentIssues.contains { $0.id == "result" && $0.text.key == "hades2.receipt.completed" }
                 && obsModel.connected && obsModel.status == "ready" && obsModel.canOpenSellTraits,
               "observation failure with known result demanded unnecessary restart or erased receipt")
+
+        // "Do not repeat it" is only useful when the message says which action it means.
+        for (command, english, chinese) in [
+            ("generate_chaos_gate", "Generate Chaos Gate", "生成混沌之门"),
+            ("generate_gathering", "Generate Gathering Point", "生成采集点"),
+        ] {
+            obsModel.presentActionReceipt(Hades2ActionReceipt(
+                requestID: command, command: command, outcome: .outcomeUnknown, error: nil))
+            for (language, name) in [(TrainerPresentationLanguage.en, english), (.zhCN, chinese)] {
+                localization.language = language
+                let rendered = localization.string(obsModel.errorText)
+                check(rendered.contains(name), "unknown result does not name its action: \(rendered)")
+            }
+        }
+        localization.language = originalLanguage
         obsSession.stop(suppressTerminationError: true)
         try? FileManager.default.removeItem(at: commandLog)
     }
