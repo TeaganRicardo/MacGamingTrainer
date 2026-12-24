@@ -125,6 +125,10 @@ def check_inventory(root):
     status, report = exchange("status", "diagnostics")
     rows = status["result"]["saveSources"]
     assert rows == report["result"]["diagnostics"]["checks"]
+    identity = {key: hello[key] for key in ("gameID", "protocolVersion", "moduleProtocolVersion")}
+    identity["backendVersion"] = hello["result"]["backendVersion"]
+    assert all(report[key] == identity[key] for key in ("gameID", "protocolVersion", "moduleProtocolVersion")), report
+    assert {key: report["result"]["diagnostics"].get(key) for key in identity} == identity, report
     assert [row["detailArguments"] for row in rows] == [["3", "1"], []]
     assert "910001" not in json.dumps(report) and str(home) not in json.dumps(report)
     outside = home / "unrelated"
