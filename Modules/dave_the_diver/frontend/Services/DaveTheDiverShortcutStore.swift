@@ -15,10 +15,9 @@ enum DaveTheDiverShortcutStore {
     } + [.decreaseGameSpeed, .increaseGameSpeed, .disableAll]
 
     static func make(defaults: UserDefaults = .standard) -> TrainerShortcutStore<DaveShortcut> {
-        let modifiers = HotkeyChord.controlModifier | HotkeyChord.optionModifier
         let layout = TrainerHotkeyLayout.defaultLayout(orderedActions: orderedActions, dedicated: [
-            .decreaseGameSpeed: HotkeyChord(keyCode: 27, modifiers: modifiers, keyLabel: "−"),
-            .increaseGameSpeed: HotkeyChord(keyCode: 24, modifiers: modifiers, keyLabel: "+"),
+            .decreaseGameSpeed: TrainerHotkeyLayout.decreaseSpeedChord,
+            .increaseGameSpeed: TrainerHotkeyLayout.increaseSpeedChord,
             .disableAll: TrainerHotkeyLayout.disableAllChord
         ])
         return TrainerShortcutStore(
@@ -36,19 +35,57 @@ extension DaveTheDiverModel {
 
     func installShortcuts() {
         hotkeys.register(DaveTheDiverShortcutStore.orderedActions.map {
-            HotkeyBinding(actionID: $0.rawValue, chord: shortcuts.chord($0))
+            HotkeyBinding(actionID: $0.rawValue, chord: shortcuts.chord($0), hold: heldSpeedShortcut($0))
         })
     }
 
-    func performShortcut(_ id: String) {
-        guard !showShortcuts, let action = DaveShortcut(rawValue: id) else { return }
-        if action == .disableAll { disableAll(); return }
-        if action == .decreaseGameSpeed || action == .increaseGameSpeed {
-            let points = action == .decreaseGameSpeed ? -10 : 10
-            setValue(.gameSpeed, DaveWorkbenchPercent.gameSpeed.offset(desiredSpeed, by: points))
+    private func speedTarget(_ action: DaveShortcut) -> Double {
+        DaveWorkbenchPercent.gameSpeed.speedShortcutTarget(desiredSpeed, decreasing: action == .decreaseGameSpeed)
+    }
+
+    func heldSpeedShortcut(_ action: DaveShortcut) -> TrainerHeldHotkey? {
+        guard action == .decreaseGameSpeed || action == .increaseGameSpeed else { return nil }
+        return TrainerHeldHotkey(owner: { [weak self] in
+            guard let self, !showShortcuts, valueReason(.gameSpeed) == nil,
+                  Float(speedTarget(action)) != Float(desiredSpeed) else { return nil }
+            return editGeneration
+        }, step: { [weak self] receipt in
+            guard let self else { receipt(false); return }
+            performShortcut(action.rawValue, speedReceipt: receipt)
+        })
+    }
+
+    func performShortcut(_ id: String, speedReceipt: ((Bool) -> Void)? = nil) {
+        guard !showShortcuts, let action = DaveShortcut(rawValue: id) else {
+            speedReceipt?(false)
             return
         }
-        if let feature = DaveTheDiverCheats.catalog.definition(id: action.rawValue) { toggle(feature) }
+        let reason: TrainerTextToken? = switch action {
+        case .disableAll: disableAllReason
+        case .decreaseGameSpeed, .increaseGameSpeed: valueReason(.gameSpeed)
+        default: featureReason(id)
+        }
+        guard services.admitShortcut(id, unavailable: reason) else {
+            speedReceipt?(false)
+            return
+        }
+        if action == .disableAll {
+            disableAll(completion: services.shortcutCompletion())
+        } else if action == .decreaseGameSpeed || action == .increaseGameSpeed {
+            setSpeed(speedTarget(action)) { [weak self] target in
+                defer { speedReceipt?(target != nil) }
+                guard let self else { return }
+                guard let target else {
+                    TrainerHotkeyFeedbackPlayer.play(.rejected)
+                    return
+                }
+                services.feedback.present("host.hotkeys.speedTarget",
+                    arguments: [DaveWorkbenchPercent.gameSpeed.display(target)], tone: .success)
+                TrainerHotkeyFeedbackPlayer.play(.completed)
+            }
+        } else if let feature = DaveTheDiverCheats.catalog.definition(id: id) {
+            toggle(feature, completion: services.shortcutCompletion(connected && available.contains(id) ? .completed : .deferred))
+        }
     }
 
     func setShortcut(_ id: String, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {

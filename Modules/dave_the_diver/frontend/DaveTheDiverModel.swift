@@ -106,7 +106,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     private let actionPause = TrainerActionPause()
     var hostActionPause: TrainerActionPause? { actionPause }
 
-    private let services: TrainerModuleServices
+    let services: TrainerModuleServices
     @ObservationIgnored private var statusObserver: UUID?
     @ObservationIgnored private var refreshing: (id: UUID, target: TrainerTargetObservation)?
 
@@ -118,11 +118,13 @@ final class DaveTheDiverModel: TrainerHostModel {
         installShortcuts()
         statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
+            let speedWasAvailable = valueReason(.gameSpeed) == nil
             backendStatus = current
             if admission != current.admission { admission = current.admission }
             let blocked = current.blocksFollowingAction
             actionPause.update(settingsOnly: current.busy && !blocked, blocked: blocked)
             if barrier != blocked { barrier = blocked }
+            if speedWasAvailable && valueReason(.gameSpeed) != nil { hotkeys.invalidateHeldPresses() }
             // Core owns restore replies. Refresh only after the receipt has settled,
             // without sending from inside the session's status notification.
             let restored = previous.busy && !current.busy && previous.operation.key == "host.save.operation.restore"
@@ -271,7 +273,7 @@ final class DaveTheDiverModel: TrainerHostModel {
             completion: { [weak self] _ in
                 guard let self, connected, target == services.targetObservation,
                       unavailableReason(.disconnect) == nil else { completion(); return }
-                send(.disconnect, operation: "host.disconnectGame", completion: completion)
+                send(.disconnect, operation: "host.disconnectGame", completion: { _ in completion() })
             })
     }
 
@@ -338,33 +340,54 @@ final class DaveTheDiverModel: TrainerHostModel {
              params: ["field": key.rawValue, "locked": !locked.contains(key), "generation": scene.generation])
     }
 
-    func disableAll() {
-        guard disableAllReason == nil else { return }
-        send(.disableAll, operation: "host.disableAll")
+    func disableAll() { disableAll(completion: nil) }
+
+    func disableAll(completion: ((Bool) -> Void)?) {
+        guard disableAllReason == nil else { completion?(false); return }
+        send(.disableAll, operation: "host.disableAll", completion: completion)
+    }
+
+    /// Repeat only after the Worker confirms this exact target. A local
+    /// pending value can include later taps, so it cannot serve as a receipt.
+    func setSpeed(_ value: Double, receipt: ((Double?) -> Void)? = nil) {
+        guard valueReason(.gameSpeed) == nil, bounds(.gameSpeed).contains(value),
+              Float(desiredSpeed) != Float(value) else {
+            receipt?(nil)
+            return
+        }
+        let id = TrainerDesiredIntents.enqueue(value, in: &pendingSpeed, acknowledged: acknowledgedSpeed)
+        let generation = editGeneration
+        var confirmed: Double?
+        send(.setGameSpeed, operation: DaveValue.gameSpeed.definition.label.rawKey, params: ["value": value],
+             reply: { [weak self] reply in
+                 guard let self, reply.success, services.session.acceptsCurrentReply(reply),
+                       let target = DaveWorkbenchPercent.gameSpeed.receiptFactor(reply.result?["desiredSpeed"]),
+                       Float(target) == Float(value) else { return }
+                 confirmed = target
+             }, completion: { [weak self] success in
+                 if let self { TrainerDesiredIntents.settle(id, in: &pendingSpeed) }
+                 receipt?(success && self?.editGeneration == generation ? confirmed : nil)
+             })
     }
 
     func setValue(_ key: DaveValue, _ value: Double) {
         guard valueReason(key) == nil, bounds(key).contains(value),
               !key.usesIntegers || Int(exactly: value) != nil else { return }
         if key == .gameSpeed {
-            guard Float(desiredSpeed) != Float(value) else { return }
-            let id = TrainerDesiredIntents.enqueue(value, in: &pendingSpeed, acknowledged: acknowledgedSpeed)
-            send(.setGameSpeed, operation: key.definition.label.rawKey, params: ["value": value], completion: { [weak self] in
-                guard let self else { return }
-                TrainerDesiredIntents.settle(id, in: &pendingSpeed)
-            })
+            setSpeed(value)
         } else if let scene, scene.ready, let observed = values[key], Float(observed) != Float(value) {
             send(.setValue, operation: key.definition.label.rawKey,
                  params: ["field": key.rawValue, "value": value, "generation": scene.generation])
         }
     }
 
-    func toggle(_ feature: TrainerCheatDefinition) {
+    func toggle(_ feature: TrainerCheatDefinition, completion: ((Bool) -> Void)? = nil) {
         guard feature.kind == .toggle, let control = switches[feature.id], featureReason(feature.id) == nil else { return }
         let next = !control.enabled
         let id = control.enqueue(next)
-        send(.setFeature, operation: feature.label.rawKey, params: ["feature": feature.id, "enabled": next], completion: {
+        send(.setFeature, operation: feature.label.rawKey, params: ["feature": feature.id, "enabled": next], completion: { success in
             control.settle(id)
+            completion?(success)
         })
     }
 
@@ -376,7 +399,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         guard featureReason(gain.rawValue) == nil, Float(rate(gain)) != Float(value) else { return }
         let id = TrainerDesiredIntents.enqueue(value, in: &pendingRates[gain], acknowledged: rate(gain))
         send(.setMultiplier, operation: gain.rate.label.rawKey,
-             params: ["feature": gain.rawValue, "value": value], completion: { [weak self] in
+             params: ["feature": gain.rawValue, "value": value], completion: { [weak self] _ in
             guard let self else { return }
             TrainerDesiredIntents.settle(id, in: &pendingRates[gain])
         })
@@ -426,7 +449,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     private func send(_ command: DaveTheDiverCommand, operation: String, params: [String: Any] = [:],
-                      reply: ((BackendReply) -> Void)? = nil, completion: (() -> Void)? = nil) {
+                      reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         let observation = services.targetObservation
         let interaction: TrainerRequestInteraction = switch command {
         case .setFeature, .setMultiplier, .setGameSpeed, .setValue, .setLock, .setItemCount: .queuedEdit
@@ -434,7 +457,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         }
         services.session.send(command, connected: connected, params: params, operation: operation, interaction: interaction,
                               announceSuccess: false, reply: reply, completion: { [weak self] success in
-            defer { completion?() }
+            defer { completion?(success) }
             guard let self, observation == services.targetObservation else { return }
             if ![.connect, .disconnect].contains(command) {
                 let field = (params["field"] as? String).flatMap(DaveValue.init(rawValue:))?.rawValue

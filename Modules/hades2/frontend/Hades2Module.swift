@@ -151,12 +151,7 @@ private extension Hades2WorkbenchEntry {
                 return unavailable(model.canDisableAll)
             default:
                 if let feature = shortcut.featureKey {
-                    let state = model.featurePresentation(feature, enabled: model.isFeatureEnabled(feature))
-                        .trainerControlState(using: .standard, localization: localization)
-                    guard model.supportsFeature(feature) else {
-                        return unavailable(state.isInteractive, reason: "hades2.workbench.unsupported")
-                    }
-                    return desiredUnavailable(state.isInteractive)
+                    return model.featureUnavailableReason(feature).map { localization.string($0) }
                 }
             }
         }

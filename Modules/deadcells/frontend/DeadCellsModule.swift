@@ -128,7 +128,7 @@ struct DeadCellsGameModule: TrainerGameModule {
             disableAll: .init(
                 .disableAll,
                 localization: localization,
-                enabled: { model.unavailableReason(.disableAll) == nil },
+                enabled: { model.disableAllUnavailableReason == nil },
                 action: model.disableAll
             ),
             profiles: .init(
