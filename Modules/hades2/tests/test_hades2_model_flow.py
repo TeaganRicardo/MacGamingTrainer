@@ -611,6 +611,30 @@ struct Main {
             pump(0.15)
         }
 
+        try withModel(expectedNewCommands: 0) { model in
+            let store = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            store.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
+                Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
+            }
+            check(model.canEditDesired, "fixture must admit ordinary desired edits")
+            model.settings.featureSupport["invincibility"] = false
+            let reason = TrainerTextToken(key: "hades2.workbench.unsupported")
+            let row = model.featurePresentation(.invincibility, enabled: false)
+                .trainerControlState(using: .standard, localization: store)
+            let entry = Hades2WorkbenchCatalog.entries.first { $0.shortcut == .invincibility }!
+            let result = Hades2GameModule.workbenchSearch(model: model)?
+                .search(store.string(entry.titleKey), store).first { $0.id == entry.id }
+            check(!row.isInteractive && row.helpText == store.string(reason)
+                && result?.isAvailable == false && result?.unavailableReason == row.helpText,
+                "unsupported row and search result disagree")
+            model.performShortcut(.invincibility)
+            check(model.feedbackCenter.notice?.text == reason, "shortcut did not explain unsupported feature")
+            var accepted: Bool?
+            model.feature(.invincibility, value: true) { accepted = $0 }
+            check(accepted == false && !model.settings.invincibility && !model.isFeatureActivationPending(.invincibility),
+                  "unsupported feature staged a desired edit")
+        }
+
         try withModel(expectedNewCommands: 0, targetOccupied: true) { model in
             model.connected = false
             check(!model.canEditDesired, "an occupied target offered edits that the session cannot accept")

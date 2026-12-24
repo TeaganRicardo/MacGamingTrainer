@@ -13,7 +13,7 @@ extension Hades2TrainerModel {
             activationPending: isFeatureActivationPending(key),
             canActivate: canSetFeature,
             canEditDesired: canEditDesired,
-            unavailableReason: desiredEditUnavailableReason
+            unavailableReason: featureUnavailableReason(key)
         )
     }
 }

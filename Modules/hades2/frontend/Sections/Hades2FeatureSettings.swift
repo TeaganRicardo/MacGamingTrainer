@@ -152,6 +152,12 @@ final class Hades2FeatureSettings {
 
 extension Hades2TrainerModel {
     func supportsFeature(_ key: Hades2FeatureKey) -> Bool { settings.featureSupport[key.rawValue] ?? true }
+    func featureUnavailableReason(_ key: Hades2FeatureKey) -> TrainerTextToken? {
+        guard supportsFeature(key) else { return presentation("hades2.workbench.unsupported") }
+        guard !exiting else { return presentation("hades2.workbench.unavailable") }
+        return desiredEditUnavailableReason
+    }
+
     func isFeatureActivationPending(_ key: Hades2FeatureKey) -> Bool { settings.pendingFeatureIntents[key] != nil }
     func desiredFeatureEnabled(_ key: Hades2FeatureKey) -> Bool {
         settings[keyPath: key.modelKeyPath]
@@ -162,13 +168,11 @@ extension Hades2TrainerModel {
     }
 
     func feature(_ key: Hades2FeatureKey, value: Bool, completion: ((Bool) -> Void)? = nil) {
-        guard canEditDesired else {
+        guard featureUnavailableReason(key) == nil else {
             completion?(false)
             return
         }
-        // Desired state belongs to the trainer profile, not to the debugger
-        // connection. Keep the UI intent editable while detached and let the
-        // backend apply/replay it whenever the required resident owner becomes available.
+        // Supported desired settings remain editable while detached.
         let requestID = UUID()
         var completed = false
         send(.setDesired(feature: key.rawValue, value: value), title: "hades2.op.updateFeature",

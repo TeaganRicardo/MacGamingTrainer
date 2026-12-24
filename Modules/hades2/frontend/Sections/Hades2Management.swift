@@ -126,9 +126,9 @@ extension Hades2TrainerModel {
         }
     }
 
-    private func rejectShortcut(_ action: ShortcutAction) {
-        appendLog("shortcut.rejected action=\(action.rawValue) reason=unavailable")
-        presentFeedback(presentation("hades2.shortcut.unavailable"), tone: .warning)
+    private func rejectShortcut(_ action: ShortcutAction, reason: TrainerTextToken? = nil) {
+        appendLog("shortcut.rejected action=\(action.rawValue) reason=\(reason?.key ?? "unavailable")")
+        presentFeedback(reason ?? presentation("hades2.shortcut.unavailable"), tone: .warning)
         TrainerHotkeyFeedbackPlayer.play(.rejected)
     }
 
@@ -184,8 +184,9 @@ extension Hades2TrainerModel {
              .forceEnableRerolls, .moneyMultiplierEnabled, .resourceMultiplierEnabled:
             // Durable desired edits are FIFO; earlier requests do not discard
             // newer hotkey intent.
-            guard canEditDesired, let key = action.featureKey else {
-                rejectShortcut(action)
+            guard let key = action.featureKey else { rejectShortcut(action); return }
+            if let reason = featureUnavailableReason(key) {
+                rejectShortcut(action, reason: reason)
                 return
             }
             performFeatureShortcut(key)
