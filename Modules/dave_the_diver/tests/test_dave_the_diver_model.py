@@ -2,6 +2,7 @@
 """The Host and the module's real Swift worker run against a synthetic Steam tree."""
 
 
+import contextlib
 import hashlib
 import json
 import os
@@ -361,27 +362,145 @@ def build_fixture_mailbox(module, declaration, *, cold):
     ], check=True)
 
 
-def lose_reader(worker, manifest, home, reader):
-    """Connect, then have the game kill this worker before it acknowledges an item read."""
+@contextlib.contextmanager
+def connected_worker(worker, manifest, home):
+    """A connected worker, and how to ask it for one reply at a time."""
     with tempfile.TemporaryDirectory(prefix="mgt-ipc-") as session:
-        (Path(session) / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=4096, hostPID=os.getpid())))
+        (Path(session) / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=1 << 20, hostPID=os.getpid())))
         process = subprocess.Popen(
             [str(worker), str(manifest), "--game", MODULE.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), MGT_JSONL_SESSION_V1=session),
         )
+
+        def ask(command, **params):
+            ask.count += 1
+            request = dict(command=command, id=f"r{ask.count}", params=params)
+            process.stdin.write(json.dumps(request).encode() + b"\n")
+            process.stdin.flush()
+            line = process.stdout.readline()
+            return json.loads(line) if line else None
+
+        ask.count = 0
         try:
-            process.stdin.write(b'{"command": "connect", "id": "r1"}\n')
-            process.stdin.flush()
-            connected = json.loads(process.stdout.readline())
-            assert connected.get("ok", True), connected
-            reader.write_text(str(process.pid))
-            process.stdin.write(b'{"command": "observe_items", "id": "r2"}\n')
-            process.stdin.flush()
-            assert process.wait(timeout=10) == -signal.SIGKILL
+            connected = ask("connect")
+            assert connected["ok"], connected
+            yield process, ask
         finally:
             process.kill()
             process.communicate()
+
+
+def lose_reader(worker, manifest, home, reader):
+    """Connect, then have the game kill this worker before it acknowledges an item read."""
+    with connected_worker(worker, manifest, home) as (process, ask):
+        try:
+            reader.write_text(str(process.pid))
+            assert ask("observe_items") is None and process.wait(timeout=10) == -signal.SIGKILL
+        finally:
             reader.unlink(missing_ok=True)
+
+
+def journal_row(pid, outcome):
+    """The recovery journal for one request to this process."""
+    lstart = subprocess.run(
+        ["ps", "-p", str(pid), "-o", "lstart="],
+        check=True, capture_output=True, text=True, env=dict(os.environ, TZ="UTC", LC_ALL="C"),
+    ).stdout.strip()
+    return json.dumps({
+        "schemaVersion": 1,
+        "pid": pid,
+        "identity": "ps-utc-v1:" + " ".join(lstart.split()),
+        "requests": [{
+            "id": "lost-1", "method": "set_feature", "requestId": None,
+            "outcome": outcome, "receipt": None if outcome == "unknown" else {"method": "set_feature"},
+        }],
+    })
+
+
+def host_deadline(seconds):
+    """When the Host stops waiting, on BackendRequestDeadline's clock."""
+    return time.clock_gettime_ns(time.CLOCK_UPTIME_RAW) + int(seconds * 1e9)
+
+
+def check_unsent_requests(executable, worker, slow_worker, manifest, home, rendezvous):
+    """A request that never reached the game does not lock it, and Connect answers while the Host still waits."""
+    data = home / "Library/Application Support/MacGamingTrainer/dave_the_diver"
+    journal = data / "runtime-recovery.json"
+    oxygen = dict(feature="oxygen", enabled=True)
+    game = subprocess.Popen([str(executable)])
+    try:
+        # Too little time is left for a first exchange, so the running game is not touched.
+        sockets, rows = set(rendezvous.iterdir()), journal.read_bytes()
+        late, = worker_exchange(worker, manifest, home, [dict(command="connect", id="late", deadline=host_deadline(3.5))])
+        assert not late["ok"] and late["error"]["code"] == "not_ready", late
+        assert set(rendezvous.iterdir()) == sockets and journal.read_bytes() == rows
+
+        with connected_worker(worker, manifest, home) as (_, ask):
+            assert ask("set_feature", feature="oxygen", enabled=False)["ok"]
+            # The journal cannot record the request. The setting is put back as well.
+            lock = journal.with_name(journal.name + ".lock")
+            mode = lock.stat().st_mode
+            lock.chmod(0)
+            try:
+                unrecorded = ask("set_feature", **oxygen)
+            finally:
+                lock.chmod(mode)
+            assert not unrecorded["ok"] and unrecorded["error"]["code"] == "recovery_failed", unrecorded
+            status = ask("status")["result"]
+            assert status["connected"] and not status["liveRestartRequired"] and "oxygen" not in status["active"] + status["desired"], status
+            again = ask("set_feature", **oxygen)
+            assert again["ok"] and "oxygen" in again["result"]["active"], again
+            assert ask("set_feature", feature="oxygen", enabled=False)["ok"] and not journal.exists()
+
+            # An earlier request whose result is known: Connect clears its record.
+            for read_first in (False, True):
+                journal.write_text(journal_row(game.pid, "confirmed"))
+                if read_first:
+                    assert ask("status")["ok"]
+                known = ask("set_feature", **oxygen)
+                assert not known["ok"] and known["error"]["code"] == "runtime_unavailable", known
+                reconnected = ask("connect")
+                assert reconnected["ok"] and "oxygen" not in reconnected["result"]["active"], reconnected
+                assert not journal.exists()
+
+        # Connect restores saved settings with a write. It is not sent when the first read used up the time.
+        (data / "fixture-exchange-mode.slow").touch()
+        saved, slow = worker_exchange(slow_worker, manifest, home, [
+            dict(command="set_feature", id="saved", params=oxygen),
+            dict(command="connect", id="slow", deadline=host_deadline(7)),
+        ])
+        assert saved["ok"] and not slow["ok"] and slow["error"]["code"] == "not_ready", (saved, slow)
+        assert not journal.exists() and not (data / "fixture-exchange-mode.slow").exists()
+        with connected_worker(worker, manifest, home) as (_, ask):
+            restored = ask("status")["result"]
+            assert "oxygen" in restored["active"] and not restored["liveRestartRequired"], restored
+            assert ask("set_feature", feature="oxygen", enabled=False)["ok"]
+
+            # An earlier request is still unresolved: this one is refused because of it.
+            journal.write_text(journal_row(game.pid, "unknown"))
+            blocked = ask("set_feature", **oxygen)
+            assert blocked["error"]["code"] == "outcome_unknown" and blocked["error"]["earlierAction"] is True, blocked
+    finally:
+        game.terminate()
+        game.wait(timeout=5)
+
+    # The connection may have reached a game that stopped answering. The worker says so before the Host gives up.
+    game = subprocess.Popen([str(executable)])
+    try:
+        for _ in range(20):
+            time.sleep(0.1)
+            os.kill(game.pid, signal.SIGSTOP)
+            started = time.monotonic()
+            stalled, = worker_exchange(worker, manifest, home, [
+                dict(command="connect", id="stall", deadline=host_deadline(6))])
+            if stalled["error"]["code"] != "not_ready":
+                break
+            os.kill(game.pid, signal.SIGCONT)  # It was still loading its libraries.
+        assert time.monotonic() - started < 6, stalled
+        assert stalled["error"]["code"] == "outcome_unknown" and "earlierAction" not in stalled["error"], stalled
+    finally:
+        game.kill()
+        game.wait(timeout=5)
 
 
 def check_cold_connect(worker, root):
@@ -448,6 +567,9 @@ def check_cold_connect(worker, root):
                     default: return Data(frame)
                     }
                 }''').replace(after, '''        if mode == "after" { throw WorkerFailure.invalid("fixture after receipt, before ACK") }
+        if mode == nil, (try? FileManager.default.removeItem(at: fault.appendingPathExtension("slow"))) != nil {
+            Thread.sleep(forTimeInterval: 4.5)
+        }
 ''' + after)
     refusal_worker = root / "DavePublicationFixture"
     build_worker(MODULE.name, refusal_worker, optimize=False, source_overrides={"DaveDirect.swift": source})
@@ -533,22 +655,7 @@ def check_cold_connect(worker, root):
                     assert not trigger.exists() and not journal.exists()
 
                 # Unresolved journal entry persists across worker restart and blocks connect without replay.
-                lstart = subprocess.run(
-                    ["ps", "-p", str(proc1.pid), "-o", "lstart="],
-                    check=True, capture_output=True, text=True, env=dict(os.environ, TZ="UTC", LC_ALL="C"),
-                ).stdout.strip()
-                identity = "ps-utc-v1:" + " ".join(lstart.split())
-                journal_path = home / "Library/Application Support/MacGamingTrainer/dave_the_diver/runtime-recovery.json"
-                journal_path.parent.mkdir(parents=True, exist_ok=True)
-                journal_path.write_text(json.dumps({
-                    "schemaVersion": 1,
-                    "pid": proc1.pid,
-                    "identity": identity,
-                    "requests": [{
-                        "id": "lost-1", "method": "set_feature", "requestId": None,
-                        "outcome": "unknown", "receipt": None,
-                    }],
-                }))
+                journal.write_text(journal_row(proc1.pid, "unknown"))
                 blocked_status, blocked_connect = run(
                     dict(command="status", id="s3"),
                     dict(command="connect", id="c3"),
@@ -601,6 +708,8 @@ def check_cold_connect(worker, root):
             finally:
                 proc3.terminate()
                 proc3.wait(timeout=5)
+
+            check_unsent_requests(executable, signed_worker, refusal_worker, manifest, home, Path(rendezvous))
         finally:
             if previous_rdv is None:
                 os.environ.pop("MGT_MAILBOX_RENDEZVOUS_DIR", None)

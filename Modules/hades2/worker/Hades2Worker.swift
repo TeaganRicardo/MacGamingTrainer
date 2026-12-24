@@ -290,18 +290,8 @@ final class Hades2Worker: WorkerAdapter {
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
-        // The Host stops waiting at this command's contract timeout, counted from
-        // when it dispatched the request, which may be well before it arrived
-        // here. Leave a second for the reply itself.
         Hades2Mailbox.requestDeadline = SelectedWorkerCommand(rawValue: request.command).map {
-            command -> ContinuousClock.Instant in
-            let received = ContinuousClock.now
-            var remaining = Duration.seconds(command.timeout)
-            if let deadline = request.deadline {
-                let now = BackendRequestDeadline.now()
-                remaining = min(remaining, .nanoseconds(Int64(clamping: deadline > now ? deadline - now : 0)))
-            }
-            return received.advanced(by: remaining - .seconds(1))
+            request.replyDeadline(timeout: $0.timeout)
         }
         defer { Hades2Mailbox.requestDeadline = nil }
         if request.command.hasPrefix("core.save."), let saves {

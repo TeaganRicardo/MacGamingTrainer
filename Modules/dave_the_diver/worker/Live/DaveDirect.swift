@@ -15,6 +15,14 @@ final class DaveDirect {
     /// The reservation can be withdrawn; a lost/refused lease must still close.
     struct NotStarted: Error { let targetLost: Bool }
 
+    /// The longest that one packet, and one rendezvous exchange, can take.
+    static let packetSeconds: TimeInterval = 2
+    #if canImport(Darwin)
+    static let rendezvousSeconds = MailboxEndpoint.exchangeSeconds
+    #else
+    static let rendezvousSeconds: TimeInterval = 0
+    #endif
+
     private let probe: BackendTargetProbe
     private let uuid: UUID
     private let hash: String
@@ -293,7 +301,7 @@ final class DaveDirect {
         let reply: MailboxCommandReply
         do {
             reply = try mailbox.execute(
-                timeout: 2, classifyError: { _, reason in .unknown(reason) },
+                timeout: Self.packetSeconds, classifyError: { _, reason in .unknown(reason) },
                 packet: { _ in Data(frame) }
             )
         } catch MailboxFailure.notStarted(let targetLost) {

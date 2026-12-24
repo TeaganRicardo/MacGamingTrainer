@@ -150,6 +150,27 @@ final class DaveLive {
         return Self.unavailable
     }
 
+    /// The journal did not admit a request, so nothing was sent. Only an
+    /// earlier request that is still unresolved makes the outcome unknown.
+    private func notAdmitted(_ error: Error) -> WorkerFailure {
+        switch error {
+        case RecoveryFailure.unknown:
+            close()
+            return Self.earlierUnknown
+        case is RecoveryFailure:
+            close()
+            return Self.unavailable
+        default:
+            return WorkerFailure("recovery_failed", Self.notStarted.presentation, diagnostic: String(describing: error))
+        }
+    }
+
+    private func requireReady(_ owner: RuntimeTargetSession<DavePreferences, Snapshot>.Binding) throws {
+        guard !session.ready else { return }
+        do { try journal.requireClear(owner.lifetime) } catch { throw notAdmitted(error) }
+        throw notAdmitted(RecoveryFailure.lifetime)
+    }
+
     func prepare(restore: Bool) throws -> WorkerReply {
         guard session.binding == nil else { throw Self.unavailable }
         try direct.prepare(restore: restore)
@@ -179,7 +200,13 @@ final class DaveLive {
         }
     }
 
-    func connect() throws -> WorkerReply {
+    /// The Host gives up on this command and locks the game soon after
+    /// `deadline`, so no step may start that could still be running then.
+    func connect(until deadline: ContinuousClock.Instant) throws -> WorkerReply {
+        func requireTime(_ seconds: TimeInterval) throws {
+            guard ContinuousClock.now.advanced(by: .seconds(seconds)) < deadline else { throw Self.notStarted }
+        }
+        try requireTime(DaveDirect.rendezvousSeconds)
         guard let target = try? direct.locate() else { close(); throw Self.unavailable }
         guard direct.state != .restart else { close(); throw Self.earlierUnknown }
         do {
@@ -191,7 +218,7 @@ final class DaveLive {
                 #if canImport(Darwin) && arch(arm64)
                 if !direct.isWarmReady {
                     guard let socketPath = direct.socketPath else { throw Self.unavailable }
-                    let deadline = ContinuousClock.now.advanced(by: .seconds(SelectedWorkerCommand.connect.timeout))
+                    try requireTime(DaveDirect.rendezvousSeconds) // The Ping after it needs this much.
                     var diagnostic: String?
                     switch try session.bootstrapMailbox(
                         owner,
@@ -216,18 +243,21 @@ final class DaveLive {
                     case .released:
                         break
                     }
+                    try requireTime(DaveDirect.rendezvousSeconds)
                     guard let pong = try direct.ping() else { throw Self.unavailable }
                     guard !pong.tainted else { throw Self.earlierUnknown }
                     guard pong.ready else { throw WorkerFailure("not_ready", "daveTheDiver.status.waiting") }
                 }
                 #endif
+                try requireTime(DaveDirect.rendezvousSeconds)
                 try direct.connect()
             }
             guard let owner = session.binding else { throw Self.unavailable }
+            try requireTime(DaveDirect.packetSeconds)
             let snapshot = try exchange(Packet())
             try session.observe(snapshot, for: owner, verifiedReady: true, retireConfirmed: true)
             guard session.ready else { throw Self.earlierUnknown }
-            try restoreSettings()
+            try restoreSettings { try requireTime(DaveDirect.packetSeconds) }
             return reply(pid: target.lifetime.pid)
         } catch RecoveryFailure.unknown {
             close()
@@ -244,16 +274,19 @@ final class DaveLive {
         }
     }
 
-    private func restoreSettings() throws {
+    private func restoreSettings(requireTime: () throws -> Void) throws {
         guard let owner = session.binding, session.desired != DavePreferences(), session.pending else { return }
+        try requireTime()
+        var admitted = false
         do {
             var result: Snapshot?
             try session.restoreIfReady(owner, method: "restore_desired") { [self] settings, request in
+                admitted = true
                 result = try exchange(Self.settingsPacket(settings), request, for: owner)
             }
             if let result { try session.observe(result, for: owner, verifiedReady: true) }
         } catch let idle as DaveDirect.NotStarted { throw idle }
-        catch { throw Self.unknown }
+        catch { throw admitted ? Self.unknown : notAdmitted(error) }
     }
 
     private func saveSettings(_ settings: DavePreferences) throws {
@@ -282,14 +315,20 @@ final class DaveLive {
         else { packet = try Self.packet(command, params, observed: session.observed) }
         guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
               target.lifetime.same(owner.lifetime) else { close(); throw Self.unavailable }
-        guard session.ready else { throw Self.earlierUnknown }
+        try requireReady(owner)
         if let settings { try saveSettings(settings) }
         let result: Snapshot
         // Settings are already saved, and every command is one packet.
         let receiptKey = OwnedMailboxReceiptKey(direct.nextReceiptKey, requestID: requestID, lifetime: owner.lifetime)
+        let request: RecoveryRequest
         do {
-            let request = try session.begin(owner, method: command.rawValue, requestID: requestID,
-                                            receiptKey: receiptKey)
+            request = try session.begin(owner, method: command.rawValue, requestID: requestID, receiptKey: receiptKey)
+        } catch {
+            let failure = notAdmitted(error)
+            try saveSettings(previous) // As below, for a request that was not sent.
+            throw failure
+        }
+        do {
             result = try exchange(packet, request, for: owner)
             try session.complete(request, for: owner)
             try session.observe(result, for: owner, verifiedReady: true)
@@ -324,7 +363,7 @@ final class DaveLive {
     func observeItems() throws -> WorkerReply {
         guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
               target.lifetime.same(owner.lifetime) else { close(); throw Self.unavailable }
-        guard session.ready else { throw Self.earlierUnknown }
+        try requireReady(owner)
         do {
             let counts = try direct.exchange(Packet.counts.frame) { try ItemCounts($0) }
             return WorkerReply(["items": counts.stores], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
