@@ -586,6 +586,9 @@ package final class TrainerBackendSession {
                 $0.error = ""
                 $0.errorArguments = []
             }
+        } else if status.requiresTargetRestart {
+            // A lock taken over from an earlier session has no failure to clear.
+            updateStatus { _ in }
         }
     }
 

@@ -21,8 +21,8 @@ private final class SetModel: TrainerHostModel {
     var connectionStatus: TrainerConnectionStatus = .disconnected
     var connectionDetailText = TrainerTextToken(key: "")
     var hostActionsEnabled = true
-    /// The command its quit step sends, as a real module sends its own reset.
-    var quitCommand = "reset"
+    /// What its quit step sends, one after the other, as a real module resets and detaches.
+    var quitCommands = ["reset"]
     lazy var hotkeys = services.makeHotkeys { _ in }
 
     init(services: TrainerModuleServices, version: String) {
@@ -34,8 +34,9 @@ private final class SetModel: TrainerHostModel {
     func refreshFromHost() {}
     func backendDidStart() { services.session.send("status", operation: "status", announceSuccess: false) }
     func prepareForTermination(completion: @escaping () -> Void) {
-        guard services.session.isRunning else { completion(); return }
-        services.session.send(quitCommand, operation: "quit", announceSuccess: false, completion: { _ in completion() })
+        guard services.session.isRunning, !quitCommands.isEmpty else { completion(); return }
+        services.session.send(quitCommands.removeFirst(), operation: "quit", announceSuccess: false,
+                              completion: { _ in self.prepareForTermination(completion: completion) })
     }
 }
 
@@ -130,13 +131,14 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
         return (done!, failure)
     }
     /// Run a change that must finish, and prove that the old version is gone.
-    func change<Spec: GameSpec>(_ spec: Spec.Type, to next: TrainerModuleVersion? = nil) {
+    func change<Spec: GameSpec>(_ spec: Spec.Type, to next: TrainerModuleVersion? = nil, meanwhile: () -> Void = {}) {
         idle(spec)
         let old = departing(spec)
         stopping = old.session
         var result: TrainerGameChangeRefusal??
         if let next { application.replaceGame(with: next) { result = .some($0) } }
         else { application.removeGame(id: Spec.id) { result = .some($0) } }
+        meanwhile()
         waitUntil(message: "\(Spec.id) changes") { result != nil }
         check(result! == nil, "an idle game refused its change: \(String(describing: result!))")
         if next == nil {
@@ -278,6 +280,8 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
     recordPhase("game-set.unknown-outcome")
     func expectLock(_ locked: Bool, _ message: String) {
         idle(Alpha.self)
+        // Automatic connection reads the status, so it must be right before any request.
+        check(context(Alpha.self).backendStatus.requiresTargetRestart == locked, "status: " + message)
         let result = request(Alpha.self, "write")
         check(context(Alpha.self).backendStatus.requiresTargetRestart == locked && result.done == !locked
               && result.failure == (locked ? "host.backend.error.targetRestartRequired" : nil), message)
@@ -298,19 +302,56 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
     runGame(Alpha.id, pid: 501)
     context(Alpha.self).targetMonitor.refresh()
     expectLock(true, "the locked process returned unlocked")
+    runGame(Alpha.id, pid: 502)
+    context(Alpha.self).targetMonitor.refresh()
+    expectLock(false, "a game that restarted after a change stayed locked")
+    check(!request(Alpha.self, "unknown-reply").done, "the fixture reply was not unknown")
     runGame(Alpha.id, pid: nil)
     change(Alpha.self)
-    runGame(Alpha.id, pid: 502)
+    runGame(Alpha.id, pid: 503)
     check(application.addGame(game(Alpha.self, "5")) == nil, "a removed game could not return")
     expectLock(false, "a game that restarted while it was removed stayed locked")
 
+    // The game can start while its old version shuts down.
+    func restartWhileStopping(as pid: pid_t, launch: UInt) -> () -> Void {
+        let monitor = context(Alpha.self).targetMonitor
+        return { runGame(Alpha.id, pid: pid, launch: launch); monitor.refresh() }
+    }
+    runGame(Alpha.id, pid: nil)
+    context(Alpha.self).targetMonitor.refresh()
+    context(Alpha.self).model.quitCommands = ["reset", "unknown-reply"]
+    change(Alpha.self, to: game(Alpha.self, "5a"), meanwhile: restartWhileStopping(as: 511, launch: 1))
+    expectLock(true, "a lock that began after the game restarted was kept for the process before it")
+    runGame(Alpha.id, pid: nil, launch: 1)
+    context(Alpha.self).targetMonitor.refresh()
+    change(Alpha.self, to: game(Alpha.self, "5b"), meanwhile: restartWhileStopping(as: 512, launch: 2))
+    expectLock(false, "a lock that began before the game restarted was kept for the new process")
+    // A request already sent when the game starts can have reached it.
+    runGame(Alpha.id, pid: nil, launch: 2)
+    context(Alpha.self).targetMonitor.refresh()
+    context(Alpha.self).model.quitCommands = ["unknown-reply"]
+    change(Alpha.self, to: game(Alpha.self, "5c"), meanwhile: restartWhileStopping(as: 513, launch: 3))
+    expectLock(true, "a reply lost while the game started left the new process open to writes")
+    runGame(Alpha.id, pid: 514, launch: 4)
+    context(Alpha.self).targetMonitor.refresh()
+    // A version that never saw the game cannot lock one that starts after it has left.
+    runGame(Alpha.id, pid: nil, launch: 4)
+    context(Alpha.self).targetMonitor.refresh()
+    change(Alpha.self, to: game(Alpha.self, "5d"))
+    application.selectedGameID = Alpha.id
+    context(Alpha.self).model.quitCommands = ["unknown-reply"]
+    change(Alpha.self)
+    runGame(Alpha.id, pid: 515, launch: 5)
+    check(application.addGame(game(Alpha.self, "5e")) == nil, "a removed game could not return")
+    expectLock(false, "a game that started while it was removed was locked")
+
     // The shutdown of an idle game can itself lose a reply. The lock follows the process.
     for replaces in [true, false] {
-        let first: pid_t = replaces ? 503 : 505
+        let first: pid_t = replaces ? 504 : 506
         runGame(Alpha.id, pid: first)
         context(Alpha.self).targetMonitor.refresh()
         idle(Alpha.self)
-        context(Alpha.self).model.quitCommand = "unknown-reply"
+        context(Alpha.self).model.quitCommands = ["unknown-reply"]
         let next = game(Alpha.self, replaces ? "6" : "7")
         if replaces { change(Alpha.self, to: next) } else {
             change(Alpha.self)

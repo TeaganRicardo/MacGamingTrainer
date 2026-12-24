@@ -455,8 +455,8 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     /// Continue the lock of the context that controlled this game before, unless
     /// the game has restarted since. The usual lifetime evidence releases it.
     func inherit(_ lock: TrainerRestartLock) {
-        if let locked = lock.process, let current = lastKnownTargetProcessIdentifier, current != locked { return }
-        lastKnownTargetProcessIdentifier = lastKnownTargetProcessIdentifier ?? lock.process
+        if let current = lastKnownTargetProcessIdentifier, current != lock.process { return }
+        lastKnownTargetProcessIdentifier = lock.process
         session.requireTargetRestart()
     }
 
@@ -524,6 +524,10 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         // Already-admitted replies still settle during quit. Keep validating
         // their observations without scheduling any new lifecycle work.
         guard !terminationRequested else {
+            // A lock that is already held belongs to the process before this one.
+            if !backendStatus.requiresTargetRestart, let pid = observed.processIdentifier {
+                lastKnownTargetProcessIdentifier = pid
+            }
             session.invalidateTargetObservation()
             return
         }
@@ -633,7 +637,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
 }
 
 /// The unknown-outcome lock of a context that has left, with the last game
-/// process it saw.
+/// process it had seen when the lock began.
 struct TrainerRestartLock {
     let process: pid_t?
 }
