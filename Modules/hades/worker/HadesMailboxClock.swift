@@ -60,9 +60,9 @@ final class HadesMailboxClock {
         switch error {
         case let failure as WorkerFailure: return failure
         case MailboxFailure.restartRequired, MailboxFailure.unacknowledged:
-            return WorkerFailure("restart_required", "hades.error.restartRequired")
+            return WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         case MailboxFailure.unknown(let detail):
-            return WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown", diagnostic: detail)
+            return WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: detail)
         case MailboxFailure.notSent, MailboxFailure.notStarted:
             return WorkerFailure("not_connected", "hades.error.notConnected")
         case MailboxFailure.rejected(let status, let reason) where status == MGT_RDV_WAITING:
@@ -203,7 +203,7 @@ final class HadesMailboxClock {
             }
         } catch {
             box.poison()
-            throw WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown", diagnostic: String(describing: error))
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: String(describing: error))
         }
     }
 }

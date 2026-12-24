@@ -16,14 +16,16 @@ final class DaveTheDiverWorker: WorkerAdapter {
         if request.command.hasPrefix("core.save.") {
             return try saves.managementReply(request.command, fields: request.params)
         }
-        let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
+        let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id,
+                                 connectBy: request.replyDeadline(timeout: SelectedWorkerCommand.connect.timeout))
         if request.command == SelectedWorkerCommand.diagnostics.rawValue {
             return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         }
         return reply.wireResponse
     }
 
-    func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
+    func dispatch(_ command: String, params: [String: Any], requestID: String,
+                  connectBy deadline: ContinuousClock.Instant) throws -> WorkerReply {
         do {
             if command.hasPrefix("core.save.") {
                 return WorkerReply(try saves.managementResult(command, fields: params.mapValues(BackendValue.init)))
@@ -35,7 +37,7 @@ final class DaveTheDiverWorker: WorkerAdapter {
             switch action {
             case .prepare, .restore: return try live.prepare(restore: action == .restore)
             case .launch: return try live.launch()
-            case .connect: return try live.connect()
+            case .connect: return try live.connect(until: deadline)
             case .observeScene: return live.observeScene()
             case .resetDesired: return try live.resetDesired()
             case .observeItems: return try live.observeItems()

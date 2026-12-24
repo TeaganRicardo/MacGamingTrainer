@@ -690,7 +690,7 @@ final class HadesModel: TrainerHostModel {
         if let observedPID, let recoveryPID, observedPID != recoveryPID { return }
         let key: String
         switch recovery["outcome"] as? String {
-        case "unknown": key = "hades.error.restartRequired"
+        case "unknown": key = "host.backend.error.targetOutcomeUnknown"
         case "confirmed": key = "hades.error.commandResultConnectionLost"
         default: key = "hades.error.recoveryFailed"
         }

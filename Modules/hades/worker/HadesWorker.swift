@@ -114,7 +114,7 @@ final class HadesWorker: WorkerAdapter {
                 catch RecoveryFailure.unknown { throw HadesColdConnect.earlierUnknown }
                 catch {}
             }
-            throw WorkerFailure("restart_required", "hades.error.restartRequired")
+            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         }
         // This must precede profile persistence as well as live dispatch.
         if action != .disableAll, let failure = lease.lockPersistenceFailure { throw failure }
@@ -248,7 +248,7 @@ final class HadesWorker: WorkerAdapter {
             supersededReceipt = nil
             if pending.requests.contains(where: { $0.outcome == .unknown }) { throw HadesColdConnect.earlierUnknown }
             throw WorkerFailure("restart_required", owner.same(pending.lifetime) ? "hades.error.commandResultConnectionLost"
-                                                                                 : "hades.error.restartRequired")
+                                                                                 : "host.backend.error.sessionRestartRequired")
         }
         // Only binding a verified session can retire a superseded receipt.
         // A failed preflight may exclude only the exact record it read.

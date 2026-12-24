@@ -42,6 +42,20 @@ struct WorkerInvocation {
     /// waiting then, however late this request arrived.
     var deadline: UInt64? = nil
 
+    /// When a command with this contract `timeout` must have its answer. The
+    /// Host stops waiting at that timeout, counted from when it dispatched the
+    /// request, which may be well before it arrived here. A second is kept for
+    /// the reply itself.
+    func replyDeadline(timeout: TimeInterval) -> ContinuousClock.Instant {
+        let received = ContinuousClock.now
+        var remaining = Duration.seconds(timeout)
+        if let deadline {
+            let now = BackendRequestDeadline.now()
+            remaining = min(remaining, .nanoseconds(Int64(clamping: deadline > now ? deadline - now : 0)))
+        }
+        return received.advanced(by: remaining - .seconds(1))
+    }
+
     /// Old domain implementations may still use local object models. The
     /// lexical refusal belongs at their existing Save codec boundary.
     func moduleParameters() -> [String: Any] {

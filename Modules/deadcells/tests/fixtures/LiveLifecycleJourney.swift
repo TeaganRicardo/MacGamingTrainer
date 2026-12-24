@@ -342,7 +342,7 @@ import SwiftUI
                 model.refreshFromHost()
                 wait("read offline settings without clearing process trust") { !model.busy }
                 precondition(model.backendStatus.requiresTargetRestart && model.backendStatus.errorCode == "outcome_unknown")
-                precondition(model.hostCurrentIssues.contains { $0.id == "deadcells.restartRequired" })
+                precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text.key) == ["host.backend.admission.targetRestartRequired"])
                 precondition(model.unavailableReason(.liveApplyPreferences)?.key == "host.backend.admission.targetRestartRequired")
                 model.performRunShortcut("addScroll")
                 model.launchActionFromHost?()
@@ -382,15 +382,18 @@ import SwiftUI
             // The worker answers with an unknown outcome when a command from before the App restarted is unresolved.
             let unknown = mode == "title-screen-unknown"
             let refusal = #"{"code": "\#(unknown ? "outcome_unknown" : "restart_required")", "#
-                + #""presentation": "deadcells.live.unknownOutcome", "earlierAction": \#(unknown)}"#
+                + #""presentation": "\#(unknown ? "host.backend.error.targetOutcomeUnknown" : "host.backend.error.sessionRestartRequired")", "earlierAction": \#(unknown)}"#
             try Data(refusal.utf8).write(to: home.appendingPathComponent("refusal"), options: .atomic)
             wait("the refusal replaces the waiting status") {
-                !model.busy && !model.hostCurrentIssues.isEmpty && model.live == nil
+                !model.busy && !context.feedback.currentIssues.isEmpty && model.live == nil
             }
             precondition(model.backendStatus.requiresTargetRestart == unknown)
-            precondition(model.hostCurrentIssues.map(\.id) == [unknown ? "deadcells.restartRequired" : "deadcells.runtime"],
-                         "one refusal shows as \(model.hostCurrentIssues.map(\.id))")
-            precondition(unknown || model.hostCurrentIssues.first?.text.key == "deadcells.live.unknownOutcome")
+            precondition(model.hostCurrentIssues.map(\.id) == (unknown ? [] : ["deadcells.runtime"]),
+                         "module repeated Core admission or lost runtime issue: \(model.hostCurrentIssues.map(\.id))")
+            let coreRestart = context.feedback.currentIssues.filter { $0.id == "target-restart" }
+            precondition(coreRestart.count == (unknown ? 1 : 0))
+            precondition(!unknown || coreRestart.first?.text.key == "host.backend.admission.targetRestartRequired")
+            precondition(unknown || model.hostCurrentIssues.first?.text.key == "host.backend.error.sessionRestartRequired")
             precondition(model.statusTitle.key == "host.disconnected")
             let refused = requests()
             RunLoop.current.run(until: Date().addingTimeInterval(1))
@@ -536,7 +539,7 @@ import SwiftUI
                 !model.busy && model.gameSpeed == 0.5 && requests().last == "live_observe"
             }
             precondition(model.connected && model.backendStatus.requiresTargetRestart)
-            precondition(model.infiniteHealthEnabled && model.hostCurrentIssues.map(\.id).contains("deadcells.restartRequired"))
+            precondition(model.infiniteHealthEnabled && context.feedback.currentIssues.map(\.id).contains("target-restart"))
             precondition(!model.canPerformRunAction("addScroll"))
         }
 
@@ -569,13 +572,13 @@ import SwiftUI
                 wait("the worker must restart after losing the disconnect reply") {
                     session.lifecycleID != before && model.hostActionsEnabled
                 }
-                precondition(model.live == nil && !model.connected && model.connectionDetailText.key == "deadcells.live.unknownOutcome",
+                precondition(model.live == nil && !model.connected && model.connectionDetailText.key == "host.backend.error.targetOutcomeUnknown",
                              "lost disconnect did not remain unknown across worker replacement")
                 let retired = requests()
                 model.refreshFromHost()
                 wait("the replacement may refresh without adopting the retired owner") { !model.busy }
                 precondition(requests() == retired && requests().last == "live_disable")
-                precondition(model.hostCurrentIssues.first?.text.key == "deadcells.live.unknownOutcome")
+                precondition(model.hostCurrentIssues.first?.text.key == "host.backend.error.targetOutcomeUnknown")
             } else {
                 wait("owner recheck after a delayed disconnect") {
                     !model.busy && requests().last == "live_state:readOnly"
@@ -601,8 +604,8 @@ import SwiftUI
                     waitForLaunchAdmission()
                 } else {
                     precondition(!model.connected && !model.canPerformRunAction("addScroll"))
-                    precondition(model.live == nil && model.connectionDetailText.key == "deadcells.live.unknownOutcome")
-                    precondition(model.hostCurrentIssues.first?.text.key == "deadcells.live.unknownOutcome")
+                    precondition(model.live == nil && model.connectionDetailText.key == "host.backend.error.targetOutcomeUnknown")
+                    precondition(model.hostCurrentIssues.first?.text.key == "host.backend.error.targetOutcomeUnknown")
                     model.connectFromHost(reason: .manual)
                     model.performRunShortcut("addScroll")
                     precondition(!model.busy && requests() == checked)
@@ -610,7 +613,7 @@ import SwiftUI
                     wait("unknown reset still permits read-only refresh") {
                         !model.busy && requests() == checked + ["live_state:readOnly"]
                     }
-                    precondition(!model.connected && model.connectionDetailText.key == "deadcells.live.unknownOutcome")
+                    precondition(!model.connected && model.connectionDetailText.key == "host.backend.error.targetOutcomeUnknown")
                 }
             }
         } else if mode != "unknown" {

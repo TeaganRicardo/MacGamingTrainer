@@ -194,7 +194,7 @@ class Session:
         lock the game, also when the record is from before the App restarted."""
         before = self.marker.read_bytes()
         refused = self.failure(worker, command, "outcome_unknown", **params)["error"]
-        assert refused["presentation"] == "deadcells.live.unknownOutcome" and refused["earlierAction"] is True, refused
+        assert refused["presentation"] == "host.backend.error.targetOutcomeUnknown" and refused["earlierAction"] is True, refused
         assert self.marker.read_bytes() == before
 
     def pending(self, method):
@@ -440,7 +440,7 @@ def journey(session, worker, report):
         session.assert_running()
         session.touch("garble")
         lost = session.failure(warm, "live_state", "outcome_unknown")
-        assert lost["error"]["presentation"] == "deadcells.live.unknownOutcome", lost
+        assert lost["error"]["presentation"] == "host.backend.error.targetOutcomeUnknown", lost
         assert line() == "delivered 22"
         pending = session.pending("status")
         session.remove("garble")

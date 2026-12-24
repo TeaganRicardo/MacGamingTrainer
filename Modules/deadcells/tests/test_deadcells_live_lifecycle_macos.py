@@ -211,7 +211,7 @@ for line in sys.stdin:
         if mode == "restore-lost":
             os._exit(17)
         if mode == "restore-mismatch":
-            out = reply(req_id, ok=False, error={"code": "outcome_unknown", "presentation": "deadcells.live.unknownOutcome"},
+            out = reply(req_id, ok=False, error={"code": "outcome_unknown", "presentation": "host.backend.error.targetOutcomeUnknown"},
                         scope={"kind": "process", "pid": pid})
         else:
             effects.update(lifeLock=desired["infiniteHealth"], movementSpeed=desired["movementSpeed"],
@@ -227,7 +227,7 @@ for line in sys.stdin:
         elif mode in ("unknown", "disconnect-unknown"):
             out = reply(
                 req_id, ok=False,
-                error={"code": "outcome_unknown", "presentation": "deadcells.live.unknownOutcome"},
+                error={"code": "outcome_unknown", "presentation": "host.backend.error.targetOutcomeUnknown"},
                 scope={"kind": "process", "pid": pid},
             )
         else:
@@ -254,7 +254,7 @@ for line in sys.stdin:
             assert release.exists(), "Host fixture did not release the first scroll receipt"
         connected = True
         if mode.startswith("scroll-unknown"):
-            out = reply(req_id, ok=False, error={"code": "outcome_unknown", "presentation": "deadcells.live.unknownOutcome"},
+            out = reply(req_id, ok=False, error={"code": "outcome_unknown", "presentation": "host.backend.error.targetOutcomeUnknown"},
                         scope={"kind": "process", "pid": pid})
         else:
             out = reply(req_id, result=ready_payload(), scope={"kind": "process", "pid": pid})
@@ -279,7 +279,7 @@ for line in sys.stdin:
                             scope=scope)
             elif (home / "unknown-multiplier").exists():
                 out = reply(req_id, ok=False, error={
-                    "code": "outcome_unknown", "presentation": "deadcells.live.unknownOutcome", "outcomeUnknown": True,
+                    "code": "outcome_unknown", "presentation": "host.backend.error.targetOutcomeUnknown", "outcomeUnknown": True,
                 }, scope=scope)
             else:
                 if not (home / "mismatch-multiplier").exists():

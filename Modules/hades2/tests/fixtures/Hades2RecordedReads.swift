@@ -82,7 +82,7 @@ private final class RecordedReads: Hades2ResidentSource {
             if data == Data("refusal".utf8) { throw WorkerFailure("waiting", "hades2.error.commandNotExecuted") }
             if data == Data("lost".utf8) {
                 tainted = true
-                throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
             }
             return data
         }

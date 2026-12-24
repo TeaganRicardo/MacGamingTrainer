@@ -1577,8 +1577,8 @@ struct Main {
         check(repeated.id != completed.id, "identical completion text reused notice identity")
         let failed = nextNotice("hades2.receipt.failed")
         model.dismissFeedback(failed.id)
-        check(model.feedbackNotice == nil && !model.errorText.key.isEmpty && !model.currentIssues.isEmpty,
-              "dismissing overlay erased retained failure")
+        check(model.feedbackNotice == nil && !model.errorText.key.isEmpty && model.currentIssues.isEmpty,
+              "a confirmed one-shot refusal became a persistent Current Issue")
         model.showFeedbackDetails(for: failed.id)
         check(!model.feedbackDetailsPresented, "stale notice opened details after collapse")
 
@@ -1609,7 +1609,9 @@ struct Main {
         check(model.errorText.key.isEmpty && !model.currentIssues.contains { $0.id == "operation" },
               "successful refresh retained a previous known refusal in Current Issues")
         let unknown = nextNotice("hades2.receipt.outcomeUnknown")
-        check(model.currentIssues.contains { $0.id == "recovery" }, "outcome-unknown omitted restart requirement")
+        check(model.currentIssues.contains { $0.id == "recovery" }
+              && model.currentIssues.contains { $0.id == "target-restart" && $0.text.key == "host.backend.admission.targetRestartRequired" },
+              "outcome-unknown omitted Core's persistent restart requirement or module recovery")
         let originalLanguage = localization.language
         let uncertainMessages = [unknown.text] + [
             "hades2.error.outcomeUnknownEmpty", "hades2.error.outcomeUnknownGeneric",
@@ -1626,6 +1628,11 @@ struct Main {
                 check(required.allSatisfy { rendered.contains($0) },
                       "unknown-action feedback conflicts with restart recovery in \(language): \(rendered)")
             }
+            let canonical = localization.string("host.backend.error.targetOutcomeUnknown")
+            let genericRequired = language == .en
+                ? ["may have executed", "Do not repeat", "Inspect the game state", "restart the game", "before reconnecting"]
+                : ["可能已执行", "请勿重复", "检查游戏状态", "重启游戏", "后再连接"]
+            check(genericRequired.allSatisfy { canonical.contains($0) }, "canonical unknown guidance lost a safety clause: \(canonical)")
             // The Host's own warning for the same lost result names the action too.
             let hostWarning = localization.string(model.backendErrorText)
             check(hostWarning.hasPrefix(language == .en ? "Open Pool of Purging: " : "打开净化之池："),
@@ -1649,12 +1656,13 @@ struct Main {
         check(model.values.health == 73, "fixture did not start with a previous runtime observation")
         model.refreshFromHost()
         waitFeedback("read-only refresh projects recovery") {
-            !model.busy && model.recoveryText?.key == "hades2.error.restartRequired"
+            !model.busy && model.recoveryText?.key == "host.backend.error.targetOutcomeUnknown"
         }
         check(model.status == "restart_required" && !model.hostActionsEnabled && model.feedbackNotice == nil,
               "read-only refresh released recovery or announced a successful operation")
         check(model.values.health == nil, "unverified process identity retained a previous runtime observation")
         check(model.currentIssues.contains { $0.id == "operation" && $0.text == unknown.text }
+                && model.currentIssues.contains { $0.id == "target-restart" }
                 && model.currentIssues.contains { $0.id == "pendingLock.rerolls" },
               "successful read-only observation erased an unknown receipt or pending lock")
         let feedbackCommands = commands(at: commandLog).compactMap { $0["command"] as? String }

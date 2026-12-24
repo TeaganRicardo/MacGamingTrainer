@@ -431,7 +431,7 @@
     "hades.warning.runOwnedReset": "此修改仅作用于当前角色或本局，并会在下一局开始时重置。",
     "hades.warning.spawnedRewardReset": "在冥王圣殿或庭院中生成的此奖励及其带来的本局效果会在下一局开始时消失；从中获得的永久资源会保留。",
     "hades.error.connectionLost": "与 Hades 的连接已断开，请重启修改器后重新连接。",
-    "hades.error.connectionReplyInvalid": "Hades 返回了异常响应，操作结果不明；请重启游戏和修改器后重新连接。",
+    "hades.error.connectionReplyInvalid": "Hades 返回了异常连接响应。请先刷新状态或重新连接，确认运行状态后再进行其他修改。",
     "hades.error.disconnectFailed": "无法断开与 Hades 的连接，请重试断开。",
     "hades.gameSpeed.hint": "输入范围为 0–1000%（0% 为暂停）；拖动范围为 10–500%。清空后恢复 100%（正常速度）。",
     "hades.worker.luaBrowser.the.complete.gameplay.impact.is.unknown.this.writes.the.selected": "此字段的完整游戏影响尚未确认；将按所选类型和物理位置写入。",

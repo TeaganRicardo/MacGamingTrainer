@@ -39,7 +39,7 @@ final class OccurrenceAdapter: WorkerAdapter {
                 let fields = chamber ? 4 : (command.hasPrefix("generate_") ? 13 : 3)
                 guard let effects = step["effects"] as? [String], effects.count == 2,
                       effects[0].split(separator: ":").count == fields, effects[0] == effects[1]
-                else { throw WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown") }
+                else { throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown") }
                 if chamber, let denial, [.chamberObjectData, .chamberObjectExists, .chamberObjectPlacement].contains(denial) {
                     let id = step["wrongNonce"] as? Bool == true ? "prior" : nonce
                     throw HadesColdConnect.Refusal(id: id, reason: denial)
