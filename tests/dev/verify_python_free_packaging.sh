@@ -25,26 +25,27 @@ xcrun swiftc "$ROOT"/Tools/BuildSupport/*.swift -o "$SCRATCH/build-tool"
 SDK="$(xcrun --sdk macosx --show-sdk-version)"
 # Deny interpreter execution, including absolute paths and shebang interpreters.
 PROFILE='(version 1)(allow default)(deny process-exec (regex #".*/[Pp]ython([0-9]+([.][0-9]+)*)?$"))'
-# macOS cannot apply SwiftPM's inner manifest/plugin sandbox to an already
-# sandboxed process. Suppress it in this harness only; the outer interpreter
-# denial still applies to SwiftPM and every subprocess. Production is unchanged.
+# macOS cannot nest SwiftPM's manifest/plugin or swiftc's macro-plugin sandbox
+# inside this acceptance sandbox. Disable those inner sandboxes only here; the
+# outer interpreter denial still applies to every subprocess. Production is unchanged.
 mkdir "$SCRATCH/bin"
 cat >"$SCRATCH/bin/xcrun" <<'EOF'
 #!/bin/bash
-if [[ "${MGT_TYPECHECK_RECEIPT:-}" && "$#" -eq 2 && "$1" == --find && "$2" == swiftc ]]; then
-  printf '%s\n' "$(dirname "$0")/typecheck-swiftc"
+if [[ "$#" -eq 2 && "$1" == --find && "$2" == swiftc ]]; then
+  printf '%s\n' "$(dirname "$0")/swiftc"
   exit 0
 fi
 if [ "$#" -ge 2 ] && [ "$1" = swift ] && [ "$2" = build ]; then
   shift 2
-  exec /usr/bin/xcrun swift build --disable-sandbox "$@"
+  exec /usr/bin/xcrun swift build --disable-sandbox -Xswiftc -disable-sandbox "$@"
 fi
 exec /usr/bin/xcrun "$@"
 EOF
-cat >"$SCRATCH/bin/typecheck-swiftc" <<'EOF'
+cat >"$SCRATCH/bin/swiftc" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 # Typecheck may emit library interfaces, but must never compile a linked product.
+if [[ "${MGT_TYPECHECK_RECEIPT:-}" ]]; then
 mode=""
 for argument in "$@"; do
   case "$argument" in
@@ -55,7 +56,8 @@ for argument in "$@"; do
 done
 [[ -n "$mode" ]] || { echo "Compiler did not request typecheck or module interface" >&2; exit 2; }
 printf '%s\n' "$mode" >> "$MGT_TYPECHECK_RECEIPT"
-exec "$(/usr/bin/xcrun --find swiftc)" "$@"
+fi
+exec "$(/usr/bin/xcrun --find swiftc)" -disable-sandbox "$@"
 EOF
 cat >"$SCRATCH/bin/codesign" <<'EOF'
 #!/bin/bash
@@ -64,7 +66,7 @@ if [[ "${MGT_TYPECHECK_RECEIPT:-}" ]]; then
 fi
 exec /usr/bin/codesign "$@"
 EOF
-chmod +x "$SCRATCH/bin/xcrun" "$SCRATCH/bin/typecheck-swiftc" "$SCRATCH/bin/codesign"
+chmod +x "$SCRATCH/bin/xcrun" "$SCRATCH/bin/swiftc" "$SCRATCH/bin/codesign"
 CANDIDATE_PATH="$SCRATCH/bin:$PATH"
 /usr/bin/python3 -c 'print("PASS Python starts outside acceptance sandbox")' >"$OUTPUT/python-denial.log" 2>&1
 if PATH="$CANDIDATE_PATH" LC_ALL=C sandbox-exec -p "$PROFILE" /usr/bin/python3 -c 'raise SystemExit(0)' >>"$OUTPUT/python-denial.log" 2>&1; then
@@ -73,7 +75,7 @@ fi
 if ! grep -q 'execvp().*python3.*Operation not permitted' "$OUTPUT/python-denial.log"; then
   cat "$OUTPUT/python-denial.log" >&2; exit 1
 fi
-printf '%s\n' 'PASS outer sandbox denied Python; SwiftPM inner sandbox disabled only in acceptance wrapper' >>"$OUTPUT/python-denial.log"
+printf '%s\n' 'PASS outer sandbox denied Python; SwiftPM and compiler inner sandboxes disabled only in acceptance wrapper' >>"$OUTPUT/python-denial.log"
 if [[ "$DEVELOPER_MODES" == --developer-modes ]]; then
   # This opt-in manual matrix complements (not expands) the routine CI lanes.
   # Use the Reference module as a genuine package-free/module-only project.
