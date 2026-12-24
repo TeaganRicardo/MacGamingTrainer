@@ -1987,6 +1987,7 @@ struct Main {
                 }
                 let editableHeight = effectsHost.fittingSize.height
                 model.traits.selectedManagedTraitID = pair[1].id
+                let limitedTraitName = language == .en ? "Limited Effect" : "受限效果"
                 let levelHelp = localization.string("hades2.traits.limitation.ownerSpecificLifecycle")
                 let rarityHelp = localization.string("hades2.traits.limitation.notMeaningful")
                 let removalHelp = localization.string("hades2.traits.limitation.permanentProgressionOwned")
@@ -2006,9 +2007,9 @@ struct Main {
                 }
                 check(levelField?.isEnabled == false && levelField?.accessibilityHelp() == levelHelp && levelField?.toolTip == levelHelp,
                       "disabled level field missed trait limitation tooltip")
-                check(controls.first { $0.role == "AXButton" && $0.label == localization.string("hades2.traits.applyLevel") }.map { !$0.enabled && $0.help == levelHelp } == true,
+                check(controls.first { $0.role == "AXButton" && $0.label == limitedTraitName + ", " + localization.string("hades2.traits.applyLevel") }.map { !$0.enabled && $0.help == levelHelp } == true,
                       "disabled Set Level button missed trait limitation help")
-                check(controls.first { $0.role == "AXButton" && $0.label == localization.string("hades2.traits.applyRarity") }.map { !$0.enabled && $0.help == rarityHelp } == true,
+                check(controls.first { $0.role == "AXButton" && $0.label == limitedTraitName + ", " + localization.string("hades2.traits.applyRarity") }.map { !$0.enabled && $0.help == rarityHelp } == true,
                       "disabled Set Rarity button missed trait limitation help")
                 let removeBtn = controls.first { $0.identifier == "hades2.traits.remove" }
                 check(removeBtn?.enabled == false && removeBtn?.help == removalHelp && (removeBtn?.frame.width ?? 0) > 0,
@@ -2091,7 +2092,7 @@ struct Main {
             waitEdit("BoonAcquisitionPanel did not render Acquire buttons") {
                 acqHost.layoutSubtreeIfNeeded()
                 return nativeAccessibilityControls(acqHost).contains {
-                    $0.role == "AXButton" && $0.label == localization.string("hades2.spawn.acquire") && $0.enabled
+                    $0.role == "AXButton" && $0.label == "trait:ExactTestBoon, " + localization.string("hades2.spawn.acquire") && $0.enabled
                 }
             }
             let preReviewHeight = acqHost.fittingSize.height
@@ -2102,7 +2103,7 @@ struct Main {
             waitEdit("Confirm button did not appear for .exact review") {
                 acqHost.layoutSubtreeIfNeeded()
                 return namedNativeControl(acqHost, role: "AXButton",
-                                        name: localization.string("hades2.acquisition.confirm"))?.enabled == true
+                                        name: "trait:ExactTestBoon, " + localization.string("hades2.acquisition.confirm"))?.enabled == true
             }
             check(abs(acqHost.fittingSize.height - preReviewHeight) <= 1,
                   "Hades2BoonAcquisitionPanel height shifted when entering .exact review")
@@ -2113,7 +2114,7 @@ struct Main {
                   && model.feedbackNotice?.tone == .warning,
                   "entering .exact review did not emit warning toast feedback")
             check(namedNativeControl(acqHost, role: "AXButton",
-                                   name: localization.string("hades2.acquisition.confirm"))?.help == reviewText,
+                                   name: "trait:ExactTestBoon, " + localization.string("hades2.acquisition.confirm"))?.help == reviewText,
                   "Confirm button missing reviewChanged tooltip")
         }
 

@@ -307,7 +307,8 @@ struct Hades2CurrentRunEffectsPanel: View {
                     TrainerSecondaryActionButton(
                         title: text("hades2.traits.apply"),
                         enabled: canApplyTraitRemainingUses(trait),
-                        widthRole: .compactRow
+                        widthRole: .compactRow,
+                        accessibilityLabel: text("hades2.traits.remainingUses") + ", " + text("hades2.traits.apply")
                     ) {
                         model.setTraitRemainingUses(
                             trait,
@@ -319,7 +320,8 @@ struct Hades2CurrentRunEffectsPanel: View {
                 TrainerSecondaryActionButton(
                     title: text("hades2.traits.expireNow"),
                     enabled: model.canMutateTraits(for: .presentation) && trait.canExpire,
-                    widthRole: .compactRow
+                    widthRole: .compactRow,
+                    accessibilityLabel: currentRunTraitName(trait) + ", " + text("hades2.traits.expireNow")
                 ) {
                     model.expireTrait(trait)
                 }
@@ -328,7 +330,8 @@ struct Hades2CurrentRunEffectsPanel: View {
             TrainerSecondaryActionButton(
                 title: text("hades2.traits.chaos.advance"),
                 enabled: model.canMutateTraits(for: .presentation),
-                widthRole: .compactRow
+                widthRole: .compactRow,
+                accessibilityLabel: currentRunTraitName(trait) + ", " + text("hades2.traits.chaos.advance")
             ) {
                 model.advanceTraitLifecycle(trait)
             }
@@ -389,7 +392,8 @@ struct Hades2CurrentRunEffectsPanel: View {
                     title: text("hades2.traits.applyLevel"),
                     enabled: trait.map(canApplyTraitLevel) ?? false,
                     widthRole: .compactRow,
-                    helpText: levelHelp
+                    helpText: levelHelp,
+                    accessibilityLabel: (trait.map(currentRunTraitName) ?? text("hades2.traits.manager")) + ", " + text("hades2.traits.applyLevel")
                 ) {
                     guard let trait else { return }
                     model.setTraitLevel(trait, targetLevel: traitLevelInput(trait).wrappedValue)
@@ -432,7 +436,8 @@ struct Hades2CurrentRunEffectsPanel: View {
                     title: text("hades2.traits.applyRarity"),
                     enabled: trait.map(canApplyTraitRarity) ?? false,
                     widthRole: .compactRow,
-                    helpText: rarityHelp
+                    helpText: rarityHelp,
+                    accessibilityLabel: (trait.map(currentRunTraitName) ?? text("hades2.traits.manager")) + ", " + text("hades2.traits.applyRarity")
                 ) {
                     guard let trait else { return }
                     model.setTraitRarity(trait, rarity: traitRarityInput(trait).wrappedValue)
@@ -445,6 +450,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                 enabled: canRemoveTrait,
                 widthRole: .managedRow,
                 helpText: removalHelp,
+                accessibilityLabel: (trait.map(currentRunTraitName) ?? text("hades2.traits.manager")) + ", " + currentRunTraitRemovalLabel(trait),
                 role: .destructive
             ) {
                 guard let trait else { return }

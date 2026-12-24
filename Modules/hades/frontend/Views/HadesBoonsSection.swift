@@ -32,7 +32,8 @@ struct HadesBoonsSection: View {
                     title: text("hades.open"),
                     enabled: reason == nil,
                     widthRole: .compactRow,
-                    helpText: reason.map { localization.string($0) }
+                    helpText: reason.map { localization.string($0) },
+                    accessibilityLabel: text("hades.purgingPool") + ", " + text("hades.open")
                 ) { _ = model.openSellTraits() }
             }
             .environment(\.trainerActionPause, model.settingPause)

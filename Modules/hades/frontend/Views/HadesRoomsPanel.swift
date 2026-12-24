@@ -46,7 +46,8 @@ struct HadesGatheringPanel: View {
                 .environment(\.trainerUnavailableFieldHelp,
                     model.liveEditUnavailableReason.map { localization.string($0) })
                 TrainerSecondaryActionButton(title: text("hades.gain"), enabled: model.canMutate,
-                    helpText: model.liveEditUnavailableReason.map { localization.string($0) }, action: gain)
+                    helpText: model.liveEditUnavailableReason.map { localization.string($0) },
+                    accessibilityLabel: text("hades.gainResource"), action: gain)
             }
             let fishingReason = model.shortcutUnavailableReason(.generateFishing, for: .presentation)
             let unavailableHelp = model.intentUnavailableReason.map { localization.string($0) }
@@ -450,7 +451,9 @@ struct HadesRoomsPanel: View {
                 subduedLatched: true,
                 widthRole: .compactRow,
                 helpText: reason.map { localization.string($0) }
-                    ?? text(model.rooms.selectedWorldExitLease != nil ? "hades.worldActions.undo" : "hades.apply")
+                    ?? text(model.rooms.selectedWorldExitLease != nil ? "hades.worldActions.undo" : "hades.apply"),
+                accessibilityLabel: text("hades.worldActions.modifyExit") + ", "
+                    + text(model.rooms.selectedWorldExitLease != nil ? "hades.worldActions.undo" : "hades.apply")
             ) {
                 _ = model.toggleSelectedWorldExit()
             }
@@ -490,7 +493,8 @@ struct HadesRoomsPanel: View {
                 enabled: reason == nil,
                 latched: pending,
                 subduedLatched: true,
-                helpText: reason.map { localization.string($0) } ?? text(pending ? "hades.cancel" : "hades.apply")
+                helpText: reason.map { localization.string($0) } ?? text(pending ? "hades.cancel" : "hades.apply"),
+                accessibilityLabel: text("hades.occurrence.title") + ", " + text(pending ? "hades.cancel" : "hades.apply")
             ) {
                 _ = model.toggleWorldOccurrence()
             }

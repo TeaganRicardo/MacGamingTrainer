@@ -402,7 +402,9 @@ struct Hades2RoomsSection: View {
                 subduedLatched: true,
                 widthRole: .compactRow,
                 helpText: actionReason.map { localization.string($0) }
-                    ?? text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
+                    ?? text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply"),
+                accessibilityLabel: text("hades2.worldActions.modifyExit") + ", "
+                    + text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
             ) {
                 _ = model.toggleSelectedWorldExit()
             }
@@ -498,7 +500,9 @@ struct Hades2RoomsSection: View {
                 subduedLatched: true,
                 helpText: actionReason.map { localization.string($0) }
                     ?? statusText
-                    ?? text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
+                    ?? text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply"),
+                accessibilityLabel: text("hades2.occurrence.title") + ", "
+                    + text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
             ) {
                 _ = model.toggleNextOccurrence()
             }
