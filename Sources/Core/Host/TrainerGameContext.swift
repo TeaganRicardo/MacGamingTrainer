@@ -678,12 +678,12 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
 @MainActor
 package final class TrainerApplicationCoordinator: ObservableObject {
     let contexts: [AnyTrainerGameContext]
-    @Published package var selectedGameID: String {
+    @Published package var selectedGameID: String? {
         didSet {
             // Cancel pending navigation synchronously, before SwiftUI updates
             // visibility. A captured old-page callback cannot scroll it later.
             contexts.forEach { $0.pageVisibilityChanged($0.id == selectedGameID) }
-            if !mountedGameIDs.contains(selectedGameID) { mountedGameIDs.insert(selectedGameID) }
+            if let selectedGameID, !mountedGameIDs.contains(selectedGameID) { mountedGameIDs.insert(selectedGameID) }
             context(id: selectedGameID)?.startBackendIfNeeded()
             if !terminationRequested { GlobalHotkeys.selectGame(selectedGameID) }
         }
@@ -702,13 +702,12 @@ package final class TrainerApplicationCoordinator: ObservableObject {
     private var finalizationStarted = false
 
     package init(contexts: [AnyTrainerGameContext], localization: TrainerLocalizationStore) {
-        precondition(!contexts.isEmpty)
         self.contexts = contexts
         contexts.forEach { $0.registerPresentation(localization) }
-        selectedGameID = contexts[0].id
-        mountedGameIDs = [contexts[0].id]
+        selectedGameID = contexts.first?.id
+        mountedGameIDs = Set(contexts.prefix(1).map(\.id))
         contexts.forEach { $0.pageVisibilityChanged($0.id == selectedGameID) }
-        contexts[0].startBackendIfNeeded()
+        contexts.first?.startBackendIfNeeded()
         GlobalHotkeys.selectGame(selectedGameID)
         for context in contexts {
             context.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
@@ -718,7 +717,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         }
     }
 
-    package func context(id: String) -> AnyTrainerGameContext? { contexts.first { $0.id == id } }
+    package func context(id: String?) -> AnyTrainerGameContext? { contexts.first { $0.id == id } }
 
     #if MGT_DEVELOPMENT_WORKER
     package func replaceSelectedWorker(rollback: Bool) {

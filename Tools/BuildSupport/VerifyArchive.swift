@@ -184,7 +184,7 @@ enum BuildVerify {
         try buildVersion(executable, frontend["architectures"] as? [String] ?? [], minimum: try string(frontend["minimumMacOS"]), sdk: sdk)
         let id = try string(selection["id"]), ids = selection["moduleIDs"] as? [String] ?? []
         try check(try String(contentsOf: resources.appendingPathComponent("ACTIVE_GAME_ID"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == id, "Selection marker mismatch")
-        if id == "all" { try check(try JSONSerialization.jsonObject(with: Data(contentsOf: resources.appendingPathComponent("GAME_MODULES.json"))) as? [String] == ids, "Packaged module set mismatch") }
+        if ["all", "core-only"].contains(id) { try check(try JSONSerialization.jsonObject(with: Data(contentsOf: resources.appendingPathComponent("GAME_MODULES.json"))) as? [String] == ids, "Packaged module set mismatch") }
         let modulesDir = resources.appendingPathComponent("Modules"), helpers = contents.appendingPathComponent("Helpers")
         try directory(modulesDir); try directory(helpers)
         try check(Set(try children(modulesDir).map(\.lastPathComponent)) == Set(ids), "Module directories differ from selection")

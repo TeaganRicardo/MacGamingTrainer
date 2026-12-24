@@ -14,7 +14,7 @@ struct PreferenceSources: BuildToolPlugin {
                                  inputFiles: [input], outputFiles: [output])
         }
         if target.name == "TrainerCore" {
-            return [copy(source("tests/fixtures/swift/GameModuleDescriptorStub.swift"))]
+            return [copy(source("Sources/Core/Runtime/GameModuleDescriptor.swift"))]
         }
 
         let id: String, state: [String], worker: [String], fixtures: [String]

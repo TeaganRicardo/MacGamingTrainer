@@ -3,6 +3,7 @@ import SwiftUI
 
 package struct TrainerGamePages: View {
     @ObservedObject var application: TrainerApplicationCoordinator
+    @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -27,6 +28,10 @@ package struct TrainerGamePages: View {
                 .ignoresSafeArea(edges: .top)
                 .accessibilityHidden(true)
             ZStack(alignment: .topLeading) {
+                if application.contexts.isEmpty {
+                    ContentUnavailableView(localization.localized("host.noModules"), systemImage: "gamecontroller")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
                 ForEach(application.contexts.filter { application.mountedGameIDs.contains($0.id) }) { context in
                     context.content
                         .opacity(context.id == application.selectedGameID ? 1 : 0)
@@ -49,7 +54,7 @@ package struct TrainerGamePages: View {
 /// End the old page's native edit in this window only. Keep keyboard focus on
 /// the sidebar selection, and never resign an independent tool window's editor.
 private struct TrainerGameSelectionFocus: NSViewRepresentable {
-    let gameID: String
+    let gameID: String?
 
     final class Observer: NSView {
         var gameID: String?

@@ -81,7 +81,6 @@ def binding_declaration(manifest, *, swift_worker=False):
 
 def catalog_declaration(manifests):
     bindings = [binding_name(item) for item in manifests]
-    descriptors = ', '.join(f'{binding}.descriptor' for binding in bindings)
     contexts = ',\n'.join(f'            {binding}.makeContext()' for binding in bindings)
     commands = ''.join(
         f'        {binding}.makeManagementCommands(application: application, localization: localization)\n'
@@ -89,7 +88,6 @@ def catalog_declaration(manifests):
     )
     return (
         '@MainActor\nenum TrainerGameCatalog {\n'
-        f'    static let descriptors: [GameModuleDescriptor] = [{descriptors}]\n'
         '    static func makeContexts() -> [AnyTrainerGameContext] {\n'
         f'        [\n{contexts}\n        ]\n'
         '    }\n'
@@ -154,7 +152,7 @@ def main(argv=None):
                         help='Write each Swift module\'s generated sources under DIRECTORY/<module>.')
     args = parser.parse_args(argv)
     try:
-        manifests = [load_manifest(game_id) for game_id in args.game_ids.split(',')]
+        manifests = [load_manifest(game_id) for game_id in args.game_ids.split(',')] if args.game_ids else []
         generate_module_sources(manifests, Path(args.module_sources), swift_workers=args.swift_worker)
     except (ModuleInventoryError, ManifestError, OSError) as error:
         print(str(error), file=sys.stderr)

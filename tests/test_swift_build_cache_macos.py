@@ -24,7 +24,8 @@ class SwiftBuildCacheMacOSTests(unittest.TestCase):
             methods=["testArchiveAcceptance", "testAssetCacheAndMetadata", "testMetadataJSONSemantics", "testExportedSwiftSourceDiscovery",
                      "testExportFiltersAndMetadata", "testIndexUsesWorkingTreeAndOmitsUntracked",
                      "testSourceAndDestinationLinksRejected", "testRuntimeLocalizationResourcesAndMarker",
-                     "testCleanupIsSelectiveAndDoesNotFollowLinks", "testSignedPublicationAndModuleMismatch"],
+                     "testCleanupIsSelectiveAndDoesNotFollowLinks", "testSignedPublicationAndModuleMismatch",
+                     "testEmptySelectionIsExplicit"],
             cwd=ROOT,
         )
 

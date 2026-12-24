@@ -91,7 +91,7 @@ private struct WindowTitleBridge: View {
     var body: some View {
         WindowCloseBridge(
             delegate: delegate, application: application,
-            title: "\(application.context(id: application.selectedGameID)?.descriptor.displayName ?? "") · \(appDisplayName)"
+            title: application.context(id: application.selectedGameID).map { "\($0.descriptor.displayName) · \(appDisplayName)" } ?? appDisplayName
         )
     }
 }
