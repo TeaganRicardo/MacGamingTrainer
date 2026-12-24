@@ -58,6 +58,10 @@ func exerciseSaveOwnership(home: URL, action: String) throws {
         try SaveTransactionJourney.require(try service.unresolved(for: [key, new]).isEmpty, "pre-write capture blocked a save")
         try edit(new, to: 37)
         try SaveTransactionJourney.require(try service.live(new).data() == bytes(37), "unrelated save was blocked")
+        let left = try service.leftovers()
+        try SaveTransactionJourney.require(left.count == 1 && left[0].kind == .interruptedCapture, "killed capture was not reported")
+        _ = try service.deleteLeftover(left[0].url.lastPathComponent)
+        try SaveTransactionJourney.require(try service.leftovers().isEmpty, "killed capture was not removed")
     case "ownership-staged":
         let a = try service.backup(name: "A")
         try bytes(22).write(to: slot.url)

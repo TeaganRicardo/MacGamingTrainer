@@ -1,4 +1,21 @@
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 import Foundation
+
+struct SaveLeftover {
+    enum Kind: String { case interruptedCapture, setAsideRestore }
+
+    let kind: Kind
+    let url: URL
+
+    var row: SaveObject {
+        ["name": url.lastPathComponent, "kind": kind.rawValue, "path": url.savePhysicalPath,
+         "storageBytes": SaveSnapshot.storageBytes(url) as Any? ?? NSNull()]
+    }
+}
 
 extension CoreSaveService {
     var transactions: URL { saveRoot.appendingPathComponent("transactions", isDirectory: true) }
@@ -8,6 +25,63 @@ extension CoreSaveService {
         return try FileManager.default.contentsOfDirectory(at: transactions, includingPropertiesForKeys: nil)
             .filter { try $0.lastPathComponent.hasPrefix(".rollback-") && saveStat($0)?.saveKind == S_IFDIR }
             .sorted { $0.path < $1.path }
+    }
+
+    /// Create a capture directory and hold its lock until the capture ends.
+    /// The parent lock keeps `leftovers` from finding it before it is owned.
+    func openCapture(_ root: URL) throws -> SaveDirectory {
+        let parent = try SaveDirectory(root: root.deletingLastPathComponent())
+        guard flock(parent.fd, LOCK_EX) == 0 else { throw savePOSIXError() }
+        defer { _ = flock(parent.fd, LOCK_UN) }
+        guard mkdir(root.path, 0o700) == 0 else { throw savePOSIXError() }
+        let owner = try SaveDirectory(root: root)
+        guard flock(owner.fd, LOCK_EX) == 0 else { throw savePOSIXError() }
+        return owner
+    }
+
+    /// The locked directory of an interrupted capture, or nil while a transaction still owns it.
+    private func interruptedCapture(_ url: URL) throws -> SaveDirectory? {
+        let parent = try SaveDirectory(root: url.deletingLastPathComponent())
+        guard flock(parent.fd, LOCK_EX) == 0 else { throw savePOSIXError() }
+        defer { _ = flock(parent.fd, LOCK_UN) }
+        let directory = try SaveDirectory(root: url)
+        if flock(directory.fd, LOCK_EX | LOCK_NB) == 0 { return directory }
+        guard errno == EWOULDBLOCK || errno == EAGAIN else { throw savePOSIXError() }
+        return nil
+    }
+
+    /// Files that an interrupted capture or an unusable queued restore left
+    /// behind. The player removes them; nothing here is cleaned up automatically.
+    func leftovers() throws -> [SaveLeftover] {
+        guard try ensureStorage() else { return [] }
+        var found = [SaveLeftover]()
+        for (parent, prefix) in [(transactions, ".preparing-"), (snapshots, ".snapshot-")] where try saveDirectory(parent) {
+            for url in try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
+            where try url.lastPathComponent.hasPrefix(prefix) && saveStat(url)?.saveKind == S_IFDIR {
+                // A capture that ends meanwhile, or whose owner is unknown, is not a leftover.
+                if (try? interruptedCapture(url)) != nil { found.append(SaveLeftover(kind: .interruptedCapture, url: url)) }
+            }
+        }
+        for url in try FileManager.default.contentsOfDirectory(at: saveRoot, includingPropertiesForKeys: nil)
+        where url.lastPathComponent.hasPrefix(staged.lastPathComponent + ".corrupt-") {
+            found.append(SaveLeftover(kind: .setAsideRestore, url: url))
+        }
+        return found.sorted { $0.url.path < $1.url.path }
+    }
+
+    func deleteLeftover(_ name: String) throws -> SaveObject {
+        guard let item = try leftovers().first(where: { $0.url.lastPathComponent == name }) else {
+            throw SaveFailure.missing("Leftover does not exist.")
+        }
+        let path = item.url.savePhysicalPath
+        if item.kind == .interruptedCapture {
+            guard let owner = try interruptedCapture(item.url) else { throw SaveFailure.busy("Capture is still running.") }
+            defer { _ = flock(owner.fd, LOCK_UN) }
+            try FileManager.default.removeItem(at: item.url)
+        } else {
+            try FileManager.default.removeItem(at: item.url)
+        }
+        return ["deleted": true, "name": name, "path": path]
     }
 
     func recoveryMarker(paths: [SaveKey: String], baseline: [SaveKey: String], resolved: Bool = false) -> SaveObject {

@@ -19,6 +19,7 @@ private final class RetentionTarget {
 final class RetentionWorker: WorkerAdapter {
     private let saves: WorkerSave<ReferenceSaveCodec>
     private var service: CoreSaveService { saves.service }
+    private var policy: URL { service.saveRoot.appendingPathComponent("automatic-backup-policy.json") }
     private let target: RetentionTarget
     private let trace: FileHandle
 
@@ -57,6 +58,22 @@ final class RetentionWorker: WorkerAdapter {
             let recovery = service.transactions.appendingPathComponent(".rollback-fixture")
             try FileManager.default.createDirectory(at: recovery, withIntermediateDirectories: true)
             try Data("recovery".utf8).write(to: recovery.appendingPathComponent("save.bak"))
+        case "fixture.seed_leftovers":
+            let capture = service.snapshots.appendingPathComponent(".snapshot-" + String(repeating: "a", count: 32))
+            try FileManager.default.createDirectory(at: capture, withIntermediateDirectories: true)
+            try Data("incomplete".utf8).write(to: capture.appendingPathComponent("Profile1.sav"))
+            try writeSaveJSON(["snapshotId": "snap-20260101-000000-00000000", "preserveCurrent": true, "stagedAt": "now"],
+                              at: service.staged)
+        case "fixture.seed_later_version":
+            // What a later version may leave in the same data folder.
+            let backup = try service.backup()
+            var manifest = backup.manifest
+            manifest["schemaVersion"] = 2
+            try writeSaveJSON(manifest, at: backup.directory.appendingPathComponent("manifest.json"))
+            try writeSaveJSON(["schemaVersion": 2, "maxCount": 1], at: policy)
+            try writeSaveJSON(["schemaVersion": 2, "snapshotId": backup.id], at: service.staged)
+        case "fixture.clear_later_version":
+            for url in [service.snapshots, policy, service.staged] { try FileManager.default.removeItem(at: url) }
         case "fixture.observe_policy":
             _ = try service.configureRetention(["maxCount": 9, "maxBytes": 8 * 1024 * 1024])
         default:

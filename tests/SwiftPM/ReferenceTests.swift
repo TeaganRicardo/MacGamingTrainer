@@ -169,10 +169,14 @@ final class ReferenceTests: XCTestCase {
                 "es":null,"de":{"name":"Deutsch","details":["valid",false]},"it":{"details":["missing name"]}}},
             {"id":"legacy","name":"Missing values","fileCount":"3","storageBytes":null,"hot":false},
             {"id":"unsigned","name":"Oversized","storageBytes":18446744073709551615,"nameDetails":[null]},
+            {"id":"later","name":"Later","valid":false,"newerSchemaVersion":"2"},
             {"id":"invalid","name":false}],
           "retention":{"maxCount":1,"maxBytes":9007199254740993,"warning":"policy_invalid","policyValid":false},
           "storageUsage":{"snapshotCount":3,"snapshotBytes":9007199254740993,"automaticBytes":18446744073709551615,
-             "unknownSnapshotSizes":1,"unknownRecoverySizes":2},
+             "unknownSnapshotSizes":1,"unknownRecoverySizes":2,
+             "interruptedCount":1,"interruptedBytes":4096,"unknownInterruptedSizes":1},
+          "leftovers":[{"name":".preparing-a","kind":"interruptedCapture","path":"/tmp/.preparing-a","storageBytes":4096},
+             {"name":"staged-restore.json.corrupt-a","kind":"setAsideRestore","storageBytes":null},{"kind":"unnamed"}],
           "pendingRestore":{"snapshotId":"wide","preserveCurrent":false,"canRetryWhileRunning":true,"stagedAt":"now"},
           "operation":{"future":[18446744073709551615,null]}}}
         """#.utf8)
@@ -180,7 +184,8 @@ final class ReferenceTests: XCTestCase {
         let rows = try XCTUnwrap(reply.snapshots)
         let typedRows = rows.compactMap { TrainerSaveSnapshot(wire: $0) }
         XCTAssertEqual(typedRows, rows.compactMap { TrainerSaveSnapshot(row: $0.mapValues(\.foundation)) })
-        XCTAssertEqual(typedRows.map(\.id), ["wide", "legacy", "unsigned"])
+        XCTAssertEqual(typedRows.map(\.id), ["wide", "legacy", "unsigned", "later"])
+        XCTAssertEqual(typedRows.map(\.newerSchemaVersion), [nil, nil, nil, "2"])
         XCTAssertEqual(typedRows[0].storageBytes, 9_007_199_254_740_993)
         XCTAssertEqual(typedRows[0].displayName(for: "fr"), "Français")
         XCTAssertEqual(typedRows[0].displayDetails(for: "de"), [])
@@ -195,7 +200,12 @@ final class ReferenceTests: XCTestCase {
 
         let usage = try XCTUnwrap(reply.storageUsage)
         XCTAssertEqual(TrainerSaveStorageUsage(wire: usage), TrainerSaveStorageUsage(row: usage.mapValues(\.foundation)))
-        XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).unknownSizes, 3)
+        XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).unknownSizes, 4)
+        XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).interruptedBytes, 4096)
+
+        let leftovers = try XCTUnwrap(reply.leftovers).compactMap { TrainerSaveLeftover(wire: $0) }
+        XCTAssertEqual(leftovers.map(\.kind), ["interruptedCapture", "setAsideRestore"])
+        XCTAssertEqual(leftovers.map(\.storageBytes), [4096, nil])
 
         guard case .object(let pending) = reply.pendingRestore else { return XCTFail("Missing staged observation") }
         XCTAssertEqual(TrainerPendingRestore(wire: pending), TrainerPendingRestore(row: pending.mapValues(\.foundation)))
@@ -203,6 +213,9 @@ final class ReferenceTests: XCTestCase {
         let uncertain: BackendFields = ["indeterminate": .bool(true), "canRetryWhileRunning": .bool(true)]
         XCTAssertEqual(TrainerPendingRestore(wire: uncertain)?.canRetryWhileRunning, false)
         XCTAssertNil(TrainerPendingRestore(wire: [:]))
+        // Neither names a backup, and both must still reach the player.
+        XCTAssertEqual(TrainerPendingRestore(wire: ["newerSchemaVersion": .string("2")])?.newerSchemaVersion, "2")
+        XCTAssertEqual(TrainerPendingRestore(wire: ["unreadable": .bool(true)])?.unreadable, true)
 
         let absent = try JSONDecoder().decode(BackendSaveReply.Read.self, from: Data(#"{"result":{}}"#.utf8)).result
         let cleared = try JSONDecoder().decode(BackendSaveReply.Read.self, from: Data(#"{"result":{"pendingRestore":null}}"#.utf8)).result
@@ -220,7 +233,7 @@ final class ReferenceTests: XCTestCase {
         ("set_retention", ["maxCount": true, "maxBytes": 4000]),
         ("set_retention", ["maxCount": 1, "maxBytes": UInt64.max]),
         ("protect", ["snapshotId": "id", "protected": 1]),
-        ("delete", ["snapshotId": ""]), ("open_folder", ["snapshotId": 1]),
+        ("delete", ["snapshotId": ""]), ("delete_leftover", ["name": ""]), ("open_folder", ["snapshotId": 1]),
         ("restore", ["snapshotId": "id", "preserveCurrent": NSNull()]),
         ("cancel_staged", ["snapshotId": NSNull()]), ("apply_staged", ["snapshotId": NSNull()]),
     ]

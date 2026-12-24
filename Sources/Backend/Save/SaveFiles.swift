@@ -68,6 +68,12 @@ struct SaveFailure: Error, CustomStringConvertible {
 
     static func unsafe(_ text: String) -> Self { Self("save_unsafe", "host.save.error.unsafe", text) }
     static func invalid(_ text: String) -> Self { Self("snapshot_invalid", "host.save.error.invalidSnapshot", text) }
+    static func unreadable(_ text: String) -> Self {
+        Self("snapshot_unreadable", "host.save.error.unreadableSnapshot", text)
+    }
+    static func newer(_ presentation: String, _ version: String) -> Self {
+        Self("newer_format", presentation, "Format \(version) is newer than this version supports.")
+    }
     static func request(_ text: String) -> Self { Self("invalid_request", "host.save.error.failed", text) }
     static func busy(_ text: String) -> Self { Self("save_busy", "host.save.error.busy", text) }
     static func missing(_ text: String) -> Self { Self("save_not_found", "host.save.error.notFound", text) }

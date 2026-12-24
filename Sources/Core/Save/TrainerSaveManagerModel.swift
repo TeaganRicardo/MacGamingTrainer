@@ -13,6 +13,7 @@ final class TrainerSaveManagerModel: ObservableObject {
     @Published private(set) var pendingRestore: TrainerPendingRestore?
     @Published private(set) var pendingRestoreSnapshotIDs: Set<String> = []
     @Published private(set) var recoveryPaths: [String] = []
+    @Published private(set) var leftovers: [TrainerSaveLeftover] = []
     @Published private(set) var retention: TrainerSaveRetention?
     @Published private(set) var storageUsage: TrainerSaveStorageUsage?
     @Published private(set) var busy = false
@@ -95,6 +96,11 @@ final class TrainerSaveManagerModel: ObservableObject {
         let ordered = ids.subtracting(pendingRestoreSnapshotIDs).filter { !$0.isEmpty }.sorted()
         guard !ordered.isEmpty else { return }
         deleteNext(ordered, deleted: 0)
+    }
+
+    func deleteLeftover(name: String) {
+        request(.deleteLeftover(name: name), operation: "host.save.operation.deleteLeftover",
+                successNotice: "host.save.notice.leftoverDeleted")
     }
 
     func revealRecoveryCopies() {
@@ -308,6 +314,9 @@ final class TrainerSaveManagerModel: ObservableObject {
         }
         if let paths = result.recoveryPaths {
             recoveryPaths = paths.compactMap { TrainerSavePathValidator.validatedLocalURL(for: $0)?.path }
+        }
+        if let rows = result.leftovers {
+            leftovers = rows.compactMap { TrainerSaveLeftover(wire: $0) }
         }
         if let pending = result.pendingRestore {
             if case .object(let fields) = pending { pendingRestore = TrainerPendingRestore(wire: fields) }

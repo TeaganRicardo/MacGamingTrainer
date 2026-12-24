@@ -1,0 +1,308 @@
+import Foundation
+import XCTest
+@testable import ReferenceFixtureWorker
+
+/// Core Save keeps documents it cannot use: those from a later version, those it
+/// failed to read, and the leftovers of an interrupted operation.
+final class SaveManagementSafetyTests: XCTestCase {
+    private typealias Fixture = ReferenceSaveArchiveTests.RetentionFixture
+
+    /// Runs inside a capture, after its directory exists and before it is published.
+    private final class CaptureHook: SaveProvider {
+        var action: (() throws -> Void)?
+        func describeSnapshot(files: [SaveFile], createdAt: String) throws -> SaveObject? {
+            try action?()
+            return nil
+        }
+    }
+
+    private var home = URL(fileURLWithPath: "/")
+
+    override func setUpWithError() throws {
+        home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws { try FileManager.default.removeItem(at: home) }
+
+    /// The same data directory with the game closed, as the next worker sees it.
+    private func stopped(_ f: Fixture, running: @escaping () throws -> Bool = { false }) throws -> CoreSaveService {
+        try CoreSaveService(gameID: f.service.gameID, spec: f.service.spec, dataDirectory: f.service.dataDirectory,
+                            home: f.home, running: running)
+    }
+
+    private func expect(_ code: String, _ presentation: String, line: UInt = #line, _ body: () throws -> Void) {
+        XCTAssertThrowsError(try body(), line: line) {
+            XCTAssertEqual(($0 as? SaveFailure)?.code, code, line: line)
+            XCTAssertEqual(($0 as? SaveFailure)?.presentation, presentation, line: line)
+        }
+    }
+
+    private func pending(_ service: CoreSaveService) throws -> SaveObject? {
+        try service.listState()["pendingRestore"] as? SaveObject
+    }
+
+    private func leftovers(_ service: CoreSaveService) throws -> [SaveObject] {
+        try XCTUnwrap(service.listState()["leftovers"] as? [SaveObject])
+    }
+
+    func testNewerBackupIsRefusedUnchanged() throws {
+        for version in ["2", "18446744073709551617"] {
+            let f = try Fixture(home, "newer-backup-" + version)
+            let old = try f.service.backup()
+            let backup = try f.service.backup()
+            let manifest = backup.directory.appendingPathComponent("manifest.json")
+            let text = try String(contentsOf: manifest, encoding: .utf8)
+            let future = Data((text.replacingOccurrences(of: "\"schemaVersion\" : 1", with: "\"schemaVersion\" : \(version)")
+                + "\r\n").utf8)
+            XCTAssertNotEqual(future, Data(text.utf8))
+            try future.write(to: manifest)
+
+            let rows = try f.rows()
+            XCTAssertNotNil(rows[backup.id]?["newerSchemaVersion"])
+            if version == "2" { XCTAssertEqual(rows[backup.id]?["newerSchemaVersion"] as? String, "2") }
+            XCTAssertEqual(rows[backup.id]?["valid"] as? Bool, false)
+            XCTAssertEqual(rows[old.id]?["valid"] as? Bool, true)
+            XCTAssertNil(rows[old.id]?["newerSchemaVersion"])
+
+            let requests: [TrainerSaveRequest] = [
+                .restore(id: backup.id, preserveCurrent: true), .rename(id: backup.id, name: "Renamed"),
+                .protect(id: backup.id, protected: false), .delete(id: backup.id),
+            ]
+            for request in requests {
+                expect("newer_format", "host.save.error.newerSnapshot") { _ = try f.service.manage(request) }
+            }
+            XCTAssertEqual(try Data(contentsOf: manifest), future)
+            XCTAssertEqual(try SaveSnapshot.members(in: backup.directory.appendingPathComponent("files")).count, 2)
+            XCTAssertEqual(try f.service.live(f.key).data(), f.value(1))
+            XCTAssertEqual((try f.service.manage(.restore(id: old.id, preserveCurrent: true))["operation"]
+                            as? SaveObject)?["restored"] as? Bool, true)
+        }
+    }
+
+    func testNewerRetentionPolicyIsRefusedUnchanged() throws {
+        let f = try Fixture(home, "newer-policy")
+        _ = try f.service.backup()
+        let future = Data("{\"schemaVersion\":2,\"maxCount\":1,\"maxBytes\":1,\"opaque\":[1.0]}\r\n".utf8)
+        try future.write(to: f.policy)
+        for gold in 11...12 { _ = try f.replace(gold) }
+        let retention = try XCTUnwrap(f.service.listState()["retention"] as? SaveObject)
+        XCTAssertEqual(retention["warning"] as? String, "policy_newer")
+        XCTAssertEqual(retention["policyValid"] as? Bool, false)
+        XCTAssertEqual(retention["overBudget"] as? Bool, false)
+        expect("newer_format", "host.save.error.newerPolicy") { try f.configure() }
+        XCTAssertEqual(try Data(contentsOf: f.policy), future)
+        XCTAssertEqual(try f.rows().count, 3)
+    }
+
+    func testNewerQueuedRestoreIsRefusedUnchanged() throws {
+        for name in ["staged-restore.json", ".staged-restore-applying-later.json"] {
+            let f = try Fixture(home, "newer-queue-" + name, hot: true)
+            let backup = try f.service.backup()
+            try f.configure()
+            let queued = try f.replace(11)["previousSnapshotId"] as! String
+            let marker = f.service.saveRoot.appendingPathComponent(name)
+            // The backup is named by a field that this version does not know.
+            let future = Data("{\"schemaVersion\":2,\"backup\":\"\(queued)\",\"snapshotId\":\"\(backup.id)\"}\r\n".utf8)
+            try future.write(to: marker)
+
+            let service = try stopped(f)
+            XCTAssertEqual(try pending(service)?["newerSchemaVersion"] as? String, "2")
+            XCTAssertEqual(try service.applyStaged(expected: nil)["applied"] as? Bool, false)
+            expect("newer_format", "host.save.error.stagedNewer") { _ = try service.manage(.cancelStaged) }
+            if name == "staged-restore.json" {
+                for worker in [service, f.service] {
+                    expect("newer_format", "host.save.error.stagedNewer") {
+                        _ = try worker.manage(.restore(id: backup.id, preserveCurrent: true))
+                    }
+                }
+            }
+            // Which backups that restore needs is unknown, so none is cleaned up.
+            for gold in 12...13 {
+                XCTAssertEqual((try f.replace(gold)["retention"] as? SaveObject)?["warning"] as? String, "recovery_pending")
+            }
+            XCTAssertNotNil(try f.rows()[queued])
+            XCTAssertEqual(try Data(contentsOf: marker), future)
+            XCTAssertEqual(try service.live(f.key).data(), f.value(13))
+            XCTAssertEqual(try leftovers(service).count, 0)
+        }
+    }
+
+    func testQueuedRestoreAlwaysKeepsTheCurrentSave() throws {
+        for legacy in [true, false] {
+            let f = try Fixture(home, "keep-current-\(legacy)", hot: true)
+            let backup = try f.service.backup()
+            let marker = f.service.staged
+            if legacy {
+                // Exactly what a version before the marker had a schema wrote.
+                try Data("""
+                {"preserveCurrent": false, "snapshotId": "\(backup.id)", "stagedAt": "2026-01-01T00:00:00"}
+                """.utf8).write(to: marker)
+            } else {
+                _ = try f.service.manage(.restore(id: backup.id, preserveCurrent: false))
+                let written = try BackendFiles.json(Data(contentsOf: marker))
+                XCTAssertEqual(BackendFiles.integer(written["schemaVersion"]), 1)
+                XCTAssertEqual(written["preserveCurrent"] as? Bool, true)
+            }
+            XCTAssertEqual(try pending(f.service)?["preserveCurrent"] as? Bool, true)
+            try f.value(7).write(to: f.service.live(f.key).url)
+
+            var claims = [Int?]()
+            let service = try stopped(f) {
+                let files = try FileManager.default.contentsOfDirectory(at: f.service.saveRoot, includingPropertiesForKeys: nil)
+                for url in files where url.lastPathComponent.hasPrefix(".staged-restore-applying-") {
+                    let claim = try BackendFiles.json(Data(contentsOf: url))
+                    if claim["previousSnapshotId"] != nil { claims.append(BackendFiles.integer(claim["schemaVersion"])) }
+                }
+                return false
+            }
+            let applied = try service.applyStaged(expected: nil)
+            XCTAssertEqual(applied["applied"] as? Bool, true)
+            let previous = try XCTUnwrap((applied["restore"] as? SaveObject)?["previousSnapshotId"] as? String)
+            XCTAssertEqual(try service.read(f.key, snapshotID: previous), f.value(7))
+            XCTAssertEqual(try service.live(f.key).data(), f.value(1))
+            XCTAssertFalse(claims.isEmpty)
+            XCTAssertTrue(claims.allSatisfy { $0 == 1 })
+        }
+        // An immediate restore still follows the player's choice.
+        let f = try Fixture(home, "immediate")
+        let backup = try f.service.backup()
+        let result = try f.service.manage(.restore(id: backup.id, preserveCurrent: false))["operation"] as? SaveObject
+        XCTAssertTrue(result?["previousSnapshotId"] is NSNull)
+        XCTAssertEqual(try f.rows().count, 1)
+    }
+
+    func testUnreadableBackupKeepsTheQueuedRestore() throws {
+        try XCTSkipIf(geteuid() == 0, "root ignores file permissions")
+        let f = try Fixture(home, "unreadable", hot: true)
+        let backup = try f.service.backup()
+        _ = try f.service.manage(.restore(id: backup.id, preserveCurrent: true))
+        try f.value(7).write(to: f.service.live(f.key).url)
+        let service = try stopped(f)
+        let queued = try Data(contentsOf: service.staged)
+        let member = backup.directory.appendingPathComponent("files/main/Slot1.json")
+
+        for path in [member, backup.directory.appendingPathComponent("manifest.json"), service.snapshots] {
+            let mode = try XCTUnwrap(saveStat(path)).st_mode & 0o777
+            XCTAssertEqual(chmod(path.path, 0), 0)
+            defer { _ = chmod(path.path, mode) }
+            let observed = try service.stagedState()
+            XCTAssertEqual(observed.pending?["snapshotId"] as? String, backup.id)
+            XCTAssertEqual(observed.pending?["unavailable"] as? Bool, true)
+            XCTAssertEqual(observed.ids, [backup.id])
+            XCTAssertThrowsError(try service.applyStaged(expected: nil))
+            XCTAssertThrowsError(try service.manage(.delete(id: backup.id)))
+            XCTAssertEqual(try Data(contentsOf: service.staged), queued)
+        }
+        XCTAssertEqual(chmod(member.path, 0), 0)
+        XCTAssertEqual(try pending(service)?["unavailable"] as? Bool, true)
+        expect("snapshot_unreadable", "host.save.error.unreadableSnapshot") { _ = try service.applyStaged(expected: nil) }
+        XCTAssertEqual(chmod(member.path, 0o600), 0)
+
+        // The marker itself cannot be read: nothing about it is known, so nothing may replace it.
+        XCTAssertEqual(chmod(service.staged.path, 0), 0)
+        XCTAssertEqual(try pending(service)?["unreadable"] as? Bool, true)
+        XCTAssertEqual((try service.listState()["snapshots"] as? [SaveObject])?.count, 1)
+        let requests: [TrainerSaveRequest] = [.cancelStaged, .delete(id: backup.id), .applyStaged(id: nil),
+                                              .restore(id: backup.id, preserveCurrent: true)]
+        for request in requests {
+            expect("staged_unreadable", "host.save.error.stagedUnreadable") { _ = try service.manage(request) }
+        }
+        XCTAssertEqual(chmod(service.staged.path, 0o600), 0)
+        XCTAssertEqual(try Data(contentsOf: service.staged), queued)
+        XCTAssertEqual(try service.live(f.key).data(), f.value(7))
+        XCTAssertEqual(try leftovers(service).count, 0)
+
+        XCTAssertEqual(try service.applyStaged(expected: nil)["applied"] as? Bool, true)
+        XCTAssertEqual(try service.live(f.key).data(), f.value(1))
+    }
+
+    func testDamagedBackupKeepsTheQueuedRestore() throws {
+        let f = try Fixture(home, "damaged", hot: true)
+        let backup = try f.service.backup()
+        _ = try f.service.manage(.restore(id: backup.id, preserveCurrent: true))
+        let queued = try Data(contentsOf: f.service.staged)
+        try Data("damaged".utf8).write(to: backup.directory.appendingPathComponent("files/main/Slot1.json"))
+        let service = try stopped(f)
+        XCTAssertEqual(try pending(service)?["unavailable"] as? Bool, true)
+        expect("snapshot_invalid", "host.save.error.invalidSnapshot") { _ = try service.applyStaged(expected: nil) }
+        XCTAssertEqual(try Data(contentsOf: service.staged), queued)
+        XCTAssertEqual((try service.manage(.cancelStaged)["operation"] as? SaveObject)?["cancelled"] as? Bool, true)
+    }
+
+    func testUnusableQueuedRestoreIsSetAsideAndReported() throws {
+        let missing = "{\"snapshotId\":\"snap-20260101-000000-00000000\",\"preserveCurrent\":true,\"stagedAt\":\"now\"}"
+        for (index, text) in [missing, "{damaged", "{\"schemaVersion\":\"1\"}", "{\"schemaVersion\":1}"].enumerated() {
+            let f = try Fixture(home, "unusable-\(index)")
+            _ = try f.service.backup()
+            try Data(text.utf8).write(to: f.service.staged)
+            // The reply that sets it aside must already say so.
+            let state = try f.service.listState()
+            XCTAssertTrue(state["pendingRestore"] is NSNull)
+            let row = try XCTUnwrap((state["leftovers"] as? [SaveObject])?.first)
+            XCTAssertEqual(row["kind"] as? String, "setAsideRestore")
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: row["path"] as! String)), Data(text.utf8))
+            // It stays reported for the next worker, until the player deletes it.
+            let next = try stopped(f)
+            XCTAssertEqual(try leftovers(next).count, 1)
+            let removed = try next.manage(.deleteLeftover(name: row["name"] as! String))
+            XCTAssertEqual((removed["leftovers"] as? [SaveObject])?.count, 0)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: row["path"] as! String))
+        }
+    }
+
+    func testInterruptedCapturesAreListedAndOnlyDeletedByHand() throws {
+        let hook = CaptureHook()
+        let f = try Fixture(home, "interrupted", provider: hook)
+        let service = f.service
+        let backup = try service.backup()
+        try FileManager.default.createDirectory(at: service.transactions, withIntermediateDirectories: true)
+        let captures = [service.transactions.appendingPathComponent(".preparing-" + saveNonce()),
+                        service.snapshots.appendingPathComponent(".snapshot-" + saveNonce())]
+        for capture in captures {
+            let folder = capture.appendingPathComponent("files/main")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(repeating: 65, count: 1000).write(to: folder.appendingPathComponent("Slot1.json"))
+        }
+        let names = Set(captures.map(\.lastPathComponent))
+
+        // Neither a running edit's capture nor its backup is listed or removable.
+        var owned = [String]()
+        hook.action = {
+            owned = try FileManager.default.contentsOfDirectory(atPath: service.transactions.path)
+                .filter { $0.hasPrefix(".preparing-") && !names.contains($0) }
+            XCTAssertEqual(owned.count, 1)
+            XCTAssertEqual(Set(try service.leftovers().map(\.url.lastPathComponent)), names)
+            self.expect("save_not_found", "host.save.error.notFound") { _ = try service.deleteLeftover(owned[0]) }
+        }
+        _ = try f.replace(11)
+        XCTAssertEqual(owned.count, 1)
+        hook.action = nil
+        var resolved = 0
+        _ = try service.createSnapshot(hot: false, origin: "manual") {
+            resolved += 1
+            if resolved == 2 {
+                XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: service.snapshots.path)
+                    .filter { $0.hasPrefix(".snapshot-") }.count, 2)
+                XCTAssertEqual(Set(try service.leftovers().map(\.url.lastPathComponent)), names)
+            }
+            return try service.resolve()
+        }
+        XCTAssertEqual(resolved, 2)
+
+        let state = try service.listState()
+        let rows = try XCTUnwrap(state["leftovers"] as? [SaveObject])
+        XCTAssertEqual(Set(rows.map { $0["name"] as! String }), names)
+        XCTAssertTrue(rows.allSatisfy { $0["kind"] as? String == "interruptedCapture" && $0["storageBytes"] as? Int == 1000 })
+        let usage = try XCTUnwrap(state["storageUsage"] as? [String: Int])
+        XCTAssertEqual(usage["interruptedCount"], 2)
+        XCTAssertEqual(usage["interruptedBytes"], 2000)
+
+        for name in ["", ".", "..", backup.id, "snapshots", "automatic-backup-policy.json"] {
+            expect("save_not_found", "host.save.error.notFound") { _ = try service.deleteLeftover(name) }
+        }
+        for name in names { _ = try service.manage(.deleteLeftover(name: name)) }
+        XCTAssertEqual(try leftovers(service).count, 0)
+        XCTAssertEqual(try f.rows()[backup.id]?["valid"] as? Bool, true)
+    }
+}

@@ -119,7 +119,7 @@ final class ReferenceSaveArchiveTests: XCTestCase {
             }
 
             let inventoryKeys: Set<String> = ["snapshots", "retention", "storageUsage", "pendingRestore",
-                                               "pendingRestoreSnapshotIds", "recoveryPaths", "namingWarning"]
+                                               "pendingRestoreSnapshotIds", "recoveryPaths", "leftovers", "namingWarning"]
             let empty = try send(.list)
             XCTAssertEqual(Set(empty.keys), inventoryKeys)
             XCTAssertTrue(empty["pendingRestore"] is NSNull)

@@ -41,6 +41,10 @@ private func press(_ root: Any, title: String) {
     check(control.enabled && control.press(), "actual button did not press: \(title)")
     pump()
 }
+// SwiftUI presents `.alert` as an AppKit alert, whose buttons are real controls.
+private func alertButtons(_ view: NSView) -> [NSButton] {
+    (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(alertButtons)
+}
 private func hasText(_ root: Any, _ text: String) -> Bool {
     nativeAccessibilityControls(root).contains { $0.role == "AXStaticText" && $0.text == text }
 }
@@ -216,30 +220,34 @@ enum RetentionJourney {
             if let popup = view as? NSPopUpButton { return [popup] }
             return view.subviews.flatMap(popups)
         }
-        func selectBackupAction(_ title: String) {
+        func openBackupMenu(_ use: @escaping @MainActor (NSMenu) -> Void) {
             check(nativeAccessibilityControls(host).contains {
                 $0.role == "AXMenuButton" && $0.help == localization.localized("host.more") && $0.enabled
             }, "missing enabled actual backup overflow control")
             guard let popup = popups(host).first, let menu = popup.menu else {
                 check(false, "missing actual backup overflow popup"); return
             }
-            var selected = false
-            let choose: @MainActor () -> Void = {
+            var used = false
+            let timer = Timer(timeInterval: 0.15, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    use(menu)
+                    used = true
+                    menu.cancelTrackingWithoutAnimation()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            RunLoop.main.add(timer, forMode: .eventTracking)
+            popup.performClick(nil)
+            wait("actual backup menu did not open") { used }
+        }
+        func selectBackupAction(_ title: String) {
+            openBackupMenu { menu in
                 guard let index = menu.items.firstIndex(where: { $0.title == title }) else {
                     check(false, "missing actual menu item \(title)"); return
                 }
                 check(menu.items[index].isEnabled, "actual menu item was disabled: \(title)")
                 menu.performActionForItem(at: index)
-                selected = true
-                menu.cancelTrackingWithoutAnimation()
             }
-            let timer = Timer(timeInterval: 0.15, repeats: false) { _ in
-                MainActor.assumeIsolated { choose() }
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            RunLoop.main.add(timer, forMode: .eventTracking)
-            popup.performClick(nil)
-            wait("actual menu item was not selected: \(title)") { selected }
         }
         selectBackupAction(localization.localized("host.save.keepBackup"))
         wait("protection acknowledgement did not refresh") { !model.busy && model.snapshots.first?.protected == true }
@@ -371,6 +379,8 @@ enum RetentionJourney {
             namedNativeControl(restoreSheetContent, role: "AXCheckBox",
                              name: localization.localized("host.save.preserveCurrent")) != nil
         }
+        check(hasText(restoreSheetContent, localization.localized("host.save.preserveCurrentQueued")),
+              "restore sheet did not say that a queued restore always keeps the current save")
         press(restoreSheetContent, title: localization.localized("host.restore"))
         wait("Restore confirmation did not stage restore") {
             window.attachedSheet == nil && !model.busy &&
@@ -417,6 +427,58 @@ enum RetentionJourney {
         }
         check(hasText(host, localization.presentation("host.save.notice.deletedMany", arguments: ["2"])),
               "notice banner did not render formatted noticeArguments")
+
+        func fixture(_ command: String) {
+            var done = false
+            session.send(command, operation: command, announceSuccess: false, completion: { done = $0 })
+            wait("\(command) did not complete") { done }
+        }
+        // Leftovers are named, sized and removed one at a time by the player.
+        fixture("fixture.seed_leftovers")
+        model.refresh()
+        wait("leftovers did not reach Save Management") { !model.busy && model.leftovers.count == 2 }
+        check(model.pendingRestore == nil && model.error.isEmpty, "a set-aside restore still looked queued")
+        check(hasText(host, localization.localized("host.save.leftover.setAsideRestore")), "set-aside restore was not reported")
+        check(hasText(host, localization.localized("host.save.leftover.interruptedCapture")), "interrupted capture was not reported")
+        check(hasText(host, localization.localized("host.save.usage.interrupted", arguments: ["1",
+            ByteCountFormatter.string(fromByteCount: 10, countStyle: .binary)])), "interrupted capture bytes were not counted")
+        for remaining in [1, 0] {
+            press(host, title: localization.localized("host.delete"))
+            wait("leftover deletion was not confirmed first") { window.attachedSheet != nil }
+            check(requests("core.save.delete_leftover", log: log).count == 1 - remaining, "leftover was deleted before confirmation")
+            let confirmation = alertButtons(window.attachedSheet!.contentView!)
+                .first { $0.title == localization.localized("host.deletePermanently") }
+            check(confirmation?.isEnabled == true, "leftover confirmation has no delete button")
+            confirmation?.performClick(nil)
+            wait("leftover was not deleted") {
+                !model.busy && window.attachedSheet == nil && model.leftovers.count == remaining
+            }
+        }
+        check(hasText(host, localization.localized("host.save.notice.leftoverDeleted")), "leftover deletion notice missing")
+
+        // Documents from a later version are named as such and offer nothing that would change them.
+        fixture("fixture.seed_later_version")
+        model.refresh()
+        wait("later-version backup was not observed") { !model.busy && model.snapshots.first?.newerSchemaVersion == "2" }
+        check(hasText(host, localization.localized("host.save.newerBackup", arguments: ["2"])), "later backup looked damaged")
+        check(!hasText(host, localization.localized("host.save.invalidBackup")), "later backup was reported as failed")
+        check(hasText(host, localization.localized("host.save.pendingNewer", arguments: ["2"])), "later queued restore was not reported")
+        check(hasText(host, localization.localized("host.save.retention.warning.policy_newer")), "later policy was not reported")
+        for title in ["host.cancel", "host.clearStatus"] {
+            check(namedNativeControl(host, role: "AXButton", name: localization.localized(title)) == nil,
+                  "\(title) was offered for a later version's restore")
+        }
+        for title in ["host.restore", "host.save.retention.title"] {
+            check(namedNativeControl(host, role: "AXButton", name: localization.localized(title))?.enabled == false,
+                  "\(title) was available for a later version's document")
+        }
+        var laterMenu = [String]()
+        openBackupMenu { laterMenu = $0.items.map(\.title) }
+        check(laterMenu.contains(localization.localized("host.showInFinder")), "later backup could not be located")
+        for title in ["host.rename", "host.delete"] {
+            check(!laterMenu.contains(localization.localized(title)), "\(title) was offered for a later version's backup")
+        }
+        fixture("fixture.clear_later_version")
 
         window.close()
 

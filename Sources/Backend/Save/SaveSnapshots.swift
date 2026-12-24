@@ -14,7 +14,7 @@ struct SaveSnapshot {
     static func summary(_ root: URL, metadata: SaveObject, error: Error?) -> SaveObject {
         let verified = error == nil ? metadata : [:]
         let name = try? displayName(metadata["displayName"])
-        return [
+        var row: SaveObject = [
             "id": root.lastPathComponent, "name": name ?? root.lastPathComponent,
             "createdAt": metadata["createdAt"] as? String ?? "",
             "fileCount": (metadata["files"] as? [Any])?.count ?? 0,
@@ -27,6 +27,12 @@ struct SaveSnapshot {
             "path": root.savePhysicalPath, "valid": error == nil,
             "error": error.map(SaveFailure.diagnostic(for:)) ?? ""
         ]
+        row["newerSchemaVersion"] = newerVersion(metadata)
+        return row
+    }
+
+    static func newerVersion(_ metadata: SaveObject) -> String? {
+        try? BackendFiles.newerVersion(of: metadata, than: 1)
     }
 
     static func storageBytes(_ root: URL) -> Int? {
@@ -103,6 +109,7 @@ struct SaveSnapshot {
 
     init(directory: URL, gameID: String, metadata: SaveObject) throws {
         var m = metadata
+        if let version = Self.newerVersion(m) { throw SaveFailure.newer("host.save.error.newerSnapshot", version) }
         guard try BackendFiles.schemaVersion(m) == 1, m["gameId"] as? String == gameID,
               m["snapshotId"] as? String == directory.lastPathComponent,
               let date = m["createdAt"] as? String, !date.isEmpty, saveBool(m["hot"]) != nil else {
@@ -192,7 +199,16 @@ extension CoreSaveService {
         do {
             let metadata = try BackendFiles.json(SaveDirectory(root: root).read("manifest.json"))
             return try SaveSnapshot(directory: root, gameID: gameID, metadata: metadata)
-        } catch { throw SaveFailure.invalid(SaveFailure.diagnostic(for: error)) }
+        } catch let failure as SaveFailure where failure.code == "newer_format" {
+            throw failure
+        } catch where error is SaveFailure || error is BackendStorageError {
+            throw SaveFailure.invalid(SaveFailure.diagnostic(for: error))
+        } catch POSIXError.ENOENT {
+            throw SaveFailure.invalid("Snapshot member is missing.")
+        } catch {
+            // A failed read says nothing about the backup itself.
+            throw SaveFailure.unreadable(SaveFailure.diagnostic(for: error))
+        }
     }
 
     func sourceFiles(snapshotID: String?) throws -> [SaveFile] {
