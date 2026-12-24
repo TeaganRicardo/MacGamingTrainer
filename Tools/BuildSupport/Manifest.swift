@@ -283,6 +283,25 @@ enum MGTBuildManifest {
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         try p.run(); p.waitUntilExit(); return p.terminationStatus == 0
     }
+    static func validateSwiftOwnership(_ layout: [Object], root: URL) throws {
+        var names = Set<String>(), paths: [(String, URL)] = []
+        for module in layout {
+            let name = try string(module["name"], "Swift module name")
+            try check(matches(name, swiftPattern) && names.insert(folded(name)).inserted,
+                      "Invalid or duplicate Swift module name: \(name).")
+            for relative in try array(module["sources"], "Swift module sources") {
+                let rel = try string(relative, "Swift source")
+                let path = root.appendingPathComponent(rel).resolvingSymlinksInPath()
+                try check(within(path, root), "Swift source outside checkout.")
+                for (owner, other) in paths {
+                    try check(owner == name || !(path == other || within(path, other) || within(other, path)),
+                              "Overlapping Swift source ownership.")
+                }
+                paths.append((name, path))
+            }
+        }
+    }
+
     static func normalizedSelection(root input: URL, selection: String = "all", swiftWorker: String? = nil) throws -> Object {
         let root = input.resolvingSymlinksInPath().standardizedFileURL
         let product = ["all", "--all", ":core"].contains(selection) || selection.contains(",")
@@ -303,15 +322,7 @@ enum MGTBuildManifest {
         var layout: [Object] = [["name": "TrainerCore", "role": "core", "sources": ["Sources/Core"], "dependencies": [String]()]]
         for (i, id) in ids.enumerated() { layout.append(["name": gameNames[i], "role": "game", "gameID": id, "sources": [dirs[i]], "dependencies": ["TrainerCore"]]) }
         layout.append(["name": "TrainerApp", "role": "app", "sources": ["Sources/App.swift"], "dependencies": ["TrainerCore"] + gameNames])
-        var paths: [(String, URL)] = []
-        for m in layout {
-            for rel in m["sources"] as! [String] {
-                let path = root.appendingPathComponent(rel).resolvingSymlinksInPath()
-                try check(within(path, root), "Swift source outside checkout.")
-                for (name, other) in paths { try check(name == m["name"] as! String || !(path == other || within(path, other) || within(other, path)), "Overlapping Swift source ownership.") }
-                paths.append((m["name"] as! String, path))
-            }
-        }
+        try validateSwiftOwnership(layout, root: root)
         let application = product ? try app(raw, id: "product", displayName: "Product", executable: appExecutable(root)) : modules[0]["app"] as! Object
         var minimum = product ? try version(raw["minimumMacOS"], "app.json minimumMacOS") : fronts[0]["minimumMacOS"] as! String
         for f in fronts {

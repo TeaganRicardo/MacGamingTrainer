@@ -104,6 +104,10 @@
       "destination": "data/world_catalog.json"
     },
     {
+      "source": "data/SAVE_FORMAT_NOTICE.md",
+      "destination": "data/SAVE_FORMAT_NOTICE.md"
+    },
+    {
       "source": "frontend/Presentation/Localization/hades.zh-CN.json",
       "destination": "hades.zh-CN.json"
     },

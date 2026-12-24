@@ -15,19 +15,19 @@ The module notes below describe the current source build, which can be newer tha
 
 ## Hades II
 
-Build the standalone App with `./build.sh hades2`. The Hades II module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Explicit developer build modes and test scripts still use Python. The unified App also ships no Python runtime or LLDB client.
+Build the standalone App with `./build.sh hades2`. The Hades II module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Python remains in test and maintenance tooling only. The unified App also ships no Python runtime or LLDB client.
 
 On Apple silicon, run Prepare once on the supported Hades II build so the game executable permits local Direct attachment, then launch from Steam or the trainer and connect. A new game process needs a first connection; a healthy session reconnects to the existing mailbox. Restart Hades II after an unknown outcome. See the [runtime checks and limitations](Modules/hades2/evidence/direct-runtime.md) for what has been verified on disposable targets.
 
 ## Hades I
 
-Build the standalone App with `./build.sh hades`. The Hades module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Explicit developer build modes and test scripts still use Python. The unified App also ships no Python runtime or LLDB client.
+Build the standalone App with `./build.sh hades`. The Hades module uses the Swift worker and Direct in both the standalone and unified Apps. The standalone App ships no Python runtime or LLDB client. Python remains in test and maintenance tooling only. The unified App also ships no Python runtime or LLDB client.
 
 On Apple silicon the Intel game requires Rosetta. Open Hades from Steam or the trainer and connect to the supported build. A new game process needs a first connection. A healthy session can reconnect to the existing mailbox. Restart Hades after an unknown outcome. See the [runtime checks and limitations](Modules/hades/evidence/direct-runtime.md) for what has been verified on disposable targets.
 
 ## Dead Cells
 
-Build the standalone App with `./build.sh deadcells`. The Dead Cells module uses the Swift worker and Direct in both the standalone and unified Apps, so both the standalone App and the unified App ship no Python runtime or LLDB client. Explicit developer build modes and test scripts still use Python.
+Build the standalone App with `./build.sh deadcells`. The Dead Cells module uses the Swift worker and Direct in both the standalone and unified Apps, so both the standalone App and the unified App ship no Python runtime or LLDB client. Python remains in test and maintenance tooling only.
 
 On Apple silicon the Intel game requires Rosetta. Open Dead Cells from Steam or the trainer and connect to the supported build; once you are in a run, live controls become available. A new game process needs a first connection, and a healthy session can reconnect to the existing mailbox. Restart Dead Cells after an unknown outcome. Before connecting you can configure desired settings, edit saves, and open Workshop Export. The installed game files stay unchanged.
 
@@ -43,7 +43,6 @@ Requirements:
 
 - the macOS version declared by `minimumMacOS` in `app.json`;
 - Xcode or Command Line Tools for Swift/native builds;
-- Python 3.9 or newer only for explicit developer modes (`--direct`, `--typecheck`, `--development-worker`) and test tools; the default packaged build does not need it;
 - Lua 5.2 for checking the bundled runtime scripts;
 - Rosetta for the Intel macOS editions of Hades and Dead Cells on Apple Silicon.
 
@@ -64,7 +63,7 @@ The packaged app is written under `dist/`; the exact path is printed by the buil
 
 ### Swift Package Manager
 
-Open `Package.swift` in Xcode or run `swift build` with Swift 6.1 or newer. macOS builds the Host, game frontends and separate workers. Linux builds the portable runtime and workers with the OpenSSL and zlib development headers. The build plugin uses a native Swift generator, so ordinary `swift build` and the default packaging path need no Python interpreter.
+Open `Package.swift` in Xcode or run `swift build` with Swift 6.1 or newer. macOS builds the Host, game frontends and separate workers. Linux builds the portable runtime and workers with the OpenSSL and zlib development headers. The build plugin uses a native Swift generator. All App and standalone Worker build modes, including development Host rebuilds, need no Python interpreter. Python is needed for the separate test and maintenance tools.
 
 ```bash
 swift test --filter ReferenceTests
@@ -73,21 +72,30 @@ MGT_SWIFTPM_MODULES=reference_fixture swift test --filter ReferenceTests
 ./build.sh hades
 ```
 
-The second command limits the graph to the portable Host, storage and Reference worker. After changing `app.json` or a module’s `module.json`, use `swift build --manifest-cache none` or `swift test --manifest-cache none` to read the new declarations. This still reuses compiled objects. The standard packaging commands compile the selected Host and Workers with SwiftPM from indexed Swift sources, then use Swift host tools for native artifact compilation, resource staging, signing, verification and publication with the same artifact contracts. `--swiftpm` remains an explicit alias. Use `--direct` for an explicit comparison with the earlier compiler path; a SwiftPM failure never switches builders automatically.
+The second command limits the graph to the portable Host, storage and Reference worker. After changing `app.json` or a module’s `module.json`, use `swift build --manifest-cache none` or `swift test --manifest-cache none` to read the new declarations. This still reuses compiled objects. The standard packaging commands compile the selected Host and Workers with SwiftPM from indexed Swift sources, then use Swift host tools for native artifact compilation, resource staging, signing, verification and publication with the same artifact contracts. `--swiftpm` remains an explicit alias. Use `--direct` for an explicit comparison with the direct compiler path, or `--typecheck` to check the sources without linking or publishing an App. Both use the same native declarations and bindings; a SwiftPM failure never switches builders automatically.
+
+For a standalone Worker, use the same native builders without building the Host:
+
+```bash
+bash Tools/build_swift_worker.sh hades --output /tmp/hades-worker
+bash Tools/build_swift_worker.sh hades --development --output /tmp/hades-dev-worker
+```
+
+The ordinary command uses the cached SwiftPM product; `--direct` explicitly uses the direct compiler, and a module-only export uses direct automatically. The development command keeps per-file incremental objects in the checkout. `./build.sh --development-worker <game-id>` builds the opt-in development Host, which uses the native incremental command and private runtime snapshots. See the [development loop](docs/development/worker-loop.md) and [Reference example](ContractFixtures/reference_module/README.md#rebuild-one-development-worker).
+
 
 ## Repository guide
 
 - `Sources/Core/` — shared Host, runtime, input, UI, and optional Save infrastructure.
-- `Modules/hades/frontend/` — Hades frontend and game-owned state/presentation.
-- `Modules/hades2/frontend/` — Hades II frontend and game-owned presentation/state.
+- `Modules/<id>/frontend/` — game-owned state and presentation for `hades`, `hades2`, `deadcells`, and `dave_the_diver`.
 - `Sources/Backend/` — shared Swift worker, persistence, Save, and Direct infrastructure.
 - `Native/CommandMailbox/` — shared native mailbox contract.
 - `Modules/hades/runtime/` and `Modules/hades2/runtime/` — module-owned scripts and symbol data mapped to their packaged destinations by each manifest.
-- `Modules/hades/worker/` — Hades Swift session, live controls and Save Editor.
-- `Modules/hades2/worker/` — Hades II Swift session, Direct attach, live controls, Time Warp, and Save Editor.
+- `Modules/<id>/worker/` — each module’s Swift Worker, live controls, and Save capabilities.
+- `Modules/<id>/native/` — module-owned native libraries declared by its manifest.
 - `ContractFixtures/reference_module/` — Swift starter template and executable offline module contract.
-- `Modules/hades/evidence/`, `Modules/hades2/evidence/` — each game's research, coverage data, incident records and supported-build evidence.
-- `Modules/hades2/tools/` — Hades II catalog and code generators.
+- `Modules/<id>/evidence/` — each game’s research, coverage data, incident records and supported-build evidence.
+- `Modules/<id>/tools/` — module-owned tools, including catalog and code generators where applicable.
 - `Tools/` and `tests/` — build, validation, and executable contracts.
 - `docs/` — shared platform standards, the supported-build runbook and Core references.
 

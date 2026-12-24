@@ -1,8 +1,12 @@
 """Exercise real incremental jobs and the executable they publish, without a Host or game."""
 
 from concurrent.futures import ThreadPoolExecutor
+import io
 import json
 import os
+import shlex
+import shutil
+import subprocess
 from math import ceil
 from pathlib import Path
 from statistics import median
@@ -12,12 +16,22 @@ from unittest.mock import patch
 from time import perf_counter
 
 from portable_worker_fixture import worker_exchange
-from reference_module_project import MODULE_ID, create_swift_project, tool
+from reference_module_project import MODULE_ID, create_swift_project
 from headless_backend_fixture import journeys as headless_journeys
 from reference_save_conformance import check_reopen
 
 MGT_PLATFORM = "both"
-BUILDER = "build_swift_worker.py"
+
+
+def native_tool(project, command, output, *arguments, check=True):
+    modes = {"build-development-worker": ["--development"], "build-swift-worker": []}
+    result = subprocess.run(
+        ["bash", project / "Tools/build_swift_worker.sh", MODULE_ID, "--output", output, *modes[command], *arguments],
+        cwd=project, text=True, capture_output=True,
+    )
+    if check and result.returncode:
+        raise AssertionError(result.stdout + result.stderr)
+    return result
 
 
 def with_gold_increment(source: str, amount: int) -> str:
@@ -53,7 +67,7 @@ def with_reply_probe(source: str, value: int) -> str:
 
 def build(project, *options):
     output = project / "reference-worker"
-    result = tool(project, BUILDER, MODULE_ID, "--development", "--output", output, *options)
+    result = native_tool(project, "build-development-worker", output, *options)
     report = json.loads(result.stdout)
     assert report["worker"] == str(output)
     report["compiled"] = {Path(name).name for name in report["compiled"]}
@@ -76,48 +90,109 @@ def exercise(project, binary="reference-worker"):
 
 
 def check_mid_build_edits(project):
-    # Run the actual driver, then edit only the disposable checkout before
-    # the builder can accept a no-op or link and publish changed objects.
-    probe = project / "Tools/edit_after_compile.py"
-    probe.write_text('''
-from pathlib import Path
-import runpy
-import sys
-import swift_worker_development as dev
-
-edit = Path(sys.argv.pop(1))
-compile_objects = dev.compile_objects
-
-def compile_then_edit(command):
-    compiled = compile_objects(command)
-    if edit.suffix == ".swift":
-        assert not compiled
-        source = edit.read_text()
-        anchor = "gold = Int(amount)"
-        assert source.count(anchor) == 1
-        edit.write_text(source.replace(anchor, anchor + " + 1"))
-    else:
-        assert compiled
-        with edit.open("a") as header:
-            print("// changed after compilation", file=header)
-    return compiled
-
-dev.compile_objects = compile_then_edit
-runpy.run_module("build_swift_worker", run_name="__main__")
-''')
+    # Use the actual Swift compiler and edit the disposable checkout after its
+    # parseable compilation jobs exit, before the native builder can publish.
+    tools = project / "compiler-probe"
+    tools.mkdir()
+    compiler = tools / "swiftc"
+    real = shlex.quote(shutil.which("swiftc"))
+    compiler.write_text(f"""#!/bin/sh
+if [ -n "${{MGT_TEST_EDIT_FILE:-}}" ]; then
+    for arg in "$@"; do
+        if [ "$arg" = "-parseable-output" ]; then
+            {real} "$@" 2>"$MGT_TEST_JOB_LOG"
+            status=$?
+            cat "$MGT_TEST_JOB_LOG" >&2
+            if [ "$status" -eq 0 ]; then
+                cp "$MGT_TEST_EDIT_BYTES" "$MGT_TEST_EDIT_FILE" || exit 1
+            fi
+            exit "$status"
+        fi
+    done
+fi
+exec {real} "$@"
+""")
+    compiler.chmod(0o755)
     output = project / "reference-worker"
-    good = output.read_bytes()
     adapter = project / "Modules" / MODULE_ID / "worker/ReferenceWorker.swift"
     header = project / "Native" / (
         "LinuxWorker/LinuxWorker.h" if sys.platform == "linux" else "CommandMailbox/SwiftClient/MailboxClient.h"
     )
-    for path in (adapter, header):
-        result = tool(project, probe.name, path, MODULE_ID, "--development", "--output", output, check=False)
-        assert result.returncode and "Worker inputs changed during the build" in result.stderr, result
-        assert not (project / ".build/swift-worker" / MODULE_ID / "build.json").exists()
-        assert output.read_bytes() == good and exercise(project)[-1]["result"]["gold"] == 17
-    assert build(project)["action"] == "cold"
-    assert exercise(project)[-1]["result"]["gold"] == 18
+    replacement = tools / "replacement"
+    jobs = tools / "jobs"
+    with patch.dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"]):
+        assert build(project)["action"] == "cold"
+        good = output.read_bytes()
+        for path, contents in ((adapter, with_gold_increment(adapter.read_text(), 1)),
+                               (header, header.read_text() + "\n// changed after compilation\n")):
+            replacement.write_text(contents)
+            with patch.dict(os.environ, MGT_TEST_EDIT_FILE=str(path), MGT_TEST_EDIT_BYTES=str(replacement), MGT_TEST_JOB_LOG=str(jobs)):
+                result = native_tool(project, "build-development-worker", output, check=False)
+            assert result.returncode and "Worker inputs changed during the build" in result.stderr, result
+            messages = io.BytesIO(jobs.read_bytes())
+            compiled = []
+            for line in messages:
+                if line.strip().isdigit():
+                    job = json.loads(messages.read(int(line)))
+                    if job["kind"] == "began" and job["name"] == "compile":
+                        compiled += job["inputs"]
+            assert bool(compiled) == (path == header), compiled
+            assert not (project / ".build/swift-worker" / MODULE_ID / "build.json").exists()
+            assert output.read_bytes() == good and exercise(project)[-1]["result"]["gold"] == 17
+        assert build(project)["action"] == "cold"
+        assert exercise(project)[-1]["result"]["gold"] == 18
+        resource = project / "Modules" / MODULE_ID / "frontend/Presentation/Localization/reference_fixture.en.json"
+        original = resource.read_bytes()
+        replacement.write_bytes(original + b"\n")
+        candidate = project / "interrupted-snapshot" / "worker"
+        with patch.dict(os.environ, MGT_TEST_EDIT_FILE=str(resource), MGT_TEST_EDIT_BYTES=str(replacement),
+                        MGT_TEST_JOB_LOG=str(jobs)):
+            result = native_tool(project, "build-development-worker", candidate, "--snapshot-runtime", check=False)
+        assert result.returncode and "Worker inputs changed during the build" in result.stderr
+        assert not candidate.exists() and not (candidate.parent / "runtime").exists()
+        assert exercise(project)[-1]["result"]["gold"] == 18
+        resource.write_bytes(original)
+
+
+def check_runtime_snapshots(project):
+    module = project / "Modules" / MODULE_ID
+    manifest = module / "module.json"
+    original = manifest.read_bytes()
+    spec = json.loads(original)
+    sources = {"module.json": manifest, **{
+        item["destination"]: module / item["source"] for item in spec["appResources"]
+        if item["destination"].endswith(".json")
+    }}
+    first = project / "first-snapshot" / "worker"
+    second = project / "second-snapshot" / "worker"
+    native_tool(project, "build-development-worker", first, "--snapshot-runtime")
+    first_files = {name: path.read_bytes() for name, path in sources.items()}
+    first_binary = first.read_bytes()
+    for name, contents in first_files.items():
+        assert (first.parent / "runtime" / name).read_bytes() == contents
+    spec["displayName"] = "Second Snapshot"
+    manifest.write_text(json.dumps(spec))
+    localization = sources["reference_fixture.en.json"]
+    locale = localization.read_bytes()
+    localization.write_bytes(locale + b"\n")
+    native_tool(project, "build-development-worker", second, "--snapshot-runtime")
+    assert first.read_bytes() == first_binary
+    for name, contents in first_files.items():
+        assert (first.parent / "runtime" / name).read_bytes() == contents
+        assert (second.parent / "runtime" / name).read_bytes() == sources[name].read_bytes()
+    for binary, title in ((first, json.loads(original)["displayName"]), (second, spec["displayName"])):
+        with TemporaryDirectory() as home:
+            reply, = worker_exchange(binary, binary.parent / "runtime/module.json", Path(home),
+                                     [{"id": "hello", "command": "hello"}])
+        assert title in json.dumps(reply)
+    failed = native_tool(project, "build-development-worker", first, "--snapshot-runtime", check=False)
+    assert failed.returncode and "Runtime snapshot already exists" in failed.stderr
+    assert first.read_bytes() == first_binary
+    for name, contents in first_files.items():
+        assert (first.parent / "runtime" / name).read_bytes() == contents
+    manifest.write_bytes(original)
+    localization.write_bytes(locale)
+    print("native_incremental_snapshot_isolation_ok", flush=True)
 
 
 def run(project, repeats):
@@ -139,7 +214,7 @@ def run(project, repeats):
     headless_journeys(project.parent, "--implementation", "swift", "--worker", str(output))
     check_reopen(project, output)
     start = perf_counter()
-    tool(project, BUILDER, MODULE_ID, "--output", project / "optimized")
+    native_tool(project, "build-swift-worker", project / "optimized")
     print(f"clean optimized build: {perf_counter() - start:.3f}s")
     assert exercise(project, "optimized") == expected
 
@@ -190,7 +265,7 @@ def run(project, repeats):
     assert not (cache / "objects/ToDelete.o").exists()
     good = output.read_bytes()
     adapter.write_text('#error("intentional failure")')
-    failed = tool(project, BUILDER, MODULE_ID, "--development", "--output", output, check=False)
+    failed = native_tool(project, "build-development-worker", output, check=False)
     assert failed.returncode and "intentional failure" in failed.stderr
     assert output.read_bytes() == good and exercise(project)[-1]["result"]["gold"] == 17 + repeats
     adapter.write_text(original)
@@ -217,6 +292,7 @@ def run(project, repeats):
         assert a.result()["cache"] != b.result()["cache"]
     assert exercise(second) == expected and exercise(project)[-1]["workerBuildProbe"] == 1
     check_mid_build_edits(second)
+    check_runtime_snapshots(second)
 
 
 if __name__ == "__main__":
