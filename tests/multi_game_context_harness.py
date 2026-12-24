@@ -527,7 +527,7 @@ def run_context_journey(*, state_only=True):
                         "        targetLifetimes.append(observation)",
                     )
                     .replace(
-                        "    func setEnabled(_ value: Bool)",
+                        "    func setEnabled(_ value: Bool",
                         "    var connectReasons: [TrainerHostConnectReason] = []\n    var connectsBeforeReady = 0\n"
                         "    var postponeTermination = false\n    var pendingTermination: (() -> Void)?\n"
                         "    var resetSettingsOnQuit = false\n"
@@ -537,7 +537,7 @@ def run_context_journey(*, state_only=True):
                         "        if postponeTermination { pendingTermination = completion; return }\n"
                         "        guard resetSettingsOnQuit, backendSession.isRunning else { completion(); return }\n"
                         "        send(.disableAll, operation: \"host.disableAll\", completion: { _ in completion() })\n    }\n"
-                        "    func setEnabled(_ value: Bool)",
+                        "    func setEnabled(_ value: Bool",
                     )
                 )
                 source.write_text(fixture_source)
