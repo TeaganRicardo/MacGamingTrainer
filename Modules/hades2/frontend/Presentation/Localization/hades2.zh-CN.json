@@ -182,7 +182,7 @@
     "hades2.error.nativeFunctionMissing": "此游戏版本缺少所需原生功能：{0}（缺少 {1}）。",
     "hades2.error.nativeQueryUnavailable": "连接所需的组件不可用，请重新安装当前版本并重启游戏。",
     "hades2.error.noEligibleSpecialRewards": "当前没有可供选择的角色奖励。",
-    "hades2.error.newerBackupRecord": "此游戏有一份由较新版本的修改器写入的签名备份记录。请使用该较新版本，或换回受支持的原始游戏文件。未更改任何文件。",
+    "hades2.error.newerBackupRecord": "此游戏有一份签名备份记录由较新版本的修改器写入，或无法读取。请使用该较新版本、恢复备份文件夹的读取权限，或换回受支持的原始游戏文件。未更改任何文件。",
     "hades2.error.noMatchingBackup": "当前可执行文件已带调试权限，但没有匹配的原始备份；拒绝覆盖。",
     "hades2.error.noOriginalBackup": "没有与当前文件匹配的原始签名备份；游戏可能已更新，拒绝覆盖。",
     "hades2.error.notAttached": "游戏已退出或连接已断开。",

@@ -27,7 +27,7 @@ struct Hades2Preparation {
     private static let newerRecord = WorkerFailure(
         "newer_format",
         "hades2.error.newerBackupRecord",
-        diagnostic: "A signature backup record uses a newer format. No files were changed."
+        diagnostic: "A signature backup record uses a newer format or cannot be read. No files were changed."
     )
     private static let commandTimeoutSeconds: TimeInterval = 30
     private static let launchTimeoutSeconds: TimeInterval = 10
@@ -338,20 +338,29 @@ struct Hades2Preparation {
     }
 
     /// The records of this game, newest first, and the folders of those that a
-    /// newer version wrote.
+    /// newer version wrote. One that cannot be read counts as newer, because its
+    /// content is unknown.
     private func records(in backupParent: URL, game: URL) -> (readable: [(URL, Object)], newer: [URL]) {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: backupParent, includingPropertiesForKeys: nil, options: []
-        ) else { return ([], []) }
+        let entries: [URL]
+        do {
+            entries = try FileManager.default.contentsOfDirectory(
+                at: backupParent, includingPropertiesForKeys: nil, options: []
+            )
+        } catch CocoaError.fileReadNoSuchFile {
+            return ([], [])
+        } catch { return ([], [backupParent]) }
         let sorted = entries
             .filter { $0.lastPathComponent.hasPrefix("signature-") }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         var matched: [(URL, Object)] = []
         var newer: [URL] = []
         for root in sorted {
-            guard let data = try? Data(contentsOf: root.appendingPathComponent("manifest.json")),
-                  let record = try? BackendFiles.json(data)
-            else { continue }
+            let data: Data?
+            do { data = try BackendFiles.read(root.appendingPathComponent("manifest.json")) } catch {
+                newer.append(root)
+                continue
+            }
+            guard let data, let record = try? BackendFiles.json(data) else { continue }
             let path = record["game"] as? String
             // Records from before the field existed are version 1. A damaged version is skipped.
             if (try? BackendFiles.newerVersion(of: record, than: 1, missing: 1)) != nil {

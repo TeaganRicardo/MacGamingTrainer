@@ -95,18 +95,27 @@ struct DavePreparation {
             // original. A file that is already prepared needs no change.
             if !records.newer.isEmpty, current != originalExecutableSHA256,
                !readable.contains(where: { preparedHashes(in: $0.1).contains(current) }) {
-                guard state == .prepared else { throw Self.newerRecord }
+                guard state == .prepared, [.stock, .missing].contains(legacyPlugin?.state ?? .stock) else {
+                    throw Self.newerRecord
+                }
                 return
+            }
+            // Every refusal comes before the removal of an earlier plug-in.
+            let match = readable.first { preparedHashes(in: $0.1).contains(current) }
+            let backup = try match.map { try verifyBackup(root: $0.0, record: $0.1) }
+            let existing = try entitlements(of: install.executable)
+            guard (existing["com.apple.security.get-task-allow"] as? Bool == true) == (match != nil) else {
+                throw Self.conflict
+            }
+            if match == nil {
+                guard current == originalExecutableSHA256, try arm64UUID(of: install.executable) == expectedUUID else {
+                    throw WorkerFailure("incompatible", "daveTheDiver.status.incompatible")
+                }
             }
             try restoreLegacyPluginIfNeeded(stopped: stopped)
 
-            for (root, var record) in readable {
-                guard preparedHashes(in: record).contains(current) else { continue }
-                let original = try verifyBackup(root: root, record: record)
-                let existing = try entitlements(of: install.executable)
-                guard existing["com.apple.security.get-task-allow"] as? Bool == true else {
-                    throw Self.conflict
-                }
+            if let (root, matched) = match, let backup {
+                var record = matched
                 if hasRequiredDebugEntitlements(existing) {
                     if record.removeValue(forKey: "previous_prepared_sha256") != nil || record["status"] as? String != "prepared" {
                         record["status"] = "prepared"
@@ -114,20 +123,12 @@ struct DavePreparation {
                     }
                     return
                 }
-                let staged = try stagePrepared(root: root, record: &record, original: original, previousPreparedSHA256: current)
+                let staged = try stagePrepared(root: root, record: &record, original: backup, previousPreparedSHA256: current)
                 try atomicInstall(source: staged, destination: install.executable, expectedCurrent: current, stopped: stopped)
                 record.removeValue(forKey: "previous_prepared_sha256")
                 record["status"] = "prepared"
                 try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
                 return
-            }
-
-            if let existing = try? entitlements(of: install.executable),
-               existing["com.apple.security.get-task-allow"] as? Bool == true {
-                throw Self.conflict
-            }
-            guard current == originalExecutableSHA256, try arm64UUID(of: install.executable) == expectedUUID else {
-                throw WorkerFailure("incompatible", "daveTheDiver.status.incompatible")
             }
 
             let root = try makeBackupDirectory(prefix: "signature")
@@ -160,15 +161,17 @@ struct DavePreparation {
             let current = try sha256(of: install.executable)
             let records = records()
             let readable = records.readable.filter { follows(records.newer, $0.0) }
-            if !records.newer.isEmpty, !readable.contains(where: { _, record in
+            let match = readable.first { _, record in
                 record["original_sha256"] as? String == current || preparedHashes(in: record).contains(current)
-            }) { throw Self.newerRecord }
+            }
+            if match == nil, !records.newer.isEmpty { throw Self.newerRecord }
+            let isOriginal = match?.1["original_sha256"] as? String == current
+            // Verified before the removal of an earlier plug-in, so a refusal changes nothing.
+            let original = try isOriginal ? nil : match.map { try verifyBackup(root: $0.0, record: $0.1) }
             let hadLegacy = try restoreLegacyPluginIfNeeded(stopped: stopped)
 
-            for (root, var record) in readable {
-                if record["original_sha256"] as? String == current { return }
-                guard preparedHashes(in: record).contains(current) else { continue }
-                let original = try verifyBackup(root: root, record: record)
+            if let (root, matched) = match, let original {
+                var record = matched
                 try atomicInstall(
                     source: original,
                     destination: install.executable,
@@ -183,7 +186,7 @@ struct DavePreparation {
                 return
             }
 
-            if current == originalExecutableSHA256 || hadLegacy { return }
+            if isOriginal || current == originalExecutableSHA256 || hadLegacy { return }
             throw Self.conflict
         }
     }
@@ -258,20 +261,29 @@ struct DavePreparation {
     }
 
     /// The records of this game, newest first, and the folders of those that a
-    /// newer version wrote.
+    /// newer version wrote. One that cannot be read counts as newer, because its
+    /// content is unknown.
     private func records() -> (readable: [(URL, Object)], newer: [URL]) {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: backupParent, includingPropertiesForKeys: nil, options: []
-        ) else { return ([], []) }
+        let entries: [URL]
+        do {
+            entries = try FileManager.default.contentsOfDirectory(
+                at: backupParent, includingPropertiesForKeys: nil, options: []
+            )
+        } catch CocoaError.fileReadNoSuchFile {
+            return ([], [])
+        } catch { return ([], [backupParent]) }
         let sorted = entries
             .filter { $0.lastPathComponent.hasPrefix("signature-") }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         var matched: [(URL, Object)] = []
         var newer: [URL] = []
         for root in sorted {
-            guard let data = try? Data(contentsOf: root.appendingPathComponent("manifest.json")),
-                  let record = try? BackendFiles.json(data)
-            else { continue }
+            let data: Data?
+            do { data = try BackendFiles.read(root.appendingPathComponent("manifest.json")) } catch {
+                newer.append(root)
+                continue
+            }
+            guard let data, let record = try? BackendFiles.json(data) else { continue }
             let path = record["game"] as? String
             // Records from before the field existed are version 1. A damaged version is skipped.
             if (try? BackendFiles.newerVersion(of: record, than: 1, missing: 1)) != nil {

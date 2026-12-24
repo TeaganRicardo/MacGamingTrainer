@@ -182,7 +182,7 @@
     "hades2.error.nativeFunctionMissing": "This game build is missing a required native function: {0} (missing {1}).",
     "hades2.error.nativeQueryUnavailable": "A required connection component is unavailable. Reinstall the current version and restart the game.",
     "hades2.error.noEligibleSpecialRewards": "There are no Character Rewards available to choose from.",
-    "hades2.error.newerBackupRecord": "A newer Trainer version wrote a signature backup record for this game. Use the newer version, or bring back the supported original game file. No files were changed.",
+    "hades2.error.newerBackupRecord": "A signature backup record for this game comes from a newer Trainer version or cannot be read. Use the newer version, make the backup folder readable, or bring back the supported original game file. No files were changed.",
     "hades2.error.noMatchingBackup": "The current executable already has the debug permission, but no matching original backup exists; overwriting was refused.",
     "hades2.error.noOriginalBackup": "No original signature backup matches the current file; the game may have updated, so overwriting was refused.",
     "hades2.error.notAttached": "The game has exited or the connection was lost.",

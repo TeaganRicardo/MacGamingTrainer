@@ -165,6 +165,17 @@ def check_plugin(worker, root):
         assert status["result"]["preparation"] == "conflict", (version, status)
         assert all(reply["error"]["presentation"] == "daveTheDiver.error.pluginConflict" for reply in refused), refused
         assert record_file.read_bytes() == damaged and executable.read_bytes() == prepared_bytes
+    # The content of a record that cannot be read is unknown, so it counts as a newer one.
+    for path in (record_file, backup_dir, backup_dir.parent):
+        mode = path.stat().st_mode
+        path.chmod(0)
+        try:
+            status, *refused = run("status", "prepare", "restore")
+        finally:
+            path.chmod(mode)
+        assert status["result"]["preparation"] == "newer", (path, status)
+        assert all(reply["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord" for reply in refused), refused
+        assert executable.read_bytes() == prepared_bytes
     # Records from before the field existed still work.
     del written["schemaVersion"]
     record_file.write_text(json.dumps(written))
@@ -216,6 +227,34 @@ def check_plugin(worker, root):
         assert refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", (name, refusal)
         assert executable.read_bytes() == prepared_bytes
     later = later.rename(later.with_name(earlier))
+
+    # A record that is damaged or claims the wrong file is refused before an earlier Unity plug-in is removed.
+    def refuse(*commands):
+        replies = run(*commands)
+        assert all(not reply["ok"] for reply in replies), replies
+        assert settings.read_bytes() == prepared_settings and plugin.exists()
+
+    legacy_backup.write_bytes(original)
+    settings.write_bytes(prepared_settings)
+    plugin.write_bytes(b"plugin-1")
+    backup_bin.write_bytes(b"damaged")
+    refuse("prepare", "restore")
+    assert executable.read_bytes() == prepared_bytes
+    backup_bin.write_bytes(stock_bytes)
+    usable = record_file.read_bytes()
+    record_file.write_text(json.dumps({**written, "prepared_sha256": stock_sha}))
+    executable.write_bytes(stock_bytes)
+    refuse("prepare")
+    record_file.write_bytes(usable)
+    kept_later = later.rename(home / "later")
+    executable.write_bytes(resigned_bytes)
+    refuse("prepare")
+    later = kept_later.rename(later)
+    settings.write_bytes(original)
+    plugin.unlink()
+    legacy_backup.unlink()
+    executable.write_bytes(prepared_bytes)
+
     assert run("restore")[0]["ok"] and executable.read_bytes() == stock_bytes
     shutil.rmtree(later)
     executable.write_bytes(prepared_bytes)

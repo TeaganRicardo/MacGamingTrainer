@@ -502,6 +502,18 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
                 assert row["ok"] is False and row["error"]["presentation"] == "hades2.error." + error, (version, row)
             assert record_file.read_bytes() == damaged and exe_path.read_bytes() == prepared_bytes
 
+        # The content of a record that cannot be read is unknown, so it counts as a newer one.
+        for path in (record_file, backup_dir, backup_dir.parent):
+            mode = path.stat().st_mode
+            path.chmod(0)
+            try:
+                rows = [client.call(command)[0] for command in ("prepare", "restore")]
+            finally:
+                path.chmod(mode)
+            assert all(row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord"
+                       for row in rows), (path, rows)
+            assert exe_path.read_bytes() == prepared_bytes
+
         # Records from before the field existed still work.
         del written["schemaVersion"]
         record_file.write_text(json.dumps(written), encoding="utf-8")
