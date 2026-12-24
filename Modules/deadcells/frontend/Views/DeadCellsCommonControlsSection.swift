@@ -21,83 +21,19 @@ struct DeadCellsGameSpeedRow: View {
     let model: DeadCellsModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
-    @State private var editing = false
-    @State private var input = TrainerPercentField.wholeGameSpeed.editable(DeadCellsGameSpeed.defaultValue)
-    @State private var preview: String?
-
     var body: some View {
-        let definition = DeadCellsCheats.gameSpeed
-        let enabled = model.desiredUnavailableReason == nil
-        let generation = model.editGeneration
-        TrainerTimeWarpRow(
-            title: definition.label.resolve(using: localization),
-            icon: definition.icon,
-            helpText: definition.help?.resolve(using: localization) ?? "",
-            input: inputBinding(generation: generation),
-            sliderValue: sliderValue(generation: generation),
-            mapping: .wholeGameSpeed,
-            placeholder: model.liveReady ? "—" : TrainerPercentField.wholeGameSpeed.editable(DeadCellsGameSpeed.defaultValue),
+        TrainerTimeWarpRow(DeadCellsCheats.gameSpeed, field: .wholeGameSpeed, mapping: .wholeGameSpeed,
+            owner: { model.editGeneration }, slider: sliderValue(generation: model.editGeneration),
+            text: { model.gameSpeedEditorText }, issue: { model.desiredUnavailableReason },
+            preserveDraft: model.canKeepLiveDraft,
             readback: model.gameSpeedEditorText.isEmpty ? .unavailable
                 : model.numericObservationDelayed ? .previous : (model.liveReady ? .coefficient : .setting),
-            accessibilityLabel: localization.string("deadcells.feature.gameSpeed"),
-            accessibilityHint: localization.string("deadcells.feature.gameSpeed.help"),
-            enabled: enabled || (editing && model.canKeepLiveDraft),
-            emphasized: enabled,
-            decreaseShortcut: model.shortcutText(.decreaseGameSpeed),
-            increaseShortcut: model.shortcutText(.increaseGameSpeed),
-            onEditingChanged: { active in
-                guard generation == model.editGeneration else { return }
-                editing = active
-            },
-            onCommit: { editing in
-                guard generation == model.editGeneration else { return model.gameSpeedEditorText }
-                return model.gameSpeedCompletion(editing, localization: localization)
-            },
-            onPreviewValue: { value in
-                guard generation == model.editGeneration else { return }
-                preview = value.map(model.gameSpeedText)
-                if value == nil && !editing { input = model.gameSpeedEditorText }
-            }
-        )
-        .id(generation)
-        .id(model.gameSpeedEditorText.isEmpty)
-        .environment(\.trainerDraftGeneration, generation)
-        .onChange(of: generation) { _, _ in
-            editing = false
-            preview = nil
-            input = model.gameSpeedEditorText
-        }
-        .onChange(of: model.gameSpeedEditorText, initial: true) { _, value in
-            if value.isEmpty {
-                editing = false
-                preview = nil
-                input = ""
-            } else if preview == nil && !editing {
-                input = value
-            }
-        }
-    }
-
-    private func inputBinding(generation: UInt64) -> Binding<String> {
-        Binding(
-            get: { preview ?? input },
-            set: {
-                guard generation == model.editGeneration else { return }
-                preview = nil
-                input = $0
-            }
-        )
+            decrease: model.shortcutText(.decreaseGameSpeed), increase: model.shortcutText(.increaseGameSpeed),
+            commit: { model.gameSpeedCompletion($0, localization: localization) })
     }
 
     func sliderValue(generation: UInt64) -> Binding<Double> {
-        Binding(
-            get: { model.gameSpeed },
-            set: { value in
-                guard generation == model.editGeneration, model.desiredUnavailableReason == nil else { return }
-                preview = nil
-                model.setGameSpeed(value)
-                input = model.gameSpeedEditorText
-            }
-        )
+        TrainerTimeWarpRow.slider(generation: generation, owner: { model.editGeneration }, value: { model.gameSpeed },
+            admitted: { model.desiredUnavailableReason == nil }, set: { model.setGameSpeed($0) })
     }
 }

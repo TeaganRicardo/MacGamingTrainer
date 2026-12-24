@@ -1,102 +1,155 @@
 import SwiftUI
 
+/// Game Speed owns one draft and one drag preview. Neither is a readback.
+/// Each module supplies its observation, admission and write operation.
 package struct TrainerTimeWarpRow: View {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
+    @State private var editing = false
+    @State private var input = ""
+    @State private var preview: String?
 
-    let title: String
-    let icon: TrainerSemanticIcon
-    let readback: TrainerValueReadback
-    let helpText: String
-    @Binding var input: String
-    @Binding var sliderValue: Double
-    let mapping: TrainerSliderMapping
-    let placeholder: String
-    let accessibilityLabel: String
-    let accessibilityHint: String
-    let enabled: Bool
-    let emphasized: Bool
-    let decreaseShortcut: String?
-    let increaseShortcut: String?
-    let onEditingChanged: (Bool) -> Void
-    let onCommit: (TrainerTextField.Completion) -> String
-    let onPreviewValue: (Double?) -> Void
+    private let definition: TrainerCheatDefinition
+    private let field: TrainerPercentField
+    private let mapping: TrainerSliderMapping
+    private let owner: () -> UInt64
+    private let text: () -> String
+    private let slider: Binding<Double>
+    private let issue: () -> TrainerTextToken?
+    private let preserveDraft: Bool
+    private let readback: TrainerValueReadback
+    private let decrease: String?
+    private let increase: String?
+    private let commit: ((TrainerTextField.Completion) -> String)?
 
     package static var defaultMapping: TrainerSliderMapping { .gameSpeed }
 
     package init(
-        title: String,
-        icon: TrainerSemanticIcon,
-        helpText: String,
-        input: Binding<String>,
-        sliderValue: Binding<Double>,
+        _ definition: TrainerCheatDefinition,
+        field: TrainerPercentField = .gameSpeed,
         mapping: TrainerSliderMapping = TrainerTimeWarpRow.defaultMapping,
-        placeholder: String = "100",
+        owner: @escaping () -> UInt64,
+        slider: Binding<Double>,
+        text: (() -> String)? = nil,
+        issue: @escaping () -> TrainerTextToken?,
+        preserveDraft: Bool = false,
         readback: TrainerValueReadback = .setting,
-        accessibilityLabel: String,
-        accessibilityHint: String,
-        enabled: Bool,
-        emphasized: Bool,
-        decreaseShortcut: String?,
-        increaseShortcut: String?,
-        onEditingChanged: @escaping (Bool) -> Void,
-        onCommit: @escaping (TrainerTextField.Completion) -> String,
-        onPreviewValue: @escaping (Double?) -> Void
+        decrease: String?,
+        increase: String?,
+        commit: ((TrainerTextField.Completion) -> String)? = nil
     ) {
-        self.title = title
-        self.icon = icon
-        self.helpText = helpText
-        self._input = input
-        self._sliderValue = sliderValue
+        self.definition = definition
+        self.field = field
         self.mapping = mapping
+        self.owner = owner
+        self.text = text ?? { field.editable(slider.wrappedValue) }
+        self.slider = slider
+        self.issue = issue
+        self.preserveDraft = preserveDraft
         self.readback = readback
-        self.placeholder = placeholder
-        self.accessibilityLabel = accessibilityLabel
-        self.accessibilityHint = accessibilityHint
-        self.enabled = enabled
-        self.emphasized = emphasized
-        self.decreaseShortcut = decreaseShortcut
-        self.increaseShortcut = increaseShortcut
-        self.onEditingChanged = onEditingChanged
-        self.onCommit = onCommit
-        self.onPreviewValue = onPreviewValue
+        self.decrease = decrease
+        self.increase = increase
+        self.commit = commit
+    }
+
+    /// A pointer-up can arrive after a profile switch or a loss of support,
+    /// before SwiftUI has dismantled the old gesture recognizer.
+    package static func slider(
+        generation: UInt64, owner: @escaping () -> UInt64,
+        value: @escaping () -> Double, admitted: @escaping () -> Bool,
+        set: @escaping (Double) -> Void
+    ) -> Binding<Double> {
+        Binding(get: value, set: { next in
+            guard owner() == generation, admitted() else { return }
+            set(next)
+        })
+    }
+
+    private func finish(_ edit: TrainerTextField.Completion, generation: UInt64) -> String {
+        guard generation == owner() else { return text() }
+        if let commit { return commit(edit) }
+        guard edit.changed, issue() == nil else { return text() }
+        do {
+            let value = try field.parse(edit.text)
+            if value != slider.wrappedValue { slider.wrappedValue = value }
+            return field.editable(value)
+        } catch {
+            let token = field.rejection(error as? TrainerPercentField.InputError ?? .invalid)
+            return edit.rejected(message: localization.string(token), restoring: text())
+        }
     }
 
     package var body: some View {
+        let generation = owner()
+        let current = text()
+        let title = definition.label.resolve(using: localization)
+        let reason = issue().map { localization.string($0) }
+        let hint = definition.help?.resolve(using: localization) ?? localization.localized("host.timeWarp.hint")
+        let help = reason ?? [hint, readback.label(localization)].joined(separator: " · ")
         TrainerLabeledControlRow(
-            title: title,
-            icon: icon,
-            tint: emphasized ? theme.accent : theme.inactive,
-            emphasized: emphasized,
-            helpText: helpText
+            title: title, icon: definition.icon,
+            tint: reason == nil ? theme.accent : theme.inactive,
+            emphasized: reason == nil, helpText: help
         ) {
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 TrainerNumberField(
-                    text: $input,
-                    placeholder: placeholder,
-                    accessibilityLabel: localization.string("host.percent.accessibility", arguments: [accessibilityLabel]),
+                    numeric: .percent(field),
+                    text: Binding(get: { preview ?? input }, set: { value in
+                        guard generation == owner() else { return }
+                        preview = nil
+                        input = value
+                    }),
+                    placeholder: current.isEmpty ? "—" : field.editable(1),
+                    accessibilityLabel: localization.string("host.percent.accessibility", arguments: [title]),
                     width: max(74, theme.inlineFieldWidth),
-                    enabled: enabled,
-                    onEditingChanged: onEditingChanged,
-                    onCommit: onCommit
+                    enabled: reason == nil || (editing && preserveDraft),
+                    onEditingChanged: { active in
+                        guard generation == owner() else { return }
+                        editing = active
+                        if !active { preview = nil }
+                    },
+                    onCommit: { finish($0, generation: generation) }
                 )
                 Text("%").foregroundStyle(.secondary)
             }
-            TrainerShortcutBadgeSlot(text: decreaseShortcut)
+            TrainerShortcutBadgeSlot(text: decrease)
             TrainerGamePageVisibilityGate { pageVisible in
                 TrainerMappedSlider(
-                    value: $sliderValue,
-                    mapping: mapping,
-                    accessibilityLabel: accessibilityLabel,
-                    accessibilityHint: accessibilityHint,
-                    accessibilityValueText: TrainerPercentField.gameSpeed.display,
-                    enabled: enabled && pageVisible,
-                    onPreviewValue: onPreviewValue
+                    value: Binding(get: { slider.wrappedValue }, set: { value in
+                        guard generation == owner() else { return }
+                        preview = nil
+                        slider.wrappedValue = value
+                        input = text()
+                    }),
+                    mapping: mapping, accessibilityLabel: title, accessibilityHint: help,
+                    accessibilityValueText: field.display,
+                    enabled: reason == nil && pageVisible,
+                    onPreviewValue: { value in
+                        guard generation == owner() else { return }
+                        preview = value.map(field.editable)
+                        if value == nil && !editing { input = text() }
+                    }
                 )
                 .frame(width: 200)
             }
-            TrainerShortcutBadgeSlot(text: increaseShortcut)
+            TrainerShortcutBadgeSlot(text: increase)
         }
         .trainerGroupedRows()
+        .id(generation)
+        .id(current.isEmpty)
+        .environment(\.trainerDraftGeneration, generation)
+        .environment(\.trainerUnavailableFieldHelp, reason)
+        .onChange(of: generation) { _, _ in
+            editing = false
+            preview = nil
+            input = text()
+        }
+        .onChange(of: current, initial: true) { _, value in
+            if value.isEmpty {
+                editing = false
+                preview = nil
+            }
+            if !editing && preview == nil { input = value }
+        }
     }
 }

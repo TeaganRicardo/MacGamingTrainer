@@ -133,7 +133,7 @@ extension Hades2TrainerModel {
     }
 
     var admitsHeldSpeedShortcut: Bool {
-        canEditDesired && (!connected || settings.featureSupport["gameSpeed"] == true)
+        speedUnavailableReason == nil
     }
 
     func invalidateHeldSpeedShortcuts(ifAdmissionWas previous: Bool) {
@@ -219,7 +219,7 @@ extension Hades2TrainerModel {
             }
         case .decreaseGameSpeed, .increaseGameSpeed:
             let next = speedShortcutTarget(action)
-            guard canEditDesired, (!connected || settings.featureSupport["gameSpeed"] == true), settings.gameSpeed != next else {
+            guard admitsHeldSpeedShortcut, settings.gameSpeed != next else {
                 rejectShortcut(action)
                 speedReceipt?(false)
                 return

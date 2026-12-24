@@ -186,6 +186,19 @@ extension Hades2TrainerModel {
         settings[keyPath: key.modelKeyPath] = value
     }
 
+    var speedUnavailableReason: TrainerTextToken? {
+        if let issue = desiredEditUnavailableReason { return issue }
+        guard !exiting else { return presentation("hades2.workbench.unavailable") }
+        // Detached edits update only the stored target. A connected game must
+        // positively report speed support before any control can change it.
+        guard connected else { return nil }
+        switch settings.featureSupport["gameSpeed"] {
+        case true: return nil
+        case false: return presentation("hades2.workbench.unsupported")
+        case nil: return presentation("hades2.workbench.unavailable")
+        }
+    }
+
     func setGameSpeed(_ text: String) {
         guard let value = Double(text), value.isFinite else { return }
         setGameSpeedValue(value)

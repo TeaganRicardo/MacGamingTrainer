@@ -63,55 +63,15 @@ private struct DaveToggleRow: View {
 private struct DaveGameSpeedRow: View {
     let model: DaveTheDiverModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @State private var editing = false
-    @State private var input = DaveWorkbenchPercent.gameSpeed.editable(1)
-    @State private var preview: String?
 
     var body: some View {
-        let feature = DaveValue.gameSpeed.definition
         let generation = model.editGeneration
-        let title = feature.label.resolve(using: localization)
-        let help = feature.help?.resolve(using: localization) ?? ""
-        let field = DaveWorkbenchPercent.gameSpeed
-        let issue = model.valueReason(.gameSpeed)
-        let enabled = issue == nil
-        TrainerTimeWarpRow(
-            title: title, icon: feature.icon, helpText: help,
-            input: Binding(get: { preview ?? input }, set: {
-                guard generation == model.editGeneration else { return }
-                preview = nil
-                input = $0
-            }),
-            sliderValue: Binding(get: { model.desiredSpeed }, set: { value in
-                guard generation == model.editGeneration, model.valueReason(.gameSpeed) == nil else { return }
-                preview = nil
-                model.setValue(.gameSpeed, value)
-            }),
-            placeholder: field.editable(1),
-            readback: model.gameSpeedReadback,
-            accessibilityLabel: title, accessibilityHint: help, enabled: enabled, emphasized: enabled,
-            decreaseShortcut: model.shortcutText("decreaseGameSpeed"),
-            increaseShortcut: model.shortcutText("increaseGameSpeed"),
-            onEditingChanged: {
-                guard generation == model.editGeneration else { return }
-                editing = $0
-            },
-            onCommit: { model.finishEdit(.gameSpeed, generation: generation, input: $0, localization: localization) },
-            onPreviewValue: { value in
-                guard generation == model.editGeneration else { return }
-                preview = value.map(field.editable)
-                if value == nil && !editing { input = field.editable(model.desiredSpeed) }
-            })
-        .id(generation)
-        .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
-        .environment(\.trainerDraftGeneration, generation)
-        .onChange(of: generation) { _, _ in
-            editing = false
-            preview = nil
-            input = field.editable(model.desiredSpeed)
-        }
-        .onChange(of: model.desiredSpeed, initial: true) { _, value in
-            if !editing && preview == nil { input = field.editable(value) }
-        }
+        let slider = TrainerTimeWarpRow.slider(generation: generation, owner: { model.editGeneration },
+            value: { model.desiredSpeed }, admitted: { model.valueReason(.gameSpeed) == nil },
+            set: { model.setValue(.gameSpeed, $0) })
+        TrainerTimeWarpRow(DaveValue.gameSpeed.definition, field: DaveWorkbenchPercent.gameSpeed,
+            owner: { model.editGeneration }, slider: slider, issue: { model.valueReason(.gameSpeed) }, readback: model.gameSpeedReadback,
+            decrease: model.shortcutText("decreaseGameSpeed"), increase: model.shortcutText("increaseGameSpeed"),
+            commit: { model.finishEdit(.gameSpeed, generation: generation, input: $0, localization: localization) })
     }
 }

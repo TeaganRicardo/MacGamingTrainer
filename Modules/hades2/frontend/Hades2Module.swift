@@ -117,7 +117,6 @@ private extension Hades2WorkbenchEntry {
             unavailable(available, admissionIssue: model.desiredEditUnavailableReason)
         }
 
-        let speedAvailable = model.canEditDesired && model.settings.featureSupport["gameSpeed"] == true
         if let shortcut {
             if let family = shortcut.gatheringFamily {
                 let target = model.rooms.gatheringTargets[family]
@@ -126,7 +125,7 @@ private extension Hades2WorkbenchEntry {
             }
             switch shortcut {
             case .decreaseGameSpeed, .increaseGameSpeed:
-                return desiredUnavailable(speedAvailable)
+                return model.speedUnavailableReason.map { localization.string($0) }
             case .matureGarden:
                 return unavailable(model.canMatureGarden, reason: "hades2.garden.unavailable")
             case .generateChamberFacility:
