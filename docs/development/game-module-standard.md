@@ -198,11 +198,13 @@ Rules are tagged by how they are enforced:
    - A connected, idle module sends no periodic status requests. User-requested refreshes and relevant game lifecycle changes update visible state without redundant requests or older observations replacing newer ones.
    - Check availability against the state each control actually needs. Save-owned resources remain usable where available without a live combat actor. Active-run and scene controls follow the current owner and discard stale observations on transitions.
 
-9. **Disconnect Leaves Active Cheats On (owner decision, `#2119`)** `[Hard review rule]`
-   - An explicit Disconnect closes the session and leaves every cheat that is active in the game (toggles, locks, multipliers) in effect. It sends no Disable All or reset first. The same rule applies to every module.
-   - After Disconnect the module shows the detached state: live values cleared to `—`, durable desired settings kept for the next Connect, and no control shown as active without a fresh observation (§6.2).
+9. **Disconnect Turns Cheats Off; Settings Come Back at the Next Connect (owner decision, `#2119`)** `[Hard review rule]`
+   - **Disconnect button (the game keeps running):** before closing the session, turn off every active cheat in the game: toggles, locks, multipliers and game speed. Keep the player's desired settings. The same rule applies to every module.
+   - **Game closed (the process exits):** keep the player's desired settings as they were.
+   - **Next connect, in both cases:** reapply the kept settings automatically, including locks and game speed, once runtime readiness is verified (§6.1, guarantee 1). The player does not switch them on again.
+   - An explicit Disconnect still suppresses automatic reconnection for that game lifetime ([`TrainerConnectionPolicy.swift`](../../Sources/Core/Host/TrainerConnectionPolicy.swift)), so the reapply happens when the player connects again or the game restarts.
+   - While disconnected the module shows the detached state: live values cleared to `—`, desired settings kept, and no control shown as active without a fresh observation (§6.2).
    - Quitting the App is different: the quit path still resets effects as it does today.
-   - Game speed on Disconnect is not decided yet; Hades I and II reset it today. Don't change speed handling on Disconnect until the owner decides.
 
 ---
 
