@@ -90,11 +90,23 @@ struct WorkbenchPreviewHost {
             let speedName = localization.string(speedLabelKey)
             let label = localization.string("host.percent.accessibility", arguments: [speedName])
             let output = folder.appendingPathComponent("preview-result-\(arguments[6]).json")
+            let start = folder.appendingPathComponent("preview-start-\(arguments[6])")
             enableNativeAccessibility()
+            // XCTest completes its launch/activation before any local pointer
+            // event is posted. Re-activating during a drag can reset the gesture.
+            let startDeadline = Date().addingTimeInterval(20)
+            while !FileManager.default.fileExists(atPath: start.path) && Date() < startDeadline {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard FileManager.default.fileExists(atPath: start.path) else {
+                try? "ERROR: XCTest did not signal the foreground fixture to start".write(to: output,
+                    atomically: true, encoding: .utf8)
+                return
+            }
             let deadline = Date().addingTimeInterval(12)
             while Date() < deadline {
                 host.layoutSubtreeIfNeeded()
-                if window.isKeyWindow, NSApp.isActive,
+                if window.isKeyWindow, NSApp.isActive, !target.busy(), target.observe() == target.start,
                    let field = findField(in: host, matches: { $0.accessibilityLabel() == label }),
                    field.isEnabled, field.stringValue == arguments[5],
                    let slider = namedNativeControl(host, role: "AXSlider", name: speedName), !slider.frame.isEmpty {
@@ -109,8 +121,13 @@ struct WorkbenchPreviewHost {
                 }
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            try? "ERROR: XCTest did not activate the fixture and expose the speed control".write(to: output,
-                atomically: true, encoding: .utf8)
+            let field = findField(in: host, matches: { $0.accessibilityLabel() == label })
+            let slider = namedNativeControl(host, role: "AXSlider", name: speedName)
+            let message = "ERROR: XCTest did not expose the ready speed control: active=\(NSApp.isActive), "
+                + "key=\(window.isKeyWindow), field=\(field?.stringValue ?? "missing"), "
+                + "enabled=\(String(describing: field?.isEnabled)), model=\(target.observe()), busy=\(target.busy()), "
+                + "sliderFrame=\(String(describing: slider?.frame))"
+            try? message.write(to: output, atomically: true, encoding: .utf8)
         }
         NSApplication.shared.run()
     }
