@@ -1123,10 +1123,16 @@ private func checkLifecycleEvents(args: [String]) throws {
     guard waitUntil(waitBudget, { signals.count == 5 && source.canObserveLifecycle == true }), signals.last == .runtimeReset else {
         fail("a recovered Worker did not observe the subscribed target")
     }
+    // A request sent while that greeting is still unanswered waits as busy work.
+    session.restart()
+    guard waitUntil(waitBudget, { session.currentStatus.notice == "host.backend.notice.restarted" }) else {
+        fail("the Worker with a subscription did not restart")
+    }
     var pingDone: Bool?
     session.send("ping", operation: "ping", requiresTrustedTarget: false, completion: { pingDone = $0 })
-    guard waitUntil(waitBudget, { pingDone != nil }), pingDone == true, !session.currentStatus.busy else {
-        fail("a recovered Worker did not accept the next request")
+    guard session.currentStatus.busy, waitUntil(waitBudget, { pingDone != nil }), pingDone == true,
+          signals.count == 6, !session.currentStatus.busy else {
+        fail("a request behind the restarted Worker's greeting lost its admission")
     }
     source.stop()
     session.stop()

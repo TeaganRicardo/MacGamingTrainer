@@ -251,7 +251,8 @@ class BackendHostLifecycle(unittest.TestCase):
             # and nothing sent before; one without a subscription gets nothing.
             # The process that replaced a running one never has its PID sent.
             self.assertEqual((Path(root) / "commands.log").read_text().splitlines(), [
-                "hello pid=42", "held pid=42", "gap pid=None", "hello pid=None", "ping pid=None",
+                "hello pid=42", "held pid=42", "gap pid=None", "hello pid=None",
+                "hello pid=None", "ping pid=None",
                 "hello", "crash"])
 
     def test_target_ownership_across_hosts(self):
