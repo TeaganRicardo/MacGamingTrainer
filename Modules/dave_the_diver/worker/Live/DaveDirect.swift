@@ -13,7 +13,19 @@ final class DaveDirect {
 
     /// Core proved this packet never ran (no publication or verified cancellation).
     /// The reservation can be withdrawn; a lost/refused lease must still close.
-    struct NotStarted: Error { let targetLost: Bool }
+    struct NotStarted: Error {
+        let targetLost: Bool
+        var requiresRestart = false
+        var priorOutcomeUnknown = false
+    }
+
+    /// The longest that one packet, and one rendezvous exchange, can take.
+    static let packetSeconds: TimeInterval = 2
+    #if canImport(Darwin)
+    static let rendezvousSeconds = MailboxEndpoint.exchangeSeconds
+    #else
+    static let rendezvousSeconds: TimeInterval = 0
+    #endif
 
     private let probe: BackendTargetProbe
     private let uuid: UUID
@@ -227,7 +239,7 @@ final class DaveDirect {
     }
     #endif
 
-    func locate() throws -> BackendTarget? {
+    func locate(beforePing: () throws -> Void = {}) throws -> BackendTarget? {
         observedPID = nil
         isWarmReady = false
         state = .incompatible
@@ -238,6 +250,7 @@ final class DaveDirect {
         observedPID = lifetime.pid
         state = .verified
         let endpoint = try makeEndpoint(target)
+        try beforePing()
         if let ping = try endpoint.ping() {
             // A kept receipt that recovery did not settle blocks every command.
             guard !ping.tainted, !ping.receiptPending else { state = .restart; return target }
@@ -293,7 +306,7 @@ final class DaveDirect {
         let reply: MailboxCommandReply
         do {
             reply = try mailbox.execute(
-                timeout: 2, classifyError: { _, reason in .unknown(reason) },
+                timeout: Self.packetSeconds, classifyError: { _, reason in .unknown(reason) },
                 packet: { _ in Data(frame) }
             )
         } catch MailboxFailure.notStarted(let targetLost) {
@@ -306,8 +319,14 @@ final class DaveDirect {
             // Validation happened before publication; the lease is still usable.
             throw NotStarted(targetLost: false)
         } catch MailboxFailure.restartRequired {
-            // Nothing was sent: the game still keeps a lost worker's receipt.
-            throw DaveLive.earlierUnknown
+            // The game can retain a lost worker's receipt, even from a read.
+            // This packet did not run. Retire its own reservation, and identify
+            // the previous outcome separately to the Host.
+            throw NotStarted(targetLost: true, requiresRestart: true, priorOutcomeUnknown: true)
+        } catch MailboxFailure.unacknowledged {
+            // The current lease already has an unacknowledged local ticket.
+            // The new packet was not submitted; a fresh session is required.
+            throw NotStarted(targetLost: true, requiresRestart: true)
         }
         let result = try decode(JSONDecoder().decode([UInt32].self, from: Data(reply.text.utf8)))
         try mailbox.acknowledge(reply.ticket)

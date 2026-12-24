@@ -20,6 +20,8 @@ package final class TrainerFeedbackCenter: ObservableObject {
     private var suppressNextStatusNotice = false
     private var suppressNextStatusError = false
     private var suppressStatusErrorPredicate: (@MainActor (TrainerBackendStatus) -> Bool)?
+    private var suppressTransientErrorIssue = false
+    private var transientBackendError: TrainerTextToken?
 
     package init(initialStatus: TrainerBackendStatus = TrainerBackendStatus()) {
         self.backendStatus = initialStatus
@@ -57,12 +59,23 @@ package final class TrainerFeedbackCenter: ObservableObject {
         }
     }
 
-    /// Merge module-owned current issues with any active backend failure unless
-    /// the module already projected an issue carrying the same token.
+    /// Core owns the target admission blockers for every module (including
+    /// ones without a Current Issues implementation). Keep them independently
+    /// of transient errors or a later successful read-only operation.
     package var currentIssues: [TrainerCurrentIssue] {
         var issues = issueProvider()
+        func appendCore(_ id: String, _ token: TrainerTextToken) {
+            // The Core owner takes precedence over an old module projection.
+            issues.removeAll { $0.id == id || $0.text == token }
+            issues.append(TrainerCurrentIssue(id: id, text: token))
+        }
+        if let ownership = backendStatus.targetOwnershipIssue { appendCore("target-ownership", ownership) }
+        if backendStatus.requiresTargetRestart {
+            appendCore("target-restart", .init(key: "host.backend.admission.targetRestartRequired"))
+        }
         let backendToken = backendStatus.errorText
-        if !backendToken.key.isEmpty, !issues.contains(where: { $0.text == backendToken }) {
+        if !backendToken.key.isEmpty, backendToken != transientBackendError,
+           !issues.contains(where: { $0.text == backendToken }) {
             issues.append(TrainerCurrentIssue(id: "backend", text: backendToken))
         }
         return issues
@@ -102,12 +115,14 @@ package final class TrainerFeedbackCenter: ObservableObject {
     /// when a module already presented a more specific receipt or warning.
     package func suppressNextStatus(
         error: Bool = false,
+        transientError: Bool = false,
         when shouldSuppressError: (@MainActor (TrainerBackendStatus) -> Bool)? = nil
     ) {
         suppressNextStatusNotice = true
         if error {
             suppressNextStatusError = true
             suppressStatusErrorPredicate = shouldSuppressError
+            suppressTransientErrorIssue = transientError
         }
     }
 
@@ -115,15 +130,26 @@ package final class TrainerFeedbackCenter: ObservableObject {
         suppressNextStatusNotice = false
         suppressNextStatusError = false
         suppressStatusErrorPredicate = nil
+        suppressTransientErrorIssue = false
     }
 
     func receiveBackendStatus(previous: TrainerBackendStatus, current: TrainerBackendStatus) {
         backendStatus = current
         defer { syncCurrentIssues() }
-        if current.busy { clearStatusSuppression() }
+        if current.busy {
+            clearStatusSuppression()
+            transientBackendError = nil
+        }
+        if current.errorText != previous.errorText { transientBackendError = nil }
 
         if !current.error.isEmpty, current.errorText != previous.errorText {
             let suppressed = suppressNextStatusError && (suppressStatusErrorPredicate?(current) ?? true)
+            // A confirmed one-shot refusal was already presented by its receipt.
+            // Never hide an uncertain result or a Core admission blocker.
+            if suppressed && suppressTransientErrorIssue && !current.requiresTargetRestart
+                && current.errorCode != "outcome_unknown" && current.errorCode != "restart_required" {
+                transientBackendError = current.errorText
+            }
             clearStatusSuppression()
             if !suppressed {
                 present(current.errorText, tone: .warning)

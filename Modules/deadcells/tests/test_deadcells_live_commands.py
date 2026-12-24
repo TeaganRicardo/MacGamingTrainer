@@ -771,7 +771,7 @@ def check_workbench_percent_writes(binary, work):
         unknown = harness.fail("live_apply_preferences", "outcome_unknown", pid=1234, runId=12)
         packet(unknown, 142, (2 << 24) | (1 << 17), target=25 | (175 << 9) | (225 << 18),
                payload=struct.pack("<i", (1 << 7) | (101 << 14)).hex())
-        assert unknown["error"]["presentation"] == "deadcells.live.unknownOutcome", unknown
+        assert unknown["error"]["presentation"] == "host.backend.error.targetOutcomeUnknown", unknown
         for command, params in (
             ("live_state", {}),
             ("live_apply_preferences", {"pid": 1234, "runId": 12}),
@@ -982,7 +982,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     harness.ok("set_desired", feature="equipmentDropChance", value=10)
     overlay.post[142] = lambda state: state.fields.update(movementSpeed=1.0)
     unknown = harness.fail("live_apply_preferences", "outcome_unknown", pid=1234, runId=12)
-    assert unknown["error"]["presentation"] == "deadcells.live.unknownOutcome"
+    assert unknown["error"]["presentation"] == "host.backend.error.targetOutcomeUnknown"
     overlay.post.clear()
     harness.fail("live_state", "outcome_unknown")
     harness.close()

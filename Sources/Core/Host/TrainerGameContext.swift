@@ -134,12 +134,8 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             refreshTargetPresence: monitor.refresh
         )
         model = (makeModel ?? Module.makeModel)(services)
-        services.feedback.setIssueProvider(observing: model) { [weak model, weak session] in
-            var issues = model?.hostCurrentIssues ?? []
-            if let issue = session?.targetOwnershipIssue {
-                issues.append(TrainerCurrentIssue(id: "target-ownership", text: issue))
-            }
-            return issues
+        services.feedback.setIssueProvider(observing: model) { [weak model] in
+            model?.hostCurrentIssues ?? []
         }
         let target = services.targetObservation
         lastKnownTargetProcessIdentifier = target.processIdentifier

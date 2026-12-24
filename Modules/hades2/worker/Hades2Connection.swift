@@ -80,7 +80,7 @@ struct Hades2Connection {
         } catch MailboxFailure.notStarted(let lost) {
             throw WorkerFailure(lost ? "disconnected" : "waiting", "hades2.error.commandNotExecuted")
         } catch MailboxFailure.unknown(let detail) {
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: detail)
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: detail)
         } catch MailboxFailure.unacknowledged {
             throw WorkerFailure("mailbox_unacknowledged", "hades2.error.commandConnectionUnavailable")
         } catch MailboxFailure.invalidRequest {
@@ -89,11 +89,11 @@ struct Hades2Connection {
             // Like Python bind, distinguish an unresolved command from an
             // interrupted bootstrap. Neither may dispatch another bootstrap.
             if try journal.describe()?["method"] as? String == "transport.bootstrap_mailbox" {
-                throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+                throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
             }
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric").aboutEarlierAction
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
         } catch RecoveryFailure.confirmed, MailboxFailure.restartRequired {
-            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         }
     }
 
@@ -118,7 +118,7 @@ struct Hades2Connection {
         var deadline = now().advanced(by: .seconds(SelectedWorkerCommand.connect.timeout))
         if let requestDeadline = Hades2Mailbox.requestDeadline { deadline = min(deadline, requestDeadline) }
         let lost = WorkerFailure("disconnected", "hades2.error.notAttached")
-        let restart = WorkerFailure("restart_required", "hades2.error.restartRequired")
+        let restart = WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         guard target.lifetime.pid > 0, peer.current()?.same(target.lifetime) == true, now() < deadline else { throw lost }
         let session = RuntimeTargetSession<Void, Void>(journal: journal, desired: ())
         let owner = try session.bind(target)
@@ -160,7 +160,7 @@ struct Hades2Connection {
                 }) {
             case .notSent: throw lost
             case .refused(let code): throw Self.refused(code, diagnostic)
-            case .unknown: throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+            case .unknown: throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
             case .released: break
             }
 

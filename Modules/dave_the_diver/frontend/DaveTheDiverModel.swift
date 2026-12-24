@@ -75,7 +75,8 @@ final class DaveTheDiverModel: TrainerHostModel {
     private(set) var gameRunning: Bool
     var connectionStatus: TrainerConnectionStatus { gameRunning ? .running : .notRunning }
     var connectionDetailText: TrainerTextToken {
-        if restartRequired || admission.requiresTargetRestart { return .init(key: "daveTheDiver.status.restart") }
+        if admission.requiresTargetRestart { return .init(key: "host.backend.admission.targetRestartRequired") }
+        if restartRequired { return .init(key: "host.status.restartRequired") }
         if connected { return .init(key: "host.connected") }
         if liveAvailable { return .init(key: "daveTheDiver.status.ready") }
         if !gameRunning {
@@ -478,12 +479,19 @@ final class DaveTheDiverModel: TrainerHostModel {
         })
     }
 
+    var hostCurrentIssues: [TrainerCurrentIssue] {
+        // A Worker can require restart for a known receipt or incompatible
+        // session too. Only the Core fence asserts an earlier unknown result.
+        guard restartRequired, !admission.requiresTargetRestart else { return [] }
+        return [.init(id: "worker-restart", text: .init(key: "host.status.restartRequired"))]
+    }
+
     func unavailableReason(_ command: DaveTheDiverCommand) -> TrainerTextToken? {
+        if let issue = admission.issue(for: command, connected: connected) { return issue }
         if restartRequired && command.requiresTrustedTarget(connected: connected) {
-            return TrainerTextToken(key: "daveTheDiver.status.restart")
+            return TrainerTextToken(key: "host.status.restartRequired")
         }
-        return admission.issue(for: command, connected: connected)
-            ?? (barrier ? TrainerTextToken(key: "daveTheDiver.action.busy") : nil)
+        return barrier ? TrainerTextToken(key: "daveTheDiver.action.busy") : nil
     }
 
     func refreshFromHost() {

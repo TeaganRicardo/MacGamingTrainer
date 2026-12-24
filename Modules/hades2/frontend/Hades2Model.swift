@@ -160,7 +160,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     private var recoveryOutcome: RecoveryOutcome?
     var recoveryText: TrainerTextToken? {
         switch recoveryOutcome {
-        case .unknown: TrainerTextToken(key: "hades2.error.restartRequired")
+        case .unknown: TrainerTextToken(key: "host.backend.error.targetOutcomeUnknown")
         case .confirmed: TrainerTextToken(key: "hades2.recovery.confirmed")
         case .unavailable: TrainerTextToken(key: "hades2.error.recoveryFailed")
         case nil: nil

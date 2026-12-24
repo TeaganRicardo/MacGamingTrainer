@@ -55,7 +55,7 @@ def check_status_recovery(root, run, journal):
         assert error.get("earlierAction", False) == (receipt is unknown)
         assert fresh_id["error"].get("earlierAction", False) == (not confirmed)
         assert error["presentation"] == ("hades2.error.commandResultConnectionLost" if confirmed
-                                         else "hades2.error.outcomeUnknownGeneric")
+                                         else "host.backend.error.targetOutcomeUnknown")
         before = journal.read_bytes()
         document = json.loads(before)
         row, = document["requests"]

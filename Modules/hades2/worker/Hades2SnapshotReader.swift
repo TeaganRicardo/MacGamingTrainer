@@ -150,9 +150,9 @@ final class Hades2SnapshotReader {
         do {
             pending = try journal?.begin(source.lifetime, method: "status", allowConfirmed: initial != nil)
         } catch RecoveryFailure.unknown {
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric").aboutEarlierAction
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
         } catch RecoveryFailure.confirmed {
-            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         } catch RecoveryFailure.lifetime {
             throw WorkerFailure("disconnected", "hades2.error.notAttached")
         }
@@ -377,7 +377,7 @@ final class Hades2SnapshotReader {
     private func unresolved() -> WorkerFailure {
         if let connectionError { return connectionError }
         source.tainted = true
-        return WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric",
+        return WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown",
                              diagnostic: "The game operation outcome is unknown and was not retried.")
     }
 

@@ -431,7 +431,7 @@
     "hades.warning.runOwnedReset": "This change applies to the current Hero or run and will be reset when the next run starts.",
     "hades.warning.spawnedRewardReset": "In the House of Hades or Courtyard, this reward and any run-only effects gained from it will be lost when the next run starts. Permanent resources collected from it will remain.",
     "hades.error.connectionLost": "The connection to Hades was lost. Restart the trainer and reconnect.",
-    "hades.error.connectionReplyInvalid": "Hades returned an unexpected reply. The operation outcome is unknown; restart the game and trainer before reconnecting.",
+    "hades.error.connectionReplyInvalid": "Hades returned an unexpected connection reply. Refresh status or reconnect to verify the runtime before making another change.",
     "hades.error.disconnectFailed": "Unable to disconnect from Hades. Retry disconnecting.",
     "hades.gameSpeed.hint": "Type 0–1000% (0% pauses); drag from 10–500%. Clear to restore 100% (normal speed).",
     "hades.worker.luaBrowser.the.complete.gameplay.impact.is.unknown.this.writes.the.selected": "The complete gameplay impact is unknown. This writes the selected type and physical occurrence.",

@@ -88,9 +88,9 @@ final class Hades2ResourceRecovery {
         guard tainted else { return }
         if let document = try? journal.read(), lifetime.same(document.lifetime),
            document.requests.contains(where: { $0.outcome == .unknown }) {
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric").aboutEarlierAction
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
         }
-        throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+        throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
     }
 
     /// A captured command also records a durable preference after its receipt,
@@ -108,9 +108,9 @@ final class Hades2ResourceRecovery {
         do {
             request = try journal.begin(lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
         } catch RecoveryFailure.unknown {
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric").aboutEarlierAction
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
         } catch RecoveryFailure.confirmed {
-            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         }
         do {
             let data = try execute()
@@ -202,7 +202,7 @@ final class Hades2Mailbox: Hades2ConnectingSource {
 
     private func ensureMailbox() throws -> CommandMailbox {
         if let mailbox { return mailbox }
-        guard !stickyTainted else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
+        guard !stickyTainted else { throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired") }
         guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
         do {
             let fresh = try CommandMailbox(endpoint)
@@ -214,10 +214,10 @@ final class Hades2Mailbox: Hades2ConnectingSource {
             throw WorkerFailure("mailbox_unavailable", "hades2.error.commandConnectionUnavailable", diagnostic: detail)
         } catch MailboxFailure.restartRequired {
             stickyTainted = true
-            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         } catch MailboxFailure.unknown(let detail) {
             stickyTainted = true
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: detail)
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: detail)
         } catch MailboxFailure.notSent, MailboxFailure.wrongPeer, MailboxFailure.incompatible {
             throw WorkerFailure("disconnected", "hades2.error.notAttached")
         }
@@ -315,18 +315,18 @@ final class Hades2Mailbox: Hades2ConnectingSource {
             throw WorkerFailure("disconnected", "hades2.error.notAttached")
         } catch MailboxFailure.unknown(let detail) {
             stickyTainted = true
-            let failure = WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: detail)
+            let failure = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: detail)
             // The game refuses this command because of an action before it.
             throw detail.contains("Previous action outcome is unknown") ? failure.aboutEarlierAction : failure
         } catch MailboxFailure.restartRequired {
             stickyTainted = true
-            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         }
         ticket = reply.ticket
         guard endpoint.isCurrent() else {
             stickyTainted = true
             activeMailbox.poison()
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
         }
         return Data(reply.text.utf8)
     }
@@ -447,7 +447,7 @@ extension Hades2Mailbox {
             throw WorkerFailure("time_warp_helper_missing", "host.timeWarp.error.helperMissing",
                                 arguments: ["libMGTTimeWarp.dylib"])
         }
-        guard !tainted else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
+        guard !tainted else { throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired") }
         guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected") }
         // A control exchange may take the whole rendezvous budget. Do not start
         // one that could still be running when the Host stops waiting.
@@ -461,9 +461,9 @@ extension Hades2Mailbox {
             pending = operation == .current ? nil : try journal.begin(lifetime, method: "time_warp.set_speed",
                                                                         requestID: requestID)
         } catch RecoveryFailure.unknown {
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric").aboutEarlierAction
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
         } catch RecoveryFailure.confirmed {
-            throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         } catch RecoveryFailure.lifetime {
             throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected")
         }
@@ -478,10 +478,10 @@ extension Hades2Mailbox {
             switch error {
             case MailboxFailure.unknown(let detail):
                 stickyTainted = true
-                throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: detail)
+                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: detail)
             case MailboxFailure.restartRequired:
                 stickyTainted = true
-                throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+                throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
             case MailboxFailure.notSent, MailboxFailure.wrongPeer:
                 throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected")
             default: throw error
@@ -491,7 +491,7 @@ extension Hades2Mailbox {
             if pending == nil { throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected") }
             stickyTainted = true
             activeMailbox.poison()
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
         }
         needsSpeedReset = abs(reply.number - 1.0) > 1e-6
         if let pending {
@@ -503,7 +503,7 @@ extension Hades2Mailbox {
                 // The game already runs at the new speed, so this is not a definite failure.
                 stickyTainted = true
                 activeMailbox.poison()
-                throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric",
+                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown",
                                     diagnostic: BackendDiagnostic.detail(for: error))
             }
         }

@@ -357,6 +357,9 @@ func verifyCheatCatalog(searchIDs: [String]) {
             precondition(step(5) == 200110)
             model.setValue(.gameSpeed, 0.5)
             waitFor("unknown blocks writes") { model.backendStatus.requiresTargetRestart && !model.connected }
+            let restartToken = TrainerTextToken(key: "host.backend.admission.targetRestartRequired")
+            precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text) == [restartToken])
+            precondition(model.connectionDetailText == restartToken && model.unavailableReason(.connect) == restartToken)
             let warningText = TrainerLocalizationStore(defaults: InMemoryDefaults())
             warningText.registerModulePresentation(prefix: DaveTheDiverGameModule.presentationKeyPrefix) {
                 DaveTheDiverGameModule.presentationText(key: $0, arguments: $1, language: $2)
@@ -384,7 +387,9 @@ func verifyCheatCatalog(searchIDs: [String]) {
             waitFor("persisted restart block") {
                 model.liveAvailable && model.canRefreshFromHost && model.sources.count == 2
             }
-            precondition(model.connectionDetailText.key == "daveTheDiver.status.restart")
+            precondition(model.connectionDetailText == restartToken)
+            precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text) == [restartToken],
+                         "Worker restart hid Core's unresolved target blocker")
             precondition(warningNamesAction(), "a restarted worker lost the action's name: \(model.backendStatus.errorText)")
             precondition(!model.connected && !model.hostActionsEnabled && model.unavailableReason(.setValue) != nil)
             precondition(model.switches["oxygen"]!.desired && model.active.isEmpty && model.featureReason("oxygen") == nil)

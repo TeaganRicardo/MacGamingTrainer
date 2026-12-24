@@ -247,12 +247,12 @@ final class DeadCellsLiveController {
         case .ready(let pid, let receipt):
             let catalog = try loadCatalog()
             guard var observation = Self.decodeObservation(receipt) else {
-                throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome",
+                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown",
                                     diagnostic: "Unrecognized Dead Cells live observation.")
             }
             observation.blueprintDiscovery = DeadCellsLiveObservation.detailIdentifiers(observation.detail)
             guard var live = presenter.confirmed(observation, pid: pid, catalog: catalog) else {
-                throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome",
+                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown",
                                     diagnostic: "Unrecognized Dead Cells live observation.")
             }
             if !readOnly && lastObservedPID != pid && !DeadCellsPreferences.isDefault(preferences.desired) {
@@ -282,7 +282,7 @@ final class DeadCellsLiveController {
         let read = try route.perform(request, verdict: verdict)
         guard case .ready(let pid, let receipt) = read,
               let observation = Self.decodeObservation(receipt) else {
-            throw WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome",
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown",
                                 diagnostic: "Unrecognized Dead Cells \(method) receipt")
         }
         return (pid, observation)

@@ -142,7 +142,7 @@ extension Hades2TrainerModel {
         // The session may next publish a generic success/error envelope for the
         // same reply. This specific receipt owns the feedback meaning once.
         notices.receiptPresentedDuringReply = true
-        services.feedback.suppressNextStatus(error: true) { status in
+        services.feedback.suppressNextStatus(error: true, transientError: receipt.outcome == .failed) { status in
             status.error != "hades2.error.commandResultConnectionLost"
                 && status.error != "hades2.error.actionObservationFailed"
         }

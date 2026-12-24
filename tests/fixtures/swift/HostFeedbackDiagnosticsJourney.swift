@@ -167,6 +167,54 @@ struct HostFeedbackDiagnosticsTest {
         )
         withExtendedLifetime(cleanSub) {}
 
+        // Core must expose target admission even for modules without their own
+        // Current Issues provider, and retain it across a successful read.
+        let plainStatus = TrainerBackendStatus()
+        let admissionFeedback = TrainerFeedbackCenter(initialStatus: plainStatus)
+        var locked = plainStatus
+        locked.requiresTargetRestart = true
+        locked.targetOwnershipIssue = .init(key: "host.liveSession.occupied")
+        let restartToken = TrainerTextToken(key: "host.backend.admission.targetRestartRequired")
+        admissionFeedback.receiveBackendStatus(previous: plainStatus, current: locked)
+        precondition(Set(admissionFeedback.currentIssues.map(\.id)) == ["target-restart", "target-ownership"])
+        admissionFeedback.setIssueProvider { [.init(id: "legacy-restart", text: restartToken)] }
+        precondition(admissionFeedback.currentIssues.filter { $0.text == restartToken }.map(\.id) == ["target-restart"],
+                     "Core and module projected duplicate target blockers")
+        admissionFeedback.showDetails()
+        var readSucceeded = locked
+        readSucceeded.notice = "host.backend.notice.completed"
+        admissionFeedback.receiveBackendStatus(previous: locked, current: readSucceeded)
+        precondition(admissionFeedback.detailsPresented && admissionFeedback.currentIssues.count == 2,
+                     "read-only success erased the current admission issues")
+        admissionFeedback.setIssueProvider { [] }
+        admissionFeedback.receiveBackendStatus(previous: readSucceeded, current: plainStatus)
+        precondition(admissionFeedback.currentIssues.isEmpty && !admissionFeedback.detailsPresented,
+                     "resolved target blockers remained in Current Issues")
+
+        // A module already presented a known one-shot receipt, so its trailing
+        // generic error is not a persistent blocker. A different subsequent
+        // failure (even with the same text) and a lost outcome stay visible.
+        admissionFeedback.present("stub.actionFailed", tone: .warning)
+        admissionFeedback.suppressNextStatus(error: true, transientError: true)
+        var refused = plainStatus
+        refused.errorCode = "failed"
+        refused.error = "stub.actionFailed"
+        admissionFeedback.receiveBackendStatus(previous: plainStatus, current: refused)
+        precondition(admissionFeedback.currentIssues.isEmpty && admissionFeedback.notice?.text.key == "stub.actionFailed")
+        var busy = plainStatus
+        busy.busy = true
+        admissionFeedback.receiveBackendStatus(previous: refused, current: busy)
+        admissionFeedback.receiveBackendStatus(previous: busy, current: refused)
+        precondition(admissionFeedback.currentIssues.map(\.id) == ["backend"], "later failure inherited suppressed receipt")
+        admissionFeedback.receiveBackendStatus(previous: refused, current: busy)
+        admissionFeedback.suppressNextStatus(error: true, transientError: true)
+        var unknown = refused
+        unknown.errorCode = "outcome_unknown"
+        unknown.requiresTargetRestart = true
+        admissionFeedback.receiveBackendStatus(previous: busy, current: unknown)
+        precondition(Set(admissionFeedback.currentIssues.map(\.id)) == ["target-restart", "backend"],
+                     "ephemeral feedback hid an unresolved runtime outcome")
+
         // 3. Host-rendered feedback overlay renders directly via TrainerHostView without Module.makeFeedback.
         _ = AnyTrainerGameContext(context)
         _ = gameLogDir
