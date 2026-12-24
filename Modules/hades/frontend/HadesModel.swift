@@ -61,7 +61,7 @@ final class HadesModel: TrainerHostModel {
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
     var session: TrainerBackendSession { services.session }
     var logSink: TrainerLogSink { services.logSink }
-    @ObservationIgnored private var launchAttachGate = HadesLaunchAttachGate()
+    @ObservationIgnored private var launchAttachGate = TrainerLaunchReadinessGate()
     @ObservationIgnored private var runLogTargetPID: pid_t?
     @ObservationIgnored private var retiredScene: RetiredScene?
     @ObservationIgnored private var activeOwnerRead: (id: UUID, connecting: Bool, current: Bool)?

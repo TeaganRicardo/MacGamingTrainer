@@ -179,7 +179,7 @@ final class Hades2Model: TrainerHostModel {
     var exiting = false { didSet { projectRequests() } }
 
     @ObservationIgnored var pendingRunReadySignal = false
-    @ObservationIgnored var launchAttachGate = Hades2LaunchAttachGate()
+    @ObservationIgnored var launchAttachGate = TrainerLaunchReadinessGate()
     var canSetFeature: Bool { connected && capabilities["setFeature"] == true && !exiting }
     /// Core admits a desired edit from the command contract: backend,
     /// protocol, target ownership, and target trust only while connected.
