@@ -84,6 +84,7 @@ final class DaveTheDiverModel: TrainerHostModel {
             switch preparation {
             case "stock", "prepared": return .init(key: "daveTheDiver.status.launchable")
             case "conflict", "repair": return .init(key: "daveTheDiver.status.conflict")
+            case "newer": return .init(key: "daveTheDiver.status.newerPreparation")
             default: break
             }
         }

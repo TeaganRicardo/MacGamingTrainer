@@ -92,6 +92,7 @@ extension CoreSaveService {
         var markers = applying
         if try saveStat(staged) != nil { markers.append(staged) }
         for (index, url) in markers.enumerated() {
+            let seen = try saveStat(url)
             do {
                 let (payload, file, version) = try readMarker(url)
                 for key in ["snapshotId", "previousSnapshotId"] {
@@ -120,7 +121,13 @@ extension CoreSaveService {
                 // if the manifest or the claimed snapshot can no longer be read.
             } catch is BackendStorageError {
                 // Nothing can use this marker: it is damaged or its backup is gone.
-                try BackendFiles.quarantine(url)
+                // Another worker may have queued a usable one since it was read.
+                let current = try withStagedLock {
+                    guard seen?.matches(try saveStat(url)) == true else { return false }
+                    try BackendFiles.quarantine(url)
+                    return true
+                }
+                guard current else { return try stagedState() }
                 ids.removeAll()
             }
         }
@@ -182,18 +189,37 @@ extension CoreSaveService {
         let source = try snapshot(id)
         let hot = try running()
         if hot && spec.restorePolicy == "stoppedOnly" { return try stage(id) }
-        try withStagedLock {
+        let replaced: Data? = try withStagedLock {
             // A newer or unreadable applying claim is just as opaque as a queued marker.
             // Do not start another restore while its save contract is unknown.
             try claims().forEach(refuseNewerMarker)
             try refuseNewerMarker(staged)
+            let queued = try saveStat(staged)?.saveKind == S_IFREG
+                ? SaveDirectory(root: saveRoot).read(staged.lastPathComponent) : nil
             if unlink(staged.path) != 0, errno != ENOENT { throw savePOSIXError() }
+            return queued
         }
-        do { return try transact(snapshot: source, preserve: preserve, hot: hot) }
-        catch let failure as SaveFailure where failure.code == "save_busy" && spec.stagedRestore {
-            guard try hot || running() else { throw failure }
-            return try stage(id)
+        do {
+            do { return try transact(snapshot: source, preserve: preserve, hot: hot) }
+            catch let failure as SaveFailure where failure.code == "save_busy" && spec.stagedRestore {
+                guard try hot || running() else { throw failure }
+                return try stage(id)
+            }
+        } catch {
+            // Only a restore that happened, or was queued, replaces the queued one.
+            if let replaced { requeue(replaced) }
+            throw error
         }
+    }
+
+    private func requeue(_ marker: Data) {
+        do {
+            try withStagedLock {
+                // A restore that another worker queued meanwhile is the later choice.
+                guard try claims().isEmpty, try saveStat(staged) == nil else { return }
+                try BackendFiles.write(marker, to: staged)
+            }
+        } catch { NSLog("Queued restore was not kept: %@", SaveFailure.diagnostic(for: error)) }
     }
 
     func stagedMarkerIsCurrent(_ marker: FileHandle) throws -> Bool {

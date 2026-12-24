@@ -44,8 +44,9 @@ historical discovery at `145d25fc` selected 150 unique entrypoints (115 Linux,
 shared). Consolidating duplicate Hades II resident and reroll fixture runners
 keeps every prior case in an isolated Lua process. Current discovery has 149
 unique entries (110 Linux, 66 macOS, 27 shared); add the scheduled foreground
-speed preview (one additional macOS invocation when selected) for **150 total
-scheduled entrypoints**. Verify the current revision with
+speed preview (one additional independent macOS invocation when selected) for
+**150 total scheduled entrypoints**. Its independent result is separate from
+the required regular Build 2 gate. Verify the current revision with
 `bash Tools/test_platform.sh linux --scope all` and the corresponding `macos`
 command, counting the union plus scheduled tests outside discovery.
 The count alone does not establish the separate runner-occupancy target;

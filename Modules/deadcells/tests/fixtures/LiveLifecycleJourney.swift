@@ -16,6 +16,10 @@ import Foundation
         func requests() -> [String] {
             ((try? String(contentsOf: trace, encoding: .ascii)) ?? "").split(separator: "\n").map(String.init)
         }
+        /// Every live request except the reads.
+        func actions() -> [String] {
+            requests().filter { !$0.hasPrefix("live_state") && $0 != "live_observe" }
+        }
         NSApplication.shared.setActivationPolicy(.accessory)
         var missingSnapshots = 0
         var launchGeneration: UInt = 0
@@ -127,7 +131,7 @@ import Foundation
             try FileManager.default.removeItem(at: home.appendingPathComponent("native.pid"))
             monitor.refresh()
             waitForLaunchAdmission()
-            precondition(requests().filter { !$0.hasPrefix("live_state") } == ["live_launch", "live_set"])
+            precondition(actions() == ["live_launch", "live_set"])
             context.beginTermination()
             var ended = false
             context.prepareForTermination { ended = true }
@@ -239,13 +243,14 @@ import Foundation
             let launchingWorker = session.lifecycleID
             context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
             let accepted = mode == "restore-success"
+            // A plain read may connect to the game, so losing its reply locks the game too.
             let lostRead = mode == "restore-read-lost"
             let lostWorker = lostRead || mode == "restore-lost"
             if lostWorker {
                 wait("replace worker after losing its reply") {
                     session.lifecycleID != launchingWorker && model.hostActionsEnabled
                 }
-                precondition(!model.connected && model.backendStatus.requiresTargetRestart == !lostRead)
+                precondition(!model.connected && model.backendStatus.requiresTargetRestart)
             } else {
                 wait("read back the trusted write or surface its failure") {
                     model.liveReady && !model.busy && requests().contains("live_apply_preferences")
@@ -255,7 +260,7 @@ import Foundation
                     let count = requests().count
                     model.refreshFromHost()
                     wait("duplicate readiness is a read only") { !model.busy && requests().count > count }
-                    precondition(requests().last == (accepted ? "live_state" : "live_state:readOnly"))
+                    precondition(requests().last == (accepted ? "live_state" : "live_observe"))
                     precondition(model.localMultiplier(.movementSpeed) == (accepted ? 1.75 : 1.0))
                     precondition(model.backendStatus.requiresTargetRestart == !accepted)
                 }
@@ -283,7 +288,7 @@ import Foundation
                 }
             }
             precondition(monitor.targetObservation.processIdentifier == 1234)
-            if !accepted && !lostRead {
+            if !accepted {
                 let before = requests()
                 precondition(model.unavailableReason(.status) == nil)
                 model.refreshFromHost()
@@ -295,7 +300,7 @@ import Foundation
                 model.launchActionFromHost?()
                 precondition(!model.busy && requests() == before)
             }
-            precondition(requests().filter { !$0.hasPrefix("live_state") }
+            precondition(actions()
                 == (lostRead ? ["live_launch"] : ["live_launch", "live_apply_preferences"]))
             context.beginTermination()
             var ended = false
@@ -304,7 +309,7 @@ import Foundation
             print("deadcells_live_lifecycle_fixture_ok")
             return
         }
-        if mode == "title-screen" {
+        if mode.hasPrefix("title-screen") {
             let title = home.appendingPathComponent("title-screen")
             try Data().write(to: title)
             model.quickRunProbe = .zero // The player stays on the title screen past the quick phase.
@@ -326,15 +331,23 @@ import Foundation
             try Data().write(to: title)
             model.refreshFromHost()
             wait("waiting before the process is refused") { model.live?.phase == .waiting && !model.busy }
-            try Data().write(to: home.appendingPathComponent("restart-required"))
+            // The worker answers with an unknown outcome when a command from before the App restarted is unresolved.
+            let unknown = mode == "title-screen-unknown"
+            let refusal = #"{"code": "\#(unknown ? "outcome_unknown" : "restart_required")", "#
+                + #""presentation": "deadcells.live.unknownOutcome", "earlierAction": \#(unknown)}"#
+            try Data(refusal.utf8).write(to: home.appendingPathComponent("refusal"), options: .atomic)
             wait("the refusal replaces the waiting status") {
-                !model.busy && model.hostCurrentIssues.first?.text.key == "deadcells.live.unknownOutcome"
+                !model.busy && !model.hostCurrentIssues.isEmpty && model.live == nil
             }
-            precondition(model.live == nil && model.statusTitle.key == "host.disconnected")
+            precondition(model.backendStatus.requiresTargetRestart == unknown)
+            precondition(model.hostCurrentIssues.map(\.id) == [unknown ? "deadcells.restartRequired" : "deadcells.runtime"],
+                         "one refusal shows as \(model.hostCurrentIssues.map(\.id))")
+            precondition(unknown || model.hostCurrentIssues.first?.text.key == "deadcells.live.unknownOutcome")
+            precondition(model.statusTitle.key == "host.disconnected")
             let refused = requests()
             RunLoop.current.run(until: Date().addingTimeInterval(1))
             precondition(requests() == refused, "a refused process was polled again")
-            precondition(refused.filter { $0 != "live_state" } == ["live_launch"])
+            precondition(actions() == ["live_launch"])
             context.beginTermination()
             var ended = false
             context.prepareForTermination { ended = true }
@@ -472,7 +485,7 @@ import Foundation
             precondition(!model.busy && requests() == before)
             model.refreshFromHost()
             wait("Refresh reads verified status without reopening mutations") {
-                !model.busy && model.gameSpeed == 0.5 && requests().last == "live_state:readOnly"
+                !model.busy && model.gameSpeed == 0.5 && requests().last == "live_observe"
             }
             precondition(model.connected && model.backendStatus.requiresTargetRestart)
             precondition(model.infiniteHealthEnabled && model.hostCurrentIssues.map(\.id).contains("deadcells.restartRequired"))
@@ -784,7 +797,7 @@ import Foundation
                 speedBinding.wrappedValue = nextSpeed
                 precondition(model.gameSpeed == disabledSpeed, "stale release changed the read-only speed")
                 checkReadOnlyAfterUnknown()
-                precondition(requests().dropFirst(beforeRelease.count).allSatisfy { $0 == "live_state:readOnly" }
+                precondition(requests().dropFirst(beforeRelease.count).allSatisfy { $0 == "live_observe" }
                                  && (try? Data(contentsOf: desiredSpeedLog)) == desiredBeforeRelease,
                              "old speed pointer release issued a mutation against a read-only target")
                 print("deadcells_speed_disabled_stale_drag_no_write_ok")
@@ -870,7 +883,7 @@ import Foundation
         default:
             expected = ["live_launch", "live_add_scroll"]
         }
-        precondition(requests().filter { !$0.hasPrefix("live_state") } == expected, "unexpected game mutations: \(requests())")
+        precondition(actions() == expected, "unexpected game mutations: \(requests())")
         print("deadcells_live_lifecycle_fixture_ok")
     }
 }

@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -54,12 +56,6 @@ def ci_plan(base: str, root: Path, *, macos: bool = False) -> dict:
         capture_output=True, text=True, check=True, timeout=25,
     )
     actual = json.loads(result.stdout)
-    if macos:
-        preview_lane = actual.pop("native_speed_preview_lane")
-        if not (root / "tests/native_speed_preview/fixture_scenarios.json").exists():
-            assert preview_lane == ""
-        else:
-            assert not preview_lane or preview_lane in [lane["name"] for lane in actual["macos_jobs"]]
     # Swift and Python wrap OS/Git exceptions differently; all routing fields
     # and reasons for successfully classified inputs must agree.
     if "could not be determined" in expected["reason"]:
@@ -869,15 +865,15 @@ def check_native_speed_preview_routing(root: Path) -> None:
         write(f"Modules/{game}/tests/test_model.py", '# mgt-test: macos\n')
     write("tests/test_core_model.py", "# mgt-test: macos\n")
     write("tests/native_speed_preview/fixture_scenarios.json", '[{"module":"alpha","worker":"test_peer.py"}]')
-    # Even if a reusable fixture is declared Linux-only, a preview dependency
-    # cannot be excluded from macOS's path plan by that platform header.
+    # Even a Linux-only reusable peer must trigger the independent preview
+    # when scenario metadata selects it.
     write("Modules/alpha/tests/test_peer.py", "pass\n")
     base = commit()
 
-    def plan(previous, *, full=False):
+    def plan(previous, *, full=False, mode="--native-preview-plan"):
         with patch.dict(os.environ, {"MGT_CI_FULL": "1" if full else "0"}):
             return json.loads(subprocess.check_output(
-                [ROUTER, "--base", previous, "--macos-plan", root, LEGACY_WEIGHTS], text=True,
+                [ROUTER, "--base", previous, mode, root, LEGACY_WEIGHTS], text=True,
             ))
 
     cases = [
@@ -896,6 +892,11 @@ def check_native_speed_preview_routing(root: Path) -> None:
         ("Tools/python_runtime.json", "{}", True),
         ("Tools/ci_prerequisites/python.sh", "#!/bin/bash\ntrue\n", True),
         ("Tools/BuildSupport/Signing.swift", "enum Signing {}", False),
+        ("Tools/CIRouting/PreviewInputs.swift", "struct Routing {}", True),
+        ("Tools/CIRouting/main.swift", "struct Plan {}", True),
+        ("Tools/ci_scope.sh", "#!/bin/bash\ntrue\n", True),
+        (".github/workflows/native-speed-preview.yml", "name: Native speed previews", True),
+        (".github/workflows/build2-macos.yml", "name: Build 2 macOS", False),
         ("tests/native_speed_preview/HostedSpeedPreview.swift", "struct Preview {}", True),
         ("docs/guide.md", "Documentation only", False),
     ]
@@ -903,14 +904,73 @@ def check_native_speed_preview_routing(root: Path) -> None:
         write(path, source)
         head = commit()
         route = plan(base)
-        lane = route["native_speed_preview_lane"]
-        assert bool(lane) == required, (path, route)
-        if required:
-            assert lane in [job["name"] for job in route["macos_jobs"]], (path, route)
+        assert route["run"] is required and set(route) == {"run", "reason"}, (path, route)
+        if path.startswith("tests/native_speed_preview/") or path == ".github/workflows/native-speed-preview.yml":
+            regular = plan(base, mode="--macos-plan")
+            assert not regular["run"] and not regular["app"] and regular["macos_jobs"] == [], (path, regular)
+        if path == "Modules/beta/frontend/Speed.swift":
+            assert plan(base, mode="--macos-plan")["scopes"] == ["beta"]
         base = head
-    full = plan(base, full=True)
-    assert full["native_speed_preview_lane"] in [job["name"] for job in full["macos_jobs"]]
+
+    # A mixed change still gives the normal lane its actual module owner,
+    # without forcing an additional Core lane to host the preview.
+    write("tests/native_speed_preview/HostedSpeedPreview.swift", "struct ChangedPreview {}")
+    write("Modules/beta/frontend/Speed.swift", "class ChangedSpeed {}")
+    head = commit()
+    assert plan(base)["run"]
+    regular = plan(base, mode="--macos-plan")
+    assert regular["scopes"] == ["beta"] and regular["diagnostics"] == ["beta"], regular
+
+    assert plan(head, full=True)["run"]
+    assert not plan(head)["run"]
+    assert plan("missing-base")["run"]
+    # Missing or malformed scenario metadata is not an unselected check.
+    write("tests/native_speed_preview/fixture_scenarios.json", "not-json")
+    malformed = commit()
+    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
+        args = [ROUTER, "--base", head, "--native-preview-plan", root, LEGACY_WEIGHTS]
+        assert subprocess.run(args, capture_output=True).returncode != 0
+        (root / "tests/native_speed_preview/fixture_scenarios.json").unlink()
+        commit()
+        args[2] = malformed
+        assert subprocess.run(args, capture_output=True).returncode != 0
     print("native_speed_preview_routing_ok")
+
+
+def check_native_preview_deployment(work: Path) -> None:
+    # Exercise the real native staging tools, not a hard-coded deployment
+    # constant or a macOS/Xcode build. This remains a Linux-side contract.
+    preview = REPO / "tests/native_speed_preview"
+    declarations = [
+        REPO / "Tools/BuildSupport" / f"{name}.swift"
+        for name in ("Manifest", "ModuleManifestContract", "MetadataJSON", "SupportedBuild")
+    ]
+    bindings, prepare = work / "bindings", work / "prepare"
+    subprocess.run([
+        "swiftc", *declarations, REPO / "Tools/BuildSupport/BuildManifest.swift",
+        *sorted((REPO / "Tools/BindingGenerator").glob("*.swift")), "-o", bindings,
+    ], check=True, timeout=120)
+    subprocess.run([
+        "swiftc", *declarations, REPO / "Tools/BuildSupport/BuildIO.swift",
+        preview / "prepare_workbench.swift", "-o", prepare,
+    ], check=True, timeout=120)
+    staged = work / "fixture"
+    staged.mkdir()
+    subprocess.run([prepare, REPO, staged, bindings], check=True, timeout=120)
+    subprocess.run(["swift", preview / "prepare_project.swift", staged, sys.executable], check=True, timeout=60)
+    scenarios = json.loads((preview / "fixture_scenarios.json").read_text())
+    floors = [json.loads((REPO / "app.json").read_text())["minimumMacOS"]]
+    floors.extend(json.loads((REPO / f"Modules/{row['module']}/module.json").read_text())["frontend"]["minimumMacOS"]
+                  for row in scenarios)
+    minimum = max(floors, key=lambda value: tuple(map(int, value.split("."))))
+    plist = plistlib.loads((staged / "WorkbenchPreview.app/Contents/Info.plist").read_bytes())
+    package = (staged / "staged-workbench/MacGamingTrainer/Package.swift").read_text()
+    project = (staged / "NativeSpeedPreview.xcodeproj/project.pbxproj").read_text()
+    assert plist["LSMinimumSystemVersion"] == minimum
+    assert f'.macOS("{minimum}")' in package
+    assert re.findall(r'MACOSX_DEPLOYMENT_TARGET = "([^"]+)"', project) == [minimum] * 3
+    assert "__MGT_PREVIEW_MINIMUM_MACOS__" not in project
+    print("native_preview_deployment_ok", minimum)
 
 
 # Keep the existing scenarios running and make both failures diagnosable if
@@ -929,6 +989,8 @@ else:
 with tempfile.TemporaryDirectory(prefix="mgt-native-preview-route-") as temporary:
     check_native_speed_preview_routing(Path(temporary))
 
+with tempfile.TemporaryDirectory(prefix="mgt-native-preview-deployment-") as temporary:
+    check_native_preview_deployment(Path(temporary))
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-test-receipts-") as temporary:
     check_test_receipts(Path(temporary))
@@ -974,13 +1036,10 @@ with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
         ["bash", repo_root / "Tools/ci_scope.sh", "--base", "HEAD", "--macos-plan"], text=True,
     )
     native = json.loads(native_plan)
-    lane = native.pop("native_speed_preview_lane")
-    if (repo_root / "tests/native_speed_preview/fixture_scenarios.json").exists():
-        assert lane in [job["name"] for job in native["macos_jobs"]]
-        expected_lane = min(native["macos_jobs"], key=lambda job: sum(
-            estimated_seconds(select_tests("macos", repo_root, scope=scope)) for scope in job["scopes"]
-        ))
-        assert lane == expected_lane["name"]
+    preview = json.loads(subprocess.check_output(
+        ["bash", repo_root / "Tools/ci_scope.sh", "--base", "HEAD", "--native-preview-plan"], text=True,
+    ))
+    assert preview["run"] is (repo_root / "tests/native_speed_preview/fixture_scenarios.json").exists()
     assert native == repo_plan
     assert len(repo_plan["macos_jobs"]) == 2
     assert sorted(s for job in repo_plan["macos_jobs"] for s in job["scopes"]) == sorted(repo_plan["scopes"])

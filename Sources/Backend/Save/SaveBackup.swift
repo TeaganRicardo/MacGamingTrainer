@@ -221,7 +221,13 @@ extension CoreSaveService {
 
     func deleteSnapshot(_ id: String) throws -> SaveObject {
         let directory = try inventoryFolder(id)
-        if let metadata = try? BackendFiles.json(SaveDirectory(root: directory).read("manifest.json")),
+        let manifest: Data?
+        do {
+            // A missing or damaged manifest can go; an unreadable one may be a newer version's.
+            manifest = try saveStat(directory.appendingPathComponent("manifest.json"))?.saveKind == S_IFREG
+                ? SaveDirectory(root: directory).read("manifest.json") : nil
+        } catch { throw SaveFailure.unreadable(SaveFailure.diagnostic(for: error)) }
+        if let manifest, let metadata = try? BackendFiles.json(manifest),
            let version = SaveSnapshot.newerVersion(metadata) {
             throw SaveFailure.newer("host.save.error.newerSnapshot", version)
         }
