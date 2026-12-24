@@ -34,6 +34,42 @@ final class ModuleResourceTests: XCTestCase {
         }
     }
 
+    func testStringTableSchemaAcceptsLegacyAndVersionOne() {
+        for header in ["", #""schemaVersion":1,"#, #""language":"en","#] {
+            let data = Data(("{" + header + #""entries":{"alpha.title":"Title"}}"#).utf8)
+            XCTAssertEqual(TrainerModuleStringTable.decodeTable(data), ["alpha.title": "Title"])
+        }
+    }
+
+    func testStringTableSchemaRejectsUnsupportedOrMalformedVersions() {
+        for version in ["0", "-1", "2", "2147483647", "1.5", "true", "false", "null", #""1""#, "[]", "{}"] {
+            let data = Data((#"{"schemaVersion":"# + version + #", "entries":{"alpha.title":"Title"}}"#).utf8)
+            XCTAssertNil(TrainerModuleStringTable.decodeTable(data), "Accepted schemaVersion \(version)")
+        }
+    }
+
+    func testStringTableSchemaRejectsMalformedEntries() {
+        for payload in [#"{"schemaVersion":1}"#, #"{"schemaVersion":1,"entries":null}"#,
+                        #"{"schemaVersion":1,"entries":[]}"#, #"{"schemaVersion":1,"entries":{"key":1}}"#,
+                        #"{"schemaVersion":1,"entries":{"key":null}}"#, "[]", "null", "not JSON"] {
+            XCTAssertNil(TrainerModuleStringTable.decodeTable(Data(payload.utf8)), payload)
+        }
+        XCTAssertEqual(TrainerModuleStringTable.decodeTable(Data(#"{"schemaVersion":1,"entries":{}}"#.utf8)), [:])
+    }
+
+    func testUnsupportedTableDoesNotLoadOrDisableOtherLanguages() throws {
+        try withResources { root in
+            let path = root.appendingPathComponent("Modules/alpha/alpha.en.json")
+            let newer = Data(#"{"schemaVersion":2,"entries":{"alpha.title":"Unsupported title"}}"#.utf8)
+            try newer.write(to: path)
+            let table = TrainerModuleStringTable(moduleID: "alpha", extraRoots: [root], environment: [:])
+            XCTAssertEqual(table.string("alpha.title", language: .en), "alpha.title")
+            XCTAssertEqual(table.string("alpha.title", language: .zhCN), "标题")
+            XCTAssertFalse(table.hasKey("alpha.title"))
+            XCTAssertEqual(try Data(contentsOf: path), newer)
+        }
+    }
+
     func testStringTablesResolveArgumentsWithoutReinterpretingPlaceholders() throws {
         try withResources { root in
             let table = TrainerModuleStringTable(

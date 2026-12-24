@@ -178,10 +178,31 @@ package struct TrainerModuleStringTable {
     }
 
     package static func decodeTable(_ data: Data) -> [String: String]? {
-        guard let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
+        try? JSONDecoder().decode(EncodedTable.self, from: data).entries
+    }
+
+    private struct EncodedTable: Decodable {
+        let entries: [String: String]
+
+        private enum CodingKeys: String, CodingKey {
+            case schemaVersion, entries
         }
-        return payload["entries"] as? [String: String]
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            // Existing module tables without a header are the original v1 format.
+            // An explicit version must be supported; null is not a legacy table.
+            if container.contains(.schemaVersion) {
+                let version = try container.decode(Int.self, forKey: .schemaVersion)
+                guard version == 1 else {
+                    throw DecodingError.dataCorruptedError(
+                        forKey: .schemaVersion, in: container,
+                        debugDescription: "Unsupported module localization schema version"
+                    )
+                }
+            }
+            entries = try container.decode([String: String].self, forKey: .entries)
+        }
     }
 
     package static func substitute(
