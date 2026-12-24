@@ -694,13 +694,15 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
                 )
                 run.assert_running()
 
-                # The same App in another folder uses the library already in the game.
+                # The same App in another folder uses the libraries already in the game.
                 moved = root / "moved-app"
                 shutil.copytree(manifest.parent, moved, ignore=lambda folder, names: [
                     name for name in names if Path(folder) == manifest.parent
                     and name not in {"native", "backend", manifest.name}])
                 again, _ = _bootstrap(signed_worker, moved / manifest.name, target_bin, run.pid, sock, req_id="ok-moved")
                 assert again.get("result") is True and again["state"] == CLEAN_STATE, again
+                loaded = subprocess.check_output(["lsof", "-a", "-d", "txt", "-Fn", "-p", str(run.pid)], text=True)
+                assert "libMGTCommandMailbox.dylib" in loaded and "/moved-app/" not in loaded, loaded
                 run.assert_running()
 
     # Two workers at once: one connects, and the other may be told to try again.
