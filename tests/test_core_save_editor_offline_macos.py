@@ -28,6 +28,8 @@ target = slots[0]
 workspace, baseline = "editor", "original"
 original, draft = 12, None
 attempts = 0
+recovery_attempts = 0
+damaged = {"rootId": "main", "relativePath": "Damaged.json"}
 
 
 def review():
@@ -48,7 +50,8 @@ for line in sys.stdin:
     reply = {"type": "result", "id": request["id"], "gameID": "offline",
              "protocolVersion": 6, "moduleProtocolVersion": 1, "ok": True}
     if command == "save_editor_inventory":
-        result = {"sources": slots, "targets": slots, "defaultSource": slots[0]}
+        result = {"sources": slots, "targets": slots, "defaultSource": slots[0],
+                  "recoveryTargets": [damaged], "sourceIssues": [dict(damaged, presentation="host.saveEditor.invalidResponse")]}
     elif command in ("save_editor_open", "save_editor_target"):
         gate = Path(__file__).with_name("hold-target")
         if command == "save_editor_target":
@@ -86,6 +89,20 @@ for line in sys.stdin:
             original, draft, baseline = draft, None, "verified"
             result = {"baselineGeneration": baseline, "applied": True, "verified": True,
                       "installedSHA256": "b" * 64, "target": target}
+    elif command == "save_editor_preview_recovery":
+        assert set(params) == {"source", "target", "language"}
+        assert params["source"] == slots[0] and params["target"] == damaged
+        result = {"confirmationId": f"recovery-{recovery_attempts}",
+                  "source": dict(slots[0], kind="currentFile"), "target": damaged,
+                  "sourceSHA256": "a" * 64, "targetSHA256": "b" * 64}
+    elif command == "save_editor_confirm_recovery":
+        assert set(params) == {"confirmationId", "language"}
+        assert params["confirmationId"] == f"recovery-{recovery_attempts}"
+        recovery_attempts += 1
+        result = {"recovered": True, "verified": True, "source": dict(slots[0], kind="currentFile"),
+                  "target": damaged, "sourceSHA256": "a" * 64, "targetSHA256": "b" * 64,
+                  "installedSHA256": "a" * 64 if recovery_attempts == 1 else "c" * 64,
+                  "previousSnapshotId": "pre-recovery"}
     elif command in ("hello", "save_editor_close"):
         result = {}
     else:
@@ -137,4 +154,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     pending = commands[first_apply - 1]
     assert pending["command"] == "save_editor_query" and pending["params"]["query"] == "old"
     assert [r["params"]["workspaceId"] for r in commands if r["command"] == "save_editor_close"] == ["editor"]
+    recovery = [r for r in commands if r["command"].startswith("save_editor_") and r["command"].endswith("_recovery")]
+    assert [r["command"] for r in recovery] == ["save_editor_preview_recovery", "save_editor_confirm_recovery"] * 2
+    assert [r["params"]["confirmationId"] for r in recovery if r["command"] == "save_editor_confirm_recovery"] == ["recovery-0", "recovery-1"]
     print("core_save_editor_offline_macos_ok")

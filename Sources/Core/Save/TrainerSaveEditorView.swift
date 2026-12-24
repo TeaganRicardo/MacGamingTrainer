@@ -3,6 +3,7 @@ import SwiftUI
 
 package struct TrainerSaveEditorView: View {
     @StateObject private var model: TrainerSaveEditorModel
+    @State private var showingRecovery = false
     private let titleKey: String
     private let domainIcons: [String: TrainerSemanticIcon]
 
@@ -42,6 +43,7 @@ package struct TrainerSaveEditorView: View {
             Divider()
             documentBar
             documentContext
+            TrainerSaveRecoveryBar(model: model, showingRecovery: $showingRecovery)
             TrainerSaveEditorFailureBanner(
                 failures: model.failures.keys.sorted().compactMap { model.failures[$0] }
             )
@@ -115,6 +117,13 @@ package struct TrainerSaveEditorView: View {
             Button(text("host.saveEditor.read"), role: .destructive, action: model.openSelection)
             Button(text("host.cancel"), role: .cancel) { model.selectedSourceID = loadedSourceID }
         }
+        .sheet(isPresented: $showingRecovery, onDismiss: {
+            model.resetRepairPlan()
+            if model.repairReceipt != nil { model.refreshInventory() }
+        }) {
+            TrainerSaveRecoveryView(model: model)
+                .background(closeConfirmation(presented: model.confirmingClose))
+        }
         .sheet(item: Binding(
             get: { model.editingRow },
             set: { next in
@@ -126,7 +135,7 @@ package struct TrainerSaveEditorView: View {
             TrainerSaveJSONSheet(model: model, row: row, workspace: model.workspaceID)
                 .background(closeConfirmation(presented: model.confirmingClose))
         }
-        .background(closeConfirmation(presented: model.confirmingClose && model.editingRow == nil))
+        .background(closeConfirmation(presented: model.confirmingClose && model.editingRow == nil && !showingRecovery))
     }
 
     private func closeConfirmation(presented: Bool) -> some View {

@@ -37,7 +37,6 @@ struct Hades2SaveEditorView: View {
     @State private var reviewing = false
     @State private var selectedEntityID: String?
     @State private var showingRecovery = false
-    @State private var advancedEditingEntry: Hades2SaveEditorEntry?
     @State private var retiredDraftsExpanded = false
 
     init(model: Hades2SaveEditorModel) {
@@ -94,7 +93,7 @@ struct Hades2SaveEditorView: View {
             }
             .padding(.horizontal, theme.rowHorizontalPadding)
             .padding(.vertical, theme.inlineRowVerticalPadding)
-            recoveryAvailability
+            TrainerSaveRecoveryBar(model: model, showingRecovery: $showingRecovery)
             Divider()
             TrainerSaveEditorFailureBanner(
                 failures: model.operationFailures.keys.sorted(by: { $0.rawValue < $1.rawValue }).compactMap { model.operationFailures[$0] }
@@ -153,7 +152,7 @@ struct Hades2SaveEditorView: View {
         .trainerSaveEditorWindow(protectsDrafts: true)
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.operationFailures)
         .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.queryFailure)
-        .sheet(item: $advancedEditingEntry) { entry in
+        .sheet(item: $model.advancedEditingEntry) { entry in
             Hades2SaveAdvancedValueView(model: model, entry: entry)
                 .modifier(SaveEditorDiscardAlert(model: model, enabled: true))
         }
@@ -161,10 +160,10 @@ struct Hades2SaveEditorView: View {
             model.resetRepairPlan()
             if model.repairReceipt != nil { model.refreshFiles() }
         }) {
-            Hades2SaveRecoveryView(model: model)
+            TrainerSaveRecoveryView(model: model)
                 .modifier(SaveEditorDiscardAlert(model: model, enabled: true))
         }
-        .modifier(SaveEditorDiscardAlert(model: model, enabled: advancedEditingEntry == nil && !showingRecovery))
+        .modifier(SaveEditorDiscardAlert(model: model, enabled: model.advancedEditingEntry == nil && !showingRecovery))
         .onAppear {
             model.open(language: localization.language)
         }
@@ -186,7 +185,7 @@ struct Hades2SaveEditorView: View {
         .onChange(of: model.baselineGeneration) { _, _ in
             reviewing = false
             selectedEntityID = nil
-            advancedEditingEntry = nil
+            model.advancedEditingEntry = nil
             retiredDraftsExpanded = false
         }
         .onChange(of: model.retiredDrafts.isEmpty) { _, empty in
@@ -250,41 +249,7 @@ struct Hades2SaveEditorView: View {
         }
     }
 
-    @ViewBuilder
-    private var recoveryAvailability: some View {
-        if !model.sourceIssues.isEmpty || !model.repairTargets.isEmpty || model.repairUnconfirmed {
-            HStack(spacing: theme.sectionSpacing) {
-                if !model.sourceIssues.isEmpty {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
-                            ForEach(model.sourceIssues) { issue in
-                                TrainerInlineNotice(color: theme.warning) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(issue.id).font(.caption.monospaced())
-                                        Text(localization.string(issue.presentation))
-                                            .font(.callout).fixedSize(horizontal: false, vertical: true)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxHeight: model.sourceIssues.count == 1 ? 60 : 120)
-                }
-                if !model.repairTargets.isEmpty || model.repairUnconfirmed {
-                    TrainerSecondaryActionButton(
-                        title: text("hades2.saveEditor.recovery.title"), enabled: !model.busy,
-                        widthRole: .sheet
-                    ) {
-                        model.beginRepair()
-                        showingRecovery = true
-                    }
-                }
-            }
-            .padding(.horizontal, theme.rowHorizontalPadding)
-            .padding(.bottom, theme.inlineRowVerticalPadding)
-        }
-    }
+
 
     private var sourceOptions: [TrainerSaveEditorDocumentOption] {
         var options = model.sourceFiles.map {
@@ -772,7 +737,7 @@ struct Hades2SaveEditorView: View {
 
     private func openAdvancedEditor(_ entry: Hades2SaveEditorEntry) {
         guard model.canUseEntry(entry) else { return }
-        advancedEditingEntry = entry
+        model.advancedEditingEntry = entry
     }
 
     private func browseButton(for entry: Hades2SaveEditorEntry, helpText: String? = nil) -> some View {

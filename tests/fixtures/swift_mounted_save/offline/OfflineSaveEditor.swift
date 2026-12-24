@@ -125,6 +125,12 @@ import SwiftUI
         edit(46)
         wait("Apply unavailable") { button()?.enabled == true }
         let draft = model.review
+        precondition(!model.canChooseRepair)
+        model.beginRepair()
+        model.selectRepairSource("main/Slot1.json")
+        model.selectRepairTarget("main/Damaged.json")
+        model.previewRepair(); model.confirmRepair()
+        precondition(model.repairSourceID.isEmpty && model.repairTargetID.isEmpty && !model.canPreviewRepair)
         // No actor yield: the reply can arrive only after Apply invalidates the query.
         model.search = "old"
         model.query()
@@ -160,6 +166,39 @@ import SwiftUI
                 && !model.canApply && button()?.enabled != true && shows("host.saveEditor.applied")
         }
         precondition(model.receipt?.target.id == "main/Slot1.json" && model.failures.isEmpty)
+        precondition(model.recoveryTargets.map(\.id) == ["main/Damaged.json"] && model.canChooseRepair)
+        // The actual Core sheet owns the workflow, including a verified receipt.
+        let recoveryTitle = localization.localized("host.saveEditor.recovery.title")
+        precondition(namedNativeControl(root, role: "AXButton", name: recoveryTitle)?.press() == true)
+        wait("Recovery sheet missing") { window.attachedSheet?.contentView != nil }
+        guard let sheet = window.attachedSheet?.contentView else { fatalError("Recovery sheet missing") }
+        model.selectRepairSource("main/Slot1.json")
+        precondition(!model.canPreviewRepair)
+        model.selectRepairTarget("main/Damaged.json")
+        model.confirmRepair() // Never send a write without a preview receipt.
+        precondition(model.canPreviewRepair)
+        model.previewRepair()
+        wait("Recovery preview") { !model.busy && model.repairPlan != nil }
+        model.confirmRepair()
+        wait("Verified recovery receipt") { !model.busy && model.repairReceipt?.previousSnapshotID == "pre-recovery" }
+        precondition(model.repairReceipt?.plan.sourceSHA256 == String(repeating: "a", count: 64))
+        wait("Recovery Done control") {
+            sheet.layoutSubtreeIfNeeded()
+            return namedNativeControl(sheet, role: "AXButton", name: localization.localized("host.done"))?.enabled == true
+        }
+        precondition(namedNativeControl(sheet, role: "AXButton", name: localization.localized("host.done"))?.press() == true)
+        wait("Receipt dismissed") { window.attachedSheet == nil && !model.busy }
+        model.beginRepair()
+        model.selectRepairSource("main/Slot1.json"); model.selectRepairTarget("main/Damaged.json")
+        model.previewRepair()
+        wait("Fresh recovery preview") { !model.busy && model.repairPlan != nil }
+        model.confirmRepair()
+        wait("Malformed receipt blocks replays") { !model.busy && model.repairUnconfirmed }
+        model.confirmRepair(); model.previewRepair()
+        precondition(model.repairReceipt == nil && !model.canPreviewRepair && !model.canApply)
+        model.acknowledgeRepairReview()
+        wait("Recovery acknowledged") { !model.busy && !model.repairUnconfirmed }
+        precondition(model.repairSourceID.isEmpty && model.repairTargetID.isEmpty)
         window.performClose(nil)
         wait("Workspace not released") { model.workspaceID == nil && !session.currentStatus.busy }
         session.stop()

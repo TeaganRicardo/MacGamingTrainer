@@ -269,7 +269,7 @@ struct HadesSaveFileIdentity: Decodable {
 }
 
 @MainActor
-final class HadesSaveEditorModel: ObservableObject {
+final class HadesSaveEditorModel: TrainerRecoverableSaveDocument {
     private struct Inventory: Decodable {
         let sources: [HadesSaveFile]; let targets: [HadesSaveFile]; let defaultSource: HadesSaveFileIdentity?
         let sourceIssues: [TrainerSaveSourceIssue]?
@@ -414,10 +414,17 @@ final class HadesSaveEditorModel: ObservableObject {
     static let pageSize = 40
     let client: TrainerStructuredSaveEditorClient
     let repairState: TrainerSaveRecoveryState
-    @Published var recovery = HadesSaveRecoveryDraft()
+    @Published var recovery = TrainerSaveRecoveryDraft()
     private var repairObserver: AnyCancellable?
-    var canWriteRecovery: Bool {
-        !busy && pendingExit == nil && !hasUnsavedWork && activeEdits.isEmpty && editingRow == nil
+    var recoverySources: [TrainerSaveRecoveryFile] {
+        sources.map { .init(rootID: $0.rootId, relativePath: $0.relativePath) }
+    }
+    var recoveryTargets: [TrainerSaveRecoveryFile] {
+        repairTargets.map { .init(rootID: $0.rootId, relativePath: $0.relativePath) }
+    }
+    func refreshRecoveryInventory() { refreshInventory() }
+    var hasPendingRecoveryEdits: Bool {
+        pendingExit != nil || hasUnsavedWork || !activeEdits.isEmpty || !failedDrafts.isEmpty || editingRow != nil
     }
     private var clientObserver: AnyCancellable?
     private(set) var language: TrainerPresentationLanguage = .en
@@ -592,7 +599,7 @@ final class HadesSaveEditorModel: ObservableObject {
     func searchChanged() {
         searchTask?.cancel(); client.invalidate(.query)
         let task = DispatchWorkItem { [weak self] in self?.query() }
-        searchTask = task; DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: task)
+        searchTask = task; DispatchQueue.main.asyncAfter(deadline: .now() + TrainerSaveEditorModel.searchDelay, execute: task)
     }
     /// Paging is a document operation: reject while a write or another query owns the view.
     private var canPage: Bool {
@@ -851,7 +858,7 @@ final class HadesSaveEditorModel: ObservableObject {
         review = .empty; activeEdits = []; failedDrafts = []
         draftOwners = [:]; textDrafts = [:]; retiredDrafts = []; knownEntryNames = [:]
         client.retireAndClose()
-        recovery = HadesSaveRecoveryDraft()
+        recovery = TrainerSaveRecoveryDraft()
     }
     private func decode<T: Decodable>(_ result: [String: Any], scope: String) -> T? {
         guard let decoded = TrainerStructuredSaveEditorClient.decode(T.self, from: result) else {

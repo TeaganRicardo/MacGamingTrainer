@@ -40,7 +40,7 @@ struct HadesSaveEditorView: View {
             headerBar
             Divider()
             sourceBar
-            recoveryAvailability
+            TrainerSaveRecoveryBar(model: model, showingRecovery: $showingRecovery)
             TrainerSaveEditorFailureBanner(
                 failures: model.failures.keys.sorted().compactMap { model.failures[$0] }
             )
@@ -118,7 +118,7 @@ struct HadesSaveEditorView: View {
             model.resetRepairPlan()
             if model.recovery.receipt != nil { model.refreshInventory() }
         }) {
-            HadesSaveRecoveryView(model: model)
+            TrainerSaveRecoveryView(model: model)
                 .modifier(HadesSaveDiscardAlert(model: model, enabled: true))
         }
         .sheet(item: Binding(
@@ -138,40 +138,6 @@ struct HadesSaveEditorView: View {
         .modifier(HadesSaveDiscardAlert(model: model, enabled: model.editingRow == nil && !showingRecovery))
     }
 
-    @ViewBuilder
-    private var recoveryAvailability: some View {
-        if !model.sourceIssues.isEmpty || !model.repairTargets.isEmpty || model.repairUnconfirmed {
-            HStack(spacing: theme.sectionSpacing) {
-                if !model.sourceIssues.isEmpty {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
-                            ForEach(model.sourceIssues) { issue in
-                                TrainerInlineNotice(color: theme.warning) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(issue.id).font(.caption.monospaced())
-                                        Text(localization.string(issue.presentation))
-                                            .font(.callout).fixedSize(horizontal: false, vertical: true)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxHeight: model.sourceIssues.count == 1 ? 60 : 120)
-                }
-                if !model.repairTargets.isEmpty || model.repairUnconfirmed {
-                    TrainerSecondaryActionButton(
-                        title: text("hades.saveEditor.recovery.title"), enabled: !model.busy, widthRole: .sheet
-                    ) {
-                        model.beginRepair()
-                        showingRecovery = true
-                    }
-                }
-            }
-            .padding(.horizontal, theme.rowHorizontalPadding)
-            .padding(.bottom, theme.inlineRowVerticalPadding)
-        }
-    }
 
     private var loadedSourceID: String { model.source?.id ?? "" }
 

@@ -980,30 +980,30 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
                 model.selectRepairSource("main/Profile1.sav")
                 check(!model.canPreviewRepair, "one selection was enough to preview")
                 model.selectRepairTarget("main/Profile3.sav")
-                press("hades.saveEditor.recovery.preview", in: sheet)
+                press("host.saveEditor.recovery.preview", in: sheet)
                 wait("recovery preview loaded") { !model.busy && model.repairPlan != nil }
             }
             let (model, recoveryWindow) = openRecovery("hades-slot-recovery")
             check(model.workspaceID == nil, "damaged inventory unexpectedly opened a workspace")
-            press("hades.saveEditor.recovery.title", in: recoveryWindow.contentView!)
+            press("host.saveEditor.recovery.title", in: recoveryWindow.contentView!)
             let surface = sheet(recoveryWindow)
             prepare(model, in: surface)
             check(model.repairPlan?.sourceSHA256 == String(repeating: "a", count: 64), "source digest not pinned")
-            press("hades.saveEditor.recovery.confirm", in: surface)
+            press("host.saveEditor.recovery.confirm", in: surface)
             wait("recovery receipt visible") { !model.busy && model.recovery.receipt != nil }
             surface.layoutSubtreeIfNeeded(); pump()
             check(model.recovery.receipt?.previousSnapshotID == "pre-restore-1"
-                  && namedNativeControl(surface, role: "AXStaticText", name: text("hades.saveEditor.recovery.wholeSetRestore")) != nil,
+                  && namedNativeControl(surface, role: "AXStaticText", name: text("host.saveEditor.recovery.wholeSetRestore")) != nil,
                   "recovery omitted the whole-set backup scope")
             press("host.done", in: surface)
             wait("receipt sheet dismissed") { recoveryWindow.attachedSheet == nil && !model.busy }
 
             let malformed = worker.deletingPathExtension().appendingPathExtension("recovery-malformed")
             FileManager.default.createFile(atPath: malformed.path, contents: Data())
-            press("hades.saveEditor.recovery.title", in: recoveryWindow.contentView!)
+            press("host.saveEditor.recovery.title", in: recoveryWindow.contentView!)
             let next = sheet(recoveryWindow)
             prepare(model, in: next)
-            press("hades.saveEditor.recovery.confirm", in: next)
+            press("host.saveEditor.recovery.confirm", in: next)
             wait("unverified receipt surface") { !model.busy && model.repairUnconfirmed }
             let confirmCount = commands(at: commandLog).filter { $0["command"] as? String == "save_editor_confirm_recovery" }.count
             model.confirmRepair()
@@ -1013,8 +1013,8 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
             recoveryWindow.performClose(nil); pump()
             let (reopened, reopenedWindow) = openRecovery("hades-slot-recovery-reopened")
             check(reopened.repairUnconfirmed && !reopened.canPreviewRepair, "closing cleared unknown recovery")
-            press("hades.saveEditor.recovery.title", in: reopenedWindow.contentView!)
-            press("hades.saveEditor.recovery.acknowledgeReview", in: sheet(reopenedWindow))
+            press("host.saveEditor.recovery.title", in: reopenedWindow.contentView!)
+            press("host.saveEditor.recovery.acknowledgeReview", in: sheet(reopenedWindow))
             wait("explicit review acknowledged") { !reopened.busy && !reopened.repairUnconfirmed }
             check(!reopened.canPreviewRepair && reopened.recovery.sourceID.isEmpty && reopened.recovery.targetID.isEmpty,
                   "acknowledgment reused old recovery selections")

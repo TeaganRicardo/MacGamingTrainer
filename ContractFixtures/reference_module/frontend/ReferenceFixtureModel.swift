@@ -61,6 +61,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     var profilesPresented = false
     var diagnosticsPresented = false
 
+    private let saveRecovery = TrainerSaveRecoveryState()
     private let services: TrainerModuleServices
     @ObservationIgnored private var statusObserver: UUID?
     private var shortcuts: ReferenceFixtureShortcutStore
@@ -75,6 +76,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
         TrainerSaveEditorModel.makeWindow(
             session: backendSession,
             snapshotID: snapshotID,
+            repairState: saveRecovery,
             titleKey: "referenceFixture.saveEditor.title"
         )
     }
