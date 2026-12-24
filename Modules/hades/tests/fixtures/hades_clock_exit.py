@@ -100,7 +100,9 @@ def check_clock_exit(host, launcher, worker, module):
             trace.unlink()
             retries = [connect, status, reward, dict(reward, id="new")]
             rows = invoke(home, host, retries)
-            assert rows[0]["error"]["code"] == "restart_required", rows[0]
+            # The Host fences the game again on an unknown answer, but not as Connect's own result.
+            assert rows[0]["error"]["code"] == code, rows[0]
+            assert rows[0]["error"].get("earlierAction", False) == (outcome == "unknown"), rows[0]
             assert rows[1]["result"]["recovery"]["outcome"] == outcome, rows[1]
             assert all(row["error"]["code"] == "not_connected" for row in rows[2:])
             assert marker.read_bytes() == before and not trace.exists()

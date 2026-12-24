@@ -30,7 +30,7 @@ func read<T: Decodable>(_ path: String) throws -> T {
 }
 let config: ProductConfig = try read("app.json")
 let environment = ProcessInfo.processInfo.environment
-let selection = environment["MGT_SWIFTPM_MODULES"]?.components(separatedBy: ",")
+let selection = environment["MGT_SWIFTPM_MODULES"].map { $0.isEmpty ? [] : $0.components(separatedBy: ",") }
 // An indexed packaging selection names an installed module. The same ID without
 // packaging inputs still selects the built-in portable Reference test slice.
 let portableReference = selection == ["reference_fixture"] && environment["MGT_SWIFTPM_SOURCES"] == nil
@@ -97,7 +97,7 @@ targets.append(.systemLibrary(name: native, path: "Native/LinuxWorker"))
 // Only the frontend needs AppKit. The portable build exercises the production
 // Host process and the same JSON/file-channel implementation on both platforms.
 #if os(macOS)
-let buildApp = !games.isEmpty
+let buildApp = !portableReference && !offlineModuleTests
 #else
 let buildApp = false
 #endif

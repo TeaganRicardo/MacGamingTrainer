@@ -1,0 +1,277 @@
+import Foundation
+
+enum SelectedWorkerCommand: String, CaseIterable {
+    case disableAll, disconnect, setFeature, setGameSpeed, setLock, setMultiplier, setValue, status
+    case setItemCount, waterCrops, ripenCrops, breedFish
+}
+struct WorkerFailure: Error {
+    let code: String
+    init(_ code: String, _ presentation: String) { self.code = code }
+    static func invalid(_ detail: String) -> Self { Self("invalid_request", detail) }
+}
+enum DaveLive { static let unavailable = WorkerFailure.invalid("unavailable") }
+
+import XCTest
+
+final class FixtureContracts: XCTestCase {
+    func testPreferencesAndSnapshot() async throws {
+        try await MainActor.run {
+
+            let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_SETTINGS"])
+            let url = URL(fileURLWithPath: path)
+            let legacy = VersionedDocumentStore(path: url, versions: 1...1)
+            let previous = VersionedDocumentStore(path: url, versions: 1...2)
+            let store = VersionedDocumentStore(path: url, versions: 1...3)
+            let empty = DavePreferences()
+            let oldNames = ["ammo", "autoHarpoon", "damage", "freezeFish", "infiniteBattery", "infiniteDrones",
+                            "infiniteItems", "infiniteTraps", "oxygen", "perfectCatch", "stealth", "weightless"]
+            try legacy.save(["desired": oldNames, "desiredSpeed": Float(1.6)])
+            let original = try Data(contentsOf: url)
+            let first = try DavePreferences.load(store, trainer: "first")
+            let untouched = try Data(contentsOf: url)
+            XCTAssertTrue(first == empty && original == untouched)
+            // The previous version had an owner but no gain rates. Keep its settings, and
+            // write nothing until the next change.
+            try previous.save(["trainer": "first", "desired": ["ammo", "weightless"], "desiredSpeed": Float(1.6)])
+            let second = try Data(contentsOf: url)
+            let migrated = try DavePreferences.load(store, trainer: "first")
+            XCTAssertTrue(migrated.switches == ["ammo", "weightless"] && migrated.speed == Float(1.6))
+            XCTAssertTrue(migrated.rates == ["moneyMultiplier": 2, "itemMultiplier": 2])
+            let unread = try Data(contentsOf: url)
+            XCTAssertTrue(unread == second)
+            let stranger = try DavePreferences.load(store, trainer: "second")
+            XCTAssertTrue(stranger == empty)
+            let armed = try first.setting(.setFeature, ["feature": "perfectCatch", "enabled": true])!
+            let freezing = try armed.setting(.setFeature, ["feature": "freezeFish", "enabled": true])!
+            let speed = try freezing.setting(.setGameSpeed, ["value": 1.6])!
+            let amount = try speed.setting(.setValue, ["field": "gold", "value": 888])
+            let lock = try speed.setting(.setLock, ["field": "gold", "locked": true])
+            XCTAssertTrue(amount == nil && lock == nil)
+            let gain = try speed.setting(.setMultiplier, ["feature": "itemMultiplier", "value": 2.5])!
+            XCTAssertTrue(gain.rates == ["moneyMultiplier": 2, "itemMultiplier": 2.5] && gain.switches == speed.switches)
+            for value: Any in [0.99, 100.01, true, "2", NSNull()] {
+                XCTAssertTrue((try? gain.setting(.setMultiplier, ["feature": "itemMultiplier", "value": value])) == nil)
+            }
+            XCTAssertTrue((try? gain.setting(.setMultiplier, ["feature": "perfectCatch", "value": 2])) == nil)
+            try gain.save(store, trainer: "first")
+            let kept = try DavePreferences.load(store, trainer: "first")
+            XCTAssertTrue(kept == gain)
+            let complete = try XCTUnwrap(store.load()).document
+            for rates: Any in [["moneyMultiplier": 2], ["moneyMultiplier": 2, "itemMultiplier": 0.5], 2] {
+                var damaged = complete
+                damaged["desiredRates"] = rates
+                try store.save(damaged)
+                XCTAssertTrue((try? DavePreferences.load(store, trainer: "first")) == nil)
+            }
+            try speed.save(store, trainer: "first")
+            let resumed = try DavePreferences.load(store, trainer: "first")
+            let fresh = try DavePreferences.load(store, trainer: "second")
+            XCTAssertTrue(speed == resumed && resumed.switches == ["perfectCatch", "freezeFish"])
+            XCTAssertTrue(resumed.speed == Float(1.6) && fresh == empty)
+            let reset = try resumed.setting(.disableAll, [:])!
+            try reset.save(store, trainer: "first")
+            let afterQuit = try DavePreferences.load(store, trainer: "first")
+            XCTAssertTrue(afterQuit == empty)
+
+            let future = VersionedDocumentStore(path: url, versions: 1...4)
+            try future.save(["desired": oldNames, "desiredSpeed": Float(2)])
+            let before = try Data(contentsOf: url)
+            do { _ = try DavePreferences.load(store, trainer: "first"); XCTFail("accepted future version") }
+            catch BackendStorageError.unsupportedVersion(4) {}
+            do { try empty.save(store, trainer: "second"); XCTFail("overwrote future version") }
+            catch BackendStorageError.unsupportedVersion(4) {}
+            let after = try Data(contentsOf: url)
+            XCTAssertTrue(after == before)
+
+            // Exercise the 32-bit feature mask and the boundary between outcome counters
+            // and the amount slots. Unavailable controls cannot report completed work.
+            let read = DaveLive.Packet()
+            let mask = DaveLive.features["perfectCatch"]! | DaveLive.features["freezeFish"]!
+            var observation: [UInt32] = read.echo + [1, mask, mask, 0, 4099, 0, 1, 1, 0, 0, 0, 0, mask, 2, 6]
+            observation += [Float(1).bitPattern, Float(1).bitPattern, 0, 0]
+            let metrics = observation.count, gold = metrics + 12, gameSpeed = metrics + 10
+            XCTAssertTrue(metrics == 25)
+            observation += Array(repeating: 0, count: 30)
+            observation[metrics] = Float(54).bitPattern
+            observation[metrics + 1] = Float(120).bitPattern
+            observation[gold] = Float(4305).bitPattern
+            let snap = try DaveLive.Snapshot(observation, request: read)
+            XCTAssertTrue(snap.frozenFish == 2 && snap.removedStops == 6)
+            XCTAssertTrue(snap.values["gold"] == 4305 && snap.values["oxygenLevel"] == 54)
+            let current = try DaveLive.packet(.setValue, ["field": "gold", "value": 538, "generation": 1], observed: snap)
+            XCTAssertTrue(current.value == 538)
+            let currentLock = try DaveLive.packet(.setLock, ["field": "gold", "locked": true, "generation": 1], observed: snap)
+            XCTAssertTrue(currentLock.enabled)
+            for generation: Any in [0, 2, -1, 1.25, true, "1", NSNull(), UInt64(UInt32.max) + 1] {
+                for command in [SelectedWorkerCommand.setValue, .setLock] {
+                    var params: [String: Any] = ["field": "gold", "generation": generation]
+                    if command == .setLock { params["locked"] = true } else { params["value"] = 538 }
+                    do {
+                        _ = try DaveLive.packet(command, params, observed: snap)
+                        XCTFail("accepted a stale or malformed scene edit")
+                    } catch let error as WorkerFailure {
+                        let stale = (generation as? Int).map { $0 == 0 || $0 == 2 } ?? false
+                        XCTAssertTrue(error.code == (stale ? "not_ready" : "invalid_request"))
+                    }
+                }
+            }
+            XCTAssertTrue((try? DaveLive.packet(.setValue, ["field": "gold", "value": 538], observed: snap)) == nil)
+            // A story lock defers only the new speed. The previous rate cannot serve
+            // as confirmation of the plan, even if it had been active before the lock.
+            let plan = DaveLive.settingsPacket(speed)
+            var clock = plan.echo + observation.dropFirst(plan.echo.count)
+            let pending = try DaveLive.Snapshot(clock, request: plan)
+            XCTAssertTrue(pending.active == mask && pending.values["gameSpeed"] == nil && pending.values["gold"] == 4305)
+            clock[7] |= DaveLive.features["gameSpeed"]!
+            clock[8] = clock[7]
+            clock[10] |= 1 << 10
+            clock[gameSpeed] = Float(2).bitPattern
+            XCTAssertTrue((try? DaveLive.Snapshot(clock, request: plan)) == nil)
+            clock[gameSpeed] = plan.value.bitPattern
+            let applied = try DaveLive.Snapshot(clock, request: plan)
+            XCTAssertTrue(applied.values["gameSpeed"] == speed.speed)
+            for (index, invalid) in [(0, UInt32(0xd8)), (4, 1), (19, 2049), (8, 0), (13, 2), (21, Float(2).bitPattern), (22, 0)] {
+                var bad = observation
+                bad[index] = invalid
+                XCTAssertTrue((try? DaveLive.Snapshot(bad, request: read)) == nil)
+            }
+            var thawed = observation
+            thawed[8] = DaveLive.features["perfectCatch"]!
+            thawed[19] = 0
+            let afterRelease = try DaveLive.Snapshot(thawed, request: read)
+            XCTAssertTrue(afterRelease.frozenFish == 0 && afterRelease.removedStops == 6)
+            thawed[8] = 0
+            thawed[19] = 1
+            XCTAssertTrue((try? DaveLive.Snapshot(thawed, request: read)) == nil)
+
+            // A running rate must be the requested one. Without a scene only the shared
+            // rules and the save's own actions can be reported.
+            let both = try gain.setting(.setFeature, ["feature": "itemMultiplier", "enabled": true])!
+            let rates = DaveLive.settingsPacket(both)
+            XCTAssertTrue(rates.first == Float(2).bitPattern && rates.second == Float(2.5).bitPattern)
+            let scaled = DaveLive.features["itemMultiplier"]!
+            let storage = DaveLive.actions["storage"]!
+            var loading: [UInt32] = rates.echo + [1, scaled | storage, scaled, 0, 0, 0, 3, 0, 0, 0, 0, 0, mask | scaled, 0, 0]
+            loading += [Float(1).bitPattern, Float(2.5).bitPattern, 0, 0]
+            loading += Array(repeating: 0, count: 30)
+            let gains = try DaveLive.Snapshot(loading, request: rates)
+            XCTAssertTrue(gains.rates == ["itemMultiplier": 2.5] && gains.values.isEmpty)
+            for (index, invalid) in [(22, Float(2).bitPattern), (7, mask | scaled), (8, scaled | storage)] {
+                var bad = loading
+                bad[index] = invalid
+                XCTAssertTrue((try? DaveLive.Snapshot(bad, request: rates)) == nil)
+            }
+
+            let shells: [String: Any] = ["store": "inventory", "item": 1015001, "count": 40, "generation": 1]
+            let order = try DaveLive.packet(.setItemCount, shells, observed: snap)
+            XCTAssertTrue(order.action == 0x0800_0001 && order.first == 1015001 && order.second == 40)
+            let refusedItems: [(String, Any)] = [("store", "crew"), ("item", 0), ("item", 1.5), ("count", -1), ("count", 10000), ("count", true),
+                                                ("generation", 0), ("generation", 2), ("generation", NSNull())]
+            for (key, invalid) in refusedItems {
+                var bad = shells
+                bad[key] = invalid
+                XCTAssertTrue((try? DaveLive.packet(.setItemCount, bad, observed: snap)) == nil)
+            }
+            let jobs = try [SelectedWorkerCommand.waterCrops, .ripenCrops, .breedFish].map { try DaveLive.packet($0, [:], observed: snap).action }
+            XCTAssertTrue(jobs == [0x1000_0001, 0x1000_0002, 0x1000_0003])
+            let owned = try DaveLive.ItemCounts([0xda, 0x0400_0000, 0b10011, 2, 0, 1023001, 12, 1, 1015001, 99])
+            XCTAssertTrue(owned.stores == ["ingredients": ["1023001": 12], "inventory": ["1015001": 99], "jungleItems": [:]])
+            let brokenCounts: [[UInt32]] = [
+                [0xda, 0x0400_0000, 1, 2, 0, 1023001, 12], [0xda, 0x0400_0000, 1, 1, 1, 1015001, 9],
+                [0xda, 0x0400_0000, 1, 1, 0, 1023001, 0], [0xda, 0x0400_0000, 32, 0], [0xda, 0, 1, 0],
+                [0xda, 0x0400_0000, 1, 2, 0, 1023001, 12, 0, 1023001, 3], [0xda, 0x0400_0000, 1, 1, 0, 0, 3]
+            ]
+            for bad in brokenCounts { XCTAssertTrue((try? DaveLive.ItemCounts(bad)) == nil) }
+
+        }
+    }
+
+    func testCSceneReceiptProjection() async throws {
+        try await MainActor.run {
+
+            // Verify the actual C policy receipts through the production Swift decoder.
+            // These values come from the in-memory scene, including a stale refusal.
+            let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_RECEIPTS"])
+            let stream = try String(contentsOfFile: path, encoding: .utf8)
+            let replies = try stream.split(separator: "\n").map { try JSONDecoder().decode([UInt32].self, from: Data($0.utf8)) }
+            let isCount = { (words: [UInt32]) in words.dropFirst().first == DaveLive.Packet.counts.action }
+            let receipts = try replies.filter { !isCount($0) }.map { words -> (request: DaveLive.Packet, frame: DaveLive.Snapshot) in
+                let echo = Array(words.prefix(6))
+                guard echo.count == 6 else { throw WorkerFailure.invalid("C fixture did not echo the request") }
+                let request = DaveLive.Packet(action: echo[1], enabled: echo[2] == 1, value: Float(bitPattern: echo[3]),
+                                              first: echo[4], second: echo[5])
+                return (request, try DaveLive.Snapshot(words, request: request))
+            }
+            let frames = receipts.map(\.frame)
+            // A later worker proves a lost command with the checks of a live reply, and only
+            // for a command that sends this kind of packet.
+            let settings: Set<SelectedWorkerCommand> = [.setFeature, .setGameSpeed, .setMultiplier]
+            var kinds = Set<Set<SelectedWorkerCommand>>()
+            for (request, frame) in receipts {
+                var words = try XCTUnwrap(replies.first { $0.starts(with: request.echo) && $0[12] == UInt32(frame.generation) })
+                func prove(_ command: SelectedWorkerCommand) throws -> [String: Any]? {
+                    DaveLive.Snapshot.provenRetainedReceipt(try JSONEncoder().encode(words), method: command.rawValue,
+                                                            requestID: "lost", sequence: 4)
+                }
+                let kind: Set<SelectedWorkerCommand>
+                switch request.action {
+                case 16: kind = [.disableAll, .disconnect]
+                case 0x1000_0001: kind = [.waterCrops]
+                case 0x1000_0002: kind = [.ripenCrops]
+                case 0x1000_0003: kind = [.breedFish]
+                case let action where action >> 31 == 1: kind = [.setValue]
+                case let action where action >> 30 == 1: kind = [.setLock]
+                case let action where action >> 29 == 1: kind = settings
+                case let action where action >> 27 == 1: kind = [.setItemCount]
+                default: kind = []
+                }
+                kinds.insert(kind)
+                for command in SelectedWorkerCommand.allCases {
+                    let record = try prove(command)
+                    XCTAssertTrue((record != nil) == kind.contains(command), "\(command) \(request)")
+                    guard let record else { continue }
+                    XCTAssertTrue(record["accepted"] is Bool && record["generation"] as? Int == Int(frame.generation))
+                    XCTAssertTrue(record["requestId"] as? String == "lost" && record["method"] as? String == command.rawValue)
+                }
+                words[words.count - 1] = Float.nan.bitPattern
+                for command in kind { let record = try prove(command); XCTAssertTrue(record == nil) }
+            }
+            XCTAssertTrue(kinds.isSuperset(of: [settings, [.setValue], [.setLock], [.setItemCount], [.ripenCrops], [.breedFish],
+                                                [.disableAll, .disconnect]]))
+            XCTAssertTrue(Set(frames.map(\.region)) == [0, 1, 2, 3])
+            let counted = try replies.filter(isCount).map { try DaveLive.ItemCounts($0).stores }
+            XCTAssertTrue(counted == [["ingredients": ["1023001": 12], "inventory": ["1015001": 99], "jungleItems": [:]]])
+            // The stack limit, the refusals and the finished harvest arrive as reported.
+            let stock = receipts.filter { $0.request.action == 0x0800_0001 }.map(\.frame)
+            XCTAssertTrue(stock.map(\.accepted) == [true, true, false, false])
+            XCTAssertTrue(stock.prefix(3).map(\.results) == [[4, 40], [40, 99], [99, 99]])
+            let farm = receipts.filter { $0.request.action >> 28 == 1 }.map(\.frame)
+            XCTAssertTrue(farm.map(\.accepted) == [true, false] && farm[0].results[0] == 6)
+            let noConsume = try XCTUnwrap(DaveLive.features["noMaterialConsume"])
+            let sharedRules = ["moneyMultiplier", "itemMultiplier", "fishFarmIgnoreDensity"].reduce(UInt32.zero) { $0 | DaveLive.features[$1]! }
+            let running = frames.filter { $0.rates == ["moneyMultiplier": 2, "itemMultiplier": 3.5] }
+            XCTAssertTrue(running.map(\.region) == [0, 1, 3])
+            // This scene cannot offer Keep Materials. It was requested but never shows as running.
+            XCTAssertTrue(running.allSatisfy { $0.active & sharedRules == sharedRules && ($0.active | $0.available) & noConsume == 0 })
+            XCTAssertTrue(frames.contains { $0.rates == ["moneyMultiplier": 100] })
+            let staleEdits = receipts.filter { !$0.frame.accepted && $0.request.action >= 0x4000_0000 }
+            XCTAssertTrue(staleEdits.map { $0.frame.values["gold"] } == [3])
+            XCTAssertTrue(frames.filter { $0.region == 0 }.allSatisfy { $0.active & ~sharedRules == 0 && $0.values.isEmpty && $0.locked.isEmpty })
+            let refilled = try XCTUnwrap(frames.first { $0.values["drones"] == 3 })
+            let drones = try XCTUnwrap(DaveLive.features["infiniteDrones"])
+            XCTAssertTrue(refilled.active & drones != 0)
+            let service = try XCTUnwrap(frames.first { $0.region == 2 })
+            let customers = try XCTUnwrap(DaveLive.features["patientCustomers"])
+            XCTAssertTrue(service.active & customers != 0)
+            let wasabi = try XCTUnwrap(DaveLive.features["infiniteWasabi"])
+            XCTAssertTrue(frames.contains { $0.values["wasabi"] == 0 && $0.available & wasabi != 0 && $0.active & wasabi == 0 })
+            XCTAssertTrue(frames.contains { $0.values["wasabi"] == 20 && $0.active & wasabi != 0 })
+            XCTAssertTrue(service.values["stamina"] == 0.5 && service.values["oxygenLevel"] == nil)
+            XCTAssertTrue(service.generation != refilled.generation && service.locked.isEmpty)
+            let loading = try XCTUnwrap(frames.first { $0.region == 0 })
+            XCTAssertTrue((try? DaveLive.packet(.setLock, ["field": "gold", "locked": true,
+                "generation": loading.generation], observed: loading)) == nil)
+            print("dave_scene_receipts_ok", frames.count)
+        }
+    }
+}

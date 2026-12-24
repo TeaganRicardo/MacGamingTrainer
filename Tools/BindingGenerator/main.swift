@@ -136,7 +136,6 @@ func catalog(_ manifests: [[String: Any]]) throws -> String {
     return header + "import SwiftUI\nimport TrainerCore\n" + imports + """
     @MainActor
     enum TrainerGameCatalog {
-        static let descriptors: [GameModuleDescriptor] = [\(names.map { $0 + ".descriptor" }.joined(separator: ", "))]
         static func makeContexts() -> [AnyTrainerGameContext] {
             [
     \(contexts)

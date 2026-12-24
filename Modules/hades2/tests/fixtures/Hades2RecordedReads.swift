@@ -113,6 +113,7 @@ extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
     func now(journal: RuntimeRecoveryJournal) -> ContinuousClock.Instant {
         if transcript.connect == "lateDeferred" && events.last == "observe" ||
            transcript.connect == "latePing" && events.last == "ping" ||
+           transcript.connect == "lateStatus" && events.last == "status:0" ||
            (transcript.connect == "lateACK" || transcript.connect == "latePage") && events.last == "ack" ||
            transcript.connect == "lateConfirm" && events.last == "status:0" &&
            (try? journal.read()?.requests.last?.outcome) == .confirmed {

@@ -89,9 +89,10 @@ final class OccurrenceAdapter: WorkerAdapter {
                     return receipt
                 }
             ).sceneReply()
-            // Whatever this worker accepts, a later one must be able to prove.
-            precondition(HadesColdConnect.provenRetainedReceipt(last!.bytes, method: command, requestID: last!.id,
-                                                                pid: owner.pid) != nil)
+            // What this worker accepts for a provable command, a later one must be able to prove.
+            let proven = HadesColdConnect.provenRetainedReceipt(last!.bytes, method: command, requestID: last!.id,
+                                                                pid: owner.pid) != nil
+            precondition(proven == HadesRoomEffect.provable.contains(SelectedWorkerCommand(rawValue: command)!))
             return result
         }
         return connection.observed!.sceneReply()
@@ -141,7 +142,10 @@ enum Occurrence {
                 let retry = try fixtureRoute(WorkerRouter(adapter: replacement), ["id": "new-owner-check", "command": "connect"])
                 let error = try BackendFiles.json(retry)["error"] as! [String: Any]
                 let after = try Data(contentsOf: adapter.journal.path)
-                precondition(error["code"] as? String == "restart_required" && replacement.trace.isEmpty && after == saved)
+                let unknown = try replacement.journal.read()!.requests[0].outcome == .unknown
+                precondition(error["code"] as? String == (unknown ? "outcome_unknown" : "restart_required"))
+                precondition(error["earlierAction"] as? Bool ?? false == unknown)
+                precondition(replacement.trace.isEmpty && after == saved)
             }
             print(String(decoding: try JSONSerialization.data(withJSONObject: ["case": name, "trace": adapter.trace]),
                          as: UTF8.self))

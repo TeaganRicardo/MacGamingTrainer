@@ -35,26 +35,7 @@ def portable_numeric():
     verify_readback_inventory(MODULE, values=dave - {"gameSpeed"}, resources=gains | {"item[store,id]"})
     with tempfile.TemporaryDirectory(prefix="mgt-dave-numeric-") as temp:
         directory = Path(temp)
-        main = directory / "DaveNumericTests.swift"
-        main.write_text("""
-            import Foundation
-            import XCTest
-
-            final class FixtureContracts: XCTestCase {
-                func testNumericMatrix() throws {
-                    let env = ProcessInfo.processInfo.environment
-                    try DaveNumericFixture.verify(matrixPath: XCTUnwrap(env["MGT_XCTEST_MATRIX"]))
-                    do {
-                        try DaveNumericFixture.verify(matrixPath: XCTUnwrap(env["MGT_XCTEST_MISSING"]))
-                        XCTFail("missing battery row went unnoticed")
-                    } catch PercentMatrixMismatch.inventory("dave_the_diver", let ids) where ids == ["battery"] {}
-                    do {
-                        try DaveNumericFixture.verify(matrixPath: XCTUnwrap(env["MGT_XCTEST_WRONG"]))
-                        XCTFail("wrong battery unit went unnoticed")
-                    } catch PercentMatrixMismatch.encoding("dave_the_diver.battery") {}
-                }
-            }
-        """)
+        main = MODULE / "tests/fixtures/DaveNumericTests.swift"
         matrix = MATRIX.read_text().splitlines(keepends=True)
         battery = next(row for row in matrix if row.startswith("dave_the_diver\tworkbench\tbattery\t"))
         missing = directory / "missing.tsv"
