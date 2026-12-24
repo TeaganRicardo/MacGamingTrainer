@@ -1118,9 +1118,32 @@ private func checkLifecycleEvents(args: [String]) throws {
     session.send("gap", operation: "gap", requiresTrustedTarget: false, completion: { gapDone = $0 })
     guard waitUntil(waitBudget, { gapDone != nil }), gapDone == false,
           signals.count == 4, applied.count == 1 else { fail("discontinuous lifecycle sequence granted readiness") }
+    // That ended the Worker. The recovered one observes the same target
+    // without waiting for a business request.
+    guard waitUntil(waitBudget, { signals.count == 5 && source.canObserveLifecycle == true }), signals.last == .runtimeReset else {
+        fail("a recovered Worker did not observe the subscribed target")
+    }
+    var pingDone: Bool?
+    session.send("ping", operation: "ping", requiresTrustedTarget: false, completion: { pingDone = $0 })
+    guard waitUntil(waitBudget, { pingDone != nil }), pingDone == true, !session.currentStatus.busy else {
+        fail("a recovered Worker did not accept the next request")
+    }
     source.stop()
     session.stop()
     _ = waitUntil(waitBudget, { !session.isStarted })
+
+    let unsubscribed = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+        executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"], forceKillDelay: 0.1)))
+    try unsubscribed.start(descriptor: GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6,
+        expectedModuleProtocolVersion: 5), backendScriptURL: URL(fileURLWithPath: args[2]),
+        applyPayload: { _ in }, resetGameState: {}, log: { _ in })
+    unsubscribed.send("crash", operation: "crash", requiresTrustedTarget: false)
+    guard waitUntil(waitBudget, { unsubscribed.currentStatus.notice == "host.backend.notice.recovered" }) else {
+        fail("the Worker without a subscription did not recover")
+    }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    unsubscribed.stop()
+    _ = waitUntil(waitBudget, { !unsubscribed.isStarted })
     print("backend_lifecycle_event_admission_ok")
 }
 

@@ -106,7 +106,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             partial_line="App.Reset Start", remaining_lines="\nLua interface destroyed\nDone with boot load\nMainMenuScreen.sjson\nWorld::Begin()\nend of postLoadTask\n",
             signals=("runtimeReset", "bootReady", "mainMenu", "roomTransitionStarted", "roomLoaded"),
             unfinished_scene=("initialLoading",), ready_lines="Done with boot load\nMainMenuScreen.sjson\n",
-            ready_signals=("initialMenu", "bootReady"), stale_scene=("initialMenu",), reset_line="App.Reset Start\n"))
+            ready_signals=("initialMenu", "bootReady"), stale_scene=("initialMenu",), reset_line="App.Reset Start\n",
+            resumed_signals=("bootReady", "mainMenu")))
     for label, worker, module in (
         ("checkout", binary, fixture),
         ("moved-package", moved / "Contents/Helpers/hades-worker", packaged / "Modules/hades/module.json"),

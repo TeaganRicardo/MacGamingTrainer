@@ -573,7 +573,12 @@ package final class TrainerBackendSession {
     /// reset events retire runtime observations without changing this subscription.
     func configureLogLifecycle(running: Bool, pid: Int32?, event: @escaping (BackendLifecycleSignal) -> Void,
                                availability: @escaping (Bool?) -> Void) {
-        logLifecycle = .init(request: .init(subscription: UUID(), running: running, pid: pid),
+        // The PID lets a Worker recover what this process already logged. One
+        // that replaced a running process may still share that process's log,
+        // so withhold its PID, also from later Workers: only new lines count.
+        let previous = logLifecycle?.request
+        let replaced = running && previous?.running == true && previous?.pid != pid
+        logLifecycle = .init(request: .init(subscription: UUID(), running: running, pid: replaced ? nil : pid),
                              event: event, availability: availability)
         availability(nil)
         if client.isRunning { sendLogLifecycleObservation() }
@@ -590,8 +595,11 @@ package final class TrainerBackendSession {
     private func sendLogLifecycleObservation() {
         guard let observation = logLifecycle, !terminationRequested else { return }
         if client.supportsLifecycleEvents == false { observation.availability(false); return }
-        do { try client.writeLifecycleObservation(observation.request) }
-        catch {
+        do {
+            try client.writeLifecycleObservation(observation.request)
+            // A recovered Worker may get no request that would greet it.
+            client.greet()
+        } catch {
             configuration?.log("Failed to update private Worker lifecycle observation.")
             observation.availability(false)
         }

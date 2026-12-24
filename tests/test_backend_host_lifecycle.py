@@ -158,6 +158,8 @@ LIFECYCLE_WORKER = r'''
 import json, os, sys, time
 from pathlib import Path
 sideband = Path(os.environ['MGT_JSONL_SESSION_V1']) / 'lifecycle-v1.json'
+def record(text):
+    with Path(__file__).with_name('commands.log').open('a') as log: log.write(text + '\n')
 identity = dict(protocolVersion=6, moduleProtocolVersion=5, gameID='test')
 def emit(row):
     print(json.dumps(row), flush=True)
@@ -168,9 +170,12 @@ def reply(req, body):
 for raw in sys.stdin:
     req=json.loads(raw)
     command=req['command']
+    ticket=json.loads(sideband.read_bytes()) if sideband.exists() else None
+    record(command + (f" pid={ticket.get('pid')}" if ticket else ''))
     if command == 'hello':
-        first=json.loads(sideband.read_bytes())['subscription']
+        if ticket: first=new=ticket['subscription']
         reply(req, dict(backendVersion='fixture', hostProtocolVersion=6, game={'id':'test'}, lifecycleEventsVersion=1))
+        if not ticket: continue
         event(first, 1, 'observationAvailable')
         event(first, 2, 'runtimeReset')
     elif command == 'held':
@@ -187,6 +192,8 @@ for raw in sys.stdin:
         event(new, 2, 'runtimeReady') # Duplicate sequence, never admitted.
         event(new, 3, 'runtimeReady')
         reply(req, {'business': True})
+    elif command == 'crash': sys.exit(7)
+    elif command == 'ping': reply(req, {'business': True})
     elif command == 'gap':
         event(new, 5, 'bootReady') # Skipped a possible reset.
         reply(req, {'business': False})
@@ -240,6 +247,12 @@ class BackendHostLifecycle(unittest.TestCase):
             worker = Path(root) / "worker.py"
             worker.write_text(LIFECYCLE_WORKER, encoding="utf-8")
             self.run_case(["lifecycle-events", self.python, worker], "backend_lifecycle_event_admission_ok")
+            # A recovered Worker with a subscription gets a greeting of its own
+            # and nothing sent before; one without a subscription gets nothing.
+            # The process that replaced a running one never has its PID sent.
+            self.assertEqual((Path(root) / "commands.log").read_text().splitlines(), [
+                "hello pid=42", "held pid=42", "gap pid=None", "hello pid=None", "ping pid=None",
+                "hello", "crash"])
 
     def test_target_ownership_across_hosts(self):
         with tempfile.TemporaryDirectory(prefix="mgt-host-lease-") as directory:

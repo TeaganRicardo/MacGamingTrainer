@@ -264,6 +264,24 @@ final class BackendClient {
         }, completion: { ok in completion(ok && greetingAccepted) })
     }
 
+    /// A Worker observes its target only once greeted. Greet one that has no
+    /// request waiting to do so; nothing else is sent.
+    func greet() {
+        guard process.isRunning, !terminalFailureReported, !greetingVerified,
+              current == nil, queue.isEmpty, !deliveringReply else { return }
+        dispatch(internalGreeting(awaitingGreeting: nil))
+    }
+
+    private func internalGreeting(awaitingGreeting: (() -> Void)?) -> Request {
+        var hello = Request(id: UUID().uuidString, admittedAt: BackendOperationProfile.now(),
+            command: "hello", body: .typed(BackendTypedParameters(BackendHello.Parameters())),
+            operation: "hello", operationArguments: [], coalesceKey: nil, announceSuccess: false,
+            timeout: 6, canDispatch: nil, started: nil, awaitingGreeting: awaitingGreeting,
+            reply: nil, failed: nil, completion: nil)
+        hello.internalGreeting = true
+        return hello
+    }
+
     func stop() {
         let activeID = current?.id
         let failure = reportInterruptedRequest()
@@ -304,6 +322,8 @@ final class BackendClient {
             return
         }
         queue.append(request)
+        // The first request behind a greeting sent alone owns its admission.
+        if queue.count == 1 && current?.internalGreeting == true { request.awaitingGreeting?() }
         onLog?("queued \(request.command) · \(request.id)")
     }
 
@@ -339,13 +359,7 @@ final class BackendClient {
         // explicit hello goes through the same validation below.
         if !greetingVerified && request.command != "hello" {
             queue.insert(request, at: 0)
-            var hello = Request(id: UUID().uuidString, admittedAt: BackendOperationProfile.now(),
-                command: "hello", body: .typed(BackendTypedParameters(BackendHello.Parameters())),
-                operation: "hello", operationArguments: [], coalesceKey: nil, announceSuccess: false,
-                timeout: 6, canDispatch: nil, started: nil, awaitingGreeting: request.awaitingGreeting,
-                reply: nil, failed: nil, completion: nil)
-            hello.internalGreeting = true
-            dispatch(hello)
+            dispatch(internalGreeting(awaitingGreeting: request.awaitingGreeting))
             return
         }
         BackendOperationProfile.emit("host.request_queue", id: request.id, command: request.command,

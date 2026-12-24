@@ -1,6 +1,7 @@
 """Real selected-Worker lifecycle wire contract over disposable fixture logs."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 from dataclasses import dataclass
 import os
@@ -26,6 +27,7 @@ class LifecycleScenario:
     ready_signals: tuple[str, ...]
     stale_scene: tuple[str, ...]
     reset_line: str
+    resumed_signals: tuple[str, ...]
     prefix_before_activation: str = ""
     suffix_after_activation: str = ""
     shutdown_lines: str = ""
@@ -47,11 +49,10 @@ def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path, 
         env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), MGT_JSONL_SESSION_V1=str(ipc))
         event_fields = {"type", "gameID", "protocolVersion", "moduleProtocolVersion", "subscription", "sequence", "signal"}
 
-        def target(running: bool, pid: int | None = None) -> str:
+        def target(running: bool, pid: int | None = os.getpid()) -> str:
             ticket = str(uuid.uuid4()).upper()
             staging = ipc / ".target-fixture"
-            staging.write_text(json.dumps({"subscription": ticket, "running": running,
-                                           "pid": (pid if pid is not None else os.getpid()) if running else None}))
+            staging.write_text(json.dumps({"subscription": ticket, "running": running, "pid": pid if running else None}))
             staging.chmod(0o600)
             staging.replace(ipc / "lifecycle-v1.json")
             return ticket
@@ -76,6 +77,19 @@ def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path, 
             proc.stdin.flush()
             row = read(proc.stdout, "hello")
             assert row["id"] == "hello" and row["ok"] and row["result"]["lifecycleEventsVersion"] == 1, row
+
+        @contextmanager
+        def started(before_greeting=lambda proc: None):
+            with subprocess.Popen([worker, manifest, "--game", game], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, env=env, bufsize=0) as proc:
+                try:
+                    before_greeting(proc)
+                    greet(proc)
+                    yield proc.stdout
+                finally:
+                    proc.stdin.close()
+                    proc.wait(timeout=5)
+                assert proc.returncode == 0, proc.stderr.read().decode(errors="replace")
 
         idle = target(False)
         with subprocess.Popen([worker, manifest, "--game", game], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -180,4 +194,55 @@ def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path, 
                     proc.stdin.close()
                     proc.wait(timeout=5)
                 assert proc.returncode == 0, proc.stderr.read().decode(errors="replace")
+        check_reused_log(log, scenario, target, started, event, quiet, append)
+
+        # The folder a running Worker holds open may no longer be at its path.
+        def move_folder(proc):
+            proc.stdin.write(b'{"id":"early","command":"unknown.command","params":{}}\n')
+            assert read(proc.stdout, "early refusal")["ok"] is False
+            ipc.rename(ipc.with_name("moved"))
+        ticket = target(False)
+        with started(move_folder) as stream:
+            event(stream, ticket, 1, "observationAvailable")
         print(f"{game}_worker_lifecycle_wire_ok")
+
+
+def check_reused_log(log, scenario, target, started, event, quiet, append) -> None:
+    """The games keep one log file and truncate it at launch. A Worker that
+    starts while the game runs may use only what this launch wrote."""
+    def expect(stream, ticket, signals, first=1):
+        for seq, signal in enumerate(signals, first):
+            event(stream, ticket, seq, signal)
+        quiet(stream)
+
+    with log.open("r+b") as stream:
+        stream.truncate(0)
+    append(scenario.reset_line + scenario.ready_lines)
+    time.sleep(0.05)
+    with subprocess.Popen(["/bin/sleep", "60"]) as launched:
+        try:
+            # Before the truncation the file still says the last session was ready.
+            ticket = target(True, launched.pid)
+            with started() as stream:
+                expect(stream, ticket, ("observationAvailable", *scenario.stale_scene))
+            # A replaced process can still write after the new one started. The
+            # Host then withholds the PID.
+            append("unrelated teardown text\n")
+            ticket = target(True, None)
+            with started() as stream:
+                expect(stream, ticket, ("observationAvailable", *scenario.stale_scene))
+                with log.open("r+b") as rewritten:
+                    rewritten.truncate(0)
+                append(scenario.reset_line)
+                expect(stream, ticket, ("runtimeReset",), 2 + len(scenario.stale_scene))
+            # The Worker restarts during the load, then again after it.
+            ticket = target(True, launched.pid)
+            with started() as stream:
+                expect(stream, ticket, ("observationAvailable", *scenario.unfinished_scene))
+                append(scenario.ready_lines)
+                expect(stream, ticket, scenario.resumed_signals, 2 + len(scenario.unfinished_scene))
+            ticket = target(True, launched.pid)
+            with started() as stream:
+                expect(stream, ticket, ("observationAvailable", *scenario.ready_signals))
+        finally:
+            launched.kill()

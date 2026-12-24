@@ -473,10 +473,12 @@ final class BackendLogTail<Event: Sendable> {
         }
     }
 
-    /// The first Worker may start only after a target's launch. Its latest
-    /// complete log lines are usable as readiness evidence only when the log
-    /// was created during the same kernel process lifetime. An old, appended,
-    /// truncated or unverified file is never a launch receipt. Bound this
+    /// A Worker may start after its target. The lines already in the log are
+    /// readiness evidence only when this process wrote them. The games reuse
+    /// one file and truncate it at launch, so its last write, not its creation,
+    /// must follow the process start: until the truncation, the last write is
+    /// the previous process's. The Host sends no PID for a process that replaced
+    /// a running one, whose last writes could follow that start. Bound this
     /// recovery read; the live tailer retains its ordinary cursor afterwards.
     private struct LifetimeSnapshot {
         let identity: UInt64?
@@ -504,7 +506,7 @@ final class BackendLogTail<Event: Sendable> {
             } catch { return nil }
         }
         guard let start = processStart(), let before = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let birth = before[.creationDate] as? Date, birth >= start,
+              let written = before[.modificationDate] as? Date, written >= start,
               let size = (before[.size] as? NSNumber)?.uint64Value, size <= 2 * 1024 * 1024,
               let identity = (before[.systemFileNumber] as? NSNumber)?.uint64Value,
               let data = prefix(Int(size)),

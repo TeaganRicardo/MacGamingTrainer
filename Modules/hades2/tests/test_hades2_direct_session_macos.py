@@ -444,6 +444,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             partial_line="App.Reset Start", remaining_lines="\nLua interface destroyed\nFinished loadScreen onExit\nLoading package: MainMenu.pkg\n",
             signals=("runtimeReset", "runtimeReady", "mainMenu"), unfinished_scene=(), ready_lines="Finished loadScreen onExit\n",
             ready_signals=("runtimeReady",), stale_scene=(), reset_line="App.Reset Start\n",
+            resumed_signals=("runtimeReady",),
             prefix_before_activation="App.Reset Start\n", suffix_after_activation="Finished loadScreen onExit\n",
             shutdown_lines="App.Reset Start\nShutting down\nFinished loadScreen onExit\n", shutdown_completion="Finished loadScreen onExit\n"))
     home = Path(str(cfg["home"]))

@@ -663,6 +663,10 @@ final class BackendFileChannel: Sendable {
 
     deinit { close(descriptor) }
 
+    /// The folder this channel already holds open. Opening it by path again
+    /// could fail or find another folder. The caller closes the result.
+    func duplicateDescriptor() -> Int32 { fcntl(descriptor, F_DUPFD_CLOEXEC, 0) }
+
     static func failure(_ message: String) -> NSError {
         BackendDiagnostic.fixedError(message, domain: "BackendProcess", code: 1)
     }

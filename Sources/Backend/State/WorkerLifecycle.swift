@@ -74,7 +74,7 @@ final class WorkerLifecycleMonitor {
     func start() {
         queue.sync {
             guard source == nil else { return }
-            let fd = open(channel.directory.path, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW)
+            let fd = channel.duplicateDescriptor()
             guard fd >= 0 else { return }
             let next = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
                 eventMask: [.write, .rename, .delete], queue: queue)
