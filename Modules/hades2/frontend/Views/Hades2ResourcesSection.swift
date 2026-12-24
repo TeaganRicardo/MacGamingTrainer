@@ -50,7 +50,8 @@ struct Hades2ResourcesSection: View {
                 TrainerShortcutBadgeSlot(text: model.shortcutText(.matureGarden))
             } actionButton: {
                 TrainerSecondaryActionButton(title: text("hades2.garden.matureNow"),
-                    enabled: model.canMatureGarden(for: .presentation)) {
+                    enabled: model.canMatureGarden(for: .presentation),
+                    accessibilityLabel: text("hades2.garden.title") + ", " + text("hades2.garden.matureNow")) {
                     _ = model.matureGarden()
                 }
                 .help(text(model.canMatureGarden(for: .presentation) ? "hades2.garden.help" : "hades2.garden.unavailable"))

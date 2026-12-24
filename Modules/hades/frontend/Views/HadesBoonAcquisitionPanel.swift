@@ -183,7 +183,8 @@ struct HadesBoonAcquisitionPanel: View {
                 title: text("hades.acquire"),
                 enabled: model.acquisitionUnavailableReason(.chaos, for: .presentation) == nil,
                 widthRole: .compactRow,
-                helpText: model.acquisitionUnavailableReason(.chaos, for: .presentation).map { localization.string($0) }
+                helpText: model.acquisitionUnavailableReason(.chaos, for: .presentation).map { localization.string($0) },
+                accessibilityLabel: text("hades.chaosBlessing") + ", " + text("hades.chaosCurse") + ", " + text("hades.acquire")
             ) {
                 _ = model.acquireSelectedChaosPair()
             }
@@ -249,7 +250,9 @@ struct HadesBoonAcquisitionPanel: View {
                 title: text("hades.acquire"),
                 enabled: selected != nil && model.acquisitionUnavailableReason(.exact, for: .presentation) == nil,
                 widthRole: .compactRow,
-                helpText: model.acquisitionUnavailableReason(.exact, for: .presentation).map { localization.string($0) }
+                helpText: model.acquisitionUnavailableReason(.exact, for: .presentation).map { localization.string($0) },
+                accessibilityLabel: (selected?.name(language: localization.language.rawValue) ?? text("hades.catalog"))
+                    + ", " + text("hades.acquire")
             ) {
                 _ = model.acquireSelectedTrait()
             }

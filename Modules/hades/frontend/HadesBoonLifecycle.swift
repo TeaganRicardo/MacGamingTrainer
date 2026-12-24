@@ -51,7 +51,8 @@ struct HadesEffectLifecycleControls: View {
                         title: text("hades.apply"),
                         enabled: canApplyUses,
                         widthRole: .compactRow,
-                        helpText: unavailableHelp
+                        helpText: unavailableHelp,
+                        accessibilityLabel: text("hades.remainingUses") + ", " + text("hades.apply")
                     ) {
                         guard let value = Int(uses.text), (0...1000).contains(value) else {
                             model.rejectInvalidValue()
@@ -70,7 +71,9 @@ struct HadesEffectLifecycleControls: View {
                     title: text("hades.refreshEffect"),
                     enabled: model.canMutate,
                     widthRole: .compactRow,
-                    helpText: unavailableHelp
+                    helpText: unavailableHelp,
+                    accessibilityLabel: model.workbenchDisplay.traitName(trait.name, catalog: model.boons.catalog, language: localization.language)
+                        + ", " + text("hades.refreshEffect")
                 ) {
                     model.refreshTrait(trait)
                 }
@@ -81,7 +84,9 @@ struct HadesEffectLifecycleControls: View {
                     title: text(trait.blessing == nil ? "hades.expireEffect" : "hades.activateBlessing"),
                     enabled: model.canMutate && trait.canRemove,
                     widthRole: .compactRow,
-                    helpText: unavailableHelp
+                    helpText: unavailableHelp,
+                    accessibilityLabel: model.workbenchDisplay.traitName(trait.name, catalog: model.boons.catalog, language: localization.language)
+                        + ", " + text(trait.blessing == nil ? "hades.expireEffect" : "hades.activateBlessing")
                 ) {
                     model.expireTrait(trait)
                 }
