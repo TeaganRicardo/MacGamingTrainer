@@ -41,6 +41,10 @@ package struct TrainerPercentField: Sendable {
         self.reset = reset
     }
 
+    package func speedShortcutTarget(_ value: Double, decreasing: Bool) -> Double {
+        offset(value, by: decreasing ? -10 : 10)
+    }
+
     package static let gameSpeed = Self(.relativeScale, encodedAs: .factor, basis: "normal game time",
                                         percent: 0...1000, reset: 100)
     package static let wholeGameSpeed = Self(.relativeScale, encodedAs: .factor, basis: "normal game time",

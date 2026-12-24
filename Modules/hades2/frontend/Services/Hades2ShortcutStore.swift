@@ -92,7 +92,6 @@ struct Hades2ShortcutStore {
     }
 
     static func defaultLayout() -> [ShortcutAction: HotkeyChord] {
-        let modifiers = HotkeyChord.controlModifier | HotkeyChord.optionModifier
         let actions = Hades2WorkbenchCatalog.orderedShortcutActions
         // Keep the retired acquisition slots empty by default, not registered.
         let slotOrder = actions.flatMap { action in
@@ -101,8 +100,8 @@ struct Hades2ShortcutStore {
         let layout = TrainerHotkeyLayout.defaultLayout(
             orderedActions: slotOrder,
             dedicated: [
-                ShortcutAction.decreaseGameSpeed.rawValue: HotkeyChord(keyCode: 27, modifiers: modifiers, keyLabel: "−"),
-                ShortcutAction.increaseGameSpeed.rawValue: HotkeyChord(keyCode: 24, modifiers: modifiers, keyLabel: "+"),
+                ShortcutAction.decreaseGameSpeed.rawValue: TrainerHotkeyLayout.decreaseSpeedChord,
+                ShortcutAction.increaseGameSpeed.rawValue: TrainerHotkeyLayout.increaseSpeedChord,
                 ShortcutAction.disableAll.rawValue: TrainerHotkeyLayout.disableAllChord,
             ]
         )

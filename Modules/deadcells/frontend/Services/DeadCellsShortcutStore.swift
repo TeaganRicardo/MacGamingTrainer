@@ -64,12 +64,11 @@ struct DeadCellsShortcutStore {
         + [.decreaseGameSpeed, .increaseGameSpeed] + run.map { DeadCellsShortcutAction(rawValue: $0)! } + [.disableAll]
 
     private static let defaultsByID: [String: HotkeyChord] = {
-        let modifiers = HotkeyChord.controlModifier | HotkeyChord.optionModifier
         return TrainerHotkeyLayout.defaultLayout(
             orderedActions: common + run,
             dedicated: [
-                DeadCellsShortcutAction.decreaseGameSpeed.rawValue: HotkeyChord(keyCode: 27, modifiers: modifiers, keyLabel: "−"),
-                DeadCellsShortcutAction.increaseGameSpeed.rawValue: HotkeyChord(keyCode: 24, modifiers: modifiers, keyLabel: "+"),
+                DeadCellsShortcutAction.decreaseGameSpeed.rawValue: TrainerHotkeyLayout.decreaseSpeedChord,
+                DeadCellsShortcutAction.increaseGameSpeed.rawValue: TrainerHotkeyLayout.increaseSpeedChord,
                 DeadCellsShortcutAction.disableAll.rawValue: TrainerHotkeyLayout.disableAllChord,
             ]
         )

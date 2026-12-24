@@ -25,6 +25,12 @@ struct DaveWorkbenchFixture {
         }
         precondition(registered && game.displayName == "DAVE THE DIVER")
         precondition(model.editorText(.gameSpeed) == "100" && model.observedText(.gameSpeed).isEmpty && model.observedText(.gold).isEmpty)
+        var refused: Bool?
+        let blocked = model.valueReason(.gameSpeed)
+        model.performShortcut("increaseGameSpeed", speedReceipt: { refused = $0 })
+        precondition(blocked != nil && refused == false && services.feedback.notice?.text == blocked)
+        precondition(model.desiredSpeed == 1)
+        services.feedback.clearNotice()
         try session.start(descriptor: game, backendScriptURL: home.appendingPathComponent("worker.py"),
                           applyPayload: model.applyBackendPayload, resetGameState: {}, log: { print($0) })
         wait("Fixture did not become ready") { model.canRefreshFromHost && !session.currentStatus.busy }
@@ -105,12 +111,19 @@ struct DaveWorkbenchFixture {
         commit(.gold, "598")
         commit(.gameSpeed, "112.5%")
         wait("Speed acknowledgement") { model.desiredSpeed == 1.125 && !session.currentStatus.busy }
-        model.performShortcut("increaseGameSpeed")
+        precondition(model.heldSpeedShortcut(.increaseGameSpeed) != nil
+            && model.heldSpeedShortcut(.decreaseGameSpeed) != nil && model.heldSpeedShortcut(.ammo) == nil)
+        var speedReceipt: Bool?
+        model.performShortcut("increaseGameSpeed", speedReceipt: { speedReceipt = $0 })
+        precondition(speedReceipt == nil, "a queued speed target is not a Worker receipt")
         model.performShortcut("increaseGameSpeed")
         precondition(model.editorText(.gameSpeed) == "132.5")
         model.performShortcut("decreaseGameSpeed")
         precondition(model.editorText(.gameSpeed) == "122.5" && !model.active.contains("gameSpeed"))
         wait("Speed shortcut") { model.editorText(.gameSpeed) == "122.5" && !session.currentStatus.busy }
+        precondition(speedReceipt == true)
+        precondition(model.services.feedback.notice?.text == TrainerTextToken(key: "host.hotkeys.speedTarget",
+            arguments: ["122.5%"]))
         commit(.gameSpeed, "")
         wait("Clear speed") { model.desiredSpeed == 1 && !session.currentStatus.busy }
         model.toggleLock(.gold)

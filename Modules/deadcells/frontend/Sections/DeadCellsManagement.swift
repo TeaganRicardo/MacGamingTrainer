@@ -173,7 +173,7 @@ extension DeadCellsModel {
     }
 
     private func speedShortcutTarget(_ action: DeadCellsShortcutAction) -> Double {
-        TrainerPercentField.wholeGameSpeed.offset(gameSpeed, by: action == .decreaseGameSpeed ? -10 : 10)
+        TrainerPercentField.wholeGameSpeed.speedShortcutTarget(gameSpeed, decreasing: action == .decreaseGameSpeed)
     }
 
     func performShortcut(_ rawValue: String, speedReceipt: ((Bool) -> Void)? = nil) {
@@ -181,10 +181,21 @@ extension DeadCellsModel {
             speedReceipt?(false)
             return
         }
+        let reason: TrainerTextToken? = switch action {
+        case .infiniteHealth, .increaseGameSpeed, .decreaseGameSpeed: desiredUnavailableReason
+        case .disableAll: disableAllUnavailableReason
+        case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .activateTeleporters,
+             .refreshShop, .teleportToExit, .restockShop: runActionUnavailableReason(rawValue)
+        default: liveToggleUnavailableReason(rawValue)
+        }
+        guard services.admitShortcut(rawValue, unavailable: reason) else {
+            speedReceipt?(false)
+            return
+        }
+        let feedback = services.shortcutCompletion(liveReady ? .completed : .deferred)
         switch action {
         case .infiniteHealth:
-            guard desiredUnavailableReason == nil else { return }
-            setInfiniteHealth(!infiniteHealthEnabled)
+            setInfiniteHealth(!infiniteHealthEnabled, completion: feedback)
         case .decreaseGameSpeed, .increaseGameSpeed:
             if !setGameSpeed(speedShortcutTarget(action), reply: { [weak self] receipt in
                 guard let self, receipt.success, self.backendSession.acceptsCurrentReply(receipt),
@@ -192,15 +203,21 @@ extension DeadCellsModel {
                       let speed = TrainerPercentField.wholeGameSpeed.receiptFactor(desired["gameSpeed"]) else { return }
                 self.feedbackCenter.present("deadcells.shortcut.speedTarget",
                     arguments: [TrainerPercentField.wholeGameSpeed.display(speed)], tone: .success)
-            }, completion: speedReceipt) { speedReceipt?(false) }
+            }, completion: { success in
+                feedback(success)
+                speedReceipt?(success)
+            }) {
+                feedback(false)
+                speedReceipt?(false)
+            }
         case .disableAll:
-            disableAll()
+            disableAll(completion: feedback)
         case .invincibility, .infiniteFlasks, .noMalaise, .unlimitedJumps, .revealHidden, .freeMovement, .ignoreDoorConditions, .noSkillCooldowns, .noKnockback,
              .oneHitKills, .invisible, .rapidFire, .infiniteGold, .infiniteCells, .infiniteAmmo:
-            toggleLiveFeature(action.rawValue)
+            toggleLiveFeature(action.rawValue, completion: feedback)
         case .freezeTimer, .refillFlasks, .liftCurse, .clearMalaise, .addScroll, .revealMap, .activateTeleporters, .refreshShop,
              .teleportToExit, .restockShop:
-            performRunShortcut(action.rawValue)
+            performRunShortcut(action.rawValue, completion: feedback)
         }
     }
 
