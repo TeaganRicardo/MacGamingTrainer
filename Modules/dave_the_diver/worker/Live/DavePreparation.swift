@@ -115,6 +115,21 @@ struct DavePreparation {
                           (try? arm64UUID(of: install.executable)) == expectedUUID else { throw Self.newerRecord }
                 }
             }
+            // Without opaque records, too, refuse before removing a legacy plug-in.
+            if let (root, record) = readable.first {
+                _ = try verifyBackup(root: root, record: record)
+                guard try entitlements(of: install.executable)["com.apple.security.get-task-allow"] as? Bool == true else {
+                    throw Self.conflict
+                }
+            } else {
+                if let existing = try? entitlements(of: install.executable),
+                   existing["com.apple.security.get-task-allow"] as? Bool == true {
+                    throw Self.conflict
+                }
+                guard current == originalExecutableSHA256, try arm64UUID(of: install.executable) == expectedUUID else {
+                    throw WorkerFailure("incompatible", "daveTheDiver.status.incompatible")
+                }
+            }
             try restoreLegacyPluginIfNeeded(stopped: stopped)
             if let requiredIdentity, fileIdentity(at: install.executable) != requiredIdentity {
                 throw WorkerFailure("operation_failed", "daveTheDiver.error.installationUnverified")
@@ -123,9 +138,6 @@ struct DavePreparation {
             for (root, var record) in readable {
                 let original = try verifyBackup(root: root, record: record)
                 let existing = try entitlements(of: install.executable)
-                guard existing["com.apple.security.get-task-allow"] as? Bool == true else {
-                    throw Self.conflict
-                }
                 if hasRequiredDebugEntitlements(existing) {
                     if let requiredIdentity, fileIdentity(at: install.executable) != requiredIdentity {
                         throw WorkerFailure("operation_failed", "daveTheDiver.error.installationUnverified")
@@ -144,14 +156,6 @@ struct DavePreparation {
                 record["status"] = "prepared"
                 try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
                 return
-            }
-
-            if let existing = try? entitlements(of: install.executable),
-               existing["com.apple.security.get-task-allow"] as? Bool == true {
-                throw Self.conflict
-            }
-            guard current == originalExecutableSHA256, try arm64UUID(of: install.executable) == expectedUUID else {
-                throw WorkerFailure("incompatible", "daveTheDiver.status.incompatible")
             }
 
             let root = try makeBackupDirectory(prefix: "signature")
@@ -204,6 +208,11 @@ struct DavePreparation {
                     requiredIdentity = identity
                     readable = proven
                 }
+            } else if let (root, record) = readable.first(where: { _, record in
+                record["original_sha256"] as? String == current || preparedHashes(in: record).contains(current)
+            }), record["original_sha256"] as? String != current {
+                // As in prepare, refuse before removing a legacy plug-in.
+                _ = try verifyBackup(root: root, record: record)
             }
             let hadLegacy = try restoreLegacyPluginIfNeeded(stopped: stopped)
             if let requiredIdentity, fileIdentity(at: install.executable) != requiredIdentity {
@@ -309,8 +318,10 @@ struct DavePreparation {
     private func installationProof(_ record: Object, current: String, executable: URL) -> String? {
         guard record["prepared_sha256"] as? String == current,
               let proof = record["installedIdentity"] as? String,
-              proof == fileIdentity(at: executable) else { return nil }
-        return proof
+              let identity = fileIdentity(at: executable),
+              // The first field is the device number, which changes when a drive is attached again.
+              proof.drop(while: { $0 != ":" }) == identity.drop(while: { $0 != ":" }) else { return nil }
+        return identity
     }
 
     /// Read only records with an unambiguous v1 schema. Unreadable records
@@ -330,6 +341,10 @@ struct DavePreparation {
         var matched: [(URL, Object)] = []
         var opaque = false
         for root in sorted {
+            // Prepare writes the manifest before it stages or installs anything,
+            // so a folder without one never replaced the game.
+            if let names = try? FileManager.default.contentsOfDirectory(atPath: root.path),
+               !names.contains("manifest.json") { continue }
             guard let data = try? Data(contentsOf: root.appendingPathComponent("manifest.json")),
                   (try? TrainerJSON.object(with: data, rejectTrailingCommas: true, uniqueKeys: true,
                                            number: { _ in NSNumber(value: 0) })) != nil,

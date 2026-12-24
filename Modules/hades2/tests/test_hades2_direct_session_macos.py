@@ -537,6 +537,16 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         written.pop("installedIdentity", None)
         record_file.write_text(json.dumps(written), encoding="utf-8")
 
+        # An interrupted Prepare leaves a folder without a manifest. It never replaced the game,
+        # but a manifest that exists and cannot be read may describe the installed file.
+        leftover = backup_dir.with_name("signature-20000101-000000-abcdef")
+        leftover.mkdir()
+        (leftover / exe_path.name).write_bytes(original_bytes)
+        (leftover / "manifest.json").symlink_to("absent")
+        row, _ = client.call("restore")
+        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+        (leftover / "manifest.json").unlink()
+
         row, _ = client.call("prepare")
         assert row["ok"] is True and row["result"]["operation"]["already_prepared"] is True, row
 
@@ -548,6 +558,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
 
         row, _ = client.call("restore")
         assert row["ok"] is True and row["result"]["operation"]["already_restored"] is True, row
+        shutil.rmtree(leftover)
 
         # The supported original can be prepared into a new folder, but the later record restores nothing.
         legacy = record_file.read_bytes()
@@ -560,7 +571,11 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         assert row["ok"] is True, row
         second = Path(row["result"]["operation"]["backup"])
         assert second != backup_dir
-        assert json.loads((second / "manifest.json").read_text())["installedIdentity"]
+        # A drive that is attached again gets a new device number. The rest of the identity stays.
+        installed = json.loads((second / "manifest.json").read_text())
+        device, rest = installed["installedIdentity"].split(":", 1)
+        installed["installedIdentity"] = f"{int(device) + 1}:{rest}"
+        (second / "manifest.json").write_text(json.dumps(installed))
         # A corrupt readable record falsely naming this prepared hash as
         # original must not mask the actual proven prepared installation.
         false_original = backup_dir.parent / "signature-99991231-false-original"

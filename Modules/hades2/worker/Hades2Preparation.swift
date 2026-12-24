@@ -372,8 +372,10 @@ struct Hades2Preparation {
     private func installationProof(_ record: Object, current: String, executable: URL) -> String? {
         guard record["prepared_sha256"] as? String == current,
               let proof = record["installedIdentity"] as? String,
-              proof == fileIdentity(at: executable) else { return nil }
-        return proof
+              let identity = fileIdentity(at: executable),
+              // The first field is the device number, which changes when a drive is attached again.
+              proof.drop(while: { $0 != ":" }) == identity.drop(while: { $0 != ":" }) else { return nil }
+        return identity
     }
 
     /// Read only records with an unambiguous v1 schema. Unreadable records
@@ -393,6 +395,10 @@ struct Hades2Preparation {
         var matched: [(URL, Object)] = []
         var opaque = false
         for root in sorted {
+            // Prepare writes the manifest before it stages or installs anything,
+            // so a folder without one never replaced the game.
+            if let names = try? FileManager.default.contentsOfDirectory(atPath: root.path),
+               !names.contains("manifest.json") { continue }
             guard let data = try? Data(contentsOf: root.appendingPathComponent("manifest.json")),
                   (try? TrainerJSON.object(with: data, rejectTrailingCommas: true, uniqueKeys: true,
                                            number: { _ in NSNumber(value: 0) })) != nil,
