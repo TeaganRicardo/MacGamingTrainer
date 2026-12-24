@@ -20,14 +20,7 @@ from swiftpm_offline_fixture import _driver, _fixture_command, _fixture_recipe, 
 from swift_fixture_layout import SWIFT_PACKAGE_NAME, SwiftModule
 
 
-CASE = """
-import XCTest
-
-final class FixtureContracts: XCTestCase {
-    func testAExpectedFailure() { XCTFail("offline native intentional failure") }
-    func testZLaterSentinel() { print("offline_native_sentinel_ok", fixtureSourceVersion) }
-}
-"""
+CASE = (Path(__file__).resolve().parents[1] / "tests/fixtures/swift/NativeRunnerProbe.swift").read_text(encoding="utf-8")
 
 
 def verify_compiler_inherits_lane_process_group(folder: Path) -> None:

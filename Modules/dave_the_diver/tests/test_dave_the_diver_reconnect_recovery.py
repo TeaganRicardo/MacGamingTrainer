@@ -6,20 +6,19 @@ test_dave_the_diver_settings.py checks which retained receipts settle it.
 
 import ctypes
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 STATE = ROOT / "Sources/Backend/State"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def check_journal(root: Path) -> None:
     main, binary = root / "main.swift", root / "journal"
-    main.write_text("""import Foundation
-try checkJournalFormat(DaveRecoveryJournal.format, version: 2,
-                       in: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
-""")
+    shutil.copyfile(FIXTURES / "DaveRecoveryJournalMain.swift", main)
     subprocess.run([
         "swiftc", "-package-name", "MacGamingTrainer", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         *[STATE / f"{name}.swift" for name in ("BackendFiles", "JournalFormat", "RuntimeRecovery")],
@@ -31,14 +30,7 @@ try checkJournalFormat(DaveRecoveryJournal.format, version: 2,
 
 def check_native_filter(root: Path) -> None:
     source, library = root / "filter.c", root / "filter.dylib"
-    source.write_text("""#define _DARWIN_C_SOURCE 1
-#include "CommandMailbox.c"
-__attribute__((visibility("default")))
-int definite(uint32_t outcome, int32_t status, const unsigned char *bytes, size_t length) {
-    return mgtMailboxReceiptIsDefinite(outcome, status, bytes, length);
-}
-__attribute__((visibility("default"))) const uint32_t success = MGT_MAILBOX_SUCCESS, error = MGT_MAILBOX_ERROR;
-""")
+    shutil.copyfile(FIXTURES / "DaveReceiptFilter.c", source)
     subprocess.run([
         "/usr/bin/cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-dynamiclib",
         "-I", ROOT / "Modules/dave_the_diver/native", "-I", ROOT / "Native/CommandMailbox", source, "-o", library,

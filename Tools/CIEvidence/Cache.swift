@@ -117,8 +117,13 @@ enum Cache {
         for scope in scopes {
             inputs.append(base(scope) + "/module.json")
             inputs += try walk(base(scope) + "/frontend", suffix: ".swift")
-            if scope == "core" { recipes += try walk("tests", recurse: false, suffix: ".py") }
-            else { recipes += ["tests/module_contract_helpers.py"] + (try walk(base(scope) + "/tests", suffix: ".py")) }
+            if scope == "core" {
+                recipes += try walk("tests", recurse: false, suffix: ".py")
+                recipes += try walk("tests/fixtures", suffix: ".swift")
+            } else {
+                recipes += ["tests/module_contract_helpers.py"] + (try walk(base(scope) + "/tests", suffix: ".py"))
+                recipes += try walk(base(scope) + "/tests", suffix: ".swift")
+            }
         }
         return try [("inputs", inputs), ("recipes", recipes)].map { key, paths in
             key + "=" + (try fingerprint(Set(paths).filter(isFile).sorted(by: order), namedFile: { _ in true }))

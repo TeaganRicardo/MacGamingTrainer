@@ -112,12 +112,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     assert good.returncode == 0, good.stderr
     manifest = json.loads(good.stdout)
     native = checkout / "native-module-validator"
-    swift_tool = checkout / "Tools"
-    support = swift_tool / "BuildSupport"
     subprocess.run(
-        ["swiftc", *sorted((swift_tool / "BindingGenerator").glob("*.swift")),
-         *(support / f"{name}.swift" for name in ("Manifest", "MetadataJSON", "SupportedBuild", "BuildManifest")),
-         "-o", native], check=True, timeout=90,
+        ["bash", checkout / "Tools/compile_binding_tool.sh", "--compile", native, "MGTModuleValidator"],
+        check=True, timeout=90,
     )
 
     def native_validate(*arguments):

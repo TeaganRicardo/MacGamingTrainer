@@ -62,6 +62,7 @@ verify_command_swift_flags(
 check_module_fixture_preference_isolation(
     "hades",
     model_file="test_hades_frontend.py",
+    harness_file="fixtures/HadesFrontend.swift",
     model_ctor="HadesModel",
     defaults_label="defaults",
 )

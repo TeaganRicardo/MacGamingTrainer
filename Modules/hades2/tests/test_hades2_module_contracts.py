@@ -139,6 +139,7 @@ verify_command_swift_flags(
 check_module_fixture_preference_isolation(
     "hades2",
     model_file="test_hades2_model_flow.py",
+    harness_file="fixtures/Hades2ModelFlow.swift",
     model_ctor="Hades2TrainerModel",
     defaults_label="shortcutDefaults",
 )

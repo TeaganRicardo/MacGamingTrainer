@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from generate_game_binding import generate_module_sources  # noqa: E402,I001
 from module_contract_helpers import (  # noqa: E402
+    check_module_fixture_preference_isolation,
     check_module_test_isolation,
     check_single_module_production_isolation,
     check_single_module_python_imports,
@@ -251,5 +252,47 @@ with tempfile.TemporaryDirectory(prefix="mgt-single-module-isolation-") as tempo
                for err in reference_errors), reference_errors
     assert any("tools/catalog.py:" in err and "imports foreign game package 'games.beta'" in err
                for err in reference_errors), reference_errors
+
+with tempfile.TemporaryDirectory(prefix="mgt-fixture-preferences-") as temporary:
+    fixture = Path(temporary)
+    module_tests = fixture / "Modules/alpha/tests"
+    module_tests.mkdir(parents=True)
+    driver = module_tests / "driver.py"
+    harness = module_tests / "Harness.swift"
+    isolated_home = 'env = {"CFFIXED_USER_HOME": "scratch"}\n'
+    isolated_preferences = (
+        "let model = FixtureModel(defaults: InMemoryDefaults())\n"
+        "let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())\n"
+    )
+
+    def check_preferences(**arguments):
+        check_module_fixture_preference_isolation(
+            "alpha", model_file=driver.name, model_ctor="FixtureModel", defaults_label="defaults",
+            root=fixture, **arguments,
+        )
+
+    # Preserve the original embedded-source contract and enforce both halves
+    # after Swift moves into its own file.
+    driver.write_text(isolated_home + repr(isolated_preferences))
+    check_preferences()
+    driver.write_text(isolated_home)
+    harness.write_text(isolated_preferences)
+    check_preferences(harness_file=harness.name)
+    for source, home, message in (
+        (isolated_preferences.replace("FixtureModel(defaults: InMemoryDefaults())", "FixtureModel(defaults: .standard)"),
+         isolated_home, "must use in-memory defaults"),
+        (isolated_preferences.replace("TrainerLocalizationStore(defaults: InMemoryDefaults())",
+                                     "TrainerLocalizationStore(defaults: .standard)"),
+         isolated_home, "localization must use in-memory defaults"),
+        (isolated_preferences, "", "must isolate CFFIXED_USER_HOME"),
+    ):
+        harness.write_text(source)
+        driver.write_text(home)
+        try:
+            check_preferences(harness_file=harness.name)
+        except AssertionError as error:
+            assert message in str(error), str(error)
+        else:
+            raise AssertionError(f"unsafe fixture accepted: {message}")
 
 print("cross_game_isolation_ok")

@@ -77,6 +77,7 @@ check_module_localization("deadcells", expected_namespace="deadcells", check_swi
 check_module_fixture_preference_isolation(
     "deadcells",
     model_file="test_deadcells_model_flow.py",
+    harness_file="fixtures/ModelFlowJourney.swift",
     model_ctor="DeadCellsModel",
     defaults_label="defaults",
 )
