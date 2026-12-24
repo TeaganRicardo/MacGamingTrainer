@@ -249,10 +249,7 @@
 
 
 "host.saveEditor.title" = "Save Editor";
-"host.saveEditor.source" = "Source";
-"host.saveEditor.selectSource" = "Select Save";
 "host.saveEditor.target" = "Write Target";
-"host.saveEditor.selectTarget" = "Select Target";
 "host.saveEditor.read" = "Read Source";
 "host.saveEditor.readConfirm" = "Reading this source will discard the current staged changes.";
 "host.saveEditor.noSources" = "No editable save files were found.";
@@ -264,9 +261,6 @@
 "host.saveEditor.empty" = "No matching fields.";
 "host.saveEditor.previous" = "Previous page";
 "host.saveEditor.next" = "Next page";
-"host.saveEditor.changes" = "Staged Changes";
-"host.saveEditor.discard" = "Discard";
-"host.saveEditor.apply" = "Apply";
 "host.saveEditor.remove" = "Remove";
 "host.saveEditor.unset" = "Unset";
 "host.saveEditor.editJson" = "Edit JSON";
