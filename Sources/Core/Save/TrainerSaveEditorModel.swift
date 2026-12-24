@@ -280,8 +280,10 @@ package struct TrainerSaveEditorReceipt: Decodable, Equatable {
 /// Turnkey Core Save Editor model backed by `CatalogSaveWorkspace` on the Python backend
 /// and `TrainerStructuredSaveEditorClient` for workspace, baseline, and recovery safety.
 @MainActor
-package final class TrainerSaveEditorModel: ObservableObject {
+package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     private struct InventoryPayload: Decodable {
+        let sourceIssues: [TrainerSaveSourceIssue]?
+        let recoveryTargets: [TrainerSaveEditorFile]?
         let sources: [TrainerSaveEditorFile]
         let targets: [TrainerSaveEditorFile]
         let defaultSource: TrainerSaveEditorFileIdentity?
@@ -350,9 +352,26 @@ package final class TrainerSaveEditorModel: ObservableObject {
     @Published package private(set) var editingRow: TrainerSaveEditorRow?
     @Published package private(set) var editRevision = 0
 
-    private let client: TrainerStructuredSaveEditorClient
+    package var recoverySources: [TrainerSaveRecoveryFile] {
+        sources.map { .init(rootID: $0.rootId, relativePath: $0.relativePath) }
+    }
+    package var recoveryTargets: [TrainerSaveRecoveryFile] {
+        repairTargets.map { .init(rootID: $0.rootId, relativePath: $0.relativePath) }
+    }
+    package func refreshRecoveryInventory() { refreshInventory() }
+    package let client: TrainerStructuredSaveEditorClient
+    @Published package var recovery = TrainerSaveRecoveryDraft()
+    @Published package private(set) var sourceIssues: [TrainerSaveSourceIssue] = []
+    @Published private var repairTargets: [TrainerSaveEditorFile] = []
+    package let repairState: TrainerSaveRecoveryState
+    private var repairObserver: AnyCancellable?
+    package var hasPendingRecoveryEdits: Bool {
+        confirmingRead || confirmingClose || review.count > 0 || applying || editingRow != nil
+            || !activeEdits.isEmpty || !failedDrafts.isEmpty
+    }
     package let snapshotID: String?
     package var pageSize: Int = TrainerSaveEditorModel.pageSize
+    package static let searchDelay: DispatchTimeInterval = .milliseconds(200)
     package static let pageSize = 40
 
     package var workspaceID: String? { client.workspaceID }
@@ -365,7 +384,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
         return domains.first(where: { $0.id == selectedDomainID }) ?? domains.first
     }
 
-    private var language: TrainerPresentationLanguage = .en
+    package private(set) var language: TrainerPresentationLanguage = .en
     private var acceptedPageScope: PageScope?
     private var currentPageScope: PageScope {
         PageScope(domainID: selectedDomainID, language: language.rawValue, search: search)
@@ -382,15 +401,22 @@ package final class TrainerSaveEditorModel: ObservableObject {
 
     package init(
         session: TrainerBackendSession,
-        snapshotID: String? = nil
+        snapshotID: String? = nil,
+        repairState: TrainerSaveRecoveryState? = nil
     ) {
+        self.repairState = repairState ?? TrainerSaveRecoveryState()
         client = TrainerStructuredSaveEditorClient(session: session)
         self.snapshotID = snapshotID
+        repairObserver = self.repairState.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         clientObserver = client.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
         client.onLifecycleExpired = { [weak self] in
             guard let self else { return }
+            if self.recovery.prepared != nil {
+                self.recovery.prepared = nil
+                self.recovery.failure = TrainerTextToken(key: "host.save.error.recoveryConfirmationRequired")
+            }
             self.searchTask?.cancel()
             self.pendingPage = nil
             self.applying = false
@@ -402,10 +428,11 @@ package final class TrainerSaveEditorModel: ObservableObject {
     package static func makeWindow(
         session: TrainerBackendSession,
         snapshotID: String? = nil,
+        repairState: TrainerSaveRecoveryState? = nil,
         titleKey: String = "host.saveEditor.title",
         domainIcons: [String: TrainerSemanticIcon] = [:]
     ) -> TrainerToolWindowContent {
-        TrainerSaveEditorModel(session: session, snapshotID: snapshotID)
+        TrainerSaveEditorModel(session: session, snapshotID: snapshotID, repairState: repairState)
             .windowContent(titleKey: titleKey, domainIcons: domainIcons)
     }
 
@@ -471,6 +498,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
 
     package var canApply: Bool {
         canEditRows
+            && repairState.available
             && !recoveryUnresolved
             && !hasWorkspaceLock
             && !busy
@@ -538,6 +566,8 @@ package final class TrainerSaveEditorModel: ObservableObject {
                 self?.failures["inventory"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                 return
             }
+            self.sourceIssues = inventory.sourceIssues ?? []
+            self.repairTargets = inventory.recoveryTargets ?? []
             self.sources = inventory.sources
             self.targets = inventory.targets
             if openDefault, self.workspaceID == nil,
@@ -684,7 +714,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
         client.invalidate(.query)
         let task = DispatchWorkItem { [weak self] in self?.query() }
         searchTask = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: task)
+        DispatchQueue.main.asyncAfter(deadline: .now() + TrainerSaveEditorModel.searchDelay, execute: task)
     }
 
     private var canPage: Bool {
@@ -1101,6 +1131,7 @@ package final class TrainerSaveEditorModel: ObservableObject {
         failedDrafts = []
         receipt = nil
         editingRow = nil
+        recovery = TrainerSaveRecoveryDraft()
         client.retireAndClose()
     }
 

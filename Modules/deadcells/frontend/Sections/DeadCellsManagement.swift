@@ -5,6 +5,7 @@ import TrainerCore
 @MainActor
 @Observable
 final class DeadCellsManagement {
+    let saveRecovery = TrainerSaveRecoveryState()
     private(set) var diagnostics: [TrainerDiagnosticCheck] = []
     var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
     var shortcutSettingsPresented = false
@@ -49,7 +50,7 @@ final class DeadCellsManagement {
 extension DeadCellsModel {
     func makeSettingsEditor(snapshotID: String? = nil) -> TrainerToolWindowContent {
         TrainerSaveEditorModel.makeWindow(
-            session: backendSession, snapshotID: snapshotID, titleKey: "deadcells.saveEditor.title",
+            session: backendSession, snapshotID: snapshotID, repairState: management.saveRecovery, titleKey: "deadcells.saveEditor.title",
             domainIcons: [
                 "progression": .unlock, "checkpoint": .flag,
                 "assist": .medicalShield, "assistCurrent": .heart,

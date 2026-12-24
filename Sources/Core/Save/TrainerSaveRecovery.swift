@@ -26,7 +26,8 @@ package struct TrainerSaveSourceIssue: Identifiable, Decodable {
     }
 }
 
-package struct TrainerSaveRecoveryFile {
+package struct TrainerSaveRecoveryFile: Identifiable {
+    package var identity: [String: String] { ["rootId": rootID, "relativePath": relativePath] }
     package let rootID: String
     package let relativePath: String
     package var id: String { rootID + "/" + relativePath }
@@ -132,4 +133,165 @@ package final class TrainerSaveRecoveryState: ObservableObject {
         guard unconfirmed != nil else { return }
         outstanding = nil
     }
+}
+
+package struct TrainerSaveRecoveryDraft {
+    package init() {}
+    package var sourceID = ""
+    package var targetID = ""
+    package var prepared: (plan: TrainerSaveRecoveryPlan, lifecycle: UUID, revision: UUID)?
+    package var receipt: TrainerSaveRecoveryReceipt?
+    package var failure: TrainerTextToken?
+}
+
+/// A document supplies inventory and pending-edit admission; Core owns the recovery transaction.
+@MainActor
+package protocol TrainerRecoverableSaveDocument: AnyObject, ObservableObject {
+    var client: TrainerStructuredSaveEditorClient { get }
+    var repairState: TrainerSaveRecoveryState { get }
+    var recovery: TrainerSaveRecoveryDraft { get set }
+    var recoverySources: [TrainerSaveRecoveryFile] { get }
+    var recoveryTargets: [TrainerSaveRecoveryFile] { get }
+    var sourceIssues: [TrainerSaveSourceIssue] { get }
+    var snapshotID: String? { get }
+    var language: TrainerPresentationLanguage { get }
+    var busy: Bool { get }
+    var hasPendingRecoveryEdits: Bool { get }
+    var recoveryUnresolved: Bool { get }
+    var recoveryPath: String? { get }
+    func refreshRecoveryInventory()
+}
+
+package extension TrainerRecoverableSaveDocument {
+    var canWriteRecovery: Bool { !busy && !hasPendingRecoveryEdits }
+    var repairSourceID: String { recovery.sourceID }
+    var repairTargetID: String { recovery.targetID }
+    var repairReceipt: TrainerSaveRecoveryReceipt? { recovery.receipt }
+    var repairFailure: TrainerTextToken? { recovery.failure }
+    var repairPlan: TrainerSaveRecoveryPlan? {
+        guard let prepared = recovery.prepared, prepared.revision == repairState.revision,
+              prepared.lifecycle == client.backendLifecycleID,
+              let (source, target) = repairSelection,
+              source.identity == prepared.plan.source.identity, target.identity == prepared.plan.target.identity else { return nil }
+        return prepared.plan
+    }
+    var unconfirmedRepair: TrainerSaveRecoveryPlan? { repairState.unconfirmed }
+    var repairUnconfirmed: Bool { unconfirmedRepair != nil }
+    var canChooseRepair: Bool { canWriteRecovery && repairState.available }
+
+    private var repairSelection: (TrainerSaveRecoveryFile, TrainerSaveRecoveryFile)? {
+        guard let source = recoverySources.first(where: { $0.id == recovery.sourceID }),
+              let target = recoveryTargets.first(where: { $0.id == recovery.targetID }),
+              snapshotID != nil || source.id != target.id else { return nil }
+        return (source, target)
+    }
+
+    var canPreviewRepair: Bool {
+        canChooseRepair && repairSelection != nil && repairPlan == nil && !recoveryUnresolved
+    }
+
+    func beginRepair() {
+        guard !busy else { return }
+        recovery = TrainerSaveRecoveryDraft()
+    }
+
+    func selectRepairSource(_ id: String) {
+        guard canChooseRepair, recovery.sourceID != id else { return }
+        recovery.sourceID = id
+        resetRepairPlan()
+    }
+
+    func selectRepairTarget(_ id: String) {
+        guard canChooseRepair, recovery.targetID != id else { return }
+        recovery.targetID = id
+        resetRepairPlan()
+    }
+
+    func resetRepairPlan() {
+        guard !busy else { return }
+        recovery.prepared = nil
+        recovery.failure = nil
+    }
+
+    func acknowledgeRepairReview() {
+        guard !busy, !recoveryUnresolved, repairUnconfirmed else { return }
+        beginRepair()
+        repairState.acknowledgeReview()
+        refreshRecoveryInventory()
+    }
+
+    func previewRepair() {
+        guard canPreviewRepair, let (source, target) = repairSelection else { return }
+        recovery.failure = nil
+        let lifecycle = client.backendLifecycleID
+        let revision = repairState.revision
+        var params: [String: Any] = ["source": source.identity, "target": target.identity, "language": language.rawValue]
+        if let snapshotID { params["snapshotId"] = snapshotID }
+        sendRepair(
+            "save_editor_preview_recovery", params: params, timeout: 35,
+            onReply: { [weak self] reply in
+                guard let self, self.repairState.revision == revision else { return }
+                guard reply.success, let result = reply.result,
+                      let plan = TrainerSaveRecoveryPlan(result, source: source, target: target,
+                                                         snapshotID: self.snapshotID) else {
+                    self.showRepairFailure(reply.failure)
+                    return
+                }
+                self.recovery.prepared = (plan, lifecycle, revision)
+            },
+            onTransportFailure: { [weak self] failure in self?.recovery.failure = failure.token }
+        )
+    }
+
+    func confirmRepair() {
+        guard canChooseRepair, !recoveryUnresolved, let plan = repairPlan, let prepared = recovery.prepared else { return }
+        // Forget the one-use confirmation before sending it, even on loss.
+        resetRepairPlan()
+        guard prepared.lifecycle == client.backendLifecycleID,
+              let confirmation = repairState.begin(plan, from: prepared.revision) else {
+            recovery.failure = TrainerTextToken(key: "host.save.error.recoveryConfirmationRequired")
+            return
+        }
+        sendRepair(
+            "save_editor_confirm_recovery", params: ["confirmationId": plan.confirmationID, "language": language.rawValue], timeout: 30,
+            onReply: { [weak self, repairState] reply in
+                if reply.success {
+                    let receipt = reply.result.flatMap { TrainerSaveRecoveryReceipt($0, plan: plan) }
+                    repairState.settle(confirmation, outcomeUnknown: receipt == nil)
+                    self?.recovery.receipt = receipt
+                } else if let failure = reply.failure {
+                    repairState.settle(confirmation, outcomeUnknown: failure.outcomeUnknown)
+                    if !failure.outcomeUnknown { self?.showRepairFailure(failure) }
+                }
+            },
+            onTransportFailure: { [weak self, repairState] failure in
+                repairState.settle(confirmation, outcomeUnknown: failure.outcomeUnknown)
+                if !failure.outcomeUnknown { self?.recovery.failure = failure.token }
+            },
+            onCompletion: { [repairState] _ in
+                // If the workspace stopped accepting callbacks before a reply
+                // settled, the admitted write is not known to have failed.
+                repairState.settle(confirmation, outcomeUnknown: true)
+            }
+        )
+    }
+
+    private func showRepairFailure(_ failure: BackendFailure?) {
+        recovery.failure = failure.map { TrainerTextToken(key: $0.presentation, arguments: $0.presentationArguments) }
+            ?? TrainerTextToken(key: "host.saveEditor.invalidResponse")
+    }
+
+    private func sendRepair(
+        _ command: String, params: [String: Any], timeout: TimeInterval,
+        onReply: @escaping (BackendReply) -> Void,
+        onTransportFailure: @escaping (TrainerStructuredSaveEditorClient.TransportFailure) -> Void,
+        onCompletion: ((Bool) -> Void)? = nil
+    ) {
+        client.send(
+            command, params: params, operation: "host.saveEditor.recovery.title",
+            announceSuccess: false, timeout: timeout, bindsWorkspace: false, lock: .workspace,
+            onReply: onReply, onTransportFailure: onTransportFailure, onCompletion: onCompletion
+        )
+    }
+
 }
