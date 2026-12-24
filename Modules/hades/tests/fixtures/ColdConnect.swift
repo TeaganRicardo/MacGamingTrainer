@@ -173,8 +173,8 @@ enum ColdConnect {
                 fatalError("Unexpected accepted action: " + name)
             } catch let failure as WorkerFailure {
                 precondition(failure.code == (clean ? "runtime_not_ready" : "outcome_unknown"), name)
-                let key = clean ? reason!.rawValue : "outcomeUnknown"
-                precondition(failure.presentation == "hades.error." + key, name)
+                let key = clean ? "hades.error." + reason!.rawValue : "host.backend.error.targetOutcomeUnknown"
+                precondition(failure.presentation == key, name)
             }
             precondition(sends == 1 && !connection.ready && connection.observed == nil, name)
             let marker = try BackendFiles.read(file)
