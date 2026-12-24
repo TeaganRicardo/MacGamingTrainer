@@ -67,6 +67,146 @@ final class Hades2PreferenceTests: XCTestCase {
         try withScratch(checkRetiredWorldFields)
     }
 
+    func testHistoricalProfileFixtureDesiredPayloads() throws {
+        try withScratch { directory in
+            let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("fixtures/profiles")
+            // Independent expectations from the saved profile formats, not from the current normalizer.
+            let cases: [(String, Int, Bool, Double, Double, Bool)] = [
+                ("profile-v3-0.1", 3, true, 2, 3, true),
+                ("profile-v4-desired-v3", 3, true, 1, 4, true),
+                ("profile-v4-desired-v4", 4, false, 1, 5, true),
+                ("profile-v5-desired-v4", 4, true, 1, 2, false),
+                ("profile-v6-desired-v13", 13, true, 3, 2, false),
+            ]
+            var envelopeVersions = Set<Int>()
+            for (file, version, invincible, damage, money, moneyEnabled) in cases {
+                let original = try Data(contentsOf: fixtures.appendingPathComponent(file + ".json"))
+                let document = try BackendFiles.json(original)
+                let name = try XCTUnwrap(document["name"] as? String)
+                envelopeVersions.insert(try XCTUnwrap(BackendFiles.integer(document["schemaVersion"])))
+                let desired = try XCTUnwrap(document["desired"] as? Fields)
+                let canonical = try canonicalDesired(desired, version: version, directory: directory)
+                XCTAssertEqual(canonical["invincibility"] as? Bool, invincible, name)
+                XCTAssertEqual(canonical["damageMultiplier"] as? Double, damage, name)
+                XCTAssertEqual(canonical["moneyMultiplier"] as? Double, money, name)
+                XCTAssertEqual(canonical["moneyMultiplierEnabled"] as? Bool, moneyEnabled, name)
+                XCTAssertTrue(Set(canonical.keys).isDisjoint(with: ["godMode", "gardenQoL", "damageEnabled",
+                    "nextRoomReward", "nextRoomRewardToken", "nextOccurrenceTarget", "nextOccurrenceToken"]), name)
+
+                // The full Worker test exercises Hades2Profiles' private envelope and shortcut
+                // migration. Here the independently known version for pre-v5 envelopes lets
+                // the portable ProfileStore test use the original fixture bytes without
+                // reproducing the Worker's inference logic or its platform dependencies.
+                let profiles = ProfileStore(root: directory.appendingPathComponent(file),
+                    versions: 3...7, payloadKey: "desired", slugLength: 24,
+                    payloadVersion: ("desiredSchemaVersion", Hades2Preferences.versions.upperBound),
+                    migrate: { raw, outer in
+                        guard outer < 5 else { return raw }
+                        var envelope = raw
+                        envelope["desiredSchemaVersion"] = version
+                        return envelope
+                    }, normalize: Hades2Preferences.normalize)
+                try FileManager.default.createDirectory(at: profiles.root, withIntermediateDirectories: true)
+                let path = profiles.path(name)
+                try original.write(to: path)
+                let loaded = try XCTUnwrap(try profiles.load(name)["desired"] as? Fields)
+                try assertSameDesired(loaded, canonical, label: name)
+                XCTAssertEqual(try Data(contentsOf: path), original, name)
+            }
+            XCTAssertEqual(envelopeVersions, Set(3..<7))
+        }
+    }
+
+    func testProfileNestedSchemaBoundaries() throws {
+        enum FutureVersion: Error, Equatable { case field(String, String) }
+        try withScratch { directory in
+            let current = Hades2Preferences.versions.upperBound
+            let profiles = ProfileStore(root: directory.appendingPathComponent("profiles"),
+                versions: 3...7, payloadKey: "desired", slugLength: 24,
+                payloadVersion: ("desiredSchemaVersion", current), quarantineCorrupt: true,
+                futureError: { FutureVersion.field($0, $1) }, normalize: Hades2Preferences.normalize)
+            try FileManager.default.createDirectory(at: profiles.root, withIntermediateDirectories: true)
+            let updated = "2026-09-23T00:00:00+0000"
+            let legacy: Fields = ["godMode": true, "nextRoomReward": "RoomMoneyDrop"]
+            let oldName = "embedded-old"
+            let oldPath = profiles.path(oldName)
+            let original = try JSONSerialization.data(withJSONObject: ["schemaVersion": 7, "desiredSchemaVersion": 3,
+                "name": oldName, "updatedAt": updated, "desired": legacy] as Fields, options: [.sortedKeys])
+            try original.write(to: oldPath)
+            let loaded = try XCTUnwrap(try profiles.load(oldName)["desired"] as? Fields)
+            let canonical = try canonicalDesired(legacy, version: 3, directory: directory)
+            try assertSameDesired(loaded, canonical, label: oldName)
+            XCTAssertEqual(loaded["invincibility"] as? Bool, true)
+            XCTAssertNil(loaded["nextRoomReward"])
+            XCTAssertEqual(try Data(contentsOf: oldPath), original)
+
+            // A retired alias is valid migration input, not current authority.
+            for payload: Fields in [["godMode": true], ["godMode": true, "invincibility": false]] {
+                let normalized = try canonicalDesired(payload, version: current, directory: directory)
+                XCTAssertEqual(normalized["invincibility"] as? Bool, false)
+                XCTAssertNil(normalized["godMode"])
+            }
+            let chord: Fields = ["keyCode": 7, "modifiers": 768, "keyLabel": "X"]
+            let currentName = "current-v7"
+            _ = try profiles.save(currentName, payload: ["invincibility": true], shortcuts: ["invincibility": chord])
+            let currentDocument = try BackendFiles.json(Data(contentsOf: profiles.path(currentName)))
+            XCTAssertEqual(Set(currentDocument.keys), ["schemaVersion", "desiredSchemaVersion", "name", "updatedAt", "desired", "shortcuts"])
+            XCTAssertEqual(BackendFiles.integer(currentDocument["schemaVersion"]), 7)
+            XCTAssertEqual(BackendFiles.integer(currentDocument["desiredSchemaVersion"]), current)
+            let savedDesired = try XCTUnwrap(currentDocument["desired"] as? Fields)
+            let reopened = try XCTUnwrap(try profiles.load(currentName)["desired"] as? Fields)
+            try assertSameDesired(reopened, canonicalDesired(savedDesired, version: current, directory: directory), label: currentName)
+            XCTAssertEqual(savedDesired["invincibility"] as? Bool, true)
+            XCTAssertNil(savedDesired["godMode"])
+            XCTAssertEqual((currentDocument["shortcuts"] as? [String: [String: Any]])?["invincibility"] as? NSDictionary,
+                           chord as NSDictionary)
+
+            // A nested future version is opaque even inside every supported
+            // historical outer envelope; rejection must precede envelope migration.
+            for outer in 3...7 {
+                let name = "outer-v\(outer)-future-desired"
+                let path = profiles.path(name)
+                let future = String(current + 1)
+                let bytes = try JSONSerialization.data(withJSONObject: ["schemaVersion": outer,
+                    "desiredSchemaVersion": current + 1, "name": name, "updatedAt": updated,
+                    "desired": ["future": true]] as Fields, options: [.sortedKeys]) + Data("\r\n".utf8)
+                try bytes.write(to: path)
+                let row = try XCTUnwrap(try profiles.list().first { $0["name"] as? String == name })
+                XCTAssertEqual(row["newerPayloadVersion"] as? String, future, name)
+                XCTAssertNil(row["newerSchemaVersion"], name)
+                XCTAssertThrowsError(try profiles.load(name), name) {
+                    XCTAssertEqual($0 as? FutureVersion, .field("newerPayloadVersion", future), name)
+                }
+                XCTAssertEqual(try Data(contentsOf: path), bytes, name)
+                XCTAssertThrowsError(try profiles.save(name, payload: ["invincibility": false], shortcuts: [:] as Fields), name) {
+                    XCTAssertEqual($0 as? FutureVersion, .field("newerPayloadVersion", future), name)
+                }
+                XCTAssertEqual(try Data(contentsOf: path), bytes, name)
+                XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: profiles.root.path)
+                    .contains { $0.hasPrefix(path.lastPathComponent + ".corrupt-") }, name)
+            }
+        }
+    }
+
+    private func canonicalDesired(_ payload: Fields, version: Int, directory: URL) throws -> Fields {
+        let store = VersionedDocumentStore(path: directory.appendingPathComponent("desired-\(UUID()).json"),
+                                           versions: Hades2Preferences.versions)
+        var document = payload
+        document["schemaVersion"] = version
+        let bytes = try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys])
+        try bytes.write(to: store.path)
+        let opened = try XCTUnwrap(try store.load())
+        XCTAssertEqual(opened.version, version)
+        XCTAssertEqual(try Data(contentsOf: store.path), bytes)
+        return Hades2Preferences.normalize(opened.document, opened.version)
+    }
+
+    private func assertSameDesired(_ actual: Fields, _ expected: Fields, label: String) throws {
+        XCTAssertEqual(try JSONSerialization.data(withJSONObject: actual, options: [.sortedKeys]),
+                       try JSONSerialization.data(withJSONObject: expected, options: [.sortedKeys]), label)
+    }
+
     private func withScratch(_ body: (URL) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("h2-durable-rules-\(UUID().uuidString)", isDirectory: true)

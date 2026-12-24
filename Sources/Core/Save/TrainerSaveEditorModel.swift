@@ -277,7 +277,7 @@ package struct TrainerSaveEditorReceipt: Decodable, Equatable {
     package let namingWarning: String?
 }
 
-/// Turnkey Core Save Editor model backed by `CatalogSaveWorkspace` on the Python backend
+/// Shared Core Save Editor model backed by `CoreSaveEditor` in the selected Swift Worker
 /// and `TrainerStructuredSaveEditorClient` for workspace, baseline, and recovery safety.
 @MainActor
 package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {

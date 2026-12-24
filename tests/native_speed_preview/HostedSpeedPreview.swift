@@ -69,13 +69,24 @@ final class HostedSpeedPreview {
             fail("invalid start: active=\(NSApp.isActive) key=\(window.isKeyWindow) frame=\(sliderFrame) down=\(down) away=\(moved)")
             return
         }
-        origin = snapshot()
+        let initial = snapshot()
+        origin = initial
+        let expected = TrainerPercentField.gameSpeed.editable(target.start)
+        guard initial.text == expected, initial.accessibility == expected + "%",
+              initial.model == target.start else {
+            fail("invalid origin: expected=\(expected) snapshot=\(initial) frame=\(sliderFrame) down=\(down)")
+            return
+        }
         print("HOSTED_SPEED_PREVIEW_DELIVERY window=\(window.windowNumber) active=\(NSApp.isActive) key=\(window.isKeyWindow) down=\(down) away=\(moved)")
         post(.leftMouseDown, down)
         after(0.12) { self.move(from: down, to: moved, returning: false) }
     }
 
     private func move(from start: NSPoint, to destination: NSPoint, returning: Bool) {
+        guard NSApp.isActive, window.isKeyWindow else {
+            fail("preview window lost focus before drag: start=\(start) destination=\(destination)")
+            return
+        }
         post(.leftMouseDragged, destination)
         after(0.10) {
             self.observeMovement(from: start, to: destination, returning: returning, remaining: 24)
@@ -85,8 +96,30 @@ final class HostedSpeedPreview {
     private func observeMovement(from start: NSPoint, to destination: NSPoint, returning: Bool, remaining: Int) {
         let current = snapshot()
         let expected = TrainerPercentField.gameSpeed.editable(returning ? target.start : target.away)
+        let phase = returning ? "return" : "away"
+        func failPhase(_ reason: String) {
+            let frame = slider()?.frame ?? .zero
+            fail("\(phase) preview \(reason): expected=\(expected), observed=\(current), "
+                 + "origin=\(String(describing: self.origin)), away=\(String(describing: self.away)), "
+                 + "frame=\(frame), start=\(start), destination=\(destination), "
+                 + "active=\(NSApp.isActive), key=\(window.isKeyWindow)")
+        }
+        guard NSApp.isActive, window.isKeyWindow else {
+            failPhase("lost window focus")
+            return
+        }
+        guard let origin, current.model == origin.model, current.writes == origin.writes else {
+            failPhase("changed the model or wrote before release")
+            return
+        }
         let observed = current.text == expected && current.accessibility == expected + "%"
-        if !observed && remaining > 0 {
+        if !observed {
+            guard remaining > 0 else {
+                // A failed return must not be turned into a different value
+                // by mouse-up. Let XCTest terminate the isolated fixture.
+                failPhase("did not reach the requested value")
+                return
+            }
             // Keep the pointer at the same destination if AppKit coalesces a
             // local drag update. Never use the mouse-up as a return witness.
             if remaining.isMultiple(of: 6) { post(.leftMouseDragged, destination) }

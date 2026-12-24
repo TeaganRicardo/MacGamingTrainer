@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Dead Cells live overlay recipes (legacy launch-time and Direct slim JIT)."""
+"""Build explicitly selected Dead Cells Direct overlay outputs."""
 
 from __future__ import annotations
 
@@ -108,11 +108,8 @@ FILE_IO_FINDEXES = frozenset({6411, 8336, 34723})  # FileSystem.exists, File.get
 
 
 class LiveUpdate:
-    def __init__(self, code: Bytecode, *, transport: str = "file") -> None:
-        if transport not in ("file", "globals"):
-            raise ValueError(f"Unsupported Dead Cells overlay transport: {transport!r}")
+    def __init__(self, code: Bytecode) -> None:
         self.code = code
-        self.transport = transport
         self.function = code.fn(6130)  # Boot.update
         self.types = {
             item.definition.name.resolve(code): index
@@ -121,18 +118,14 @@ class LiveUpdate:
         self.instructions = []
         self.return_jumps = []
         self.global_names: dict[int, str] = {}
-        if transport == "globals":
-            self.req_seq = self.new_global(3, "requestSequence")
-            self.req_bytes = self.new_global(14, "requestBytes")
-            self.req_len = self.new_global(3, "requestLength")
-            self.started_seq = self.new_global(3, "startedSequence")
-            self.resp_seq = self.new_global(3, "responseSequence")
-            self.resp_status = self.new_global(3, "responseStatus")
-            self.resp_text = self.new_global(self.types["String"], "responseText")
-            self.frame_count = self.new_global(3, "frameCount")
-            self.last_sequence = self.started_seq
-        else:
-            self.last_sequence = self.new_global(3, "lastSequence")
+        self.req_seq = self.new_global(3, "requestSequence")
+        self.req_bytes = self.new_global(14, "requestBytes")
+        self.req_len = self.new_global(3, "requestLength")
+        self.started_seq = self.new_global(3, "startedSequence")
+        self.resp_seq = self.new_global(3, "responseSequence")
+        self.resp_status = self.new_global(3, "responseStatus")
+        self.resp_text = self.new_global(self.types["String"], "responseText")
+        self.frame_count = self.new_global(3, "frameCount")
         self.appearance_sprite = self.new_global(self.types["libs.heaps.slib.HSprite"], "appearanceSprite")
         self.appearance_outfit = self.new_global(self.types["String"], "appearanceOutfit")
         self.appearance_head = self.new_global(self.types["String"], "appearanceHead")
@@ -1431,51 +1424,13 @@ class LiveUpdate:
             raise ValueError("The supported game frame multiplier was not found.")
         self.function.ops[68] = self.encode("Mov", {"dst": 22, "src": multiplier})
 
-        waiting_jumps = []
-        malformed_jumps = []
-        req_seq = None
-        if self.transport == "globals":
-            (
-                game, hero, data, stage, map_data, inventory, user, profile,
-                packet, length, (sequence, operation, argument, expected_run, expected_target),
-                req_seq, waiting_jumps, malformed_jumps,
-            ) = self._emit_globals_intake()
-            token_sequence = req_seq
-            profile_generation = self.profile_token(profile, token_sequence)
-        else:
-            game = self.get(self.read_global(429, "pr.$Game"), "ME")
-            self.skip("JNull", reg=game)
-            hero = self.get(game, "hero")
-            self.skip("JNull", reg=hero)
-            data = self.get(game, "data")
-            self.skip("JNull", reg=data)
-            self.keep_hero_healed(hero)
-            self.maintain_invisibility(game, hero)
-
-            request = self.literal(SESSION_PLACEHOLDER + "/request")
-            self.skip("JFalse", cond=self.call(6411, request))  # FileSystem.exists
-
-            packet = self.call(8336, request)  # File.getBytes
-            length = self.get(packet, "length")
-            self.skip("JSLt", a=length, b=self.constant(REQUEST_HEADER.size))
-            sequence, operation, argument, expected_run, expected_target = (
-                self.call(313, packet, self.constant(offset)) for offset in range(0, REQUEST_HEADER.size, 4)
-            )
-            previous = self.read_global(self.last_sequence, 3)
-            self.skip("JSGte", a=previous, b=sequence)
-            stage = self.get(hero, "_level")
-            self.skip("JNull", reg=stage)
-            map_data = self.get(stage, "map")
-            self.skip("JNull", reg=map_data)
-            inventory = self.get(hero, "inventory")
-            self.skip("JNull", reg=inventory)
-            user = self.get(game, "user")
-            self.skip("JNull", reg=user)
-            profile = self.get(user, "itemMeta")
-            self.skip("JNull", reg=profile)
-            token_sequence = sequence
-            profile_generation = self.profile_token(profile, token_sequence)
-            self.emit("SetGlobal", **{"global": self.last_sequence, "src": sequence})
+        (
+            game, hero, data, stage, map_data, inventory, user, profile,
+            packet, length, (sequence, operation, argument, expected_run, expected_target),
+            req_seq, waiting_jumps, malformed_jumps,
+        ) = self._emit_globals_intake()
+        token_sequence = req_seq
+        profile_generation = self.profile_token(profile, token_sequence)
         has_infection = self.call(233, user)  # User.br_hasInfection
         run = self.get(data, "curRunId")
         same_run = self.emit("JEq", a=run, b=expected_run, offset=0)
@@ -1604,11 +1559,8 @@ class LiveUpdate:
         )
         for observed in observations:
             text = self.call(20, self.call(20, text, separator), observed)
-        if self.transport == "globals":
-            assert req_seq is not None
-            self._emit_globals_reply(req_seq, text, waiting_jumps, malformed_jumps)
-        else:
-            self.call(34723, self.literal(SESSION_PLACEHOLDER + "/response"), text)
+        assert req_seq is not None
+        self._emit_globals_reply(req_seq, text, waiting_jumps, malformed_jumps)
 
         function = self.function
         for jump in self.return_jumps:
@@ -1619,7 +1571,7 @@ class LiveUpdate:
         function.nregs.value = len(function.regs)
 
 
-def _install_all_splices(code: Bytecode, *, transport: str) -> tuple[LiveUpdate, list[int]]:
+def _install_all_splices(code: Bytecode) -> tuple[LiveUpdate, list[int]]:
     """Apply Boot.update and every R-class behavior splice without mutating types."""
     function_indices = [
         code.functions.index(code.fn(identifier))
@@ -1628,7 +1580,7 @@ def _install_all_splices(code: Bytecode, *, transport: str) -> tuple[LiveUpdate,
             HERO_ON_DAMAGE, HEAL_FLASK_ON_END, *CELL_INVESTMENT_FUNCTIONS, *SHOP_PURCHASE_FUNCTIONS,
         )
     ]
-    update = LiveUpdate(code, transport=transport)
+    update = LiveUpdate(code)
     update.install()
     update.install_flask_charge_guard()
     function_indices.append(patch_air_jump(
@@ -1706,23 +1658,6 @@ def _section_replacements(
     return [[start, end, base64.b64encode(content).decode()] for start, end, content in replacements]
 
 
-def recipe(source: bytes) -> list[list]:
-    code = Bytecode.from_bytes(source)
-    if code.serialise() != source:
-        raise ValueError("The installed gameplay asset cannot be reconstructed exactly.")
-    base = code.section_offsets.copy()
-    update, function_indices = _install_all_splices(code, transport="file")
-    changed = code.serialise()
-    del update, code
-    parsed = Bytecode.from_bytes(changed).section_offsets
-    spans = [
-        ("nints", "nfloats"), ("nstrings", "ntypes"), ("nglobals", "nnatives"),
-        ("ints", "floats"), ("globals", "natives"),
-        *((f"function {index}", f"function {index + 1}") for index in function_indices),
-    ]
-    return _section_replacements(source, changed, base, parsed, spans)
-
-
 @dataclass(frozen=True)
 class DirectOverlayBuild:
     """Slim HashLink 1.10 overlay bytes and C <-> HL contract metadata for #1722."""
@@ -1764,7 +1699,7 @@ def build_direct_overlay(source: bytes) -> DirectOverlayBuild:
     stock_global_types = [g.value for g in code.global_types]
     stock_fn_signatures = [(fn.findex.value, fn.type.value) for fn in code.functions]
 
-    update, function_indices = _install_all_splices(code, transport="globals")
+    update, function_indices = _install_all_splices(code)
     patched_findexes = [code.functions[idx].findex.value for idx in function_indices]
     patched_set = set(patched_findexes)
     stubbed_count = code.stub_unchanged_functions(patched_set)
@@ -1878,22 +1813,20 @@ def main():
     parser.add_argument("--direct-hl", type=Path, help="Write the slim Direct HashLink 1.10 overlay (.hl).")
     parser.add_argument("--direct-manifest", type=Path, help="Write Direct overlay metadata + patch recipe JSON.")
     args = parser.parse_args()
+    if not (args.direct_hl or args.direct_manifest):
+        parser.error("Specify --direct-hl or --direct-manifest.")
     raw = args.gameplay_asset.read_bytes()
     module = ROOT / "Modules" / "deadcells"
     build = json.loads((module / "module.json").read_text())["supportedBuild"]
     fingerprint = hashlib.sha256(args.gameplay_asset.with_name("deadcells").read_bytes()).hexdigest()
     if fingerprint != build["originalExecutableSHA256"]:
         raise ValueError("Use the installed Dead Cells build declared by the module.")
-    if args.direct_hl or args.direct_manifest:
-        result = build_direct_overlay(raw)
-        if args.direct_hl:
-            args.direct_hl.write_bytes(result.slim_bytes)
-        if args.direct_manifest:
-            payload = {**result.metadata, "patches": result.patches}
-            args.direct_manifest.write_text(json.dumps(payload, indent=2) + "\n")
-        return
-    target = module / "tools" / "legacy" / "live_boot_patch.json"
-    target.write_text(json.dumps({"sourceSHA256": hashlib.sha256(raw).hexdigest(), "patches": recipe(raw)}, indent=2) + "\n")
+    result = build_direct_overlay(raw)
+    if args.direct_hl:
+        args.direct_hl.write_bytes(result.slim_bytes)
+    if args.direct_manifest:
+        payload = {**result.metadata, "patches": result.patches}
+        args.direct_manifest.write_text(json.dumps(payload, indent=2) + "\n")
 
 
 if __name__ == "__main__":

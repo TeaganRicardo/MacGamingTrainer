@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / "tests")]
 from portable_worker_fixture import worker_exchange  # noqa: E402
 from hades2_worker_namespace import check_namespace  # noqa: E402
-from hades2_worker_schema import check_schema  # noqa: E402
+from hades2_worker_schema import check_historical_profiles, check_schema  # noqa: E402
 
 DATA = "Library/Application Support/MacGamingTrainer/hades2"
 PRESET = "月相"
@@ -245,6 +245,7 @@ def main():
         manifest = args.manifest.resolve()
         check_namespace(root / "namespace", worker.resolve(), manifest)
         check_schema(root / "schema", worker.resolve(), manifest)
+        check_historical_profiles(root / "historical-profiles", worker.resolve(), manifest)
         total = settings(worker.resolve(), manifest, root / "settings")
         for outcome in ("unknown", "confirmed"):
             total += receipt(worker.resolve(), manifest, root / outcome, outcome)

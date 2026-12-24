@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Swift command bindings from declarative module command metadata."""
+"""Independent command/binding oracle for tests. Production uses generate_module_commands.sh."""
 
 from __future__ import annotations
 
@@ -364,14 +364,22 @@ def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec:
             )
         check_shared_numeric_editor_inventory(contract, inventory)
         return
-    from test_platform import platform_for_test, tracked_tests
     parent = "tests" if scope == "core" else f"Modules/{scope}/tests"
     test = f"{parent}/{spec.portable_numeric_test}"
-    if test not in tracked_tests(root, scope):
+
+    def selected(platform):
+        result = subprocess.run(
+            ["bash", str(root / "Tools/test_platform.sh"), platform, "--scope", scope],
+            cwd=root, capture_output=True, text=True,
+        )
+        if result.returncode:
+            raise CommandMetadataError(f"Cannot discover {platform} tests: {result.stderr.strip()}")
+        return result.stdout.splitlines()
+
+    if test not in selected("linux"):
+        if test in selected("macos"):
+            raise CommandMetadataError(f"{test}: expected a portable numeric test, got platform 'macos'.")
         raise CommandMetadataError(f"{test}: expected a tracked portable numeric test in {scope}, got no tracked entry point.")
-    platform = platform_for_test(root / test)
-    if platform not in ("linux", "both"):
-        raise CommandMetadataError(f"{test}: expected a portable numeric test, got platform {platform!r}.")
     check_shared_numeric_editor_inventory(contract, frontend_numeric_inventory(root, generated))
 
 

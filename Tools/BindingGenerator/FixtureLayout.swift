@@ -38,7 +38,10 @@ enum FixtureLayout {
             owned.append((name, source))
         }
         for (index, manifest) in manifests.enumerated() {
-            try write(binding(manifest, swiftWorker: false), output.appendingPathComponent(frontends[index].name)
+            // The normalized build manifest projects saveManagement to public
+            // fields. The shared binding renderer takes the source declaration.
+            let raw = try object(root.appendingPathComponent(try text(manifest["manifestPath"], "manifestPath")))
+            try write(binding(raw, swiftWorker: false), output.appendingPathComponent(frontends[index].name)
                 .appendingPathComponent("GameBinding.generated.swift"))
         }
         try write(catalog(manifests), output.appendingPathComponent("TrainerApp/TrainerGameCatalog.generated.swift"))

@@ -2,20 +2,6 @@ import Foundation
 import Combine
 import SwiftUI
 
-public struct TrainerLocalizedText: Hashable {
-    public let zhCN: String
-    public let en: String
-
-    public init(zhCN: String, en: String) {
-        self.zhCN = zhCN
-        self.en = en
-    }
-
-    public func resolve(for language: TrainerPresentationLanguage) -> String {
-        language == .en ? en : zhCN
-    }
-}
-
 @MainActor
 public final class TrainerLocalizationStore: ObservableObject {
     public static let userDefaultsKey = "presentationLanguage"

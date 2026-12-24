@@ -11,7 +11,7 @@ triple="$(xcrun swiftc -print-target-info | plutil -extract target.triple raw -o
 platform="${triple##*-apple-macosx}"
 tools="$(mktemp -d "${TMPDIR:-/tmp}/mgt-preview-tools.XXXXXXXX")"
 trap 'rm -rf "$tools"' EXIT
-declarations=("$root/Tools/BuildSupport/"{Manifest,MetadataJSON,SupportedBuild}.swift)
+declarations=("$root/Tools/BuildSupport/"{Manifest,ModuleManifestContract,MetadataJSON,SupportedBuild}.swift)
 xcrun swiftc "${declarations[@]}" "$root/Tools/BuildSupport/BuildManifest.swift" \
   "$root"/Tools/BindingGenerator/*.swift -o "$tools/bindings"
 xcrun swiftc "${declarations[@]}" "$root/Tools/BuildSupport/BuildIO.swift" \

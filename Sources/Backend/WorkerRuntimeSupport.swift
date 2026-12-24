@@ -30,7 +30,7 @@ extension MailboxBootstrapChild {
     }
 }
 
-/// Shared bounded Steam URL launcher used by Swift workers (Hades I & Hades II).
+/// Shared bounded Steam URL launcher used by the module Workers.
 enum WorkerSteamLaunch {
     static func open(
         _ url: URL,

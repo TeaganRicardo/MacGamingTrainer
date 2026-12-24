@@ -12,6 +12,7 @@ from reference_module_project import MODULE_ID, ROOT, create_swift_project, stag
 
 sys.path.insert(0, str(ROOT / "Tools"))
 from build_inputs import source_tree_entries
+from manifest_contract import HOST_PROTOCOL_VERSION
 
 
 def validate(checkout, *arguments, save_contract=False):
@@ -126,11 +127,92 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     assert json.loads(native_good.stdout) == manifest
     declarations = {path.parent.name: path for path in (checkout / "Modules").glob("*/module.json")}
     assert [module["id"] for module in manifest] == sorted(declarations)
-    assert {module["hostProtocolVersion"] for module in manifest} == {6}
+    assert {module["hostProtocolVersion"] for module in manifest} == {HOST_PROTOCOL_VERSION}
     assert all(row["frontend"]["sourceDirectory"] for row in manifest)
     save_modules = {key for key, path in declarations.items() if json.loads(path.read_bytes()).get("saveManagement")}
     assert save_modules
     assert {row["id"] for row in manifest if row.get("saveManagement", {}).get("supported")} == save_modules
+
+    # The scripted-peer layout starts with a normalized build manifest, whose
+    # public Save projection has no roots. Its binding must still come from
+    # the validated source declaration rather than validating the projection.
+    module_id = min(save_modules)
+    fixture_layout = checkout / "fixture-layout"
+    fixture = json.loads(subprocess.check_output(
+        [native, "--fixture-layout", ROOT, fixture_layout, module_id], text=True,
+    ))
+    swift_module = next(row["frontend"]["swiftModule"] for row in manifest if row["id"] == module_id)
+    assert [row[0] for row in fixture["modules"]] == ["TrainerCore", swift_module]
+    generated = (fixture_layout / swift_module / "GameBinding.generated.swift").read_text()
+    assert "swiftWorker: false" in generated and "supportsSaveManagement: true" in generated
+
+    # Only the Core source and a tiny probe compile here. Neither Bundle/App
+    # packaging, Git nor Tools are needed to normalize module metadata.
+    core = checkout / "core-manifest-probe"
+    subprocess.run([
+        "swiftc", "-swift-version", "6", "-strict-concurrency=targeted", "-warnings-as-errors",
+        ROOT / "Sources/Core/Runtime/ModuleManifestContract.swift",
+        ROOT / "tests/fixtures/swift/ModuleManifestContractProbe.swift", "-o", core,
+    ], check=True, timeout=60)
+    projected = json.loads(subprocess.check_output([core, *declarations.values()]))
+    fields = {"id", "displayName", "protocolVersion", "hostProtocolVersion", "targetApplication", "saveManagement"}
+    assert sorted(projected, key=lambda row: row["id"]) == [
+        {key: value for key, value in row.items() if key in fields} for row in manifest
+    ]
+    negative = checkout / "invalid-core.json"
+    valid = json.loads(next(iter(declarations.values())).read_bytes())
+    for patch, reason in (
+        ({"protocolVersion": True}, "protocolVersion"),
+        ({"targetApplication": {"processName": "Target", "executablePathSuffix": "../escape"}}, "executablePathSuffix"),
+        ({"saveManagement": {"roots": []}}, "saveManagement.roots"),
+    ):
+        negative.write_text(json.dumps({**valid, **patch}))
+        rejected = subprocess.run([core, negative], capture_output=True, text=True)
+        assert rejected.returncode == 2 and reason in rejected.stderr, rejected
+
+    # Alter the single declaration in this disposable export, without editing
+    # either Python or Swift generation/manifest code. Both metadata paths and
+    # the actual frontend/Worker binding outputs must see the same new version.
+    owner = checkout / "Tools/BuildSupport/ModuleManifestContract.swift"
+    original_owner = owner.read_text()
+    old_literal = f"static let hostProtocolVersion = {HOST_PROTOCOL_VERSION}"
+    new_version = HOST_PROTOCOL_VERSION + 1
+    assert original_owner.count(old_literal) == 1
+    owner.write_text(original_owner.replace(old_literal, f"static let hostProtocolVersion = {new_version}"))
+    try:
+        alternate = checkout / "alternate-native-validator"
+        subprocess.run([
+            "bash", checkout / "Tools/compile_binding_tool.sh", "--compile", alternate, "MGTModuleValidator",
+        ], check=True, timeout=90)
+        id_ = next(iter(declarations))
+        prior = validate(checkout, id_, "--json")
+        migrated = subprocess.check_output([alternate, "--validate-source", checkout, id_, "--json"], text=True)
+        assert prior.returncode == 0 and json.loads(prior.stdout) == json.loads(migrated)
+        assert json.loads(migrated)["hostProtocolVersion"] == new_version
+        module = declarations[id_].parent
+        raw = json.loads(declarations[id_].read_bytes())
+        for label, target, needle in (
+            ("frontend", module / raw["frontend"]["sourceDirectory"], f"expectedHostProtocolVersion: {new_version}"),
+            ("worker", module / "worker", f"hostProtocolVersion: {new_version}"),
+        ):
+            # This passive export intentionally omits shared backend sources,
+            # but the generator still emits its normal binding and metadata.
+            output = checkout / f"alternate-{label}"
+            name = raw["frontend"]["swiftModule"] + ("Worker" if label == "worker" else "")
+            if label == "worker":
+                for relative in (
+                    "Sources/Core/Runtime/BackendWire.swift", "Sources/Core/Runtime/TrainerTargetExecutable.swift",
+                    "Sources/Core/Save/TrainerSaveRequest.swift",
+                ):
+                    target_source = checkout / relative
+                    target_source.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / relative, target_source)
+                (checkout / "Sources/Backend").mkdir(exist_ok=True)
+            subprocess.run([alternate, checkout, output, name, target], check=True, timeout=20)
+            filename = "WorkerBinding.swift" if label == "worker" else "GameBinding.generated.swift"
+            assert needle in (output / filename).read_text()
+    finally:
+        owner.write_text(original_owner)
 
     # No legacy package or test fixture exists in this export. Stage every nonempty product combination.
     ids = sorted(declarations)
@@ -149,7 +231,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             for dest, src in expected.items():
                 assert (packaged / dest).read_bytes() == src.read_bytes(), (selected, dest)
             assert set(row["buildRequirements"].get("luaScripts", ())) <= expected.keys()
-    module_id = min(save_modules)
     path = declarations[module_id]
     app = checkout / "app.json"
     original = app.read_text(encoding="utf-8")
