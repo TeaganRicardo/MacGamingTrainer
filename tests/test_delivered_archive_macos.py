@@ -222,6 +222,42 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
             module_support.ROOT, product_support.ROOT, verify_module_build.ROOT = orig_roots
 
 
+def test_unchanged_game_libraries_keep_their_identity():
+    """A running game refuses a Worker whose library differs, so only a code change may alter one."""
+    sdk_path = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+    clang = subprocess.check_output(["xcrun", "--find", "clang"], text=True).strip()
+    with tempfile.TemporaryDirectory(prefix="mgt-native-identity-") as temporary:
+        root = Path(temporary)
+        build_tool = compile_build_tool(root / "build-tool")
+        module = root / "hades2"
+        shutil.copytree(ROOT / "Modules/hades2/native", module / "native")
+        manifest = root / "hades2.json"
+        manifest.write_bytes(subprocess.check_output([build_tool, "validate-module", "hades2", "--json"], cwd=ROOT))
+
+        def build(name):
+            stage, output = root / name / "stage", root / name / "output"
+            stage.mkdir(parents=True)
+            helper = output / "core/libMGTTimeWarp.dylib"
+            options = ["--clang", clang, "--sdk", sdk_path, "--minimum-macos", "14.0", "--architectures", "arm64"]
+            for source, extra in (
+                (ROOT / "Native/ProcessTimeWarp", ["--process-time-warp", "--output-dir", helper.parent]),
+                (module, ["--output-dir", output / "game", "--process-time-warp-helper", helper]),
+            ):
+                subprocess.run([build_tool, "build-native", manifest, source, stage, *extra, *options],
+                               cwd=ROOT, check=True, capture_output=True)
+            return {path.name: path.read_bytes() for path in output.rglob("*.dylib")}
+
+        first = build("first")
+        assert len(first) == 3 and build("another-folder") == first
+        # Reconnecting checks only the mailbox library, so it must also change with the other one.
+        with (module / "native/EffectBlockQuery.c").open("a", encoding="utf-8") as source:
+            source.write("/* changed */\n")
+        changed = build("changed")
+        assert changed["libMGTCommandMailbox.dylib"] != first["libMGTCommandMailbox.dylib"]
+        assert changed["libMGTTimeWarp.dylib"] == first["libMGTTimeWarp.dylib"]
+
+
 if __name__ == "__main__":
+    test_unchanged_game_libraries_keep_their_identity()
     test_delivered_archive_rejects_bad_content_and_signatures()
     print("delivered_archive_ok")
