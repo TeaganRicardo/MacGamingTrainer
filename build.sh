@@ -53,9 +53,10 @@ fi
 # runtime environment value for the backend worker. A bare build is the product.
 BUILD_SELECTION="${1:-all}"
 [[ "$BUILD_SELECTION" != "--all" ]] || BUILD_SELECTION="all"
+[[ "$BUILD_SELECTION" != "--core-only" ]] || BUILD_SELECTION=":core"
 if [[ $# -gt 1 || "$BUILD_SELECTION" == --* ]]; then
-    echo "Usage: ./build.sh [--typecheck] [--development-worker|--swift-worker ID] [--all|game-id]" >&2
-    echo "       ./build.sh --swiftpm|--direct [--all|game-id]" >&2
+    echo "Usage: ./build.sh [--typecheck] [--development-worker|--swift-worker ID] [--all|--core-only|game-id]" >&2
+    echo "       ./build.sh --swiftpm|--direct [--all|--core-only|game-id]" >&2
     exit 2
 fi
 
@@ -119,7 +120,7 @@ manifest_field() {
 }
 
 MODULE_IDS="$(manifest_field moduleIDs)"
-if [[ -z "$MODULE_IDS" || "$(manifest_field swiftWorkerIDs)" != "$MODULE_IDS" ||
+if [[ "$(manifest_field swiftWorkerIDs)" != "$MODULE_IDS" ||
       -n "$(manifest_field pythonModuleIDs)" ]]; then
     echo "The App build requires a Swift worker for every selected module and cannot package Python or LLDB." >&2
     exit 1
@@ -127,7 +128,7 @@ fi
 read -r -a GAME_IDS <<< "$MODULE_IDS"
 SELECTION_ID="$(manifest_field id)"
 ACTIVE_GAME_ID="$SELECTION_ID"
-GAME_SELECTION_CSV="$(IFS=,; echo "${GAME_IDS[*]}")"
+GAME_SELECTION_CSV="${MODULE_IDS// /,}"
 ARCHITECTURES_RAW="$(manifest_field frontend.architectures)"
 MIN_MACOS="$(manifest_field frontend.minimumMacOS)"
 APP_BUNDLE_ID="$(manifest_field app.bundleIdentifier)"
@@ -341,6 +342,7 @@ record_build_timing "swift-optimized"
 
 # Stage the selected backend and module resources from the same runtime plan.
 package_helper stage-runtime "$NORMALIZED_MANIFEST" "$ROOT" "${CONTENTS}/Resources"
+if [[ -z "$MODULE_IDS" ]]; then mkdir -p "$MODULES" "$CONTENTS/Helpers"; fi
 
 TIME_WARP_ROOT="$ROOT/Native/ProcessTimeWarp"
 NATIVE_SIGN_LIST="$GENERATED_DIR/native-signing-paths"
@@ -351,7 +353,7 @@ build_tool build-native "$ROOT/Tools/build_module_native.py" "$NORMALIZED_MANIFE
     --clang "$CLANG" --sdk "$SDK" --minimum-macos "$MIN_MACOS" \
     --architectures "${ARCHITECTURES[@]}" > "$NATIVE_SIGN_LIST"
 
-for game_id in "${GAME_IDS[@]}"; do
+for game_id in ${GAME_IDS[@]+"${GAME_IDS[@]}"}; do
     module_manifest="$GENERATED_DIR/$game_id.normalized.json"
     build_tool validate-module "$MODULE_VALIDATOR" "$game_id" --json > "$module_manifest"
     module_source_rel="$(package_helper manifest-field "$module_manifest" moduleDirectory)"
@@ -408,7 +410,7 @@ fi
 # untouched. Publication performs its own copied-bundle signature and identity
 # checks before swapping the candidate into place.
 if [[ "$BUILD_MODE" == "swiftpm" ]]; then
-    "$BUILD_TOOL" verify-module-build "$BUILD_SELECTION" --manifest "$NORMALIZED_MANIFEST" --dist-dir "$DIST" >/dev/null
+    "$BUILD_TOOL" verify-module-build "$SELECTION_ID" --manifest "$NORMALIZED_MANIFEST" --dist-dir "$DIST" >/dev/null
 else
     "$PYTHON" "$ROOT/Tools/verify_module_build.py" "$BUILD_SELECTION" --dist-dir "$DIST" ${WORKER_ARGS[@]+"${WORKER_ARGS[@]}"} >/dev/null
 fi
@@ -421,7 +423,7 @@ cat <<MSG
 Built:
   $PUBLISH_APP
 Game modules:
-  ${GAME_IDS[*]}
+  ${MODULE_IDS:-Core only}
 Architectures:
   ${ARCHITECTURES[*]}
 

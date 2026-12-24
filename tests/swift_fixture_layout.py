@@ -237,7 +237,7 @@ def portable_runtime_core_module(root: Path = ROOT) -> SwiftModule:
             root / "Sources/Core/Runtime/BackendClient.swift",
             root / "Sources/Core/Runtime/TrainerBackendSession.swift",
             root / "Sources/Core/Host/TrainerTargetOwnership.swift",
-            root / "tests/fixtures/swift/GameModuleDescriptorStub.swift",
+            root / "Sources/Core/Runtime/GameModuleDescriptor.swift",
         ),
     )
 
