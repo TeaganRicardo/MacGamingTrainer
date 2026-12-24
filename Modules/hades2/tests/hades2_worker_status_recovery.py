@@ -51,6 +51,9 @@ def check_status_recovery(root, run, journal):
         error = failure["error"]
         assert fresh_id["error"]["code"] == error["code"]
         assert error["code"] == ("restart_required" if confirmed else "outcome_unknown")
+        # A decoded status that reports an unknown action is not itself unknown.
+        assert error.get("earlierAction", False) == (receipt is unknown)
+        assert fresh_id["error"].get("earlierAction", False) == (not confirmed)
         assert error["presentation"] == ("hades2.error.commandResultConnectionLost" if confirmed
                                          else "hades2.error.outcomeUnknownGeneric")
         before = journal.read_bytes()

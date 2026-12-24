@@ -164,10 +164,11 @@ extension DeadCellsModel {
 
     func setLiveValue(_ field: String, value: Double) {
         guard value.isFinite, let current = liveValue(field), current != value else { return }
+        let operation = "deadcells.field.\(field)"
         if let integer = Int(exactly: value) {
-            setLive(field, value: integer, operation: "host.refreshStatus")
+            setLive(field, value: integer, operation: operation)
         } else {
-            setLive(field, value: value, operation: "host.refreshStatus")
+            setLive(field, value: value, operation: operation)
         }
     }
 
@@ -249,15 +250,16 @@ extension DeadCellsModel {
     // MARK: Desired settings
 
     func setInfiniteHealth(_ value: Bool) {
+        let operation = "deadcells.field.lifeLock"
         if liveReady {
-            setLive("lifeLock", value: value, operation: value ? "host.feature.enable" : "host.feature.disable")
+            setLive("lifeLock", value: value, operation: operation)
             return
         }
         // Queue first: a request refused before it is sent settles here too.
         let requestID = TrainerDesiredIntents.enqueue(value, in: &settings.pendingInfiniteHealth, acknowledged: settings.infiniteHealth)
         send(
             .setInfiniteHealth(value),
-            operation: value ? "host.feature.enable" : "host.feature.disable",
+            operation: operation,
             completion: { [weak self] _ in
                 // The reply has been applied; only this request's entry retires.
                 if let self { TrainerDesiredIntents.settle(requestID, in: &self.settings.pendingInfiniteHealth) }

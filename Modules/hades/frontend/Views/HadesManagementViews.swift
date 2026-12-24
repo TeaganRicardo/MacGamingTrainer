@@ -82,7 +82,7 @@ private func displayCheck(_ check: TrainerDiagnosticCheck) -> TrainerDiagnosticC
 @MainActor
 private func hadesManagementError(_ model: HadesModel, localization: TrainerLocalizationStore) -> String {
     let token = model.observationIssue
-        ?? TrainerTextToken(key: model.backendStatus.error, arguments: model.backendStatus.errorArguments)
+        ?? model.backendStatus.errorText
     return token.key.isEmpty ? "" : localization.string(token)
 }
 

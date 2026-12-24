@@ -1,5 +1,8 @@
 #include "DaveRuntime.h"
 #include <assert.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 static DaveFrame frame = {
@@ -84,9 +87,23 @@ static int stock(DaveStock wanted, int32_t *before, int32_t *after) {
     return 0;
 }
 
+// Kill the worker named in this file, so nobody acknowledges the read's reply.
+static void loseReader(void) {
+    const char *path = getenv("MGT_DAVE_FIXTURE_READER");
+    FILE *file = path ? fopen(path, "r") : NULL;
+    int reader = 0;
+    if (!file) return;
+    if (fscanf(file, "%d", &reader) != 1) reader = 0;
+    fclose(file);
+    if (reader <= 1) return;
+    kill(reader, SIGKILL);
+    for (int attempt = 0; attempt < 500 && kill(reader, 0) == 0; ++attempt) usleep(10000);
+}
+
 // A late save with thousands of entries crosses the mailbox in one reply.
 static uint32_t counts(DaveStock *out, unsigned capacity, unsigned *count) {
     unsigned n = 0;
+    loseReader();
     out[n++] = (DaveStock){STORE_INGREDIENTS, 1023001, 12};
     if (ore) out[n++] = (DaveStock){STORE_INVENTORY, 1015001, ore};
     while (n < capacity) {

@@ -88,7 +88,7 @@ final class Hades2ResourceRecovery {
         guard tainted else { return }
         if let document = try? journal.read(), lifetime.same(document.lifetime),
            document.requests.contains(where: { $0.outcome == .unknown }) {
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric").aboutEarlierAction
         }
         throw WorkerFailure("restart_required", "hades2.error.restartRequired")
     }
@@ -108,7 +108,7 @@ final class Hades2ResourceRecovery {
         do {
             request = try journal.begin(lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
         } catch RecoveryFailure.unknown {
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric").aboutEarlierAction
         } catch RecoveryFailure.confirmed {
             throw WorkerFailure("restart_required", "hades2.error.restartRequired")
         }
@@ -315,7 +315,9 @@ final class Hades2Mailbox: Hades2ConnectingSource {
             throw WorkerFailure("disconnected", "hades2.error.notAttached")
         } catch MailboxFailure.unknown(let detail) {
             stickyTainted = true
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: detail)
+            let failure = WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric", diagnostic: detail)
+            // The game refuses this command because of an action before it.
+            throw detail.contains("Previous action outcome is unknown") ? failure.aboutEarlierAction : failure
         } catch MailboxFailure.restartRequired {
             stickyTainted = true
             throw WorkerFailure("restart_required", "hades2.error.restartRequired")
@@ -459,7 +461,7 @@ extension Hades2Mailbox {
             pending = operation == .current ? nil : try journal.begin(lifetime, method: "time_warp.set_speed",
                                                                         requestID: requestID)
         } catch RecoveryFailure.unknown {
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric").aboutEarlierAction
         } catch RecoveryFailure.confirmed {
             throw WorkerFailure("restart_required", "hades2.error.restartRequired")
         } catch RecoveryFailure.lifetime {

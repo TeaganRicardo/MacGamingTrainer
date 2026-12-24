@@ -25,6 +25,12 @@ package struct TrainerBackendStatus: Equatable {
     /// the sentence in the Host's live language.
     package var error = ""
     package var errorArguments: [String] = []
+    /// The action whose result is unknown, while `error` reports that.
+    fileprivate(set) var errorOperation: TrainerTextToken?
+    /// The error as a message, naming its action when the result is unknown.
+    package var errorText: TrainerTextToken {
+        TrainerTextToken(key: error, arguments: errorArguments).about(errorOperation)
+    }
     package var notice = ""
     package var isStartFailure: Bool { errorCode == "backend_start_failed" }
 
@@ -187,7 +193,8 @@ package final class TrainerBackendSession {
     private var scopedLogRequestIDs: [String] = []
     private var activeRequestRequiresTrustedTarget = true
     private var activeRequestID: String?
-    private var uncertainFailure: BackendFailure?
+    private var activeRequestOperation: TrainerTextToken?
+    private var uncertainFailure: (failure: BackendFailure, operation: TrainerTextToken?)?
     private var untrustedTargetLifetimeID: UUID?
     /// The one request whose unknown outcome set the trust gate, while it is the
     /// only one. A restarted worker may prove that request's outcome from the
@@ -450,6 +457,7 @@ package final class TrainerBackendSession {
                 if let self {
                     dispatchedID = self.client.lastDispatchedRequestID
                     self.activeRequestID = dispatchedID
+                    self.activeRequestOperation = TrainerTextToken(key: operation, arguments: operationArguments)
                     self.activeRequestTargetLifetimeID = admittedTargetLifetimeID
                     self.activeRequestTargetObservationID = admittedTargetObservationID
                     self.activeRequestRequiresTrustedTarget = requiresTrustedTarget
@@ -637,7 +645,10 @@ package final class TrainerBackendSession {
 
     private func preserveUnknownOutcome(_ failure: BackendFailure) {
         guard markUnknownTargetOutcome(failure) else { return }
-        if uncertainFailure == nil { uncertainFailure = failure }
+        if uncertainFailure == nil {
+            uncertainFailure = (failure, failure.earlierAction
+                ? TrainerTextToken(key: "host.backend.operation.earlier") : activeRequestOperation)
+        }
     }
 
     private var activeRequestBelongsToCurrentTarget: Bool {
@@ -657,6 +668,7 @@ package final class TrainerBackendSession {
         next.busy = false
         next.errorCode = failure.code
         next.error = failure.presentation
+        next.errorOperation = nil
         publishStatus(next)
         log("Backend startup failed [\(failure.code)]: \(failure.diagnostic ?? failure.presentation)")
     }
@@ -983,11 +995,12 @@ package final class TrainerBackendSession {
         var next = value
         next.requiresTargetRestart = untrustedTargetLifetimeID == targetLifetimeID
         next.targetOwnershipIssue = targetOwnershipIssue
-        if let uncertainFailure {
+        next.errorOperation = uncertainFailure?.operation
+        if let failure = uncertainFailure?.failure {
             next.errorCode = "outcome_unknown"
-            next.error = uncertainFailure.code == "outcome_unknown" ? uncertainFailure.presentation :
+            next.error = failure.code == "outcome_unknown" ? failure.presentation :
                 (next.requiresTargetRestart ? "host.backend.error.targetOutcomeUnknown" : "host.backend.error.outcomeUnknown")
-            next.errorArguments = uncertainFailure.code == "outcome_unknown" ? uncertainFailure.presentationArguments : []
+            next.errorArguments = failure.code == "outcome_unknown" ? failure.presentationArguments : []
         }
         publishStatus(next)
     }
@@ -1065,6 +1078,7 @@ extension TrainerBackendSession {
         developmentWorker = next.artifact
         activeRequestRequiresTrustedTarget = false
         activeRequestID = nil
+        activeRequestOperation = nil
         activeRequestTargetLifetimeID = nil
         activeRequestTargetObservationID = nil
         do {

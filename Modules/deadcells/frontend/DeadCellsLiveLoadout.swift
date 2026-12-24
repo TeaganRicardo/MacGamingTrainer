@@ -130,8 +130,8 @@ extension DeadCellsModel {
     func performLiveAffix(_ action: String, id: String, item: DeadCellsLiveEquipment) {
         guard equipmentUnavailableReason(.liveAffix, item: item) == nil,
               let runID = liveEquipmentGeneration else { return }
-        let operation = action == "remove" ? "deadcells.feature.equipment.removeModifier"
-            : "deadcells.feature.equipment.addModifier"
+        let operation = action == "remove" ? "deadcells.operation.removeModifier"
+            : "deadcells.operation.addModifier"
         send(.liveAffix(action: action, runID: runID, slot: item.slot, token: item.token, id: id),
              operation: operation)
     }

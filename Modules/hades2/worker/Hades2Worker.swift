@@ -1232,7 +1232,7 @@ final class Hades2SnapshotReader {
         do {
             pending = try journal?.begin(source.lifetime, method: "status", allowConfirmed: initial != nil)
         } catch RecoveryFailure.unknown {
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric").aboutEarlierAction
         } catch RecoveryFailure.confirmed {
             throw WorkerFailure("restart_required", "hades2.error.restartRequired")
         } catch RecoveryFailure.lifetime {
@@ -1505,7 +1505,11 @@ final class Hades2SnapshotReader {
             } else if receiptSpec != nil {
                 try? source.recordUnknown(action)
             }
-            throw failure
+            // A status, or an edit without a receipt, only reports the action.
+            let own = action?["outcome"] as? String == "outcome_unknown" && receiptSpec?.requestID.map {
+                (action?["requestId"] as? String)?.utf8.elementsEqual($0.utf8) == true
+            } == true
+            throw own ? failure : failure.aboutEarlierAction
         }
         if initial != nil {
             let capabilities = state["capabilities"] as? Object

@@ -2305,6 +2305,15 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                   "queued second spawn crossed backend after outcome_unknown")
             check(!model.canSpawnReward && !model.canAcquireExactTrait && model.backendStatus.requiresTargetRestart,
                   "outcome_unknown must lock repeatable spawns until reconnect")
+            let warningText = TrainerLocalizationStore(defaults: InMemoryDefaults())
+            warningText.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix) {
+                HadesGameModule.presentationText(key: $0, arguments: $1, language: $2)
+            }
+            for (language, name) in [(TrainerPresentationLanguage.en, "Generate Reward: "), (.zhCN, "生成奖励：")] {
+                warningText.language = language
+                let warning = warningText.string(model.backendStatus.errorText)
+                check(warning.hasPrefix(name) && warning != name, "unknown result does not name its action: \(warning)")
+            }
             queuedState["slowSpawn"] = false
             queuedState["failSpawnUnknown"] = false
             try JSONSerialization.data(withJSONObject: queuedState).write(to: stateURL, options: .atomic)

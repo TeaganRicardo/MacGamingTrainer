@@ -625,6 +625,16 @@ if mode == "multiplier-feedback" {
         }
     }
 
+    // All value edits share one command, so the request name says which value it changes.
+    var requestNames: [String] = []
+    let nameObserver = session.observeStatus { _, current in
+        if current.busy { requestNames.append(current.operation.key) }
+    }
+    model.commitValueEdit(.value("money", 4321))
+    wait("live value edit settles") { !model.busy && model.liveValue("money") == 4321 }
+    session.removeStatusObserver(nameObserver)
+    precondition(requestNames.contains("deadcells.field.money"), "a value edit lost its name: \(requestNames)")
+
     let invalidReceipts: [(String, DeadCellsModel.ValueEdit)] = [
         ("reject-multiplier", .multiplier(.movementSpeed, 2)),
         ("mismatch-multiplier", .multiplier(.damageMultiplier, 2)),
@@ -643,6 +653,11 @@ if mode == "multiplier-feedback" {
         try FileManager.default.removeItem(at: marker)
     }
     precondition(model.backendStatus.requiresTargetRestart, "unknown live write did not fence the old owner")
+    for (language, name) in [(TrainerPresentationLanguage.en, "Enemy Cell Drops: "), (.zhCN, "敌人掉落细胞倍率：")] {
+        localization.language = language
+        let warning = localization.string(model.backendStatus.errorText)
+        precondition(warning.hasPrefix(name), "unknown result does not name its action: \(warning)")
+    }
     let before = requests()
     model.setCellsMultiplier(4)
     precondition(!model.busy && requests() == before, "fenced live edit retried or wrote again")
@@ -1318,6 +1333,8 @@ def main() -> None:
         tables.mkdir(parents=True)
         for table in (ROOT / "Modules/deadcells/frontend/Presentation/Localization").glob("deadcells.*.json"):
             shutil.copyfile(table, tables / table.name)
+        for language in ("en", "zh-CN"):
+            shutil.copytree(ROOT / f"Resources/Localization/{language}.lproj", temp / f"{language}.lproj")
         build_offline_fixture(
             "deadcells_host_lifecycle",
             games=("deadcells",),
@@ -1399,10 +1416,11 @@ def main() -> None:
                 writes = [json.loads(line) for line in (home / "set-requests.jsonl").read_text().splitlines()]
                 assert writes == [
                     {"field": "movementSpeed", "value": 1.25}, {"field": "damageMultiplier", "value": 1.5},
-                    {"field": "cellsMultiplier", "value": 2}, {"field": "movementSpeed", "value": 2.0},
+                    {"field": "cellsMultiplier", "value": 2},
+                    {"field": "money", "value": 4321}, {"field": "movementSpeed", "value": 2.0},
                     {"field": "damageMultiplier", "value": 2.0}, {"field": "cellsMultiplier", "value": 3},
                 ], writes
-                assert [type(row["value"]) for row in writes] == [float, float, int, float, float, int], writes
+                assert [type(row["value"]) for row in writes] == [float, float, int, int, float, float, int], writes
                 print(marker)
                 continue
             if mode == "scroll-reused-overlap":

@@ -5,6 +5,8 @@ import Foundation
 final class DaveLive {
     static let unavailable = WorkerFailure("runtime_unavailable", "daveTheDiver.status.unavailable")
     static let unknown = WorkerFailure("outcome_unknown", "daveTheDiver.status.restart")
+    /// An earlier action's result is unknown, so this request was refused.
+    static let earlierUnknown = unknown.aboutEarlierAction
     private static let notStarted = WorkerFailure("not_ready", "daveTheDiver.error.notStarted")
     private let direct: DaveDirect
     private let journal: RuntimeRecoveryJournal
@@ -179,13 +181,13 @@ final class DaveLive {
 
     func connect() throws -> WorkerReply {
         guard let target = try? direct.locate() else { close(); throw Self.unavailable }
-        guard direct.state != .restart else { close(); throw Self.unknown }
+        guard direct.state != .restart else { close(); throw Self.earlierUnknown }
         do {
             if session.binding?.lifetime.same(target.lifetime) != true {
                 close()
                 let owner = try session.bind(target)
                 do { try journal.prepare(owner.lifetime, allowConfirmed: true) }
-                catch { throw Self.unknown }
+                catch { throw Self.earlierUnknown }
                 #if canImport(Darwin) && arch(arm64)
                 if !direct.isWarmReady {
                     guard let socketPath = direct.socketPath else { throw Self.unavailable }
@@ -215,7 +217,7 @@ final class DaveLive {
                         break
                     }
                     guard let pong = try direct.ping() else { throw Self.unavailable }
-                    guard !pong.tainted else { throw Self.unknown }
+                    guard !pong.tainted else { throw Self.earlierUnknown }
                     guard pong.ready else { throw WorkerFailure("not_ready", "daveTheDiver.status.waiting") }
                 }
                 #endif
@@ -224,15 +226,15 @@ final class DaveLive {
             guard let owner = session.binding else { throw Self.unavailable }
             let snapshot = try exchange(Packet())
             try session.observe(snapshot, for: owner, verifiedReady: true, retireConfirmed: true)
-            guard session.ready else { throw Self.unknown }
+            guard session.ready else { throw Self.earlierUnknown }
             try restoreSettings()
             return reply(pid: target.lifetime.pid)
         } catch RecoveryFailure.unknown {
             close()
-            throw Self.unknown
+            throw Self.earlierUnknown
         } catch RecoveryFailure.confirmed {
             close()
-            throw Self.unknown
+            throw Self.earlierUnknown
         } catch let idle as DaveDirect.NotStarted {
             close()
             throw refused(idle)
@@ -280,7 +282,7 @@ final class DaveLive {
         else { packet = try Self.packet(command, params, observed: session.observed) }
         guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
               target.lifetime.same(owner.lifetime) else { close(); throw Self.unavailable }
-        guard session.ready else { throw Self.unknown }
+        guard session.ready else { throw Self.earlierUnknown }
         if let settings { try saveSettings(settings) }
         let result: Snapshot
         // Settings are already saved, and every command is one packet.
@@ -322,7 +324,7 @@ final class DaveLive {
     func observeItems() throws -> WorkerReply {
         guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
               target.lifetime.same(owner.lifetime) else { close(); throw Self.unavailable }
-        guard session.ready else { throw Self.unknown }
+        guard session.ready else { throw Self.earlierUnknown }
         do {
             let counts = try direct.exchange(Packet.counts.frame) { try ItemCounts($0) }
             return WorkerReply(["items": counts.stores], target: ["kind": "process", "pid": Int(target.lifetime.pid)])

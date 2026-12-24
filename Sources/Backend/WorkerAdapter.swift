@@ -261,6 +261,14 @@ extension BackendFailure: Error {
                   outcomeUnknown: code == "outcome_unknown")
     }
 
+    /// The same failure when an earlier action's result is the unknown one,
+    /// and this request was refused because of it or only read it.
+    var aboutEarlierAction: Self {
+        var failure = self
+        failure.earlierAction = true
+        return failure
+    }
+
     static func invalid(_ reason: String) -> Self {
         Self("invalid_request", "host.backend.error.invalidRequest", diagnostic: reason)
     }

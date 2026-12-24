@@ -60,6 +60,8 @@ def check_connect(root, run, directory):
             assert not closed.exists()
         if failure:
             assert reply["error"]["code"] == failure, (mode, reply)
+            # Only Connect's own lost result may be named after Connect.
+            assert reply["error"].get("earlierAction", False) == (failure == "outcome_unknown" and prior == "unknown"), reply
             if presentation:
                 assert reply["error"]["presentation"] == "hades2.error." + presentation, (mode, reply)
                 assert reply["error"].get("diagnostic") == "recorded reason", (mode, reply)
