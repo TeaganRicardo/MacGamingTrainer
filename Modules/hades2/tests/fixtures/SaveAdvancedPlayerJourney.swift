@@ -44,6 +44,11 @@ enum SaveAdvancedPlayerJourney {
         model.selectTarget("main/Profile2.sav")
         until("target selection did not finish") { !model.busy }
         let root = window.contentView!
+        until("Core source/target selectors did not mount for the typed journey") {
+            let controls = nativeAccessibilityControls(root)
+            return controls.contains { $0.identifier == "hades2.saveEditor.source" && $0.enabled }
+                && controls.contains { $0.identifier == "hades2.saveEditor.target" && $0.enabled }
+        }
         let original = try Data(contentsOf: base.appendingPathComponent("saves/Profile1.sav"))
         let targetBefore = try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
 

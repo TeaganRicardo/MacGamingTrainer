@@ -82,76 +82,97 @@ package struct TrainerSaveEditorWindowHeader: View {
     }
 }
 
-package struct TrainerSaveEditorDocumentBar: View {
+/// The same document selector serves the unified bar and the sticky write target.
+package struct TrainerSaveEditorDocumentPicker: View {
     @Environment(\.trainerSaveEditorDraftProtection) private var protectsDrafts
     @Environment(\.trainerTheme) private var theme
+    let label: String
+    let placeholder: String
+    @Binding var selection: String
+    let options: [TrainerSaveEditorDocumentOption]
+    let enabled: Bool
+    let cancelsEditing: Bool
+    let accessibilityIdentifier: String?
 
-    let sourceLabel: String
-    let sourcePlaceholder: String
-    @Binding var sourceSelection: String
-    let sources: [TrainerSaveEditorDocumentOption]
-    let sourceEnabled: Bool
+    package init(label: String, placeholder: String, selection: Binding<String>,
+                 options: [TrainerSaveEditorDocumentOption], enabled: Bool, cancelsEditing: Bool = false,
+                 accessibilityIdentifier: String? = nil) {
+        self.label = label
+        self.placeholder = placeholder
+        self._selection = selection
+        self.options = options
+        self.enabled = enabled
+        self.cancelsEditing = cancelsEditing
+        self.accessibilityIdentifier = accessibilityIdentifier
+    }
+
+    private var picker: some View {
+        Picker(label, selection: $selection) {
+            Text(placeholder).tag("")
+            ForEach(options) { option in Text(option.title).tag(option.id) }
+        }
+        .labelsHidden()
+        .trainerPicker(.form, state: enabled ? .interactive : .unavailable)
+        .trainerTextEditingCancelRegion(cancelsEditing && protectsDrafts)
+    }
+
+    package var body: some View {
+        HStack(spacing: theme.compactControlSpacing) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            if let accessibilityIdentifier { picker.accessibilityIdentifier(accessibilityIdentifier) }
+            else { picker }
+        }
+    }
+}
+
+package struct TrainerSaveEditorDocumentBar: View {
+    @Environment(\.trainerTheme) private var theme
+    let source: TrainerSaveEditorDocumentPicker
     let sourceRefreshTitle: String
+    let sourceRefreshIdentifier: String
+    let sourceEnabled: Bool
     let onRefreshSources: () -> Void
+    let target: TrainerSaveEditorDocumentPicker?
 
-    let targetLabel: String
-    let targetPlaceholder: String
-    @Binding var targetSelection: String
-    let targets: [TrainerSaveEditorDocumentOption]
-    let targetEnabled: Bool
+    package init(sourceLabel: String, sourcePlaceholder: String, sourceSelection: Binding<String>,
+                 sources: [TrainerSaveEditorDocumentOption], sourceEnabled: Bool,
+                 sourceRefreshTitle: String, onRefreshSources: @escaping () -> Void,
+                 targetLabel: String, targetPlaceholder: String, targetSelection: Binding<String>,
+                 targets: [TrainerSaveEditorDocumentOption], targetEnabled: Bool) {
+        self.init(source: .init(label: sourceLabel, placeholder: sourcePlaceholder, selection: sourceSelection,
+                                options: sources, enabled: sourceEnabled, cancelsEditing: true),
+                  sourceRefreshTitle: sourceRefreshTitle, sourceEnabled: sourceEnabled, onRefreshSources: onRefreshSources,
+                  target: .init(label: targetLabel, placeholder: targetPlaceholder, selection: targetSelection,
+                                options: targets, enabled: targetEnabled))
+    }
 
-    package init(sourceLabel: String, sourcePlaceholder: String, sourceSelection: Binding<String>, sources: [TrainerSaveEditorDocumentOption], sourceEnabled: Bool, sourceRefreshTitle: String, onRefreshSources: @escaping () -> Void, targetLabel: String, targetPlaceholder: String, targetSelection: Binding<String>, targets: [TrainerSaveEditorDocumentOption], targetEnabled: Bool) {
-        self.sourceLabel = sourceLabel
-        self.sourcePlaceholder = sourcePlaceholder
-        self._sourceSelection = sourceSelection
-        self.sources = sources
-        self.sourceEnabled = sourceEnabled
+    /// A sticky target may instead live next to Apply in the shared review header.
+    package init(source: TrainerSaveEditorDocumentPicker, sourceRefreshTitle: String,
+                 sourceEnabled: Bool, onRefreshSources: @escaping () -> Void,
+                 sourceRefreshIdentifier: String? = nil,
+                 target: TrainerSaveEditorDocumentPicker? = nil) {
+        self.source = source
         self.sourceRefreshTitle = sourceRefreshTitle
+        self.sourceRefreshIdentifier = sourceRefreshIdentifier ?? sourceRefreshTitle
+        self.sourceEnabled = sourceEnabled
         self.onRefreshSources = onRefreshSources
-        self.targetLabel = targetLabel
-        self.targetPlaceholder = targetPlaceholder
-        self._targetSelection = targetSelection
-        self.targets = targets
-        self.targetEnabled = targetEnabled
+        self.target = target
     }
 
     package var body: some View {
         HStack(spacing: theme.sectionSpacing) {
-            Text(sourceLabel)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Picker(sourceLabel, selection: $sourceSelection) {
-                Text(sourcePlaceholder).tag("")
-                ForEach(sources) { option in
-                    Text(option.title).tag(option.id)
-                }
-            }
-            .labelsHidden()
-            .trainerPicker(.form, state: sourceEnabled ? .interactive : .unavailable)
-            .trainerTextEditingCancelRegion(protectsDrafts)
-
+            source
             Button(action: onRefreshSources) {
                 TrainerGlyph(.refresh)
             }
             .buttonStyle(.borderless)
             .disabled(!sourceEnabled)
             .help(sourceRefreshTitle)
-            .accessibilityIdentifier(sourceRefreshTitle)
-
-            Divider().frame(height: 20)
-
-            Text(targetLabel)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Picker(targetLabel, selection: $targetSelection) {
-                Text(targetPlaceholder).tag("")
-                ForEach(targets) { option in
-                    Text(option.title).tag(option.id)
-                }
+            .accessibilityIdentifier(sourceRefreshIdentifier)
+            if let target {
+                Divider().frame(height: 20)
+                target
             }
-            .labelsHidden()
-            .trainerPicker(.form, state: targetEnabled ? .interactive : .unavailable)
-
             Spacer(minLength: 0)
         }
         .padding(.horizontal, theme.rowHorizontalPadding)
@@ -213,14 +234,19 @@ package struct TrainerSaveEditorWorkbenchBar<Scope: View, Trailing: View>: View 
     }
 }
 
-package struct TrainerSaveEditorWorkspace<Results: View, Paging: View, Review: View>: View {
+package enum TrainerSaveEditorWorkspacePresentation {
+    case split
+    case alternate(reviewing: Bool)
+}
 
+package struct TrainerSaveEditorWorkspace<Results: View, Paging: View, Review: View>: View {
     @Environment(\.trainerTheme) private var theme
 
     let identity: AnyHashable?
     let hasReview: Bool
     let busy: Bool
     let showsPaging: Bool
+    let presentation: TrainerSaveEditorWorkspacePresentation
     let results: Results
     let paging: Paging
     let review: Review
@@ -230,6 +256,7 @@ package struct TrainerSaveEditorWorkspace<Results: View, Paging: View, Review: V
         hasReview: Bool,
         busy: Bool,
         showsPaging: Bool,
+        presentation: TrainerSaveEditorWorkspacePresentation = .split,
         @ViewBuilder results: () -> Results,
         @ViewBuilder paging: () -> Paging,
         @ViewBuilder review: () -> Review
@@ -238,12 +265,33 @@ package struct TrainerSaveEditorWorkspace<Results: View, Paging: View, Review: V
         self.hasReview = hasReview
         self.busy = busy
         self.showsPaging = showsPaging
+        self.presentation = presentation
         self.results = results()
         self.paging = paging()
         self.review = review()
     }
 
     package var body: some View {
+        switch presentation {
+        case .split:
+            splitWorkspace
+        case .alternate(let reviewing):
+            if reviewing && hasReview {
+                review
+            } else {
+                VStack(spacing: 0) {
+                    results
+                    if showsPaging {
+                        Divider()
+                        paging.padding(.horizontal, theme.rowHorizontalPadding)
+                            .padding(.vertical, theme.inlineRowVerticalPadding)
+                    }
+                }
+            }
+        }
+    }
+
+    private var splitWorkspace: some View {
         VStack(spacing: 0) {
             results
                 .id(identity)
@@ -468,7 +516,29 @@ package struct TrainerSaveEditorResultContainer<Content: View>: View {
     }
 }
 
+package struct TrainerSaveEditorReviewMode {
+    let title: String
+    let summary: String
+    let reviewing: Bool
+    let enabled: Bool
+    let accessibilityIdentifier: String
+    let onToggle: () -> Void
+
+    package init(title: String, summary: String, reviewing: Bool, enabled: Bool,
+                 accessibilityIdentifier: String, onToggle: @escaping () -> Void) {
+        self.title = title
+        self.summary = summary
+        self.reviewing = reviewing
+        self.enabled = enabled
+        self.accessibilityIdentifier = accessibilityIdentifier
+        self.onToggle = onToggle
+    }
+}
+
 package struct TrainerSaveEditorReviewHeader: View {
+    @Environment(\.trainerTheme) private var theme
+    let mode: TrainerSaveEditorReviewMode?
+    let targetPicker: TrainerSaveEditorDocumentPicker?
     let title: String
     let subtitle: String?
     let discardTitle: String
@@ -481,6 +551,8 @@ package struct TrainerSaveEditorReviewHeader: View {
     package init(
         title: String,
         subtitle: String? = nil,
+        mode: TrainerSaveEditorReviewMode? = nil,
+        targetPicker: TrainerSaveEditorDocumentPicker? = nil,
         discardTitle: String,
         discardEnabled: Bool,
         applyTitle: String,
@@ -490,6 +562,8 @@ package struct TrainerSaveEditorReviewHeader: View {
     ) {
         self.title = title
         self.subtitle = subtitle
+        self.mode = mode
+        self.targetPicker = targetPicker
         self.discardTitle = discardTitle
         self.discardEnabled = discardEnabled
         self.applyTitle = applyTitle
@@ -499,8 +573,22 @@ package struct TrainerSaveEditorReviewHeader: View {
     }
 
     package var body: some View {
-        HStack {
-            if let subtitle, !subtitle.isEmpty {
+        HStack(spacing: mode == nil ? nil : theme.sectionSpacing) {
+            if let mode {
+                Button(action: mode.onToggle) {
+                    HStack(spacing: theme.compactControlSpacing) {
+                        TrainerGlyph(mode.reviewing ? .book : .checklist)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(mode.title).font(.callout.weight(.semibold))
+                            Text(mode.summary).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(mode.accessibilityIdentifier)
+                .disabled(!mode.enabled)
+            } else if let subtitle, !subtitle.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.headline)
                     Text(subtitle)
@@ -517,6 +605,10 @@ package struct TrainerSaveEditorReviewHeader: View {
                 widthRole: .sheet,
                 action: onDiscard
             )
+            if let targetPicker {
+                Divider().frame(height: 20)
+                targetPicker
+            }
             TrainerPrimaryActionButton(
                 title: applyTitle,
                 enabled: applyEnabled,
