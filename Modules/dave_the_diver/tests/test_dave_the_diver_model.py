@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
@@ -138,7 +139,7 @@ def check_plugin(worker, root):
     plugin.write_bytes(b"plugin-1")
     newer_status, *refused = run("status", "prepare", "restore")
     assert newer_status["result"]["preparation"] == "newer", newer_status
-    assert all(not reply["ok"] and reply["error"]["presentation"] == "daveTheDiver.error.newerPreparation"
+    assert all(not reply["ok"] and reply["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
                for reply in refused), refused
     assert executable.read_bytes() == prepared_bytes
     assert settings.read_bytes() == prepared_settings and plugin.exists()
@@ -147,18 +148,77 @@ def check_plugin(worker, root):
     legacy_backup.unlink()
     # The supported original can be prepared into a new folder, but the later record restores nothing.
     executable.write_bytes(stock_bytes)
+    time.sleep(1.1)  # Folder names order the records by the second.
     refusal, setup, restored = run("restore", "prepare", "restore")
-    assert refusal["error"]["presentation"] == "daveTheDiver.error.newerPreparation", refusal
+    assert refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
     assert setup["result"]["preparation"] == "prepared" and restored["result"]["preparation"] == "stock"
     assert executable.read_bytes() == stock_bytes
     second, = set(backup_dir.parent.glob("signature-*")) - {backup_dir}
     assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
     shutil.rmtree(second)
+    # A damaged version is not a newer one. The record is skipped like any unreadable record.
+    executable.write_bytes(prepared_bytes)
+    for version in ("1", 1.5, 0, None, True):
+        damaged = json.dumps({**written, "schemaVersion": version}).encode()
+        record_file.write_bytes(damaged)
+        status, *refused = run("status", "prepare", "restore")
+        assert status["result"]["preparation"] == "conflict", (version, status)
+        assert all(reply["error"]["presentation"] == "daveTheDiver.error.pluginConflict" for reply in refused), refused
+        assert record_file.read_bytes() == damaged and executable.read_bytes() == prepared_bytes
     # Records from before the field existed still work.
     del written["schemaVersion"]
     record_file.write_text(json.dumps(written))
-    executable.write_bytes(prepared_bytes)
     assert run("status")[0]["result"]["preparation"] == "prepared"
+
+    # An original that differs only in its signature is prepared to the same bytes. A matching
+    # hash therefore does not show that this record, not a later one, installed the file.
+    def backups():
+        files = [path for path in backup_dir.parent.rglob("*") if path.is_file()]
+        return {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in files}
+
+    assert run("restore")[0]["ok"] and executable.read_bytes() == stock_bytes
+    subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", target["bundleIdentifier"] + ".resigned",
+                    "--options", "runtime", str(executable)], check=True, capture_output=True)
+    resigned_bytes = executable.read_bytes()
+    assert resigned_bytes != stock_bytes
+    supported = manifest.read_text()
+    declaration["supportedBuild"]["originalExecutableSHA256"] = hashlib.sha256(resigned_bytes).hexdigest()
+    manifest.write_text(json.dumps(declaration))
+    assert run("prepare")[0]["ok"] and executable.read_bytes() == prepared_bytes
+    manifest.write_text(supported)
+    later, = set(backup_dir.parent.glob("signature-*")) - {backup_dir}
+    later_record = later / "manifest.json"
+    later_record.write_text(json.dumps({**json.loads(later_record.read_text()), "schemaVersion": 2}))
+    kept = backups()
+    refusal, setup = run("restore", "prepare")
+    assert not refusal["ok"] and refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
+    assert setup["ok"] and setup["result"]["preparation"] == "prepared", setup
+    assert backups() == kept and executable.read_bytes() == prepared_bytes
+    # Prepare would have to remove an earlier Unity plug-in, so it refuses.
+    legacy_backup.write_bytes(original)
+    settings.write_bytes(prepared_settings)
+    plugin.write_bytes(b"plugin-1")
+    refusal, = run("prepare")
+    assert not refusal["ok"] and refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
+    assert settings.read_bytes() == prepared_settings and plugin.exists() and backups() == kept
+    settings.write_bytes(original)
+    plugin.unlink()
+    legacy_backup.unlink()
+
+    # Restore needs the folder name and the last change to agree that the newer record is older.
+    past, now = 946_684_800, time.time() + 60
+    earlier, latest = "signature-20000101-000000-abcdef", "signature-99991231-235959-abcdef"
+    same_second = backup_dir.name[:26] + "abcdef"
+    for name, changed in ((latest, past), (same_second, past), (earlier, now), ("signature-other", past)):
+        later = later.rename(later.with_name(name))
+        os.utime(later / "manifest.json", (changed, changed))
+        refusal, = run("restore")
+        assert refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", (name, refusal)
+        assert executable.read_bytes() == prepared_bytes
+    later = later.rename(later.with_name(earlier))
+    assert run("restore")[0]["ok"] and executable.read_bytes() == stock_bytes
+    shutil.rmtree(later)
+    executable.write_bytes(prepared_bytes)
 
     # 3. Restore returns byte-identical original executable and is idempotent.
     restored, repeated = run("restore", "restore")

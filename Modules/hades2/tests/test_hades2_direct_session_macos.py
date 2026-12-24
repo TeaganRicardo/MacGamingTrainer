@@ -493,6 +493,15 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
             assert record_file.read_bytes() == newer and exe_path.read_bytes() == prepared_bytes
 
+        # A damaged version is not a newer one. The record is skipped like any unreadable record.
+        for version in ("1", 1.5, 0, None, True):
+            damaged = json.dumps({**written, "schemaVersion": version}).encode()
+            record_file.write_bytes(damaged)
+            for command, error in (("prepare", "noMatchingBackup"), ("restore", "noOriginalBackup")):
+                row, _ = client.call(command)
+                assert row["ok"] is False and row["error"]["presentation"] == "hades2.error." + error, (version, row)
+            assert record_file.read_bytes() == damaged and exe_path.read_bytes() == prepared_bytes
+
         # Records from before the field existed still work.
         del written["schemaVersion"]
         record_file.write_text(json.dumps(written), encoding="utf-8")
@@ -515,6 +524,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         row, _ = client.call("restore")
         assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
         assert exe_path.read_bytes() == original_bytes
+        time.sleep(1.1)  # Folder names order the records by the second.
         row, _ = client.call("prepare")
         assert row["ok"] is True, row
         second = Path(row["result"]["operation"]["backup"])
@@ -524,6 +534,48 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
         shutil.rmtree(second)
         record_file.write_bytes(legacy)
+
+        # An original that differs only in its signature is prepared to the same bytes. A matching
+        # hash therefore does not show that this record, not a later one, installed the file.
+        def backups() -> dict[Path, tuple[bytes, int]]:
+            files = [path for path in backup_dir.parent.rglob("*") if path.is_file()]
+            return {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in files}
+
+        resigned = root / "resigned"
+        shutil.copy2(exe_path, resigned)
+        subprocess.run(
+            ["codesign", "--force", "--sign", "-", "--identifier", bundle_id + ".resigned", "--options", "runtime",
+             "--entitlements", str(root / "stock-entitlements.plist"), str(resigned)],
+            check=True, capture_output=True,
+        )
+        assert resigned.read_bytes() != original_bytes
+        exe_path.write_bytes(resigned.read_bytes())
+        row, _ = client.call("prepare")
+        assert row["ok"] is True and exe_path.read_bytes() == prepared_bytes, row
+        later = Path(row["result"]["operation"]["backup"])
+        later_record = later / "manifest.json"
+        later_record.write_text(json.dumps({**json.loads(later_record.read_text()), "schemaVersion": 2}))
+        kept_backups = backups()
+        row, _ = client.call("restore")
+        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+        row, _ = client.call("prepare")
+        assert row["ok"] is True and row["result"]["operation"]["already_prepared"] is True, row
+        assert backups() == kept_backups and exe_path.read_bytes() == prepared_bytes
+
+        # Restore needs the folder name and the last change to agree that the newer record is older.
+        past, now = 946_684_800, time.time() + 60
+        earlier, latest = "signature-20000101-000000-abcdef", "signature-99991231-235959-abcdef"
+        same_second = backup_dir.name[:26] + "abcdef"
+        for name, changed in ((latest, past), (same_second, past), (earlier, now), ("signature-other", past)):
+            later = later.rename(later.with_name(name))
+            os.utime(later / "manifest.json", (changed, changed))
+            row, _ = client.call("restore")
+            assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", (name, row)
+            assert exe_path.read_bytes() == prepared_bytes
+        later = later.rename(later.with_name(earlier))
+        row, _ = client.call("restore")
+        assert row["ok"] is True and exe_path.read_bytes() == original_bytes, row
+        shutil.rmtree(later)
 
         # Upgrade path: simulate an older prepared signature with get-task-allow only (missing disable-library-validation)
         old_plist = root / "old-prepared.plist"
@@ -568,6 +620,16 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
 
         saved_manifest["prepared_sha256"] = hashlib.sha256(exe_path.read_bytes()).hexdigest()
         manifest_file.write_text(json.dumps(saved_manifest), encoding="utf-8")
+
+        # Signing again starts from this record's original, so a later newer record prevents it.
+        later = backup_dir.with_name(latest)
+        later.mkdir()
+        (later / "manifest.json").write_text(json.dumps({**saved_manifest, "schemaVersion": 2}))
+        kept_backups, old_prepared = backups(), exe_path.read_bytes()
+        row, _ = client.call("prepare")
+        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+        assert backups() == kept_backups and exe_path.read_bytes() == old_prepared
+        shutil.rmtree(later)
 
         # Also verify unverified-build warning does not block prepare/restore
         info_plist = app_bundle / "Contents/Info.plist"

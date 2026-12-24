@@ -17,7 +17,7 @@ struct DavePreparation {
     }
 
     static let conflict = WorkerFailure("plugin_conflict", "daveTheDiver.error.pluginConflict")
-    private static let newerRecord = WorkerFailure("newer_format", "daveTheDiver.error.newerPreparation")
+    private static let newerRecord = WorkerFailure("newer_format", "daveTheDiver.error.newerBackupRecord")
     private static let commandTimeoutSeconds: TimeInterval = 30
 
     private let install: SteamBundleInstall
@@ -77,7 +77,7 @@ struct DavePreparation {
             }
         }
 
-        if records.newer { return .newer }
+        if !records.newer.isEmpty { return .newer }
         if let existing = try? entitlements(of: install.executable),
            existing["com.apple.security.get-task-allow"] as? Bool == true {
             return .conflict
@@ -88,12 +88,19 @@ struct DavePreparation {
     func prepare(stopped: () throws -> Void) throws {
         try BackendFiles.withLock(at: directory.appendingPathComponent("setup.lock")) {
             try stopped()
+            let current = try sha256(of: install.executable)
             let records = records()
-            try refuseNewerRecord(records, restoring: false)
+            let readable = records.readable.filter { follows(records.newer, $0.0) }
+            // The newer record may describe any file other than the supported
+            // original. A file that is already prepared needs no change.
+            if !records.newer.isEmpty, current != originalExecutableSHA256,
+               !readable.contains(where: { preparedHashes(in: $0.1).contains(current) }) {
+                guard state == .prepared else { throw Self.newerRecord }
+                return
+            }
             try restoreLegacyPluginIfNeeded(stopped: stopped)
 
-            let current = try sha256(of: install.executable)
-            for (root, var record) in records.readable {
+            for (root, var record) in readable {
                 guard preparedHashes(in: record).contains(current) else { continue }
                 let original = try verifyBackup(root: root, record: record)
                 let existing = try entitlements(of: install.executable)
@@ -150,12 +157,15 @@ struct DavePreparation {
     func restore(stopped: () throws -> Void) throws {
         try BackendFiles.withLock(at: directory.appendingPathComponent("setup.lock")) {
             try stopped()
+            let current = try sha256(of: install.executable)
             let records = records()
-            try refuseNewerRecord(records, restoring: true)
+            let readable = records.readable.filter { follows(records.newer, $0.0) }
+            if !records.newer.isEmpty, !readable.contains(where: { _, record in
+                record["original_sha256"] as? String == current || preparedHashes(in: record).contains(current)
+            }) { throw Self.newerRecord }
             let hadLegacy = try restoreLegacyPluginIfNeeded(stopped: stopped)
 
-            let current = try sha256(of: install.executable)
-            for (root, var record) in records.readable {
+            for (root, var record) in readable {
                 if record["original_sha256"] as? String == current { return }
                 guard preparedHashes(in: record).contains(current) else { continue }
                 let original = try verifyBackup(root: root, record: record)
@@ -226,40 +236,49 @@ struct DavePreparation {
         return plist
     }
 
-    /// A newer record may describe any file that no readable record names. Only
-    /// the supported original is known to be untouched, so it can be prepared.
-    private func refuseNewerRecord(_ records: (readable: [(URL, Object)], newer: Bool), restoring: Bool) throws {
-        guard records.newer else { return }
-        let current = try sha256(of: install.executable)
-        if !restoring, current == originalExecutableSHA256 { return }
-        guard records.readable.contains(where: { _, record in
-            preparedHashes(in: record).contains(current)
-                || restoring && record["original_sha256"] as? String == current
-        }) else { throw Self.newerRecord }
+    /// Whether this record is later than every record in a newer format. Originals
+    /// that differ only in their signature are prepared to the same bytes, so a
+    /// matching hash does not show which record installed a file. The order comes
+    /// from the time in the folder name and the last change to the manifest, never
+    /// from a field of a newer record. It is unknown unless both times agree.
+    private func follows(_ newer: [URL], _ root: URL) -> Bool {
+        func order(_ root: URL) -> (created: Substring, changed: Date)? {
+            let name = root.lastPathComponent
+            let manifest = root.appendingPathComponent("manifest.json").path
+            guard let created = name.range(of: "^signature-[0-9]{8}-[0-9]{6}-", options: .regularExpression),
+                  let attributes = try? FileManager.default.attributesOfItem(atPath: manifest),
+                  let changed = attributes[.modificationDate] as? Date
+            else { return nil }
+            return (name[created], changed)
+        }
+        return newer.allSatisfy {
+            guard let other = order($0), let own = order(root) else { return false }
+            return other.created < own.created && other.changed < own.changed
+        }
     }
 
-    /// The records of this game that this version can read, newest first, and
-    /// whether there is one that it cannot.
-    private func records() -> (readable: [(URL, Object)], newer: Bool) {
+    /// The records of this game, newest first, and the folders of those that a
+    /// newer version wrote.
+    private func records() -> (readable: [(URL, Object)], newer: [URL]) {
         guard let entries = try? FileManager.default.contentsOfDirectory(
             at: backupParent, includingPropertiesForKeys: nil, options: []
-        ) else { return ([], false) }
+        ) else { return ([], []) }
         let sorted = entries
             .filter { $0.lastPathComponent.hasPrefix("signature-") }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         var matched: [(URL, Object)] = []
-        var newer = false
+        var newer: [URL] = []
         for root in sorted {
             guard let data = try? Data(contentsOf: root.appendingPathComponent("manifest.json")),
                   let record = try? BackendFiles.json(data)
             else { continue }
             let path = record["game"] as? String
-            // Records from before the field existed are version 1.
-            guard (try? BackendFiles.schemaVersion(record, missing: 1)) == 1 else {
-                newer = newer || path == nil || path == install.bundle.path
-                continue
+            // Records from before the field existed are version 1. A damaged version is skipped.
+            if (try? BackendFiles.newerVersion(of: record, than: 1, missing: 1)) != nil {
+                if path == nil || path == install.bundle.path { newer.append(root) }
+            } else if (try? BackendFiles.schemaVersion(record, missing: 1)) == 1, path == install.bundle.path {
+                matched.append((root, record))
             }
-            if path == install.bundle.path { matched.append((root, record)) }
         }
         return (matched, newer)
     }

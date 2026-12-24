@@ -102,8 +102,10 @@ struct Hades2Preparation {
                     diagnostic: "Prepared file failed its entitlement check."
                 )
             }
+            // If a newer record may have installed this file, change nothing.
+            let isLatest = follows(records.newer, root)
             if existing["com.apple.security.cs.disable-library-validation"] as? Bool == true {
-                if record.removeValue(forKey: "previous_prepared_sha256") != nil || record["status"] as? String != "prepared" {
+                if isLatest, record.removeValue(forKey: "previous_prepared_sha256") != nil || record["status"] as? String != "prepared" {
                     record["status"] = "prepared"
                     try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
                 }
@@ -115,6 +117,7 @@ struct Hades2Preparation {
                 ]
             }
 
+            guard isLatest else { throw Self.newerRecord }
             let staged = try stagePrepared(
                 root: root,
                 record: &record,
@@ -142,7 +145,7 @@ struct Hades2Preparation {
 
         // Only the supported original is known to be untouched. The newer
         // record may describe any other file, which is then not an original.
-        if records.newer, current != supportedOriginalSHA256 { throw Self.newerRecord }
+        if !records.newer.isEmpty, current != supportedOriginalSHA256 { throw Self.newerRecord }
 
         if try entitlements(of: install.executable)["com.apple.security.get-task-allow"] as? Bool == true {
             throw WorkerFailure(
@@ -207,7 +210,7 @@ struct Hades2Preparation {
         let current = try sha256(of: install.executable)
 
         let records = records(in: backupParent, game: install.bundle)
-        for (root, var record) in records.readable {
+        for (root, var record) in records.readable where follows(records.newer, root) {
             if record["original_sha256"] as? String == current {
                 return ["restored": true, "already_restored": true]
             }
@@ -232,7 +235,7 @@ struct Hades2Preparation {
             ]
         }
 
-        if records.newer { throw Self.newerRecord }
+        if !records.newer.isEmpty { throw Self.newerRecord }
         throw WorkerFailure(
             "invalid_request",
             "hades2.error.noOriginalBackup",
@@ -313,28 +316,49 @@ struct Hades2Preparation {
         return plist
     }
 
-    /// The records of this game that this version can read, newest first, and
-    /// whether there is one that it cannot.
-    private func records(in backupParent: URL, game: URL) -> (readable: [(URL, Object)], newer: Bool) {
+    /// Whether this record is later than every record in a newer format. Originals
+    /// that differ only in their signature are prepared to the same bytes, so a
+    /// matching hash does not show which record installed a file. The order comes
+    /// from the time in the folder name and the last change to the manifest, never
+    /// from a field of a newer record. It is unknown unless both times agree.
+    private func follows(_ newer: [URL], _ root: URL) -> Bool {
+        func order(_ root: URL) -> (created: Substring, changed: Date)? {
+            let name = root.lastPathComponent
+            let manifest = root.appendingPathComponent("manifest.json").path
+            guard let created = name.range(of: "^signature-[0-9]{8}-[0-9]{6}-", options: .regularExpression),
+                  let attributes = try? FileManager.default.attributesOfItem(atPath: manifest),
+                  let changed = attributes[.modificationDate] as? Date
+            else { return nil }
+            return (name[created], changed)
+        }
+        return newer.allSatisfy {
+            guard let other = order($0), let own = order(root) else { return false }
+            return other.created < own.created && other.changed < own.changed
+        }
+    }
+
+    /// The records of this game, newest first, and the folders of those that a
+    /// newer version wrote.
+    private func records(in backupParent: URL, game: URL) -> (readable: [(URL, Object)], newer: [URL]) {
         guard let entries = try? FileManager.default.contentsOfDirectory(
             at: backupParent, includingPropertiesForKeys: nil, options: []
-        ) else { return ([], false) }
+        ) else { return ([], []) }
         let sorted = entries
             .filter { $0.lastPathComponent.hasPrefix("signature-") }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         var matched: [(URL, Object)] = []
-        var newer = false
+        var newer: [URL] = []
         for root in sorted {
             guard let data = try? Data(contentsOf: root.appendingPathComponent("manifest.json")),
                   let record = try? BackendFiles.json(data)
             else { continue }
             let path = record["game"] as? String
-            // Records from before the field existed are version 1.
-            guard (try? BackendFiles.schemaVersion(record, missing: 1)) == 1 else {
-                newer = newer || path == nil || path == game.path
-                continue
+            // Records from before the field existed are version 1. A damaged version is skipped.
+            if (try? BackendFiles.newerVersion(of: record, than: 1, missing: 1)) != nil {
+                if path == nil || path == game.path { newer.append(root) }
+            } else if (try? BackendFiles.schemaVersion(record, missing: 1)) == 1, path == game.path {
+                matched.append((root, record))
             }
-            if path == game.path { matched.append((root, record)) }
         }
         return (matched, newer)
     }
