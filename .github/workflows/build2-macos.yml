@@ -31,11 +31,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      # Optional Bitrise Build Hub pool. Unset MGT_BITRISE_PACKAGING to return
-      # new packaging jobs to GitHub; fork PRs always use the GitHub runner.
-      packaging_runner: ${{ vars.MGT_BITRISE_PACKAGING == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'mgt-bitrise-mac' || 'xcode-27' }}
-      # Test capacity is independent of packaging; both remain GitHub-hosted by default.
-      test_runner: ${{ vars.MGT_BITRISE_TESTS == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'mgt-bitrise-mac' || 'xcode-27' }}
       run: ${{ steps.scope.outputs.run }}
       app: ${{ steps.scope.outputs.app }}
       diagnostics: ${{ steps.scope.outputs.diagnostics }}
@@ -52,7 +47,7 @@ jobs:
         id: scope
         env:
           PUSH_BEFORE: ${{ github.event.before }}
-          PREVIEW_TRUSTED_HEAD: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          MACOS_TRUSTED_HEAD: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           base=HEAD
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
@@ -80,9 +75,14 @@ jobs:
           diagnostics="$(jq -c '.diagnostics' <<< "$plan")"
           macos_jobs="$(jq -c '.macos_jobs' <<< "$plan")"
           preview_lane="$(jq -er '.native_speed_preview_lane | strings' <<< "$plan")"
-          # Preserve the existing preview's same-repository PR restriction.
-          # Main pushes and full/manual runs still check the merged inputs.
-          if [[ "$PREVIEW_TRUSTED_HEAD" != true ]]; then preview_lane=""; fi
+          # This public repository's Bitrise pool is trusted, not a fork sandbox.
+          # Never silently skip planned macOS work: the required build check fails
+          # until an authorized maintainer reviews the change on a same-repo branch.
+          if [[ "$MACOS_TRUSTED_HEAD" != true ]] && \
+             [[ "$app" == true || "$diagnostics" != '[]' || "$macos_jobs" != '[]' || -n "$preview_lane" ]]; then
+            echo "::error::This fork PR requires macOS checks on the trusted Bitrise pool. A maintainer must review and test it on a branch in this repository."
+            exit 1
+          fi
           reason="$(jq -r '.reason' <<< "$plan")"
           echo "macOS CI plan: run=$run app=$app diagnostics=$diagnostics macos_jobs=$macos_jobs preview_lane=${preview_lane:-none} ($reason)." >> "$GITHUB_STEP_SUMMARY"
           {
@@ -97,11 +97,11 @@ jobs:
 
   app:
     needs: scope
-    if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app == 'true'
-    runs-on: ${{ needs.scope.outputs.packaging_runner }}
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true' && needs.scope.outputs.app == 'true'
+    runs-on: mgt-bitrise-mac
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: &packaging_developer_dir ${{ needs.scope.outputs.packaging_runner == 'mgt-bitrise-mac' && '/Applications/Xcode-27.2.0.app/Contents/Developer' || '/Applications/Xcode_27.2.app/Contents/Developer' }}
+      DEVELOPER_DIR: &packaging_developer_dir /Applications/Xcode-27.2.0.app/Contents/Developer
       DIAGNOSTICS_JSON: ${{ needs.scope.outputs.diagnostics }}
     steps:
       - &checkout
@@ -185,8 +185,8 @@ jobs:
 
   diagnostics:
     needs: scope
-    if: needs.scope.outputs.run == 'true' && needs.scope.outputs.app != 'true' && needs.scope.outputs.diagnostics != '[]'
-    runs-on: ${{ needs.scope.outputs.packaging_runner }}
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true' && needs.scope.outputs.app != 'true' && needs.scope.outputs.diagnostics != '[]'
+    runs-on: mgt-bitrise-mac
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -218,10 +218,10 @@ jobs:
   tests:
     name: tests (${{ matrix.job.name }})
     needs: scope
-    if: needs.scope.outputs.run == 'true' && needs.scope.outputs.macos_jobs != '[]'
-    # The foreground XCTest is verified on GitHub-hosted AppKit. If tests
-    # opt into Bitrise, move just this already-planned lane to GitHub.
-    runs-on: ${{ matrix.job.name == needs.scope.outputs.native_speed_preview_lane && 'xcode-27' || needs.scope.outputs.test_runner }}
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true' && needs.scope.outputs.macos_jobs != '[]'
+    # The foreground XCTest stays in the selected existing lane and follows
+    # the same trusted-runner profile as the other macOS journeys.
+    runs-on: mgt-bitrise-mac
     timeout-minutes: ${{ matrix.job.name == needs.scope.outputs.native_speed_preview_lane && 73 || 45 }}
     strategy:
       # Report every failing test in one run while limiting concurrent macOS runner pressure.
@@ -230,21 +230,21 @@ jobs:
       matrix:
         job: ${{ fromJSON(needs.scope.outputs.macos_jobs) }}
     env:
-      DEVELOPER_DIR: ${{ matrix.job.name != needs.scope.outputs.native_speed_preview_lane && needs.scope.outputs.test_runner == 'mgt-bitrise-mac' && '/Applications/Xcode-27.2.0.app/Contents/Developer' || '/Applications/Xcode_27.2.app/Contents/Developer' }}
+      DEVELOPER_DIR: /Applications/Xcode-27.2.0.app/Contents/Developer
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
       LANGUAGE: en
       LANE_SCOPES: ${{ toJSON(matrix.job.scopes) }}
       LANE_SHARD: ${{ matrix.job.shard }}
       # tests/macos_fixture_policy.py checks this against its hosted profile.
-      MGT_MACOS_RUNNER_LABEL: ${{ matrix.job.name == needs.scope.outputs.native_speed_preview_lane && 'xcode-27' || needs.scope.outputs.test_runner }}
+      MGT_MACOS_RUNNER_LABEL: mgt-bitrise-mac
     steps:
       - *checkout
       - uses: ./.github/actions/macos-python
 
-      # Both supported profiles are disposable VMs; never change a developer account.
+      # The Bitrise profile uses disposable VMs; never change a developer account.
       - name: Set Foundation's language for the hosted test job
-        if: runner.environment == 'github-hosted' || (runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac')
+        if: runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac'
         run: |
           defaults write NSGlobalDomain AppleLanguages -array en
           defaults write NSGlobalDomain AppleLocale -string en_US
@@ -319,7 +319,7 @@ jobs:
         run: bash Tools/ci_prerequisites/lua52.sh
 
       - name: Record actual macOS lane toolchain (report only)
-        if: (runner.environment == 'github-hosted' || (runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac')) && matrix.job.name == 'core+dave_the_diver+hades2'
+        if: (runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac') && matrix.job.name == 'core+dave_the_diver+hades2'
         continue-on-error: true
         timeout-minutes: 1
         run: bash Tools/ci_macos_toolchain_witness.sh
@@ -347,10 +347,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          if [[ "${{ needs.scope.outputs.test_runner }}" == mgt-bitrise-mac ]]; then
-            echo "Native preview: this existing test lane uses GitHub-hosted AppKit instead of Bitrise." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          test "$MGT_MACOS_RUNNER_LABEL" = mgt-bitrise-mac
+          test "$RUNNER_ENVIRONMENT" = self-hosted
+          test "$RUNNER_OS" = macOS
+          test "$RUNNER_ARCH" = ARM64
+          echo "Native preview: $MGT_MACOS_RUNNER_LABEL ($RUNNER_ENVIRONMENT)." >> "$GITHUB_STEP_SUMMARY"
           started=$SECONDS
           trap 'echo "Native speed preview duration: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           bash tests/native_speed_preview/run.sh \
@@ -367,7 +368,7 @@ jobs:
 
       - name: Assemble test evidence (report only)
         id: test-receipt
-        if: success() && (runner.environment == 'github-hosted' || (runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: success() && (runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         env:
           MGT_RECEIPT_MATRIX: ${{ needs.scope.outputs.macos_jobs }}

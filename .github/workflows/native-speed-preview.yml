@@ -8,10 +8,11 @@ permissions:
 
 jobs:
   preview:
-    runs-on: xcode-27
+    runs-on: mgt-bitrise-mac
     timeout-minutes: 28
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode-27.2.0.app/Contents/Developer
+      MGT_MACOS_RUNNER_LABEL: mgt-bitrise-mac
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -20,7 +21,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$MGT_MACOS_RUNNER_LABEL" = mgt-bitrise-mac
+          test "$RUNNER_ENVIRONMENT" = self-hosted
+          test "$RUNNER_OS" = macOS
+          test "$RUNNER_ARCH" = ARM64
+          echo "Native preview: $MGT_MACOS_RUNNER_LABEL ($RUNNER_ENVIRONMENT)." >> "$GITHUB_STEP_SUMMARY"
           sw_vers
           xcodebuild -version
           bash tests/native_speed_preview/run.sh \

@@ -150,9 +150,11 @@ macOS test lane, when its Core/frontend, scripted peers, shared fixture,
 generation, staging or resource inputs change, and on full runs. Unrelated game
 or Linux-only test changes do not add a preview. There is no separate automatic
 macOS job; the actual preview build and XCTest time are added to that lane
-and reported separately, not assumed to be free runner time. The foreground witness is verified on GitHub-hosted AppKit: when
-Bitrise tests are enabled, only the preview-bearing lane uses the GitHub-hosted
-runner instead. As before, fork PRs do not launch the separate foreground
-fixture; main pushes and full runs verify the merged inputs. The standalone
-`Native speed previews` workflow remains available
-through manual dispatch and runs the same script and XCTest case.
+and reported separately, not assumed to be free runner time. All macOS lanes,
+including the preview-bearing lane, use the trusted Bitrise pool and run the
+unchanged foreground XCTest when selected. This pool is not a fork sandbox:
+if a fork PR requires macOS work, the required build check fails closed until
+a maintainer reviews and tests the change on a same-repository branch. Main
+pushes and full runs verify the merged inputs. The standalone `Native speed
+previews` workflow remains available through manual dispatch, on the same
+Bitrise pool, and runs the same script and XCTest case.
