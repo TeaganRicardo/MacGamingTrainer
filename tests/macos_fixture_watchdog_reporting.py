@@ -249,7 +249,8 @@ def assert_fixture_retired(pid, label):
             try:
                 if stat.read_text().rsplit(") ", 1)[-1].startswith("Z "):
                     return
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
+                # Reaped before the open, or between the open and the read.
                 return
         assert time.monotonic() < end, f"{label} still running"
         time.sleep(0.01)
