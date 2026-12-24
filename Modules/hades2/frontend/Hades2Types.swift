@@ -207,7 +207,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .applyWorldExit: return "hades2.shortcut.applyWorldExit"
         case .applyNextOccurrence: return "hades2.shortcut.applyNextOccurrence"
         case .generateChamberFacility: return "hades2.facility.title"
-        case .generateChaosGate: return "hades2.chaosGate.generate"
+        case .generateChaosGate: return "hades2.shortcut.generateChaosGate"
         case .disableAll: return "host.disableAll"
         }
     }
