@@ -82,8 +82,7 @@ extension Hades2TrainerModel {
 
     func setTraitLevel(_ selection: CurrentRunTrait, targetLevel: String) {
         guard let trait = currentTrait(matching: selection), trait.canIncreaseLevel else { return }
-        let trimmed = targetLevel.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let level = Int(trimmed), level > trait.level, level <= 999_999 else { return }
+        guard let level = TrainerCountField.integer(targetLevel, bounds: 1...999_999), level > trait.level else { return }
         send(
             .setTraitLevel(trait, targetLevel: level),
             title: "hades2.receipt.traitLevelAction",
@@ -105,8 +104,7 @@ extension Hades2TrainerModel {
 
     func setTraitRemainingUses(_ selection: CurrentRunTrait, targetRemainingUses: String) {
         guard let trait = currentTrait(matching: selection), trait.canSetRemainingUses else { return }
-        let trimmed = targetRemainingUses.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let uses = Int(trimmed), (1...999_999).contains(uses),
+        guard let uses = TrainerCountField.integer(targetRemainingUses, bounds: 1...999_999),
               trait.remainingUses != Double(uses) else { return }
         send(
             .setTraitRemainingUses(trait, targetRemainingUses: uses),

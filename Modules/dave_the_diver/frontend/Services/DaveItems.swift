@@ -91,9 +91,8 @@ extension DaveTheDiverModel {
         if let reason = itemReason(item) {
             return input.rejected(message: localization.string(reason), restoring: current)
         }
-        guard let count = Int(input.text.trimmingCharacters(in: .whitespacesAndNewlines)), DaveItem.counts.contains(count) else {
-            let range = [DaveItem.counts.lowerBound, DaveItem.counts.upperBound].map(String.init)
-            return input.rejected(message: localization.string(.init(key: "daveTheDiver.error.integer", arguments: range)),
+        guard let count = TrainerCountField.integer(input.text, bounds: DaveItem.counts) else {
+            return input.rejected(message: localization.string(TrainerCountField.rejection(DaveItem.counts)),
                                   restoring: current)
         }
         // Keep the observed count on screen until the game reports the new one.

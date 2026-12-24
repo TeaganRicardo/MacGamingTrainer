@@ -101,15 +101,14 @@ struct HadesValuesSection: View {
             }
         }
         .trainerSectionTarget(HadesWorkbenchSection.values.id)
-        .trainerObservedDrafts($drafts, observed: observedRuntimeDrafts, focused: validRuntimeFocus)
-        .trainerObservedDrafts($drafts, observed: observedFeatureDrafts, focused: focusedField)
+        .trainerObservedDrafts($drafts, observed: observedDrafts, releasingLostFocus: $focusedField)
         .trainerResetDrafts($drafts, focus: $focusedField, on: model.runtimeOwnerGeneration, to: observedRuntimeDrafts) {
             if case .feature = $0 { return true }
             return false
         }
         .trainerResetDrafts(
             $drafts, focus: $focusedField, on: model.profileDraftGeneration,
-            to: observedRuntimeDrafts.merging(observedFeatureDrafts) { _, feature in feature }
+            to: observedDrafts
         )
     }
 
@@ -146,10 +145,8 @@ struct HadesValuesSection: View {
         model.canMutate && isObserved(field)
     }
 
-    private var validRuntimeFocus: EditField? {
-        guard model.connected && model.heroReady, let focusedField,
-              case let .value(value) = focusedField, isObserved(value) else { return nil }
-        return focusedField
+    private var observedDrafts: [EditField: String] {
+        observedRuntimeDrafts.merging(observedFeatureDrafts) { _, feature in feature }
     }
 
     private var observedRuntimeDrafts: [EditField: String] {

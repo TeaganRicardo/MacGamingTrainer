@@ -16,6 +16,9 @@
 "host.percent.invalid" = "请输入有效的百分比。";
 "host.percent.range" = "请输入 {0}% 至 {1}% 之间的百分比。";
 "host.percent.points" = "个百分点";
+"host.count.range" = "请输入 {0} 至 {1} 之间的整数。";
+"host.number.range" = "请输入 {0} 至 {1} 之间的数值。";
+"host.clock.range" = "请输入 0 至 {0} 秒的整数，或使用 分:秒 格式。";
 "host.unit.seconds" = "秒";
 "host.amount" = "数量";
 "host.input.refreshNotApplied" = "未发送此次修改。请检查刷新后的数值，再重新输入。";

@@ -193,12 +193,12 @@ struct DeadCellsWorkshopExportView: View {
                                   accessibilityIdentifier: "deadcells.workshop.\(rule.id)",
                                   width: theme.inlineFieldWidth, enabled: !isBusy, onCommit: { completion in
             guard completion.changed else { return completion.text }
-            let candidate = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard rule.parseNumber(candidate) != nil else {
-                let message = localization.string("deadcells.workshop.integerRange", arguments: [String(min), String(max)])
-                return completion.rejected(message: message)
+            guard min <= max else { return completion.text }
+            let bounds = min...max
+            guard let value = TrainerCountField.integer(completion.text, bounds: bounds) else {
+                return completion.rejected(message: localization.string(TrainerCountField.rejection(bounds)))
             }
-            return candidate
+            return String(value)
         })
     }
 

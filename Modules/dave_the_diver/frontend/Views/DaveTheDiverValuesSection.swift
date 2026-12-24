@@ -53,14 +53,7 @@ struct DaveTheDiverValuesSection: View {
             }
         }
         .trainerSectionTarget(section.id)
-        .onChange(of: readings, initial: true) { _, next in
-            var activeFocus = focused
-            if let current = activeFocus, next[current] == nil || next[current] == "" {
-                self.focused = nil
-                activeFocus = nil
-            }
-            drafts.observe(next, focused: activeFocus)
-        }
+        .trainerObservedDrafts($drafts, observed: readings, releasingLostFocus: $focused)
         .environment(\.trainerDraftGeneration, model.editGeneration)
         .trainerResetDrafts($drafts, focus: $focused, on: model.editGeneration, to: readings)
     }

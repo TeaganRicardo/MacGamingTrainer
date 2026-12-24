@@ -29,24 +29,8 @@ struct Hades2ValuesSection: View {
         }
         .trainerSectionTarget(Hades2WorkbenchSection.values.id)
         .environment(\.trainerDraftGeneration, model.editGeneration)
-        .onChange(of: connectionSnapshot, initial: true) { _, snapshot in
-            syncConnectionSnapshot(snapshot)
-        }
-        .onChange(of: statSnapshot, initial: true) { _, snapshot in
-            syncStatSnapshot(snapshot)
-        }
-        .onChange(of: model.settings.damageMultiplier, initial: true) { _, value in
-            drafts.observe(.damageMultiplier, value: Self.damagePercent.editable(value), focused: focusedField)
-        }
-        .onChange(of: model.editGeneration) { _, _ in
-            focusedField = nil
-            var restored = TrainerObservedDrafts<EditField>([
-                .damageMultiplier: Self.damagePercent.editable(model.settings.damageMultiplier),
-            ])
-            restored.observe(connectionDraftValues(connectionSnapshot), focused: nil)
-            restored.observe(statDraftValues(statSnapshot), focused: nil)
-            if drafts != restored { drafts = restored }
-        }
+        .trainerObservedDrafts($drafts, observed: observedDrafts, releasingLostFocus: $focusedField)
+        .trainerResetDrafts($drafts, focus: $focusedField, on: model.editGeneration, to: observedDrafts)
     }
 
     private func text(_ key: String) -> String {
@@ -92,8 +76,13 @@ struct Hades2ValuesSection: View {
         )
     }
 
-    private func syncConnectionSnapshot(_ snapshot: Hades2ViewConnectionSnapshot) {
-        syncObservedValues(connectionDraftValues(snapshot))
+    // A complete snapshot includes both independent live projections and the
+    // durable multiplier, so a change in one cannot retire another's draft.
+    private var observedDrafts: [EditField: String] {
+        var observed = connectionDraftValues(connectionSnapshot)
+        observed.merge(statDraftValues(statSnapshot)) { _, stat in stat }
+        observed[.damageMultiplier] = Self.damagePercent.editable(model.settings.damageMultiplier)
+        return observed
     }
 
     private func connectionDraftValues(_ snapshot: Hades2ViewConnectionSnapshot) -> [EditField: String] {
@@ -109,10 +98,6 @@ struct Hades2ValuesSection: View {
             .biomeTime: Hades2TrainerModel.displayBiomeTime(snapshot.biomeTime),
         ]
         return snapshot.connected ? observed : observed.mapValues { _ in "" }
-    }
-
-    private func syncStatSnapshot(_ snapshot: Hades2ViewStatSnapshot) {
-        syncObservedValues(statDraftValues(snapshot))
     }
 
     private func statDraftValues(_ snapshot: Hades2ViewStatSnapshot) -> [EditField: String] {
@@ -139,12 +124,6 @@ struct Hades2ValuesSection: View {
             observed[.stat(stat.rawValue)] = draft(stat.rawValue, observation: snapshot.boonValues[stat])
         }
         return snapshot.connected ? observed : observed.mapValues { _ in "" }
-    }
-
-    private func syncObservedValues(_ observed: [EditField: String]) {
-        // A lost observation clears even an active draft.
-        let preservedFocus = focusedField.flatMap { observed[$0] == "" ? nil : $0 }
-        drafts.observe(observed, focused: preservedFocus)
     }
 
     private var sessionStatsPanel: some View {

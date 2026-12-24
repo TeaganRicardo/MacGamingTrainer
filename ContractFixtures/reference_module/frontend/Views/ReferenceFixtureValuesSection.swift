@@ -33,11 +33,8 @@ struct ReferenceFixtureValuesSection: View {
                         let current = model.gold.map(String.init) ?? ""
                         guard input.changed, generation == model.editGeneration else { return current }
                         let bounds = ReferenceFixtureCommand.Gold.bounds
-                        guard let value = Int(input.text.trimmingCharacters(in: .whitespacesAndNewlines)),
-                              bounds.contains(value) else {
-                            let arguments = [String(bounds.lowerBound), String(bounds.upperBound)]
-                            return input.rejected(message: localization.string("referenceFixture.error.goldRange",
-                                                                              arguments: arguments), restoring: current)
+                        guard let value = TrainerCountField.integer(input.text, bounds: bounds) else {
+                            return input.rejected(message: localization.string(TrainerCountField.rejection(bounds)), restoring: current)
                         }
                         model.commitGoldEdit(value, generation: generation)
                         return current

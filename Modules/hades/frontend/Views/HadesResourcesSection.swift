@@ -122,16 +122,19 @@ struct HadesResourcesSection: View {
             HadesGatheringPanel(model: model)
         }
         .trainerSectionTarget(HadesWorkbenchSection.resources.id)
-        .trainerObservedDrafts($drafts, observed: observedRuntimeDrafts, focused: model.connected && model.resourcesReady ? focusedField : nil)
-        .trainerObservedDrafts($drafts, observed: observedFeatureDrafts, focused: focusedField)
+        .trainerObservedDrafts($drafts, observed: observedDrafts, releasingLostFocus: $focusedField)
         .trainerResetDrafts($drafts, focus: $focusedField, on: resourceDraftGeneration, to: observedRuntimeDrafts) {
             if case .feature = $0 { return true }
             return false
         }
         .trainerResetDrafts(
             $drafts, focus: $focusedField, on: model.profileDraftGeneration,
-            to: observedRuntimeDrafts.merging(observedFeatureDrafts) { _, feature in feature }
+            to: observedDrafts
         )
+    }
+
+    private var observedDrafts: [EditField: String] {
+        observedRuntimeDrafts.merging(observedFeatureDrafts) { _, feature in feature }
     }
 
     private var observedRuntimeDrafts: [EditField: String] {

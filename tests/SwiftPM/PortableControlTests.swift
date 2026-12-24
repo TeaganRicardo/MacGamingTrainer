@@ -3,6 +3,45 @@ import XCTest
 @testable import TrainerCore
 
 final class PortableControlTests: XCTestCase {
+    func testCountInputUsesExactBoundedNumericValues() {
+        let en = Locale(identifier: "en_US"), de = Locale(identifier: "de_DE")
+        let bounds: ClosedRange<Double> = 0...9999
+        XCTAssertEqual(TrainerCountField.integer(" ５０ ", bounds: 0...9999), 50)
+        XCTAssertEqual(TrainerCountField.integer("＋５", bounds: 0...9999), 5)
+        for text in ["", "5.0", "1e2", "5.5", "5%", "10000", "-1", "NaN", "inf", "9 9", "9,999", "99999999999999999999999999"] {
+            XCTAssertNil(TrainerCountField.integer(text, bounds: 0...9999), text)
+        }
+        XCTAssertEqual(TrainerCountField.number(" ５０ ", bounds: bounds, whole: true, locale: en), 50)
+        XCTAssertNil(TrainerCountField.number("1e2", bounds: bounds, whole: true, locale: en))
+        XCTAssertEqual(TrainerCountField.number("０", bounds: bounds, whole: true, locale: en), 0)
+        XCTAssertEqual(TrainerCountField.number("9999", bounds: bounds, whole: true, locale: en), 9999)
+        for text in ["", "1.0", "1.25", "50.00000000000000001", "0.9999999999999999999", "1e-4", "1e309", "NaN", "inf", "-inf", "-1", "10000", "50%", "1,5", "1 2", "0x1p2"] {
+            XCTAssertNil(TrainerCountField.number(text, bounds: bounds, whole: true, locale: en), text)
+        }
+        XCTAssertEqual(TrainerCountField.number(" １２.５ ", bounds: bounds, whole: false, locale: en), 12.5)
+        XCTAssertEqual(TrainerCountField.number("１２，５", bounds: bounds, whole: false, locale: de), 12.5)
+        XCTAssertNil(TrainerCountField.number("１２，０", bounds: bounds, whole: true, locale: de))
+        for text in ["1,2", "1e2", "1e-400", "1e309", "1.000000000000000001", "NaN", "inf", "-1", "10000", "50%"] {
+            XCTAssertNil(TrainerCountField.number(text, bounds: bounds, whole: false, locale: en), text)
+        }
+        for text in ["1,2,3", "1.2,3", "1 2,3"] {
+            XCTAssertNil(TrainerCountField.number(text, bounds: bounds, whole: false, locale: de), text)
+        }
+        XCTAssertEqual(TrainerCountField.integer("9007199254740993", bounds: 0...Int.max), 9007199254740993)
+        XCTAssertNil(TrainerCountField.number("9007199254740993", bounds: 0...Double(Int.max), whole: true, locale: en))
+        XCTAssertNil(TrainerCountField.number("9007199254740993", bounds: 0...Double(Int.max), whole: false, locale: en))
+        XCTAssertEqual(TrainerCountField.rangeFeedback(0...9999), .init(key: "host.count.range", arguments: ["0", "9999"]))
+        XCTAssertEqual(TrainerCountField.rangeFeedback(1.0...100.0, whole: true), .init(key: "host.count.range", arguments: ["1", "100"]))
+        XCTAssertEqual(TrainerCountField.rangeFeedback(0.05...5.0, whole: false), .init(key: "host.number.range", arguments: ["0.05", "5"]))
+        XCTAssertEqual(TrainerCountField.secondsFeedback(maximum: 999_999), .init(key: "host.clock.range", arguments: ["999999"]))
+        XCTAssertEqual(TrainerCountField.seconds(" １０：０５ ", maximum: 999_999), 605)
+        XCTAssertEqual(TrainerCountField.seconds("９９９９９９", maximum: 999_999), 999_999)
+        XCTAssertEqual(TrainerCountField.seconds("16666:39", maximum: 999_999), 999_999)
+        for text in ["1:60", "-1:00", "16666:40", "1:2:3", "1.0", "1e2", "", "inf"] {
+            XCTAssertNil(TrainerCountField.seconds(text, maximum: 999_999), text)
+        }
+    }
+
     func testPercentEncodingAndValidation() throws {
         let de = Locale(identifier: "de_DE")
         let factor = TrainerPercentField(.relativeScale, encodedAs: .factor, basis: "sample",

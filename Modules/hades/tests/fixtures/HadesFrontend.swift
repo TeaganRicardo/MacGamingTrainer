@@ -823,14 +823,14 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 type("101", into: input)
                 finish(input)
                 pump()
-                let rejection = localization.string("hades.error.invalidValue")
+                let rejection = localization.string("host.count.range", arguments: ["1", "100"])
                 check(value() == "101" && input.toolTip == rejection, "changed invalid input did not show its error")
                 check(window.makeFirstResponder(input) && input.currentEditor() != nil, "could not refocus rejected input")
                 finish(input)
                 pump()
                 check(value() == "101" && input.toolTip == rejection,
                       "unchanged rejected input lost its existing validation feedback")
-                type("07", into: input)
+                type(" ０７ ", into: input)
                 finish(input)
                 pump()
                 check(value() == "7" && input.toolTip == nil, "corrected input did not clear validation feedback")
@@ -1762,7 +1762,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             // Search and the management button must agree with command admission.
             let ownershipLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
             func disableAllSearch(for model: HadesModel) -> TrainerWorkbenchSearchCatalog.Result? {
-                HadesGameModule.workbenchSearch(model: model)?
+                fixtureWorkbenchSearch(HadesGameModule.self, model: model, services: model.services, localization: ownershipLocalization)?
                     .search("disable", ownershipLocalization).first { $0.id == "shortcut.disableAll" }
             }
             func disableAllAction(for model: HadesModel) -> TrainerManagementAction? {
@@ -2921,6 +2921,14 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                   "Hades Host-resolved app menu omitted Save Editor or Save Management")
             check(menuContext.managementGroups(localization: localization).flatMap(\.actions).map(\.id) == menuCatalog.groups.flatMap(\.actions).map(\.id),
                   "Hades App menu actions diverged from Management groups")
+            let managementIDs = ["host.refreshStatus", "hades.saveEditor.title", "host.saveManagement", "shortcut.disableAll",
+                "hades.manage.profiles", "host.shortcutSettings", "host.viewLog", "hades.manage.diagnostics",
+                "host.viewLogHistory", "host.clearCompletedLogs"]
+            let commandsBeforeSearch = commands().count
+            verifyFixtureManagementSearch(context: menuContext, localization: localization,
+                                          sectionID: HadesWorkbenchSection.management.id, expectedIDs: managementIDs)
+            check(commands().count == commandsBeforeSearch && !menuModel.profileSection.isPresented
+                  && !menuModel.management.diagnosticsPresented, "revealing Management ran an action")
             menuCatalog.profiles?.perform()
             wait("profile menu routed") { !menuModel.busy && menuModel.profileSection.isPresented && commands().last?["command"] as? String == "list_profiles" }
             menuModel.profileSection.isPresented = false
@@ -2950,6 +2958,8 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             wait("captured Hades commands disabled after backend shutdown") {
                 menuCatalog.refresh?.isEnabled == false && menuCatalog.profiles?.isEnabled == false && menuCatalog.diagnostics?.isEnabled == false
             }
+            verifyFixtureManagementSearch(context: menuContext, localization: localization,
+                                          sectionID: HadesWorkbenchSection.management.id, expectedIDs: managementIDs)
             menuCatalog.refresh?.perform(); menuCatalog.profiles?.perform(); menuCatalog.diagnostics?.perform(); pump()
             check(commands().count == afterShutdown && !menuModel.profileSection.isPresented && !menuModel.management.diagnosticsPresented,
                   "captured Hades commands crossed retired backend lifetime")
@@ -2974,8 +2984,9 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
                 }
             }
-            check(searchFunctions("profile").contains { $0.section == .management && $0.id == "host.profile.title" }
-                  && searchFunctions("disable").contains { $0.id == "shortcut.disableAll" }
+            let managementSearch = menuContext.resolvedWorkbenchSearch(localization: localization)!
+            check(managementSearch.search("profile", localization).contains { $0.sectionID == HadesWorkbenchSection.management.id && $0.id == "hades.manage.profiles" }
+                  && managementSearch.search("disable", localization).contains { $0.id == "shortcut.disableAll" }
                   && searchFunctions("无敌").contains { $0.id == "shortcut.invincibility" }
                   && searchFunctions("自动钓鱼").contains { $0.id == "shortcut.autoFishing" && $0.section == .common }
                   && searchFunctions("Tight Deadline").contains { $0.id == "shortcut.freezeTightDeadline" && $0.section == .common }
@@ -2986,7 +2997,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                   && searchFunctions("出口").contains { $0.section == .rooms }
                   && searchFunctions("角色奖励").contains { $0.id == "shortcut.spawnSpecial" && $0.section == .rooms }
                   && searchFunctions("standard drops").contains { $0.id == "hades.spawn.pickupRewards" && $0.section == .rooms }
-                  && searchFunctions("存档编辑器").contains { $0.id == "host.saveEditor.title" },
+                  && managementSearch.search("存档编辑器", localization).contains { $0.id == "hades.saveEditor.title" },
                   "bilingual Hades workbench discovery missing entries")
             for query in ["获取所选奖励", "Acquire Chaos Pair", "指定祝福"] {
                 let actions = searchFunctions(query).filter { $0.section == .boons }
@@ -3003,14 +3014,18 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                   "dynamic resource/world search lost diacritics or order")
             model.workbenchSearch = "Speed"
             model.values.numericControlsExpanded = false
-            HadesGameModule.workbenchSections(model: model).first { $0.id == HadesWorkbenchSection.values.id }?.onSelect?()
+            let searchCatalog = fixtureWorkbenchSearch(HadesGameModule.self, model: model, services: model.services,
+                                                       localization: localization)!
+            let valuesSection = HadesGameModule.workbenchSections(model: model).first { $0.id == HadesWorkbenchSection.values.id }!
+            searchCatalog.selectSection(valuesSection, navigate: { check($0 == valuesSection.id, "sidebar destination") })
             check(model.values.numericControlsExpanded && model.workbenchSearch.isEmpty, "selecting Values did not expand metrics or clear search")
-            if let searchCatalog = HadesGameModule.workbenchSearch(model: model) {
-                model.workbenchSearch = "Life"
-                model.values.numericControlsExpanded = false
-                searchCatalog.search("Life", localization).first { $0.sectionID == HadesWorkbenchSection.values.id }?.onNavigate()
-                check(model.values.numericControlsExpanded && model.workbenchSearch.isEmpty, "navigating Values search did not expand metrics")
+            model.workbenchSearch = "Life"
+            model.values.numericControlsExpanded = false
+            guard let valuesResult = searchCatalog.search("Life", localization).first(where: { $0.sectionID == valuesSection.id }) else {
+                fatalError("missing Values search destination")
             }
+            searchCatalog.reveal(valuesResult, navigate: { check($0 == valuesSection.id, "search destination") })
+            check(model.values.numericControlsExpanded && model.workbenchSearch.isEmpty, "navigating Values search did not expand metrics")
 
             // Boon rarity, game speed, target loss/replacement, vital/money/reroll/resource locks.
             let beforeBoon = commands().filter { $0["command"] as? String == "set_boon_rarity" }.count
@@ -3159,10 +3174,15 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             // completeTextEdit: hero target capture, staleHero, resource survival across hero loss, invalid values.
             let liveHero = model.target!
             let beforeVal = commands().filter { $0["command"] as? String == "set_value" }.count
-            _ = model.completeTextEdit(.value(.money), text: "77", changed: true, target: liveHero,
+            _ = model.completeTextEdit(.value(.money), text: " ７７ ", changed: true, target: liveHero,
                                        runtimeOwnerGeneration: model.runtimeOwnerGeneration) { _ in }
             wait("set money via completeTextEdit") { !model.busy && model.values.money == 77 && commands().filter { $0["command"] as? String == "set_value" }.count == beforeVal + 1 }
             let beforeInvalidDash = commands().count
+            for invalid in ["77.0", "７７.５", "1e2", "nan", "1000000001"] {
+                let restored = model.completeTextEdit(.value(.money), text: invalid, changed: true, target: liveHero,
+                    runtimeOwnerGeneration: model.runtimeOwnerGeneration) { _ in }
+                check(restored == "77" && commands().count == beforeInvalidDash, "invalid Gold count was dispatched: \(invalid)")
+            }
             check(model.completeTextEdit(.feature(.dashBonus), text: "1.5", changed: true, target: nil) { _ in } == "0"
                   && model.completeTextEdit(.feature(.damageMultiplier), text: "nan", changed: true, target: nil) { _ in } == "200"
                   && model.completeTextEdit(.fishingChance, text: "101", changed: true, target: nil) { _ in } == ""
@@ -3230,7 +3250,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             try updateStateWithoutHero(health: model.values.health ?? 50)
             model.refreshFromHost()
             wait("no-hero resourcesReady observed") { !model.busy && !model.heroReady && model.canMutateResources }
-            _ = model.completeTextEdit(.resource("Gems"), text: "42", changed: true, target: nil,
+            _ = model.completeTextEdit(.resource("Gems"), text: "４２", changed: true, target: nil,
                                        runtimeOwnerGeneration: model.runtimeOwnerGeneration) { _ in }
             wait("resource edit succeeds without Hero") { !model.busy && model.balances.resources["Gems"] == 42 }
             check(commands().filter { $0["command"] as? String == "set_resource" }.count == beforeHeroLossRes + 1,
