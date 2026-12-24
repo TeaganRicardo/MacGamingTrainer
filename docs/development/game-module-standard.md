@@ -198,6 +198,12 @@ Rules are tagged by how they are enforced:
    - A connected, idle module sends no periodic status requests. User-requested refreshes and relevant game lifecycle changes update visible state without redundant requests or older observations replacing newer ones.
    - Check availability against the state each control actually needs. Save-owned resources remain usable where available without a live combat actor. Active-run and scene controls follow the current owner and discard stale observations on transitions.
 
+9. **Disconnect Leaves Active Cheats On (owner decision, `#2119`)** `[Hard review rule]`
+   - An explicit Disconnect closes the session and leaves every cheat that is active in the game (toggles, locks, multipliers) in effect. It sends no Disable All or reset first. The same rule applies to every module.
+   - After Disconnect the module shows the detached state: live values cleared to `—`, durable desired settings kept for the next Connect, and no control shown as active without a fresh observation (§6.2).
+   - Quitting the App is different: the quit path still resets effects as it does today.
+   - Game speed on Disconnect is not decided yet; Hades I and II reset it today. Don't change speed handling on Disconnect until the owner decides.
+
 ---
 
 ## 7. Process Discovery, Log Watching & Multi-Instance Target Ownership
@@ -263,7 +269,8 @@ Rules are tagged by how they are enforced:
 
 3. **Core Save Transactions, Metadata Preservation, `NaN` Round-Tripping & Rollback (`#906`, `#924`, `#928`, `#937`, `#951`, `#970`, `#979`, `#999`, `#1003`, `#1030`, `#1042`)** `[Regression-tested]` `[Hard review rule]`
    - Execute Save backups, restores, and writes through shared [Swift Save transactions](../../Sources/Backend/Save) and the [WorkerSave boundary](swift-save-worker.md).
-     1. Verified pre-write recovery copy (never auto-deleted or auto-restored).
+     1. Verified pre-write recovery copy. It is never restored automatically. It is never deleted automatically, except by Core Save retention, which may remove only confirmed, unprotected `automaticPreEdit` copies within its budget ([automatic-backup-retention.md](../reference/core/automatic-backup-retention.md)). Manual, pre-restore, unclassified and protected copies stay until the player deletes them.
+        - A staged restore (queued to run after the game exits) always preserves the current save first; the player cannot opt out of that copy, because nobody is there to confirm the result (`#2115`).
      2. Atomic file replacement.
      3. Post-write verification.
      4. Rollback on failure — rolling back **only mutated targets** (`#906`, `#924`) rather than touching innocent files.
