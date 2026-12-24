@@ -39,7 +39,9 @@ class BuildSelection:
 
     @property
     def selection_id(self):
-        """Packaged selection identity: all for the product, else its module ID."""
+        """Packaged selection identity: core-only without games, all for the product, else its module ID."""
+        if not self.ids:
+            return 'core-only'
         return 'all' if self.product else self.ids[0]
 
     def normalized(self):
@@ -216,9 +218,9 @@ def _load_selection(selection):
         return diagnostic_selection(load_manifest(selection))
     raw = load_product_declaration()
     ids = [] if selection == ':core' else selection.split(',') if ',' in selection else raw.get('modules')
-    if (not isinstance(ids, list) or any(not isinstance(item, str) for item in ids)
-            or len(set(ids)) != len(ids)):
-        raise ManifestError('app.json modules must be an array of unique game IDs.')
+    if (not isinstance(ids, list) or (not ids and selection != ':core')
+            or any(not isinstance(item, str) for item in ids) or len(set(ids)) != len(ids)):
+        raise ManifestError('app.json modules must be a non-empty array of unique game IDs.')
     modules = tuple(load_manifest(game_id) for game_id in ids)
     arches = raw.get('architectures')
     if (not isinstance(arches, list) or not arches or len(set(arches)) != len(arches)

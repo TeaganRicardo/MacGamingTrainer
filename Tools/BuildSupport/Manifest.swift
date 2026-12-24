@@ -291,9 +291,9 @@ enum MGTBuildManifest {
         let ids: [String]
         if selection == ":core" { ids = [] }
         else if selection.contains(",") { ids = selection.components(separatedBy: ",") }
-        else if product { guard let v = raw["modules"] as? [String] else { throw MGTManifestError("app.json modules must be an array of unique game IDs.") }; ids = v }
+        else if product { guard let v = raw["modules"] as? [String] else { throw MGTManifestError("app.json modules must be a non-empty array of unique game IDs.") }; ids = v }
         else { ids = [selection] }
-        try check(Set(ids).count == ids.count, "Selection modules must be unique.")
+        try check((selection == ":core" || !ids.isEmpty) && Set(ids).count == ids.count, "Selection modules must be unique and non-empty.")
         let modules = try ids.map { try loadModule(root: root, id: $0) }
         if let swiftWorker { try check(ids.contains(swiftWorker), "Swift worker is not in the selected App: \(swiftWorker)") }
         let fronts = modules.map { $0["frontend"] as! Object }
@@ -335,6 +335,6 @@ enum MGTBuildManifest {
             if !ent.isEmpty && !entitlements.contains(ent) { entitlements.append(ent) }
             for r in m["appResources"] as! [Object] { resources.append(["source": r["source"]!, "destination": "Modules/\(m["id"]!)/\(r["destination"]!)"]) }
         }
-        return ["id": product ? "all" : ids[0], "moduleIDs": ids, "pythonModuleIDs": [String](), "swiftWorkerIDs": ids, "modules": modules, "app": application, "frontend": ["architectures": architectures, "minimumMacOS": minimum, "swift": ["packageName": "MacGamingTrainer", "modules": layout]], "buildRequirements": ["processTimeWarp": timewarp, "debuggerEntitlement": debug, "entitlements": entitlements], "appResources": resources]
+        return ["id": ids.isEmpty ? "core-only" : product ? "all" : ids[0], "moduleIDs": ids, "pythonModuleIDs": [String](), "swiftWorkerIDs": ids, "modules": modules, "app": application, "frontend": ["architectures": architectures, "minimumMacOS": minimum, "swift": ["packageName": "MacGamingTrainer", "modules": layout]], "buildRequirements": ["processTimeWarp": timewarp, "debuggerEntitlement": debug, "entitlements": entitlements], "appResources": resources]
     }
 }
