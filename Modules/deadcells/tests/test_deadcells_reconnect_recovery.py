@@ -14,10 +14,7 @@ STATE = ROOT / "Sources/Backend/State"
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-reconnect-") as tmp:
     root = Path(tmp)
     main, binary = root / "main.swift", root / "journal"
-    main.write_text("""import Foundation
-try checkJournalFormat(DeadCellsRecoveryJournal.format, version: 2,
-                       in: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
-""")
+    main.write_text((Path(__file__).with_name("fixtures") / "ReconnectRecovery/main.swift").read_text())
     subprocess.run([
         "swiftc", "-package-name", "MacGamingTrainer", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         *[STATE / f"{name}.swift" for name in ("BackendFiles", "JournalFormat", "RuntimeRecovery")],

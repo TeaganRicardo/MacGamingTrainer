@@ -12,50 +12,13 @@ from build_swift_worker import build_worker  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from package_app import package_app_resources  # noqa: E402
 from swiftpm_offline_fixture import build_offline_fixture as compile_offline_host  # noqa: E402
-from swift_fixture_layout import main_actor_entrypoint, portable_runtime_core_module  # noqa: E402
-
-
-HOST = r"""
-let args = CommandLine.arguments
-let root = URL(fileURLWithPath: args[2])
-let input = try Data(contentsOf: root.appendingPathComponent("requests.json"))
-let requests = try TrainerJSON.request(with: input) as! [[String: Any]]
-let worker = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: [],
-                            maxStdoutBufferBytes: 4096)
-var replies = [[String: Any]]()
-var stopped = false
-try worker.start(scriptURL: root.appendingPathComponent("module.json"), gameID: "deadcells",
-    onMessage: { replies.append($0) }, onProtocolError: { fatalError($0) },
-    onStderr: { fputs($0, stderr) }, onTermination: { _ in stopped = true })
-let deadline = Date().addingTimeInterval(20)
-var document = [String: Any]()
-for (index, input) in requests.enumerated() {
-    var request = input
-    let command = request["command"] as! String
-    if ["save_editor_stage", "save_editor_apply", "save_editor_target"].contains(command) {
-        var params = request["params"] as! [String: Any]
-        params["workspaceId"] = document["workspaceId"]!
-        params["baselineGeneration"] = document["baselineGeneration"]!
-        request["params"] = params
-    }
-    worker.send(request) { error in precondition(error == nil) }
-    while replies.count <= index && !stopped && Date() < deadline {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.005))
-    }
-    precondition(replies.count == index + 1)
-    if command == "save_editor_open" { document = replies[index]["result"] as? [String: Any] ?? [:] }
-}
-worker.stop()
-while !stopped && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
-precondition(stopped)
-try JSONSerialization.data(withJSONObject: replies).write(to: root.appendingPathComponent("replies.json"))
-"""
+from swift_fixture_layout import portable_runtime_core_module  # noqa: E402
 
 
 def build_offline_fixture(root):
     build_worker("deadcells", root / "worker", optimize=False)
     main = root / "main.swift"
-    main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
+    main.write_text((Path(__file__).with_name("fixtures") / "OfflineContractHost.swift").read_text())
     compile_offline_host("deadcells_worker_offline_contract", modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
 
 

@@ -658,9 +658,8 @@ def main():
         fixture = Path(temporary).resolve()
         command_binary = fixture / "numeric-contract"
         subprocess.run(
-            ["swiftc", *sorted((ROOT / "Tools/BindingGenerator").glob("*.swift")),
-             *(ROOT / "Tools/BuildSupport" / f"{name}.swift" for name in ("Manifest", "MetadataJSON", "SupportedBuild", "BuildManifest")),
-             "-o", command_binary], check=True, timeout=90,
+            ["bash", ROOT / "Tools/compile_binding_tool.sh", "--compile", command_binary, "MGTCommandContract"],
+            check=True, timeout=90,
         )
         rows = check_schema(command_binary, fixture / "schema-sources")
         scopes_root = fixture / "scope-sources"

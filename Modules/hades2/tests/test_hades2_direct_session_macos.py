@@ -24,7 +24,7 @@ MODULE = ROOT / "Modules/hades2"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
-import build_swift_worker  # noqa: E402
+from swiftpm_worker_build import build_swiftpm_worker  # noqa: E402
 from build_module_native import build_process_time_warp  # noqa: E402
 from macho_uuid import MH_DYLIB, macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
@@ -265,7 +265,7 @@ def _compile_fixture(root: Path) -> dict[str, Any]:
     no_app_id_manifest_path.write_text(json.dumps(no_app_id_manifest), encoding="utf-8")
 
     worker = root / "hades2-worker"
-    build_swift_worker.build_worker("hades2", worker, optimize=False, direct=True)
+    build_swiftpm_worker(ROOT, None, "hades2", worker, optimize=False)
     subprocess.run(
         [
             "codesign",

@@ -262,6 +262,10 @@ def _check_cache_key(root: Path, evidence: Path) -> None:
         "Sources/Core/Common.swift": b"core binary \0 contents",
         "tests/module_contract_helpers.py": b"helper",
         "tests/test_one.py": b"recipe",
+        "tests/fixtures/native/CoreJourney.swift": b"core journey",
+        "Modules/example/tests/test_module.py": b"module recipe",
+        "Modules/example/tests/fixtures/ModuleJourney.swift": b"module journey",
+        "Modules/other/tests/fixtures/OtherJourney.swift": b"other module journey",
         f"{base}/module.json": b"{}",
         f"{base}/frontend/a-1.swift": b"hyphen",
         f"{base}/frontend/a/Generated.swift": b"nested",
@@ -281,9 +285,33 @@ def _check_cache_key(root: Path, evidence: Path) -> None:
     actual = subprocess.check_output([evidence, "cache", "linux", '["core"]'], cwd=root, text=True).splitlines()
     inputs = digest([f"{base}/frontend/a-1.swift", f"{base}/frontend/a/Generated.swift",
                      f"{base}/module.json", "Sources/Core/Common.swift"])
-    recipes = digest(["tests/module_contract_helpers.py", "tests/test_one.py"])
+    recipes = digest(["tests/fixtures/native/CoreJourney.swift", "tests/module_contract_helpers.py", "tests/test_one.py"])
     assert actual == [f"inputs={inputs}", f"recipes={recipes}"], actual
     actual = subprocess.check_output([evidence, "cache", "macos", '["core"]'], cwd=root, text=True).strip()
     expected = digest(["core", f"{base}/module.json", f"{base}/frontend/a/Generated.swift", f"{base}/frontend/a-1.swift",
                        f"{base}/worker/main.swift", f"{base}/commands.json", f"{base}/tests/test_core.py"])
     assert actual == f"scopes={expected}", actual
+
+    def linux(scope):
+        return dict(line.split("=", 1) for line in subprocess.check_output(
+            [evidence, "cache", "linux", json.dumps([scope])], cwd=root, text=True).splitlines())
+
+    core, module = linux("core"), linux("example")
+    assert module["recipes"] == digest([
+        "Modules/example/tests/fixtures/ModuleJourney.swift", "Modules/example/tests/test_module.py",
+        "tests/module_contract_helpers.py",
+    ])
+    for name, scope in (("tests/fixtures/native/CoreJourney.swift", "core"),
+                        ("Modules/example/tests/fixtures/ModuleJourney.swift", "example")):
+        path = root / name
+        before, unrelated = linux(scope), linux("example" if scope == "core" else "core")
+        path.write_bytes(files[name] + b" changed")
+        changed = linux(scope)
+        assert changed["inputs"] == before["inputs"], "fixture change invalidated reusable libraries"
+        assert changed["recipes"] != before["recipes"], "native fixture missing from cache key"
+        assert linux("example" if scope == "core" else "core") == unrelated, "fixture leaked into unrelated scope"
+        path.write_bytes(files[name])
+        assert linux(scope) == before
+    (root / "Modules/other/tests/fixtures/OtherJourney.swift").write_text("unrelated edit")
+    (root / "tests/fixtures/native/README.md").write_text("fixture documentation")
+    assert linux("core") == core and linux("example") == module
