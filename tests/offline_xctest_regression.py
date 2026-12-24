@@ -82,6 +82,7 @@ def verify_offline_xctest_graph_and_runner():
         alternate = folder / "MoreCases.swift"
         alternate.write_bytes(cases.read_bytes())
         plans = [recipe(), recipe(), recipe(profile="sibling"), recipe(swift="/other/swift"), recipe(sdk="/other/sdk"),
+                 recipe(sdk="/other/sdk", minimumMacOS="89.0"),
                  recipe(developer="/other/developer"), recipe(platform="different-platform"), recipe(modules=(primary,)),
                  recipe(modules=(primary, SwiftModule("FixtureAdapter", [adapter]))),
                  recipe(modules=(primary, SwiftModule("OtherAdapter", [adapter], ("TrainerCore",)))),
@@ -96,15 +97,31 @@ def verify_offline_xctest_graph_and_runner():
             return [(Path(source).name, hashlib.sha256(Path(source).read_bytes()).hexdigest()) for source in sources]
 
         def previous_key(plan):
-            # Independent pre-migration oracle: the exact old checkout cache stays reusable.
+            # Keep the pre-migration shape on Linux; only a declared macOS
+            # deployment minimum separates the SwiftPM graphs.
             modules = [(m["name"], m["dependencies"], previous_fingerprints(m["sources"])) for m in plan["modules"]]
             shape = [plan["swift"], plan["sdk"], plan["developerDirectory"], plan["platform"], plan["profile"],
                      modules, previous_fingerprints(plan["sources"]), plan["flags"]]
+            if plan["minimumMacOS"]:
+                shape.append(plan["minimumMacOS"])
             return "xctest-" + hashlib.sha256(json.dumps(shape).encode()).hexdigest()[:20]
 
         assert actual == [previous_key(plan) for plan in plans], actual
         assert actual[0] == actual[1] and len(set(actual)) == len(actual) - 1, actual
         print("offline_xctest_complete_graph_identity_ok")
+        # The same floor must separate single and both forms of batch
+        # workspace keys as well (shared support or whole private graph).
+        single = recipe(kind="single", sdk="/other/sdk", output=str(folder / "out"))
+        executable = {"output": str(folder / "out"), "sources": [str(cases)],
+                      "modules": [_module_input(primary)], "flags": []}
+        shared_batch = recipe(kind="batch", sdk="/other/sdk", executables=[executable])
+        private_batch = recipe(kind="batch", sdk="/other/sdk", executables=[dict(executable, modules=[])])
+        forms = (single, shared_batch, private_batch)
+        floor_pairs = [item for form in forms for item in (form, dict(form, minimumMacOS="89.0"))]
+        keys = json.loads(subprocess.check_output(_fixture_command(compiler, "--graph-keys"),
+                                                  input=json.dumps(floor_pairs), env=env, text=True))
+        assert all(keys[i] != keys[i + 1] for i in range(0, len(keys), 2)), keys
+        print("offline_swiftpm_deployment_cache_identity_ok")
 
         probe = folder / "NativeRunnerProbe.swift"
         probe.write_text(CASE, encoding="utf-8")

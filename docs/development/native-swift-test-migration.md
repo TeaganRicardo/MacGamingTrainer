@@ -145,16 +145,24 @@ field/AX preview returns to its original speed without sending a write, then
 checks a passive refresh. The scoped model journeys intentionally test different
 invariants such as stale binding release after a profile or target transition.
 
-The native router selects this preview once, on the lightest already-planned
-macOS test lane, when its Core/frontend, scripted peers, shared fixture,
-generation, staging or resource inputs change, and on full runs. Unrelated game
-or Linux-only test changes do not add a preview. There is no separate automatic
-macOS job; the actual preview build and XCTest time are added to that lane
-and reported separately, not assumed to be free runner time. All macOS lanes,
-including the preview-bearing lane, use the trusted Bitrise pool and run the
-unchanged foreground XCTest when selected. This pool is not a fork sandbox:
-if a fork PR requires macOS work, the required build check fails closed until
-a maintainer reviews and tests the change on a same-repository branch. Main
-pushes and full runs verify the merged inputs. The standalone `Native speed
-previews` workflow remains available through manual dispatch, on the same
-Bitrise pool, and runs the same script and XCTest case.
+The native router selects this preview once in the independent
+`Native speed previews` workflow when its Core/frontend, scripted peers,
+shared fixture, generation, staging or declared resource inputs change, and on
+full runs. Unrelated games and tests do not select it. Preview-only inputs
+do not require a regular macOS test shard or App build. Ordinary test shards
+use the trusted Bitrise pool, as does the single independent foreground preview.
+Its independent `preview-check` reports failure when a selected preview fails,
+is cancelled or is missing. It is not a dependency of the required Build 2 gate.
+This pool is not a fork sandbox: the ordinary required build check still fails
+closed for fork changes requiring ordinary macOS work; a fork requiring only the
+foreground preview fails its independent check until a maintainer reviews and
+tests it on a same-repository branch. Same-repository PRs, main pushes, nightly
+and manual runs use the same script and XCTest case. The preview's actual runner time remains part
+of CI occupancy, not free time within another lane.
+
+The generated preview App, SwiftPM graph, and all XCTest project deployment
+settings share the selected product/module manifest's minimum macOS version.
+The hosted SDK and Xcode version are independent of that minimum.
+The shared offline fixture graphs use the formal unified product minimum,
+including it in macOS graph identities; Linux has no deployment setting and
+keeps its existing graph keys.

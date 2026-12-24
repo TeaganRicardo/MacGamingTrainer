@@ -83,16 +83,12 @@ enum PrepareWorkbench {
     }
 
     static func prepare(_ arguments: [String]) throws {
-        guard arguments.count == 4 else {
-            throw BuildToolError("Usage: prepare-workbench CHECKOUT OUTPUT BINDING_GENERATOR MACOS_TARGET")
+        guard arguments.count == 3 else {
+            throw BuildToolError("Usage: prepare-workbench CHECKOUT OUTPUT BINDING_GENERATOR")
         }
         let root = URL(fileURLWithPath: arguments[0]).resolvingSymlinksInPath()
         let work = URL(fileURLWithPath: arguments[1]).resolvingSymlinksInPath()
         let generator = URL(fileURLWithPath: arguments[2]).standardizedFileURL
-        let platform = arguments[3]
-        guard platform.range(of: #"\A[0-9]+(?:\.[0-9]+){1,2}\z"#, options: .regularExpression) != nil else {
-            throw BuildToolError("Invalid preview macOS target")
-        }
         let scripts = root.appendingPathComponent("tests/native_speed_preview")
         let scenariosURL = scripts.appendingPathComponent("fixture_scenarios.json")
         guard let scenarios = try MGTMetadataJSON.decode(Data(contentsOf: scenariosURL)) as? [Object], !scenarios.isEmpty else {
@@ -100,6 +96,10 @@ enum PrepareWorkbench {
         }
         let games = try Set(scenarios.map { try string($0["module"]) }).sorted()
         let selection = try MGTBuildManifest.normalizedSelection(root: root, selection: games.joined(separator: ","))
+        // Inherit the selected product/module deployment floor, never the host
+        // OS encoded by the compiler's default target triple.
+        let frontend = try object(selection["frontend"])
+        let platform = try string(frontend["minimumMacOS"])
         guard let modules = selection["modules"] as? [Object] else { throw BuildToolError("Invalid preview module list") }
         let byID = try Dictionary(uniqueKeysWithValues: modules.map { (try string($0["id"]), $0) })
         try stagePeers(scenarios, root: root, peers: work.appendingPathComponent("peers"), modules: byID)
@@ -124,7 +124,6 @@ enum PrepareWorkbench {
             try copy(root.appendingPathComponent(try string(resource["source"])),
                      to: resources.appendingPathComponent(try string(resource["destination"])))
         }
-        // Match the staged SwiftPM executable's declared deployment target.
         let plist = ["CFBundleExecutable": executable, "CFBundleIdentifier": "org.mgt.fixture.WorkbenchPreview",
                      "CFBundleName": "Workbench Speed Preview", "CFBundlePackageType": "APPL",
                      "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "LSMinimumSystemVersion": platform,
@@ -136,7 +135,7 @@ enum PrepareWorkbench {
         let package = staging.appendingPathComponent("MacGamingTrainer")
         try directory(package, parents: true)
         let generated = staging.appendingPathComponent("bindings")
-        let swift = try object(object(selection["frontend"])["swift"])
+        let swift = try object(frontend["swift"])
         guard let layout = swift["modules"] as? [Object] else { throw BuildToolError("Missing preview Swift layout") }
         var targets: [String] = [], names: [String] = []
         let threads = String(max(1, min(ProcessInfo.processInfo.activeProcessorCount, 8)))

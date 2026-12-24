@@ -35,7 +35,6 @@ jobs:
       app: ${{ steps.scope.outputs.app }}
       diagnostics: ${{ steps.scope.outputs.diagnostics }}
       macos_jobs: ${{ steps.scope.outputs.macos_jobs }}
-      native_speed_preview_lane: ${{ steps.scope.outputs.native_speed_preview_lane }}
       receipt_base: ${{ steps.scope.outputs.receipt_base }}
       receipt_full: ${{ steps.scope.outputs.receipt_full }}
     steps:
@@ -74,23 +73,21 @@ jobs:
           app="$(jq -r '.app' <<< "$plan")"
           diagnostics="$(jq -c '.diagnostics' <<< "$plan")"
           macos_jobs="$(jq -c '.macos_jobs' <<< "$plan")"
-          preview_lane="$(jq -er '.native_speed_preview_lane | strings' <<< "$plan")"
           # This public repository's Bitrise pool is trusted, not a fork sandbox.
           # Never silently skip planned macOS work: the required build check fails
           # until an authorized maintainer reviews the change on a same-repo branch.
           if [[ "$MACOS_TRUSTED_HEAD" != true ]] && \
-             [[ "$app" == true || "$diagnostics" != '[]' || "$macos_jobs" != '[]' || -n "$preview_lane" ]]; then
+             [[ "$app" == true || "$diagnostics" != '[]' || "$macos_jobs" != '[]' ]]; then
             echo "::error::This fork PR requires macOS checks on the trusted Bitrise pool. A maintainer must review and test it on a branch in this repository."
             exit 1
           fi
           reason="$(jq -r '.reason' <<< "$plan")"
-          echo "macOS CI plan: run=$run app=$app diagnostics=$diagnostics macos_jobs=$macos_jobs preview_lane=${preview_lane:-none} ($reason)." >> "$GITHUB_STEP_SUMMARY"
+          echo "macOS CI plan: run=$run app=$app diagnostics=$diagnostics macos_jobs=$macos_jobs ($reason)." >> "$GITHUB_STEP_SUMMARY"
           {
             echo "run=$run"
             echo "app=$app"
             echo "diagnostics=$diagnostics"
             echo "macos_jobs=$macos_jobs"
-            echo "native_speed_preview_lane=$preview_lane"
             echo "receipt_base=$(git rev-parse --verify --end-of-options "$base^{commit}")"
             echo "receipt_full=${MGT_CI_FULL:-0}"
           } >> "$GITHUB_OUTPUT"
@@ -219,10 +216,8 @@ jobs:
     name: tests (${{ matrix.job.name }})
     needs: scope
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true' && needs.scope.outputs.macos_jobs != '[]'
-    # The foreground XCTest stays in the selected existing lane and follows
-    # the same trusted-runner profile as the other macOS journeys.
     runs-on: mgt-bitrise-mac
-    timeout-minutes: ${{ matrix.job.name == needs.scope.outputs.native_speed_preview_lane && 73 || 45 }}
+    timeout-minutes: 45
     strategy:
       # Report every failing test in one run while limiting concurrent macOS runner pressure.
       fail-fast: false
@@ -340,31 +335,6 @@ jobs:
             echo "macOS test ($scope $LANE_SHARD) duration: $((SECONDS-started))s ($outcome)." | tee -a "$GITHUB_STEP_SUMMARY"
           done < <(jq -er '.[]' <<< "$LANE_SCOPES")
           exit "$result"
-
-      - name: Check bilingual AppKit drag previews
-        if: matrix.job.name == needs.scope.outputs.native_speed_preview_lane
-        timeout-minutes: 28
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$MGT_MACOS_RUNNER_LABEL" = mgt-bitrise-mac
-          test "$RUNNER_ENVIRONMENT" = self-hosted
-          test "$RUNNER_OS" = macOS
-          test "$RUNNER_ARCH" = ARM64
-          echo "Native preview: $MGT_MACOS_RUNNER_LABEL ($RUNNER_ENVIRONMENT)." >> "$GITHUB_STEP_SUMMARY"
-          started=$SECONDS
-          trap 'echo "Native speed preview duration: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
-          bash tests/native_speed_preview/run.sh \
-            "$RUNNER_TEMP/mgt-native-preview" "$RUNNER_TEMP/mgt-native-preview-derived" \
-            "$RUNNER_TEMP/mgt-native-preview.xcresult"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always() && matrix.job.name == needs.scope.outputs.native_speed_preview_lane
-        with:
-          name: native-speed-preview-xcresult
-          path: ${{ runner.temp }}/mgt-native-preview.xcresult
-          if-no-files-found: ignore
-          retention-days: 14
 
       - name: Assemble test evidence (report only)
         id: test-receipt

@@ -1,23 +1,108 @@
 name: Native speed previews
 
+# The foreground XCTest is independent of the regular Build 2 gate.
+# Same input scope and full-run cadence as the previously integrated preview.
 on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * *'
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
+
+env:
+  MGT_CI_FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && (github.run_attempt > 1 && format('rerun-{0}', github.run_id) || 'push') || github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  scope:
+    # Compute scope on GitHub's Linux runner, never on the trusted Mac pool.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+      - name: Decide whether to run native previews
+        id: scope
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          MACOS_TRUSTED_HEAD: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          base=HEAD
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # A pull_request checkout is the merge commit, so HEAD^1 is the base.
+            base=HEAD^1
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [[ "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$PUSH_BEFORE" != "$GITHUB_SHA" ] &&
+               [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]; then
+              if ! git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null &&
+                 [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+                git fetch --no-tags --unshallow origin || true
+              fi
+              if git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null; then
+                base="$PUSH_BEFORE"
+              else
+                export MGT_CI_FULL=1
+              fi
+            else
+              export MGT_CI_FULL=1
+            fi
+          fi
+          plan="$(bash Tools/ci_scope.sh --base "$base" --native-preview-plan)"
+          run="$(jq -er '.run | tostring' <<< "$plan")"
+          reason="$(jq -er '.reason' <<< "$plan")"
+          # The Bitrise pool is trusted, not a fork sandbox. Do not silently
+          # pass a planned preview that must be reviewed on a same-repo branch.
+          if [[ "$MACOS_TRUSTED_HEAD" != true && "$run" == true ]]; then
+            echo "::error::This fork PR requires a native speed preview on the trusted Bitrise pool. A maintainer must review and test it on a branch in this repository."
+            exit 1
+          fi
+          echo "Native speed preview: run=$run ($reason)." >> "$GITHUB_STEP_SUMMARY"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   preview:
+    needs: scope
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true'
     runs-on: mgt-bitrise-mac
-    timeout-minutes: 28
+    # Preserve the full original 28-minute XCTest budget after Python setup.
+    timeout-minutes: 32
     env:
       DEVELOPER_DIR: /Applications/Xcode-27.2.0.app/Contents/Developer
       MGT_MACOS_RUNNER_LABEL: mgt-bitrise-mac
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      LANGUAGE: en
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - uses: ./.github/actions/macos-python
+      - name: Set Foundation's language for the hosted test job
+        if: runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac'
+        run: |
+          defaults write NSGlobalDomain AppleLanguages -array en
+          defaults write NSGlobalDomain AppleLocale -string en_US
+          xcrun swift -e '
+            import Foundation
+            let languages = Locale.preferredLanguages
+            print("Foundation locale: \(Locale.current.identifier); languages: \(languages)")
+            precondition(languages.first?.hasPrefix("en") == true)
+            precondition(Locale.current.language.languageCode?.identifier == "en" && Locale.current.region?.identifier == "US")
+          '
+
       - name: Check bilingual AppKit drag previews
+        timeout-minutes: 28
         shell: bash
         run: |
           set -euo pipefail
@@ -28,6 +113,8 @@ jobs:
           echo "Native preview: $MGT_MACOS_RUNNER_LABEL ($RUNNER_ENVIRONMENT)." >> "$GITHUB_STEP_SUMMARY"
           sw_vers
           xcodebuild -version
+          started=$SECONDS
+          trap 'echo "Native speed preview duration: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           bash tests/native_speed_preview/run.sh \
             "$RUNNER_TEMP/mgt-native-preview" "$RUNNER_TEMP/mgt-native-preview-derived" \
             "$RUNNER_TEMP/mgt-native-preview.xcresult"
@@ -38,3 +125,24 @@ jobs:
           path: ${{ runner.temp }}/mgt-native-preview.xcresult
           if-no-files-found: ignore
           retention-days: 14
+
+  preview-check:
+    # Report an independent preview result, not a required Build 2 job.
+    needs: [scope, preview]
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the planned native preview
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          RUN: ${{ needs.scope.outputs.run }}
+          PREVIEW: ${{ needs.preview.result }}
+        run: |
+          echo "scope=$SCOPE run=$RUN preview=$PREVIEW" >> "$GITHUB_STEP_SUMMARY"
+          [ "$SCOPE" = success ] || exit 1
+          case "$RUN" in
+            true) [ "$PREVIEW" = success ];;
+            false) [ "$PREVIEW" = skipped ];;
+            *) exit 1;;
+          esac

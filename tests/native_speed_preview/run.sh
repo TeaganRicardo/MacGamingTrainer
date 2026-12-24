@@ -9,8 +9,10 @@ root="$(cd "$(dirname "$0")/../.." && pwd -P)"
 work="$1"
 peer_python="$(command -v python3)"
 if [[ "$peer_python" == /usr/bin/python3 ]]; then peer_python="$(xcrun --find python3)"; fi
-xcrun swift "$root/tests/native_speed_preview/prepare_project.swift" "$work" "$peer_python"
+mkdir -p "$work"
 bash "$root/tests/native_speed_preview/prepare_workbench.sh" "$work"
+# The XCTest target inherits the already-staged App deployment minimum.
+xcrun swift "$root/tests/native_speed_preview/prepare_project.swift" "$work" "$peer_python"
 xcodebuild -project "$work/NativeSpeedPreview.xcodeproj" -scheme NativeSpeedPreview \
   -destination 'platform=macOS' -parallel-testing-enabled NO \
   -derivedDataPath "$2" -resultBundlePath "$3" \

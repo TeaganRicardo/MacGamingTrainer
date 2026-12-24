@@ -185,12 +185,12 @@ struct Router {
             let artifacts = try artifactPlan(base: base, paths: nil)
             return try result(scopes: scopes, app: artifacts.0,
                           diagnostics: macos && env["GITHUB_EVENT_NAME"] == "pull_request" && artifacts.0 ? [] : artifacts.1,
-                          reason: "full suite because scope could not be determined (\(error)); \(artifacts.2)",
-                          nativePreview: macos ? try nativePreviewAvailable() : nil)
+                          reason: "full suite because scope could not be determined (\(error)); \(artifacts.2)")
         }
-        let previewInputs = macos && !full ? try nativePreviewInputs(changed) : Set<String>()
-        let preview = macos ? (full ? try nativePreviewAvailable() : !previewInputs.isEmpty) : nil
-        paths = changed.filter { previewInputs.contains($0) || (!nonBuildDocumentation($0) && !(macos && ($0.hasPrefix("docs/") || linuxOnly.contains($0)))) }
+        paths = changed.filter {
+            !nonBuildDocumentation($0) && !(macos &&
+                ($0.hasPrefix("docs/") || linuxOnly.contains($0) || nativePreviewOnlyPath($0)))
+        }
         if !changed.isEmpty && paths.isEmpty {
             return skipped(macos: macos)
         }
@@ -202,7 +202,7 @@ struct Router {
                 artifactPaths = paths
                 reason = "full suite because \(unknown)"
             } else {
-                let excluded = Set(facts.excluded).subtracting(previewInputs)
+                let excluded = Set(facts.excluded)
                 paths.removeAll(where: excluded.contains)
                 if !changed.isEmpty && paths.isEmpty { return skipped(macos: macos) }
                 artifactPaths = paths
@@ -219,7 +219,7 @@ struct Router {
         let diagnostics = macos && !full && env["GITHUB_EVENT_NAME"] == "pull_request" && artifacts.0 && !paths.contains("build.sh")
             ? [] : artifacts.1
         return try result(scopes: scopes, app: artifacts.0, diagnostics: diagnostics,
-                          reason: "\(reason); \(artifacts.2)", nativePreview: preview)
+                          reason: "\(reason); \(artifacts.2)")
     }
 
     private func classify(paths: [String], facts: RoutingFacts) -> ([String], String) {
@@ -239,33 +239,16 @@ struct Router {
     }
 
     private func skipped(macos: Bool) -> [String: Any] {
-        var result: [String: Any] = ["run": false, "scopes": [], "macos_jobs": [], "app": false, "diagnostics": [],
-                                     "reason": macos ? "no macOS inputs" : "documentation-only change"]
-        if macos { result["native_speed_preview_lane"] = "" }
-        return result
+        ["run": false, "scopes": [], "macos_jobs": [], "app": false, "diagnostics": [],
+         "reason": macos ? "no macOS inputs" : "documentation-only change"]
     }
 
-    private func result(scopes: [String], app: Bool, diagnostics: [String], reason: String,
-                        nativePreview: Bool? = nil) throws -> [String: Any] {
+    private func result(scopes: [String], app: Bool, diagnostics: [String], reason: String) throws -> [String: Any] {
         let data = try command(["bash", discovery, "--macos-weights"] + scopes)
         let weights = try JSONDecoder().decode([String: Int].self, from: data)
         let jobs = lanes(scopes, weights)
-        var result: [String: Any] = ["run": true, "scopes": scopes, "macos_jobs": jobs, "app": app,
-                                     "diagnostics": diagnostics, "reason": reason]
-        if let nativePreview {
-            if nativePreview {
-                func load(_ lane: [String: Any]) -> Int {
-                    (lane["scopes"] as! [String]).reduce(0) { $0 + weights[$1, default: 0] }
-                }
-                guard let lane = jobs.min(by: { load($0) < load($1) }) else {
-                    throw RoutingFailure("Native speed preview needs an existing macOS test lane")
-                }
-                result["native_speed_preview_lane"] = lane["name"] as! String
-            } else {
-                result["native_speed_preview_lane"] = ""
-            }
-        }
-        return result
+        return ["run": true, "scopes": scopes, "macos_jobs": jobs, "app": app,
+                "diagnostics": diagnostics, "reason": reason]
     }
 
 }
@@ -273,8 +256,8 @@ struct Router {
 do {
     let args = Array(CommandLine.arguments.dropFirst())
     guard args.count == 5, args[0] == "--base",
-          ["--plan", "--macos-plan", "--artifacts", "--documentation-only"].contains(args[2]) else {
-        throw RoutingFailure("Expected --base COMMIT (--plan|--macos-plan|--artifacts|--documentation-only) ROOT DISCOVERY")
+          ["--plan", "--macos-plan", "--native-preview-plan", "--artifacts", "--documentation-only"].contains(args[2]) else {
+        throw RoutingFailure("Expected --base COMMIT (--plan|--macos-plan|--native-preview-plan|--artifacts|--documentation-only) ROOT DISCOVERY")
     }
     let root = URL(fileURLWithPath: args[3]).resolvingSymlinksInPath()
     if args[2] == "--documentation-only" {
@@ -292,6 +275,8 @@ do {
     if args[2] == "--artifacts" {
         let (app, diagnostics, reason) = try router.artifactPlan(base: args[1], paths: nil)
         value = ["app": app, "diagnostics": diagnostics, "reason": reason]
+    } else if args[2] == "--native-preview-plan" {
+        value = try router.nativePreviewPlan(base: args[1])
     } else {
         value = try router.plan(base: args[1], macos: args[2] == "--macos-plan")
     }

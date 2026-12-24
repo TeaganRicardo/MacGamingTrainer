@@ -31,14 +31,27 @@ func prepare(_ arguments: [String]) throws {
     let paths = "enum FixturePaths { static let home = \(String(reflecting: root.path)); static let python = \(String(reflecting: interpreter)) }\n"
     try Data(paths.utf8).write(to: root.appendingPathComponent("FixturePaths.swift"), options: .atomic)
 
-    // These are the original project and shared scheme, unchanged and local to the fixture.
+    // The staged App plist and SwiftPM graph already use the manifest's
+    // deployment floor. Use that exact value for all three Xcode settings.
+    let plist = try Data(contentsOf: root.appendingPathComponent("WorkbenchPreview.app/Contents/Info.plist"))
+    guard let info = try PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],
+          let minimum = info["LSMinimumSystemVersion"] as? String,
+          minimum.range(of: #"\A[0-9]+(?:\.[0-9]+){1,2}\z"#, options: .regularExpression) != nil else {
+        throw PreparationError(description: "Missing or invalid staged preview deployment minimum")
+    }
     let template = source.appendingPathComponent("Project")
     let project = root.appendingPathComponent("NativeSpeedPreview.xcodeproj")
     let schemes = project.appendingPathComponent("xcshareddata/xcschemes")
     try fm.createDirectory(at: schemes, withIntermediateDirectories: true)
-    for (file, folder) in [("project.pbxproj", project), ("NativeSpeedPreview.xcscheme", schemes)] {
-        try Data(contentsOf: template.appendingPathComponent(file)).write(to: folder.appendingPathComponent(file), options: .atomic)
+    let projectText = try String(contentsOf: template.appendingPathComponent("project.pbxproj"), encoding: .utf8)
+    let token = "__MGT_PREVIEW_MINIMUM_MACOS__"
+    guard projectText.components(separatedBy: token).count == 4 else {
+        throw PreparationError(description: "Expected three preview deployment settings")
     }
+    try projectText.replacingOccurrences(of: token, with: minimum)
+        .write(to: project.appendingPathComponent("project.pbxproj"), atomically: true, encoding: .utf8)
+    try Data(contentsOf: template.appendingPathComponent("NativeSpeedPreview.xcscheme"))
+        .write(to: schemes.appendingPathComponent("NativeSpeedPreview.xcscheme"), options: .atomic)
 }
 
 do {
