@@ -79,6 +79,13 @@ final class BackendTransportTests: XCTestCase {
         let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
         let p = try Probe(worker: worker, game: "timeout")
         defer { p.client.stop() }
+        // Establish compatibility first: this case verifies cancellation of a
+        // business command already dispatched, not the unsent handshake queue.
+        var greeted: Bool?
+        p.client.sendHello { greeted = $0 }
+        let ready = await transportWait(transportWaitBudget) { greeted != nil }
+        XCTAssertTrue(ready)
+        XCTAssertEqual(greeted, true)
         var events: [String] = []
         for command in ["active", "queued"] {
             p.client.send(command, operation: command, timeout: 0.10,
@@ -117,6 +124,8 @@ final class BackendTransportTests: XCTestCase {
         if result != false { XCTFail("protocol mismatch completion must fail"); return }
         guard let mismatch = p.mismatches.first else { XCTFail("protocol mismatch failure missing"); return }
         if mismatch.code != "protocol_mismatch" { XCTFail("protocol mismatch identity changed"); return }
+        XCTAssertTrue(mismatch.outcomeUnknown, "a mismatch after business dispatch still has an unknown outcome")
+        XCTAssertNotNil(p.client.lastDispatchedRequestID, "business mismatch fixture must reach the business command")
         if mismatch.presentation.contains("99") || mismatch.presentation.contains("v6") {
             XCTFail("protocol version detail leaked into user presentation"); return
         }
@@ -200,6 +209,109 @@ final class BackendTransportTests: XCTestCase {
             await probe.stopAndWait()
             XCTAssertTrue(completed, "\(game) did not complete")
             XCTAssertEqual(accepted, succeeds, "\(game) greeting compatibility changed")
+        }
+    }
+
+    @MainActor
+    func testBusinessRequestsWaitForVerifiedGreeting() async throws {
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        let probe = try Probe(worker: worker, game: "hello-v1")
+        defer { probe.client.stop() }
+        var done: [String] = []
+        probe.send("first") { if $0 { done.append("first") } }
+        probe.send("second") { if $0 { done.append("second") } }
+        XCTAssertNil(probe.client.lastDispatchedRequestID, "private greeting must not look like a business request")
+        let completed = await transportWait(transportWaitBudget) { done.count == 2 }
+        XCTAssertTrue(completed)
+        XCTAssertEqual(done, ["first", "second"])
+        XCTAssertEqual(probe.replies, ["first", "second"], "private hello must not publish business payload")
+    }
+
+    @MainActor
+    func testMandatoryGreetingWithRealReferenceWorker() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let manifest = root.appendingPathComponent("ContractFixtures/reference_module/module.json")
+        #if os(macOS)
+        let binaries = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        #else
+        let binaries = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        #endif
+        let worker = binaries.appendingPathComponent("reference_fixture-worker")
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let client = BackendClient(process: BackendProcess(executableURL: URL(fileURLWithPath: "/usr/bin/env"),
+            argumentsPrefix: ["HOME=\(home.path)", "CFFIXED_USER_HOME=\(home.path)", worker.path]))
+        defer { client.stop() }
+        var replies: [String] = []
+        var errors: [String] = []
+        var finished: Bool?
+        var observed: [String: Any]?
+        try client.start(scriptURL: manifest,
+            expectation: BackendProtocolExpectation(gameID: "reference_fixture", hostProtocolVersion: 6, moduleProtocolVersion: 1),
+            onRequestStarted: { _, _ in }, onReply: { replies.append($0.command) },
+            onProtocolMismatch: { errors.append($0.code) }, onStderr: { _ in }, onLog: { _ in },
+            onTermination: { _, _ in }, onClientError: { failure, _ in errors.append(failure.code) })
+        client.send("connect", operation: "connect")
+        client.send("set_gold", body: .legacy(["value": 42]), operation: "set_gold")
+        client.send("status", operation: "status", reply: { observed = $0.result }, completion: { finished = $0 })
+        let settled = await transportWait(transportWaitBudget) { finished != nil }
+        XCTAssertTrue(settled)
+        XCTAssertEqual(finished, true)
+        XCTAssertEqual(replies, ["connect", "set_gold", "status"])
+        XCTAssertTrue(errors.isEmpty)
+        XCTAssertEqual(observed?["gold"] as? Int, 42)
+        client.stop()
+        let stopped = await transportWait(transportWaitBudget) { !client.isStarted }
+        XCTAssertTrue(stopped)
+    }
+
+    @MainActor
+    func testInvalidGreetingNeverDispatchesQueuedBusinessCommands() async throws {
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        for game in ["hello-empty", "hello-invalid-version", "hello-body-mismatch",
+                     "hello-wrong-module", "hello-null-game", "hello-blank-version", "hello-refused", "hello-envelope-mismatch",
+                     "hello-fraction-host-envelope", "hello-fraction-module-envelope", "hello-fraction-host-body",
+                     "hello-decimal-host-envelope", "hello-exponent-module-envelope", "hello-exponent-host-body"] {
+            let probe = try Probe(worker: worker, game: game)
+            var completions: [Bool] = []
+            var starts: [String] = []
+            for command in ["mutation-one", "mutation-two"] {
+                probe.client.send(command, operation: command, started: { starts.append(command) },
+                                  completion: { completions.append($0) })
+            }
+            let completed = await transportWait(transportWaitBudget) { completions.count == 2 && !probe.terminations.isEmpty }
+            await probe.stopAndWait()
+            XCTAssertTrue(completed, game)
+            XCTAssertEqual(completions, [false, false], game)
+            XCTAssertTrue(starts.isEmpty, game)
+            XCTAssertTrue(probe.replies.isEmpty, game)
+            XCTAssertEqual(probe.mismatches.count, 1, game)
+            XCTAssertEqual(probe.mismatches.first?.outcomeUnknown, false, game)
+        }
+    }
+
+    @MainActor
+    func testInterruptedGreetingKeepsUnsentBusinessOutcomesKnown() async throws {
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+        for game in ["hello-exit", "hello-malformed", "hello-duplicate-body-version",
+                     "hello-duplicate-envelope-version", "hello-timeout"] {
+            let probe = try Probe(worker: worker, game: game)
+            var failures: [BackendFailure] = []
+            var started = false
+            probe.client.send("mutation", operation: "mutation", started: { started = true },
+                              failed: { failures.append($0) })
+            let completed = await transportWait(game == "hello-timeout" ? 9 : transportWaitBudget) {
+                failures.count == 1 && !probe.terminations.isEmpty
+            }
+            await probe.stopAndWait()
+            XCTAssertTrue(completed, game)
+            XCTAssertFalse(started, game)
+            XCTAssertEqual(failures.first?.code, "backend_cancelled", game)
+            XCTAssertFalse(failures.first?.outcomeUnknown ?? true, game)
+            XCTAssertFalse(probe.failures.isEmpty, game)
+            XCTAssertTrue(probe.failures.allSatisfy { !$0.outcomeUnknown }, game)
         }
     }
 

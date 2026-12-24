@@ -15,6 +15,12 @@ host_protocol = int(os.environ['MGT_FIXTURE_HOST_PROTOCOL'])
 module_protocol = int(os.environ['MGT_FIXTURE_MODULE_PROTOCOL'])
 for line in sys.stdin:
     request = json.loads(line)
+    if request["command"] == "hello":
+        print(json.dumps({"type": "result", "id": request["id"], "protocolVersion": host_protocol,
+                          "moduleProtocolVersion": module_protocol, "gameID": "deadcells", "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": host_protocol,
+                                     "game": {"id": "deadcells"}}}), flush=True)
+        continue
     command, params = request["command"], request["params"]
     with requests.open("a", encoding="utf-8") as ledger:
         ledger.write(json.dumps(request) + "\n")

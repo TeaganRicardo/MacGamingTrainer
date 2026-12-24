@@ -83,6 +83,12 @@ root = Path(__file__).parent
 desired = set()
 for line in sys.stdin:
     request = json.loads(line)
+    if request["command"] == "hello":
+        print(json.dumps({"type": "result", "id": request["id"], "protocolVersion": __HOST__,
+                          "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": "dave_the_diver", "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": __HOST__,
+                                     "game": {"id": "dave_the_diver"}}}), flush=True)
+        continue
     command, args = request["command"], request["params"]
     result = {}
     if command == "observe_scene":

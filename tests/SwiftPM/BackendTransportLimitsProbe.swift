@@ -152,6 +152,10 @@ func checkLargeMessageLifecycle(args: [String]) throws {
     wait("first worker session directory was not reclaimed") { !FileManager.default.fileExists(atPath: firstSession) }
 
     try start("blocked.py")
+    var blockedGreeting: Bool?
+    client.sendHello { blockedGreeting = $0 }
+    wait("blocked worker did not greet") { blockedGreeting != nil }
+    check(blockedGreeting == true, "blocked worker's greeting failed")
     wait("blocked worker was not ready") { FileManager.default.fileExists(atPath: folder.appendingPathComponent("ready").path) }
     let blockedSession = sessionDirectories().last!
     let child = Int32(try String(contentsOf: folder.appendingPathComponent("child"), encoding: .utf8))!

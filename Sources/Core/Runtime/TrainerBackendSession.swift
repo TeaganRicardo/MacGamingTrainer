@@ -474,6 +474,17 @@ package final class TrainerBackendSession {
                 }
                 started?()
             },
+            awaitingGreeting: { [weak self] in
+                self?.updateStatus {
+                    $0.busy = true
+                    $0.interaction = interaction
+                    $0.operation = TrainerTextToken(key: operation, arguments: operationArguments)
+                    $0.errorCode = nil
+                    $0.error = ""
+                    $0.errorArguments = []
+                    if announceSuccess { $0.notice = "" }
+                }
+            },
             reply: reply,
             failed: { [weak self] failure in
                 if let self, let dispatchedID {
@@ -884,7 +895,13 @@ package final class TrainerBackendSession {
                     }
                 }
             },
-            onScopedStderr: routeStderr
+            onScopedStderr: routeStderr,
+            onGreetingDrained: { [weak self] in
+                self?.updateStatus {
+                    $0.busy = false
+                    $0.operation = TrainerTextToken(key: "")
+                }
+            }
         )
         #if MGT_DEVELOPMENT_WORKER
         if replacingWorker { return } // Publish only after the replacement's own hello.

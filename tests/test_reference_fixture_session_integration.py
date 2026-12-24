@@ -122,6 +122,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-fixture-session-") as td:
 import json, pathlib, sys
 record = pathlib.Path(__file__ + ".command")
 if not record.exists():
+    greet = json.loads(sys.stdin.readline())
+    assert greet["command"] == "hello"
+    print(json.dumps({"type":"result", "id":greet["id"], "gameID":"reference_fixture",
+        "protocolVersion":6, "moduleProtocolVersion":1, "ok":True,
+        "result":{"backendVersion":"fixture", "hostProtocolVersion":6,
+                  "game":{"id":"reference_fixture"}}}), flush=True)
     record.write_text(json.loads(sys.stdin.readline())["command"])
 sys.exit(3)
 ''', encoding="utf-8")

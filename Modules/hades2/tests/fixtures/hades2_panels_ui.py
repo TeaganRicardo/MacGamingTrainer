@@ -21,6 +21,12 @@ probability = None
 trace = pathlib.Path(__file__).with_suffix('.trace')
 for line in sys.stdin:
  req = json.loads(line)
+ if req["command"] == "hello":
+  print(json.dumps({"type": "result", "id": req["id"], "protocolVersion": 6,
+                    "moduleProtocolVersion": __MGT_MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
+                    "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                               "game": {"id": args.game}}}), flush=True)
+  continue
  with trace.open('a') as out: out.write(json.dumps(req) + '\n')
  if req['command'] == 'set_chaos_gate_desired':
   assert set(req['params']) == {'probability'}
@@ -44,6 +50,12 @@ enabled = False
 trace = pathlib.Path(__file__).with_suffix('.trace')
 for raw in sys.stdin:
     req = json.loads(raw)
+    if req["command"] == "hello":
+        print(json.dumps({"type": "result", "id": req["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": __MGT_MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": args.game}}}), flush=True)
+        continue
     with trace.open('a') as out:
         out.write(json.dumps(req) + '\n')
     if req['command'] == 'set_desired':
@@ -83,6 +95,12 @@ offline = pathlib.Path(__file__).stem == "offline-preferences"
 offline_scans = 0
 for raw in sys.stdin:
  req = json.loads(raw)
+ if req["command"] == "hello":
+  print(json.dumps({"type": "result", "id": req["id"], "protocolVersion": 6,
+                    "moduleProtocolVersion": __MGT_MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
+                    "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                               "game": {"id": args.game}}}), flush=True)
+  continue
  with trace.open('a') as out: out.write(json.dumps(req) + '\n')
  state = {'connected': True, 'status': 'ready', 'scene': 'run',
           'capabilities': {'matureGarden': not garden_matured}, 'gatheringProbabilities': probabilities,

@@ -34,6 +34,12 @@ ready_path.write_text('ready', encoding='utf-8')
 attached = True
 for raw in sys.stdin:
     req=json.loads(raw)
+    if req["command"] == "hello":
+        print(json.dumps({"type": "result", "id": req["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": __MGT_MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": args.game}}}), flush=True)
+        continue
     with log_path.open('a', encoding='utf-8') as handle:
         handle.write(json.dumps(req, sort_keys=True) + '\n')
     observation = pathlib.Path(__file__).with_suffix('.observation.json')
@@ -211,6 +217,12 @@ state = {
 }
 for raw in sys.stdin:
     req = json.loads(raw)
+    if req["command"] == "hello":
+        print(json.dumps({"type": "result", "id": req["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": __MGT_MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": args.game}}}), flush=True)
+        continue
     with pathlib.Path(__file__).with_suffix('.commands.jsonl').open('a', encoding='utf-8') as log:
         log.write(json.dumps(req) + '\n')
     payload = json.loads(json.dumps(state))

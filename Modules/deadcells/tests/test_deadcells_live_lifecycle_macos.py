@@ -148,6 +148,12 @@ def log_live(command, params):
 
 for line in sys.stdin:
     request = json.loads(line)
+    if request["command"] == "hello":
+        print(json.dumps({"type": "result", "id": request["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": "deadcells", "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": "deadcells"}}}), flush=True)
+        continue
     req_id = request["id"]
     command = request["command"]
     params = request.get("params") or {}
@@ -383,6 +389,12 @@ equipment = [gear("weapon1", 2, "QuickSword"), gear("backpack", 3, "BeginnerBow"
 running = False
 for line in sys.stdin:
     request = json.loads(line)
+    if request["command"] == "hello":
+        print(json.dumps({"type": "result", "id": request["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": "deadcells", "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": "deadcells"}}}), flush=True)
+        continue
     command = request["command"]
     step = None
     scope = {"kind": "independent"}

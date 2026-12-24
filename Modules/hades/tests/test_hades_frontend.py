@@ -319,6 +319,12 @@ def save_command(command, params, state):
 speed_repeat_receipt = 0
 for line in sys.stdin:
     request = json.loads(line)
+    if request["command"] == "hello":
+        print(json.dumps({"type": "result", "id": request["id"], "protocolVersion": HOST_PROTOCOL_VERSION,
+                          "moduleProtocolVersion": MODULE_VERSION, "gameID": args.game, "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": HOST_PROTOCOL_VERSION,
+                                     "game": {"id": args.game}}}), flush=True)
+        continue
     request["fixtureGame"] = args.game
     with (folder / "commands.jsonl").open("a") as stream:
         stream.write(json.dumps(request) + "\n")

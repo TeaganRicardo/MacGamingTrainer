@@ -43,6 +43,12 @@ def review():
 
 for line in sys.stdin:
     request = json.loads(line)
+    if request["command"] == "hello":
+        print(json.dumps({"type": "result", "id": request["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": 1, "gameID": "offline", "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": "offline"}}}), flush=True)
+        continue
     command = request["command"]
     params = request.get("params", {})
     with Path(__file__).with_name("commands.jsonl").open("a") as log:
