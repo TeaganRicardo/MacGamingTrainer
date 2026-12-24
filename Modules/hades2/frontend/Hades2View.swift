@@ -28,14 +28,6 @@ struct Hades2View: View {
             )
         }
         .sheet(isPresented: Bindable(model.management).diagnosticsPresented) { Hades2DiagnosticsView(model: model, isPresented: Bindable(model.management).diagnosticsPresented) }
-        .background {
-            TrainerGamePageVisibilityObserver { visible in
-                if !visible {
-                    if model.management.shortcutSettingsPresented { model.management.shortcutSettingsPresented = false }
-                    if profiles.isPresented { profiles.isPresented = false }
-                    if model.management.diagnosticsPresented { model.management.diagnosticsPresented = false }
-                }
-            }
-        }
+        .trainerDismissOnPageHidden([Bindable(model.management).shortcutSettingsPresented, $profiles.isPresented, Bindable(model.management).diagnosticsPresented])
     }
 }

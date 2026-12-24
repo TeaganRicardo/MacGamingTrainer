@@ -12,12 +12,6 @@ final class DaveTheDiverManagementState {
     private(set) var diagnosticsError: TrainerTextToken?
     private(set) var sources: [TrainerDiagnosticCheck] = []
 
-    func dismissPresentedActions() {
-        showShortcuts = false
-        showDiagnostics = false
-        confirmSetup = nil
-    }
-
     func beginDiagnostics() {
         diagnosticsBusy = true
         diagnosticsError = nil

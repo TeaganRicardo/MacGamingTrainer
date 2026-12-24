@@ -15,10 +15,4 @@ final class ReferenceFixtureManagementState {
 
     func setProfiles(_ inventory: [TrainerProfileEntry]) { profiles = inventory }
     func setDiagnostics(_ checks: [TrainerDiagnosticCheck]) { diagnostics = checks }
-
-    func dismissPresentedActions() {
-        shortcutSettingsPresented = false
-        profilesPresented = false
-        diagnosticsPresented = false
-    }
 }

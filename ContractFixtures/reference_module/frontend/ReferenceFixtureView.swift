@@ -24,12 +24,10 @@ struct ReferenceFixtureContent: View {
         .sheet(isPresented: Bindable(model.management).diagnosticsPresented) {
             ReferenceFixtureDiagnosticsView(model: model)
         }
-        .background {
-            TrainerGamePageVisibilityObserver { visible in
-                if !visible {
-                    model.management.dismissPresentedActions()
-                }
-            }
-        }
+        .trainerDismissOnPageHidden([
+            Bindable(model.management).shortcutSettingsPresented,
+            Bindable(model.management).profilesPresented,
+            Bindable(model.management).diagnosticsPresented,
+        ])
     }
 }

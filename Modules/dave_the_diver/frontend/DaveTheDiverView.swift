@@ -35,10 +35,11 @@ struct DaveTheDiverView: View {
         } message: { _ in
             Text(localization.string(prepare ? "daveTheDiver.manage.prepareHelp" : "daveTheDiver.manage.restoreHelp"))
         }
-        .background {
-            TrainerGamePageVisibilityObserver { visible in
-                if !visible { model.management.dismissPresentedActions() }
-            }
+        .trainerDismissOnPageHidden([
+            Bindable(model.management).showShortcuts,
+            Bindable(model.management).showDiagnostics,
+        ]) {
+            if model.management.confirmSetup != nil { model.management.confirmSetup = nil }
         }
     }
 }
