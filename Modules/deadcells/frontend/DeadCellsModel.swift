@@ -69,7 +69,7 @@ final class DeadCellsModel: TrainerHostModel {
     var backendSession: TrainerBackendSession { services.session }
     var feedbackCenter: TrainerFeedbackCenter { services.feedback }
     var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }
-    var busy: Bool { backendStatus.busy }
+    var busy: Bool { backendStatus.blocksFollowingAction }
 
     private typealias LiveRefresh = TrainerRefreshEdit<ValueEdit>
 
@@ -252,7 +252,7 @@ final class DeadCellsModel: TrainerHostModel {
         guard unavailableReason(request.command) == nil else { return }
         let refresh = request.command == .liveState ? LiveRefresh() : nil
         let profile = live?.permanentRunes?.profileGeneration
-        send(request, operation: "host.refreshStatus", announceSuccess: false, started: { [weak self] in
+        send(request, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false, started: { [weak self] in
             self?.settings.liveRefresh = refresh
         }, reply: { [weak self] reply in
             guard let self, let refresh, self.settings.liveRefresh === refresh else { return }
@@ -360,6 +360,7 @@ final class DeadCellsModel: TrainerHostModel {
     func send(
         _ request: DeadCellsRequest,
         operation: String,
+        interaction: TrainerRequestInteraction = .barrier,
         announceSuccess: Bool = true,
         started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
@@ -375,6 +376,7 @@ final class DeadCellsModel: TrainerHostModel {
             connected: connected,
             params: request.params,
             operation: operation,
+            interaction: interaction,
             announceSuccess: announceSuccess,
             started: started,
             reply: reply,

@@ -18,6 +18,10 @@ package struct TrainerBackendStatus: Equatable {
     /// Why another Host instance owns this game's target, if one does.
     package var targetOwnershipIssue: TrainerTextToken?
     package var busy = false
+    package fileprivate(set) var interaction: TrainerRequestInteraction = .barrier
+    package var blocksFollowingAction: Bool {
+        !TrainerRequestInteraction.permitsFollowingAction(busy: busy, blockingRequests: 0, active: busy ? interaction : nil)
+    }
     /// Language-neutral operation identity shown while a request is in flight.
     package var operation = TrainerTextToken(key: "")
     package var errorCode: String?
@@ -170,6 +174,7 @@ package final class TrainerBackendSession {
     }
     package var hasTargetOwnership: Bool { targetOwnershipIssue == nil }
     private var status = TrainerBackendStatus()
+    private var startingInteraction: TrainerRequestInteraction = .barrier
     private var statusObservers: [(id: UUID, observer: (TrainerBackendStatus, TrainerBackendStatus) -> Void)] = []
     package private(set) var lifecycleID = UUID() {
         didSet { Array(lifecycleObservers.values).forEach { $0(lifecycleID) } }
@@ -359,6 +364,7 @@ package final class TrainerBackendSession {
         connected: Bool,
         params: [String: Any] = [:],
         operation: String,
+        interaction: TrainerRequestInteraction = .barrier,
         operationArguments: [String] = [],
         coalesceKey: String? = nil,
         announceSuccess: Bool = true,
@@ -372,6 +378,7 @@ package final class TrainerBackendSession {
             command.rawValue,
             params: params,
             operation: operation,
+            interaction: interaction,
             operationArguments: operationArguments,
             coalesceKey: coalesceKey,
             announceSuccess: announceSuccess,
@@ -391,6 +398,7 @@ package final class TrainerBackendSession {
         params: [String: Any] = [:],
         typedParameters: BackendTypedParameters? = nil,
         operation: String,
+        interaction: TrainerRequestInteraction = .barrier,
         operationArguments: [String] = [],
         coalesceKey: String? = nil,
         announceSuccess: Bool = true,
@@ -455,6 +463,7 @@ package final class TrainerBackendSession {
             },
             started: { [weak self] in
                 if let self {
+                    self.startingInteraction = interaction
                     dispatchedID = self.client.lastDispatchedRequestID
                     self.activeRequestID = dispatchedID
                     self.activeRequestOperation = TrainerTextToken(key: operation, arguments: operationArguments)
@@ -730,8 +739,12 @@ package final class TrainerBackendSession {
                 moduleProtocolVersion: configuration.descriptor.expectedModuleProtocolVersion
             ),
             onRequestStarted: { [weak self] title, announceSuccess in
-                self?.updateStatus {
+                guard let self else { return }
+                let interaction = startingInteraction
+                startingInteraction = .barrier
+                updateStatus {
                     $0.busy = true
+                    $0.interaction = interaction
                     $0.operation = title
                     $0.errorCode = nil
                     $0.error = ""
@@ -993,6 +1006,7 @@ package final class TrainerBackendSession {
 
     private func setStatus(_ value: TrainerBackendStatus) {
         var next = value
+        if !next.busy { next.interaction = .barrier }
         next.requiresTargetRestart = untrustedTargetLifetimeID == targetLifetimeID
         next.targetOwnershipIssue = targetOwnershipIssue
         next.errorOperation = uncertainFailure?.operation

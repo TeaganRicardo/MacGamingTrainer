@@ -82,7 +82,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     var feedbackCenter: TrainerFeedbackCenter { services.feedback }
     var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }
     var backendAvailable: Bool { backendStatus.backendAvailable }
-    var busy: Bool { backendStatus.busy }
+    var busy: Bool { backendStatus.blocksFollowingAction }
     var canUseBackend: Bool { saveEditorUnavailableKey == nil }
 
     var saveEditorUnavailableKey: String? {
@@ -161,7 +161,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
 
     func refreshFromHost() {
         let refresh = TrainerRefreshEdit<MetricEdit>()
-        send(.status, operation: "host.refreshStatus", announceSuccess: false, started: { [weak self] in
+        send(.status, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false, started: { [weak self] in
             self?.metricRefresh = refresh
         }, reply: { [weak self] reply in
             guard let self, self.metricRefresh === refresh else { return }
@@ -356,6 +356,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     func send(
         _ request: ReferenceFixtureRequest,
         operation: String,
+        interaction: TrainerRequestInteraction = .barrier,
         announceSuccess: Bool = true,
         started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
@@ -366,6 +367,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
             connected: connected,
             params: request.params,
             operation: operation,
+            interaction: interaction,
             announceSuccess: announceSuccess,
             started: started,
             reply: reply,

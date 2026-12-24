@@ -99,7 +99,7 @@ final class HadesModel: TrainerHostModel {
         self.services = services
         let status = services.backendStatus
         self.backendStatus = status
-        self.busy = status.busy
+        self.busy = status.blocksFollowingAction
         self.backendAccess = BackendAccess(status)
         self.runLogDirectoryURL = runLogDirectoryURL
         self.runLogSettleInterval = runLogSettleInterval
@@ -451,12 +451,13 @@ final class HadesModel: TrainerHostModel {
         let ownerReadID = request.command == .status || connecting ? UUID() : nil
         let setting = request.command == .setFeature || request.command == .setBoonRarity
             || request.command == .setFishingChance || request.command == .setChaosGateChance
-        pendingBlockingRequests += 1
+        let interaction: TrainerRequestInteraction = observesResources ? .observation : .barrier
+        if interaction.blocksFollowingAction { pendingBlockingRequests += 1 }
         if setting { pendingSettings += 1 }
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
         projectRequests()
         session.send(request.command, connected: connected, params: payload, operation: operation,
-                     announceSuccess: announceSuccess && !expectedPending,
+                     interaction: interaction, announceSuccess: announceSuccess && !expectedPending,
                      started: { [weak self] in
                          if let observationID { self?.balances.activeResourceStatusRequestID = observationID }
                          if let ownerReadID { self?.activeOwnerRead = (ownerReadID, connecting, true) }
@@ -464,7 +465,7 @@ final class HadesModel: TrainerHostModel {
                      reply: reply,
                      completion: { [weak self] ok in
             if let self, self.backendRestartGeneration == restartGeneration {
-                self.pendingBlockingRequests = max(0, self.pendingBlockingRequests - 1)
+                if interaction.blocksFollowingAction { self.pendingBlockingRequests = max(0, self.pendingBlockingRequests - 1) }
                 if let ownerReadID, self.activeOwnerRead?.id == ownerReadID {
                     self.activeOwnerRead = nil
                     if connecting && (!ok || !self.connected) { self.pendingRunReadySignal = false }
@@ -489,7 +490,7 @@ final class HadesModel: TrainerHostModel {
         let speedWasAdmitted = canEditIntent
         backendStatus = status
         backendAccess = BackendAccess(status)
-        busy = status.busy
+        busy = status.blocksFollowingAction
         if speedWasAdmitted, !canEditIntent { hotkeys.invalidateHeldPresses() }
         projectRequests()
         // Core preserves the uncertainty error through later independent reads.
