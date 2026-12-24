@@ -180,7 +180,10 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
             with self.subTest(refusal=name):
                 self.assertIsNotNone(self.ask("refusal", self.api.fixtureRefusal(which))["code"])
         # Execution abort after startedSequence commit is UNKNOWN, never a refusal.
-        self.assertIsNone(self.ask("refusal", self.api.fixtureRefusal(EXECUTION_ABORTED))["code"])
+        # Neither is a status that the native library does not send.
+        for status in (self.api.fixtureRefusal(EXECUTION_ABORTED), -1101, -1103):
+            with self.subTest(status=status):
+                self.assertIsNone(self.ask("refusal", status)["code"])
 
     def test_worker_field_tables_match_the_overlay_generator(self):
         # The generator (tools/overlay_fields.py) and the worker read one wire contract.

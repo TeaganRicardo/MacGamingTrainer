@@ -246,10 +246,12 @@ final class DeadCellsModel: TrainerHostModel {
 
     private func refreshStatus(interaction: TrainerRequestInteraction) {
         guard hostActionsEnabled else { return }
-        let request: DeadCellsRequest = if !detached && sessionPID != nil {
-            admission.requiresTargetRestart || recheckingPID != nil ? .liveReadOnlyState : .liveState
-        } else {
+        let request: DeadCellsRequest = if detached || sessionPID == nil {
             .status
+        } else if admission.requiresTargetRestart {
+            .liveObserve
+        } else {
+            recheckingPID != nil ? .liveReadOnlyState : .liveState
         }
         guard unavailableReason(request.command) == nil else { return }
         let refresh = request.command == .liveState ? LiveRefresh() : nil
@@ -281,15 +283,12 @@ final class DeadCellsModel: TrainerHostModel {
 
     private func launchGame() {
         // An owned launch starts a process; it never writes to the old one.
-        // Recheck a missing observation before asking the worker, which also
-        // refuses launch if a matching game is running. Neither clears trust.
+        // Recheck a missing observation before asking the worker, which neither
+        // launches nor connects to a game that already runs. Neither clears trust.
         guard hostActionsEnabled, !gameRunning, !launchRequest.isAwaitingApplication,
               unavailableReason(.liveLaunch) == nil else { return }
-        if admission.requiresTargetRestart {
-            services.refreshTargetPresence()
-            guard !gameRunning else { return }
-        }
-        guard launchRequest.begin() else { return }
+        services.refreshTargetPresence()
+        guard !gameRunning, launchRequest.begin() else { return }
         runtimeIssue = nil
         send(.liveLaunch, operation: "host.launchGame", announceSuccess: false, completion: { [weak self] success in
             guard let self else { return }
@@ -343,6 +342,8 @@ final class DeadCellsModel: TrainerHostModel {
                         guard let self, let failure = $0.failure, self.live?.phase == .waiting,
                               failure.outcomeUnknown || failure.code == "restart_required" else { return }
                         self.clearLiveObservation()
+                        // An unknown outcome raised Core's restart lock, which has its own issue.
+                        guard !failure.outcomeUnknown else { return }
                         self.runtimeIssue = .init(key: failure.presentation, arguments: failure.presentationArguments)
                     })
                 }

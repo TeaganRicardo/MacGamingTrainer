@@ -148,9 +148,9 @@ final class DeadCellsWorker: WorkerAdapter {
         switch action {
         case .status: return preferences.observation()
         case .setDesired: return try preferences.set(params)
-        case .liveState:
+        case .liveState, .liveObserve:
             if !params.isEmpty {
-                guard params.count == 1, let readOnly = params["readOnly"] as? NSNumber,
+                guard action == .liveState, params.count == 1, let readOnly = params["readOnly"] as? NSNumber,
                       CFGetTypeID(readOnly) == CFBooleanGetTypeID(), readOnly.boolValue else {
                     throw DeadCellsPreferences.invalid
                 }

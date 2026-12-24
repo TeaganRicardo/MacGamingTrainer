@@ -447,6 +447,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     for invalid in (False, 1, None, "true"):
         send("live_state", readOnly=invalid)
     send("live_state", readOnly=True, pid=17)
+    send("live_observe", readOnly=True)
     send("restore_desired", **{**DEFAULTS, "infiniteHealth": True})
     send("live_state", readOnly=True)
     first_poll = requests[-1]
@@ -455,6 +456,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     send("restore_desired", **DEFAULTS)  # Too late, even with no target.
     send("live_state")
     send("live_state", readOnly=True)
+    send("live_observe")
     send("diagnostics")
     manifest = load_manifest("deadcells").runtime
     stage(root)

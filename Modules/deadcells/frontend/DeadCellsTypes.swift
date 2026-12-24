@@ -41,7 +41,8 @@ enum DeadCellsRequest {
     case loadProfile(name: String)
     case deleteProfile(name: String)
     case diagnostics
-    case liveLaunch, liveState, liveReadOnlyState, liveDisable, liveResetAll
+    /// Only `liveState` may connect. `liveObserve` is the read that Core's restart lock still allows.
+    case liveLaunch, liveState, liveReadOnlyState, liveObserve, liveDisable, liveResetAll
     case liveApplyPreferences(pid: Int32, runID: Int)
     case liveSet(field: String, value: Any)
     case liveAmmo(runID: Int, slot: String, token: Int, value: Int)
@@ -80,6 +81,7 @@ enum DeadCellsRequest {
         case .diagnostics: .diagnostics
         case .liveLaunch: .liveLaunch
         case .liveState, .liveReadOnlyState: .liveState
+        case .liveObserve: .liveObserve
         case .liveDisable, .liveResetAll: .liveDisable
         case .liveApplyPreferences: .liveApplyPreferences
         case .liveSet, .liveAmmo: .liveSet
@@ -174,7 +176,7 @@ enum DeadCellsRequest {
             return ["source": source.path]
         case .workshopPreview(let source, let changes):
             return ["source": source.path, "preview": changes]
-        case .status, .disableAll, .listProfiles, .diagnostics, .liveLaunch, .liveState, .liveDisable:
+        case .status, .disableAll, .listProfiles, .diagnostics, .liveLaunch, .liveState, .liveObserve, .liveDisable:
             return [:]
         }
     }

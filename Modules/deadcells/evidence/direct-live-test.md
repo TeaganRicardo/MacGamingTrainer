@@ -54,8 +54,9 @@ Each step prints one JSON object on its own line. Nothing is retried.
 - An unknown outcome (a timeout, a lost reply, or a read-back that differs)
   fences that game process. The worker's recovery journal in
   `~/Library/Application Support/MacGamingTrainer/deadcells/direct-request.json`
-  records it, and every later attempt reports `restart_required` until Dead
-  Cells is restarted. Quit and restart the game. Do not delete the file.
+  records it, and every later attempt reports `outcome_unknown` again, without
+  sending anything, until Dead Cells is restarted. Quit and restart the game.
+  Do not delete the file.
 - macOS may ask you to allow debugging before the attach. Approve it within
   about a minute. Otherwise the test reports `attach_denied` and leaves the
   game running. In earlier Hades tests, an unanswered window also delayed

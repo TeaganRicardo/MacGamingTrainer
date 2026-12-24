@@ -64,7 +64,7 @@ enum DeadCellsLiveTest {
         }
         defer { route.close() }
 
-        let status = perform("status", route) { try route.observe() }
+        let status = perform("status", route) { try route.observe(attaching: true) }
         guard case let .success(read) = status else { return exitStatus(status) }
         switch step {
         case .status:
@@ -99,7 +99,7 @@ enum DeadCellsLiveTest {
             }
             guard case .success = written else { return exitStatus(written) }
             let verify = perform("verify", route, ["field": write.field, "requested": write.argument != 0]) {
-                try route.observe()
+                try route.observe(attaching: true)
             }
             guard case let .success(after) = verify else { return exitStatus(verify) }
             var reported: Bool?
@@ -125,7 +125,7 @@ enum DeadCellsLiveTest {
                 try route.set(write)
             }
             guard case .success = written else { return exitStatus(written) }
-            let verify = perform("verify", route, ["requested": value]) { try route.observe() }
+            let verify = perform("verify", route, ["requested": value]) { try route.observe(attaching: true) }
             guard case let .success(after) = verify else { return exitStatus(verify) }
             var reported: Int?
             if case let .ready(_, receipt) = after { reported = Int(receipt.money) }

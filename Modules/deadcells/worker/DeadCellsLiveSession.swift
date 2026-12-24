@@ -39,20 +39,21 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
                                          codec: DeadCellsRecoveryJournal.format)
     }
 
+    /// Opens the game unless it already runs. Only `observe` connects to it.
     func launch() throws {
+        guard try running() == nil else { return }
         guard let url = URL(string: "steam://rungameid/\(steamAppID)") else {
             throw WorkerFailure("operation_failed", "deadcells.live.ioError")
         }
         try WorkerSteamLaunch.open(url)
     }
 
-    func observe() throws -> DeadCellsLiveRead {
+    func observe(attaching: Bool) throws -> DeadCellsLiveRead {
         if let session {
             if session.isCurrent { return try keeping(session) { try session.status() } }
             close()
         }
-        guard let target = try locate() else { return .stopped }
-        locatedPID = target.lifetime.pid
+        guard let target = try running(), attaching else { return .stopped }
         if let refused, refused.lifetime.same(target.lifetime) { throw refused.failure }
         boundaryThread = nil
         let fresh = try DeadCellsLiveSession(target, game: game, helper: helper, journal: journal) {
@@ -107,6 +108,16 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         }
     }
 
+    /// The running game, nil when none runs. One that an earlier command left
+    /// unresolved is refused here, before anything reaches it.
+    private func running() throws -> BackendTarget? {
+        guard let target = try locate() else { return nil }
+        locatedPID = target.lifetime.pid
+        do { try journal.prepare(target.lifetime) }
+        catch { throw DeadCellsLiveSession.refusal(error, by: journal, for: target.lifetime) }
+        return target
+    }
+
     /// The running supported build, nil when none runs, or a definite failure.
     private func locate() throws -> BackendTarget? {
         let game = self.game
@@ -153,6 +164,9 @@ final class DeadCellsLiveSession {
 
     private static let disconnected = WorkerFailure("not_connected", "deadcells.live.ioError")
     private static let restartRequired = WorkerFailure("restart_required", "deadcells.live.unknownOutcome")
+    /// Refuses a request because an earlier one is still unknown. The Host fences
+    /// the game on this answer, also when that one is from before the App restarted.
+    private static let earlierUnknown = WorkerFailure("outcome_unknown", "deadcells.live.unknownOutcome").aboutEarlierAction
 
     private struct Refused: Error { let refusal: DeadCellsLiveRefusal }
 
@@ -196,14 +210,14 @@ final class DeadCellsLiveSession {
     func connect() throws -> DeadCellsLiveRead {
         let deadline = ContinuousClock.now.advanced(by: .seconds(Self.connectSeconds))
         guard session.binding == nil, endpoint.isCurrent() else { throw Self.disconnected }
-        let owner = try recovering {
+        let owner = try recovering(target.lifetime) {
             let binding = try session.bind(target)
             try journal.requireClear(binding.lifetime)
             return binding
         }
         if try !acquireLease(owner, deadline) {
             let socket = endpoint.path
-            let result = try recovering {
+            let result = try recovering(owner.lifetime) {
                 try session.bootstrapMailbox(
                     owner, method: "connect", socketPath: socket, deadline: deadline,
                     definiteRefusals: Set(Self.refusals.keys),
@@ -315,10 +329,9 @@ final class DeadCellsLiveSession {
                           verdict: (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead {
         guard let owner = session.binding, let lease, valid(owner, deadline) else { throw Self.disconnected }
         let receiptKey = OwnedMailboxReceiptKey(lease.nextReceiptKey, requestID: recoverableID, lifetime: owner.lifetime)
-        let pending: RecoveryRequest
-        do { pending = try journal.begin(owner.lifetime, method: method, receiptKey: receiptKey) }
-        catch is RecoveryFailure { throw Self.restartRequired }
-        catch { throw WorkerFailure("recovery_failed", "deadcells.live.ioError", diagnostic: String(describing: error)) }
+        let pending = try recovering(owner.lifetime) {
+            try journal.begin(owner.lifetime, method: method, receiptKey: receiptKey)
+        }
         // Nothing reached the game: withdraw this reservation, and only this one.
         func withdraw(_ error: Error) -> Error {
             if (try? journal.finish(pending)) == true { return error }
@@ -398,11 +411,24 @@ final class DeadCellsLiveSession {
         ContinuousClock.now < deadline && session.binding == owner && endpoint.isCurrent()
     }
 
-    private func recovering<T>(_ body: () throws -> T) throws -> T {
-        do { return try body() }
-        catch let failure as WorkerFailure { throw failure }
-        catch is RecoveryFailure { throw Self.restartRequired }
-        catch { throw WorkerFailure("recovery_failed", "deadcells.live.ioError", diagnostic: String(describing: error)) }
+    private func recovering<T>(_ lifetime: ProcessLifetime, _ body: () throws -> T) throws -> T {
+        do { return try body() } catch { throw Self.refusal(error, by: journal, for: lifetime) }
+    }
+
+    /// Why `journal` did not admit or settle a request.
+    static func refusal(_ error: Error, by journal: RuntimeRecoveryJournal, for lifetime: ProcessLifetime) -> WorkerFailure {
+        var reason = error
+        if case RecoveryFailure.unknown = error {
+            // A new reservation reports any row already there as unknown, even a confirmed one.
+            reason = RecoveryFailure.lifetime
+            do { try journal.requireClear(lifetime) } catch { reason = error }
+        }
+        switch reason {
+        case let failure as WorkerFailure: return failure
+        case RecoveryFailure.unknown: return earlierUnknown
+        case is RecoveryFailure: return restartRequired
+        default: return WorkerFailure("recovery_failed", "deadcells.live.ioError", diagnostic: String(describing: reason))
+        }
     }
 
     /// Poison the lease, so the consumer refuses every later one, and drop it.

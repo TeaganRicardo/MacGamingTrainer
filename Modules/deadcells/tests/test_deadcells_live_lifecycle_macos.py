@@ -295,11 +295,11 @@ for line in sys.stdin:
         assert params == {"runId": 12, "action": "add", "slot": "weapon1", "token": 2, "id": expected}
         added.append(expected)
         out = reply(req_id, result=ready_payload(), scope={"kind": "process", "pid": pid})
-    elif command == "live_state":
+    elif command in ("live_state", "live_observe"):
         if mode == "restore-read-lost" and not (home / "lost-read").exists():
             (home / "lost-read").touch()
             os._exit(17)
-        if params == {"readOnly": True}:
+        if command == "live_observe" or params == {"readOnly": True}:
             if mode in ("scroll-reused", "scroll-reused-overlap"):
                 if not delayed_recheck:
                     delayed_recheck = True
@@ -322,12 +322,9 @@ for line in sys.stdin:
                     effects["gameSpeed"] = 0.5
                 connected = True
                 out = reply(req_id, result=ready_payload(), scope={"kind": "process", "pid": pid})
-        elif (home / "restart-required").exists():
-            out = reply(
-                req_id, ok=False,
-                error={"code": "restart_required", "presentation": "deadcells.live.unknownOutcome"},
-                scope={"kind": "process", "pid": pid},
-            )
+        elif (home / "refusal").exists():
+            out = reply(req_id, ok=False, error=json.loads((home / "refusal").read_text()),
+                        scope={"kind": "process", "pid": pid})
         elif (home / "title-screen").exists():
             connected = False
             out = reply(
@@ -511,6 +508,7 @@ def main() -> None:
             "clean",
             "unknown",
             "title-screen",
+            "title-screen-unknown",
         ):
             home = temp / mode
             home.mkdir()
@@ -585,7 +583,7 @@ def main() -> None:
             if mode == "occupied":
                 assert not (home / "live-requests.log").exists()
                 continue
-            if mode == "title-screen":
+            if mode.startswith("title-screen"):
                 continue
             if mode == "clean":
                 assert (home / "lost.log").read_text().splitlines() == ["lost"]

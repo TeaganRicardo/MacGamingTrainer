@@ -17,6 +17,7 @@ enum DeadCellsCommand: String, TrainerCommandContract {
     case itemDescriptionCatalog = "item_description_catalog"
     case liveLaunch = "live_launch"
     case liveState = "live_state"
+    case liveObserve = "live_observe"
     case liveApplyPreferences = "live_apply_preferences"
     case liveSet = "live_set"
     case liveDisable = "live_disable"
@@ -56,6 +57,7 @@ enum DeadCellsCommand: String, TrainerCommandContract {
         case .workshopCatalog: return 15.0
         case .liveLaunch: return 35.0
         case .liveState: return 120.0
+        case .liveObserve: return 15.0
         case .liveApplyPreferences: return 15.0
         case .liveSet: return 15.0
         case .liveDisable: return 15.0
@@ -108,7 +110,7 @@ enum DeadCellsCommand: String, TrainerCommandContract {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .status, .listProfiles, .saveProfile, .deleteProfile, .diagnostics, .exportWorkshop, .workshopCatalog, .itemDescriptionCatalog, .liveLaunch, .liveState, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose: return false
+        case .status, .listProfiles, .saveProfile, .deleteProfile, .diagnostics, .exportWorkshop, .workshopCatalog, .itemDescriptionCatalog, .liveLaunch, .liveObserve, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose: return false
         default: return true
         }
     }
