@@ -1845,6 +1845,10 @@ struct Main {
                 check(required.allSatisfy { rendered.contains($0) },
                       "unknown-action feedback conflicts with restart recovery in \(language): \(rendered)")
             }
+            // The Host's own warning for the same lost result names the action too.
+            let hostWarning = localization.string(model.backendErrorText)
+            check(hostWarning.hasPrefix(language == .en ? "Open Pool of Purging: " : "打开净化之池："),
+                  "the Host's unknown result does not name its action: \(hostWarning)")
             check(localization.string(model.statusTitle).contains(language == .en ? "Restarted" : "重启"),
                   "terminal session status lost restart meaning")
             check(model.currentIssues.contains { $0.id == "operation" && $0.text == unknown.text },

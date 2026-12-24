@@ -36,6 +36,9 @@ package struct BackendFailure: Equatable {
     /// knowing the wording, and the owning module renders the sentence.
     package let presentationArguments: [String]
     package var outcomeUnknown = false
+    /// The unknown result belongs to an action before this request, which was
+    /// refused or only read it. A warning must not name this request then.
+    package var earlierAction = false
     var terminal = false
 }
 
@@ -434,7 +437,7 @@ private extension KeyedDecodingContainer {
 
 extension BackendFailure: Codable {
     private enum Keys: String, CodingKey {
-        case code, presentation, diagnostic, arguments, recoveryPath, outcomeUnknown, terminal
+        case code, presentation, diagnostic, arguments, recoveryPath, outcomeUnknown, earlierAction, terminal
     }
 
     package init(from decoder: Decoder) throws {
@@ -445,6 +448,7 @@ extension BackendFailure: Codable {
         recoveryPath = try fields.optional(String.self, .recoveryPath)
         presentationArguments = try fields.optional([String].self, .arguments) ?? []
         outcomeUnknown = try fields.optional(Bool.self, .outcomeUnknown) ?? (code == "outcome_unknown")
+        earlierAction = try fields.optional(Bool.self, .earlierAction) ?? false
         terminal = try fields.optional(Bool.self, .terminal) ?? false
         if code == "outcome_unknown" && !outcomeUnknown {
             throw DecodingError.dataCorruptedError(forKey: .outcomeUnknown, in: fields,
@@ -462,6 +466,7 @@ extension BackendFailure: Codable {
         if outcomeUnknown && (terminal || code != "outcome_unknown") {
             try fields.encode(true, forKey: .outcomeUnknown)
         }
+        if outcomeUnknown && earlierAction { try fields.encode(true, forKey: .earlierAction) }
         if terminal { try fields.encode(true, forKey: .terminal) }
     }
 }

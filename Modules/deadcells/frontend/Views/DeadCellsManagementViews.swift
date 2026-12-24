@@ -122,6 +122,6 @@ struct DeadCellsDiagnosticsView: View {
 
 @MainActor
 private func deadCellsBackendError(_ model: DeadCellsModel, localization: TrainerLocalizationStore) -> String {
-    let key = model.backendStatus.error
-    return key.isEmpty ? "" : localization.string(key, arguments: model.backendStatus.errorArguments)
+    let status = model.backendStatus
+    return status.error.isEmpty ? "" : localization.string(status.errorText)
 }

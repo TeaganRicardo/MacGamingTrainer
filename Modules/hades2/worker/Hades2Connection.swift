@@ -91,7 +91,7 @@ struct Hades2Connection {
             if try journal.describe()?["method"] as? String == "transport.bootstrap_mailbox" {
                 throw WorkerFailure("restart_required", "hades2.error.restartRequired")
             }
-            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric")
+            throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric").aboutEarlierAction
         } catch RecoveryFailure.confirmed, MailboxFailure.restartRequired {
             throw WorkerFailure("restart_required", "hades2.error.restartRequired")
         }

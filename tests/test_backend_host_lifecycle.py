@@ -72,6 +72,12 @@ for raw in sys.stdin:
         continue
     if command == 'slow':
         time.sleep(0.20)
+    if command == 'refused-by-earlier':
+        print(json.dumps({'type':'result', 'id':req['id'], 'protocolVersion':6,
+            'moduleProtocolVersion':5, 'gameID':args.game, 'ok':False,
+            'error':{'code':'outcome_unknown', 'presentation':'host.backend.error.outcomeUnknown',
+                     'earlierAction':True}}), flush=True)
+        continue
     if command in {'unknown-reply', 'read-only-unknown'}:
         print(json.dumps({'type':'result', 'id':req['id'], 'protocolVersion':6,
             'moduleProtocolVersion':5, 'gameID':args.game, 'ok':False,

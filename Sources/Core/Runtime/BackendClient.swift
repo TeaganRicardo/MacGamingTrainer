@@ -12,10 +12,25 @@ import Foundation
 public struct TrainerTextToken: Hashable {
     public let key: String
     public let arguments: [String]
+    /// The action this message is about. The rendered text starts with its
+    /// name, so "do not repeat it" says what not to repeat.
+    package private(set) var action: Action?
+
+    package struct Action: Hashable {
+        package let key: String
+        package let arguments: [String]
+    }
 
     public init(key: String, arguments: [String] = []) {
         self.key = key
         self.arguments = arguments
+    }
+
+    package func about(_ operation: TrainerTextToken?) -> TrainerTextToken {
+        guard let operation, !operation.key.isEmpty else { return self }
+        var token = self
+        token.action = Action(key: operation.key, arguments: operation.arguments)
+        return token
     }
 }
 

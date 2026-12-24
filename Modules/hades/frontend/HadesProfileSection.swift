@@ -13,7 +13,7 @@ final class HadesProfileSection {
 
         init(busy: Bool, status: TrainerBackendStatus, observationIssue: TrainerTextToken?) {
             self.busy = busy
-            let token = observationIssue ?? TrainerTextToken(key: status.error, arguments: status.errorArguments)
+            let token = observationIssue ?? status.errorText
             error = token.key.isEmpty ? nil : token
         }
     }

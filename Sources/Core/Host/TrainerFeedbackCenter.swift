@@ -61,10 +61,7 @@ package final class TrainerFeedbackCenter: ObservableObject {
     /// the module already projected an issue carrying the same token.
     package var currentIssues: [TrainerCurrentIssue] {
         var issues = issueProvider()
-        let backendToken = TrainerTextToken(
-            key: backendStatus.error,
-            arguments: backendStatus.errorArguments
-        )
+        let backendToken = backendStatus.errorText
         if !backendToken.key.isEmpty, !issues.contains(where: { $0.text == backendToken }) {
             issues.append(TrainerCurrentIssue(id: "backend", text: backendToken))
         }
@@ -125,15 +122,11 @@ package final class TrainerFeedbackCenter: ObservableObject {
         defer { syncCurrentIssues() }
         if current.busy { clearStatusSuppression() }
 
-        if !current.error.isEmpty,
-           current.error != previous.error || current.errorArguments != previous.errorArguments {
+        if !current.error.isEmpty, current.errorText != previous.errorText {
             let suppressed = suppressNextStatusError && (suppressStatusErrorPredicate?(current) ?? true)
             clearStatusSuppression()
             if !suppressed {
-                present(
-                    TrainerTextToken(key: current.error, arguments: current.errorArguments),
-                    tone: .warning
-                )
+                present(current.errorText, tone: .warning)
             }
             return
         }

@@ -145,7 +145,7 @@ extension HadesModel {
         }
         return sendToHero(
             .addTrait(trait: trait.id, rarity: rarity, level: level),
-            target: target, operation: "hades.acquire", repeatableSpawn: true,
+            target: target, operation: "hades.shortcut.acquireExactBoon", repeatableSpawn: true,
             warnIfRunOwned: !boons.isPersistentEquipmentTrait(trait.id), completion: completion
         )
     }
@@ -160,27 +160,27 @@ extension HadesModel {
               let encounters = Int(boons.acquisitionEncounters), (1...100).contains(encounters) else { return false }
         return sendToHero(
             .addChaosPair(blessing: blessing.id, curse: boons.selectedChaosCurse, rarity: rarity, encounters: encounters),
-            target: target, operation: "hades.chaosPair", warnIfRunOwned: true, completion: completion
+            target: target, operation: "hades.shortcut.acquireChaosPair", warnIfRunOwned: true, completion: completion
         )
     }
 
     @discardableResult
     func openSellTraits(completion: ((Bool) -> Void)? = nil) -> Bool {
         guard canOpenSellTraitsAction else { return false }
-        return sendToHero(.openSellTraits, target: target, operation: "hades.purgingPool", completion: completion)
+        return sendToHero(.openSellTraits, target: target, operation: "hades.shortcut.openPurgingPool", completion: completion)
     }
 
     func updateTrait(_ trait: HadesCurrentTrait, rarity: String, level: Int, target: HadesHeroTarget?) {
         sendToHero(
             .updateTrait(instanceID: trait.instanceId, rarity: rarity, level: level),
-            target: target, operation: "hades.apply",
+            target: target, operation: "hades.operation.changeBoon",
             warnIfRunOwned: !boons.isPersistentEquipmentTrait(trait.name)
         )
     }
     func removeTrait(_ trait: HadesCurrentTrait) {
         sendToHero(
             .removeTrait(instanceID: trait.instanceId),
-            target: target, operation: "hades.remove",
+            target: target, operation: "hades.operation.removeBoon",
             warnIfRunOwned: !boons.isPersistentEquipmentTrait(trait.name)
         )
     }
@@ -198,7 +198,7 @@ extension HadesModel {
         sendToHero(
             .expireTrait(instanceID: trait.instanceId),
             target: target,
-            operation: trait.blessing == nil ? "hades.expireEffect" : "hades.activateBlessing",
+            operation: trait.blessing == nil ? "hades.operation.expireBoon" : "hades.activateBlessing",
             warnIfRunOwned: !boons.isPersistentEquipmentTrait(trait.name)
         )
     }

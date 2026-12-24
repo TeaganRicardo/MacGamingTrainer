@@ -38,6 +38,7 @@
 "host.search.revealInWorkbench" = "在功能面板中显示：{0}";
 "host.resource.noMatches" = "没有匹配项目";
 "host.backend.operation.recover" = "恢复后端";
+"host.backend.operation.earlier" = "之前的操作";
 "host.backend.error.startFailed" = "无法启动后端，请查看日志。";
 "host.backend.error.terminated" = "后端已退出。游戏内修改可能仍然生效。";
 "host.backend.error.recoveryFailed" = "无法恢复后端，请查看日志。";
@@ -51,6 +52,7 @@
 "host.backend.error.protocolError" = "后端通信协议错误，已停止后端。";
 "host.backend.error.outcomeUnknown" = "操作结果不明，未自动重试。再次操作前，请先检查结果和恢复证据。";
 "host.backend.error.targetOutcomeUnknown" = "游戏操作结果不明，未自动重试。请检查并重启游戏后再连接。";
+"host.backend.error.about" = "{0}：{1}";
 "host.backend.error.notSent" = "请求尚未发送。请恢复后端连接后重试。";
 "host.backend.error.targetRestartRequired" = "此前的游戏操作结果不明，本次请求未发送。请重启游戏后再连接。";
 "host.backend.admission.targetRestartRequired" = "此前的游戏操作结果不明。请重启游戏后再连接。";

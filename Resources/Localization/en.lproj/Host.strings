@@ -38,6 +38,7 @@
 "host.search.revealInWorkbench" = "Show in workbench: {0}";
 "host.resource.noMatches" = "No matching items";
 "host.backend.operation.recover" = "Recover Backend";
+"host.backend.operation.earlier" = "Earlier Action";
 "host.backend.error.startFailed" = "Unable to start the backend. Check the log.";
 "host.backend.error.terminated" = "The backend exited. In-game changes may still be active.";
 "host.backend.error.recoveryFailed" = "Unable to recover the backend. Check the log.";
@@ -51,6 +52,7 @@
 "host.backend.error.protocolError" = "A backend communication protocol error occurred. The backend was stopped.";
 "host.backend.error.outcomeUnknown" = "The operation outcome is unknown and was not retried. Inspect the result and any recovery evidence before repeating it.";
 "host.backend.error.targetOutcomeUnknown" = "The game operation outcome is unknown and was not retried. Inspect and restart the game before reconnecting.";
+"host.backend.error.about" = "{0}: {1}";
 "host.backend.error.notSent" = "The request was not sent. Reconnect the backend before trying again.";
 "host.backend.error.targetRestartRequired" = "A previous game operation's outcome is unknown, so this request was not sent. Restart the game, then reconnect.";
 "host.backend.admission.targetRestartRequired" = "A previous game operation's outcome is unknown. Restart the game, then reconnect.";

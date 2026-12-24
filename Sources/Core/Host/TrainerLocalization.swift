@@ -90,7 +90,10 @@ public final class TrainerLocalizationStore: ObservableObject {
     /// the shared Host table, then the key itself. An unknown key renders as
     /// its own identity so a missing entry is visible instead of blank.
     public func string(_ token: TrainerTextToken) -> String {
-        string(token.key, arguments: token.arguments)
+        let text = string(token.key, arguments: token.arguments)
+        guard let action = token.action else { return text }
+        return localized("host.backend.error.about",
+                         arguments: [string(action.key, arguments: action.arguments), text])
     }
 
     public func string(_ key: String, arguments: [String] = []) -> String {

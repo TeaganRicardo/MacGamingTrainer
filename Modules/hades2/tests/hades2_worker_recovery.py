@@ -192,8 +192,9 @@ def check_recovery(root, run, directory):
     check_action(unknown, lost, dict(baseline, status="restart_required", recovery=dict(pending, receipt=None)))
     actions["once"] = unknown
     assert duplicate == unknown
+    earlier = dict(lost, earlierAction=True)  # Refused because of "once", so the warning must not name them.
     for reply in (blocked, read, stale):
-        assert reply["error"] == lost
+        assert reply["error"] == earlier
     for reply in (reset_state, cached):
         assert reply["result"]["status"] == "restart_required"
         assert reply["result"]["recovery"]["outcome"] == "unknown"
@@ -204,7 +205,7 @@ def check_recovery(root, run, directory):
     before = journal.read_bytes()
     queries, frames = replacement()
     rejected, replies = worker([change("once"), *queries], frames, admitted=False)
-    assert rejected["error"] == lost
+    assert rejected["error"] == earlier
     assert replies[0]["error"]["code"] == "disconnected"
     presence = replies[1:]
     statuses = ("restart_required", "restart_required", "not_running", "disconnected")

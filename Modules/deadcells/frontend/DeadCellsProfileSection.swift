@@ -13,7 +13,7 @@ final class DeadCellsProfileSection {
 
         init(_ status: TrainerBackendStatus) {
             busy = status.busy
-            error = status.error.isEmpty ? nil : TrainerTextToken(key: status.error, arguments: status.errorArguments)
+            error = status.error.isEmpty ? nil : status.errorText
         }
     }
 
