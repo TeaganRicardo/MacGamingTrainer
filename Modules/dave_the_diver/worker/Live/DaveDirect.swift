@@ -9,7 +9,7 @@ import MachO
 /// reconnect) or its ARM64 signature allows cold Mach bootstrap.
 final class DaveDirect {
     enum State: String { case absent, unsupported, incompatible, verified, ready, restart }
-    enum PreparationState: String { case missing, stock, prepared, repair, conflict }
+    enum PreparationState: String { case missing, stock, prepared, repair, conflict, newer }
 
     /// Core proved this packet never ran (no publication or verified cancellation).
     /// The reservation can be withdrawn; a lost/refused lease must still close.

@@ -469,6 +469,13 @@ func verifyCheatCatalog(searchIDs: [String]) {
         model.applyBackendPayload(["connected": false, "liveAvailable": false, "directState": "absent",
                                    "preparation": "missing", "canLaunch": false])
         precondition(model.launchActionFromHost == nil && !model.liveAvailable)
+        model.applyBackendPayload(["connected": false, "liveAvailable": false, "directState": "absent",
+                                   "preparation": "newer", "canLaunch": true])
+        for command in [DaveTheDiverCommand.prepare, .restore] {
+            precondition(model.setupReason(command)?.key == "daveTheDiver.status.newerPreparation")
+        }
+        model.applyBackendPayload(["connected": false, "liveAvailable": false, "directState": "absent",
+                                   "preparation": "missing", "canLaunch": false])
         let search = DaveTheDiverGameModule.workbenchSearch(model: model)!
         verifyCheatCatalog(searchIDs: search.search("", localization).map(\.id))
         for language in TrainerPresentationLanguage.allCases {

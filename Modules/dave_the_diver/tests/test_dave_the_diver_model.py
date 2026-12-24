@@ -124,6 +124,42 @@ def check_plugin(worker, root):
     assert not run("restore")[0]["ok"] and executable.read_bytes() == prepared_bytes
     backup_bin.write_bytes(stock_bytes)
 
+    # A record from a later version is neither used nor rewritten.
+    record_file = backup_dir / "manifest.json"
+    written = json.loads(record_file.read_text())
+    assert written["schemaVersion"] == 1, written
+    record_file.write_bytes(json.dumps({**written, "schemaVersion": 2, "later": [1.0]}).encode() + b"\r\n")
+    kept = {path.name: path.read_bytes() for path in backup_dir.iterdir()}
+    # Refusal comes before the removal of an earlier Unity plug-in.
+    legacy_backup = backup_dir.parent.parent / "unity-plugin/v1" / f"{hashlib.sha256(original).hexdigest()}.original"
+    legacy_backup.parent.mkdir(parents=True)
+    legacy_backup.write_bytes(original)
+    settings.write_bytes(prepared_settings)
+    plugin.write_bytes(b"plugin-1")
+    newer_status, *refused = run("status", "prepare", "restore")
+    assert newer_status["result"]["preparation"] == "newer", newer_status
+    assert all(not reply["ok"] and reply["error"]["presentation"] == "daveTheDiver.error.newerPreparation"
+               for reply in refused), refused
+    assert executable.read_bytes() == prepared_bytes
+    assert settings.read_bytes() == prepared_settings and plugin.exists()
+    settings.write_bytes(original)
+    plugin.unlink()
+    legacy_backup.unlink()
+    # The supported original can be prepared into a new folder, but the later record restores nothing.
+    executable.write_bytes(stock_bytes)
+    refusal, setup, restored = run("restore", "prepare", "restore")
+    assert refusal["error"]["presentation"] == "daveTheDiver.error.newerPreparation", refusal
+    assert setup["result"]["preparation"] == "prepared" and restored["result"]["preparation"] == "stock"
+    assert executable.read_bytes() == stock_bytes
+    second, = set(backup_dir.parent.glob("signature-*")) - {backup_dir}
+    assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
+    shutil.rmtree(second)
+    # Records from before the field existed still work.
+    del written["schemaVersion"]
+    record_file.write_text(json.dumps(written))
+    executable.write_bytes(prepared_bytes)
+    assert run("status")[0]["result"]["preparation"] == "prepared"
+
     # 3. Restore returns byte-identical original executable and is idempotent.
     restored, repeated = run("restore", "restore")
     assert restored["ok"] and repeated["ok"], (restored, repeated)

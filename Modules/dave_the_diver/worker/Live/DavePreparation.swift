@@ -7,7 +7,7 @@ import MachO
 /// matching Hades II's backup/entitlement safety contract while preserving
 /// restoration of earlier Unity plug-in installations.
 struct DavePreparation {
-    enum State: String { case missing, stock, prepared, repair, conflict }
+    enum State: String { case missing, stock, prepared, repair, conflict, newer }
     typealias Object = [String: Any]
 
     private struct CommandResult {
@@ -17,6 +17,7 @@ struct DavePreparation {
     }
 
     static let conflict = WorkerFailure("plugin_conflict", "daveTheDiver.error.pluginConflict")
+    private static let newerRecord = WorkerFailure("newer_format", "daveTheDiver.error.newerPreparation")
     private static let commandTimeoutSeconds: TimeInterval = 30
 
     private let install: SteamBundleInstall
@@ -59,7 +60,8 @@ struct DavePreparation {
 
         guard let current = try? sha256(of: install.executable) else { return .missing }
 
-        for (root, record) in records() {
+        let records = records()
+        for (root, record) in records.readable {
             guard preparedHashes(in: record).contains(current) else { continue }
             guard (try? verifyBackup(root: root, record: record)) != nil,
                   let existing = try? entitlements(of: install.executable)
@@ -75,6 +77,7 @@ struct DavePreparation {
             }
         }
 
+        if records.newer { return .newer }
         if let existing = try? entitlements(of: install.executable),
            existing["com.apple.security.get-task-allow"] as? Bool == true {
             return .conflict
@@ -85,10 +88,12 @@ struct DavePreparation {
     func prepare(stopped: () throws -> Void) throws {
         try BackendFiles.withLock(at: directory.appendingPathComponent("setup.lock")) {
             try stopped()
+            let records = records()
+            try refuseNewerRecord(records, restoring: false)
             try restoreLegacyPluginIfNeeded(stopped: stopped)
 
             let current = try sha256(of: install.executable)
-            for (root, var record) in records() {
+            for (root, var record) in records.readable {
                 guard preparedHashes(in: record).contains(current) else { continue }
                 let original = try verifyBackup(root: root, record: record)
                 let existing = try entitlements(of: install.executable)
@@ -123,6 +128,7 @@ struct DavePreparation {
             try FileManager.default.copyItem(at: install.executable, to: original)
 
             var record: Object = [
+                "schemaVersion": 1,
                 "uuid": expectedUUID,
                 "game": install.bundle.path,
                 "original_sha256": current,
@@ -144,10 +150,12 @@ struct DavePreparation {
     func restore(stopped: () throws -> Void) throws {
         try BackendFiles.withLock(at: directory.appendingPathComponent("setup.lock")) {
             try stopped()
+            let records = records()
+            try refuseNewerRecord(records, restoring: true)
             let hadLegacy = try restoreLegacyPluginIfNeeded(stopped: stopped)
 
             let current = try sha256(of: install.executable)
-            for (root, var record) in records() {
+            for (root, var record) in records.readable {
                 if record["original_sha256"] as? String == current { return }
                 guard preparedHashes(in: record).contains(current) else { continue }
                 let original = try verifyBackup(root: root, record: record)
@@ -218,22 +226,42 @@ struct DavePreparation {
         return plist
     }
 
-    private func records() -> [(URL, Object)] {
+    /// A newer record may describe any file that no readable record names. Only
+    /// the supported original is known to be untouched, so it can be prepared.
+    private func refuseNewerRecord(_ records: (readable: [(URL, Object)], newer: Bool), restoring: Bool) throws {
+        guard records.newer else { return }
+        let current = try sha256(of: install.executable)
+        if !restoring, current == originalExecutableSHA256 { return }
+        guard records.readable.contains(where: { _, record in
+            preparedHashes(in: record).contains(current)
+                || restoring && record["original_sha256"] as? String == current
+        }) else { throw Self.newerRecord }
+    }
+
+    /// The records of this game that this version can read, newest first, and
+    /// whether there is one that it cannot.
+    private func records() -> (readable: [(URL, Object)], newer: Bool) {
         guard let entries = try? FileManager.default.contentsOfDirectory(
             at: backupParent, includingPropertiesForKeys: nil, options: []
-        ) else { return [] }
+        ) else { return ([], false) }
         let sorted = entries
             .filter { $0.lastPathComponent.hasPrefix("signature-") }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         var matched: [(URL, Object)] = []
+        var newer = false
         for root in sorted {
             guard let data = try? Data(contentsOf: root.appendingPathComponent("manifest.json")),
-                  let record = try? BackendFiles.json(data),
-                  record["game"] as? String == install.bundle.path
+                  let record = try? BackendFiles.json(data)
             else { continue }
-            matched.append((root, record))
+            let path = record["game"] as? String
+            // Records from before the field existed are version 1.
+            guard (try? BackendFiles.schemaVersion(record, missing: 1)) == 1 else {
+                newer = newer || path == nil || path == install.bundle.path
+                continue
+            }
+            if path == install.bundle.path { matched.append((root, record)) }
         }
-        return matched
+        return (matched, newer)
     }
 
     private func preparedHashes(in record: Object) -> Set<String> {
