@@ -347,6 +347,10 @@ struct Runner {
             verifyRetainedHostPages()
             verifyTextFieldLifecycle()
             return
+        case "game-set":
+            guard raw.count >= 4 else { fail("expected python, worker") }
+            try verifyChangeableGameSet(python: URL(fileURLWithPath: raw[2]), worker: URL(fileURLWithPath: raw[3]))
+            return
         case "lifecycle", "startup-crash":
             guard raw.count >= 5 else { fail("expected target, python, worker") }
         default:

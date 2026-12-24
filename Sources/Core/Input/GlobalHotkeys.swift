@@ -248,6 +248,12 @@ private final class TrainerGlobalHotkeyRegistry {
         for owner in current { owner.updateRegistration() }
     }
 
+    /// A stopped game's model can outlive it in a closing view. Its shortcuts must
+    /// not compete with those of the game's next version, which has the same ID.
+    func retire(gameID: String) {
+        for owner in owners.values.compactMap(\.value) where owner.gameID == gameID { owner.retire() }
+    }
+
     func register(_ chord: HotkeyChord, hold: TrainerHeldHotkey?,
                   action: @escaping @MainActor () -> Void) -> (UInt32?, OSStatus) {
         nextEventID += 1
@@ -279,13 +285,15 @@ private final class TrainerGlobalHotkeyRegistry {
 package final class GlobalHotkeys {
     private let registry = TrainerGlobalHotkeyRegistry.shared
     private let ownerID = UUID()
-    private let gameID: String
+    fileprivate let gameID: String
+    private var retired = false
     private var registeredIDs: [UInt32] = []
     private var bindings: [HotkeyBinding] = []
     private let registrationChanged: @MainActor (TrainerHotkeyRegistrationFailure?) -> Void
     let action: @MainActor (String) -> Void
 
     static func selectGame(_ id: String?) { TrainerGlobalHotkeyRegistry.shared.selectGame(id) }
+    static func retire(gameID: String) { TrainerGlobalHotkeyRegistry.shared.retire(gameID: gameID) }
     static var isShortcutCaptureActive: Bool { TrainerGlobalHotkeyRegistry.shared.isCapturingShortcut }
     static func beginShortcutCapture() -> UUID { TrainerGlobalHotkeyRegistry.shared.beginShortcutCapture() }
     static func endShortcutCapture(_ token: UUID) { TrainerGlobalHotkeyRegistry.shared.endShortcutCapture(token) }
@@ -315,10 +323,15 @@ package final class GlobalHotkeys {
         registeredIDs.removeAll()
     }
 
+    fileprivate func retire() {
+        retired = true
+        unregister()
+    }
+
     @discardableResult
     fileprivate func updateRegistration() -> TrainerHotkeyRegistrationFailure? {
         unregister()
-        guard registry.selectedGameID == gameID, !registry.isCapturingShortcut else { return nil }
+        guard !retired, registry.selectedGameID == gameID, !registry.isCapturingShortcut else { return nil }
         guard registry.handlerInstallStatus == noErr else {
             let failure = TrainerHotkeyRegistrationFailure.listenerInitialization(status: registry.handlerInstallStatus)
             registrationChanged(failure)

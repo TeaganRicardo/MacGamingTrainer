@@ -18,6 +18,9 @@ package struct TrainerGamePages: View {
                         guard application.selectedGameID != context.id else { return }
                         application.selectedGameID = context.id
                     }
+                    .disabled(context.id == application.stoppingGameID)
+                    // Another version of a game keeps its ID but is a new page.
+                    .id(ObjectIdentifier(context))
                 }
             }
             Rectangle()
@@ -34,8 +37,13 @@ package struct TrainerGamePages: View {
                         .opacity(context.id == application.selectedGameID ? 1 : 0)
                         .allowsHitTesting(context.id == application.selectedGameID)
                         .zIndex(context.id == application.selectedGameID ? 1 : 0)
+                        .disabled(context.id == application.stoppingGameID)
+                        .id(ObjectIdentifier(context))
                 }
             }
+            // A removed page has lost its text. SwiftUI can keep such a page
+            // mounted for good when its removal animates.
+            .transaction(value: application.contexts.map(ObjectIdentifier.init)) { $0.animation = nil }
             // On the stack, so a page built on its first selection fades in too.
             .animation(TrainerMotion.animation(.selection), value: application.selectedGameID)
         }
