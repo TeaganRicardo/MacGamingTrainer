@@ -11,29 +11,6 @@ from hades_save import Entries, RawNumber, build_save, check_edited_save, root_s
 
 DEPTHS = (169, 170, 171, 200, 249)
 
-HARNESS = r'''
-import Foundation
-
-struct Detail: Decodable { let row: HadesSaveEditorRow }
-for depth in [169, 170, 171, 200, 249] {
-    let input = try String(contentsOf: directory.appendingPathComponent("\(depth).json"), encoding: .utf8)
-    guard let envelope = try TrainerJSON.object(with: Data(input.utf8)) as? [String: Any],
-          let result = envelope["result"] as? [String: Any] else { XCTFail("wire depth \(depth)"); continue }
-    // The details consumer reserializes the decoded result before Decodable.
-    let data = try JSONSerialization.data(withJSONObject: result)
-    let detail = try JSONDecoder().decode(Detail.self, from: data)
-    guard let value = detail.row.typedValue,
-          let unchanged = HadesSaveValue.inputJSON(value.json), unchanged == value,
-          let changed = HadesSaveValue.inputJSON(value.json.replacingOccurrences(of: "edit-me", with: "edited"))
-    else { XCTFail("typed prefill/edit depth \(depth)"); continue }
-    let request: [String: Any] = ["command": "save_editor_stage", "params": [
-        "entryId": detail.row.id, "baselineGeneration": detail.row.baselineGeneration,
-        "operation": "set", "value": changed.object]]
-    let output: [String: Any] = ["depth": depth, "unchanged": unchanged.object, "request": request]
-    results.append(try JSONSerialization.data(withJSONObject: output))
-}
-'''
-
 
 def _pairs(entries, array):
     return {"luaType": "table", "encoding": "pairs", "arraySize": array, "hashSize": len(entries) - array,
