@@ -96,7 +96,7 @@ import SwiftUI
             return view.subviews.lazy.compactMap(field).first
         }
         func button() -> NativeAccessibilityControl? {
-            namedNativeControl(root, role: "AXButton", name: localization.localized("host.saveEditor.apply"))
+            namedNativeControl(root, role: "AXButton", name: localization.localized("host.saveEditor.applyChanges"))
         }
         func shows(_ key: String, arguments: [String] = []) -> Bool {
             let text = localization.localized(key, arguments: arguments)

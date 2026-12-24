@@ -80,18 +80,8 @@ struct Hades2SaveEditorView: View {
                 onDone: requestClose
             )
             Divider()
-            HStack(spacing: theme.sectionSpacing) {
-                documentPicker(source: true)
-                Button { model.refreshFiles() } label: { TrainerGlyph(.refresh) }
-                    .buttonStyle(.borderless)
-                    .disabled(model.busy)
-                    .help(text("host.saveEditor.refreshFiles"))
-                    .accessibilityIdentifier("hades2.saveEditor.source.refreshFiles")
-                Spacer(minLength: 0)
-                documentContext
-            }
-            .padding(.horizontal, theme.rowHorizontalPadding)
-            .padding(.vertical, theme.inlineRowVerticalPadding)
+            documentBar
+            documentContext.padding(.horizontal, theme.rowHorizontalPadding)
             TrainerSaveRecoveryBar(model: model, showingRecovery: $showingRecovery)
             Divider()
             TrainerSaveEditorFailureBanner(
@@ -102,11 +92,10 @@ struct Hades2SaveEditorView: View {
                 recoveryPath: model.recoveryPath,
                 unresolved: model.recoveryUnresolved
             )
-            if reviewing && hasReview {
-                reviewList
-            } else {
-                workbench
-            }
+            TrainerSaveEditorWorkspace(
+                identity: nil, hasReview: hasReview, busy: model.busy, showsPaging: false,
+                presentation: .alternate(reviewing: reviewing)
+            ) { workbench } paging: { EmptyView() } review: { reviewList }
             if !model.retiredDrafts.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
@@ -192,27 +181,22 @@ struct Hades2SaveEditorView: View {
         )
     }
 
-    private func documentPicker(source: Bool) -> some View {
-        let label = text(source ? "host.saveEditor.readSourcePicker" : "host.saveEditor.target")
-        let placeholder = text(source ? "host.saveEditor.chooseSource" : "host.saveEditor.chooseTarget")
-        let role = source ? "source" : "target"
-        let enabled = !model.busy && (source || model.workspaceID == nil || model.documentCurrent)
-        let binding = source
-            ? Binding(get: { model.selectedSourceID }, set: model.requestSourceChange)
-            : targetSelection
-        return HStack(spacing: theme.compactControlSpacing) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            Picker(label, selection: binding) {
-                Text(placeholder).tag("")
-                ForEach(source ? sourceOptions : targetOptions) { option in
-                    Text(option.title).tag(option.id)
-                }
-            }
-            .labelsHidden()
-            .trainerPicker(.form, state: enabled ? .interactive : .unavailable)
-            .trainerTextEditingCancelRegion(source)
-            .accessibilityIdentifier("hades2.saveEditor." + role)
-        }
+    private var documentBar: some View {
+        TrainerSaveEditorDocumentBar(
+            source: .init(label: text("host.saveEditor.readSourcePicker"), placeholder: text("host.saveEditor.chooseSource"),
+                          selection: Binding(get: { model.selectedSourceID }, set: model.requestSourceChange),
+                          options: sourceOptions, enabled: !model.busy, cancelsEditing: true,
+                          accessibilityIdentifier: "hades2.saveEditor.source"),
+            sourceRefreshTitle: text("host.saveEditor.refreshFiles"), sourceEnabled: !model.busy,
+            onRefreshSources: { model.refreshFiles() },
+            accessibilityIdentifier: "hades2.saveEditor.source.refreshFiles"
+        )
+    }
+
+    private var writeTargetPicker: TrainerSaveEditorDocumentPicker {
+        .init(label: text("host.saveEditor.target"), placeholder: text("host.saveEditor.chooseTarget"),
+              selection: targetSelection, options: targetOptions, enabled: !model.busy && (model.workspaceID == nil || model.documentCurrent),
+              accessibilityIdentifier: "hades2.saveEditor.target")
     }
 
     @ViewBuilder
@@ -843,42 +827,18 @@ struct Hades2SaveEditorView: View {
 
     private var actionBar: some View {
         let baseline = model.baselineGeneration
-        let summary = text("host.saveEditor.basket.summary", arguments: [
-            String(model.pendingCount), String(model.pendingEffectCount)
-        ])
         let title = text(reviewing ? "host.saveEditor.browse" : "host.saveEditor.review")
-        return HStack(spacing: theme.sectionSpacing) {
-            Button { reviewing.toggle() } label: {
-                HStack(spacing: theme.compactControlSpacing) {
-                    TrainerGlyph(reviewing ? .book : .checklist)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title)
-                            .font(.callout.weight(.semibold))
-                        Text(summary)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("hades2.saveEditor.reviewToggle")
-
-            .disabled(!hasReview || !model.canBrowse)
-            Spacer(minLength: 0)
-            TrainerSecondaryActionButton(
-                title: text("host.saveEditor.discardPrompt.discard"),
-                enabled: hasReview && !model.busy && model.documentCurrent,
-                widthRole: .sheet
-            ) { model.cancel(baseline: baseline) }
-            Divider().frame(height: 20)
-            documentPicker(source: false)
-            TrainerPrimaryActionButton(
-                title: text("host.saveEditor.applyChanges"),
-                enabled: model.canApply,
-                widthRole: .sheet
-            ) { model.apply(baseline: baseline) }
-        }
+        let summary = text("host.saveEditor.basket.summary", arguments: [String(model.pendingCount), String(model.pendingEffectCount)])
+        return TrainerSaveEditorReviewHeader(
+            title: title,
+            mode: .init(title: title, summary: summary, reviewing: reviewing,
+                        enabled: hasReview && model.canBrowse, accessibilityIdentifier: "hades2.saveEditor.reviewToggle",
+                        onToggle: { reviewing.toggle() }),
+            targetPicker: writeTargetPicker,
+            discardTitle: text("host.saveEditor.discardPrompt.discard"), discardEnabled: hasReview && !model.busy && model.documentCurrent,
+            applyTitle: text("host.saveEditor.applyChanges"), applyEnabled: model.canApply,
+            onDiscard: { model.cancel(baseline: baseline) }, onApply: { model.apply(baseline: baseline) }
+        )
         .padding(.horizontal, theme.rowHorizontalPadding)
         .padding(.vertical, theme.inlineRowVerticalPadding)
         .trainerSurface(.panel)

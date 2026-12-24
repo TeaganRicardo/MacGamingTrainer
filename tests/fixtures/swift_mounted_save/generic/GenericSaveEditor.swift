@@ -124,6 +124,16 @@ func readCommands(at url: URL) -> [[String: Any]] {
         let root = window.contentView!
         root.layoutSubtreeIfNeeded(); pump()
 
+        func sharedDocumentCopyVisible() -> Bool {
+            let source = localization.localized("host.saveEditor.readSourcePicker")
+            let target = localization.localized("host.saveEditor.target")
+            let refresh = localization.localized("host.saveEditor.refreshFiles")
+            return namedNativeControl(root, role: "AXStaticText", name: source) != nil
+                && namedNativeControl(root, role: "AXStaticText", name: target) != nil
+                && nativeAccessibilityControls(root).contains { $0.identifier == refresh && $0.enabled }
+        }
+        check(sharedDocumentCopyVisible(), "shared English Save document labels missing")
+
         // Owner-complete paging: limit=1 returns whole owner.player (2 rows), total=3, nextOffset=2.
         check(model.rows.map(\.id) == ["player.heroName", "player.hardcore"],
               "expected owner-complete first page: \(model.rows.map(\.id))")
@@ -136,6 +146,7 @@ func readCommands(at url: URL) -> [[String: Any]] {
         wait("Chinese language updated domain & row labels") {
             model.domains.first?.title == "常规" && model.rows.first?.name == "角色名称"
         }
+        wait("shared Chinese Save document labels visible") { sharedDocumentCopyVisible() }
         check(readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_target" }.count == targetBeforeLang,
               "language switch unexpectedly called save_editor_target")
         localization.language = .en
@@ -254,7 +265,12 @@ func readCommands(at url: URL) -> [[String: Any]] {
         let initialBaseline = model.baselineGeneration!
         model.selectTarget("main/Slot2.json", baseline: initialBaseline)
         wait("target switched to Slot2.json") { !model.busy && model.selectedTargetID == "main/Slot2.json" }
-        guard let applyBtn = namedNativeControl(root, role: "AXButton", name: localization.localized("host.saveEditor.apply")),
+        let reviewTitle = localization.localized("host.saveEditor.review") + " (3)"
+        check(namedNativeControl(root, role: "AXStaticText", name: reviewTitle) != nil,
+              "shared review heading missing")
+        check(namedNativeControl(root, role: "AXButton", name: localization.localized("host.saveEditor.discardPrompt.discard"))?.enabled == true,
+              "shared Discard Changes button missing or disabled")
+        guard let applyBtn = namedNativeControl(root, role: "AXButton", name: localization.localized("host.saveEditor.applyChanges")),
               applyBtn.enabled, applyBtn.press() else { fail("Apply button missing or disabled") }
         wait("Apply completed") { !model.busy && model.receipt != nil }
         root.layoutSubtreeIfNeeded(); pump()

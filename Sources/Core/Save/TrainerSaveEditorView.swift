@@ -174,15 +174,15 @@ package struct TrainerSaveEditorView: View {
 
     private var documentBar: some View {
         TrainerSaveEditorDocumentBar(
-            sourceLabel: text("host.saveEditor.source"),
-            sourcePlaceholder: text("host.saveEditor.selectSource"),
+            sourceLabel: text("host.saveEditor.readSourcePicker"),
+            sourcePlaceholder: text("host.saveEditor.chooseSource"),
             sourceSelection: $model.selectedSourceID,
             sources: sourceOptions,
             sourceEnabled: !model.busy,
-            sourceRefreshTitle: text("host.refresh"),
+            sourceRefreshTitle: text("host.saveEditor.refreshFiles"),
             onRefreshSources: { model.refreshInventory() },
             targetLabel: text("host.saveEditor.target"),
-            targetPlaceholder: text("host.saveEditor.selectTarget"),
+            targetPlaceholder: text("host.saveEditor.chooseTarget"),
             targetSelection: Binding(
                 get: { model.selectedTargetID },
                 set: { model.selectTarget($0, baseline: model.baselineGeneration) }
@@ -271,7 +271,7 @@ package struct TrainerSaveEditorView: View {
     private var results: some View {
         TrainerSaveEditorResultContainer(
             phase: resultPhase,
-            sourcePrompt: text("host.saveEditor.selectSource"),
+            sourcePrompt: text("host.saveEditor.chooseSource"),
             emptyPrompt: text("host.saveEditor.empty")
         ) {
             let domainTitle = model.selectedDomain?.title ?? text("host.saveEditor.domain")
@@ -335,10 +335,10 @@ package struct TrainerSaveEditorView: View {
         let baseline = model.review.baselineGeneration
         return VStack(alignment: .leading, spacing: theme.controlPadding) {
             TrainerSaveEditorReviewHeader(
-                title: text("host.saveEditor.changes") + " (\(model.review.count))",
-                discardTitle: text("host.saveEditor.discard"),
+                title: text("host.saveEditor.review") + " (\(model.review.count))",
+                discardTitle: text("host.saveEditor.discardPrompt.discard"),
                 discardEnabled: !model.busy && model.canEditRows,
-                applyTitle: text("host.saveEditor.apply"),
+                applyTitle: text("host.saveEditor.applyChanges"),
                 applyEnabled: model.canApply,
                 onDiscard: { model.cancel(baseline: baseline) },
                 onApply: { model.apply(baseline: baseline) }
