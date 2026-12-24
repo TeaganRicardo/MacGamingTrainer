@@ -128,6 +128,23 @@ final class SaveManagementSafetyTests: XCTestCase {
         }
     }
 
+    func testNewerClaimRefusesImmediateRestore() throws {
+        let f = try Fixture(home, "newer-claim-immediate", hot: true)
+        let backup = try f.service.backup()
+        try f.value(7).write(to: f.service.live(f.key).url)
+        let claim = f.service.saveRoot.appendingPathComponent(".staged-restore-applying-later.json")
+        let future = Data("{\"schemaVersion\":2,\"backup\":\"\(backup.id)\"}\r\n".utf8)
+        try future.write(to: claim)
+        let service = try stopped(f)
+
+        expect("newer_format", "host.save.error.stagedNewer") {
+            _ = try service.manage(.restore(id: backup.id, preserveCurrent: true))
+        }
+        XCTAssertEqual(try service.live(f.key).data(), f.value(7))
+        XCTAssertEqual(try Data(contentsOf: claim), future)
+        XCTAssertEqual(try f.rows().count, 1)
+    }
+
     func testQueuedRestoreAlwaysKeepsTheCurrentSave() throws {
         for legacy in [true, false] {
             let f = try Fixture(home, "keep-current-\(legacy)", hot: true)

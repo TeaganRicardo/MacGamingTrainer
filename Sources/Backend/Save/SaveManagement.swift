@@ -183,6 +183,9 @@ extension CoreSaveService {
         let hot = try running()
         if hot && spec.restorePolicy == "stoppedOnly" { return try stage(id) }
         try withStagedLock {
+            // A newer or unreadable applying claim is just as opaque as a queued marker.
+            // Do not start another restore while its save contract is unknown.
+            try claims().forEach(refuseNewerMarker)
             try refuseNewerMarker(staged)
             if unlink(staged.path) != 0, errno != ENOENT { throw savePOSIXError() }
         }
