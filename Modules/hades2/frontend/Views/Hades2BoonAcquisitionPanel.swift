@@ -60,7 +60,9 @@ struct Hades2BoonAcquisitionPanel: View {
                         latched: review == .chaos,
                         subduedLatched: true,
                         widthRole: .compactRow,
-                        helpText: chaosHelp
+                        helpText: chaosHelp,
+                        accessibilityLabel: text("hades2.spawn.chaosBlessing") + ", " + text("hades2.spawn.chaosCurse") + ", "
+                            + text(review == .chaos ? "hades2.acquisition.confirm" : "hades2.spawn.acquire")
                     ) {
                         _ = model.acquireChaosPair(
                             blessingReward: blessing,
@@ -107,7 +109,9 @@ struct Hades2BoonAcquisitionPanel: View {
                         latched: review == .exact,
                         subduedLatched: true,
                         widthRole: .compactRow,
-                        helpText: exactHelp
+                        helpText: exactHelp,
+                        accessibilityLabel: (exactOption.map { Hades2Presentation.boonName($0, using: localization) } ?? text("hades2.spawn.exactBoons")) + ", "
+                            + text(review == .exact ? "hades2.acquisition.confirm" : "hades2.spawn.acquire")
                     ) {
                         guard let exactOption else { return }
                         _ = model.acquireExactBoon(exactOption.id, invocation: review == .exact ? .confirmation : .button)
@@ -123,7 +127,9 @@ struct Hades2BoonAcquisitionPanel: View {
                             latched: review == .forceExact,
                             subduedLatched: true,
                             widthRole: .automatic,
-                            helpText: forceHelp
+                            helpText: forceHelp,
+                            accessibilityLabel: Hades2Presentation.boonName(option, using: localization) + ", "
+                                + text(review == .forceExact ? "hades2.acquisition.confirmForce" : forceTitle)
                         ) {
                             _ = model.acquireExactBoon(option.id, force: true,
                                 invocation: review == .forceExact ? .confirmation : .button)

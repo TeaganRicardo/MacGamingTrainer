@@ -498,7 +498,7 @@ private struct KeyboardActionProbe: View {
             healthPayload(81, features: ["invincibility": false])
             settle()
             func sellButton() -> NativeAccessibilityControl? {
-                namedNativeControl(host, role: "AXButton", name: observationLocalization.string("hades.open"))
+                namedNativeControl(host, role: "AXButton", name: observationLocalization.string("hades.purgingPool") + ", " + observationLocalization.string("hades.open"))
             }
             condition("Sell starts enabled") { sellButton()?.enabled == true }
             let ack: [String: Any] = [
@@ -1286,7 +1286,7 @@ private struct KeyboardActionProbe: View {
                 let room = localization.string("hades.worldActions.route.combat")
                 let reward = language == .en ? "Fixture Reward" : "测试奖励"
                 let name = language == .en ? "An Unusually Long Boon Name" : "测试长名字祝福"
-                let removeTitle = localization.string("hades.removeAllMatching", arguments: [name])
+                let removeTitle = name + ", " + localization.string("hades.removeAllMatching", arguments: [name])
                 wait("localized door metadata and remove label") {
                     host.layoutSubtreeIfNeeded()
                     return popup(host, id: "hades.worldActions.currentExit")?.accessibilityValue() as? String == doorTitle + " · " + room + " · " + reward
@@ -1325,7 +1325,8 @@ private struct KeyboardActionProbe: View {
                 ] as [String: Any],
             ])
             let limitationText = localization.string("hades.limitation.duplicateName")
-            let undoLabel = localization.string("hades.worldActions.undo")
+            let undoLabel = localization.string("hades.worldActions.modifyExit") + ", " + localization.string("hades.worldActions.undo")
+            let limitedTraitName = "测试长名字祝福"
             wait("limited trait and active door Undo did not update") {
                 host.layoutSubtreeIfNeeded()
                 let controls = nativeAccessibilityControls(host)
@@ -1343,9 +1344,9 @@ private struct KeyboardActionProbe: View {
             check(popup(host, id: "hades.currentTrait.rarity")?.isEnabled == false
                   && popup(host, id: "hades.currentTrait.rarity")?.accessibilityHelp() == limitationText,
                   "disabled rarity popup did not expose Hades trait limitation help")
-            check(controlsAfterLimit.first { $0.role == "AXButton" && $0.label == localization.string("hades.setLevel") }?.help == limitationText,
+            check(controlsAfterLimit.first { $0.role == "AXButton" && $0.label == limitedTraitName + ", " + localization.string("hades.setLevel") }?.help == limitationText,
                   "disabled Set Level button did not expose Hades trait limitation help")
-            check(controlsAfterLimit.first { $0.role == "AXButton" && $0.label == localization.string("hades.setRarity") }?.help == limitationText,
+            check(controlsAfterLimit.first { $0.role == "AXButton" && $0.label == limitedTraitName + ", " + localization.string("hades.setRarity") }?.help == limitationText,
                   "disabled Set Rarity button did not expose Hades trait limitation help")
             check(controlsAfterLimit.first { $0.identifier == "hades.currentTrait.remove" }?.help == limitationText,
                   "disabled Remove button did not expose Hades trait limitation help")
@@ -1365,7 +1366,7 @@ private struct KeyboardActionProbe: View {
             wait("level:1 editable trait did not enable Remove") {
                 host.layoutSubtreeIfNeeded()
                 return nativeAccessibilityControls(host).contains {
-                    $0.identifier == "hades.currentTrait.remove" && $0.enabled && $0.label == localization.string("hades.remove")
+                    $0.identifier == "hades.currentTrait.remove" && $0.enabled && $0.label == limitedTraitName + ", " + localization.string("hades.remove")
                 }
             }
             let singleLineTraitHeight = host.fittingSize.height
