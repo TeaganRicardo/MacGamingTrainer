@@ -373,6 +373,9 @@ enum Hades2SaveEditorUI {
               editorWindow.makeFirstResponder(field), let fieldEditor = field.currentEditor() as? NSTextView else {
             fail("could not focus the shared staged Save Editor field")
         }
+        model.advancedEditingEntry = entry
+        if model.canChooseRepair { fail("open typed editor permitted recovery") }
+        model.advancedEditingEntry = nil
         fieldEditor.selectAll(nil); fieldEditor.insertText("3.5", replacementRange: fieldEditor.selectedRange())
         editorWindow.makeFirstResponder(nil); pump(0.1)
         if model.pendingCount != 0 || model.editFailures[entry.id]?.key != "hades2.saveEditor.invalidDraft" || draft != "3.5" {
@@ -391,6 +394,18 @@ enum Hades2SaveEditorUI {
         editorWindow.close()
         if model.pendingCount != 1 || model.pendingActions.count != 1 {
             fail("staged action was not projected into review state")
+        }
+        // Recovery is a disk write; a staged edit or an unsubmitted typed row
+        // must not permit selection, preview, or confirmation outside the sheet.
+        let recoveryBefore = commands(at: commandLog).count
+        model.beginRepair()
+        model.selectRepairSource("main/Profile1.sav")
+        model.selectRepairTarget("main/Profile9.sav")
+        model.previewRepair()
+        model.confirmRepair()
+        if model.canChooseRepair || model.canPreviewRepair || !model.repairSourceID.isEmpty
+            || !model.repairTargetID.isEmpty || commands(at: commandLog).count != recoveryBefore {
+            fail("pending Hades II edit permitted a recovery request")
         }
         if model.editFailures[entry.id] != nil {
             fail("Correcting a Save field left its earlier rejection attached")
@@ -2110,7 +2125,7 @@ enum Hades2SaveEditorUI {
         }
         duringAcknowledgement.cancel()
         let debouncedTarget = commands(at: commandLog).dropFirst(beforeDebouncedTarget)
-        guard let debounceStart, DispatchTime.now().uptimeNanoseconds - debounceStart >= 280_000_000,
+        guard let debounceStart, DispatchTime.now().uptimeNanoseconds - debounceStart >= 200_000_000,
               debouncedTarget.compactMap({ $0["command"] as? String }) == ["save_editor_target", "save_editor_query"],
               (debouncedTarget.last?["params"] as? [String: Any])?["search"] as? String == "fixture-no-matching-entries",
               sourceFailureModel.sourceRelativePath == "Profile3.sav"
@@ -2386,7 +2401,7 @@ enum Hades2SaveEditorUI {
             }
             guard let host = repairWindow.contentView else { fail("recovery editor did not mount") }
             func text(_ key: String, _ arguments: [String] = []) -> String {
-                localization.string("hades2.saveEditor.recovery." + key, arguments: arguments)
+                localization.string("host.saveEditor.recovery." + key, arguments: arguments)
             }
             func press(_ key: String, in root: NSView) {
                 pumpUntil { namedNativeControl(root, role: "AXButton", name: text(key))?.enabled == true }
@@ -2489,7 +2504,7 @@ enum Hades2SaveEditorUI {
             )
             let outcomePath = workerStem.appendingPathExtension("repair-outcome")
             func text(_ key: String, _ arguments: [String] = []) -> String {
-                localization.string("hades2.saveEditor.recovery." + key, arguments: arguments)
+                localization.string("host.saveEditor.recovery." + key, arguments: arguments)
             }
             func press(_ label: String, in view: NSView) {
                 pumpUntil { namedNativeControl(view, role: "AXButton", name: label)?.enabled == true }

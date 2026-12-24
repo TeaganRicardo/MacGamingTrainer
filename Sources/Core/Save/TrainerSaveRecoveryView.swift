@@ -1,17 +1,18 @@
 import SwiftUI
-import TrainerCore
 
-struct HadesSaveRecoveryView: View {
-    @ObservedObject var model: HadesSaveEditorModel
+package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: View {
+    @ObservedObject private var model: Model
+
+    package init(model: Model) { self.model = model }
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
     private func text(_ key: String, _ arguments: [String] = []) -> String {
-        localization.string("hades.saveEditor.recovery." + key, arguments: arguments)
+        localization.string("host.saveEditor.recovery." + key, arguments: arguments)
     }
 
-    var body: some View {
+    package var body: some View {
         TrainerSheetScaffold(title: text("title"), icon: TrainerSemanticIcon.Tool.saveManagement, width: 660) {
             if model.busy { TrainerLoadingIndicator() }
         } content: {
@@ -21,7 +22,7 @@ struct HadesSaveRecoveryView: View {
             )
             if !model.canWriteRecovery && !model.busy && !model.repairUnconfirmed {
                 TrainerSaveEditorFailureBanner(
-                    failures: [TrainerTextToken(key: "hades.saveEditor.error.recoveryPendingEdits")],
+                    failures: [TrainerTextToken(key: "host.saveEditor.error.recoveryPendingEdits")],
                     topPadding: 0, bottomPadding: 0
                 )
             }
@@ -30,7 +31,7 @@ struct HadesSaveRecoveryView: View {
             }
             if let plan = model.unconfirmedRepair {
                 TrainerSaveEditorFailureBanner(
-                    failures: [TrainerTextToken(key: "hades.saveEditor.recovery.unconfirmed")],
+                    failures: [TrainerTextToken(key: "host.saveEditor.recovery.unconfirmed")],
                     topPadding: 0, bottomPadding: 0
                 )
                 files(plan)
@@ -53,12 +54,12 @@ struct HadesSaveRecoveryView: View {
                 Text(text("targetDigest", [plan.targetSHA256])).font(.caption.monospaced()).textSelection(.enabled)
                 Text(text("confirmBody")).font(.callout)
             } else {
-                picker("source", options: model.sources,
+                picker("source", options: model.recoverySources,
                        selection: Binding(get: { model.recovery.sourceID }, set: model.selectRepairSource))
                 if model.snapshotID == nil {
                     Text(text("backupSourceHint")).font(.callout)
                 }
-                picker("target", options: model.repairTargets,
+                picker("target", options: model.recoveryTargets,
                        selection: Binding(get: { model.recovery.targetID }, set: model.selectRepairTarget))
             }
         } footer: {
@@ -86,7 +87,7 @@ struct HadesSaveRecoveryView: View {
         .interactiveDismissDisabled(model.busy)
     }
 
-    private func picker(_ role: String, options: [HadesSaveFile], selection: Binding<String>) -> some View {
+    private func picker(_ role: String, options: [TrainerSaveRecoveryFile], selection: Binding<String>) -> some View {
         let enabled = model.canChooseRepair && !options.isEmpty
         return HStack(spacing: theme.compactControlSpacing) {
             Text(text(role))
@@ -99,7 +100,6 @@ struct HadesSaveRecoveryView: View {
             }
             .labelsHidden()
             .trainerPicker(.form, state: enabled ? .interactive : .unavailable)
-            .disabled(!enabled)
         }
     }
 
@@ -111,4 +111,52 @@ struct HadesSaveRecoveryView: View {
         }
         Text(text("targetLine", [plan.target.id])).textSelection(.enabled)
     }
+}
+
+package struct TrainerSaveRecoveryBar<Model: TrainerRecoverableSaveDocument>: View {
+    @ObservedObject private var model: Model
+    @Binding private var showingRecovery: Bool
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+
+    package init(model: Model, showingRecovery: Binding<Bool>) {
+        self.model = model
+        self._showingRecovery = showingRecovery
+    }
+
+    @ViewBuilder
+    package var body: some View {
+        if !model.sourceIssues.isEmpty || !model.recoveryTargets.isEmpty || model.repairUnconfirmed {
+            HStack(spacing: theme.sectionSpacing) {
+                if !model.sourceIssues.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+                            ForEach(model.sourceIssues) { issue in
+                                TrainerInlineNotice(color: theme.warning) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(issue.id).font(.caption.monospaced())
+                                        Text(localization.string(issue.presentation))
+                                            .font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: model.sourceIssues.count == 1 ? 60 : 120)
+                }
+                if !model.recoveryTargets.isEmpty || model.repairUnconfirmed {
+                    TrainerSecondaryActionButton(
+                        title: localization.localized("host.saveEditor.recovery.title"), enabled: !model.busy, widthRole: .sheet
+                    ) {
+                        model.beginRepair()
+                        showingRecovery = true
+                    }
+                }
+            }
+            .padding(.horizontal, theme.rowHorizontalPadding)
+            .padding(.bottom, theme.inlineRowVerticalPadding)
+        }
+    }
+
 }
