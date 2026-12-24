@@ -6,7 +6,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from fixtures.hades2_journey_reader import read_save
-from fixtures.hades2_journey_setup import stage
+from fixtures.hades2_journey_setup import probe_environment, stage
 from fixtures.hades2_save import save_bytes
 from hades2_save_history import Records, fields, groups
 from headless_worker import WorkerSession
@@ -40,7 +40,8 @@ def row(page, entity, key):
 def direct_lookups(worker, manifest, ids, language="en"):
     request = manifest.with_name("history-lookups.json")
     request.write_text(json.dumps({"ids": ids, "language": language}), encoding="utf-8")
-    replies = json.loads(subprocess.check_output([worker, manifest, "history-lookups"], timeout=30))
+    replies = json.loads(subprocess.check_output(
+        [worker, manifest, "history-lookups"], env=probe_environment(manifest), timeout=30))
     assert [reply["id"] for reply in replies] == ids
     assert all(reply["matchesProjection"] for reply in replies)
     return {reply["id"]: reply["exact"] for reply in replies}
@@ -251,7 +252,8 @@ def sample(worker, runs, traits):
             original = records.open(history_state(runs, traits))
             target = records.target.read_bytes()
             (base / "measured-run.txt").write_text(str(runs), encoding="utf-8")
-            report = json.loads(subprocess.check_output([worker, manifest, "history-work"], timeout=30))
+            report = json.loads(subprocess.check_output(
+                [worker, manifest, "history-work"], env=probe_environment(manifest), timeout=30))
             assert report["rows"] == runs * (traits + 6) + 1
             assert report["descriptor"] == {"value": 123.5, "id": f"history:run:{runs}:GameplayTime",
                                              "path": ["GameState", "RunHistory", runs, "GameplayTime"]}

@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fixtures.hades2_journey_reader import read_save
-from fixtures.hades2_journey_setup import stage
+from fixtures.hades2_journey_setup import probe_environment, stage
 from fixtures.hades2_save import save_bytes
 from headless_worker import WorkerSession
 from macos_fixture_policy import launch_fixture
@@ -379,5 +379,6 @@ def exercise(worker):
             send("query", ok=False, domain="entities", scope="story", search="Nemesis", language="zh-CN")
             ambiguous = one(SCENE)
             assert ambiguous["status"] == "ambiguous" and not ambiguous["canStage"]
-        launch_fixture([worker, manifest, "investigation-evidence"], journey="hades2.investigation_evidence", provisional=True, check=True)
+        launch_fixture([worker, manifest, "investigation-evidence"], journey="hades2.investigation_evidence",
+                       env=probe_environment(manifest), provisional=True, check=True)
         print("hades2_swift_investigation_authored_bilingual_conditions_physical_authority_and_page_bounds_ok", flush=True)
