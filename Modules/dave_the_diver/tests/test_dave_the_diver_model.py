@@ -435,6 +435,18 @@ def check_unsent_requests(executable, worker, slow_worker, manifest, home, rende
         assert not late["ok"] and late["error"]["code"] == "not_ready", late
         assert set(rendezvous.iterdir()) == sockets and journal.read_bytes() == rows
 
+        # Connect's local journal preflight is not a game operation. A lock
+        # failure before any possible bootstrap must be reported definitely.
+        lock = journal.with_name(journal.name + ".lock")
+        mode = lock.stat().st_mode
+        lock.chmod(0)
+        try:
+            denied, = worker_exchange(worker, manifest, home, [dict(command="connect", id="journal-denied")])
+        finally:
+            lock.chmod(mode)
+        assert not denied["ok"] and denied["error"]["code"] == "recovery_failed", denied
+        assert set(rendezvous.iterdir()) == sockets and journal.read_bytes() == rows
+
         with connected_worker(worker, manifest, home) as (_, ask):
             assert ask("set_feature", feature="oxygen", enabled=False)["ok"]
             # The journal cannot record the request. The setting is put back as well.
@@ -563,6 +575,8 @@ def check_cold_connect(worker, root):
                     switch mode {
                     case "notSent": throw MailboxFailure.notSent(ESRCH)
                     case "rejected": throw MailboxFailure.rejected(-1, "fixture before publication")
+                    case "unacknowledged": throw MailboxFailure.unacknowledged
+                    case "restart": throw MailboxFailure.restartRequired
                     case "invalid": return Data() // Real Core invalid-request check.
                     default: return Data(frame)
                     }
@@ -640,7 +654,8 @@ def check_cold_connect(worker, root):
                 oxygen_on = dict(command="set_feature", id="on", params={"feature": "oxygen", "enabled": True})
                 oxygen_off = dict(command="set_feature", id="off", params={"feature": "oxygen", "enabled": False})
                 for mode, code in (("invalid", "not_ready"), ("notSent", "runtime_unavailable"),
-                                   ("rejected", "runtime_unavailable"), ("missing", "runtime_unavailable")):
+                                   ("rejected", "runtime_unavailable"), ("missing", "runtime_unavailable"),
+                                   ("unacknowledged", "restart_required"), ("restart", "outcome_unknown")):
                     trigger.write_text(mode)
                     initial, refused, status, recovered, on, off = worker_exchange(refusal_worker, manifest, home, [
                         dict(command="connect", id="initial"), dict(oxygen_on, id="refused"),
@@ -648,6 +663,7 @@ def check_cold_connect(worker, root):
                     ])
                     assert initial["ok"] and "oxygen" not in initial["result"]["active"], initial
                     assert not refused["ok"] and refused["error"]["code"] == code, refused
+                    assert bool(refused["error"].get("earlierAction")) == (mode == "restart"), refused
                     assert status["ok"] and not status["result"]["liveRestartRequired"], status
                     assert recovered["ok"] and "oxygen" not in recovered["result"]["active"], recovered
                     assert on["ok"] and "oxygen" in on["result"]["active"], on

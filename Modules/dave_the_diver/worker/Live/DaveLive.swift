@@ -147,6 +147,8 @@ final class DaveLive {
     private func refused(_ idle: DaveDirect.NotStarted) -> WorkerFailure {
         guard idle.targetLost else { return Self.notStarted }
         close()
+        if idle.priorOutcomeUnknown { return Self.earlierUnknown }
+        if idle.requiresRestart { return WorkerFailure("restart_required", "host.status.restartRequired") }
         return Self.unavailable
     }
 
@@ -207,14 +209,26 @@ final class DaveLive {
             guard ContinuousClock.now.advanced(by: .seconds(seconds)) < deadline else { throw Self.notStarted }
         }
         try requireTime(DaveDirect.rendezvousSeconds)
-        guard let target = try? direct.locate() else { close(); throw Self.unavailable }
+        let target: BackendTarget
+        do {
+            // Build verification can consume time too. Recheck at the actual
+            // rendezvous boundary before starting a Ping.
+            guard let verified = try direct.locate(beforePing: { try requireTime(DaveDirect.rendezvousSeconds) })
+            else { throw Self.unavailable }
+            target = verified
+        } catch {
+            close()
+            throw (error as? WorkerFailure) ?? Self.unavailable
+        }
         guard direct.state != .restart else { close(); throw Self.earlierUnknown }
         do {
             if session.binding?.lifetime.same(target.lifetime) != true {
                 close()
-                let owner = try session.bind(target)
-                do { try journal.prepare(owner.lifetime, allowConfirmed: true) }
-                catch { throw Self.earlierUnknown }
+                let owner: RuntimeTargetSession<DavePreferences, Snapshot>.Binding
+                do {
+                    owner = try session.bind(target)
+                    try journal.prepare(owner.lifetime, allowConfirmed: true)
+                } catch { throw notAdmitted(error) }
                 #if canImport(Darwin) && arch(arm64)
                 if !direct.isWarmReady {
                     guard let socketPath = direct.socketPath else { throw Self.unavailable }
@@ -256,7 +270,7 @@ final class DaveLive {
             try requireTime(DaveDirect.packetSeconds)
             let snapshot = try exchange(Packet())
             try session.observe(snapshot, for: owner, verifiedReady: true, retireConfirmed: true)
-            guard session.ready else { throw Self.earlierUnknown }
+            try requireReady(owner)
             try restoreSettings { try requireTime(DaveDirect.packetSeconds) }
             return reply(pid: target.lifetime.pid)
         } catch RecoveryFailure.unknown {
@@ -325,7 +339,13 @@ final class DaveLive {
             request = try session.begin(owner, method: command.rawValue, requestID: requestID, receiptKey: receiptKey)
         } catch {
             let failure = notAdmitted(error)
-            try saveSettings(previous) // As below, for a request that was not sent.
+            // A local rollback failure cannot erase evidence of an earlier
+            // unresolved game operation: preserve the original fence report.
+            do { try saveSettings(previous) }
+            catch {
+                if failure.code == "outcome_unknown" { throw failure }
+                throw error
+            }
             throw failure
         }
         do {
