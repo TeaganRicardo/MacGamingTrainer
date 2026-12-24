@@ -101,6 +101,7 @@ package struct TrainerSaveSnapshot: Identifiable, Equatable {
     let hot: Bool
     let path: String
     let valid: Bool
+    let newerSchemaVersion: String?
     let error: String
 
     init?(row: [String: Any]) { self.init(.legacy(row)) }
@@ -125,6 +126,7 @@ package struct TrainerSaveSnapshot: Identifiable, Equatable {
         self.hot = row.bool("hot") ?? false
         self.path = row.string("path") ?? ""
         self.valid = row.bool("valid") ?? false
+        self.newerSchemaVersion = row.string("newerSchemaVersion")
         self.error = row.string("error") ?? ""
     }
 
@@ -147,6 +149,13 @@ struct TrainerPendingRestore: Equatable {
     let stagedAt: String
     let indeterminate: Bool
     let canRetryWhileRunning: Bool
+    /// A later version queued it; only that version can apply or cancel it.
+    let newerSchemaVersion: String?
+    /// The record itself could not be read, so nothing else is known about it.
+    let unreadable: Bool
+    /// The restore is still queued, but its backup cannot be read or verified.
+    let backupUnavailable: Bool
+    var needsAttention: Bool { indeterminate || unreadable || backupUnavailable || newerSchemaVersion != nil }
 
     init?(row: [String: Any]) { self.init(.legacy(row)) }
 
@@ -159,7 +168,10 @@ struct TrainerPendingRestore: Equatable {
         self.snapshotID = row.string("snapshotId")
         self.preserveCurrent = row.bool("preserveCurrent")
         self.stagedAt = row.string("stagedAt") ?? ""
-        guard indeterminate || (snapshotID != nil && preserveCurrent != nil) else { return nil }
+        self.newerSchemaVersion = row.string("newerSchemaVersion")
+        self.unreadable = row.bool("unreadable") ?? false
+        self.backupUnavailable = row.bool("unavailable") ?? false
+        guard indeterminate || unreadable || newerSchemaVersion != nil || (snapshotID != nil && preserveCurrent != nil) else { return nil }
     }
 }
 
@@ -169,6 +181,7 @@ struct TrainerSaveRetention: Equatable {
     let overBudget: Bool
     let warning: String
     let policyValid: Bool
+    var writtenByNewerVersion: Bool { warning == "policy_newer" }
 
     init?(row: [String: Any]) { self.init(.legacy(row)) }
 
@@ -185,6 +198,23 @@ struct TrainerSaveRetention: Equatable {
     }
 }
 
+struct TrainerSaveLeftover: Identifiable, Equatable {
+    let name: String
+    let kind: String
+    let path: String
+    let storageBytes: Int?
+    var id: String { name }
+
+    init?(wire: BackendFields) {
+        let row = SaveObservationRow.wire(wire)
+        guard let name = row.string("name"), !name.isEmpty, let kind = row.string("kind") else { return nil }
+        self.name = name
+        self.kind = kind
+        path = row.string("path") ?? ""
+        storageBytes = row.integer("storageBytes")
+    }
+}
+
 struct TrainerSaveStorageUsage: Equatable {
     let snapshotCount: Int
     let snapshotBytes: Int
@@ -194,6 +224,8 @@ struct TrainerSaveStorageUsage: Equatable {
     let protectedBytes: Int
     let recoveryCount: Int
     let recoveryBytes: Int
+    let interruptedCount: Int
+    let interruptedBytes: Int
     let unknownSizes: Int
 
     init(row: [String: Any]) { self.init(.legacy(row)) }
@@ -209,6 +241,9 @@ struct TrainerSaveStorageUsage: Equatable {
         protectedBytes = row.integer("protectedBytes") ?? 0
         recoveryCount = row.integer("recoveryCount") ?? 0
         recoveryBytes = row.integer("recoveryBytes") ?? 0
+        interruptedCount = row.integer("interruptedCount") ?? 0
+        interruptedBytes = row.integer("interruptedBytes") ?? 0
         unknownSizes = (row.integer("unknownSnapshotSizes") ?? 0) + (row.integer("unknownRecoverySizes") ?? 0)
+            + (row.integer("unknownInterruptedSizes") ?? 0)
     }
 }

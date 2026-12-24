@@ -190,9 +190,7 @@ extension CoreSaveService {
         var root = parent.appendingPathComponent(".preparing-" + nonce, isDirectory: true)
         let published = parent.appendingPathComponent(".rollback-" + nonce, isDirectory: true)
         var marker: URL { root.appendingPathComponent("unresolved-targets.json") }
-        guard mkdir(root.path, 0o700) == 0 else { throw savePOSIXError() }
-        let owner = try SaveDirectory(root: root)
-        guard flock(owner.fd, LOCK_EX) == 0 else { throw savePOSIXError() }
+        let owner = try openCapture(root)
         defer { _ = flock(owner.fd, LOCK_UN) }
         var changes = [SaveChange]()
         var checkpoint: SaveSnapshot?
