@@ -124,6 +124,8 @@ final class BackendTransportTests: XCTestCase {
         if result != false { XCTFail("protocol mismatch completion must fail"); return }
         guard let mismatch = p.mismatches.first else { XCTFail("protocol mismatch failure missing"); return }
         if mismatch.code != "protocol_mismatch" { XCTFail("protocol mismatch identity changed"); return }
+        XCTAssertTrue(mismatch.outcomeUnknown, "a mismatch after business dispatch still has an unknown outcome")
+        XCTAssertNotNil(p.client.lastDispatchedRequestID, "business mismatch fixture must reach the business command")
         if mismatch.presentation.contains("99") || mismatch.presentation.contains("v6") {
             XCTFail("protocol version detail leaked into user presentation"); return
         }
@@ -269,7 +271,9 @@ final class BackendTransportTests: XCTestCase {
     func testInvalidGreetingNeverDispatchesQueuedBusinessCommands() async throws {
         let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
         for game in ["hello-empty", "hello-invalid-version", "hello-body-mismatch",
-                     "hello-wrong-module", "hello-null-game", "hello-blank-version", "hello-refused", "mismatch"] {
+                     "hello-wrong-module", "hello-null-game", "hello-blank-version", "hello-refused", "hello-envelope-mismatch",
+                     "hello-fraction-host-envelope", "hello-fraction-module-envelope", "hello-fraction-host-body",
+                     "hello-decimal-host-envelope", "hello-exponent-module-envelope", "hello-exponent-host-body"] {
             let probe = try Probe(worker: worker, game: game)
             var completions: [Bool] = []
             var starts: [String] = []
@@ -291,13 +295,16 @@ final class BackendTransportTests: XCTestCase {
     @MainActor
     func testInterruptedGreetingKeepsUnsentBusinessOutcomesKnown() async throws {
         let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
-        for game in ["hello-exit", "hello-malformed"] {
+        for game in ["hello-exit", "hello-malformed", "hello-duplicate-body-version",
+                     "hello-duplicate-envelope-version", "hello-timeout"] {
             let probe = try Probe(worker: worker, game: game)
             var failures: [BackendFailure] = []
             var started = false
             probe.client.send("mutation", operation: "mutation", started: { started = true },
                               failed: { failures.append($0) })
-            let completed = await transportWait(transportWaitBudget) { failures.count == 1 && !probe.terminations.isEmpty }
+            let completed = await transportWait(game == "hello-timeout" ? 9 : transportWaitBudget) {
+                failures.count == 1 && !probe.terminations.isEmpty
+            }
             await probe.stopAndWait()
             XCTAssertTrue(completed, game)
             XCTAssertFalse(started, game)

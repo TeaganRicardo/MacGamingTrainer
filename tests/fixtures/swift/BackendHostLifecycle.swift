@@ -60,9 +60,11 @@ private func checkReplyCallbacks(args: [String]) throws {
     }
     var events: [String] = []
     var snapshots = 0
+    var listStarted = false
     session.send(
         "core.save.list", params: ["receipt": vectors["success"]!],
         operation: "list", interaction: .observation,
+        started: { listStarted = true },
         reply: { reply in
             guard let save = reply.save else { fail("Core data did not reach the typed reply") }
             snapshots = save.snapshots?.count ?? 0
@@ -78,8 +80,14 @@ private func checkReplyCallbacks(args: [String]) throws {
             events.append("completion")
         }
     )
+    if !session.currentStatus.busy || session.currentStatus.blocksFollowingAction || listStarted
+        || session.currentStatus.operation.key != "list" {
+        fail("initial observation greeting changed its admission or reported execution")
+    }
     if !waitUntil(waitBudget, { events.count == 2 }) { fail("core callback did not complete") }
-    if events != ["reply", "completion"] { fail("reply/completion order changed: \(events)") }
+    if events != ["reply", "completion"] || !listStarted || session.currentStatus.busy {
+        fail("reply/completion order or greeting-to-execution transition changed: \(events)")
+    }
     if snapshots != 1 { fail("request-specific reply did not receive Core payload") }
     if !applied.isEmpty { fail("Core payload leaked into game applyPayload") }
 
@@ -280,7 +288,8 @@ private func checkSessionRecovery(args: [String]) throws {
         maxStdoutBufferBytes: 1_048_576,
         forceKillDelay: 0.10
     )
-    let session = TrainerBackendSession(client: BackendClient(process: backendProcess, maxQueueDepth: 1))
+    let backendClient = BackendClient(process: backendProcess, maxQueueDepth: 1)
+    let session = TrainerBackendSession(client: backendClient)
     var states: [TrainerBackendStatus] = []
     var payloadCommands: [String] = []
     var hostLogs: [String] = []
@@ -318,6 +327,80 @@ private func checkSessionRecovery(args: [String]) throws {
         backendLog: { backendLogs.append($0) }
     )
     if !session.currentStatus.backendAvailable { fail("backend not available after start") }
+
+    // A first barrier must reserve UI admission while the private greeting
+    // runs, without logging a fake request ID or uncertain write. A target
+    // observation retired during that greeting cancels the unsent action.
+    do {
+        let initialStates = states.count
+        var started = false
+        var done: Bool?
+        var failure: BackendFailure?
+        session.send("coalesced-before-greeting", operation: "initial barrier", operationArguments: ["owner"],
+                     coalesceKey: "startup-slot", started: { started = true }, failed: { failure = $0 }, completion: { done = $0 })
+        if !session.currentStatus.busy || !session.currentStatus.blocksFollowingAction
+            || session.currentStatus.operation.key != "initial barrier"
+            || session.currentStatus.operation.arguments != ["owner"]
+            || backendClient.lastDispatchedRequestID != nil || started {
+            fail("private greeting did not reserve the initial barrier without execution")
+        }
+        var replacedDone: Bool?
+        var replacedFailure: BackendFailure?
+        session.send("stale-before-greeting", operation: "replacement observation", interaction: .observation,
+                     coalesceKey: "startup-slot", started: { started = true },
+                     failed: { replacedFailure = $0 }, completion: { replacedDone = $0 })
+        if done != false || failure?.code != "backend_cancelled" || failure?.outcomeUnknown != false || started
+            || !session.currentStatus.busy || session.currentStatus.blocksFollowingAction
+            || session.currentStatus.operation.key != "replacement observation" {
+            fail("coalescing the unsent first command did not transfer pending admission")
+        }
+        session.invalidateTargetObservation()
+        if !waitUntil(waitBudget, { replacedDone != nil }) || replacedDone != false || started
+            || replacedFailure?.code != "backend_cancelled" || replacedFailure?.outcomeUnknown != false
+            || session.currentStatus.busy || session.currentStatus.blocksFollowingAction
+            || session.currentStatus.requiresTargetRestart || backendClient.lastDispatchedRequestID != nil
+            || !payloadCommands.isEmpty || !session.currentStatus.operation.key.isEmpty
+            || states.dropFirst(initialStates).contains(where: { $0.requiresTargetRestart }) {
+            fail("stale greeting admission did not drain as known-unsent work")
+        }
+    }
+
+    // Private hello mismatch, process loss/recovery and explicit stop all
+    // settle the unsent first barrier without inventing execution evidence.
+    for game in ["hello-empty", "hello-exit", "hello-stop"] {
+        let client = BackendClient(process: BackendProcess(
+            executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
+            argumentsPrefix: ["-u"], forceKillDelay: 0.10))
+        let fixture = TrainerBackendSession(client: client)
+        var history: [TrainerBackendStatus] = []
+        var applied = 0
+        try fixture.start(descriptor: GameModuleDescriptor(id: game, expectedHostProtocolVersion: 6,
+            expectedModuleProtocolVersion: 5), backendScriptURL: URL(fileURLWithPath: worker),
+            applyPayload: { _ in applied += 1 }, resetGameState: {}, log: { _ in })
+        fixture.observeStatus { _, status in history.append(status) }
+        var started = false
+        var failures: [BackendFailure] = []
+        var completions: [Bool] = []
+        fixture.send("initial-failure-mutation", operation: "initial barrier", started: { started = true },
+                     failed: { failures.append($0) }, completion: { completions.append($0) })
+        if !fixture.currentStatus.busy || !fixture.currentStatus.blocksFollowingAction
+            || client.lastDispatchedRequestID != nil {
+            fail("\(game): initial barrier was not pending")
+        }
+        if game == "hello-stop" { fixture.stop() }
+        let settled = waitUntil(waitBudget) {
+            completions.count == 1 && !fixture.currentStatus.busy
+                && (game == "hello-exit" ? fixture.currentStatus.notice == "host.backend.notice.recovered" : !client.isStarted)
+        }
+        if !settled || completions != [false] || failures.map(\.code) != ["backend_cancelled"]
+            || started || client.lastDispatchedRequestID != nil || applied != 0
+            || history.contains(where: { $0.requiresTargetRestart || $0.errorCode == "outcome_unknown" })
+            || (game == "hello-empty" && fixture.currentStatus.protocolCompatible) {
+            fail("\(game): private greeting leaked execution or failed to release admission")
+        }
+        fixture.stop()
+        if !waitUntil(waitBudget, { !client.isStarted }) { fail("\(game): fixture did not stop") }
+    }
 
     // Keep an unrelated script worker running. Neither a missing packaged helper
     // nor a missing manifest may redirect a selected module to that worker.
@@ -423,6 +506,10 @@ private func checkSessionRecovery(args: [String]) throws {
                      requiresTrustedTarget: false,
                      reply: { siblingReplies.append($0.gameID) },
                      completion: { siblingCompletions.append($0) })
+        if !sibling.currentStatus.busy || !sibling.currentStatus.blocksFollowingAction
+            || sibling.currentStatus.operation.key != "read sibling save" {
+            fail("initial sibling barrier did not block while greeting")
+        }
         let reading = scratch.appendingPathComponent("sibling-reading")
         if !waitUntil(waitBudget, { FileManager.default.fileExists(atPath: reading.path) }) {
             fail("sibling worker did not start its read")

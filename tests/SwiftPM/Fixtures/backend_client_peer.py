@@ -16,6 +16,9 @@ for raw in sys.stdin:
         if game == 'hello-malformed':
             print('not-json', flush=True)
             continue
+        if game == 'hello-timeout':
+            time.sleep(12)
+            continue
         greeting = {'backendVersion':'1.0', 'hostProtocolVersion':6,
                     'game':{'id':game, 'displayName':'Legacy peer'}, 'futureField':{'ignored':True}}
         if game == 'hello-empty':
@@ -35,12 +38,32 @@ for raw in sys.stdin:
                               'gameID':game, 'ok':False,
                               'error':{'code':'refused','presentation':'refused'}}), flush=True)
             continue
-        print(json.dumps({'type':'result', 'id':rid, 'protocolVersion':99 if game == 'mismatch' else 6,
-                          'moduleProtocolVersion':1, 'gameID':game, 'ok':True, 'result':greeting}), flush=True)
+        reply = json.dumps({'type':'result', 'id':rid, 'protocolVersion':99 if game == 'hello-envelope-mismatch' else 6,
+                            'moduleProtocolVersion':1, 'gameID':game, 'ok':True, 'result':greeting})
+        # Generate malformed spellings as raw text, not Python values: Python
+        # would round the same near-integers before JSON serialization.
+        version_vectors = {
+            'hello-fraction-host-envelope': ('"protocolVersion": 6', '"protocolVersion": 6.0000000000000001'),
+            'hello-fraction-module-envelope': ('"moduleProtocolVersion": 1', '"moduleProtocolVersion": 1.0000000000000001'),
+            'hello-fraction-host-body': ('"hostProtocolVersion": 6', '"hostProtocolVersion": 6.0000000000000001'),
+            'hello-decimal-host-envelope': ('"protocolVersion": 6', '"protocolVersion": 6.0'),
+            'hello-exponent-module-envelope': ('"moduleProtocolVersion": 1', '"moduleProtocolVersion": 1e0'),
+            'hello-exponent-host-body': ('"hostProtocolVersion": 6', '"hostProtocolVersion": 6e0'),
+            'hello-duplicate-body-version': ('"hostProtocolVersion": 6', '"hostProtocolVersion": 5, "hostProtocolVersion": 6'),
+            'hello-duplicate-envelope-version': ('"protocolVersion": 6', '"protocolVersion": 5, "protocolVersion": 6'),
+        }
+        if game in version_vectors:
+            before, after = version_vectors[game]
+            assert reply.count(before) == 1
+            reply = reply.replace(before, after)
+        print(reply, flush=True)
         continue
     assert greeted, 'business command preceded hello'
     assert game not in {'hello-empty','hello-invalid-version','hello-body-mismatch','hello-wrong-module',
-                        'hello-null-game','hello-blank-version','hello-refused','mismatch'}, 'sent command after rejected hello'
+                        'hello-null-game','hello-blank-version','hello-refused','hello-envelope-mismatch',
+                        'hello-fraction-host-envelope','hello-fraction-module-envelope','hello-fraction-host-body',
+                        'hello-decimal-host-envelope','hello-exponent-module-envelope','hello-exponent-host-body',
+                        'hello-duplicate-body-version','hello-duplicate-envelope-version','hello-timeout'}, 'sent command after rejected hello'
     if game == 'timeout':
         time.sleep(5)
         continue
