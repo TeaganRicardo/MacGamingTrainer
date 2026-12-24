@@ -114,7 +114,9 @@ struct Hades2Connection {
     }
 
     private func acquire(_ target: BackendTarget) throws -> Candidate {
-        let deadline = now().advanced(by: .seconds(SelectedWorkerCommand.connect.timeout))
+        // The Host's own deadline, less the time a reply needs, bounds every step.
+        var deadline = now().advanced(by: .seconds(SelectedWorkerCommand.connect.timeout))
+        if let requestDeadline = Hades2Mailbox.requestDeadline { deadline = min(deadline, requestDeadline) }
         let lost = WorkerFailure("disconnected", "hades2.error.notAttached")
         let restart = WorkerFailure("restart_required", "hades2.error.restartRequired")
         guard target.lifetime.pid > 0, peer.current()?.same(target.lifetime) == true, now() < deadline else { throw lost }
@@ -130,11 +132,17 @@ struct Hades2Connection {
         func requireCurrent() throws {
             guard current(), !enforceDeadline || now() < deadline else { throw lost }
         }
+        // Do not start a rendezvous exchange that could still be running at the deadline.
+        func requireExchange() throws {
+            try requireCurrent()
+            guard now().advanced(by: .seconds(MailboxEndpoint.exchangeSeconds)) < deadline else { throw lost }
+        }
         var acquired = false
         defer { if !acquired { session.detach() } }
         try requireCurrent()
         try journal.prepare(owner.lifetime, allowConfirmed: true)
         var warmReady = false
+        try requireExchange()
         if let warm = try peer.warmPing(until: deadline) {
             guard !warm.tainted else { throw restart }
             guard warm.status == MGT_RDV_OK, warm.value == owner.lifetime.pid else { throw lost }
@@ -157,12 +165,12 @@ struct Hades2Connection {
             }
 
             // A successful Core Ping has already authenticated its peer and image IDs.
-            try requireCurrent()
+            try requireExchange()
             guard let pong = try peer.ping(until: deadline) else { throw lost }
             guard !pong.tainted else { throw restart }
             guard pong.status == MGT_RDV_OK, pong.ready, pong.value == owner.lifetime.pid else { throw lost }
         }
-        try requireCurrent()
+        try requireExchange()
         let source = try peer.acquire(until: deadline, isCurrent: current)
         func requireLease() throws {
             try requireCurrent()
@@ -193,6 +201,8 @@ struct Hades2Connection {
             try requireLease()
             markSourceConnected()
             try requireLease()
+            // The connection is made. Each later command has its own budget.
+            enforceDeadline = false
             return (reader, reply)
         }
         acquired = true

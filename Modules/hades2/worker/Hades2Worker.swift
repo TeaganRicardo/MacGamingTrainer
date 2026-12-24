@@ -610,7 +610,10 @@ final class Hades2Worker: WorkerAdapter {
                 return publish(projectConnected(rawReply, owner: reader.latest.owner), full: false)
             } catch let failure as WorkerFailure {
                 if failure.code == "resident_generation_missing" { invalidateTimeWarpObservation(markDirty: true) }
-                if action == .setDesired && !reader.hasConnectionError {
+                // Only a definite refusal is an inline error of a saved setting. The
+                // Host must see an unknown result as a failure to stop further writes.
+                if action == .setDesired && !reader.hasConnectionError
+                    && !["outcome_unknown", "restart_required"].contains(failure.code) {
                     preferenceApplyError = failure.diagnostic ?? failure.presentation
                     let base = reader.lastRawState ?? Hades2Presence.waiting(reader.latest.owner)
                     var overlaid = profiles.overlay(onto: base, presence: presence, observing: reader.latest.owner,
@@ -618,7 +621,6 @@ final class Hades2Worker: WorkerAdapter {
                                                     preferenceApplyError: preferenceApplyError)
                     if failure.code == "waiting" { overlaid["status"] = "waiting" }
                     else if failure.code == "disconnected" { overlaid["status"] = "disconnected"; overlaid["connected"] = false }
-                    else if ["restart_required", "outcome_unknown"].contains(failure.code) { overlaid["status"] = "restart_required" }
                     return publish(WorkerReply(overlaid, target: ["kind": "process", "pid": pid]), full: false)
                 }
                 previous = nil
