@@ -187,6 +187,13 @@ package final class TrainerBackendSession {
     private var automaticRecoveryAttempts = 0
     private let maximumAutomaticRecoveryAttempts = 2
     private var terminationRequested = false
+    private struct LifecycleObservation {
+        let request: BackendLifecycleRequest
+        let event: (BackendLifecycleSignal) -> Void
+        let availability: (Bool?) -> Void
+        var lastSequence: UInt64 = 0
+    }
+    private var logLifecycle: LifecycleObservation?
     private var targetLifetimeID = UUID()
     private var activeRequestTargetLifetimeID: UUID?
     private var targetObservationID = UUID()
@@ -562,6 +569,63 @@ package final class TrainerBackendSession {
         lifecycleObservers.removeValue(forKey: id)
     }
 
+    /// The target generation is independent of ordinary result observation IDs:
+    /// reset events retire runtime observations without changing this subscription.
+    func configureLogLifecycle(running: Bool, pid: Int32?, event: @escaping (BackendLifecycleSignal) -> Void,
+                               availability: @escaping (Bool?) -> Void) {
+        logLifecycle = .init(request: .init(subscription: UUID(), running: running, pid: pid),
+                             event: event, availability: availability)
+        availability(nil)
+        if client.isRunning { sendLogLifecycleObservation() }
+    }
+
+    func stopLogLifecycle() {
+        // Retire both ends immediately, without a business request or resume.
+        logLifecycle = nil
+        if client.isRunning {
+            try? client.writeLifecycleObservation(.init(subscription: UUID(), running: false, pid: nil))
+        }
+    }
+
+    private func sendLogLifecycleObservation() {
+        guard let observation = logLifecycle, !terminationRequested else { return }
+        if client.supportsLifecycleEvents == false { observation.availability(false); return }
+        do { try client.writeLifecycleObservation(observation.request) }
+        catch {
+            configuration?.log("Failed to update private Worker lifecycle observation.")
+            observation.availability(false)
+        }
+    }
+
+    private func renewLogLifecycle() {
+        guard let previous = logLifecycle else { return }
+        logLifecycle = .init(request: .init(subscription: UUID(), running: previous.request.running, pid: previous.request.pid),
+                             event: previous.event, availability: previous.availability)
+        previous.availability(nil)
+        sendLogLifecycleObservation()
+    }
+
+    private func receiveLogLifecycle(_ message: BackendLifecycleEvent) {
+        guard !terminationRequested, var observer = logLifecycle,
+              observer.request.subscription == message.subscription,
+              message.sequence > observer.lastSequence else { return }
+        // The ordered pipe cannot legitimately skip a sequence. Never grant
+        // readiness if a preceding reset could have been dropped.
+        guard message.sequence == observer.lastSequence + 1 else {
+            client.rejectLifecycleSequence()
+            return
+        }
+        observer.lastSequence = message.sequence
+        logLifecycle = observer
+        switch message.signal {
+        case .observationAvailable: observer.availability(true)
+        case .observationUnavailable: observer.availability(false)
+        default:
+            guard observer.request.running else { return }
+            observer.event(message.signal)
+        }
+    }
+
     /// Only definitive target-lifetime evidence releases a runtime trust gate.
     /// A new worker, activation, or the same PID does not establish that evidence.
     func targetLifetimeChanged() {
@@ -901,6 +965,10 @@ package final class TrainerBackendSession {
                     $0.busy = false
                     $0.operation = TrainerTextToken(key: "")
                 }
+            },
+            onLifecycleEvent: { [weak self] event in self?.receiveLogLifecycle(event) },
+            onLifecycleCapability: { [weak self] supported in
+                if !supported { self?.logLifecycle?.availability(false) }
             }
         )
         #if MGT_DEVELOPMENT_WORKER
@@ -916,12 +984,18 @@ package final class TrainerBackendSession {
             $0.errorArguments = []
             if let recoveryNotice { $0.notice = recoveryNotice }
         }
+        renewLogLifecycle()
         recoverUnknownOutcome()
     }
 
     private func handleTermination(status exitStatus: Int32) {
         guard let configuration else { return }
         lifecycleID = UUID()
+        if let previous = logLifecycle {
+            logLifecycle = .init(request: .init(subscription: UUID(), running: previous.request.running, pid: previous.request.pid),
+                                 event: previous.event, availability: previous.availability)
+            previous.availability(nil)
+        }
         #if MGT_DEVELOPMENT_WORKER
         if replacingWorker {
             configuration.resetGameState()
@@ -1145,8 +1219,55 @@ extension TrainerBackendSession {
             $0.errorArguments = []
             $0.notice = "host.backend.notice.restarted"
         }
+        renewLogLifecycle()
         return ["build_seconds": built - started, "preflight_seconds": handingOff - built,
                 "handoff_seconds": retired - handingOff, "hello_seconds": greeted - retired]
     }
 }
 #endif
+
+
+/// A game presentation consumes the same lifecycle vocabulary regardless of
+/// whether an event comes from a built-in or future installed Worker.
+@MainActor
+package protocol TrainerLifecycleSource: AnyObject {
+    var canObserveLifecycle: Bool? { get }
+    var onEvent: ((BackendLifecycleSignal) -> Void)? { get set }
+    var onAvailability: ((Bool?) -> Void)? { get set }
+    func targetLifetimeChanged(running: Bool, pid: Int32?)
+    func start()
+    func stop()
+}
+
+@MainActor
+package final class TrainerWorkerLifecycleSource: TrainerLifecycleSource {
+    private let session: TrainerBackendSession
+    private var target: (running: Bool, pid: Int32?)?
+    package private(set) var canObserveLifecycle: Bool?
+    package var onEvent: ((BackendLifecycleSignal) -> Void)?
+    package var onAvailability: ((Bool?) -> Void)?
+
+    package init(session: TrainerBackendSession) { self.session = session }
+
+    package func targetLifetimeChanged(running: Bool, pid: Int32?) {
+        target = (running, pid)
+        session.configureLogLifecycle(running: running, pid: pid,
+            event: { [weak self] event in self?.onEvent?(event) },
+            availability: { [weak self] available in
+                self?.canObserveLifecycle = available
+                self?.onAvailability?(available)
+            })
+    }
+
+    package func start() {
+        if let target, canObserveLifecycle == false {
+            targetLifetimeChanged(running: target.running, pid: target.pid)
+        } else if target == nil { targetLifetimeChanged(running: false, pid: nil) }
+    }
+
+    package func stop() {
+        target = nil
+        session.stopLogLifecycle()
+        canObserveLifecycle = nil
+    }
+}

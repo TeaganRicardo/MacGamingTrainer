@@ -26,6 +26,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
+from worker_lifecycle_contract import check_worker_lifecycle  # noqa: E402
 from swiftpm_worker_build import build_swiftpm_worker  # noqa: E402
 from build_module_native import build_process_time_warp  # noqa: E402
 from macho_uuid import MH_DYLIB, macho_slice_uuid  # noqa: E402
@@ -438,6 +439,7 @@ class TargetAppRun:
 
 
 def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+    check_worker_lifecycle(Path(cfg["worker"]), Path(cfg["manifest"]), "hades2", root)
     home = Path(str(cfg["home"]))
     app_bundle = Path(str(cfg["app_bundle"]))
     exe_path = Path(str(cfg["exe_path"]))

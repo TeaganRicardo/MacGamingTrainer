@@ -1,5 +1,13 @@
 import Foundation
 
+/// One optional game-owned observer per Worker process. Its only output is a
+/// finite lifecycle signal; log contents and paths never enter the JSONL wire.
+protocol WorkerLifecycleObserver: AnyObject {
+    func observe(_ request: BackendLifecycleRequest) -> Bool
+    func stop()
+}
+
+
 /// The worker is built with one module. Game payloads do not enter the Host ABI.
 protocol WorkerAdapter: AnyObject {
     init(dataDirectory: URL) throws
@@ -7,6 +15,7 @@ protocol WorkerAdapter: AnyObject {
     func stateForError() -> WorkerErrorObservation?
     func replyReplayed()
     func close()
+    func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)?
     /// A worker may start a copy of itself for one bounded task. Returns the exit status.
     static func helper(_ mode: String) -> Int32
     /// Settle the outcome a lost worker left unknown for `requestID` from the
@@ -16,6 +25,7 @@ protocol WorkerAdapter: AnyObject {
 }
 
 extension WorkerAdapter {
+    func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? { nil }
     func stateForError() -> WorkerErrorObservation? { nil }
     func replyReplayed() {}
     func recoverOutcome(requestID: String) throws -> Bool { false }

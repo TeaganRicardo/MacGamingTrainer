@@ -30,7 +30,7 @@ enum ForceEnableRerollsJourney {
         let model = makeFixtureModel(Hades2GameModule.self, session: session,
             logSink: TrainerLogSink(url: temporary.appendingPathComponent("log")),
             backendScriptURL: worker) {
-            Hades2TrainerModel(services: $0, runLogDirectoryURL: temporary.appendingPathComponent("no-real-game-log"),
+            Hades2TrainerModel(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
 

@@ -1080,6 +1080,50 @@ private func checkOutcomeRecoveryUnsupported(args: [String]) throws {
     print("backend_outcome_recovery_unsupported_ok")
 }
 
+@MainActor
+private func checkLifecycleEvents(args: [String]) throws {
+    let client = BackendClient(process: BackendProcess(executableURL: URL(fileURLWithPath: args[1]),
+        argumentsPrefix: ["-u"], forceKillDelay: 0.1))
+    let session = TrainerBackendSession(client: client)
+    let source = TrainerWorkerLifecycleSource(session: session)
+    var signals: [BackendLifecycleSignal] = []
+    var applied: [[String: Any]] = []
+    var oldSignalWhileBusy = false
+    var newSignalWhileBusy = false
+    source.onEvent = { signal in
+        signals.append(signal)
+        if signal == .roomLoaded { oldSignalWhileBusy = session.currentStatus.busy }
+        if signal == .runtimeReady { newSignalWhileBusy = session.currentStatus.busy }
+    }
+    source.targetLifetimeChanged(running: true, pid: 42)
+    try session.start(descriptor: GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6,
+        expectedModuleProtocolVersion: 5), backendScriptURL: URL(fileURLWithPath: args[2]),
+        applyPayload: { applied.append($0) }, resetGameState: {}, log: { _ in })
+    var heldDone: Bool?
+    session.send("held", operation: "held", requiresTrustedTarget: false, completion: { heldDone = $0 })
+    guard waitUntil(waitBudget, { signals == [.runtimeReset, .roomLoaded] }),
+          oldSignalWhileBusy, source.canObserveLifecycle == true, heldDone == nil else {
+        fail("initial asynchronous lifecycle did not preserve the outstanding receipt")
+    }
+    // The new private record must be written while the serial business
+    // request still owns the only reply slot, and old token events are stale.
+    source.targetLifetimeChanged(running: true, pid: 43)
+    guard waitUntil(waitBudget, { heldDone != nil }), heldDone == true,
+          signals == [.runtimeReset, .roomLoaded, .runtimeReset, .runtimeReady],
+          newSignalWhileBusy, source.canObserveLifecycle == true,
+          applied.count == 1, applied[0]["business"] as? Bool == true else {
+        fail("stale/duplicate lifecycle hint settled a receipt or crossed target ownership: \(signals)")
+    }
+    var gapDone: Bool?
+    session.send("gap", operation: "gap", requiresTrustedTarget: false, completion: { gapDone = $0 })
+    guard waitUntil(waitBudget, { gapDone != nil }), gapDone == false,
+          signals.count == 4, applied.count == 1 else { fail("discontinuous lifecycle sequence granted readiness") }
+    source.stop()
+    session.stop()
+    _ = waitUntil(waitBudget, { !session.isStarted })
+    print("backend_lifecycle_event_admission_ok")
+}
+
 @main
 struct BackendHostLifecycle {
     @MainActor
@@ -1106,6 +1150,8 @@ struct BackendHostLifecycle {
             }
         case "reply":
             try checkReplyCallbacks(args: args)
+        case "lifecycle-events":
+            try checkLifecycleEvents(args: args)
         case "session":
             try checkSessionRecovery(args: args)
         case "outcome":

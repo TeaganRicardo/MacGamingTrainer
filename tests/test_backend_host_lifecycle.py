@@ -154,6 +154,46 @@ for raw in sys.stdin:
 '''
 
 
+LIFECYCLE_WORKER = r'''
+import json, os, sys, time
+from pathlib import Path
+sideband = Path(os.environ['MGT_JSONL_SESSION_V1']) / 'lifecycle-v1.json'
+identity = dict(protocolVersion=6, moduleProtocolVersion=5, gameID='test')
+def emit(row):
+    print(json.dumps(row), flush=True)
+def event(ticket, seq, signal):
+    emit(dict(type='lifecycle', subscription=ticket, sequence=seq, signal=signal, **identity))
+def reply(req, body):
+    emit(dict(type='result', id=req['id'], ok=True, result=body, **identity))
+for raw in sys.stdin:
+    req=json.loads(raw)
+    command=req['command']
+    if command == 'hello':
+        first=json.loads(sideband.read_bytes())['subscription']
+        reply(req, dict(backendVersion='fixture', hostProtocolVersion=6, game={'id':'test'}, lifecycleEventsVersion=1))
+        event(first, 1, 'observationAvailable')
+        event(first, 2, 'runtimeReset')
+    elif command == 'held':
+        event(first, 3, 'roomLoaded')
+        deadline=time.monotonic()+4
+        while time.monotonic()<deadline:
+            new=json.loads(sideband.read_bytes())['subscription']
+            if new != first: break
+            time.sleep(0.005)
+        else: raise AssertionError('target sideband waited for the outstanding business reply')
+        event(first, 4, 'bootReady') # Retired target, never admitted.
+        event(new, 1, 'observationAvailable')
+        event(new, 2, 'runtimeReset')
+        event(new, 2, 'runtimeReady') # Duplicate sequence, never admitted.
+        event(new, 3, 'runtimeReady')
+        reply(req, {'business': True})
+    elif command == 'gap':
+        event(new, 5, 'bootReady') # Skipped a possible reset.
+        reply(req, {'business': False})
+    else: raise AssertionError(command)
+'''
+
+
 class BackendHostLifecycle(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -194,6 +234,12 @@ class BackendHostLifecycle(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn(expected, proc.stdout)
+
+    def test_lifecycle_event_admission(self):
+        with tempfile.TemporaryDirectory(prefix="mgt-lifecycle-admission-") as root:
+            worker = Path(root) / "worker.py"
+            worker.write_text(LIFECYCLE_WORKER, encoding="utf-8")
+            self.run_case(["lifecycle-events", self.python, worker], "backend_lifecycle_event_admission_ok")
 
     def test_target_ownership_across_hosts(self):
         with tempfile.TemporaryDirectory(prefix="mgt-host-lease-") as directory:

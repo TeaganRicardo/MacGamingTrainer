@@ -97,8 +97,9 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             try handle.write(contentsOf: Data((line + "\n").utf8))
             try handle.close()
         }
+        let fixtureLifecycle = FixtureHadesLifecycle(directory: runLogFolder)
         func makeModel(_ services: TrainerModuleServices) -> HadesModel {
-            HadesModel(services: services, defaults: defaults as InMemoryDefaults, runLogDirectoryURL: runLogFolder,
+            HadesModel(services: services, defaults: defaults as InMemoryDefaults, lifecycleSource: fixtureLifecycle,
                               hotkeyFeedback: { resetFeedback.append($0) })
         }
         // The reset journey drives the production Context's freshness gate,
@@ -179,6 +180,26 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             }
             check(connectCount() == 0 && !model.canMutate, "launch alone issued Connect or authorized a Hero")
             check(model.primaryConnectionAction == nil, "a normal launch should retain the Host action")
+
+            // A ready event received while another receipt is held must not
+            // survive retirement of its Worker subscription. Renewing the
+            // target channel preserves the pending attach intent only.
+            try modifyState { $0["holdRuntimeReply"] = "status" }
+            model.refreshFromHost()
+            wait("held observation before lifecycle retirement") { FileManager.default.fileExists(atPath: captured.path) }
+            let precedingSignals = fixtureLifecycle.signals.count
+            try appendRunLog(readiness)
+            wait("old Worker supplied readiness while blocked") {
+                fixtureLifecycle.signals.dropFirst(precedingSignals).contains(.mainMenu) && model.busy
+            }
+            fixtureLifecycle.onAvailability?(nil)
+            try modifyState { $0["holdRuntimeReply"] = nil }
+            try Data().write(to: release)
+            wait("held observation completed after subscription retirement") { !model.busy }
+            pump(0.1)
+            check(connectCount() == 0 && !model.connected, "retired Worker readiness issued Connect")
+            try FileManager.default.removeItem(at: captured)
+            try FileManager.default.removeItem(at: release)
 
             try modifyState {
                 $0["pid"] = 42

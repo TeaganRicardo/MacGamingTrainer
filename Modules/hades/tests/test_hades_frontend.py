@@ -638,6 +638,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
         games=("hades",),
         harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
+            ROOT / "Sources/Backend/State/BackendLogTail.swift",
+            ROOT / "Modules/hades/worker/HadesRunLogWatcher.swift",
+            ROOT / "Modules/hades/tests/fixtures/FixtureHadesLifecycle.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             ROOT / "tests/fixtures/swift/SpeedFeedbackFixture.swift",

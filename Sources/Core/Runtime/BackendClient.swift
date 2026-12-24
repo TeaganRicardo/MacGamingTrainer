@@ -104,6 +104,7 @@ final class BackendClient {
     private var deliveringReply = false
     private var terminalFailureReported = false
     private var greetingVerified = false
+    private var lifecycleEventsVersion: Int?
     private var greetingActivityPending = false
     private var stderrTail = ""
     private var scopedStderrLine = ""
@@ -112,6 +113,8 @@ final class BackendClient {
     private var onRequestStarted: ((TrainerTextToken, Bool) -> Void)?
     private var onGreetingDrained: (() -> Void)?
     private var onReply: ((inout BackendReply) -> Void)?
+    private var onLifecycleEvent: ((BackendLifecycleEvent) -> Void)?
+    private var onLifecycleCapability: ((Bool) -> Void)?
     private var onProtocolMismatch: ((BackendFailure) -> Void)?
     private var onStderr: ((String) -> Void)?
     private var onScopedStderr: ((String, String?) -> Void)?
@@ -130,6 +133,7 @@ final class BackendClient {
     var canHandOff: Bool { !hasInFlightRequest && queue.isEmpty && !deliveringReply }
     #endif
     var hasInFlightRequest: Bool { current != nil }
+    var supportsLifecycleEvents: Bool? { greetingVerified ? lifecycleEventsVersion == 1 : nil }
     var queuedRequestCount: Int { queue.count }
 
     func start(
@@ -143,7 +147,9 @@ final class BackendClient {
         onTermination: @escaping (Int32, String) -> Void,
         onClientError: @escaping (BackendFailure, Bool) -> Void,
         onScopedStderr: ((String, String?) -> Void)? = nil,
-        onGreetingDrained: (() -> Void)? = nil
+        onGreetingDrained: (() -> Void)? = nil,
+        onLifecycleEvent: ((BackendLifecycleEvent) -> Void)? = nil,
+        onLifecycleCapability: ((Bool) -> Void)? = nil
     ) throws {
         guard !process.isStarted else { return }
         self.expectation = expectation
@@ -153,6 +159,8 @@ final class BackendClient {
         self.onStderr = onStderr
         self.onScopedStderr = onScopedStderr
         self.onGreetingDrained = onGreetingDrained
+        self.onLifecycleEvent = onLifecycleEvent
+        self.onLifecycleCapability = onLifecycleCapability
         scopedStderrLine = ""
         lastDispatchedRequestID = nil
         self.onLog = onLog
@@ -162,6 +170,7 @@ final class BackendClient {
         deliveringReply = false
         terminalFailureReported = false
         greetingVerified = false
+        lifecycleEventsVersion = nil
         greetingActivityPending = false
         cancelCurrentTimeout()
         current = nil
@@ -176,6 +185,10 @@ final class BackendClient {
             onTermination: { [weak self] status in self?.terminated(status) },
             onProfile: { [weak self] record in self?.onLog?(record) }
         )
+    }
+
+    func writeLifecycleObservation(_ request: BackendLifecycleRequest) throws {
+        try process.writeLifecycleObservation(request)
     }
 
     func flushStderr() {
@@ -404,7 +417,20 @@ final class BackendClient {
             && matches(body, "hostProtocolVersion", expectation.hostProtocolVersion)
     }
 
+    func rejectLifecycleSequence() {
+        protocolViolation("Worker lifecycle event sequence is discontinuous.")
+    }
+
     private func receive(_ received: BackendProcess.Received) {
+        if received.isLifecycle {
+            guard !terminalFailureReported, greetingVerified, lifecycleEventsVersion == 1,
+                  let expectation, let event = received.lifecycle, event.matches(expectation) else {
+                protocolViolation("Invalid Worker lifecycle event.")
+                return
+            }
+            onLifecycleEvent?(event)
+            return
+        }
         guard let envelope = received.envelope, let id = envelope.id else {
             protocolViolation("Backend result is missing a request ID.")
             return
@@ -504,6 +530,8 @@ final class BackendClient {
                 return
             }
             greetingVerified = true
+            lifecycleEventsVersion = reply.hello?.lifecycleEventsVersion
+            onLifecycleCapability?(lifecycleEventsVersion == 1)
         }
         cancelCurrentTimeout()
         current = nil

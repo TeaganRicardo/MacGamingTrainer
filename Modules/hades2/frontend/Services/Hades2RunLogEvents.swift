@@ -2,10 +2,11 @@ import Foundation
 import TrainerCore
 
 extension Hades2TrainerModel {
-    func handleRunLogEvent(_ event: Hades2RunLogEvent) {
+    func handleRunLogEvent(_ event: BackendLifecycleSignal) {
         guard !exiting, !terminationRequestedFromHost else { return }
         let runtimeEventName: String
         switch event {
+        case .initialMenu, .initialLoading, .bootReady, .roomTransitionStarted, .roomLoaded, .observationAvailable, .observationUnavailable: return
         case .mainMenu:
             runtimeEventName = "main_menu"
         case .runtimeReset:
@@ -15,6 +16,7 @@ extension Hades2TrainerModel {
         }
         appendLog("runtime event=\(runtimeEventName)", source: "RUNTIME")
         switch event {
+        case .initialMenu, .initialLoading, .bootReady, .roomTransitionStarted, .roomLoaded, .observationAvailable, .observationUnavailable: return
         case .mainMenu, .runtimeReset:
             // The native log watcher still owns generation evidence while
             // detached, so stale readiness cannot leak into a newer launch.

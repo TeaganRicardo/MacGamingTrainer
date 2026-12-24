@@ -55,7 +55,7 @@ final class HadesModel: TrainerHostModel {
     let profileSection = HadesProfileSection()
 
     let services: TrainerModuleServices
-    private let runLogDirectoryURL: URL?
+    @ObservationIgnored private let runLogWatcher: any TrainerLifecycleSource
     private let runLogSettleInterval: TimeInterval
     let playHotkeyFeedback: (TrainerHotkeyFeedback) -> Void
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
@@ -70,9 +70,6 @@ final class HadesModel: TrainerHostModel {
     private var terminationRequestedFromHost = false { didSet { projectRequests() } }
     @ObservationIgnored private var terminationTargetObservation: TrainerTargetObservation?
     @ObservationIgnored private var backendRestartGeneration: UInt64 = 0
-    @ObservationIgnored private lazy var runLogWatcher = HadesRunLogWatcher(directoryURL: runLogDirectoryURL) { [weak self] event in
-        self?.handleRunLogEvent(event)
-    }
     @ObservationIgnored private lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] failure in
         if self?.management.shortcutRegistrationFailure != failure { self?.management.shortcutRegistrationFailure = failure }
     }) { [weak self] action in self?.performShortcut(action) }
@@ -94,7 +91,7 @@ final class HadesModel: TrainerHostModel {
     init(
         services: TrainerModuleServices,
         defaults: UserDefaults = .standard,
-        runLogDirectoryURL: URL? = nil,
+        lifecycleSource: (any TrainerLifecycleSource)? = nil,
         runLogSettleInterval: TimeInterval = 0.2,
         hotkeyFeedback: @escaping (TrainerHotkeyFeedback) -> Void = TrainerHotkeyFeedbackPlayer.play
     ) {
@@ -104,10 +101,26 @@ final class HadesModel: TrainerHostModel {
         self.busy = status.busy
         self.blocksFollowingAction = status.blocksFollowingAction
         self.backendAccess = BackendAccess(status)
-        self.runLogDirectoryURL = runLogDirectoryURL
+        self.runLogWatcher = lifecycleSource ?? TrainerWorkerLifecycleSource(session: services.session)
         self.runLogSettleInterval = runLogSettleInterval
         self.playHotkeyFeedback = hotkeyFeedback
         self.management = HadesManagementState(defaults: defaults)
+        self.runLogWatcher.onEvent = { [weak self] event in self?.handleRunLogEvent(event) }
+        self.runLogWatcher.onAvailability = { [weak self] available in
+            // While the Worker negotiates observation, retain the launch
+            // intent. If no log can be observed, preserve normal Connect.
+            guard let self else { return }
+            if available == nil {
+                // A Worker/target subscription retired; readiness from the
+                // previous channel cannot authorize an attach after recovery.
+                // Retain the one-shot launch intent, not its old proof.
+                self.launchAttachGate.observeRuntimeReset()
+                self.pendingRunReadySignal = false
+                self.cancelPendingRunLogSettle()
+            } else if available == false, self.launchAttachGate.isPending {
+                self.recordLaunchReadiness()
+            }
+        }
         projectRequests()
         switch HadesResourceDefinition.shipped {
         case .success(let definitions):
@@ -169,7 +182,7 @@ final class HadesModel: TrainerHostModel {
         case .automatic(let targetJustLaunched):
             if launchAttachGate.deferUntilReady(
                 targetJustLaunched: targetJustLaunched,
-                canObserveLifecycle: runLogWatcher.canObserveLifecycle
+                canObserveLifecycle: runLogWatcher.canObserveLifecycle != false
             ) {
                 runLogWatcher.start()
                 status = "waiting"
@@ -250,9 +263,7 @@ final class HadesModel: TrainerHostModel {
         cancelPendingRunLogSettle()
         retiredScene = nil
         activeOwnerRead = nil
-        if let initial = runLogWatcher.targetLifetimeChanged(running: observation.isRunning) {
-            retiredScene = RetiredScene(scene: initial == .mainMenu ? "main_menu" : "loading")
-        }
+        runLogWatcher.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
     }
     func beginTerminationFromHost() {
         guard !terminationRequestedFromHost else { return }
@@ -273,9 +284,14 @@ final class HadesModel: TrainerHostModel {
         runLogSettleWorkItem = nil
     }
 
-    private func handleRunLogEvent(_ event: HadesRunLogEvent) {
+    private func handleRunLogEvent(_ event: BackendLifecycleSignal) {
         guard !exiting, !terminationRequestedFromHost else { return }
         switch event {
+        case .initialMenu, .initialLoading:
+            // Existing-game startup recovers unfinished scene only. A saved
+            // log line never grants a new launch or runtime owner.
+            retiredScene = RetiredScene(scene: event == .initialMenu ? "main_menu" : "loading")
+        case .runtimeReady, .observationAvailable, .observationUnavailable: return
         case .bootReady:
             recordLaunchReadiness()
         case .mainMenu, .runtimeReset, .roomTransitionStarted:

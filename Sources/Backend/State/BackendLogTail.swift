@@ -1,10 +1,11 @@
+#if canImport(Darwin)
 import CryptoKit
 import Darwin
 import Foundation
 
 /// Shared event-driven `O_EVTONLY` directory/file log tailer for observing
 /// target lifecycle events without process polling.
-package final class TrainerFileLogWatcher<Event: Sendable> {
+final class BackendLogTail<Event: Sendable> {
     private struct FileMetadata {
         let identity: UInt64?
         let size: UInt64
@@ -32,7 +33,12 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
     private let resetParser: () -> Void
     private let onEvent: (Event) -> Void
 
-    private var deliveryEpoch = UUID()
+    private let deliveryEpochLock = NSLock()
+    private var deliveryEpochValue = UUID()
+    private var deliveryEpoch: UUID {
+        get { deliveryEpochLock.lock(); defer { deliveryEpochLock.unlock() }; return deliveryEpochValue }
+        set { deliveryEpochLock.lock(); defer { deliveryEpochLock.unlock() }; deliveryEpochValue = newValue }
+    }
     private var sourceEpoch = UUID()
     private var directorySourceID = UUID()
     private var fileSourceID = UUID()
@@ -40,6 +46,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
     private var directorySource: DispatchSourceFileSystemObject?
     private var fileSource: DispatchSourceFileSystemObject?
     private var waitingForTarget = false
+    private var targetRunning: Bool?
     private var idleCursor: Cursor?
     private var fileIdentity: UInt64?
     private var offset: UInt64 = 0
@@ -47,7 +54,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
     private var cursorHasher = SHA256()
     private var lineBuffer = Data()
 
-    package init(
+    init(
         queueLabel: String,
         directoryURL: URL,
         logFileName: String,
@@ -78,11 +85,14 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         }
     }
 
-    package var canObserveLifecycle: Bool {
-        FileManager.default.fileExists(atPath: directoryURL.path)
+    var canObserveLifecycle: Bool {
+        queue.sync {
+            if targetRunning == true { return directorySource != nil || fileSource != nil }
+            return FileManager.default.fileExists(atPath: directoryURL.path)
+        }
     }
 
-    package func start() {
+    func start() {
         let epoch = deliveryEpoch
         queue.async { [weak self] in
             guard let self else { return }
@@ -91,16 +101,19 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         }
     }
 
-    package func stop() {
+    func stop() {
         deliveryEpoch = UUID()
         queue.async { [weak self] in self?.stopLocked() }
     }
 
     /// Host process replacement retires queued delivery before a new cursor is installed.
-    package func targetLifetimeChanged(running: Bool) {
+    @discardableResult
+    func targetLifetimeChanged(running: Bool, seedCurrentPID: Int32? = nil,
+                               seedFinalEvents: (() -> [Event])? = nil) -> [Event] {
         deliveryEpoch = UUID()
         let epoch = deliveryEpoch
-        queue.sync {
+        return queue.sync {
+            targetRunning = running
             let wasObserving = directorySource != nil || fileSource != nil
             let previousIdentity = fileIdentity
             let previousOffset = offset
@@ -122,12 +135,39 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
                 }
                 let catchUp = catchUpOnTargetStart && (waitingForTarget || changedWhileObserved)
                 waitingForTarget = false
+                // A late subscription can land between a reset and its ready
+                // line. Restore the live parser AND its byte cursor from the
+                // very same proven process-lifetime snapshot. Do not replay
+                // historical events through the asynchronous delivery path.
+                if let pid = seedCurrentPID, let snapshot = Self.currentLifetimeSnapshot(url: logURL, pid: pid),
+                   let current = metadata(), current.identity == snapshot.identity,
+                   current.size >= UInt64(snapshot.data.count) {
+                    var hash = SHA256(); hash.update(data: snapshot.data)
+                    let position = UInt64(snapshot.data.count)
+                    if digest(at: position) == digest(of: hash), let fingerprint = fingerprint(at: position) {
+                        fileIdentity = current.identity
+                        offset = position
+                        cursorFingerprint = fingerprint
+                        cursorHasher = hash
+                        let historical = parseCompleteLines(snapshot.data)
+                        installDirectorySourceLocked()
+                        // The file may already contain a newer reset after our
+                        // verified snapshot. Fold that synchronous catch-up
+                        // into the same seed, never publish superseded readiness
+                        // ahead of a reset we have already parsed.
+                        installFileSourceLocked(readExisting: true, suppressExistingDelivery: true)
+                        idleCursor = nil
+                        guard fileIdentity == snapshot.identity, digest(at: position) == digest(of: hash) else { return [] }
+                        return seedFinalEvents?() ?? historical
+                    }
+                }
                 startLocked(catchUp: catchUp)
                 idleCursor = nil
             } else if catchUpOnTargetStart {
                 waitingForTarget = true
                 idleCursor = cursorAtEnd()
             }
+            return []
         }
     }
 
@@ -202,7 +242,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         next.resume()
     }
 
-    private func installFileSourceLocked(readExisting: Bool) {
+    private func installFileSourceLocked(readExisting: Bool, suppressExistingDelivery: Bool = false) {
         guard fileSource == nil, let metadata = metadata() else { return }
 
         var shouldReadExisting = readExisting
@@ -265,7 +305,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         next.resume()
 
         if shouldReadExisting {
-            readNewContentLocked()
+            readNewContentLocked(deliverEvents: !suppressExistingDelivery)
         }
     }
 
@@ -380,7 +420,7 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         cursorFingerprint = fingerprint(at: offset)
     }
 
-    private func readNewContentLocked() {
+    private func readNewContentLocked(deliverEvents: Bool = true) {
         guard let metadata = metadata() else { return }
         if fileIdentity != metadata.identity || metadata.size < offset {
             fileIdentity = metadata.identity
@@ -410,13 +450,85 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
             if catchUpOnTargetStart { cursorHasher.update(data: data) }
             offset += UInt64(data.count)
             cursorFingerprint = fingerprint(at: offset)
-            consumeLines(data)
+            if deliverEvents { consumeLines(data) }
+            else { _ = parseCompleteLines(data) }
         } catch {
             return
         }
     }
 
-    private func consumeLines(_ data: Data) {
+    /// Inspect complete historical lines newest-first for a conservative
+    /// startup scene. All log file IO remains in the reusable backend tailer.
+    static func newestCompleteLines(url: URL, visit: (String) -> Bool) {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              var end = data.lastIndex(of: 10) else { return }
+        let lower = max(data.startIndex, end - 2 * 1024 * 1024)
+        while end > lower {
+            let delimiter = data[lower..<end].lastIndex(of: 10)
+            // The boundary may be inside an older line; do not parse it.
+            guard delimiter != nil || lower == data.startIndex else { return }
+            let start = delimiter.map { $0 + 1 } ?? lower
+            guard visit(String(decoding: data[start..<end], as: UTF8.self)), start > lower else { return }
+            end = start - 1
+        }
+    }
+
+    /// The first Worker may start only after a target's launch. Its latest
+    /// complete log lines are usable as readiness evidence only when the log
+    /// was created during the same kernel process lifetime. An old, appended,
+    /// truncated or unverified file is never a launch receipt. Bound this
+    /// recovery read; the live tailer retains its ordinary cursor afterwards.
+    private struct LifetimeSnapshot {
+        let identity: UInt64?
+        let data: Data
+    }
+
+    private static func currentLifetimeSnapshot(url: URL, pid: Int32) -> LifetimeSnapshot? {
+        guard pid > 0 else { return nil }
+        func processStart() -> Date? {
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout.size(ofValue: info))
+            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+            return Date(timeIntervalSince1970: TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1_000_000)
+        }
+        func prefix(_ size: Int) -> Data? {
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+            defer { try? handle.close() }
+            var data = Data()
+            do {
+                while data.count < size {
+                    guard let chunk = try handle.read(upToCount: size - data.count), !chunk.isEmpty else { return nil }
+                    data.append(chunk)
+                }
+                return data
+            } catch { return nil }
+        }
+        guard let start = processStart(), let before = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let birth = before[.creationDate] as? Date, birth >= start,
+              let size = (before[.size] as? NSNumber)?.uint64Value, size <= 2 * 1024 * 1024,
+              let identity = (before[.systemFileNumber] as? NSNumber)?.uint64Value,
+              let data = prefix(Int(size)),
+              let after = try? FileManager.default.attributesOfItem(atPath: url.path),
+              (after[.systemFileNumber] as? NSNumber)?.uint64Value == identity,
+              (after[.size] as? NSNumber)?.uint64Value ?? 0 >= size,
+              processStart() == start else { return nil }
+        if (before[.size] as? NSNumber) != (after[.size] as? NSNumber)
+            || (before[.modificationDate] as? Date) != (after[.modificationDate] as? Date) {
+            guard prefix(Int(size)) == data,
+                  let checked = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  (checked[.systemFileNumber] as? NSNumber)?.uint64Value == identity,
+                  processStart() == start else { return nil }
+        }
+        return LifetimeSnapshot(identity: identity, data: data)
+    }
+
+    static func currentLifetimeLines(url: URL, pid: Int32?) -> [String]? {
+        guard let pid, let data = currentLifetimeSnapshot(url: url, pid: pid)?.data,
+              let end = data.lastIndex(of: 10) else { return nil }
+        return String(decoding: data[...end], as: UTF8.self).split(separator: "\n").map(String.init)
+    }
+
+    private func parseCompleteLines(_ data: Data) -> [Event] {
         lineBuffer.append(data)
         var events: [Event] = []
         while let newline = lineBuffer.firstIndex(of: 0x0A) {
@@ -426,6 +538,11 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
                 events.append(event)
             }
         }
+        return events
+    }
+
+    private func consumeLines(_ data: Data) {
+        let events = parseCompleteLines(data)
         guard !events.isEmpty else { return }
         let epoch = sourceEpoch
         deliver { [weak self] in
@@ -437,3 +554,4 @@ package final class TrainerFileLogWatcher<Event: Sendable> {
         }
     }
 }
+#endif

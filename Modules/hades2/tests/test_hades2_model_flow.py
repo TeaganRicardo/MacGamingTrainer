@@ -376,6 +376,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-live-trait-model-flow-") as td:
         games=("hades2",),
         harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
+            ROOT / "Sources/Backend/State/BackendLogTail.swift",
+            ROOT / "Modules/hades2/worker/Hades2RunLogWatcher.swift",
+            ROOT / "Modules/hades2/tests/fixtures/FixtureHades2Lifecycle.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             main_path,
