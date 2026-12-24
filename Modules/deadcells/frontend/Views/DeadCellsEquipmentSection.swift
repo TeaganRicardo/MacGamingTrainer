@@ -68,7 +68,7 @@ struct DeadCellsEquipmentSection: View {
             if copies.count < matches.count,
                let category = model.liveSpawnChoices.first(where: { $0.id == item.itemId })?.category,
                let title = equipmentCategory(category, localization: localization) {
-                suffixes.append(" · " + title)
+                suffixes.append(title)
             }
             if copies.count > 1 {
                 func grade(_ copy: DeadCellsLiveEquipment) -> String {
@@ -76,14 +76,14 @@ struct DeadCellsEquipmentSection: View {
                         : equipmentQualityTitle(copy.quality, localization: localization)
                 }
                 let quality = grade(item)
-                suffixes.append(" · \(text("deadcells.live.level")) \(item.level) \(quality)")
+                suffixes.append("\(text("deadcells.live.level")) \(item.level) \(quality)")
                 // Live equipment arrives in stable slot order, even when several items share a token.
                 let identical = copies.filter { $0.level == item.level && grade($0) == quality }
                 if identical.count > 1, let index = identical.firstIndex(where: { $0.slot == item.slot }) {
-                    suffixes.append(" · #\(index + 1)")
+                    suffixes.append("#\(index + 1)")
                 }
             }
-            return TrainerPopupLabel(primary: name, mutedSuffixes: suffixes)
+            return TrainerPopupLabel(primary: name, metadata: suffixes)
         }
         return TrainerLabeledControlRow(
             title: title, icon: .armor, tint: theme.accent, emphasized: true
@@ -415,7 +415,7 @@ private struct DeadCellsEquipmentSpawnPanel: View {
                   let category = equipmentCategory(choice.category, localization: localization) else {
                 return TrainerPopupLabel(primary: primary)
             }
-            return TrainerPopupLabel(primary: primary, mutedSuffixes: [" · " + category])
+            return TrainerPopupLabel(primary: primary, metadata: [category])
         }
         let placeholder: String
         if available.isEmpty {
@@ -563,9 +563,8 @@ private struct DeadCellsEquipmentModifierRow: View {
     }
 
     private func label(_ option: Option) -> TrainerPopupLabel {
-        let count = option.count > 1 ? [" ×\(option.count)"] : []
-        let inactive = option.inactive ? [" · " + text("inactiveModifier")] : []
-        return TrainerPopupLabel(primary: name(option.choice), mutedSuffixes: count + inactive)
+        let inactive = option.inactive ? [text("inactiveModifier")] : []
+        return TrainerPopupLabel(primary: name(option.choice), metadata: inactive, multiplicity: option.count)
     }
 
     private func text(_ name: String) -> String { localization.string(Self.keyPrefix + name) }

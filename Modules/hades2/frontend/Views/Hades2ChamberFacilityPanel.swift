@@ -24,7 +24,7 @@ struct Hades2ChamberFacilityPanel: View {
         let reason = facility.reason.map(text)
         return TrainerPopupLabel(
             primary: text(facility.labelKey),
-            mutedSuffixes: reason.map { [" · " + $0] } ?? []
+            metadata: reason.map { [$0] } ?? []
         )
     }
 

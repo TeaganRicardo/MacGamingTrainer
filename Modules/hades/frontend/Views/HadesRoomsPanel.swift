@@ -217,10 +217,10 @@ struct HadesRoomsPanel: View {
                                        reason: String? = nil, warning: String? = nil) -> TrainerPopupLabel {
         if !enabled {
             let reasonText = worldActionReason(reason ?? "native_ineligible") ?? ""
-            return TrainerPopupLabel(primary: label, mutedSuffixes: reasonText.isEmpty ? [] : [" · \(reasonText)"])
+            return TrainerPopupLabel(primary: label, metadata: [reasonText])
         }
         guard let warningText = worldActionReason(warning) else { return TrainerPopupLabel(primary: label) }
-        return TrainerPopupLabel(primary: label, mutedSuffixes: [" · ⚠︎ \(warningText)"])
+        return TrainerPopupLabel(primary: label, warnings: [warningText])
     }
     /// `Exit 1 · Combat · Zeus`: what the door holds now, as the game reports it.
     private func worldExitLabel(_ door: HadesWorldDoor, index: Int) -> TrainerPopupLabel {
@@ -242,7 +242,7 @@ struct HadesRoomsPanel: View {
                   !(door.reward == "Shop" && door.effectiveRoomKind == "shop") {
             metadata.append(worldActionRewardLabel(door.reward))
         }
-        return TrainerPopupLabel(primary: primary, mutedSuffixes: metadata.map { " · " + $0 })
+        return TrainerPopupLabel(primary: primary, metadata: metadata)
     }
     private func worldExitChoiceLabel(_ choice: HadesWorldExitChoice, in exit: HadesWorldDoor) -> TrainerPopupLabel {
         let room = worldActionRoomLabel(choice.room)
@@ -253,7 +253,7 @@ struct HadesRoomsPanel: View {
             let acceptsReward = exit.roomTargets.first { $0.id == choice.room }?.acceptsReward ?? false
             reward = acceptsReward ? text("hades.worldActions.anyReward") : nil
         }
-        return worldExitChoiceItemLabel(room, choice: choice, in: exit, metadata: reward.map { [" · " + $0] } ?? [])
+        return worldExitChoiceItemLabel(room, choice: choice, in: exit, metadata: reward.map { [$0] } ?? [])
     }
 
     private func worldExitChoiceItemLabel(_ label: String, choice: HadesWorldExitChoice,
@@ -268,8 +268,8 @@ struct HadesRoomsPanel: View {
         let suffixes = warnings
             .compactMap { $0 }
             .filter { seen.insert($0).inserted }
-            .compactMap { worldActionReason($0).map { " · ⚠︎ \($0)" } }
-        return TrainerPopupLabel(primary: label, mutedSuffixes: metadata + suffixes)
+            .compactMap { worldActionReason($0) }
+        return TrainerPopupLabel(primary: label, metadata: metadata, warnings: suffixes)
     }
     private func worldExitRewardEntries(_ exit: HadesWorldDoor, room: HadesWorldActionTarget) -> [TrainerPopupMenuEntry] {
         let rewardRank = Dictionary(uniqueKeysWithValues: model.rooms.worldRewards.enumerated().map { ($1.id, $0) })

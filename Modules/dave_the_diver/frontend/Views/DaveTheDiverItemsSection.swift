@@ -108,6 +108,6 @@ struct DaveTheDiverItemsSection: View {
 
     private func label(_ item: DaveItem) -> TrainerPopupLabel {
         TrainerPopupLabel(primary: DaveItem.name(item.names, localization.language),
-                          mutedSuffixes: [model.itemCount(item).map { " · \($0)" } ?? ""])
+                          metadata: model.itemCount(item).map { [String($0)] } ?? [])
     }
 }

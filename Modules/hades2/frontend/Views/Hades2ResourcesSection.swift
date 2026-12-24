@@ -108,11 +108,11 @@ struct Hades2ResourcesSection: View {
             zhCN: resource.name, en: resource.englishName, language: localization.language,
             fallback: text("hades2.resource.unnamed")
         )
-        var suffixes = observation.map { [" · " + Hades2DraftText.number($0.count)] } ?? []
+        var suffixes = observation.map { [Hades2DraftText.number($0.count)] } ?? []
         if observation?.locked == true {
-            suffixes.append(" · " + text("hades2.vital.lockedSuffix"))
+            suffixes.append(text("hades2.vital.lockedSuffix"))
         }
-        return TrainerPopupLabel(primary: primary, mutedSuffixes: suffixes)
+        return TrainerPopupLabel(primary: primary, metadata: suffixes)
     }
 
     private var resourcePanel: some View {
