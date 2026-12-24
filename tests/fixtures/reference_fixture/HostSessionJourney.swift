@@ -430,6 +430,101 @@ if model.backendStatus.backendProtocolVersion != protocolBeforeLanguageChange ||
     fail("presentation language changed protocol identity")
 }
 
+// An observation can disappear without a target-generation barrier. Reference's
+// current Worker doesn't emit that sparse invalidation, so exercise the shared
+// Core modifier in a mounted synthetic metric whose generation does not change.
+final class LostObservationDraftProbe: ObservableObject {
+    @Published var readings: [String: String] = ["gold": "12", "other": "5"]
+    @Published var drafts = TrainerObservedDrafts<String>()
+    @Published var focused: String?
+    var writes = 0
+}
+
+struct LostObservationDraftView: View {
+    @ObservedObject var probe: LostObservationDraftProbe
+    let optIn: Bool
+
+    private var metric: some View {
+        TrainerCounterMetricCard(title: "Lost Observation Gold", icon: .spark, tint: .blue,
+            text: $probe.drafts.binding("gold"), focus: $probe.focused, focusValue: "gold", detail: nil,
+            onCommit: { input in
+                let observed = probe.readings["gold"] ?? ""
+                if !observed.isEmpty && input.changed { probe.writes += 1 }
+                return observed
+            }, editable: !(probe.readings["gold"] ?? "").isEmpty,
+            observed: !(probe.readings["gold"] ?? "").isEmpty)
+    }
+
+    var body: some View {
+        if optIn {
+            metric.trainerObservedDrafts($probe.drafts, observed: probe.readings, releasingLostFocus: $probe.focused)
+        } else {
+            metric.trainerObservedDrafts($probe.drafts, observed: probe.readings, focused: probe.focused)
+        }
+    }
+}
+
+do {
+    let probe = LostObservationDraftProbe()
+    let localization = TrainerLocalizationStore(defaults: localizationDefaults)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 240),
+                         styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: LostObservationDraftView(probe: probe, optIn: true)
+        .environmentObject(localization).trainerTheme(.standard))
+    window.contentView = host
+    defer { window.close() }
+    func ready(_ predicate: @escaping () -> Bool) -> Bool {
+        waitUntil(3) { host.layoutSubtreeIfNeeded(); return predicate() }
+    }
+    func findGold(_ view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.accessibilityLabel() == "Lost Observation Gold" { return field }
+        return view.subviews.lazy.compactMap(findGold).first
+    }
+    guard ready({ probe.drafts["gold"] == "12" && probe.drafts["other"] == "5" }) else { fail("draft-loss fixture did not observe initial readings") }
+    probe.focused = "gold"
+    probe.drafts["gold"] = "99"
+    probe.readings = ["gold": "13", "other": "6"]
+    guard ready({ probe.drafts["other"] == "6" }), probe.focused == "gold", probe.drafts["gold"] == "99"
+    else { fail("valid same-owner refresh did not preserve focused draft") }
+    probe.readings = ["gold": "", "other": "7"]
+    guard ready({ probe.focused == nil && probe.drafts["gold"] == "" && probe.drafts["other"] == "7" }), probe.writes == 0
+    else { fail("empty observation preserved stale focused draft or dispatched a write") }
+    probe.readings = ["gold": "42", "other": "8"]
+    guard ready({ probe.drafts["gold"] == "42" && probe.drafts["other"] == "8" }), probe.focused == nil
+    else { fail("returning observation inherited lost draft") }
+    probe.focused = "gold"
+    probe.drafts["gold"] = "88"
+    probe.readings = ["other": "9"]
+    guard ready({ probe.focused == nil && probe.drafts.values["gold"] == nil && probe.drafts["other"] == "9" }), probe.writes == 0
+    else { fail("missing observation preserved stale focused draft or dispatched a write") }
+    probe.readings = ["gold": "43", "other": "10"]
+    guard ready({ probe.drafts["gold"] == "43" && findGold(host)?.stringValue == "43" }), let input = findGold(host)
+    else { fail("restored observation did not appear in native field") }
+    input.selectText(nil)
+    guard let editor = input.currentEditor() as? NSTextView else { fail("draft-loss native editor did not focus") }
+    editor.insertText("77", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+    guard probe.focused == "gold" else { fail("draft-loss native focus did not reach binding") }
+    probe.readings = ["gold": "", "other": "11"]
+    guard ready({ input.currentEditor() == nil && probe.focused == nil && probe.drafts["gold"] == "" }), probe.writes == 0
+    else { fail("lost observation left native editor/draft or dispatched a write") }
+    probe.readings["gold"] = "44"
+    guard ready({ findGold(host)?.stringValue == "44" && probe.drafts["gold"] == "44" }), probe.focused == nil, probe.writes == 0
+    else { fail("fresh observation restored retired text or wrote") }
+
+    // The existing overload remains non-opted-in: a caller passing a partial
+    // snapshot can preserve the currently focused draft across absent readings.
+    let legacy = LostObservationDraftProbe()
+    host.rootView = LostObservationDraftView(probe: legacy, optIn: false)
+        .environmentObject(localization).trainerTheme(.standard)
+    guard ready({ legacy.drafts["gold"] == "12" }) else { fail("legacy draft fixture did not populate") }
+    legacy.focused = "gold"
+    legacy.drafts["gold"] = "55"
+    legacy.readings = ["other": "20"]
+    guard ready({ legacy.drafts["other"] == "20" }), legacy.focused == "gold", legacy.drafts["gold"] == "55", legacy.writes == 0
+    else { fail("existing non-opted-in focused draft semantics changed") }
+}
+
 // Drive the same AppKit field and popup as a copied workbench, against the staged worker.
 do {
     _ = NSApplication.shared.setActivationPolicy(.prohibited)
