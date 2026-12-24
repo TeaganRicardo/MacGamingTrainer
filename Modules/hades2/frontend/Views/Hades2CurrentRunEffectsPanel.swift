@@ -6,7 +6,7 @@ struct Hades2CurrentRunEffectsPanel: View {
         case traitLevel(String), traitRarity(String)
     }
 
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var focusedField: EditField?

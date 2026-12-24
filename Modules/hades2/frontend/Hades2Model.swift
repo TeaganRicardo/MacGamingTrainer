@@ -16,7 +16,7 @@ enum Hades2RuntimeTextEdit {
 }
 
 @Observable
-final class Hades2TrainerModel: TrainerHostModel {
+final class Hades2Model: TrainerHostModel {
     private static let expectedHostProtocolVersion = Hades2GameModule.descriptor.expectedHostProtocolVersion
     private static let expectedModuleProtocolVersion = Hades2GameModule.descriptor.expectedModuleProtocolVersion
 

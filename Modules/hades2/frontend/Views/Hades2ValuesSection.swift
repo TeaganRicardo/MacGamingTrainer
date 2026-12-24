@@ -8,7 +8,7 @@ struct Hades2ValuesSection: View {
         case stat(String)
     }
 
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var focusedField: EditField?
@@ -95,7 +95,7 @@ struct Hades2ValuesSection: View {
             .manaMax: snapshot.maxMana.map { Hades2DraftText.number($0) } ?? "",
             .armorCurrent: snapshot.armor.map { Hades2DraftText.number($0) } ?? "",
             .spellCharge: snapshot.spellCharge.map { Hades2DraftText.number($0) } ?? "",
-            .biomeTime: Hades2TrainerModel.displayBiomeTime(snapshot.biomeTime),
+            .biomeTime: Hades2Model.displayBiomeTime(snapshot.biomeTime),
         ]
         return snapshot.connected ? observed : observed.mapValues { _ in "" }
     }
@@ -367,7 +367,7 @@ struct Hades2ValuesSection: View {
 
         .environment(\.trainerLockAwaitingEffect, model.statLockAwaitingEffect(stat))
         .environment(\.trainerUnavailableFieldHelp, statUnavailableHelp(stat))
-        if Hades2TrainerModel.relativeStats.contains(stat) {
+        if Hades2Model.relativeStats.contains(stat) {
             let detail = localization.string("hades2.stat.measurement", arguments: [reading ?? "—"])
             card
                 .help(detail)

@@ -33,7 +33,7 @@ final class Hades2Traits {
     }
 }
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     var canSelectManagedTrait: Bool {
         !waitingForForegroundScene(.traits) && !traits.currentRunTraits.isEmpty
     }

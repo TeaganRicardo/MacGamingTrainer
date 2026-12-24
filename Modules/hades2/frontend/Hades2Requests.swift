@@ -1,7 +1,7 @@
 import Foundation
 import TrainerCore
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     func send(
         _ request: Hades2Request,
         title: String,

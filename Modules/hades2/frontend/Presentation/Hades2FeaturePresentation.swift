@@ -1,7 +1,7 @@
 import SwiftUI
 import TrainerCore
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     /// Hades II observations for one feature intent, in the shared Core phase model.
     func featurePresentation(_ key: Hades2FeatureKey, enabled: Bool) -> TrainerFeaturePresentation {
         TrainerFeaturePresentation(

@@ -1,7 +1,7 @@
 import Foundation
 import TrainerCore
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     func handleRunLogEvent(_ event: BackendLifecycleSignal) {
         guard !exiting, !terminationRequestedFromHost else { return }
         let runtimeEventName: String

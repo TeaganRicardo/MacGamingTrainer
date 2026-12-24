@@ -8,7 +8,7 @@ struct Hades2BoonAcquisitionPanel: View {
         let items: [BoonOption]
     }
 
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var exactSourceSelection = ""

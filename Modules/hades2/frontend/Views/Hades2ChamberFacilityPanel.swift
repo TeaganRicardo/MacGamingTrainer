@@ -4,7 +4,7 @@ import TrainerCore
 /// The options and one-shot scope tokens come from the live native chamber
 /// owner. The offline row remains visible, with no fabricated selectable props.
 struct Hades2ChamberFacilityPanel: View {
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
 

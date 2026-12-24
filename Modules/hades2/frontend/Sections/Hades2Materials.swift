@@ -22,7 +22,7 @@ final class Hades2Materials {
     }
 }
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     func setResource(_ resource: String, amount: String) {
         guard resource == "Money" ? canSetResource : canUseMaterialEditor,
               let count = amountValue(amount) else { return }

@@ -559,8 +559,8 @@ struct Hades2StatePatch {
 
     /// Domain evidence follows the fields applied above, not the presence
     /// of a status receipt. Explicit room-field nulls retire their old data.
-    var sceneObservationsRefreshed: Set<Hades2TrainerModel.SceneObservation> {
-        var observations: Set<Hades2TrainerModel.SceneObservation> = []
+    var sceneObservationsRefreshed: Set<Hades2Model.SceneObservation> {
+        var observations: Set<Hades2Model.SceneObservation> = []
         if worldActions.value != nil { observations.insert(.world) }
         if gardenScopeToken.isPresent { observations.insert(.garden) }
         if facilityOptions.isPresent { observations.insert(.facility) }

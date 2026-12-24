@@ -73,7 +73,7 @@ struct WorkbenchPreviewHost {
                 Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
             }
             let model = makeFixtureModel(Hades2GameModule.self, session: session, logSink: log, backendScriptURL: worker) {
-                Hades2TrainerModel(services: $0, shortcutDefaults: InMemoryDefaults())
+                Hades2Model(services: $0, shortcutDefaults: InMemoryDefaults())
             }
 
             model.values.numericControlsExpanded = true
