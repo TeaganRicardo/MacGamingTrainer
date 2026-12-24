@@ -502,7 +502,8 @@ final class DeadCellsModel: TrainerHostModel {
             if observation.preferencesPending == true, liveReady, terminationTarget == nil,
                let pid = observation.pid, target.processIdentifier == pid, let runID = observation.runId,
                unavailableReason(.liveApplyPreferences) == nil {
-                send(.liveApplyPreferences(pid: pid, runID: runID), operation: "host.refreshStatus", announceSuccess: false)
+                send(.liveApplyPreferences(pid: pid, runID: runID), operation: "deadcells.operation.applyPreferences",
+                     announceSuccess: false)
             }
         } catch {
             clearLiveObservation()

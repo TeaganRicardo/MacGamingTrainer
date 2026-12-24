@@ -311,6 +311,17 @@ if CommandLine.arguments.count == 4 {
     precondition(step(5) == 200110)
     model.setValue(.gameSpeed, 0.5)
     waitFor("unknown blocks writes") { model.backendStatus.requiresTargetRestart && !model.connected }
+    let warningText = TrainerLocalizationStore(defaults: InMemoryDefaults())
+    warningText.registerModulePresentation(prefix: DaveTheDiverGameModule.presentationKeyPrefix) {
+        DaveTheDiverGameModule.presentationText(key: $0, arguments: $1, language: $2)
+    }
+    func warningNamesAction() -> Bool {
+        [(TrainerPresentationLanguage.en, "Game Speed: "), (.zhCN, "游戏速度：")].allSatisfy { language, name in
+            warningText.language = language
+            return warningText.string(model.backendStatus.errorText).hasPrefix(name)
+        }
+    }
+    precondition(warningNamesAction(), "unknown result does not name its action: \(model.backendStatus.errorText)")
     // Disconnected toggles stage preferences only. The same command against
     // a live target and any attempt to reconnect must remain blocked.
     precondition(model.backendStatus.admissionIssue(for: DaveTheDiverCommand.setFeature, connected: true) != nil)
@@ -328,6 +339,7 @@ if CommandLine.arguments.count == 4 {
         model.liveAvailable && model.canRefreshFromHost && model.sources.count == 2
     }
     precondition(model.connectionDetailText.key == "daveTheDiver.status.restart")
+    precondition(warningNamesAction(), "a restarted worker lost the action's name: \(model.backendStatus.errorText)")
     precondition(!model.connected && !model.hostActionsEnabled && model.unavailableReason(.setValue) != nil)
     precondition(model.switches["oxygen"]!.desired && model.active.isEmpty && model.featureReason("oxygen") == nil)
     precondition(step(8) == protectedBefore && step(7) == switchesBefore)
@@ -879,6 +891,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     )
     harness.write_text(HARNESS + catalog + main_actor_entrypoint(LIVE + JOURNEY))
     binary = directory / "DaveHost"
+    for language in ("en", "zh-CN"):
+        shutil.copytree(ROOT / f"Resources/Localization/{language}.lproj", directory / f"{language}.lproj")
     build_offline_fixture("dave_the_diver_model", games=(MODULE.name,), output=binary,
                           harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                                            MODULE / "tests/fixtures/DaveGame.swift", harness])

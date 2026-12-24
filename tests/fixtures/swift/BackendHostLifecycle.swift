@@ -498,8 +498,13 @@ private func checkSessionRecovery(args: [String]) throws {
                      requiresTrustedTarget: false, completion: { ping = $0 })
         if !waitUntil(waitBudget, { ping != nil }) || ping != true { fail("recovered backend cannot accept request") }
         if session.currentStatus.errorCode != "outcome_unknown" { fail("safe request hid the unresolved action") }
+        // Neither the recovered worker nor later requests may put another name on the warning.
+        if session.currentStatus.errorText.action?.key != "crash" {
+            fail("the unknown result does not name its action: \(session.currentStatus.errorText)")
+        }
         session.targetLifetimeChanged()
-        if session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil {
+        if session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil
+            || session.currentStatus.errorText.action != nil {
             fail("definitive new target lifetime did not release its predecessor's gate")
         }
     }
@@ -509,7 +514,7 @@ private func checkSessionRecovery(args: [String]) throws {
         let startIndex = states.count
         var hangCompletion: Bool? = nil
         var hangFailure: BackendFailure?
-        session.send("hang", operation: "hang", timeout: 0.15, failed: { hangFailure = $0 }, completion: { hangCompletion = $0 })
+        session.send("hang", operation: "hang", operationArguments: ["detail"], timeout: 0.15, failed: { hangFailure = $0 }, completion: { hangCompletion = $0 })
         var queuedStarted = false
         var queuedCompletion: Bool? = nil
         var queuedFailure: BackendFailure?
@@ -527,6 +532,10 @@ private func checkSessionRecovery(args: [String]) throws {
         if !waitUntil(waitBudget, { ping != nil }) || ping != true { fail("timeout recovery backend cannot accept request") }
         if session.currentStatus.errorCode != "outcome_unknown" || !session.currentStatus.requiresTargetRestart {
             fail("timeout recovery lost the unknown action or its target constraint")
+        }
+        let timedOut = session.currentStatus.errorText.action
+        if timedOut?.key != "hang" || timedOut?.arguments != ["detail"] {
+            fail("the timed-out action is not named: \(session.currentStatus.errorText)")
         }
     }
 
@@ -701,7 +710,8 @@ private func checkSessionRecovery(args: [String]) throws {
             fail("old target result was lost or constrained the replacement")
         }
         if !waitUntil(waitBudget, { freshDone != nil }) || freshDone != true
-            || session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil {
+            || session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil
+            || session.currentStatus.errorText.action != nil {
             fail("old target uncertainty leaked into a successful new target request")
         }
     }

@@ -519,7 +519,7 @@ final class DaveTheDiverModel: TrainerHostModel {
                 if target != services.targetObservation {
                     diagnosticsError = .init(key: "host.diagnostics.targetChanged")
                 } else if !success, !backendStatus.error.isEmpty {
-                    diagnosticsError = .init(key: backendStatus.error, arguments: backendStatus.errorArguments)
+                    diagnosticsError = backendStatus.errorText
                 }
             }
         )

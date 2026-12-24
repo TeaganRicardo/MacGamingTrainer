@@ -51,6 +51,7 @@
 "host.backend.error.protocolError" = "后端通信协议错误，已停止后端。";
 "host.backend.error.outcomeUnknown" = "操作结果不明，未自动重试。再次操作前，请先检查结果和恢复证据。";
 "host.backend.error.targetOutcomeUnknown" = "游戏操作结果不明，未自动重试。请检查并重启游戏后再连接。";
+"host.backend.error.about" = "{0}：{1}";
 "host.backend.error.notSent" = "请求尚未发送。请恢复后端连接后重试。";
 "host.backend.error.targetRestartRequired" = "此前的游戏操作结果不明，本次请求未发送。请重启游戏后再连接。";
 "host.backend.admission.targetRestartRequired" = "此前的游戏操作结果不明。请重启游戏后再连接。";

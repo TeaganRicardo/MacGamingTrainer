@@ -109,7 +109,7 @@ extension Hades2TrainerModel {
     }
 
     var backendErrorText: TrainerTextToken {
-        TrainerTextToken(key: error, arguments: notices.localError == nil ? backendStatus.errorArguments : [])
+        notices.localError.map { TrainerTextToken(key: $0) } ?? backendStatus.errorText
     }
     /// Latest user-facing notice, resolved by the module's presentation layer.
     var noticeText: TrainerTextToken { notices.noticeText }

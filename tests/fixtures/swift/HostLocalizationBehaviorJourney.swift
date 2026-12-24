@@ -75,6 +75,13 @@ struct LocalizationBehaviorTest {
             missingValue.string(TrainerTextToken(key: "fixture.missing")) == "fixture.missing",
             "an unknown module key must render as its own identity"
         )
+        // A message about an action names it first; both parts follow the language.
+        let aboutAction = TrainerTextToken(key: "fixture.ready")
+            .about(TrainerTextToken(key: "fixture.count", arguments: ["4"]))
+        precondition(missingValue.string(aboutAction) == "共 4 项：夹具就绪", "a message must name its action")
+        precondition(aboutAction.about(nil) == aboutAction
+                     && TrainerTextToken(key: "fixture.ready").about(TrainerTextToken(key: "")).action == nil,
+                     "an unnamed action must leave the message as it is")
         // Search reads both shipped languages without changing the selected
         // presentation language or persisting a transient lookup preference.
         precondition(missingValue.localized("host.gameLibrary", language: .en) == "Game Library")
@@ -133,6 +140,8 @@ struct LocalizationBehaviorTest {
             missingValue.string(TrainerTextToken(key: "fixture.count", arguments: ["4"])) == "4 Items",
             "module arguments must re-resolve on a language switch"
         )
+        precondition(missingValue.string(aboutAction) == "4 Items: Fixture Ready",
+                     "an action's name must re-resolve on a language switch")
         // An empty or reserved prefix must fail closed even when ignored.
         let emptyPrefix = TrainerLocalizationStore(defaults: defaults)
         precondition(
