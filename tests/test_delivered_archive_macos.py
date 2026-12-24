@@ -4,6 +4,7 @@
 
 import contextlib
 import io
+import json
 import os
 import plistlib
 import shutil
@@ -229,10 +230,16 @@ def test_unchanged_game_libraries_keep_their_identity():
     with tempfile.TemporaryDirectory(prefix="mgt-native-identity-") as temporary:
         root = Path(temporary)
         build_tool = compile_build_tool(root / "build-tool")
-        module = root / "hades2"
-        shutil.copytree(ROOT / "Modules/hades2/native", module / "native")
-        manifest = root / "hades2.json"
-        manifest.write_bytes(subprocess.check_output([build_tool, "validate-module", "hades2", "--json"], cwd=ROOT))
+        native = root / "module/native"
+        native.mkdir(parents=True)
+        for name in ("mailbox", "query"):
+            (native / f"{name}.c").write_text(f"int {name}(void) {{ return 1; }}\n", encoding="utf-8")
+        manifest = root / "module.json"
+        manifest.write_text(json.dumps({
+            "nativeLibraries": [{"source": f"native/{name}.c", "filename": f"{name}.dylib"} for name in ("mailbox", "query")],
+            "buildRequirements": {"processTimeWarp": True},
+            "supportedBuild": {"architecture": "arm64"},
+        }), encoding="utf-8")
 
         def build(name):
             stage, output = root / name / "stage", root / name / "output"
@@ -241,7 +248,7 @@ def test_unchanged_game_libraries_keep_their_identity():
             options = ["--clang", clang, "--sdk", sdk_path, "--minimum-macos", "14.0", "--architectures", "arm64"]
             for source, extra in (
                 (ROOT / "Native/ProcessTimeWarp", ["--process-time-warp", "--output-dir", helper.parent]),
-                (module, ["--output-dir", output / "game", "--process-time-warp-helper", helper]),
+                (native.parent, ["--output-dir", output / "game", "--process-time-warp-helper", helper]),
             ):
                 subprocess.run([build_tool, "build-native", manifest, source, stage, *extra, *options],
                                cwd=ROOT, check=True, capture_output=True)
@@ -250,10 +257,9 @@ def test_unchanged_game_libraries_keep_their_identity():
         first = build("first")
         assert len(first) == 3 and build("another-folder") == first
         # Reconnecting checks only the mailbox library, so it must also change with the other one.
-        with (module / "native/EffectBlockQuery.c").open("a", encoding="utf-8") as source:
-            source.write("/* changed */\n")
+        (native / "query.c").write_text("int query(void) { return 2; }\n", encoding="utf-8")
         changed = build("changed")
-        assert changed["libMGTCommandMailbox.dylib"] != first["libMGTCommandMailbox.dylib"]
+        assert changed["mailbox.dylib"] != first["mailbox.dylib"]
         assert changed["libMGTTimeWarp.dylib"] == first["libMGTTimeWarp.dylib"]
 
 
