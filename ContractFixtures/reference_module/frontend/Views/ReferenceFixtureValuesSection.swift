@@ -79,7 +79,7 @@ struct ReferenceFixtureValuesSection: View {
         }
         .trainerSectionTarget(section.id)
         .environment(\.trainerDraftGeneration, generation)
-        .trainerObservedDrafts($metricDrafts, observed: values, focused: focusedMetric)
+        .trainerObservedDrafts($metricDrafts, observed: values, releasingLostFocus: $focusedMetric)
         .trainerResetDrafts($metricDrafts, focus: $focusedMetric, on: generation, to: values)
     }
 }
