@@ -61,6 +61,9 @@
 #include "HashLinkABI.h"
 
 #define DC_DIRECT_OVERLAY_ABI_VERSION 1
+/* overlaySHA256 of data/direct_overlay_patch.json. The library's identity covers
+ * this folder, so a game still running another overlay is refused on reconnect. */
+#define DC_DIRECT_OVERLAY_SHA256 "6d3b6a0bd0c41f39770eefeb84969fd33ce14f5379b077ef8948ed122ec7818e"
 #define DC_DIRECT_BRIDGE_GLOBAL_COUNT 8
 /* Receipt tokens are UTF-8 and separated by ASCII Unit Separator (0x1f), so
  * dynamic game strings may safely contain spaces or non-ASCII characters. */
