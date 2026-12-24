@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import plistlib
@@ -11,7 +10,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import Sequence
 
@@ -58,45 +56,6 @@ def prepare_swift_inputs(manifest_path: Path, root: Path, generated_dir: Path, l
         (lists / f"{name}.txt").write_text("".join(f"{source}\n" for source in sources), encoding="utf-8")
         lines.append("\t".join((name, module["role"], ",".join(module["dependencies"]))))
     return lines
-
-
-def _assemble_executable(destination: Path, slices: list[Path]) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if len(slices) == 1:
-        shutil.copyfile(slices[0], destination)
-    else:
-        subprocess.run(["xcrun", "lipo", "-create", *slices, "-output", destination], check=True)
-    destination.chmod(0o755)
-
-
-def build_swift_workers(selection: dict, contents: Path, compiler: str, *, typecheck: bool) -> None:
-    """Build only the selected workers, with a private slice set per executable."""
-    from build_swift_worker import build_worker
-
-    frontend = selection["frontend"]
-    worker_ids = selection["swiftWorkerIDs"]
-
-    def build_one(game_id: str) -> None:
-        worker = contents / "Helpers" / f"{game_id}-worker"
-        with tempfile.TemporaryDirectory(prefix=f"mgt-{game_id}-") as staging:
-            slices = []
-            for arch in frontend["architectures"]:
-                binary = Path(staging) / f"{worker.name}.{arch}"
-                build_worker(game_id, binary, target=f"{arch}-apple-macosx{frontend['minimumMacOS']}",
-                             typecheck=typecheck, compiler=compiler, direct=True)
-                slices.append(binary)
-            if not typecheck:
-                _assemble_executable(worker, slices)
-
-    # Only the hosted unified App job opts in. Each worker has its own
-    # temporary slices/output; signing and verification still follow this join.
-    if not typecheck and len(worker_ids) > 1 and os.environ.get("MGT_PARALLEL_SWIFT_WORKERS") == "1":
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            for _ in executor.map(build_one, worker_ids):
-                pass
-    else:
-        for game_id in worker_ids:
-            build_one(game_id)
 
 
 def sign_swift_workers(selection: dict, contents: Path, root: Path) -> None:
@@ -326,12 +285,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_swift.add_argument("generated", type=Path)
     p_swift.add_argument("lists", type=Path)
 
-    p_workers = subparsers.add_parser("build-swift-workers")
-    p_workers.add_argument("manifest", type=Path)
-    p_workers.add_argument("contents", type=Path)
-    p_workers.add_argument("compiler")
-    p_workers.add_argument("--typecheck", action="store_true")
-
     p_sign = subparsers.add_parser("sign-swift-workers")
     p_sign.add_argument("manifest", type=Path)
     p_sign.add_argument("contents", type=Path)
@@ -382,9 +335,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "prepare-swift-inputs":
             for line in prepare_swift_inputs(args.manifest, args.root, args.generated, args.lists):
                 print(line)
-        elif args.command == "build-swift-workers":
-            selection = json.loads(args.manifest.read_text(encoding="utf-8"))
-            build_swift_workers(selection, args.contents, args.compiler, typecheck=args.typecheck)
         elif args.command == "sign-swift-workers":
             sign_swift_workers(json.loads(args.manifest.read_text(encoding="utf-8")), args.contents, ROOT)
         elif args.command == "verify-host-localization":
