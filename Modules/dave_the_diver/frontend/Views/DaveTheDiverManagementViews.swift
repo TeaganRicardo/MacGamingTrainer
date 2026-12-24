@@ -9,6 +9,7 @@ struct DaveTheDiverManagement: View {
         let section = DaveTheDiverGameModule.management
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
             TrainerManagementGroups(groups: groups)
+                .trainerPanel()
         }
         .trainerSectionTarget(section.id)
     }
