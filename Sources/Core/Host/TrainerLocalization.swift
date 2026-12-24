@@ -19,10 +19,11 @@ public struct TrainerLocalizedText: Hashable {
 @MainActor
 public final class TrainerLocalizationStore: ObservableObject {
     public static let userDefaultsKey = "presentationLanguage"
-    public static let defaultLanguage: TrainerPresentationLanguage = .zhCN
 
     @Published public var language: TrainerPresentationLanguage {
         didSet {
+            // Store only a real choice, so an App without one keeps following macOS.
+            guard language != oldValue else { return }
             defaults.set(language.rawValue, forKey: Self.userDefaultsKey)
         }
     }
@@ -30,9 +31,10 @@ public final class TrainerLocalizationStore: ObservableObject {
     private let defaults: UserDefaults
     private var moduleResolvers: [String: (String, [String], TrainerPresentationLanguage) -> String] = [:]
 
-    public init(defaults: UserDefaults = .standard) {
+    /// `defaultLanguage` applies until the user picks a language from the menu.
+    public init(defaults: UserDefaults = .standard, defaultLanguage: TrainerPresentationLanguage = .zhCN) {
         self.defaults = defaults
-        self.language = TrainerPresentationLanguage(rawValue: defaults.string(forKey: Self.userDefaultsKey) ?? "") ?? Self.defaultLanguage
+        self.language = TrainerPresentationLanguage(rawValue: defaults.string(forKey: Self.userDefaultsKey) ?? "") ?? defaultLanguage
     }
 
     public func localized(_ key: String, arguments: [String] = []) -> String {
