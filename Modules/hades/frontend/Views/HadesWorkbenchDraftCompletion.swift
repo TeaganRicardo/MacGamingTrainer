@@ -11,10 +11,10 @@ extension HadesModel {
         let label = localization.string("hades.percent.restoreOriginal", arguments: [
             feature.cheatDefinition.label.resolve(using: localization),
         ])
-        let enabled = !editing && canEditIntent && !busy
+        let enabled = !editing && canEditIntent && !blocksFollowingAction
             && settings.number(feature) != HadesWorkbenchPercent.originalFactor
         return (label, enabled, {
-            guard !editing, self.canEditIntent, !self.busy,
+            guard !editing, self.canEditIntent, !self.blocksFollowingAction,
                   self.settings.number(feature) != HadesWorkbenchPercent.originalFactor else { return }
             _ = self.completeTextEdit(.feature(feature), text: original, changed: true, target: nil,
                                       profileDraftGeneration: generation) { _ in }

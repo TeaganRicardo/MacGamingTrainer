@@ -26,10 +26,10 @@ extension HadesModel {
     /// Backend-owned tools, such as Save documents, stay usable while a request runs.
     var canUseBackend: Bool { backendAvailable && backendAccess.protocolCompatible }
     var hostActionsEnabled: Bool { canUseBackend && !busy && pendingBlockingRequests == 0 }
-    /// A new request for the current target lifetime: none is in flight and
-    /// the session still trusts that target.
+    /// An activation probe can be in flight. The session still serializes
+    /// commands and rechecks the target at dispatch.
     var canAcceptRuntimeAction: Bool {
-        !busy && pendingBlockingRequests == 0 && !backendAccess.requiresTargetRestart
+        !blocksFollowingAction && pendingBlockingRequests == 0 && !backendAccess.requiresTargetRestart
     }
     // Sections observe only changes in durable eligibility. The native
     // controls which compete for the worker also observe the temporary

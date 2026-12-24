@@ -54,11 +54,15 @@ private func checkReplyCallbacks(args: [String]) throws {
         applyStalePayload: { retired.append(($0, $1)) }
     )
 
+    var blocking: [String: Bool] = [:]
+    session.observeStatus { _, current in
+        if current.busy { blocking[current.operation.key] = current.blocksFollowingAction }
+    }
     var events: [String] = []
     var snapshots = 0
     session.send(
         "core.save.list", params: ["receipt": vectors["success"]!],
-        operation: "list",
+        operation: "list", interaction: .observation,
         reply: { reply in
             guard let save = reply.save else { fail("Core data did not reach the typed reply") }
             snapshots = save.snapshots?.count ?? 0
@@ -88,6 +92,9 @@ private func checkReplyCallbacks(args: [String]) throws {
         completion: { failureDone = $0 }
     )
     if !waitUntil(waitBudget, { failureReply != nil && failureDone != nil }) { fail("failure callback did not complete") }
+    guard blocking["list"] == false, blocking["failure"] == true else {
+        fail("observation blocked a following action or leaked into the next barrier")
+    }
     if failureDone != false { fail("failure completion unexpectedly succeeded") }
     guard let failure = failureReply?.failure else { fail("failure value missing") }
     if failure.code != "fixture_failure" { fail("wrong failure code") }
