@@ -74,7 +74,8 @@ def build_libraries(
         for architecture in library.get('architectures') or architectures:
             binary = staging / f"{module.name}-{library['filename']}.{architecture}"
             subprocess.run([
-                clang, '-dynamiclib', '-isysroot', sdk, '-arch', architecture,
+                clang, '-dynamiclib', '-install_name', f"@rpath/{library['filename']}",
+                '-isysroot', sdk, '-arch', architecture,
                 f'-mmacosx-version-min={minimum_macos}', '-std=c11', '-Wall', '-Wextra',
                 '-Os', '-fvisibility=hidden', *include_args, *map(str, sources),
                 *framework_args, '-o', str(binary),

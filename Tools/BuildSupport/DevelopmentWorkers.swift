@@ -49,7 +49,7 @@ enum BuildDevelopmentWorkers {
         }
     }
 
-    private static func hash(_ path: URL) throws -> String { try hashes([path])[0].hash }
+    static func hash(_ path: URL) throws -> String { try hashes([path])[0].hash }
 
     private static func writeChanged(_ data: Data, to path: URL) throws {
         if (try? Data(contentsOf: path)) != data { try data.write(to: path, options: .atomic) }

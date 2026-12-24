@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -52,6 +53,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-runtime-inventory-") as w
         staged = resources / "Modules/deadcells"
         assert not tuple(staged.rglob("live_boot_patch.json"))
         assert (staged / overlay).read_bytes() == (module_dir / overlay).read_bytes()
+# A changed overlay must change the in-game library too, or a reconnect would keep the old one.
+overlay_sha = json.loads((module_dir / overlay).read_text(encoding="utf-8"))["overlaySHA256"]
+assert f'DC_DIRECT_OVERLAY_SHA256 "{overlay_sha}"' in (module_dir / "native/DirectOverlayABI.h").read_text(encoding="utf-8")
 
 # 2. The same module-owned command rows drive the checked-in Host enum and worker.
 check_command_contract_codegen("deadcells")

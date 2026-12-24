@@ -4,6 +4,7 @@
 
 import contextlib
 import io
+import json
 import os
 import plistlib
 import shutil
@@ -222,6 +223,47 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
             module_support.ROOT, product_support.ROOT, verify_module_build.ROOT = orig_roots
 
 
+def test_unchanged_game_libraries_keep_their_identity():
+    """A running game refuses a Worker whose library differs, so only a code change may alter one."""
+    sdk_path = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+    clang = subprocess.check_output(["xcrun", "--find", "clang"], text=True).strip()
+    with tempfile.TemporaryDirectory(prefix="mgt-native-identity-") as temporary:
+        root = Path(temporary)
+        build_tool = compile_build_tool(root / "build-tool")
+        native = root / "module/native"
+        native.mkdir(parents=True)
+        for name in ("mailbox", "query"):
+            (native / f"{name}.c").write_text(f"int {name}(void) {{ return 1; }}\n", encoding="utf-8")
+        manifest = root / "module.json"
+        manifest.write_text(json.dumps({
+            "nativeLibraries": [{"source": f"native/{name}.c", "filename": f"{name}.dylib"} for name in ("mailbox", "query")],
+            "buildRequirements": {"processTimeWarp": True},
+            "supportedBuild": {"architecture": "arm64"},
+        }), encoding="utf-8")
+
+        def build(name):
+            stage, output = root / name / "stage", root / name / "output"
+            stage.mkdir(parents=True)
+            helper = output / "core/libMGTTimeWarp.dylib"
+            options = ["--clang", clang, "--sdk", sdk_path, "--minimum-macos", "14.0", "--architectures", "arm64"]
+            for source, extra in (
+                (ROOT / "Native/ProcessTimeWarp", ["--process-time-warp", "--output-dir", helper.parent]),
+                (native.parent, ["--output-dir", output / "game", "--process-time-warp-helper", helper]),
+            ):
+                subprocess.run([build_tool, "build-native", manifest, source, stage, *extra, *options],
+                               cwd=ROOT, check=True, capture_output=True)
+            return {path.name: path.read_bytes() for path in output.rglob("*.dylib")}
+
+        first = build("first")
+        assert len(first) == 3 and build("another-folder") == first
+        # Reconnecting checks only the mailbox library, so it must also change with the other one.
+        (native / "query.c").write_text("int query(void) { return 2; }\n", encoding="utf-8")
+        changed = build("changed")
+        assert changed["mailbox.dylib"] != first["mailbox.dylib"]
+        assert changed["libMGTTimeWarp.dylib"] == first["libMGTTimeWarp.dylib"]
+
+
 if __name__ == "__main__":
+    test_unchanged_game_libraries_keep_their_identity()
     test_delivered_archive_rejects_bad_content_and_signatures()
     print("delivered_archive_ok")
