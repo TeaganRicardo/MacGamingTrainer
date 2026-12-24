@@ -27,6 +27,17 @@ package struct TrainerObservedDrafts<Field: Hashable>: Equatable {
         }
     }
 
+    /// Opt-in for an observation snapshot which covers every focusable field.
+    /// A missing or empty reading retires that field's draft and logical focus;
+    /// a still-observed focused field keeps its draft across ordinary refreshes.
+    package mutating func observe(_ observed: [Field: String], releasingLostFocus focus: inout Field?) {
+        if let field = focus, observed[field]?.isEmpty != false {
+            values[field] = observed[field]
+            focus = nil
+        }
+        observe(observed, focused: focus)
+    }
+
     /// Updates a single field from an observation when it is not focused (or forced).
     package mutating func observe(_ field: Field, value: String, focused: Field?, force: Bool = false) {
         guard force || field != focused else { return }
@@ -67,6 +78,20 @@ extension View {
             }
             drafts.wrappedValue.reset(to: next)
             if let field = focus.wrappedValue, !keep(field) { focus.wrappedValue = nil }
+        }
+    }
+
+    /// Opt-in: use a complete observed snapshot so that a disappearing reading
+    /// releases the logical focus instead of preserving a stale focused draft.
+    package func trainerObservedDrafts<Field: Hashable>(
+        _ drafts: Binding<TrainerObservedDrafts<Field>>,
+        observed: [Field: String],
+        releasingLostFocus focus: Binding<Field?>
+    ) -> some View {
+        onChange(of: observed, initial: true) { _, next in
+            var current = focus.wrappedValue
+            drafts.wrappedValue.observe(next, releasingLostFocus: &current)
+            if focus.wrappedValue != current { focus.wrappedValue = current }
         }
     }
 
