@@ -226,11 +226,18 @@ def check_plugin(worker, root):
     legacy_backup.unlink()
     # The supported original can be prepared into a new folder, but the later record restores nothing.
     executable.write_bytes(stock_bytes)
-    refusal, setup, restored = run("restore", "prepare", "restore")
+    refusal, setup = run("restore", "prepare")
     assert refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
-    assert setup["result"]["preparation"] == "prepared" and restored["result"]["preparation"] == "stock"
-    assert executable.read_bytes() == stock_bytes
+    assert setup["result"]["preparation"] == "prepared", setup
     second, = set(backup_dir.parent.glob("signature-*")) - {backup_dir}
+    # A drive that is attached again gets a new device number. The rest of the identity stays.
+    installed = json.loads((second / "manifest.json").read_text())
+    device, rest = installed["installedIdentity"].split(":", 1)
+    installed["installedIdentity"] = f"{int(device) + 1}:{rest}"
+    (second / "manifest.json").write_text(json.dumps(installed))
+    restored, = run("restore")
+    assert restored["ok"] and restored["result"]["preparation"] == "stock", restored
+    assert executable.read_bytes() == stock_bytes
     assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
     shutil.rmtree(second)
     # Same bytes in a different installed inode are not our installation.
@@ -255,6 +262,21 @@ def check_plugin(worker, root):
     written.pop("installedIdentity", None)
     record_file.write_text(json.dumps(written))
     assert run("status")[0]["result"]["preparation"] == "prepared"
+
+    # An interrupted Prepare leaves a folder without a manifest. It never replaced the game,
+    # but a manifest that exists and cannot be read may describe the installed file.
+    leftover = backup_dir.with_name("signature-20000101-000000-abcdef")
+    leftover.mkdir()
+    (leftover / executable.name).write_bytes(stock_bytes)
+    (leftover / "manifest.json").symlink_to("absent")
+    refusal, = run("restore")
+    assert not refusal["ok"] and refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
+    (leftover / "manifest.json").unlink()
+    status, restored = run("status", "restore")
+    assert status["result"]["preparation"] == "prepared" and restored["ok"], (status, restored)
+    assert executable.read_bytes() == stock_bytes
+    shutil.rmtree(leftover)
+    executable.write_bytes(prepared_bytes)
 
     # An original that differs only in its signature is prepared to the same bytes. A matching
     # hash therefore does not show that this record, not a later one, installed the file.
@@ -303,7 +325,36 @@ def check_plugin(worker, root):
         refusal, = run("restore")
         assert refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", (name, refusal)
         assert executable.read_bytes() == prepared_bytes
+    # Its manifest can also be lost. The debug entitlements show that this folder got far enough to install.
+    (later / "manifest.json").unlink()
+    refusal, = run("restore")
+    assert not refusal["ok"] and refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
+    assert executable.read_bytes() == prepared_bytes
     shutil.rmtree(later)  # Synthetic future record cleanup.
+
+    # With no opaque record, a refusal also comes before the removal of an earlier Unity plug-in.
+    def refuse(*commands):
+        for reply in run(*commands):
+            assert not reply["ok"], reply
+        assert settings.read_bytes() == prepared_settings and plugin.exists(), "legacy plugin changed before refusal"
+
+    usable = record_file.read_bytes()
+    legacy_backup.write_bytes(original)
+    settings.write_bytes(prepared_settings)
+    plugin.write_bytes(b"plugin-1")
+    backup_bin.write_bytes(b"damaged")
+    refuse("prepare", "restore")
+    backup_bin.write_bytes(stock_bytes)
+    executable.write_bytes(stock_bytes)
+    record_file.write_text(json.dumps({**written, "prepared_sha256": stock_sha}))
+    refuse("prepare")
+    record_file.write_bytes(usable)
+    executable.write_bytes(resigned_bytes)
+    refuse("prepare")
+    settings.write_bytes(original)
+    plugin.unlink()
+    legacy_backup.unlink()
+    executable.write_bytes(prepared_bytes)
     assert run("restore")[0]["ok"] and executable.read_bytes() == stock_bytes
     executable.write_bytes(prepared_bytes)
 
