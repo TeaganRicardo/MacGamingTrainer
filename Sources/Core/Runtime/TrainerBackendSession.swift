@@ -488,7 +488,7 @@ package final class TrainerBackendSession {
 
     /// Restarts the worker in one action even when it is currently running.
     /// The old process remains owned until its termination callback fires, so a
-    /// replacement worker cannot race the old stdout/LLDB state.
+    /// replacement worker cannot race the old process output or target session.
     func restart() {
         guard canRestart else { return }
         cancelRecovery()

@@ -109,7 +109,7 @@ enum Cache {
         try require(platform == "linux", "Invalid cache platform")
         var inputs = ["tests/swift_fixture_layout.py", "tests/swiftpm_offline_fixture.py", "tests/swiftpm_fixture_builder.swift", "tests/swift_test_toolchain.py",
                       "Sources/Core/Runtime/GameModuleDescriptor.swift"]
-        inputs += ["Package.swift"] + ["BuildManifest.swift", "Manifest.swift", "MetadataJSON.swift", "SupportedBuild.swift"]
+        inputs += ["Package.swift"] + ["BuildManifest.swift", "Manifest.swift", "ModuleManifestContract.swift", "MetadataJSON.swift", "SupportedBuild.swift"]
             .map { "Tools/BuildSupport/" + $0 }
         inputs += try walk("Tools/BindingGenerator", suffix: ".swift")
         inputs += try walk("Sources/Core", suffix: ".swift")
@@ -123,6 +123,7 @@ enum Cache {
             } else {
                 recipes += ["tests/module_contract_helpers.py"] + (try walk(base(scope) + "/tests", suffix: ".py"))
                 recipes += try walk(base(scope) + "/tests", suffix: ".swift")
+                recipes.append(base(scope) + "/tests/swiftpm-test-contracts.json")
             }
         }
         return try [("inputs", inputs), ("recipes", recipes)].map { key, paths in

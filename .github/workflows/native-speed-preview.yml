@@ -1,10 +1,6 @@
 name: Native speed previews
 
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/native-speed-preview.yml'
-      - 'tests/native_speed_preview/**'
   workflow_dispatch:
 
 permissions:
@@ -12,7 +8,6 @@ permissions:
 
 jobs:
   preview:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 28
     env:
@@ -28,17 +23,9 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sw_vers
           xcodebuild -version
-          work="$RUNNER_TEMP/mgt-native-preview"
-          # Keep the selected interpreter for the existing scripted preview peers.
-          peer_python="$(command -v python3)"
-          if [[ "$peer_python" == /usr/bin/python3 ]]; then peer_python="$(xcrun --find python3)"; fi
-          xcrun swift tests/native_speed_preview/prepare_project.swift "$work" "$peer_python"
-          bash tests/native_speed_preview/prepare_workbench.sh "$work"
-          xcodebuild -project "$work/NativeSpeedPreview.xcodeproj" -scheme NativeSpeedPreview \
-            -destination 'platform=macOS' -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/mgt-native-preview-derived" \
-            -resultBundlePath "$RUNNER_TEMP/mgt-native-preview.xcresult" \
-            -only-testing:PreviewUITests/PreviewUITests/testBilingualHostedSpeedPreviews test
+          bash tests/native_speed_preview/run.sh \
+            "$RUNNER_TEMP/mgt-native-preview" "$RUNNER_TEMP/mgt-native-preview-derived" \
+            "$RUNNER_TEMP/mgt-native-preview.xcresult"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Dead Cells live overlay recipes (legacy launch-time and Direct slim JIT)."""
+"""Build explicitly selected Dead Cells Direct overlay outputs."""
 
 from __future__ import annotations
 
@@ -1878,22 +1878,20 @@ def main():
     parser.add_argument("--direct-hl", type=Path, help="Write the slim Direct HashLink 1.10 overlay (.hl).")
     parser.add_argument("--direct-manifest", type=Path, help="Write Direct overlay metadata + patch recipe JSON.")
     args = parser.parse_args()
+    if not (args.direct_hl or args.direct_manifest):
+        parser.error("Specify --direct-hl or --direct-manifest.")
     raw = args.gameplay_asset.read_bytes()
     module = ROOT / "Modules" / "deadcells"
     build = json.loads((module / "module.json").read_text())["supportedBuild"]
     fingerprint = hashlib.sha256(args.gameplay_asset.with_name("deadcells").read_bytes()).hexdigest()
     if fingerprint != build["originalExecutableSHA256"]:
         raise ValueError("Use the installed Dead Cells build declared by the module.")
-    if args.direct_hl or args.direct_manifest:
-        result = build_direct_overlay(raw)
-        if args.direct_hl:
-            args.direct_hl.write_bytes(result.slim_bytes)
-        if args.direct_manifest:
-            payload = {**result.metadata, "patches": result.patches}
-            args.direct_manifest.write_text(json.dumps(payload, indent=2) + "\n")
-        return
-    target = module / "tools" / "legacy" / "live_boot_patch.json"
-    target.write_text(json.dumps({"sourceSHA256": hashlib.sha256(raw).hexdigest(), "patches": recipe(raw)}, indent=2) + "\n")
+    result = build_direct_overlay(raw)
+    if args.direct_hl:
+        args.direct_hl.write_bytes(result.slim_bytes)
+    if args.direct_manifest:
+        payload = {**result.metadata, "patches": result.patches}
+        args.direct_manifest.write_text(json.dumps(payload, indent=2) + "\n")
 
 
 if __name__ == "__main__":

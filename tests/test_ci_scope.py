@@ -10,17 +10,22 @@ import traceback
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from ci_scope import artifact_plan, ci_plan as prior_ci_plan, documentation_only, proposed_tests
+from oracles.ci_scope import (
+    artifact_plan as prior_artifact_plan, ci_plan as prior_ci_plan,
+    documentation_only as prior_documentation_only, proposed_tests,
+)
 from ci_test_receipt_fixture import check_test_receipts
 from module_inventory import ModuleInventoryError
-from test_platform import estimated_seconds, platform_for_test, select_tests, tracked_tests
+from oracles.test_platform import (
+    estimated_seconds, native_numeric_coverage, platform_for_test, select_tests, shard, tracked_tests,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 ROUTER_SCRATCH = tempfile.TemporaryDirectory(prefix="mgt-native-ci-router-")
 ROUTER = Path(ROUTER_SCRATCH.name) / "router"
 subprocess.run([
     "swiftc", *sorted((REPO / "Tools/CIRouting").glob("*.swift")),
-    *(REPO / "Tools/BuildSupport" / f"{name}.swift" for name in ("Manifest", "MetadataJSON", "SupportedBuild")),
+    *(REPO / "Tools/BuildSupport" / f"{name}.swift" for name in ("Manifest", "ModuleManifestContract", "MetadataJSON", "SupportedBuild")),
     "-o", ROUTER,
 ], check=True, timeout=90)
 
@@ -29,10 +34,10 @@ subprocess.run([
 # the production launcher is also compared to the old planner at the end.
 LEGACY_WEIGHTS = Path(ROUTER_SCRATCH.name) / "legacy-weights.sh"
 LEGACY_WEIGHTS.write_text(
-    "PYTHONPATH=" + repr(str(REPO / "Tools")) + " python3 - \"$@\" <<'PY'\n"
+    "PYTHONPATH=" + repr(os.pathsep.join((str(REPO / "Tools"), str(REPO / "tests")))) + " python3 - \"$@\" <<'PY'\n"
     "from pathlib import Path\n"
     "import json, sys\n"
-    "from test_platform import estimated_seconds, select_tests\n"
+    "from oracles.test_platform import estimated_seconds, select_tests\n"
     "weights = {}\n"
     "for scope in sys.argv[2:]:\n"
     "    if tests := select_tests('macos', Path.cwd(), scope=scope):\n"
@@ -49,6 +54,12 @@ def ci_plan(base: str, root: Path, *, macos: bool = False) -> dict:
         capture_output=True, text=True, check=True, timeout=25,
     )
     actual = json.loads(result.stdout)
+    if macos:
+        preview_lane = actual.pop("native_speed_preview_lane")
+        if not (root / "tests/native_speed_preview/fixture_scenarios.json").exists():
+            assert preview_lane == ""
+        else:
+            assert not preview_lane or preview_lane in [lane["name"] for lane in actual["macos_jobs"]]
     # Swift and Python wrap OS/Git exceptions differently; all routing fields
     # and reasons for successfully classified inputs must agree.
     if "could not be determined" in expected["reason"]:
@@ -56,6 +67,29 @@ def ci_plan(base: str, root: Path, *, macos: bool = False) -> dict:
         actual["reason"] = expected["reason"]
     assert actual == expected, (base, expected, actual)
     return actual
+
+def artifact_plan(base: str, root: Path) -> dict:
+    expected = prior_artifact_plan(base, root)
+    actual = json.loads(subprocess.check_output(
+        [ROUTER, "--base", base, "--artifacts", root, LEGACY_WEIGHTS], text=True,
+    ))
+    if "could not be determined" in expected["reason"]:
+        assert "could not be determined" in actual["reason"], (expected, actual)
+        actual["reason"] = expected["reason"]
+    assert actual == expected, (base, expected, actual)
+    return actual
+
+
+def documentation_only(base: str, root: Path) -> bool:
+    status = subprocess.run(
+        [ROUTER, "--base", base, "--documentation-only", root, LEGACY_WEIGHTS],
+        check=False, capture_output=True,
+    ).returncode
+    assert status in (0, 1)
+    actual = status == 0
+    assert actual == prior_documentation_only(base, root), base
+    return actual
+
 
 ALPHA = "Modules/alpha/tests/test_alpha.py"
 BETA = "Modules/beta/tests/test_beta.py"
@@ -188,12 +222,15 @@ def check_scenarios(root: Path) -> None:
 
     # Each kind of module-owned test resource stays isolated to that single module.
     for owner, expected in (("alpha", ALPHA_ONLY), ("beta", BETA_ONLY)):
-        for resource in ("fixtures/sample.json", "sample_helper.py", "sample_journey_budgets.py"):
+        for resource in ("fixtures/sample.json", "sample_helper.py", "sample_journey_budgets.py", "swiftpm-test-contracts.json"):
             write(f"Modules/{owner}/tests/{resource}", "{}\n")
             current = commit()
             assert set(tracked_tests(root)) == set(FULL)
             with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
                 assert proposed_tests(previous, FULL, root)[0] == expected, (owner, resource)
+                if resource == "swiftpm-test-contracts.json":
+                    route = ci_plan(previous, root)
+                    assert route["scopes"] == [owner] and not route["app"] and not route["diagnostics"]
             assert builds(previous) == NO_BUILD, (owner, resource)
             with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
                 assert ci_plan(previous, root)["scopes"] == ["core", "alpha", "beta"]
@@ -401,7 +438,7 @@ def check_scenarios(root: Path) -> None:
             "Modules/alpha/tests/test_alpha_mac.py": 500,
             "Modules/beta/tests/test_beta_mac.py": 400,
         }
-        with patch("ci_scope.test_platform.estimated_seconds", side_effect=lambda tests: weights[tests[-1]]):
+        with patch("oracles.ci_scope.test_platform.estimated_seconds", side_effect=lambda tests: weights[tests[-1]]):
             balanced_plan = prior_ci_plan("HEAD", root, macos=True)
             assert balanced_plan["macos_jobs"] == [
                 {"name": "core+beta", "scopes": ["core", "beta"], "shard": "1/1"},
@@ -807,6 +844,75 @@ with (state / ("offline-lock" if offline else "foreground-lock")).open("a") as l
             assert "macos_checks_ok" in output, output
 
 
+def check_native_speed_preview_routing(root: Path) -> None:
+    def write(path, source):
+        file = root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(source)
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+
+    def commit():
+        git("add", "-A")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    write("app.json", '{"modules":["alpha","beta"]}')
+    for game in ("alpha", "beta"):
+        write(f"Modules/{game}/module.json", json.dumps({
+            "id": game, "frontend": {"sourceDirectory": "frontend"},
+            "appResources": [{"source": "data/catalog.json", "destination": "data/catalog.json"}],
+        }))
+        write(f"Modules/{game}/data/catalog.json", "{}")
+        write(f"Modules/{game}/tests/test_model.py", '# mgt-test: macos\n')
+    write("tests/test_core_model.py", "# mgt-test: macos\n")
+    write("tests/native_speed_preview/fixture_scenarios.json", '[{"module":"alpha","worker":"test_peer.py"}]')
+    # Even if a reusable fixture is declared Linux-only, a preview dependency
+    # cannot be excluded from macOS's path plan by that platform header.
+    write("Modules/alpha/tests/test_peer.py", "pass\n")
+    base = commit()
+
+    def plan(previous, *, full=False):
+        with patch.dict(os.environ, {"MGT_CI_FULL": "1" if full else "0"}):
+            return json.loads(subprocess.check_output(
+                [ROUTER, "--base", previous, "--macos-plan", root, LEGACY_WEIGHTS], text=True,
+            ))
+
+    cases = [
+        ("Sources/Core/Slider.swift", "class Slider {}", True),
+        ("Modules/alpha/frontend/Speed.swift", "class Speed {}", True),
+        ("Modules/beta/frontend/Speed.swift", "class Speed {}", False),
+        ("Modules/alpha/tests/test_peer.py", "print('changed preview peer')\n", True),
+        ("Modules/alpha/tests/test_unrelated.py", "pass\n", False),
+        ("Modules/alpha/data/catalog.json", '{"new":1}', True),
+        ("Modules/alpha/worker/Unrelated.swift", "class Worker {}", False),
+        ("tests/fixtures/swift/NativeAccessibility.swift", "struct Probe {}", True),
+        ("Tools/BindingGenerator/Renderer.swift", "enum Renderer {}", True),
+        ("Tools/BuildSupport/BuildIO.swift", "enum IO {}", True),
+        ("Tools/BuildSupport/ModuleManifestContract.swift", "enum Contract {}", True),
+        (".github/actions/macos-python/action.yml", "name: pinned Python", True),
+        ("Tools/python_runtime.json", "{}", True),
+        ("Tools/ci_prerequisites/python.sh", "#!/bin/bash\ntrue\n", True),
+        ("Tools/BuildSupport/Signing.swift", "enum Signing {}", False),
+        ("tests/native_speed_preview/HostedSpeedPreview.swift", "struct Preview {}", True),
+        ("docs/guide.md", "Documentation only", False),
+    ]
+    for path, source, required in cases:
+        write(path, source)
+        head = commit()
+        route = plan(base)
+        lane = route["native_speed_preview_lane"]
+        assert bool(lane) == required, (path, route)
+        if required:
+            assert lane in [job["name"] for job in route["macos_jobs"]], (path, route)
+        base = head
+    full = plan(base, full=True)
+    assert full["native_speed_preview_lane"] in [job["name"] for job in full["macos_jobs"]]
+    print("native_speed_preview_routing_ok")
+
+
 # Keep the existing scenarios running and make both failures diagnosable if
 # the new group and an existing group fail in the same invocation.
 shared_inputs_failed = False
@@ -818,6 +924,10 @@ except Exception:
     traceback.print_exc()
 else:
     print("ci_scope_shared_inputs_ok")
+
+
+with tempfile.TemporaryDirectory(prefix="mgt-native-preview-route-") as temporary:
+    check_native_speed_preview_routing(Path(temporary))
 
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-test-receipts-") as temporary:
@@ -863,9 +973,31 @@ with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
     native_plan = subprocess.check_output(
         ["bash", repo_root / "Tools/ci_scope.sh", "--base", "HEAD", "--macos-plan"], text=True,
     )
-    assert json.loads(native_plan) == repo_plan
+    native = json.loads(native_plan)
+    lane = native.pop("native_speed_preview_lane")
+    if (repo_root / "tests/native_speed_preview/fixture_scenarios.json").exists():
+        assert lane in [job["name"] for job in native["macos_jobs"]]
+        expected_lane = min(native["macos_jobs"], key=lambda job: sum(
+            estimated_seconds(select_tests("macos", repo_root, scope=scope)) for scope in job["scopes"]
+        ))
+        assert lane == expected_lane["name"]
+    assert native == repo_plan
     assert len(repo_plan["macos_jobs"]) == 2
     assert sorted(s for job in repo_plan["macos_jobs"] for s in job["scopes"]) == sorted(repo_plan["scopes"])
+# Only the Swift tool discovers production tests; keep the old parser here as
+# an independently computed oracle for current headers and lane selection.
+def discovered(*args):
+    return subprocess.check_output(["bash", REPO / "Tools/test_platform.sh", *args], text=True).splitlines()
+
+
+for platform in ("linux", "macos"):
+    expected = select_tests(platform, REPO)
+    assert discovered(platform, "--scope", "all") == expected
+    for part in (1, 2):
+        assert discovered(platform, "--scope", "all", "--shard", f"{part}/2") == shard(expected, part, 2)
+assert discovered("macos", "--scope", "all", "--native-numeric-coverage") == [
+    "\t".join(row) for row in native_numeric_coverage(REPO)
+]
 print("ci_scope_ok")
 if shared_inputs_failed:
     raise SystemExit("CI shared input scenarios failed")

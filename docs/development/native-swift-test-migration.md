@@ -12,6 +12,9 @@ The existing tracked `test_*.py` adapters still construct synthetic inputs and
 independent expected data. CI discovers them by path with
 `bash Tools/test_platform.sh`; a `# mgt-test:` header declares a non-default
 platform and any required native journey, without executing Python. The Swift
+CI router (`Tools/ci_scope.sh`) and discovery tool are the sole planning
+implementations; the historical Python algorithms live under `tests/oracles/`
+for independent parity checks. The Swift
 assertions run in a SwiftPM `.testTarget` under `swift test --filter`. The
 fixture driver checks that
 each requested XCTest case actually ran, not just the process exit status.
@@ -82,7 +85,13 @@ typecheck and snapshot options are unchanged.
 ## Preference fixture staging
 
 The Hades I, Hades II and Dead Cells preference suites stage their unchanged
-production source slices with the shared `PreferenceSources` SwiftPM plugin.
+production source slices with the shared `PreferenceSources` SwiftPM plugin. Their
+module-owned `tests/swiftpm-test-contracts.json` declares each offline selection,
+its targets, source slices and staging inputs. The root package reads a
+fragment only for an explicit owner-qualified offline selection
+(`MGT_SWIFTPM_MODULES=:test:<module-id>:<local-graph>`). Shipping, diagnostic,
+and a different module's test builds never read its test declaration. Save
+provider probes select their own module's graph through `OfflineSaveProviderSources`.
 The plugin reuses the native command generator; running any of those three
 `swift test` selections no longer invokes Python. Their existing CI adapters
 still check independent inventory expectations or run additional macOS legs
@@ -108,3 +117,42 @@ where applicable.
   confirm the new XCTest methods and retained external journeys actually ran,
   and reconcile the native test inventory with #1744's original acceptance.
   Offline fixtures are not evidence of live-game acceptance.
+
+
+## Manual native-tool parity
+
+The development-only scripts below are intentionally outside scoped CI discovery.
+They compare generated Swift and fixture layouts against independent reference
+algorithms; run them when changing the corresponding tool, not as additional
+routine macOS entries.
+
+```sh
+python3 tests/dev/test_native_binding_generator.py
+python3 tests/dev/test_native_fixture_layout.py
+```
+
+Both run the actual native generator. The fixture-layout check also covers
+indexed input ownership, generated resources, build-tool cache invalidation and
+the compiler/checkout isolation controls.
+
+
+## Foreground drag preview
+
+The three scenario modules in `tests/native_speed_preview/fixture_scenarios.json`
+also have a foreground AppKit/XCTest preview (six bilingual launches). It
+posts local pointer events through the real window and verifies the native
+field/AX preview returns to its original speed without sending a write, then
+checks a passive refresh. The scoped model journeys intentionally test different
+invariants such as stale binding release after a profile or target transition.
+
+The native router selects this preview once, on the lightest already-planned
+macOS test lane, when its Core/frontend, scripted peers, shared fixture,
+generation, staging or resource inputs change, and on full runs. Unrelated game
+or Linux-only test changes do not add a preview. There is no separate automatic
+macOS job; the actual preview build and XCTest time are added to that lane
+and reported separately, not assumed to be free runner time. The foreground witness is verified on GitHub-hosted AppKit: when
+Bitrise tests are enabled, only the preview-bearing lane uses the GitHub-hosted
+runner instead. As before, fork PRs do not launch the separate foreground
+fixture; main pushes and full runs verify the merged inputs. The standalone
+`Native speed previews` workflow remains available
+through manual dispatch and runs the same script and XCTest case.

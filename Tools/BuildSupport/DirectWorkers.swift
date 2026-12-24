@@ -35,7 +35,7 @@ enum DirectWorkers {
 
     static func baseFlags(root: URL) -> [String] {
         ["-package-name", "MacGamingTrainer", "-parse-as-library", "-I", nativeHeaders(root: root).path,
-         "-module-name", "MGTWorker"]
+         "-module-name", "MGTWorker", "-strict-concurrency=targeted", "-warnings-as-errors"]
     }
 
     private static func withTemporaryDirectory<T>(_ body: (URL) throws -> T) throws -> T {

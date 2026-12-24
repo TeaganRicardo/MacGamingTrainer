@@ -1,9 +1,7 @@
-#!/usr/bin/env python3
-"""Plan CI: scoped tests for a single-module change, and App builds from build inputs."""
+"""Independent pre-native CI routing oracle; not a production planner."""
 
 from __future__ import annotations
 
-import argparse
 import ast
 import json
 import os
@@ -12,9 +10,9 @@ import re
 import subprocess
 
 from module_inventory import ModuleInventoryError, discover_module_ids
-import test_platform
+from . import test_platform
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 from manifest_contract import ManifestError, _parse_app_resources
 MACOS_SINGLE_LANE_THRESHOLD_SECONDS = 600
 MACOS_MAX_TEST_LANES = 2
@@ -607,28 +605,3 @@ def ci_plan(base: str, root: Path = ROOT, *, macos: bool = False) -> dict:
         "diagnostics": artifacts["diagnostics"],
         "reason": f"{reason}; {artifacts['reason']}",
     }
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", required=True)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--artifacts", action="store_true")
-    mode.add_argument("--documentation-only", action="store_true")
-    mode.add_argument("--plan", action="store_true")
-    mode.add_argument("--macos-plan", action="store_true")
-    args = parser.parse_args()
-    if args.documentation_only:
-        raise SystemExit(0 if documentation_only(args.base) else 1)
-    if args.artifacts:
-        print(json.dumps(artifact_plan(args.base)))
-        return
-    try:
-        plan = ci_plan(args.base, macos=args.macos_plan)
-    except ModuleInventoryError as error:
-        parser.exit(2, f"{error}\n")
-    print(json.dumps(plan))
-
-
-if __name__ == "__main__":
-    main()

@@ -1,9 +1,10 @@
-"""Exercise observed locks through native weapon rebuilds and shared trait getters."""
+"""Independent resident observation and lock cases sharing one fixture runner."""
 
 import json
 from pathlib import Path
 import subprocess
 import sys
+import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -12,7 +13,7 @@ from fixtures.reroll_base import HARNESS
 from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
 from lua_runtime_support import require_lua52
 
-SCRIPT = r"""
+COMBAT_SCRIPT = r"""
 UpdateHealthUI = function() end
 UpdateWeaponMana = function() end
 UpdateManaMeterUI = function() end
@@ -581,21 +582,8 @@ emit("after_reload", state.stats)
 """
 
 
-def test_combat_stats():
-    fixture = HARNESS[: HARNESS.index("assert(CurrentRun.NumRerolls == 10)")]
-    proc = subprocess.run(
-        [require_lua52("combat stats"), "-", ROOT / "Modules/hades2/runtime/hades.lua", RESIDENT_DISPATCH_CONTRACT],
-        input=fixture + "\n" + SCRIPT,
-        text=True,
-        capture_output=True,
-        check=True,
-        timeout=10,
-    )
-    snapshots = {}
-    for line in proc.stdout.splitlines():
-        if "\t" in line:
-            label, payload = line.split("\t", 1)
-            snapshots[label] = json.loads(payload)
+def check_combat_stats(observe):
+    snapshots = observe(COMBAT_SCRIPT)
 
     initial = snapshots["initial"]
     targets = {
@@ -632,6 +620,708 @@ def test_combat_stats():
     assert snapshots["after_reload"]["manaCost"] == {"value": 40, "target": 40, "locked": True}
 
 
+CAST_SCRIPT = r"""
+UpdateHealthUI = function() end
+UpdateWeaponMana = function() end
+UpdateManaMeterUI = function() end
+GetHeroMaxAvailableMana = function()
+  return math.max(0, CurrentRun.Hero.MaxMana - (CurrentRun.Hero.ReservedMana or 0))
+end
+GetWeaponData = function() return {} end
+GetManaSpendCost = function() return 20 end
+
+MapState.EquippedWeapons = { WeaponCast = true }
+SessionState.PropertyChangeList = { ProjectileChanges = {} }
+local naturalDurationMultiplier = 1
+local naturalRadiusMultiplier = 1
+projectileFault = false
+projectileFaultBeforeReset = false
+local projectileProperties = { FuseStart = 3, Fuse = 3, DamageRadius = 430 }
+
+function GetHeroTraitValues(name, args)
+  local hero = args and args.Unit or CurrentRun.Hero
+  local values = {}
+  for _, trait in ipairs(hero.Traits) do
+    if trait[name] ~= nil then values[#values + 1] = trait[name] end
+  end
+  return values
+end
+
+function GetTotalHeroTraitValue(name, args)
+  if name == "CastDurationMultiplier" and args and args.IsMultiplier then
+    return args.Hero and args.Hero ~= CurrentRun.Hero and 1 or naturalDurationMultiplier
+  end
+  return 0
+end
+
+function GetBaseDataValue(args)
+  assert(args.Type == "Projectile")
+  if args.Property == "DamageRadius" then
+    assert(args.Name == "ProjectileCast" or args.Name == "HestiaSprintDefense")
+    return 430
+  end
+  assert(args.Name == "ProjectileCast")
+  return 3
+end
+
+function GetProjectileDataValue(args)
+  assert(args.Id == CurrentRun.Hero.ObjectId and args.WeaponName == "WeaponCast")
+  return projectileProperties[args.Property]
+end
+
+function SetProjectileProperty(args)
+  assert(args.DestinationId == CurrentRun.Hero.ObjectId and args.WeaponName == "WeaponCast")
+  assert(args.ValueChangeType == "Absolute")
+  projectileProperties[args.Property] = args.Value
+end
+
+function ApplyProjectilePropertyChanges(weaponNames, projectileChanges)
+  assert(projectileChanges == SessionState.PropertyChangeList.ProjectileChanges)
+  if projectileFaultBeforeReset then error("native projectile rebuild failure before reset") end
+  if not weaponNames or weaponNames.WeaponCast then
+    projectileProperties.FuseStart = 3 * naturalDurationMultiplier
+    projectileProperties.Fuse = 3 * naturalDurationMultiplier
+    projectileProperties.DamageRadius = 430 * naturalRadiusMultiplier
+  end
+  if projectileFault then error("native projectile rebuild failure after reset") end
+end
+
+function GetDerivedPropertyChangeValues(args)
+  assert(args.ProjectileName == "ProjectileCast" and args.WeaponName == "WeaponCast")
+  local changes = {}
+  if naturalDurationMultiplier ~= 1 then
+    changes.FuseStart = 3 * naturalDurationMultiplier
+    changes.Fuse = 3 * naturalDurationMultiplier
+  end
+  if naturalRadiusMultiplier ~= 1 then
+    changes.DamageRadius = 430 * naturalRadiusMultiplier
+  end
+  return { PropertyChanges = changes, ThingPropertyChanges = { Graphic = "CastCircle" } }
+end
+
+function SetDamageRadiusMultiplier(args)
+  LastRadius = args
+  if LastProjectile then LastProjectile.DamageRadius = LastProjectile.DamageRadius * args.Fraction end
+end
+
+function CreateProjectileFromUnit(args)
+  LastCreatedProjectileArgs = args
+  return 301
+end
+
+function WeaponCastFired()
+  local duration = GetBaseDataValue({ Type = "Projectile", Name = "ProjectileCast", Property = "FuseStart" })
+    * GetTotalHeroTraitValue("CastDurationMultiplier", { IsMultiplier = true })
+  LastRadius = nil
+  LastProjectile = { DamageRadius = projectileProperties.DamageRadius }
+  for _, modifier in pairs(GetHeroTraitValues("CastProjectileModifiers")) do
+    SetDamageRadiusMultiplier({ Id = 201, Fraction = modifier.AreaIncrease, Duration = duration })
+  end
+end
+
+function ChangeCastBoons(radius, durationMultiplier, radiusMultiplier)
+  CurrentRun.Hero.Traits = { { CastProjectileModifiers = { AreaIncrease = radius }, OtherValue = 42 } }
+  naturalDurationMultiplier = durationMultiplier
+  naturalRadiusMultiplier = radiusMultiplier or 1
+  ApplyProjectilePropertyChanges({ WeaponCast = true }, SessionState.PropertyChangeList.ProjectileChanges)
+end
+
+function CheckCastFuses(seconds)
+  assert(projectileProperties.FuseStart == seconds and projectileProperties.Fuse == seconds)
+end
+
+function CheckCastRadius(radius)
+  assert(math.abs(projectileProperties.DamageRadius - radius) < 0.00001,
+    "expected cast base radius " .. tostring(radius) .. ", got " .. tostring(projectileProperties.DamageRadius))
+end
+
+local M = __MacGamingTrainerV1
+local function emit(label, value)
+  print(label .. "\t" .. M.json(value))
+end
+local function send(command, params)
+  return M.dispatch(command, params or {})
+end
+
+local state = send("status", { includeCatalogs = false })
+emit("initial", state)
+WeaponCastFired()
+assert(LastRadius == nil and LastProjectile.DamageRadius == 430)
+
+-- Locking without an edit must leave an existing native radius bonus intact.
+ChangeCastBoons(1, 1, 1.2)
+for i = 1, 2 do
+  state = send("set_stat", { stat = "castRadius", locked = true })
+  CheckCastRadius(516)
+  emit("lock_no_edit_" .. i, state.stats.castRadius)
+end
+state = send("set_stat", { stat = "castRadius", locked = false, preserveValue = true })
+emit("unlock_preserve", state.stats.castRadius)
+CheckCastRadius(516)
+send("set_stat", { stat = "castRadius", locked = false })
+CheckCastRadius(516)
+ChangeCastBoons(1, 1)
+CurrentRun.Hero.Traits = {}
+
+-- The lock changes the projectile's persistent base radius. It does not
+-- manufacture an Apollo modifier or invoke native expansion.
+state = send("set_stat", { stat = "castRadius", locked = true, value = 200 })
+emit("lock_200", state.stats.castRadius)
+CheckCastRadius(860)
+WeaponCastFired()
+assert(LastRadius == nil and LastProjectile.DamageRadius == 860)
+assert(#GetHeroTraitValues("CastProjectileModifiers") == 0)
+local hestiaArgs = {
+  Name = "HestiaSprintDefense", Id = 1, DestinationId = 2,
+  BlastRadiusModifier = 1.4,
+  DataProperties = { StartDelay = 0.1, AttachToOwner = false },
+}
+assert(CreateProjectileFromUnit(hestiaArgs) == 301)
+assert(LastCreatedProjectileArgs.DataProperties.DamageRadius == 430 * 2)
+assert(LastCreatedProjectileArgs.DataProperties.StartDelay == 0.1)
+assert(LastCreatedProjectileArgs.DataProperties.AttachToOwner == false)
+assert(LastCreatedProjectileArgs.BlastRadiusModifier == 1.4)
+assert(hestiaArgs.DataProperties.DamageRadius == nil)
+
+-- Updating a locked value is based on the original native radius, not the scaled value.
+state = send("set_stat", { stat = "castRadius", locked = true, value = 150 })
+emit("lock_150", state.stats.castRadius)
+CheckCastRadius(645)
+
+state = send("set_stat", { stat = "castRadius", locked = false })
+emit("unlock_100", state.stats.castRadius)
+CheckCastRadius(430)
+
+-- Native projectile-property changes and Apollo's native expansion remain
+-- independent of the trainer's base-size multiplier.
+ChangeCastBoons(1.4, 0.5, 1.1)
+WeaponCastFired()
+state = send("status", { includeCatalogs = false })
+emit("native_boons", state.stats)
+assert(LastRadius.Fraction == 1.4 and LastRadius.Duration == 1.5)
+assert(math.abs(LastProjectile.DamageRadius - 430 * 1.1 * 1.4) < 0.00001)
+
+state = send("set_stat", { stat = "castRadius", locked = true, value = 75 })
+emit("lock_75", state.stats.castRadius)
+CheckCastRadius(430 * 1.1 * 0.75)
+WeaponCastFired()
+assert(LastRadius.Fraction == 1.4 and LastRadius.Duration == 1.5)
+assert(math.abs(LastProjectile.DamageRadius - 430 * 1.1 * 0.75 * 1.4) < 0.00001)
+hestiaArgs = {
+  Name = "HestiaSprintDefense", Id = 1, DestinationId = 2,
+  BlastRadiusModifier = 1.4,
+  DataProperties = { StartDelay = 0.1, AttachToOwner = false },
+}
+assert(CreateProjectileFromUnit(hestiaArgs) == 301)
+assert(math.abs(LastCreatedProjectileArgs.DataProperties.DamageRadius - 430 * 0.75) < 0.00001)
+assert(LastCreatedProjectileArgs.BlastRadiusModifier == 1.4)
+
+state = send("set_stat", { stat = "castDuration", locked = true, value = 6.5 })
+projectileFault = true
+local ok = pcall(function()
+  ApplyProjectilePropertyChanges({ WeaponCast = true }, SessionState.PropertyChangeList.ProjectileChanges)
+end)
+projectileFault = false
+assert(not ok, "fixture must exercise the native projectile rebuild failure path")
+CheckCastFuses(6.5)
+CheckCastRadius(430 * 1.1 * 0.75)
+
+projectileFaultBeforeReset = true
+ok = pcall(function()
+  ApplyProjectilePropertyChanges({ WeaponCast = true }, SessionState.PropertyChangeList.ProjectileChanges)
+end)
+projectileFaultBeforeReset = false
+assert(not ok, "fixture must exercise the pre-reset native failure path")
+CheckCastFuses(6.5)
+CheckCastRadius(430 * 1.1 * 0.75)
+emit("duration_6_5", state.stats.castDuration)
+
+ChangeCastBoons(1.75, 0.75, 1.2)
+CheckCastFuses(6.5)
+CheckCastRadius(430 * 1.2 * 0.75)
+WeaponCastFired()
+assert(LastRadius.Fraction == 1.75 and LastRadius.Duration == 6.5)
+assert(math.abs(LastProjectile.DamageRadius - 430 * 1.2 * 0.75 * 1.75) < 0.00001)
+assert(GetHeroTraitValues("CastProjectileModifiers")[1].AreaIncrease == 1.75)
+assert(GetHeroTraitValues("OtherValue")[1] == 42)
+local otherHero = { Traits = {} }
+assert(#GetHeroTraitValues("CastProjectileModifiers", { Unit = otherHero }) == 0)
+assert(GetTotalHeroTraitValue("CastDurationMultiplier", { Hero = otherHero, IsMultiplier = true }) == 1)
+local familiar = GetDerivedPropertyChangeValues({
+  Type = "Projectile", WeaponName = "WeaponCast", ProjectileName = "ProjectileCast",
+})
+assert(familiar.PropertyChanges.DamageRadius == 430 * 1.2 * 0.75)
+assert(familiar.PropertyChanges.FuseStart == 6.5 and familiar.PropertyChanges.Fuse == 6.5)
+assert(familiar.ThingPropertyChanges.Graphic == "CastCircle")
+
+state = send("set_stat", { stat = "castRadius", locked = false })
+emit("unlock_radius_boon", state.stats.castRadius)
+CheckCastRadius(430 * 1.2)
+WeaponCastFired()
+assert(LastRadius.Fraction == 1.75 and LastRadius.Duration == 6.5)
+assert(math.abs(LastProjectile.DamageRadius - 430 * 1.2 * 1.75) < 0.00001)
+hestiaArgs = {
+  Name = "HestiaSprintDefense", Id = 1, DestinationId = 2,
+  DataProperties = { StartDelay = 0.1, AttachToOwner = false },
+}
+LastCreatedProjectileArgs = nil
+CreateProjectileFromUnit(hestiaArgs)
+assert(LastCreatedProjectileArgs == hestiaArgs)
+assert(LastCreatedProjectileArgs.DataProperties.DamageRadius == nil)
+
+state = send("set_stat", { stat = "castDuration", locked = false })
+emit("unlock_duration_boon", state.stats.castDuration)
+CheckCastFuses(2.25)
+WeaponCastFired()
+assert(LastRadius.Fraction == 1.75 and LastRadius.Duration == 2.25)
+
+state = send("set_stat", { stat = "castDuration", locked = true, value = 0.3 })
+assert(state.stats.castDuration.locked)
+CurrentRun.Hero.ObjectId = nil
+MapState = { EquippedWeapons = {} }
+UpdateTimers(0)
+state = send("status", { includeCatalogs = false })
+emit("hero_lost", { available = state.statAvailable.castDuration, stat = state.stats.castDuration })
+
+CurrentRun.Hero.ObjectId = 2
+MapState.EquippedWeapons.WeaponCast = true
+ChangeCastBoons(1.75, 1, 1.2)
+UpdateTimers(0)
+CheckCastFuses(0.3)
+state = send("status", { includeCatalogs = false })
+assert(state.stats.castDuration.locked)
+state = send("disable_all", {})
+emit("after_disable", state.stats.castDuration)
+CheckCastFuses(3)
+CheckCastRadius(430 * 1.2)
+
+-- Deterministic preflight failures when native base values are unavailable.
+local realGetBaseDataValue = GetBaseDataValue
+GetBaseDataValue = function(args)
+  if args.Property == "DamageRadius" then return nil end
+  return realGetBaseDataValue(args)
+end
+local radiusOk, radiusErr = pcall(send, "set_stat", { stat = "castRadius", locked = true, value = 160 })
+GetBaseDataValue = realGetBaseDataValue
+assert(not radiusOk and tostring(radiusErr):find("Cast projectile base radius is unavailable", 1, true),
+  tostring(radiusErr))
+
+realGetBaseDataValue = GetBaseDataValue
+GetBaseDataValue = function() return nil end
+local fuseOk, fuseErr = pcall(send, "set_stat", { stat = "castDuration", locked = true, value = 5 })
+GetBaseDataValue = realGetBaseDataValue
+assert(not fuseOk and tostring(fuseErr):find("Cast projectile fuse is unavailable", 1, true),
+  tostring(fuseErr))
+
+state = send("status", { includeCatalogs = false })
+emit("after_preflight_errors", state.stats)
+
+-- Locked state rolls back cleanly to its previous locked target on preflight failure.
+state = send("set_stat", { stat = "castDuration", locked = true, value = 4 })
+emit("lock_4", state.stats.castDuration)
+realGetBaseDataValue = GetBaseDataValue
+GetBaseDataValue = function() return nil end
+local updateOk = pcall(send, "set_stat", { stat = "castDuration", locked = true, value = 5 })
+GetBaseDataValue = realGetBaseDataValue
+assert(not updateOk, "locked castDuration update did not fail during preflight outage")
+
+state = send("status", { includeCatalogs = false })
+emit("after_locked_error", state.stats.castDuration)
+state = send("set_stat", { stat = "castRadius", locked = true, value = 150 })
+emit("final_radius", state.stats.castRadius)
+"""
+
+
+def check_cast_stats(observe):
+    snapshots = observe(CAST_SCRIPT)
+
+    initial = snapshots["initial"]
+    assert initial["statAvailable"]["castRadius"] is True
+    assert initial["statAvailable"]["castDuration"] is True
+    assert initial["stats"]["castRadius"] == {"value": 100, "locked": False, "observedPercent": 100}
+    assert initial["stats"]["castDuration"] == {"value": 3, "locked": False}
+
+    for i in (1, 2):
+        assert snapshots[f"lock_no_edit_{i}"] == {
+            "value": 100,
+            "target": 100,
+            "locked": True,
+            "observedPercent": 120,
+        }
+    assert snapshots["unlock_preserve"] == {"value": 100, "locked": False, "observedPercent": 120}
+    assert snapshots["lock_200"] == {"value": 200, "locked": True, "target": 200, "observedPercent": 200}
+    assert snapshots["lock_150"] == {"value": 150, "locked": True, "target": 150, "observedPercent": 150}
+    assert snapshots["unlock_100"] == {"value": 100, "locked": False, "observedPercent": 100}
+    assert snapshots["native_boons"]["castRadius"] == {"value": 100, "locked": False, "observedPercent": 110}
+    assert snapshots["native_boons"]["castDuration"] == {"value": 1.5, "locked": False}
+    assert snapshots["lock_75"] == {"value": 75, "locked": True, "target": 75, "observedPercent": 82.5}
+    assert snapshots["duration_6_5"] == {"value": 6.5, "locked": True, "target": 6.5}
+    assert snapshots["unlock_radius_boon"] == {"value": 100, "locked": False, "observedPercent": 120}
+    assert snapshots["unlock_duration_boon"] == {"value": 2.25, "locked": False}
+    assert snapshots["hero_lost"] == {"available": False, "stat": {"locked": False}}
+    assert snapshots["after_disable"] == {"value": 3, "locked": False}
+    assert snapshots["after_preflight_errors"]["castRadius"] == {
+        "value": 100,
+        "locked": False,
+        "observedPercent": 120,
+    }
+    assert snapshots["after_preflight_errors"]["castDuration"] == {"value": 3, "locked": False}
+    assert snapshots["lock_4"] == {"value": 4, "locked": True, "target": 4}
+    assert snapshots["after_locked_error"] == {"value": 4, "locked": True, "target": 4}
+    assert snapshots["final_radius"] == {"value": 150, "locked": True, "target": 150, "observedPercent": 180}
+
+
+NULLABLE_SCRIPT = r"""
+UpdateHealthUI = function() end
+UpdateWeaponMana = function() end
+UpdateManaMeterUI = function() end
+GetHeroMaxAvailableMana = function()
+  return math.max(0, CurrentRun.Hero.MaxMana - (CurrentRun.Hero.ReservedMana or 0))
+end
+GetWeaponData = function() return {} end
+GetManaSpendCost = function() return 20 end
+
+local M = __MacGamingTrainerV1
+local function emit(label)
+  print(label .. "\t" .. M.json(M.dispatch("status", { includeCatalogs = false })))
+end
+
+CurrentRun.Hero.Traits = { { Slot = "Spell", PreEquipWeapons = { "HexWeapon" } } }
+emit("first")
+
+CurrentRun.Hero.Traits = {}
+emit("raw")
+
+local observedRun = CurrentRun
+CurrentRun.Hero.Health = 77
+CurrentRun.Hero.HealthBuffer = 12
+CurrentRun.SpellCharge = 19
+GameState.Resources.Money = 21
+emit("live")
+
+CurrentRun.Hero.ObjectId = nil
+emit("unbound")
+
+CurrentRun = nil
+CurrentHubRoom = {}
+emit("hub")
+
+CurrentHubRoom = nil
+emit("menu")
+
+CurrentRun = observedRun
+CurrentRun.Hero.ObjectId = 2
+CurrentRun.Hero.Health = 0
+CurrentRun.Hero.Mana = 0
+CurrentRun.Hero.HealthBuffer = nil
+CurrentRun.SpellCharge = 0
+CurrentRun.NumRerolls = 0
+GameState.Resources.Money = nil
+emit("zero")
+
+CurrentRun.Hero.Mana = nil
+CurrentRun.Hero.MaxMana = nil
+CurrentRun.SpellCharge = nil
+emit("sparse")
+"""
+
+def check_nullable_runtime_observation(observe):
+    snapshots = observe(NULLABLE_SCRIPT)
+
+    hero_metrics = ("health", "maxHealth", "mana", "maxMana", "availableMana", "totalMaxMana",
+                    "armor", "spellCharge", "spellChargeCost")
+
+    first = snapshots["first"]
+    assert first["spellChargeCost"] == 20
+    assert "boons" not in first and "rewards" not in first
+
+    raw = snapshots["raw"]
+    assert "spellChargeCost" in raw and raw["spellChargeCost"] is None, "absent Hex omitted its nullable cost"
+    assert "boons" not in raw and "rewards" not in raw
+    assert "nextRoomReward" not in raw and "nextOccurrenceTarget" not in raw
+    assert isinstance(raw["worldActions"], dict) and isinstance(raw["worldActions"].get("exits"), list)
+    assert "lastAction" in raw and raw["lastAction"] is None
+    assert "currentRunTraitsReason" in raw
+
+    live = snapshots["live"]
+    assert live["health"] == 77 and live["armor"] == 12 and live["spellCharge"] == 19
+
+    unbound = snapshots["unbound"]
+    assert {key: unbound[key] for key in hero_metrics} == dict.fromkeys(hero_metrics)
+    assert not unbound["capabilities"]["setHealth"] and not unbound["capabilities"]["setSpellCharge"]
+    assert unbound["rerolls"] == live["rerolls"] and unbound["money"] == 21, (
+        "retiring Hero must not invalidate independently owned run/inventory values"
+    )
+
+    hub = snapshots["hub"]
+    assert all(hub[key] is None for key in (*hero_metrics, "rerolls"))
+    assert hub["money"] == 21 and hub["capabilities"]["setResource"]
+
+    menu = snapshots["menu"]
+    assert menu["money"] is None and not menu["capabilities"]["setResource"]
+
+    zero = snapshots["zero"]
+    assert all(zero[key] == 0 for key in ("health", "mana", "armor", "spellCharge", "rerolls", "money"))
+    assert zero["maxHealth"] == 100 and zero["availableMana"] == 50
+
+    sparse = snapshots["sparse"]
+    assert all(sparse[key] is None for key in ("mana", "maxMana", "availableMana", "totalMaxMana", "spellCharge"))
+    assert sparse["health"] == 0 and sparse["armor"] == 0 and sparse["rerolls"] == 0
+
+
+VITAL_SCRIPT = r"""
+UpdateHealthUI = function() end
+UpdateWeaponMana = function() end
+UpdateManaMeterUI = function() end
+GetHeroMaxAvailableMana = function()
+  return math.max(0, CurrentRun.Hero.MaxMana - (CurrentRun.Hero.ReservedMana or 0))
+end
+GetWeaponData = function() return {} end
+GetManaSpendCost = function() return 20 end
+Damage = function(hero, args)
+  hero.Health = math.max(args.MinHealth or 0, hero.Health - args.DamageAmount)
+end
+SacrificeHealth = function() end
+ManaDelta = function(delta) CurrentRun.Hero.Mana = CurrentRun.Hero.Mana + delta end
+
+local M = __MacGamingTrainerV1
+local function send(command, params)
+  return M.dispatch(command, params or {})
+end
+local function observe()
+  return send("status", { includeCatalogs = false })
+end
+
+observe()
+for _, pair in ipairs({ { "health", "infiniteHealth" }, { "mana", "infiniteMana" } }) do
+  local vital, feature = pair[1], pair[2]
+  for _, lock_first in ipairs({ true, false }) do
+    send("set_vital", { vital = vital, field = "current", value = 31 })
+    local state
+    if lock_first then
+      send("lock_vital", { vital = vital, locked = true })
+      state = send("set_feature", { feature = feature, value = true })
+    else
+      send("set_feature", { feature = feature, value = true })
+      state = send("lock_vital", { vital = vital, locked = true })
+    end
+    assert(state[vital .. "Locked"] and state.activeFeatures[feature])
+    UpdateTimers(0)
+    local captured = observe()[vital]
+    local expected = (vital == "mana" and not lock_first) and 50 or 31
+    assert(captured == expected, vital .. " lock_first=" .. tostring(lock_first) .. " got " .. tostring(captured))
+
+    state = send("set_vital", { vital = vital, field = "current", value = 19 })
+    assert(state[vital] == 19)
+    if vital == "health" then
+      Damage(CurrentRun.Hero, { DamageAmount = 8 })
+      assert(CurrentRun.Hero.Health == 19)
+    else
+      ManaDelta(-8)
+      assert(CurrentRun.Hero.Mana == 50)
+    end
+    UpdateTimers(0)
+    assert(observe()[vital] == 19, "timer did not reapply the fixed target")
+
+    if lock_first then
+      state = send("set_feature", { feature = feature, value = false })
+      assert(state[vital .. "Locked"] and not state.activeFeatures[feature] and state[vital] == 19)
+      send("lock_vital", { vital = vital, locked = false })
+    else
+      state = send("lock_vital", { vital = vital, locked = false })
+      assert(not state[vital .. "Locked"] and state.activeFeatures[feature])
+      send("set_feature", { feature = feature, value = false })
+    end
+  end
+end
+
+-- Clamping against native maxHealth and updating maxHealth clamps the target.
+send("lock_vital", { vital = "health", locked = true })
+local clamped = send("set_vital", { vital = "health", field = "current", value = 200 })
+assert(clamped.health == 100, "requested 200 overwrote native clamped health 100")
+clamped = send("set_vital", { vital = "health", field = "max", value = 40 })
+assert(clamped.health == 40 and clamped.maxHealth == 40)
+UpdateTimers(0)
+assert(observe().health == 40)
+
+-- Clamping against available mana when ReservedMana is active, including dynamic changes.
+CurrentRun.Hero.Mana = 30
+CurrentRun.Hero.ReservedMana = 20
+send("lock_vital", { vital = "mana", locked = true })
+local mana = send("set_vital", { vital = "mana", field = "current", value = 100 })
+assert(mana.mana == 30 and mana.availableMana == 30)
+mana = send("set_vital", { vital = "mana", field = "max", value = 25 })
+assert(mana.mana == 5 and mana.availableMana == 5)
+
+CurrentRun.Hero.ReservedMana = 24
+UpdateTimers(0)
+assert(observe().mana == 1, "increasing ReservedMana did not lower attainable mana lock")
+"""
+
+def check_vital_lock_observation(run):
+    run(VITAL_SCRIPT)
+
+
+RELATIVE_SPEEDS = r"""
+local speed = initial
+local velocity = {SelfVelocity = initial, SelfVelocityCap = initial * 2}
+local period = 100 / initial
+local weapon = stat == "dashSpeed" and "WeaponBlink" or "WeaponSprint"
+local readable, writes = true, 0
+CurrentRun.Hero.Weapons = { TestWeapon = true }
+WeaponSets = {HeroPrimarySecondaryWeapons = {"TestWeapon"}}
+WeaponData = {DefaultWeaponValues = {DefaultSpeedPropertyChanges = {{WeaponProperty = "Cooldown"}}}}
+function GetEquippedWeapon() return "TestWeapon" end
+function GetLuaWeaponSpeedMultiplier(name)
+  assert(name == "TestWeapon")
+  if readable then return period end
+end
+function ApplyUnitPropertyChanges(unit, changes, _, undo)
+  assert(unit == CurrentRun.Hero and #changes == 1 and changes[1].ChangeType == "Multiply")
+  local factor = changes[1].ChangeValue
+  writes = writes + 1
+  period = period * (undo and 1 / factor or factor)
+end
+function GetBaseDataValue(args)
+  if readable then return 100 end
+end
+function GetUnitDataValue(args)
+  assert(args.Property == "Speed")
+  return speed
+end
+function SetUnitProperty(args)
+  assert(args.Property == "Speed" and args.ValueChangeType == "Multiply")
+  writes = writes + 1
+  speed = speed * args.Value
+end
+function GetWeaponDataValue(args)
+  if args.WeaponName == weapon then return velocity[args.Property] end
+end
+function SetWeaponProperty(args)
+  assert(args.WeaponName == weapon and args.ValueChangeType == "Multiply")
+  writes = writes + 1
+  velocity[args.Property] = velocity[args.Property] * args.Value
+end
+local function near(actual, expected)
+  assert(type(actual) == "number" and math.abs(actual - expected) < 0.00001,
+    stat .. ": expected " .. expected .. ", got " .. tostring(actual))
+end
+local function edit(params)
+  params.stat, params.includeCatalogs = stat, false
+  return M.dispatch("set_stat", params).stats[stat]
+end
+local function status()
+  return M.dispatch("status", {includeCatalogs=false}).stats[stat]
+end
+local function check(row, effective, value, locked)
+  if stat == "moveSpeed" then
+    near(speed, effective)
+  elseif stat == "attackSpeed" then
+    near(period, 100 / effective)
+  else
+    near(velocity.SelfVelocity, effective)
+    near(velocity.SelfVelocityCap, effective * 2)
+  end
+  assert(row.locked == locked)
+  assert(row.target == (locked and value or nil))
+  near(row.value, value)
+  near(row.observedPercent, effective)
+end
+local before = status()
+check(edit({locked=true}), initial, 100, true)
+check(before, initial, 100, false)
+check(edit({locked=true}), initial, 100, true)
+check(edit({locked=false, preserveValue=true}), initial, 100, false)
+check(edit({locked=false}), initial, 100, false)
+check(edit({value=150}), initial * 1.5, 150, false)
+check(edit({locked=true}), initial * 1.5, 150, true)
+check(edit({locked=false, preserveValue=true}), initial * 1.5, 150, false)
+check(edit({locked=true}), initial * 1.5, 150, true)
+check(edit({locked=false}), initial, 100, false)
+if stat == "moveSpeed" and initial == 130 then
+  check(edit({value=130}), 169, 130, false)
+  check(edit({locked=false}), 130, 100, false)
+end
+local oldWrites = writes
+readable = false
+assert(status().observedPercent == nil and status().value == nil)
+assert(not pcall(edit, {locked=true}))
+assert(writes == oldWrites and not status().locked)
+readable = true
+check(edit({locked=true, value=150}), initial * 1.5, 150, true)
+readable = false
+assert(status().observedPercent == nil and status().target == 150)
+assert(not pcall(edit, {locked=true}))
+readable = true
+check(status(), initial * 1.5, 150, true)
+if stat == "moveSpeed" and initial == 130 then
+  CurrentRun.CurrentRoom = {}
+  CurrentRun.Hero = copy(CurrentRun.Hero)
+  CurrentRun.Hero.ObjectId, speed = 2, 80
+  UpdateTimers(0)
+  check(status(), 120, 150, true)
+  UpdateTimers(0)
+  check(edit({locked=true}), 120, 150, true)
+  check(edit({locked=false}), 80, 100, false)
+
+  -- A failed native return after changing the speed must not trigger replay.
+  local apply = SetUnitProperty
+  SetUnitProperty = function(args) apply(args); error("lost native reply") end
+  local count = writes
+  assert(not pcall(edit, {locked=true, value=150}))
+  assert(M.dispatch("status", {includeCatalogs=false}).runtimeOutcomeUnknown)
+  UpdateTimers(0)
+  assert(not pcall(edit, {locked=true}) and writes == count + 1)
+  near(speed, 120)
+end
+"""
+
+def check_relative_locks(run, subtest):
+    for stat, initial in (("moveSpeed", 130), ("sprintSpeed", 120), ("dashSpeed", 120),
+                          ("attackSpeed", 125), ("moveSpeed", 65)):
+        with subtest(stat=stat, initial=initial):
+            run(f'local stat, initial = "{stat}", {initial}\n' + RELATIVE_SPEEDS)
+
+class ResidentObservationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.command = [require_lua52("resident observation and lock contracts"), "-",
+                       ROOT / "Modules/hades2/runtime/hades.lua", RESIDENT_DISPATCH_CONTRACT]
+        cls.fixture = HARNESS[:HARNESS.index("assert(CurrentRun.NumRerolls == 10)")]
+
+    def run_case(self, source, *, capture_output=False):
+        # A separate Lua VM per case (including each relative-lock variant)
+        # keeps native state, fault evidence and timeout behavior independent.
+        return subprocess.run(self.command, input=self.fixture + "\n" + source, text=True,
+                              capture_output=capture_output, check=True, timeout=10)
+
+    def observe(self, source):
+        snapshots = {}
+        for line in self.run_case(source, capture_output=True).stdout.splitlines():
+            if "\t" in line:
+                label, payload = line.split("\t", 1)
+                snapshots[label] = json.loads(payload)
+        return snapshots
+
+    def test_combat_stats(self):
+        check_combat_stats(self.observe)
+        print("hades2_combat_stats_ok")
+
+    def test_cast_stats(self):
+        check_cast_stats(self.observe)
+        print("hades2_cast_stats_ok")
+
+    def test_nullable_runtime_observation(self):
+        check_nullable_runtime_observation(self.observe)
+        print("hades2_nullable_runtime_observation_ok")
+
+    def test_vital_lock_observation(self):
+        check_vital_lock_observation(self.run_case)
+        print("hades2_vital_lock_observation_ok")
+
+    def test_relative_locks(self):
+        check_relative_locks(self.run_case, self.subTest)
+
+
 if __name__ == "__main__":
-    test_combat_stats()
-    print("hades2_combat_stats_ok")
+    unittest.main()

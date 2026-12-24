@@ -73,7 +73,7 @@ def _layout_sources() -> list[Path]:
     support = ROOT / "Tools/BuildSupport"
     return [
         *sorted((ROOT / "Tools/BindingGenerator").rglob("*.swift")),
-        *(support / name for name in ("BuildManifest.swift", "Manifest.swift", "MetadataJSON.swift", "SupportedBuild.swift")),
+        *(support / name for name in ("BuildManifest.swift", "Manifest.swift", "ModuleManifestContract.swift", "MetadataJSON.swift", "SupportedBuild.swift")),
     ]
 
 
