@@ -82,7 +82,7 @@ package struct TrainerDiagnosticsActions {
 package struct TrainerDiagnosticsView: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @State private var lifetime = TrainerSheetLifetime()
 
     let labels: TrainerDiagnosticsLabels
@@ -117,20 +117,18 @@ package struct TrainerDiagnosticsView: View {
             }
         }
         .contentTransition(.opacity)
-        .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: check.detail)
+        .animation(TrainerMotion.animation(.transientFeedback), value: check.detail)
     }
 
     package var body: some View {
         let presentationID = lifetime.id
         TrainerSheetScaffold(title: labels.title, icon: TrainerSemanticIcon.Tool.diagnostics, width: 700, minimumWidth: 360) {
             Text("\(passed)/\(checks.count)").font(.headline).monospacedDigit()
-                .accessibilityLabel(localization.localized("host.diagnostics.summary",
-                    arguments: [String(passed), String(checks.count)]))
                 .contentTransition(.opacity)
-                .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: "\(passed)/\(checks.count)")
+                .animation(TrainerMotion.animation(.transientFeedback), value: "\(passed)/\(checks.count)")
             TrainerLoadingIndicator()
-                .opacity(busy ? 1 : 0).accessibilityHidden(!busy)
-                .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: busy)
+                .opacity(busy ? 1 : 0)
+                .animation(TrainerMotion.animation(.transientFeedback), value: busy)
             Button {
                 guard lifetime.accepts(presentationID), !busy, canExport else { return }
                 actions.export()
@@ -159,11 +157,10 @@ package struct TrainerDiagnosticsView: View {
                             HStack(alignment: .top, spacing: 12) {
                                 TrainerGlyph(check.status.icon)
                                     .foregroundStyle(check.status == .passed ? theme.success : theme.warning)
-                                    .accessibilityLabel(localization.localized("host.diagnostics." + check.status.rawValue))
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(check.name).font(.subheadline.weight(.semibold))
                                         .contentTransition(.opacity)
-                                        .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: check.name)
+                                        .animation(TrainerMotion.animation(.transientFeedback), value: check.name)
                                     if !check.detail.isEmpty {
                                         detailText(check)
                                     }
@@ -173,14 +170,13 @@ package struct TrainerDiagnosticsView: View {
                         }
                     }
                 }
-                .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: checks.isEmpty && !busy)
+                .animation(TrainerMotion.animation(.transientFeedback), value: checks.isEmpty && !busy)
             }.frame(minHeight: 260, maxHeight: 430)
             Text(error).foregroundStyle(theme.warning).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(minHeight: 18, alignment: .leading)
-                .accessibilityHidden(error.isEmpty)
                 .contentTransition(.opacity)
-                .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: error)
+                .animation(TrainerMotion.animation(.transientFeedback), value: error)
         } footer: {
             HStack {
                 Spacer()

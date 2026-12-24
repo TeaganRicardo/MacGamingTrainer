@@ -84,7 +84,7 @@ package struct TrainerProfileManagerActions {
 package struct TrainerProfileManagerView: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @State private var selection = TrainerProfileSelection()
     @State private var lifetime = TrainerSheetLifetime()
     @State private var newerToDelete: TrainerProfileEntry?
@@ -119,8 +119,7 @@ package struct TrainerProfileManagerView: View {
         TrainerSheetScaffold(title: labels.title, icon: TrainerSemanticIcon.Tool.profiles, width: 620, minimumWidth: 360) {
             TrainerLoadingIndicator()
                 .opacity(busy || selection.saving ? 1 : 0)
-                .accessibilityHidden(!busy && !selection.saving)
-                .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: busy || selection.saving)
+                .animation(TrainerMotion.animation(.transientFeedback), value: busy || selection.saving)
             Button {
                 guard lifetime.accepts(presentationID), canAct else { return }
                 actions.refresh()
@@ -204,16 +203,15 @@ package struct TrainerProfileManagerView: View {
                 }
             }
             .frame(minHeight: 104, alignment: .topLeading)
-            .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: entries.isEmpty)
+            .animation(TrainerMotion.animation(.transientFeedback), value: entries.isEmpty)
             let message = [exportError ? localization.localized("host.profile.exportFailed") : error, warning]
                 .filter { !$0.isEmpty }
                 .joined(separator: "\n")
             Text(message).foregroundStyle(theme.warning).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(minHeight: 18, alignment: .leading)
-                .accessibilityHidden(message.isEmpty)
                 .contentTransition(.opacity)
-                .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: message)
+                .animation(TrainerMotion.animation(.transientFeedback), value: message)
         } footer: {
             HStack {
                 Spacer()

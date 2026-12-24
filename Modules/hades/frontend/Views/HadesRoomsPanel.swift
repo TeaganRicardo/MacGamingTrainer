@@ -38,7 +38,7 @@ struct HadesGatheringPanel: View {
                 )
                 TrainerNumberField(
                     numeric: .count(basis: "resource gain amount"),
-                    text: $amount, accessibilityLabel: text("hades.gainAmount"), width: theme.resourceFieldWidth,
+                    text: $amount, accessibilityIdentifier: "hades.gainAmount", width: theme.resourceFieldWidth,
                     enabled: model.canMutate,
                     onEditingChanged: { editing in if editing { capturedTarget = model.target } },
                     onCommit: { $0.text }
@@ -46,18 +46,17 @@ struct HadesGatheringPanel: View {
                 .environment(\.trainerUnavailableFieldHelp,
                     model.liveEditUnavailableReason.map { localization.string($0) })
                 TrainerSecondaryActionButton(title: text("hades.gain"), enabled: model.canMutate,
-                    helpText: model.liveEditUnavailableReason.map { localization.string($0) },
-                    accessibilityLabel: text("hades.gainResource"), action: gain)
+                    helpText: model.liveEditUnavailableReason.map { localization.string($0) }, action: gain)
             }
             let fishingReason = model.shortcutUnavailableReason(.generateFishing, for: .presentation)
             let unavailableHelp = model.intentUnavailableReason.map { localization.string($0) }
             TrainerPercentageSettingRow(
                 title: text("hades.fishing.title"),
+                identifier: "trainer.hades.fishing",
                 icon: HadesShortcutAction.generateFishing.icon,
                 input: $fishingInput,
                 hasOverride: model.rooms.fishingChance != nil,
                 enabled: model.canEditIntent,
-                probabilityLabel: text("hades.fishing.probability"),
                 nativeLabel: text("hades.occurrence.native"),
                 resetLabel: text("hades.occurrence.resetToNative"),
                 probabilityHelp: unavailableHelp ?? text("hades.fishing.probabilityHelp"),
@@ -85,7 +84,6 @@ struct HadesGatheringPanel: View {
                 actionShortcutText: model.shortcutText(.generateFishing),
                 actionHelp: fishingReason.map { localization.string($0) } ?? text("hades.fishingHelp"),
                 actionEnabled: fishingReason == nil && model.rooms.pairedOccurrence != .generateFishing,
-                actionAccessibilityLabel: text("hades.generateFishing"),
                 onAction: { _ = model.generateFishing() },
                 actionEditIsCurrent: { fishingEditOwner != nil && fishingEditOwner == model.occurrenceActionOwner }
             )
@@ -357,7 +355,7 @@ struct HadesRoomsPanel: View {
         return TrainerNestedPopupButton(
             title: title,
             entries: entries,
-            accessibilityLabel: text("hades.worldActions.target"),
+            menuTitle: text("hades.worldActions.target"),
             accessibilityIdentifier: "hades.worldActions.target",
             toolTip: worldDescription(selectedReward)
         ) { selectedID in
@@ -451,9 +449,7 @@ struct HadesRoomsPanel: View {
                 subduedLatched: true,
                 widthRole: .compactRow,
                 helpText: reason.map { localization.string($0) }
-                    ?? text(model.rooms.selectedWorldExitLease != nil ? "hades.worldActions.undo" : "hades.apply"),
-                accessibilityLabel: text("hades.worldActions.modifyExit") + ", "
-                    + text(model.rooms.selectedWorldExitLease != nil ? "hades.worldActions.undo" : "hades.apply")
+                    ?? text(model.rooms.selectedWorldExitLease != nil ? "hades.worldActions.undo" : "hades.apply")
             ) {
                 _ = model.toggleSelectedWorldExit()
             }
@@ -493,8 +489,7 @@ struct HadesRoomsPanel: View {
                 enabled: reason == nil,
                 latched: pending,
                 subduedLatched: true,
-                helpText: reason.map { localization.string($0) } ?? text(pending ? "hades.cancel" : "hades.apply"),
-                accessibilityLabel: text("hades.occurrence.title") + ", " + text(pending ? "hades.cancel" : "hades.apply")
+                helpText: reason.map { localization.string($0) } ?? text(pending ? "hades.cancel" : "hades.apply")
             ) {
                 _ = model.toggleWorldOccurrence()
             }
@@ -531,8 +526,7 @@ struct HadesRoomsPanel: View {
             TrainerSecondaryActionButton(
                 title: text("hades.generate"),
                 enabled: reason == nil,
-                helpText: help,
-                accessibilityLabel: text("hades.chamberObject")
+                helpText: help
             ) {
                 _ = model.generateSelectedChamberObject()
             }
@@ -546,11 +540,11 @@ struct HadesRoomsPanel: View {
         let unavailableHelp = model.intentUnavailableReason.map { localization.string($0) }
         return TrainerPercentageSettingRow(
             title: text("hades.chaosGate.title"),
+            identifier: "trainer.hades.chaosGate",
             icon: HadesShortcutAction.generateChaosGate.icon,
             input: $chaosGateInput,
             hasOverride: model.rooms.chaosGateChance != nil,
             enabled: model.canEditIntent,
-            probabilityLabel: text("hades.chaosGate.probability"),
             nativeLabel: text("hades.occurrence.native"),
             resetLabel: text("hades.occurrence.resetToNative"),
             probabilityHelp: unavailableHelp ?? text("hades.chaosGate.probabilityHelp"),
@@ -578,7 +572,6 @@ struct HadesRoomsPanel: View {
             actionShortcutText: model.shortcutText(.generateChaosGate),
             actionHelp: reason.map { localization.string($0) } ?? text("hades.chaosGateHelp"),
             actionEnabled: reason == nil && model.rooms.pairedOccurrence != .generateChaosGate,
-            actionAccessibilityLabel: text("hades.generateChaosGate"),
             onAction: { _ = model.generateChaosGate() },
             actionEditIsCurrent: { chaosGateEditOwner != nil && chaosGateEditOwner == model.occurrenceActionOwner }
         )

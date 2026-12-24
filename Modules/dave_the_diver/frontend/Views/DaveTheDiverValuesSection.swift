@@ -83,7 +83,8 @@ struct DaveTheDiverValuesSection: View {
         let generation = model.editGeneration
         let state = model.featurePresentation(toggle)
         return TrainerMetricFeatureLock(title: toggle.label.resolve(using: localization), state: state,
-                                          help: toggle.help?.resolve(using: localization) ?? "") {
+                                          help: toggle.help?.resolve(using: localization) ?? "",
+                                          accessibilityIdentifier: "daveTheDiver.lock.\(toggle.id)") {
             guard generation == model.editGeneration else { return }
             model.toggle(toggle)
         }
@@ -97,7 +98,6 @@ struct DaveTheDiverValuesSection: View {
             editable: model.valueReason(key) == nil, maximumFieldEnabled: model.valueReason(max) == nil,
             feature: featureControl(action),
             currentObserved: model.values[key] != nil, maximumObserved: model.values[max] != nil)
-        .trainerValueReadback(model.vitalReadback(key, max))
         .environment(\.trainerUnavailableFieldHelp, model.valueReason(key).map { localization.string($0) })
     }
 
@@ -117,7 +117,6 @@ struct DaveTheDiverValuesSection: View {
                     title: title, icon: key.icon, tint: tint,
                     text: observed ? draft(key) : .constant(""), focus: $focused, focusValue: key, unit: .percent(field),
                     accessibilityIdentifier: key.definition.label.rawKey,
-                    accessibilityLabel: localization.string("host.percent.accessibility", arguments: [title]),
                     locked: model.locked.contains(key), supported: true, available: observed, editable: issue == nil,
                     lockEnabled: enabled, feature: action.map(featureControl), observed: observed,
                     onLock: action == nil ? onLock : nil, onCommit: completion(key))
@@ -135,7 +134,6 @@ struct DaveTheDiverValuesSection: View {
             }
         }
         .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
-        .trainerValueReadback(model.readback(key))
         .help(key.definition.help?.resolve(using: localization) ?? "")
     }
 }

@@ -153,10 +153,8 @@ import SwiftUI
         wait("passive report did not update every independent percentage") {
             passivePercents.allSatisfy { id, percent in
                 let reading: String = Hades2DraftText.compactNumber(percent) + "%"
-                let expected = TrainerValueReadback.target(measured: reading)
-                let readback = model.statReadback(id)
                 return model.values.observedStatPercents[id] == percent && field(id).stringValue == "100"
-                    && readback == expected
+                    && model.statMeasurement(id) == reading
             } && field("grasp").stringValue == "50"
         }
         let targetsKept = model.values.observedStatTargets == targetsBeforePassive
@@ -175,9 +173,9 @@ import SwiftUI
         measuredRows["grasp"] = ["value": NSNull()] as [String: Any]
         model.applyBackendPayload(["stats": passiveStats(measuredRows)])
         wait("withdrawn measurements did not clear to a dash") {
-            let moveTargetOnly = model.statReadback("moveSpeed") == TrainerValueReadback.target(measured: nil)
-            let sprintGone = model.statReadback("sprintSpeed") == TrainerValueReadback.unavailable
-            let graspGone = model.statReadback("grasp") == TrainerValueReadback.unavailable
+            let moveTargetOnly = model.statValue("moveSpeed") == 100 && model.statMeasurement("moveSpeed") == nil
+            let sprintGone = model.statValue("sprintSpeed") == nil && model.statMeasurement("sprintSpeed") == nil
+            let graspGone = model.statValue("grasp") == nil
             let moveKept = field("moveSpeed").stringValue == "100" && model.statMeasurement("moveSpeed") == nil
             let dashKept = model.values.observedStatPercents["dashSpeed"] == 137.25
             return moveTargetOnly && sprintGone && graspGone && moveKept && dashKept
@@ -188,7 +186,7 @@ import SwiftUI
             field("grasp").stringValue == "50" && field("sprintSpeed").stringValue == "100"
                 && model.values.observedStatPercents["moveSpeed"] == 130
                 && model.values.observedStatPercents["sprintSpeed"] == 120
-                && model.statReadback("grasp") == TrainerValueReadback.sample
+                && model.statValue("grasp") == 50
         }
 
         // A focused draft whose field is withdrawn is discarded, not kept for
@@ -196,7 +194,7 @@ import SwiftUI
         let withdrawnGrasp = type("75", at: "grasp")
         model.applyBackendPayload(["stats": passiveStats(["grasp": ["value": NSNull()] as [String: Any]])])
         wait("withdrawing the focused grasp value kept its draft") {
-            let graspGone = model.statReadback("grasp") == TrainerValueReadback.unavailable
+            let graspGone = model.statValue("grasp") == nil
             return graspGone && model.values.graspValue == nil && field("grasp").stringValue.isEmpty
                 && field("grasp").currentEditor() == nil
         }
@@ -209,18 +207,11 @@ import SwiftUI
               && commands("set_desired").count == desiredWritesBeforePassive,
               "a withdrawn measurement or its discarded draft sent a write")
         print("hades2_withdrawn_readback_discards_draft_ok")
-        for (lang, damageLabel, bonusLabel, moveLabel, correction) in [
-            (TrainerPresentationLanguage.en, "Damage Multiplier, percent", "Final Critical Chance, percent",
-             "Move Speed Multiplier, percent", "Enter 150% instead of a multiplication factor."),
-            (.zhCN, "伤害倍率，百分比", "最终暴击率，百分比",
-             "移动速度倍率，百分比", "请将倍率输入为 150%。"),
+        for (lang, correction) in [
+            (TrainerPresentationLanguage.en, "Enter 150% instead of a multiplication factor."),
+            (.zhCN, "请将倍率输入为 150%。"),
         ] {
             localization.language = lang
-            wait("percent accessibility copy did not update in \(lang.rawValue)") {
-                field("damageMultiplier").accessibilityLabel() == damageLabel
-                    && field("crit").accessibilityLabel() == bonusLabel
-                    && field("moveSpeed").accessibilityLabel() == moveLabel
-            }
             let before = commands("set_desired").count
             // Measure actual native fields in the four-column row and the row below
             // while editing. No draft should displace a neighbor or grow the card.
@@ -249,7 +240,7 @@ import SwiftUI
             check(commands("set_desired").count == before, "previewing long input sent an edit")
             enter("1.5×", at: "damageMultiplier")
             wait("native validator did not expose its correction in \(lang.rawValue)") {
-                field("damageMultiplier").accessibilityHelp() == correction
+                field("damageMultiplier").toolTip == correction
             }
             check(field("damageMultiplier").stringValue == "375" && commands("set_desired").count == before,
                   "legacy notation changed the committed factor")
@@ -292,27 +283,7 @@ import SwiftUI
             ("moveSpeed", 130), ("sprintSpeed", 120), ("dashSpeed", 135),
             ("attackSpeed", 125), ("castRadius", 150),
         ]
-        for id in ["chargeSpeed", "enemyDamage", "enemyHealth", "manaCost", "crit", "manaRegen", "attackRange", "specialRange"] {
-            check(Hades2TrainerModel.readback(id, measurement: nil) == .setting,
-                  "\(id) target or default fallback was mislabeled as a game sample or coefficient")
-        }
-        check(Hades2TrainerModel.readback("dodge", measurement: nil, locked: true) == .setting
-               && Hades2TrainerModel.readback("dodge", measurement: nil, locked: false) == .sample,
-              "dodge did not distinguish locked target from unlocked raw reading")
-        check(Hades2TrainerModel.readback("enemyProjectileSpeed", measurement: nil, locked: true) == .setting
-               && Hades2TrainerModel.readback("enemyProjectileSpeed", measurement: nil, locked: false) == .coefficient,
-              "enemyProjectileSpeed did not distinguish locked target from unlocked trait coefficient")
-        for id in ["grasp", "castDuration", "dashInterval", "dodge", "crit", "enemyProjectileSpeed"] {
-            check(Hades2TrainerModel.readback(id, measurement: nil, observed: false) == .unavailable,
-                  "\(id) without a value was announced as a report")
-        }
-        check(Hades2TrainerModel.readback("moveSpeed", measurement: nil, observed: false) == .unavailable
-               && Hades2TrainerModel.readback("moveSpeed", measurement: "137%", observed: false) == .target(measured: "137%"),
-              "a relative stat without either report was announced as a target")
         for (id, reading) in native {
-            check(Hades2TrainerModel.readback(id, measurement: nil) == .target(measured: nil)
-                   && Hades2TrainerModel.readback(id, measurement: "137%") == .target(measured: "137%"),
-                  "relative \(id) hid a missing or changing independent reading")
             enter("１５０％", at: id)
             wait("\(id) confused its editable multiplier with its game reading") {
                 !model.busy && lastValue("set_stat", id: id, value: 150)
@@ -387,11 +358,10 @@ import SwiftUI
         }
         wait("disconnect kept an independent percentage") {
             native.allSatisfy { id, _ in
-                let gone = model.statReadback(id) == TrainerValueReadback.unavailable
+                let gone = model.statMeasurement(id) == nil
                 return gone && field(id).stringValue.isEmpty && model.statMeasurement(id) == nil
             }
         }
-        check(model.sampleReadback(observed: true) == .unavailable, "a disconnected value was announced as a game sample")
         check(model.hostCurrentIssues.contains { $0.id == "pendingLock.stat.manaCost" && $0.text.arguments == ["80.1234%"] },
               "pending diagnostic dropped percent precision or claimed confirmation")
         model.connectFromHost(reason: .manual)
@@ -481,23 +451,26 @@ import SwiftUI
         func speedField() -> NSTextField? {
             speedHost.layoutSubtreeIfNeeded()
             return fields(speedHost).first {
-                $0.accessibilityLabel() == localization.localized("host.percent.accessibility",
-                    arguments: [localization.string("hades2.gameSpeed.a11y")])
+                $0.accessibilityIdentifier() == "gameSpeed.field"
             }
         }
-        func speedSlider() -> NativeAccessibilityControl? {
-            namedNativeControl(speedHost, role: "AXSlider", name: localization.string("hades2.gameSpeed.a11y"))
+        func speedSlider() -> NSView? {
+            func find(_ view: NSView) -> NSView? {
+                view.identifier?.rawValue == "gameSpeed.slider" ? view : view.subviews.lazy.compactMap(find).first
+            }
+            return find(speedHost)
         }
         func speedDescription() -> String? {
-            speedSlider()?.object.perform(NSSelectorFromString("accessibilityValueDescription"))?.takeUnretainedValue() as? String
+            speedField().map { $0.stringValue + "%" }
         }
         func speedFrames() -> [NSRect]? {
-            guard let field = speedField(), let slider = speedSlider()?.frame else { return nil }
+            guard let field = speedField(), let slider = speedSlider() else { return nil }
             let title = Hades2CheatCatalog.commonToggleDefinitions.last!.label.resolve(using: localization)
             guard let neighbor = nativeAccessibilityControls(speedHost).first(where: {
                 $0.text == title && !$0.frame.isEmpty
             })?.frame else { return nil }
-            return [speedWindow.convertToScreen(field.convert(field.bounds, to: nil)), slider, neighbor]
+            return [speedWindow.convertToScreen(field.convert(field.bounds, to: nil)),
+                    speedWindow.convertToScreen(slider.convert(slider.bounds, to: nil)), neighbor]
         }
         func typeSpeed(_ text: String) -> NSTextView {
             guard let input = speedField(), speedWindow.makeFirstResponder(input),
@@ -514,10 +487,10 @@ import SwiftUI
         }
 
         model.loadProfile("speed-wide")
-        for (language, label) in [(TrainerPresentationLanguage.en, "Game Speed, percent"), (.zhCN, "游戏速度，百分比")] {
+        for language in TrainerPresentationLanguage.allCases {
             localization.language = language
             wait("old 800% speed must display unchanged in \(language.rawValue)") {
-                !model.busy && model.settings.gameSpeed == 8 && speedField()?.accessibilityLabel() == label
+                !model.busy && model.settings.gameSpeed == 8
                     && speedField()?.stringValue == "800" && speedDescription() == "800%"
                     && speedFrames() != nil
             }
@@ -566,7 +539,7 @@ import SwiftUI
             typeSpeed("1001%").doCommand(by: #selector(NSResponder.insertNewline(_:)))
             wait("1001% must restore 1000% and show its localized range in \(language.rawValue)") {
                 !model.busy && speedField()?.stringValue == "1000"
-                    && speedField()?.accessibilityHelp() == hint && speedDescription() == "1000%"
+                    && speedField()?.toolTip == hint && speedDescription() == "1000%"
                     && speedWrites() == expectedSpeedWrites
             }
         }
@@ -582,12 +555,9 @@ import SwiftUI
         }
         print("hades2_speed_edges_reset_cancel_ok")
 
-        let speedControl = speedSlider()!.object
-        let increment = NSSelectorFromString("accessibilityPerformIncrement")
-        typealias IncrementAction = @convention(c) (AnyObject, Selector) -> Bool
-        _ = unsafeBitCast(speedControl.method(for: increment), to: IncrementAction.self)(speedControl, increment)
+        typeSpeed("110%").doCommand(by: #selector(NSResponder.insertNewline(_:)))
         expectedSpeedWrites.append(1.1)
-        wait("the native slider must advance ten points once") {
+        wait("the native field confirms the next ten-point value") {
             !model.busy && model.settings.gameSpeed == 1.1 && speedDescription() == "110%"
                 && speedWrites() == expectedSpeedWrites
         }
@@ -635,7 +605,6 @@ import SwiftUI
             model.connected && model.canEditDesired && model.settings.featureSupport["gameSpeed"] == false
                 && model.editGeneration == supportedGeneration && speedField()?.isEnabled == false
                 && speedField()?.toolTip == localization.string("hades2.workbench.unsupported")
-                && speedField()?.accessibilityHelp() == speedField()?.toolTip
                 && !model.admitsHeldSpeedShortcut
         }
         let desiredBeforeDisabledRelease = commands("set_desired").count

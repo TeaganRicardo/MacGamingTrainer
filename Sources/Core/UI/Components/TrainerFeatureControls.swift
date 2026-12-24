@@ -162,14 +162,16 @@ struct TrainerFeatureToggleRow: View {
     /// would replace the switch's own phase help.
     var helpText: String = ""
     let shortcutText: String?
+    let toggleID: String
     let action: () -> Void
 
-    init(title: String, icon: TrainerSemanticIcon, state: TrainerFeatureControlState, helpText: String = "", shortcutText: String?, action: @escaping () -> Void) {
+    init(title: String, icon: TrainerSemanticIcon, state: TrainerFeatureControlState, helpText: String = "", shortcutText: String?, toggleID: String, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.state = state
         self.helpText = helpText
         self.shortcutText = shortcutText
+        self.toggleID = toggleID
         self.action = action
     }
 
@@ -183,6 +185,7 @@ struct TrainerFeatureToggleRow: View {
                 enabled: state.isInteractive,
                 helpText: state.helpText,
                 tint: state.indicatorColor,
+                identifier: "trainer.toggle." + toggleID,
                 action: action
             )
         }
@@ -196,7 +199,7 @@ struct TrainerFeatureMultiplierRow: View {
     let state: TrainerFeatureControlState
     @Binding var text: String
     let valueID: String
-    let valueLabel: String
+    let toggleID: String
     let percentPreset: String
     let reset: (label: String, enabled: Bool, action: () -> Void)?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
@@ -205,14 +208,14 @@ struct TrainerFeatureMultiplierRow: View {
     let action: () -> Void
 
     init(title: String, icon: TrainerSemanticIcon, state: TrainerFeatureControlState, text: Binding<String>,
-         valueID: String, valueLabel: String, percentPreset: String,
+         valueID: String, toggleID: String, percentPreset: String,
          reset: (label: String, enabled: Bool, action: () -> Void)?, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onEditingChanged: @escaping (Bool) -> Void = { _ in }, shortcutText: String?, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.state = state
         self._text = text
         self.valueID = valueID
-        self.valueLabel = valueLabel
+        self.toggleID = toggleID
         self.percentPreset = percentPreset
         self.reset = reset
         self.onCommit = onCommit
@@ -226,11 +229,11 @@ struct TrainerFeatureMultiplierRow: View {
                                 emphasized: state.isOn, opacity: state.opacity) {
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 TrainerNumberField(text: $text, placeholder: percentPreset,
-                    accessibilityLabel: valueLabel, accessibilityIdentifier: valueID,
+                    accessibilityIdentifier: valueID,
                     width: theme.resourceFieldWidth,
                     enabled: state.canEditValue,
                     onEditingChanged: onEditingChanged, onCommit: onCommit)
-                Text("%").foregroundStyle(.secondary).accessibilityHidden(true)
+                Text("%").foregroundStyle(.secondary)
             }
             if let reset {
                 TrainerResetButton(title: reset.label, enabled: state.canEditValue && reset.enabled, action: reset.action)
@@ -242,6 +245,7 @@ struct TrainerFeatureMultiplierRow: View {
                 enabled: state.isInteractive,
                 helpText: state.helpText,
                 tint: state.indicatorColor,
+                identifier: "trainer.toggle." + toggleID,
                 action: action
             )
         }

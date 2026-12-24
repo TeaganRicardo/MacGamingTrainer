@@ -126,7 +126,7 @@ import AppKit
         verifyLoadedWorkshop(gameModel, localization: localization, home: home)
 
         // The real Dead Cells provider separately verifies all six persisted round trips.
-        // Mount the same shared editor with representative provider rows and check AX,
+        // Mount the same shared editor with representative provider rows and check native fields,
         // localized validation, exactly one staged factor and undo without writing a save.
         try mark("assist-percent")
         func assistWrites() -> Int {
@@ -153,7 +153,7 @@ import AppKit
                     let id = domain + "." + key
                     let row = assist.rows.first { $0.id == id }!
                     func nativeField(_ node: NSView) -> NSTextField? {
-                        if let field = node as? NSTextField, field.accessibilityLabel() == title { return field }
+                        if let field = node as? NSTextField, field.identifier?.rawValue == title { return field }
                         return node.subviews.lazy.compactMap(nativeField).first
                     }
                     func enter(_ text: String) {
@@ -163,39 +163,38 @@ import AppKit
                         editor.insertText(text, replacementRange: editor.selectedRange())
                         precondition(window.makeFirstResponder(nil), "native Assist field did not commit")
                     }
-                    wait("AX exposes localized Assist name and percentage value: \(id)") {
+                    wait("Native Assist field displays percentage value: \(id)") {
                         root.layoutSubtreeIfNeeded()
-                        return nativeField(root)?.accessibilityLabel() == title
-                            && nativeField(root)?.accessibilityValue() as? String == initial
+                        return nativeField(root)?.stringValue == initial
                     }
                     let before = assistWrites()
                     enter("1.5×")
                     let legacyError = localization.string("host.percent.legacyFactor", arguments: ["150"])
-                    wait("localized legacy-factor diagnostic exposed through AX") {
-                        assist.hasFailedDraft(row) && nativeField(root)?.accessibilityHelp() == legacyError
+                    wait("localized legacy-factor field validation") {
+                        assist.hasFailedDraft(row) && nativeField(root)?.toolTip == legacyError
                     }
                     precondition(assistWrites() == before)
                     enter("101%")
                     let rangeError = localization.string("host.percent.range", arguments: ["20", "100"])
-                    wait("localized range diagnostic exposed through AX without staging") {
-                        assist.hasFailedDraft(row) && nativeField(root)?.accessibilityHelp() == rangeError
+                    wait("localized range field validation without staging") {
+                        assist.hasFailedDraft(row) && nativeField(root)?.toolTip == rangeError
                     }
                     precondition(assistWrites() == before)
                     enter("75%")
                     wait("a valid Assist edit staged exactly once") {
                         !assist.busy && !assist.queryLoading && assistWrites() == before + 1
                             && assist.review.count == 1 && assist.review.actions.first?.id == id && assist.review.actions.first?.after == "75%"
-                            && nativeField(root)?.accessibilityValue() as? String == "75%"
+                            && nativeField(root)?.stringValue == "75%"
                     }
                     assist.unstage(id, baseline: row.baselineGeneration)
                     wait("undo restored original Assist value") {
-                        !assist.busy && !assist.queryLoading && assist.review.count == 0 && nativeField(root)?.accessibilityValue() as? String == initial
+                        !assist.busy && !assist.queryLoading && assist.review.count == 0 && nativeField(root)?.stringValue == initial
                     }
                 }
             }
             windows.closeAll()
             wait("closed native Assist workspace") { !session.currentStatus.busy && assist.workspaceID == nil }
-            print("Loaded Assist UI: \(language.rawValue), six native fields, AX, validation, staging and undo")
+            print("Loaded Assist UI: \(language.rawValue), six native fields, validation, staging and undo")
         }
         precondition(assistWrites() == 12)
     }

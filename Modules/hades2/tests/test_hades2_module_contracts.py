@@ -58,10 +58,6 @@ assert {lang: tables["hades2"][lang]["hades2.gameSpeed.title"] for lang in ("zh-
     "zh-CN": "游戏速度",
     "en": "Game Speed",
 }
-assert {lang: tables["hades2"][lang]["hades2.gameSpeed.a11y"] for lang in ("zh-CN", "en")} == {
-    "zh-CN": "游戏速度",
-    "en": "Game Speed",
-}
 
 sys.path.insert(0, str(ROOT / "Modules/hades2/tools"))
 import generate_hades2_runtime_errors as runtime_error_codegen  # noqa: E402

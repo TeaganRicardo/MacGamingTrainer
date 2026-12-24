@@ -71,7 +71,7 @@ enum SaveContainerPlayerJourney {
         }
         func scalar(_ key: String, _ value: String) {
             let row = search(key)
-            let field = fields(root).first { $0.isEditable && $0.accessibilityLabel() == row.displayName }!
+            let field = fields(root).first { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + row.id }!
             edit(field, value)
             until("container scalar did not stage") { !model.busy && model.pendingActions.contains { $0.entryID == row.id } }
         }
@@ -81,13 +81,13 @@ enum SaveContainerPlayerJourney {
             until("container sheet did not open") { window.attachedSheet != nil }
             let sheet = window.attachedSheet!.contentView!
             until("typed container value did not load") {
-                fields(sheet).contains { $0.isEditable && $0.accessibilityLabel()?.contains(text("hades2.saveEditor.advanced.typedValue")) == true }
+                fields(sheet).contains { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.advanced.typedValue" }
             }
             return sheet
         }
         func typed(_ key: String, _ value: String) {
             let row = search(key), sheet = openValue(row)
-            edit(fields(sheet).first { $0.isEditable && $0.accessibilityLabel()?.contains(text("hades2.saveEditor.advanced.typedValue")) == true }!, value)
+            edit(fields(sheet).first { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.advanced.typedValue" }!, value)
             until("typed payload did not stage") { !model.busy && model.pendingActions.contains { $0.entryID == row.id } }
             press(sheet, "host.done"); until("container sheet remained open") { window.attachedSheet == nil }
         }

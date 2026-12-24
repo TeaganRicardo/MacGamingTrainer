@@ -173,9 +173,9 @@ struct DeadCellsWorkshopExportView: View {
                 })
                 .accessibilityIdentifier("deadcells.workshop.\(rule.id)")
             case .integer(let value, let minimum, let maximum):
-                integerField(rule, title: title, defaultText: String(value), min: minimum, max: maximum)
+                integerField(rule, defaultText: String(value), min: minimum, max: maximum)
             case .percent(let percent):
-                percentField(rule, percent: percent, title: title, report: report)
+                percentField(rule, percent: percent, report: report)
             }
         }
     }
@@ -186,11 +186,10 @@ struct DeadCellsWorkshopExportView: View {
         })
     }
 
-    private func integerField(_ rule: DeadCellsWorkshopRule, title: String, defaultText: String,
+    private func integerField(_ rule: DeadCellsWorkshopRule, defaultText: String,
                               min: Int, max: Int) -> some View {
         let binding = numberBinding(rule, defaultText: defaultText)
         return TrainerNumberField(numeric: .count(basis: rule.id), text: binding,
-                                  accessibilityLabel: title,
                                   accessibilityIdentifier: "deadcells.workshop.\(rule.id)",
                                   width: theme.inlineFieldWidth, enabled: !isBusy, onCommit: { completion in
             guard completion.changed else { return completion.text }
@@ -204,13 +203,12 @@ struct DeadCellsWorkshopExportView: View {
     }
 
     private func percentField(_ rule: DeadCellsWorkshopRule, percent: DeadCellsWorkshopRule.Percent,
-                              title: String, report: DeadCellsWorkshopPreview.Report?) -> some View {
+                              report: DeadCellsWorkshopPreview.Report?) -> some View {
         let input = percent.input
         let binding = numberBinding(rule, defaultText: input.editable(percent.value))
         let explanation = localization.string("deadcells.workshop.percentMeaning.\(percent.meaning.rawValue)",
                                               arguments: [input.display(percent.value)])
         let range = localization.string("deadcells.workshop.percentRange", arguments: percent.rangeLabels)
-        let label = localization.string("deadcells.workshop.percentAccessibility", arguments: [title])
         return VStack(alignment: .trailing, spacing: TrainerTheme.inlinePairSpacing) {
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 if let inputText = draft.numbers[rule.id], let value = rule.parseNumber(inputText),
@@ -218,7 +216,6 @@ struct DeadCellsWorkshopExportView: View {
                     Text(text("deadcells.workshop.edited")).font(.caption).foregroundStyle(.secondary)
                 }
                 TrainerNumberField(numeric: .percent(input), text: binding,
-                                   accessibilityLabel: label,
                                    accessibilityIdentifier: "deadcells.workshop.\(rule.id)",
                                    width: theme.occurrenceFieldWidth, enabled: !isBusy, onCommit: { completion in
                     guard completion.changed else { return completion.text }
@@ -232,8 +229,7 @@ struct DeadCellsWorkshopExportView: View {
                         return completion.rejected(message: range)
                     }
                 })
-                .accessibilityHint(Text(explanation + " " + range))
-                Text("%").foregroundStyle(.secondary).accessibilityHidden(true)
+                Text("%").foregroundStyle(.secondary)
             }
             if let example = report?.examples[rule.id], let count = report?.changed[rule.id] {
                 Text(localization.string("deadcells.workshop.previewExample", arguments: [

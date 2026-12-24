@@ -53,9 +53,10 @@ struct DaveWorkbenchFixture {
         precondition(model.observedText(.stamina) == "62.5" && model.observedText(.battery) == "62.5")
         precondition(model.observedText(.damageMultiplier) == "150" && model.observedText(.swimSpeed) == "112.5")
         precondition(model.observedText(.hitGrace) == "1.5" && model.observedText(.cargoPrice) == "75")
-        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: "85%") && model.readback(.gold) == .sample)
-        precondition(model.readback(.swimSpeed) == .coefficient && model.readback(.damageMultiplier) == .setting)
-        precondition(model.readback(.bei) == .unavailable && model.vitalReadback(.oxygenLevel, .oxygenCapacity) == .sample)
+        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: "85%"))
+        precondition(model.values[.gameSpeed] == 0.85 && model.values[.gold] == 9876543)
+        precondition(model.values[.swimSpeed] == 1.125 && model.values[.damageMultiplier] == 1.5)
+        precondition(model.values[.bei] == nil && model.values[.oxygenLevel] == 43 && model.values[.oxygenCapacity] == 120)
         let stale = TrainerTextField.Completion(text: "175", changed: true)
         let restored = model.finishEdit(.swimSpeed, generation: initial, input: stale, localization: strings)
         precondition(restored == "112.5" && stale.validationMessage == nil)
@@ -137,8 +138,9 @@ struct DaveWorkbenchFixture {
         precondition(model.values.isEmpty && model.locked.isEmpty && model.observedText(.battery).isEmpty)
         precondition(model.featurePresentation(oxygen).tint(using: .standard) == TrainerTheme.standard.warning)
         precondition(model.editorText(.gameSpeed) == "100" && !model.switches["ammo"]!.active)
-        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: nil) && model.readback(.battery) == .unavailable)
-        precondition(model.vitalReadback(.oxygenLevel, .oxygenCapacity) == .unavailable)
+        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: nil))
+        precondition(model.values[.gameSpeed] == nil && model.values[.battery] == nil)
+        precondition(model.values[.oxygenLevel] == nil && model.values[.oxygenCapacity] == nil)
         itemJourney(model, session, strings)
         try sceneJourney(home, model, session, strings)
         print("dave_workbench_ok")
@@ -201,7 +203,7 @@ struct DaveWorkbenchFixture {
         enter("250%", replacing: "110")
         wait("Gain rate") { model.rate(.itemMultiplier) == 2.5 && !session.currentStatus.busy }
         func button(_ id: String) -> NativeAccessibilityControl? {
-            namedNativeControl(view, role: "AXButton", name: strings.string("daveTheDiver.feature." + id))
+            nativeAccessibilityControls(view).first { $0.role == "AXButton" && $0.identifier == "daveTheDiver.\(id).action" }
         }
         wait("Farm actions") { button("ripenCrops")?.enabled == true && button("breedFish")?.enabled == false }
         precondition(button("ripenCrops")?.press() == true)
@@ -329,14 +331,14 @@ struct DaveWorkbenchFixture {
         let generation = model.editGeneration
         let writes = edits()
         precondition(model.observedText(.gameSpeed).isEmpty && model.editorText(.gameSpeed) == "150")
-        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: nil))
-        precondition(model.readback(.lootPrice) == .unavailable && model.readback(.damageMultiplier) == .unavailable)
-        precondition(model.vitalReadback(.rounds, .magazine) == .unavailable)
+        precondition(model.values[.gameSpeed] == nil)
+        precondition(model.values[.lootPrice] == nil && model.values[.damageMultiplier] == nil)
+        precondition(model.values[.rounds] == nil && model.values[.magazine] == nil)
         var report = dive
         report["values"] = ["swimSpeed": 1.2, "gameSpeed": 0.85, "gold": 99, "oxygenLevel": 63, "oxygenCapacity": 100]
         try show(report)
         wait("Reported time coefficient did not arrive") { model.observedText(.gameSpeed) == "85" }
-        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: "85%"))
+        precondition(model.values[.gameSpeed] == 0.85 && model.gameSpeedReadback == .configured(reportedCoefficient: "85%"))
         try mountedValues(model, strings) { window, field in
             wait("Swim speed did not mount in the same scene") { field("swimSpeed").stringValue == "120" }
             _ = type("175%", in: field("swimSpeed"), window: window)
@@ -346,15 +348,16 @@ struct DaveWorkbenchFixture {
                 model.observedText(.gameSpeed) == "90" && model.values[.swimSpeed] == nil
                     && field("swimSpeed").stringValue.isEmpty && field("swimSpeed").currentEditor() == nil
             }
-            precondition(model.gameSpeedReadback == .configured(reportedCoefficient: "90%"))
-            precondition(model.readback(.swimSpeed) == .unavailable && model.readback(.gold) == .sample)
+            precondition(model.values[.gameSpeed] == 0.9 && model.gameSpeedReadback == .configured(reportedCoefficient: "90%"))
+            precondition(model.values[.swimSpeed] == nil && model.values[.gold] == 99)
             report["values"] = ["swimSpeed": 1.3, "gold": 99, "oxygenLevel": 63, "oxygenCapacity": 100]
             try show(report)
             wait("Returning swim speed kept the withdrawn draft or the omitted coefficient") {
                 field("swimSpeed").stringValue == "130" && model.observedText(.gameSpeed).isEmpty
             }
         }
-        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: nil) && model.readback(.swimSpeed) == .coefficient)
+        precondition(model.gameSpeedReadback == .configured(reportedCoefficient: nil))
+        precondition(model.values[.gameSpeed] == nil && model.values[.swimSpeed] == 1.3)
         precondition(model.editorText(.gameSpeed) == "150" && model.desiredSpeed == 1.5)
         precondition(model.editGeneration == generation && model.values[.gold] == 99 && edits() == writes)
         // A report from another process cannot replace this scene or its settings.
@@ -390,8 +393,7 @@ struct DaveWorkbenchFixture {
         }
         func featureLock(_ id: String) -> NativeAccessibilityControl? {
             section.layoutSubtreeIfNeeded()
-            let title = strings.string("daveTheDiver.feature." + id)
-            return namedNativeControl(section, role: "AXButton", name: title)
+            return nativeAccessibilityControls(section).first { $0.role == "AXButton" && $0.identifier == "daveTheDiver.lock." + id }
         }
         let features = ["oxygen", "ammo", "infiniteBattery", "infiniteDrones", "infiniteTraps",
                         "infiniteWasabi", "infiniteStamina", "infiniteItems"]
@@ -403,35 +405,35 @@ struct DaveWorkbenchFixture {
             wait("Missing numeric locks in \(lang)") {
                 section.layoutSubtreeIfNeeded()
                 let nodes = nativeAccessibilityControls(section)
-                let labels = nodes.filter { $0.role == "AXButton" }.compactMap(\.label)
-                let titles = features.map { strings.string("daveTheDiver.feature." + $0) } + amounts.map {
-                    strings.string("host.lockValue", arguments: [$0.definition.label.resolve(using: strings)])
+                let identifiers = nodes.filter { $0.role == "AXButton" }.compactMap(\.identifier)
+                let expected = features.map { "daveTheDiver.lock." + $0 } + amounts.map {
+                    "trainer.lock." + $0.definition.label.resolve(using: strings)
                 }
-                return titles.allSatisfy { title in labels.filter { $0 == title }.count == 1 }
+                return expected.allSatisfy { id in identifiers.filter { $0 == id }.count == 1 }
                     && !nodes.contains { $0.role == "AXCheckBox" }
             }
             for id in features {
                 let lock = featureLock(id)
-                precondition(lock?.enabled == true && lock?.valueText == strings.string("host.metricLock.notSelected"))
+                precondition(lock?.enabled == true && model.switches[id]?.desired != true)
             }
         }
         precondition(!model.connected && model.valueReason(.oxygenLevel) != nil)
-        verifyPaint(in: section, name: strings.string("daveTheDiver.feature.oxygen"), expected: .neutral)
+        verifyPaint(in: section, identifier: "daveTheDiver.lock.oxygen", expected: .neutral)
         precondition(featureLock("oxygen")?.press() == true)
         let feature = DaveTheDiverCheats.catalog.definition(id: "oxygen")!
         wait("Offline selection acknowledged") { model.switches["oxygen"]?.desired == true }
-        wait("Selected oxygen lock") { featureLock("oxygen")?.valueText == strings.string("host.metricLock.selected") }
         precondition(model.featurePresentation(feature).tint(using: .standard) == TrainerTheme.standard.warning)
-        verifyPaint(in: section, name: strings.string("daveTheDiver.feature.oxygen"), expected: .orange)
+        verifyPaint(in: section, identifier: "daveTheDiver.lock.oxygen", expected: .orange)
     }
 
     enum LockPaint { case neutral, orange, purple }
 
-    // Sample only the production padlock's AX frame, not the metric's colorful icon.
-    static func verifyPaint(in host: NSView, name: String, expected: LockPaint) {
-        wait("Incorrect rendered lock color: \(name), expected \(expected)") {
+    // Sample only the production padlock's frame, not the metric's colorful icon.
+    static func verifyPaint(in host: NSView, identifier: String, expected: LockPaint) {
+        wait("Incorrect rendered lock color: \(identifier), expected \(expected)") {
             host.layoutSubtreeIfNeeded()
-            guard let window = host.window, let control = namedNativeControl(host, role: "AXButton", name: name) else { return false }
+            guard let window = host.window,
+                  let control = nativeAccessibilityControls(host).first(where: { $0.role == "AXButton" && $0.identifier == identifier }) else { return false }
             let rect = host.convert(window.convertFromScreen(control.frame), from: nil).integral
             guard !rect.isEmpty, host.bounds.contains(rect),
                   let bitmap = host.bitmapImageRepForCachingDisplay(in: rect) else { return false }
@@ -464,11 +466,12 @@ struct DaveWorkbenchFixture {
             window.isReleasedWhenClosed = false
             window.contentView = section
             defer { window.contentView = nil; window.close() }
-            let titles = Set(expected.map { strings.string("daveTheDiver.feature." + $0) })
+            let identifiers = Set(expected.map { "trainer.toggle." + $0 })
             wait("Missing or misplaced Dave switches: \(expected)") {
                 section.layoutSubtreeIfNeeded()
-                let switches = nativeAccessibilityControls(section).filter { ["AXCheckBox", "AXSwitch"].contains($0.role ?? "") }
-                return switches.count == titles.count && Set(switches.compactMap(\.label)) == titles
+                let switches = nativeAccessibilityControls(section)
+                    .filter { ["AXCheckBox", "AXSwitch"].contains($0.role ?? "") }
+                return switches.count == identifiers.count && Set(switches.compactMap(\.identifier)) == identifiers
             }
         }
         labels(DaveTheDiverCommonSection(model: model), expected: quick)
@@ -498,8 +501,8 @@ struct DaveWorkbenchFixture {
             window.close()
         }
         expanded.layoutSubtreeIfNeeded()
-        verifyPaint(in: expanded, name: strings.string("daveTheDiver.feature.oxygen"), expected: .purple)
-        verifyPaint(in: expanded, name: strings.string("host.unlockValue", arguments: [DaveValue.gold.definition.label.resolve(using: strings)]), expected: .purple)
+        verifyPaint(in: expanded, identifier: "daveTheDiver.lock.oxygen", expected: .purple)
+        verifyPaint(in: expanded, identifier: "trainer.lock." + DaveValue.gold.definition.label.resolve(using: strings), expected: .purple)
         let fields = inputs(expanded)
         let centers = fields.map { $0.convert($0.bounds, to: expanded).midY }.sorted()
         precondition(centers.count == 29)
@@ -509,7 +512,7 @@ struct DaveWorkbenchFixture {
                          "Misaligned inputs in \(strings.language) at field \(index)")
             index += count
         }
-        let identifiers = Set(fields.map { $0.accessibilityIdentifier() }.filter { !$0.isEmpty })
+        let identifiers = Set(fields.compactMap { $0.identifier?.rawValue }.filter { $0.hasPrefix("daveTheDiver.metric.") })
         let percentKeys = ["battery", "stamina", "damageMultiplier", "swimSpeed", "breathTime", "lootPrice", "cargoPrice"]
         precondition(identifiers == Set(percentKeys.map { "daveTheDiver.metric." + $0 }))
         print("Dave grid", strings.language.rawValue, collapsed, size)

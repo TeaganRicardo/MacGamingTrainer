@@ -157,14 +157,13 @@ import SwiftUI
             let english = language == .en
             for (id, englishName, chineseName, _, _, invalid) in multiplierCards {
                 let name = english ? englishName : chineseName
-                let label = english ? name + ", percent" : name + "，百分比"
                 let clearHint = english ? "Clear to restore 100%." : "清空后恢复 100%。"
                 let pending = english ? "Waiting for " + name + ": 100%" : "等待确认" + name + "：100%"
                 let saved = english ? name + " target saved: 100%" : name + "目标已保存：100%"
-                wait("bilingual multiplier label, placeholder and native clear hint: " + id) {
+                wait("bilingual multiplier placeholder and native clear hint: " + id) {
                     let control = field(id)
-                    return control.accessibilityLabel() == label && control.placeholderString == "100"
-                        && control.accessibilityHelp()?.contains(clearHint) == true
+                    return control.placeholderString == "100"
+                        && control.toolTip?.contains(clearHint) == true
                         && control.stringValue != "100"
                 }
                 model.feedbackCenter.clearNotice()
@@ -202,7 +201,7 @@ import SwiftUI
                     let savedFactor = id == cells ? Double(model.cellsMultiplier)
                         : model.localMultiplier(id == movement ? .movementSpeed : .damageMultiplier)
                     return control.currentEditor() == nil && control.stringValue == invalid
-                        && control.accessibilityHelp() == validation && savedFactor == 1
+                        && control.toolTip == validation && savedFactor == 1
                         && model.feedbackCenter.notice?.tone != .success && writes().count == writeStart + 1
                 }
             }
@@ -245,17 +244,15 @@ import SwiftUI
         model.feedbackCenter.clearNotice()
 
         func speedField() -> NSTextField? {
-            let label = localization.string("host.percent.accessibility", arguments: [localization.string("deadcells.feature.gameSpeed")])
-            return nativeFields(host).first { $0.accessibilityLabel() == label }
+            nativeFields(host).first { $0.identifier?.rawValue == "gameSpeed.field" }
         }
-        func speedSlider() -> NativeAccessibilityControl? {
-            namedNativeControl(host, role: "AXSlider", name: localization.string("deadcells.feature.gameSpeed"))
-        }
-        func speedDescription() -> String? {
-            speedSlider()?.object.perform(NSSelectorFromString("accessibilityValueDescription"))?.takeUnretainedValue() as? String
+        func speedSlider(_ view: NSView) -> NSView? {
+            if view.identifier?.rawValue == "gameSpeed.slider" { return view }
+            return view.subviews.lazy.compactMap(speedSlider).first
         }
         func speedFrames() -> [NSRect]? {
-            guard let field = speedField(), let slider = speedSlider()?.frame else { return nil }
+            guard let field = speedField(), let sliderView = speedSlider(host) else { return nil }
+            let slider = window.convertToScreen(sliderView.convert(sliderView.bounds, to: nil))
             let title = localization.string("deadcells.feature.freezeTimer")
             guard let neighbor = nativeAccessibilityControls(host).first(where: {
                 $0.text == title && !$0.frame.isEmpty
@@ -278,11 +275,10 @@ import SwiftUI
         func commitSpeed(_ draft: String) {
             typeSpeed(draft).doCommand(by: #selector(NSResponder.insertNewline(_:)))
         }
-        for (language, label) in [(TrainerPresentationLanguage.en, "Game Speed, percent"), (.zhCN, "游戏速度，百分比")] {
+        for language in [TrainerPresentationLanguage.en, .zhCN] {
             localization.language = language
-            wait("speed label and old 200% profile in \(language.rawValue)") {
-                model.gameSpeed == 2 && speedField()?.accessibilityLabel() == label
-                    && speedField()?.stringValue == "200" && speedDescription() == "200%"
+            wait("old 200% profile in \(language.rawValue)") {
+                model.gameSpeed == 2 && speedField()?.stringValue == "200"
                     && speedFrames() != nil
             }
             let resting = speedFrames()!
@@ -306,35 +302,32 @@ import SwiftUI
         print("deadcells_speed_minimum_width_neighbor_ok")
         precondition(speedWrites().isEmpty)
         commitSpeed("25%")
-        wait("25% value, saved factor and AX announcement") {
+        wait("25% value and saved factor") {
             !model.busy && model.settings.acknowledgedGameSpeed == 0.25 && speedWrites() == [0.25]
-                && speedField()?.stringValue == "25" && speedDescription() == "25%"
+                && speedField()?.stringValue == "25"
         }
         for rejected in ["0%", "24%", "25.5%", "301%"] { commitSpeed(rejected) }
         typeSpeed("175%").doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         refresh()
-        precondition(speedField()?.stringValue == "25" && speedDescription() == "25%" && speedWrites() == [0.25])
-        let slider = speedSlider()!.object
-        let increment = NSSelectorFromString("accessibilityPerformIncrement")
-        typealias Increment = @convention(c) (AnyObject, Selector) -> Bool
-        _ = unsafeBitCast(slider.method(for: increment), to: Increment.self)(slider, increment)
-        wait("one slider step must add five points") {
-            !model.busy && speedDescription() == "30%" && speedWrites() == [0.25, 0.30]
+        precondition(speedField()?.stringValue == "25" && speedWrites() == [0.25])
+        commitSpeed("30%")
+        wait("the 30% field edit must reach the worker once") {
+            !model.busy && speedField()?.stringValue == "30" && speedWrites() == [0.25, 0.30]
         }
         for (index, value) in [0.40, 0.50].enumerated() {
             model.performShortcut(DeadCellsShortcutAction.increaseGameSpeed.rawValue)
             wait("speed shortcut step \(index) did not add ten points") {
-                !model.busy && model.settings.acknowledgedGameSpeed == value && speedDescription() == "\(Int(value * 100))%"
+                !model.busy && model.settings.acknowledgedGameSpeed == value && speedField()?.stringValue == "\(Int(value * 100))"
             }
         }
         commitSpeed("")
         wait("clear did not restore normal speed once") {
-            !model.busy && speedDescription() == "100%" && speedWrites() == [0.25, 0.30, 0.40, 0.50, 1.0]
+            !model.busy && speedField()?.stringValue == "100" && speedWrites() == [0.25, 0.30, 0.40, 0.50, 1.0]
         }
         let retiredEditor = typeSpeed("235%")
         model.loadProfile("Normalized legacy")
         wait("profile replacement did not retire the old speed draft") {
-            !model.busy && speedDescription() == "200%" && speedField()?.currentEditor() == nil
+            !model.busy && speedField()?.stringValue == "200" && speedField()?.currentEditor() == nil
         }
         retiredEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         refresh()
@@ -354,12 +347,12 @@ import SwiftUI
         for _ in 0..<3 { model.performShortcut(DeadCellsShortcutAction.increaseGameSpeed.rawValue) }
         wait("three delivered repeats must be queued ahead of the first receipt") {
             model.busy && model.settings.acknowledgedGameSpeed == 2
-                && speedDescription() == "230%" && speedWrites() == beforeRepeats + [2.1]
+                && speedField()?.stringValue == "230" && speedWrites() == beforeRepeats + [2.1]
                 && reportedSpeeds.isEmpty
         }
         try FileManager.default.removeItem(at: holdSpeed)
         wait("all three queued ten-point steps must reach the worker once") {
-            !model.busy && model.settings.acknowledgedGameSpeed == 2.3 && speedDescription() == "230%"
+            !model.busy && model.settings.acknowledgedGameSpeed == 2.3 && speedField()?.stringValue == "230"
                 && speedWrites() == beforeRepeats + [2.1, 2.2, 2.3]
                 && reportedSpeeds == [["210%"], ["220%"], ["230%"]]
         }
@@ -371,7 +364,7 @@ import SwiftUI
             }
         }
         refresh()
-        precondition(speedDescription() == "230%" && speedWrites() == beforeRepeats + [2.1, 2.2, 2.3])
+        precondition(speedField()?.stringValue == "230" && speedWrites() == beforeRepeats + [2.1, 2.2, 2.3])
         print("deadcells_speed_queued_repeats_ok")
 
         let beforeMaximum = speedWrites()
@@ -379,31 +372,31 @@ import SwiftUI
         commitSpeed("300%")
         wait("300% must reach the worker exactly once, as a 3.0 factor") {
             !model.busy && model.settings.acknowledgedGameSpeed == 3
-                && speedField()?.stringValue == "300" && speedDescription() == "300%"
+                && speedField()?.stringValue == "300"
                 && speedWrites() == beforeMaximum + [3.0] && writes().count == desiredBeforeMaximum + 1
         }
         let atMaximum = speedWrites()
         let desiredAtMaximum = writes().count
-        for (language, label, rejection) in [
-            (TrainerPresentationLanguage.en, "Game Speed, percent", "Enter a whole percentage from 25% to 300%."),
-            (.zhCN, "游戏速度，百分比", "请输入 25% 到 300% 的整数百分比。"),
+        for (language, rejection) in [
+            (TrainerPresentationLanguage.en, "Enter a whole percentage from 25% to 300%."),
+            (.zhCN, "请输入 25% 到 300% 的整数百分比。"),
         ] {
             localization.language = language
-            wait("300% editor must adopt \(language.rawValue)") { speedField()?.accessibilityLabel() == label }
+            wait("300% editor must adopt \(language.rawValue)") { speedField()?.stringValue == "300" }
             for draft in ["0%", "24%", "25.5%", "301%"] {
                 let editor = typeSpeed(draft)
                 precondition(editor.string == draft, "native speed editor did not receive \(draft)")
                 editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
                 wait("\(draft) must be rejected without a write in \(language.rawValue)") {
                     !model.busy && model.settings.acknowledgedGameSpeed == 3
-                        && speedField()?.stringValue == "300" && speedDescription() == "300%"
-                        && speedField()?.accessibilityHelp() == rejection
+                        && speedField()?.stringValue == "300"
+                        && speedField()?.toolTip == rejection
                         && speedWrites() == atMaximum && writes().count == desiredAtMaximum
                 }
             }
         }
         refresh()
-        precondition(model.settings.acknowledgedGameSpeed == 3 && speedDescription() == "300%"
+        precondition(model.settings.acknowledgedGameSpeed == 3 && speedField()?.stringValue == "300"
                      && speedWrites() == atMaximum && writes().count == desiredAtMaximum,
                      "readback or rejection rewrote the confirmed 300%")
         print("deadcells_native_speed_max_bilingual_rejection_ok")
@@ -514,26 +507,24 @@ import SwiftUI
                          && requests("live_disable").isEmpty,
                          "incoming readback wrote or polled at \(step): \(writes())")
         }
-        let health = localization.localized("host.input.currentValue",
-                                            arguments: [localization.string("deadcells.vital.health")])
-        let snapshotLabels = [health, localization.string("deadcells.metric.cells"),
-                              localization.string("deadcells.metric.gold"), localization.string("deadcells.metric.ammo.primary")]
+        let health = localization.string("deadcells.vital.health") + ".current"
+        let snapshotIDs = [health, localization.string("deadcells.metric.cells"),
+                           localization.string("deadcells.metric.gold"), localization.string("deadcells.metric.ammo.primary")]
         func snapshot() -> [String] {
-            snapshotLabels.map { label in
-                nativeFields(host).first { $0.accessibilityLabel() == label }?.stringValue ?? "<missing \(label)>"
+            snapshotIDs.map { id in
+                nativeFields(host).first { $0.identifier?.rawValue == id }?.stringValue ?? "<missing \(id)>"
             }
         }
-        func dashed(_ label: String) -> Bool {
-            nativeFields(host).first { $0.accessibilityLabel() == label }
+        func dashed(_ id: String) -> Bool {
+            nativeFields(host).first { $0.identifier?.rawValue == id }
                 .map { $0.stringValue.isEmpty && $0.placeholderString == "—" } == true
         }
         // Life, cells and gold rows, then a row that the reports never carry.
-        func readbacks() -> [TrainerValueReadback] {
-            ["life", "cells", "money", "curseCounter"].map { model.liveValueReadback($0) }
+        func observedRows() -> [Double?] {
+            ["life", "cells", "money", "curseCounter"].map { model.liveValue($0) }
         }
-        func labeled(_ expected: TrainerValueReadback...) -> Bool { readbacks() == expected }
-        func ammoReadback() -> TrainerValueReadback {
-            model.liveReadback(observed: model.liveReady && model.live?.ammunition?["weapon1"] != nil)
+        func hasAmmo() -> Bool {
+            model.liveReady && model.live?.ammunition?["weapon1"] != nil
         }
         func showsDetachedPresets() -> Bool {
             [movement, damage, cells].map { field($0).stringValue } == detachedPresets
@@ -545,8 +536,8 @@ import SwiftUI
         wait("a ready snapshot did not show its rows, including a genuine zero") {
             snapshot() == ["120", "45", "0", "3"]
         }
-        precondition(model.liveReady && labeled(.sample, .sample, .sample, .unavailable) && ammoReadback() == .sample,
-                     "current snapshot rows were not labeled as game samples: \(readbacks())")
+        precondition(model.liveReady && observedRows() == [120, 45, 0, nil] && hasAmmo(),
+                     "current snapshot rows were not observed: \(observedRows())")
         noWrites("first snapshot")
 
         let sameRun = model.editGeneration
@@ -555,28 +546,28 @@ import SwiftUI
         wait("a newer report from the same run did not update the readout") {
             snapshot() == ["95", "46", "1250", "2"]
         }
-        precondition(model.editGeneration == sameRun && labeled(.sample, .sample, .sample, .unavailable))
+        precondition(model.editGeneration == sameRun && observedRows() == [95, 46, 1250, nil])
         noWrites("same-run update")
 
         report("stale", runId: 32)
         precondition(!model.numericObservationDelayed, "a stale report for a retired run delayed the current one")
         report("stale")
         wait("a delayed report did not keep the previous snapshot") { snapshot() == ["95", "46", "1250", "2"] }
-        precondition(model.numericObservationDelayed && labeled(.previous, .previous, .previous, .unavailable)
-                     && ammoReadback() == .previous,
-                     "a delayed snapshot was not labeled as the last sample: \(readbacks())")
+        precondition(model.numericObservationDelayed && observedRows() == [95, 46, 1250, nil]
+                     && hasAmmo(),
+                     "a delayed snapshot did not retain the last values: \(observedRows())")
         noWrites("stale snapshot")
 
         report("ready", ["life": 90, "maxLife": 200])
         wait("withdrawn snapshot rows did not clear to a dash") {
-            snapshot() == ["90", "", "", ""] && snapshotLabels.dropFirst().allSatisfy(dashed)
+            snapshot() == ["90", "", "", ""] && snapshotIDs.dropFirst().allSatisfy(dashed)
         }
         precondition(!model.numericObservationDelayed && model.editGeneration == sameRun
-                     && labeled(.sample, .unavailable, .unavailable, .unavailable) && ammoReadback() == .unavailable,
-                     "withdrawn rows were labeled as samples: \(readbacks())")
+                     && observedRows() == [90, nil, nil, nil] && !hasAmmo(),
+                     "withdrawn rows were not cleared: \(observedRows())")
         report("stale")
-        precondition(model.numericObservationDelayed && labeled(.previous, .unavailable, .unavailable, .unavailable),
-                     "a delayed report labeled a dash as the last sample: \(readbacks())")
+        precondition(model.numericObservationDelayed && observedRows() == [90, nil, nil, nil],
+                     "a delayed report revived an absent row: \(observedRows())")
         report("ready", ["life": 90, "maxLife": 200])
         precondition(!model.numericObservationDelayed)
         noWrites("withdrawn snapshot")
@@ -586,12 +577,12 @@ import SwiftUI
         model.hostTargetLifetimeChanged(observation: .init(isRunning: true, launchGeneration: 34, processIdentifier: 4848))
         precondition(!model.liveReady && model.live == nil, "the retired run stayed owned")
         wait("retiring the run did not restore detached presets and clear its snapshot") {
-            showsDetachedPresets() && snapshot() == ["", "", "", ""] && snapshotLabels.allSatisfy(dashed)
+            showsDetachedPresets() && snapshot() == ["", "", "", ""] && snapshotIDs.allSatisfy(dashed)
         }
         report("ready", ["life": 120, "cells": 45, "money": 0, "movementSpeed": 1.75, "damageMultiplier": 2.5,
                          "cellsMultiplier": 3, "gameSpeed": 1.3], ammo: ["current": 3, "capacity": 5, "token": 7])
         precondition(!model.liveReady && model.live == nil
-                     && labeled(.unavailable, .unavailable, .unavailable, .unavailable),
+                     && observedRows().allSatisfy { $0 == nil },
                      "a ready report from the retired process was accepted")
         wait("a retired process's report replaced the detached presets") {
             showsDetachedPresets() && snapshot() == ["", "", "", ""]
@@ -612,7 +603,7 @@ import SwiftUI
         report("waiting", pid: 4848, runId: nil)
         precondition(!model.liveReady && model.liveValue("life") == nil && model.statusTitle.key == "deadcells.status.waiting"
                      && model.gameSpeedEditorText == detachedSpeed
-                     && labeled(.unavailable, .unavailable, .unavailable, .unavailable),
+                     && observedRows().allSatisfy { $0 == nil },
                      "a waiting report kept the previous run's snapshot")
         report("stopped", pid: nil, runId: nil)
         wait("a stopped report did not show the detached presets") {

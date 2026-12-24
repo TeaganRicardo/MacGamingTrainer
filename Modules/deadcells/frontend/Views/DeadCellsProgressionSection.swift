@@ -64,7 +64,7 @@ struct DeadCellsProgressionSection: View {
             }
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
-                enabled: reason == nil, helpText: help, accessibilityLabel: title
+                enabled: reason == nil, helpText: help
             ) {
                 if owner == model.progressionOwner, collector == model.liveCollectorSelection {
                     model.completeCollectorBlueprint()
@@ -116,7 +116,7 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
                           enabled: reason == nil, selected: choice.id == selected?.id,
                           toolTip: model.equipment.officialItemDescription(choice.id, language: localization.language))
                 },
-                accessibilityLabel: title,
+                menuTitle: title,
                 accessibilityIdentifier: "deadcells.\(function.id).choice"
             ) { id in
                 guard owner == model.progressionOwner, model.blueprintDiscoveryUnavailable == nil,
@@ -126,7 +126,7 @@ private struct DeadCellsBlueprintDiscoveryRow: View {
             .trainerPicker(.rowAction, state: reason == nil && !available.isEmpty ? .interactive : .unavailable)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
-                enabled: reason == nil && selected != nil, helpText: help, accessibilityLabel: title
+                enabled: reason == nil && selected != nil, helpText: help
             ) {
                 guard owner == model.progressionOwner, let selected,
                       selected == selectedChoice(in: categoryChoices ?? []) else { return }
@@ -185,7 +185,7 @@ private struct DeadCellsRuneGrantRow: View {
                                  enabled: !rune.owned && rune.available, selected: rune.id == selected?.id,
                                  toolTip: model.equipment.officialItemDescription(choice.id, language: localization.language))
                 },
-                accessibilityLabel: title,
+                menuTitle: title,
                 accessibilityIdentifier: "deadcells.unlockRune.choice",
                 toolTip: selected == nil ? (help.isEmpty ? nil : help) : nil
             ) { id in
@@ -194,10 +194,11 @@ private struct DeadCellsRuneGrantRow: View {
             .trainerPicker(.rowAction, state: !choices.isEmpty ? .interactive : .unavailable)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
-                enabled: canGrant, helpText: help, accessibilityLabel: title
+                enabled: canGrant, helpText: help
             ) {
                 if owner == model.progressionOwner, let selected { model.grantLiveRune(selected) }
             }
+            .accessibilityIdentifier("deadcells.unlockRune.action")
         }
     }
 

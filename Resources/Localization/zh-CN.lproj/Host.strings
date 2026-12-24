@@ -10,31 +10,21 @@
 "host.disconnected" = "未连接";
 "host.refreshStatusHelp" = "按需刷新当前状态，不进行持续后台轮询";
 "host.restartBackend" = "重启后端";
-"host.selection.select" = "选择";
-"host.selection.deselect" = "取消选择";
-"host.selection.selected" = "已选择";
-"host.selection.notSelected" = "未选择";
 "host.more" = "更多";
 "host.value" = "数值";
 "host.percent.legacyFactor" = "请将倍率输入为 {0}%。";
 "host.percent.invalid" = "请输入有效的百分比。";
 "host.percent.range" = "请输入 {0}% 至 {1}% 之间的百分比。";
-"host.percent.accessibility" = "{0}，百分比";
 "host.percent.points" = "个百分点";
 "host.unit.seconds" = "秒";
 "host.amount" = "数量";
-"host.input.currentValue" = "当前{0}";
-"host.input.maximumValue" = "{0}上限";
 "host.input.refreshNotApplied" = "未发送此次修改。请检查刷新后的数值，再重新输入。";
 "host.lock" = "锁定";
 "host.unlock" = "解锁";
 "host.lockValue" = "锁定{0}";
 "host.unlockValue" = "解锁{0}";
-"host.metricLock.selected" = "已选中";
-"host.metricLock.notSelected" = "未选中";
 "host.resource.searchPlaceholder" = "搜索名称或资源 ID";
 "host.search.clear" = "清除搜索";
-"host.search.revealInWorkbench" = "在功能面板中显示：{0}";
 "host.resource.noMatches" = "没有匹配项目";
 "host.backend.operation.recover" = "恢复后端";
 "host.backend.operation.earlier" = "之前的操作";
@@ -247,19 +237,13 @@
 "host.save.keepBackup" = "保护此备份";
 "host.save.allowAutomaticCleanup" = "允许自动整理";
 
-"host.operation.inProgress" = "正在处理…";
 
-"host.diagnostics.summary" = "{0}/{1} 项检查通过";
 "host.diagnostics.empty" = "暂无诊断结果。";
-"host.diagnostics.passed" = "通过";
-"host.diagnostics.warning" = "警告";
 "host.diagnostics.failed" = "未通过";
 "host.diagnostics.unknown" = "未知";
 "host.error.logOpen" = "无法打开日志目录，请检查文件访问权限。";
 "host.error.diagnosticsExport" = "无法导出诊断；请检查日志和目标文件的访问权限。";
 
-"host.disclosure.expanded" = "已展开";
-"host.disclosure.collapsed" = "已折叠";
 
 "host.saveEditor.title" = "存档编辑器";
 "host.saveEditor.source" = "源存档";
@@ -305,11 +289,8 @@
 "host.readback.setting" = "修改器设定";
 "host.readback.coefficient" = "回报的系数";
 "host.readback.previous" = "上次读数";
-"host.readback.sample" = "游戏读数";
-"host.readback.targetMeasured" = "设定 · 游戏：{0}";
 "host.readback.settingReported" = "设定 · 系数回报：{0}";
 "host.readback.unavailable" = "暂无游戏读数";
-"host.readback.historical" = "上次读数：{0}";
 
 // Shared workbench, management, connection and Save Editor vocabulary.
 "host.section.common" = "常用功能";

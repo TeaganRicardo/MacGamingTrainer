@@ -36,8 +36,7 @@ private struct Hades2PurgingPoolRow: View {
                 title: localization.string("hades2.spawn.open"),
                 enabled: reason == nil,
                 widthRole: .compactRow,
-                helpText: reason.map { localization.string($0) },
-                accessibilityLabel: localization.string("hades2.spawn.purgingPool") + ", " + localization.string("hades2.spawn.open")
+                helpText: reason.map { localization.string($0) }
             ) { _ = model.openSellTraits() }
         }
         .environment(\.trainerActionPause, model.settingPause)

@@ -236,7 +236,7 @@ func readCommands(at url: URL) -> [[String: Any]] {
 
         // Verify overflow unset button on discovered:ephemeral.
         check(nativeAccessibilityControls(root).contains {
-            ($0.help == localization.localized("host.more") || $0.label == localization.localized("host.more"))
+            $0.identifier == "trainer.more"
                 && ($0.role == "AXMenuButton" || $0.role == "AXPopUpButton")
         }, "overflow unset menu missing")
         let ephemeralRow = model.rows.first { $0.id == "discovered:ephemeral" }!
@@ -246,7 +246,7 @@ func readCommands(at url: URL) -> [[String: Any]] {
         // Remove one staged action via review drawer trash button (saveEditor.remove.<id>).
         root.layoutSubtreeIfNeeded(); pump()
         guard let removeBtn = nativeAccessibilityControls(root).first(where: {
-            $0.identifier == "saveEditor.remove.player.hardcore" && $0.label == localization.localized("host.saveEditor.remove")
+            $0.identifier == "saveEditor.remove.player.hardcore" && $0.role == "AXButton"
         }), removeBtn.enabled, removeBtn.press() else { fail("review remove button missing") }
         wait("unstage via review drawer") { !model.busy && model.review.count == 3 }
 

@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// Source of the ordinary Game Speed hover detail. The editable setting and
+/// the game's reported coefficient are deliberately distinct.
+package enum TrainerValueReadback: Equatable {
+    case setting, coefficient, previous, unavailable
+    case configured(reportedCoefficient: String?)
+
+    @MainActor func label(_ strings: TrainerLocalizationStore) -> String {
+        switch self {
+        case .unavailable: strings.string("host.readback.unavailable")
+        case .setting: strings.string("host.readback.setting")
+        case .coefficient: strings.string("host.readback.coefficient")
+        case .previous: strings.string("host.readback.previous")
+        case .configured(let reading): strings.string("host.readback.settingReported", arguments: [reading ?? "—"])
+        }
+    }
+}
+
 /// Game Speed owns one draft and one drag preview. Neither is a readback.
 /// Each module supplies its observation, admission and write operation.
 package struct TrainerTimeWarpRow: View {
@@ -18,6 +35,7 @@ package struct TrainerTimeWarpRow: View {
     private let issue: () -> TrainerTextToken?
     private let preserveDraft: Bool
     private let readback: TrainerValueReadback
+
     private let decrease: String?
     private let increase: String?
     private let commit: ((TrainerTextField.Completion) -> String)?
@@ -34,6 +52,7 @@ package struct TrainerTimeWarpRow: View {
         issue: @escaping () -> TrainerTextToken?,
         preserveDraft: Bool = false,
         readback: TrainerValueReadback = .setting,
+
         decrease: String?,
         increase: String?,
         commit: ((TrainerTextField.Completion) -> String)? = nil
@@ -47,7 +66,7 @@ package struct TrainerTimeWarpRow: View {
         self.issue = issue
         self.preserveDraft = preserveDraft
         self.readback = readback
-        self.decrease = decrease
+                self.decrease = decrease
         self.increase = increase
         self.commit = commit
     }
@@ -100,7 +119,7 @@ package struct TrainerTimeWarpRow: View {
                         input = value
                     }),
                     placeholder: current.isEmpty ? "—" : field.editable(1),
-                    accessibilityLabel: localization.string("host.percent.accessibility", arguments: [title]),
+                    accessibilityIdentifier: definition.id + ".field",
                     width: max(74, theme.inlineFieldWidth),
                     enabled: reason == nil || (editing && preserveDraft),
                     onEditingChanged: { active in
@@ -121,8 +140,7 @@ package struct TrainerTimeWarpRow: View {
                         slider.wrappedValue = value
                         input = text()
                     }),
-                    mapping: mapping, accessibilityLabel: title, accessibilityHint: help,
-                    accessibilityValueText: field.display,
+                    mapping: mapping, identifier: definition.id + ".slider",
                     enabled: reason == nil && pageVisible,
                     onPreviewValue: { value in
                         guard generation == owner() else { return }

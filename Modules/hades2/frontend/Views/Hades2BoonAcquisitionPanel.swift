@@ -60,9 +60,7 @@ struct Hades2BoonAcquisitionPanel: View {
                         latched: review == .chaos,
                         subduedLatched: true,
                         widthRole: .compactRow,
-                        helpText: chaosHelp,
-                        accessibilityLabel: text("hades2.spawn.chaosBlessing") + ", " + text("hades2.spawn.chaosCurse") + ", "
-                            + text(review == .chaos ? "hades2.acquisition.confirm" : "hades2.spawn.acquire")
+                        helpText: chaosHelp
                     ) {
                         _ = model.acquireChaosPair(
                             blessingReward: blessing,
@@ -109,13 +107,12 @@ struct Hades2BoonAcquisitionPanel: View {
                         latched: review == .exact,
                         subduedLatched: true,
                         widthRole: .compactRow,
-                        helpText: exactHelp,
-                        accessibilityLabel: (exactOption.map { Hades2Presentation.boonName($0, using: localization) } ?? text("hades2.spawn.exactBoons")) + ", "
-                            + text(review == .exact ? "hades2.acquisition.confirm" : "hades2.spawn.acquire")
+                        helpText: exactHelp
                     ) {
                         guard let exactOption else { return }
                         _ = model.acquireExactBoon(exactOption.id, invocation: review == .exact ? .confirmation : .button)
                     }
+                    .accessibilityIdentifier("hades2.acquisition.exact")
                 }
                 if let option = exactOption, option.supportsForceAcquisition {
                     let forceTitle = option.acquisitionMode == "arcana" ? "hades2.spawn.forceGrant" : "hades2.spawn.forceEquip"
@@ -127,9 +124,7 @@ struct Hades2BoonAcquisitionPanel: View {
                             latched: review == .forceExact,
                             subduedLatched: true,
                             widthRole: .automatic,
-                            helpText: forceHelp,
-                            accessibilityLabel: Hades2Presentation.boonName(option, using: localization) + ", "
-                                + text(review == .forceExact ? "hades2.acquisition.confirmForce" : forceTitle)
+                            helpText: forceHelp
                         ) {
                             _ = model.acquireExactBoon(option.id, force: true,
                                 invocation: review == .forceExact ? .confirmation : .button)
@@ -174,7 +169,8 @@ struct Hades2BoonAcquisitionPanel: View {
                       enabled: true, selected: option.id == selection.wrappedValue,
                       toolTip: Hades2Presentation.description(option.officialDescription, using: localization))
             },
-            accessibilityLabel: text(key)
+            menuTitle: text(key),
+            accessibilityIdentifier: key
         ) { selection.wrappedValue = $0 }
         .trainerPicker(.layoutAllocated, state: options.isEmpty ? .unavailable : .interactive)
     }
@@ -340,7 +336,7 @@ struct Hades2BoonAcquisitionPanel: View {
                         set: { model.boonCatalog.acquisitionLevel = $0 }
                     ),
                     placeholder: "—",
-                    accessibilityLabel: text("hades2.acquisition.level"),
+
                     accessibilityIdentifier: "hades2.acquisition.level",
                     width: theme.inlineFieldWidth,
                     enabled: model.acquisitionSupportsLevel,

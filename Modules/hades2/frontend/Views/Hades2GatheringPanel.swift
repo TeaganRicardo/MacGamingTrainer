@@ -23,6 +23,7 @@ struct Hades2GatheringPanel: View {
             ForEach(Hades2GatheringFamily.allCases) { family in
                 Hades2OccurrenceSetting(
                     title: text(family.titleKey),
+                    identifier: "trainer.hades2.gathering." + family.rawValue,
                     icon: family.icon,
                     input: Binding(
                         get: { percentages[family] ?? "" },
@@ -30,7 +31,6 @@ struct Hades2GatheringPanel: View {
                     ),
                     hasOverride: model.rooms.gatheringProbabilities[family] != nil,
                     enabled: model.canEditDesired,
-                    probabilityLabel: text("hades2.gathering.percent"),
                     nativeLabel: text("hades2.gathering.native"),
                     resetLabel: text("hades2.gathering.restoreNative"),
                     probabilityHelp: text("hades2.gathering.explanation") + "\n" + text(family.collectionKey),

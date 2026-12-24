@@ -15,7 +15,6 @@
     "hades.saveEditor.revise": "修订",
     "hades.saveEditor.unset": "移除此字段",
     "hades.saveEditor.editTyped": "编辑类型值",
-    "hades.saveEditor.editTypedNamed": "编辑“{0}”的类型和值",
     "hades.saveEditor.append": "追加键值项",
     "hades.saveEditor.key": "Lua 键的类型 JSON",
     "hades.saveEditor.advancedWarning": "直接编辑会改变保存的数据；未识别字段的原生影响未知。",

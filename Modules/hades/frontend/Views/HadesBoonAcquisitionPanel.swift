@@ -83,7 +83,7 @@ struct HadesBoonAcquisitionPanel: View {
                 TrainerNumberField(
                     numeric: .count(basis: "new boon level"),
                     text: Bindable(model.boons).acquisitionLevel,
-                    accessibilityLabel: text("hades.level"),
+
                     accessibilityIdentifier: "hades.acquisition.level",
                     width: theme.inlineFieldWidth,
                     enabled: model.boons.acquisitionSupportsLevel,
@@ -183,8 +183,7 @@ struct HadesBoonAcquisitionPanel: View {
                 title: text("hades.acquire"),
                 enabled: model.acquisitionUnavailableReason(.chaos, for: .presentation) == nil,
                 widthRole: .compactRow,
-                helpText: model.acquisitionUnavailableReason(.chaos, for: .presentation).map { localization.string($0) },
-                accessibilityLabel: text("hades.chaosBlessing") + ", " + text("hades.chaosCurse") + ", " + text("hades.acquire")
+                helpText: model.acquisitionUnavailableReason(.chaos, for: .presentation).map { localization.string($0) }
             ) {
                 _ = model.acquireSelectedChaosPair()
             }
@@ -199,7 +198,7 @@ struct HadesBoonAcquisitionPanel: View {
                     TrainerNumberField(
                         numeric: .count(basis: "Chaos encounter count"),
                         text: Bindable(model.boons).acquisitionEncounters,
-                        accessibilityLabel: text("hades.chaosEncounters"),
+
                         accessibilityIdentifier: "hades.acquisition.encounters",
                         width: theme.inlineFieldWidth,
                         enabled: true,
@@ -250,9 +249,7 @@ struct HadesBoonAcquisitionPanel: View {
                 title: text("hades.acquire"),
                 enabled: selected != nil && model.acquisitionUnavailableReason(.exact, for: .presentation) == nil,
                 widthRole: .compactRow,
-                helpText: model.acquisitionUnavailableReason(.exact, for: .presentation).map { localization.string($0) },
-                accessibilityLabel: (selected?.name(language: localization.language.rawValue) ?? text("hades.catalog"))
-                    + ", " + text("hades.acquire")
+                helpText: model.acquisitionUnavailableReason(.exact, for: .presentation).map { localization.string($0) }
             ) {
                 _ = model.acquireSelectedTrait()
             }

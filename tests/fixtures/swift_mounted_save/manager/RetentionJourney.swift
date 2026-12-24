@@ -347,13 +347,17 @@ enum RetentionJourney {
               "rename confirmation notice missing")
 
         // Bulk selection control and Delete Selected bar.
-        press(host, title: localization.localized("host.selection.select"))
+        let selection = nativeAccessibilityControls(host).first { $0.identifier?.hasPrefix("trainer.save.select.") == true && $0.enabled }
+        check(selection?.press() == true, "bulk selection control did not activate")
+        pump()
         wait("bulk selection bar did not render") {
             hasText(host, localization.localized("host.selectedCount", arguments: ["1"]))
         }
         check(namedNativeControl(host, role: "AXButton", name: localization.localized("host.deleteSelected"))?.enabled == true,
               "Delete Selected action missing or disabled")
-        press(host, title: localization.localized("host.selection.deselect"))
+        let deselection = nativeAccessibilityControls(host).first { $0.identifier == selection?.identifier }
+        check(deselection?.press() == true, "bulk selection control did not deactivate")
+        pump()
         wait("bulk selection bar did not dismiss") {
             namedNativeControl(host, role: "AXButton", name: localization.localized("host.deleteSelected")) == nil
         }

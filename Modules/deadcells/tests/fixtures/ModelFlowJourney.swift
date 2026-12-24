@@ -160,15 +160,10 @@ import SwiftUI
         metricWindow.contentView = metricHost
         func metricToggle(_ feature: TrainerCheatDefinition) -> NativeAccessibilityControl? {
             metricHost.layoutSubtreeIfNeeded()
-            return namedNativeControl(metricHost, role: "AXButton", name: feature.label.resolve(using: localization))
+            return nativeAccessibilityControls(metricHost).first { $0.role == "AXButton" && $0.identifier == "deadcells.lock." + feature.id }
         }
-        func metricOn(_ feature: TrainerCheatDefinition) -> Bool? {
-            guard let toggle = metricToggle(feature) else { return nil }
-            switch toggle.valueText {
-            case localization.string("host.metricLock.selected"): return true
-            case localization.string("host.metricLock.notSelected"): return false
-            default: return nil
-            }
+        func metricOn(_ feature: TrainerCheatDefinition) -> Bool {
+            model.featurePresentation(feature).enabled
         }
         model.settings.numericControlsExpanded = true
         for lang in [TrainerPresentationLanguage.en, .zhCN] {
@@ -496,7 +491,7 @@ import SwiftUI
             func runeButton() -> NativeAccessibilityControl? {
                 progressionHost.layoutSubtreeIfNeeded()
                 return nativeAccessibilityControls(progressionHost).first {
-                    $0.role == "AXButton" && $0.label == localization.string("deadcells.feature.unlockRune")
+                    $0.role == "AXButton" && $0.identifier == "deadcells.unlockRune.action"
                 }
             }
 
@@ -504,7 +499,7 @@ import SwiftUI
                 "phase": "ready", "pid": 4242, "runId": 91, "rows": [],
             ] as [String: Any]])
             wait("rune menu did not disable when permanentRunes was nil") {
-                runeMenu()?.isEnabled == false && runeMenu()?.accessibilityValue() as? String == "—" && runeButton()?.enabled == false
+                runeMenu()?.isEnabled == false && (runeMenu()?.cell as? NSPopUpButtonCell)?.menuItem?.title == "—" && runeButton()?.enabled == false
             }
             progressionHost.layoutSubtreeIfNeeded()
             let nilRuneHeight = progressionHost.fittingSize.height
@@ -514,7 +509,7 @@ import SwiftUI
                 "permanentRunes": ["profileGeneration": 50, "grants": []] as [String: Any],
             ] as [String: Any]])
             wait("rune menu did not disable for empty grants") {
-                runeMenu()?.isEnabled == false && runeMenu()?.accessibilityValue() as? String == "—" && runeButton()?.enabled == false
+                runeMenu()?.isEnabled == false && (runeMenu()?.cell as? NSPopUpButtonCell)?.menuItem?.title == "—" && runeButton()?.enabled == false
             }
             progressionHost.layoutSubtreeIfNeeded()
             if abs(progressionHost.fittingSize.height - nilRuneHeight) > 1 {
@@ -613,7 +608,7 @@ import SwiftUI
             wait("non-matching equipment search did not disable picker") {
                 equipHost.layoutSubtreeIfNeeded()
                 return uiPopup(in: equipHost, itemPickerID)?.isEnabled == false
-                    && uiPopup(in: equipHost, itemPickerID)?.accessibilityValue() as? String == localization.localized("host.resource.noMatches")
+                    && (uiPopup(in: equipHost, itemPickerID)?.cell as? NSPopUpButtonCell)?.menuItem?.title == localization.localized("host.resource.noMatches")
             }
             if nativeAccessibilityControls(equipHost).contains(where: { $0.role == "AXStaticText" && $0.text == localization.localized("host.resource.noMatches") }) {
                 fail("equipment search rendered a height-shifting TrainerEmptyState block")

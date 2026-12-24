@@ -249,7 +249,7 @@ package struct TrainerManagementGroups: View {
                 let group = groups[index]
                 VStack(alignment: .leading, spacing: theme.controlPadding) {
                     if !group.title.isEmpty {
-                        Text(group.title).font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                        Text(group.title).font(.subheadline.weight(.semibold))
                     }
                     if group.id == "maintenance" {
                         TrainerMaintenanceActionLayout(spacing: theme.compactControlSpacing) {

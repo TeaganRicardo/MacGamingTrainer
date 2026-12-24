@@ -127,7 +127,6 @@ private struct WindowTitleBridge: View {
                     ToolbarItem(placement: .automatic) {
                         Color.clear.frame(width: 1, height: 1)
                             .allowsHitTesting(false)
-                            .accessibilityHidden(true)
                     }
                     .sharedBackgroundVisibility(.hidden)
                 }

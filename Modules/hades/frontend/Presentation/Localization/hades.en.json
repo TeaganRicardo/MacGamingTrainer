@@ -15,7 +15,6 @@
     "hades.saveEditor.revise": "Revise",
     "hades.saveEditor.unset": "Remove This Field",
     "hades.saveEditor.editTyped": "Edit Typed Value",
-    "hades.saveEditor.editTypedNamed": "Edit Typed Value for {0}",
     "hades.saveEditor.append": "Append a Key and Value",
     "hades.saveEditor.key": "Typed JSON for the Lua Key",
     "hades.saveEditor.advancedWarning": "Direct editing changes saved data. The native impact of unrecognized fields is unknown.",

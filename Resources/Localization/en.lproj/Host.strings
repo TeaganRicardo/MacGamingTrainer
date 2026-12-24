@@ -10,31 +10,21 @@
 "host.disconnected" = "Disconnected";
 "host.refreshStatusHelp" = "Refresh status on demand without continuous background polling";
 "host.restartBackend" = "Restart Backend";
-"host.selection.select" = "Select";
-"host.selection.deselect" = "Deselect";
-"host.selection.selected" = "Selected";
-"host.selection.notSelected" = "Not selected";
 "host.more" = "More";
 "host.value" = "Value";
 "host.percent.legacyFactor" = "Enter {0}% instead of a multiplication factor.";
 "host.percent.invalid" = "Enter a valid percentage.";
 "host.percent.range" = "Enter a percentage from {0}% to {1}%.";
-"host.percent.accessibility" = "{0}, percent";
 "host.percent.points" = "pp";
 "host.unit.seconds" = "s";
 "host.amount" = "Amount";
-"host.input.currentValue" = "Current {0}";
-"host.input.maximumValue" = "Maximum {0}";
 "host.input.refreshNotApplied" = "The edit wasn’t sent. Check the refreshed value and enter the change again.";
 "host.lock" = "Lock";
 "host.unlock" = "Unlock";
 "host.lockValue" = "Lock {0}";
 "host.unlockValue" = "Unlock {0}";
-"host.metricLock.selected" = "Selected";
-"host.metricLock.notSelected" = "Not selected";
 "host.resource.searchPlaceholder" = "Search name or resource ID";
 "host.search.clear" = "Clear search";
-"host.search.revealInWorkbench" = "Show in workbench: {0}";
 "host.resource.noMatches" = "No matching items";
 "host.backend.operation.recover" = "Recover Backend";
 "host.backend.operation.earlier" = "Earlier Action";
@@ -247,19 +237,13 @@
 "host.save.keepBackup" = "Keep This Backup";
 "host.save.allowAutomaticCleanup" = "Allow Automatic Cleanup";
 
-"host.operation.inProgress" = "Working…";
 
-"host.diagnostics.summary" = "{0} of {1} checks passed";
 "host.diagnostics.empty" = "No diagnostic results yet.";
-"host.diagnostics.passed" = "Passed";
-"host.diagnostics.warning" = "Warning";
 "host.diagnostics.failed" = "Failed";
 "host.diagnostics.unknown" = "Unknown";
 "host.error.logOpen" = "Unable to open the log folder. Check file access permissions.";
 "host.error.diagnosticsExport" = "Unable to export diagnostics. Check access to the logs and destination file.";
 
-"host.disclosure.expanded" = "Expanded";
-"host.disclosure.collapsed" = "Collapsed";
 
 "host.saveEditor.title" = "Save Editor";
 "host.saveEditor.source" = "Source";
@@ -305,11 +289,8 @@
 "host.readback.setting" = "Trainer setting";
 "host.readback.coefficient" = "Reported coefficient";
 "host.readback.previous" = "Last sample";
-"host.readback.sample" = "Game sample";
-"host.readback.targetMeasured" = "Target · Game: {0}";
 "host.readback.settingReported" = "Setting · Reported: {0}";
 "host.readback.unavailable" = "No game sample";
-"host.readback.historical" = "Last sample: {0}";
 
 // Shared workbench, management, connection and Save Editor vocabulary.
 "host.section.common" = "Common Controls";

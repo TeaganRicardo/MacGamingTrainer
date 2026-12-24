@@ -225,7 +225,8 @@ struct Hades2CurrentRunEffectsPanel: View {
                                   toolTip: Hades2Presentation.description(trait.officialDescription, using: localization))
                         }
                     },
-                    accessibilityLabel: text("hades2.traits.manager")
+                    menuTitle: text("hades2.traits.manager"),
+                    accessibilityIdentifier: "hades2.traits.manager"
                 ) { selection in
                     if model.canSelectManagedTrait { model.traits.selectedManagedTraitID = selection }
                 }
@@ -289,7 +290,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                         numeric: .count(basis: "remaining trait uses"),
                         text: draft(.traitRemainingUses),
                         placeholder: "—",
-                        accessibilityLabel: text("hades2.traits.remainingUses"),
+                        accessibilityIdentifier: "hades2.traits.remainingUses",
                         width: theme.inlineFieldWidth,
                         enabled: model.canMutateTraits(for: .presentation) && trait.canSetRemainingUses,
                         onEditingChanged: tracking(.traitRemainingUses),
@@ -307,8 +308,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                     TrainerSecondaryActionButton(
                         title: text("hades2.traits.apply"),
                         enabled: canApplyTraitRemainingUses(trait),
-                        widthRole: .compactRow,
-                        accessibilityLabel: text("hades2.traits.remainingUses") + ", " + text("hades2.traits.apply")
+                        widthRole: .compactRow
                     ) {
                         model.setTraitRemainingUses(
                             trait,
@@ -320,8 +320,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                 TrainerSecondaryActionButton(
                     title: text("hades2.traits.expireNow"),
                     enabled: model.canMutateTraits(for: .presentation) && trait.canExpire,
-                    widthRole: .compactRow,
-                    accessibilityLabel: currentRunTraitName(trait) + ", " + text("hades2.traits.expireNow")
+                    widthRole: .compactRow
                 ) {
                     model.expireTrait(trait)
                 }
@@ -330,8 +329,7 @@ struct Hades2CurrentRunEffectsPanel: View {
             TrainerSecondaryActionButton(
                 title: text("hades2.traits.chaos.advance"),
                 enabled: model.canMutateTraits(for: .presentation),
-                widthRole: .compactRow,
-                accessibilityLabel: currentRunTraitName(trait) + ", " + text("hades2.traits.chaos.advance")
+                widthRole: .compactRow
             ) {
                 model.advanceTraitLifecycle(trait)
             }
@@ -372,7 +370,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                     numeric: .count(basis: "trait target level"),
                     text: trait.map(traitLevelInput) ?? .constant(""),
                     placeholder: "—",
-                    accessibilityLabel: text("hades2.traits.targetLevel"),
+                    accessibilityIdentifier: "hades2.traits.targetLevel",
                     width: theme.inlineFieldWidth,
                     enabled: canEditLevel,
                     onEditingChanged: trait.map { tracking(.traitLevel($0.id)) } ?? { _ in },
@@ -392,8 +390,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                     title: text("hades2.traits.applyLevel"),
                     enabled: trait.map(canApplyTraitLevel) ?? false,
                     widthRole: .compactRow,
-                    helpText: levelHelp,
-                    accessibilityLabel: (trait.map(currentRunTraitName) ?? text("hades2.traits.manager")) + ", " + text("hades2.traits.applyLevel")
+                    helpText: levelHelp
                 ) {
                     guard let trait else { return }
                     model.setTraitLevel(trait, targetLevel: traitLevelInput(trait).wrappedValue)
@@ -423,7 +420,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                             selected: rarity == selectedRarity
                         )
                     },
-                    accessibilityLabel: text("hades2.traits.targetRarity"),
+                    menuTitle: text("hades2.traits.targetRarity"),
                     accessibilityIdentifier: "hades2.traits.targetRarity",
                     toolTip: canEditRarity ? nil : rarityHelp
                 ) { selected in
@@ -436,8 +433,7 @@ struct Hades2CurrentRunEffectsPanel: View {
                     title: text("hades2.traits.applyRarity"),
                     enabled: trait.map(canApplyTraitRarity) ?? false,
                     widthRole: .compactRow,
-                    helpText: rarityHelp,
-                    accessibilityLabel: (trait.map(currentRunTraitName) ?? text("hades2.traits.manager")) + ", " + text("hades2.traits.applyRarity")
+                    helpText: rarityHelp
                 ) {
                     guard let trait else { return }
                     model.setTraitRarity(trait, rarity: traitRarityInput(trait).wrappedValue)
@@ -450,7 +446,6 @@ struct Hades2CurrentRunEffectsPanel: View {
                 enabled: canRemoveTrait,
                 widthRole: .managedRow,
                 helpText: removalHelp,
-                accessibilityLabel: (trait.map(currentRunTraitName) ?? text("hades2.traits.manager")) + ", " + currentRunTraitRemovalLabel(trait),
                 role: .destructive
             ) {
                 guard let trait else { return }

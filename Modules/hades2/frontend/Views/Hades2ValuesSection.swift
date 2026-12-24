@@ -276,7 +276,7 @@ struct Hades2ValuesSection: View {
             field: Self.damagePercent, editable: model.canEditDesired,
             onCommit: model.textCompletion(.multiplier("damageMultiplier"), localization: localization)
         )
-        .trainerValueReadback(.setting)
+
         .environment(
             \.trainerUnavailableFieldHelp,
             model.desiredEditUnavailableReason.map { localization.string($0) }
@@ -305,8 +305,7 @@ struct Hades2ValuesSection: View {
             maximumObserved: model.vitalValue(vital, field: "max") != nil,
             onLock: { model.lockVital(vital, locked: !locked) }
         )
-        .trainerValueReadback(model.sampleReadback(observed: model.vitalValue(vital, field: "current") != nil
-            || model.vitalValue(vital, field: "max") != nil))
+
         .environment(\.trainerLockAwaitingEffect, model.vitalLockAwaitingEffect(vital))
         .environment(\.trainerUnavailableFieldHelp, text("host.workbench.unavailable"))
     }
@@ -329,7 +328,7 @@ struct Hades2ValuesSection: View {
             onLock: onLock,
             onCommit: model.textCompletion(edit, localization: localization)
         )
-        .trainerValueReadback(model.sampleReadback(observed: observed))
+
         .environment(\.trainerUnavailableFieldHelp, self.text("host.workbench.unavailable"))
     }
 
@@ -347,7 +346,7 @@ struct Hades2ValuesSection: View {
             editable: model.canEditSpellCharge,
             observed: model.values.spellCharge != nil
         )
-        .trainerValueReadback(model.sampleReadback(observed: model.values.spellCharge != nil))
+
         .environment(\.trainerUnavailableFieldHelp, self.text("host.workbench.unavailable"))
     }
 
@@ -376,9 +375,7 @@ struct Hades2ValuesSection: View {
             focusValue: focus,
             unit: statUnit(stat, field: field),
             accessibilityIdentifier: definition.id,
-            accessibilityLabel: field.map { _ in
-                localization.localized("host.percent.accessibility", arguments: [title])
-            },
+
             locked: locked,
             supported: model.values.statSupport[stat] != false,
             available: model.values.statAvailable[stat] != false,
@@ -388,14 +385,13 @@ struct Hades2ValuesSection: View {
             onLock: { model.lockStat(stat, locked: !locked) },
             onCommit: model.textCompletion(.stat(stat), localization: localization)
         )
-        .trainerValueReadback(model.statReadback(stat))
+
         .environment(\.trainerLockAwaitingEffect, model.statLockAwaitingEffect(stat))
         .environment(\.trainerUnavailableFieldHelp, statUnavailableHelp(stat))
         if Hades2TrainerModel.relativeStats.contains(stat) {
             let detail = localization.string("hades2.stat.measurement", arguments: [reading ?? "—"])
             card
                 .help(detail)
-                .accessibilityHint(Text(detail))
                 .contextMenu {
                     Text(detail)
                     Divider()

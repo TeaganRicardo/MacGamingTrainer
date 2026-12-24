@@ -5,8 +5,6 @@ package struct TrainerGamePages: View {
     @ObservedObject var application: TrainerApplicationCoordinator
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     package init(application: TrainerApplicationCoordinator) {
         self.application = application
@@ -23,10 +21,9 @@ package struct TrainerGamePages: View {
                 }
             }
             Rectangle()
-                .fill(theme.boundaryColor(for: contrast))
+                .fill(theme.separator)
                 .frame(width: 1)
                 .ignoresSafeArea(edges: .top)
-                .accessibilityHidden(true)
             ZStack(alignment: .topLeading) {
                 if application.contexts.isEmpty {
                     ContentUnavailableView(localization.localized("host.noModules"), systemImage: "gamecontroller")
@@ -36,16 +33,15 @@ package struct TrainerGamePages: View {
                     context.content
                         .opacity(context.id == application.selectedGameID ? 1 : 0)
                         .allowsHitTesting(context.id == application.selectedGameID)
-                        .accessibilityHidden(context.id != application.selectedGameID)
                         .zIndex(context.id == application.selectedGameID ? 1 : 0)
                 }
             }
             // On the stack, so a page built on its first selection fades in too.
-            .animation(TrainerMotion.animation(.selection, reduceMotion: reduceMotion), value: application.selectedGameID)
+            .animation(TrainerMotion.animation(.selection), value: application.selectedGameID)
         }
         .trainerSurface(.canvas)
         .background(TrainerGameSelectionFocus(gameID: application.selectedGameID)
-            .allowsHitTesting(false).accessibilityHidden(true))
+            .allowsHitTesting(false))
         .trainerDismissTextEditingOnClickAway()
         .disabled(application.terminationRequested)
     }

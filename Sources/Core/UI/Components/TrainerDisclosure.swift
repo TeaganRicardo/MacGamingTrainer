@@ -4,7 +4,7 @@ import SwiftUI
 /// Retain the child hierarchy and drafts while animating structural visibility.
 /// Capability changes take effect immediately, independently of the layout phase.
 package struct TrainerDisclosure<Content: View>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
     @Environment(\.trainerDisclosureExpanded) private var parentExpanded
     let isExpanded: Bool
@@ -26,14 +26,13 @@ package struct TrainerDisclosure<Content: View>: View {
             .opacity(layoutExpanded ? 1 : 0)
             .allowsHitTesting(isExpanded && parentExpanded)
             .disabled(!isExpanded || !parentExpanded)
-            .accessibilityHidden(!isExpanded || !parentExpanded)
             .environment(\.trainerDisclosureExpanded, isExpanded && parentExpanded)
             .background(TrainerDisclosureLayoutProbe(anchor: focusAnchor)
-                .allowsHitTesting(false).accessibilityHidden(true))
+                .allowsHitTesting(false))
             .onChange(of: isExpanded) { _, expanded in
                 let generation = focusAnchor.begin(visible: pageVisibility?.isVisible ?? true)
-                withTransaction(TrainerMotion.transaction(.disclosure, reduceMotion: reduceMotion)) {
-                    withAnimation(TrainerMotion.animation(.disclosure, reduceMotion: reduceMotion),
+                withTransaction(TrainerMotion.transaction(.disclosure)) {
+                    withAnimation(TrainerMotion.animation(.disclosure),
                                   completionCriteria: .logicallyComplete) {
                         layoutExpanded = expanded
                     } completion: {
@@ -51,7 +50,7 @@ package struct TrainerDisclosure<Content: View>: View {
 }
 
 package struct TrainerDisclosureButton: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @Environment(\.isEnabled) private var enabled
     @Environment(\.trainerDisclosureExpanded) private var parentExpanded
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
@@ -73,8 +72,7 @@ package struct TrainerDisclosureButton: View {
                     : expandTitle ?? localization.localized("host.disclosure.expand"))
                 Image(systemName: "chevron.down")
                     .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                    .animation(TrainerMotion.animation(.disclosure, reduceMotion: reduceMotion), value: isExpanded)
-                    .accessibilityHidden(true)
+                    .animation(TrainerMotion.animation(.disclosure), value: isExpanded)
             }
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
@@ -82,10 +80,9 @@ package struct TrainerDisclosureButton: View {
             .padding(.vertical, 4)
             .contentShape(Rectangle())
             .background(TrainerDisclosureClickIntent(isCollapse: isExpanded && enabled && parentExpanded,
-                pageVisibility: pageVisibility).allowsHitTesting(false).accessibilityHidden(true))
+                pageVisibility: pageVisibility).allowsHitTesting(false))
         }
         .buttonStyle(.plain)
-        .accessibilityValue(localization.localized(isExpanded ? "host.disclosure.expanded" : "host.disclosure.collapsed"))
     }
 }
 

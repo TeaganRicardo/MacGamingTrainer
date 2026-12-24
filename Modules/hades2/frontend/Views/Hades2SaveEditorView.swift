@@ -31,7 +31,6 @@ struct Hades2SaveEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.trainerCloseToolWindow) private var closeWindow
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     @State private var reviewing = false
@@ -87,7 +86,7 @@ struct Hades2SaveEditorView: View {
                     .buttonStyle(.borderless)
                     .disabled(model.busy)
                     .help(text("host.saveEditor.refreshFiles"))
-                    .accessibilityLabel(text("host.saveEditor.refreshFiles"))
+                    .accessibilityIdentifier("hades2.saveEditor.source.refreshFiles")
                 Spacer(minLength: 0)
                 documentContext
             }
@@ -143,13 +142,13 @@ struct Hades2SaveEditorView: View {
                     applyReceipt(receipt).transition(.opacity)
                 }
             }
-            .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.lastApplyReceipt)
+            .animation(TrainerMotion.animation(.transientFeedback), value: model.lastApplyReceipt)
             Divider()
             actionBar
         }
         .trainerSaveEditorWindow(protectsDrafts: true)
-        .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.operationFailures)
-        .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: model.queryFailure)
+        .animation(TrainerMotion.animation(.transientFeedback), value: model.operationFailures)
+        .animation(TrainerMotion.animation(.transientFeedback), value: model.queryFailure)
         .sheet(item: $model.advancedEditingEntry) { entry in
             Hades2SaveAdvancedValueView(model: model, entry: entry)
                 .modifier(SaveEditorDiscardAlert(model: model, enabled: true))
@@ -173,13 +172,8 @@ struct Hades2SaveEditorView: View {
         }
         .onChange(of: model.pendingCount) { _, count in
             if count == 0 { reviewing = false }
-            if count > 0 || model.lastApplyReceipt == nil {
-                TrainerSaveEditorAccessibility.announce(text("host.saveEditor.review") + " (\(count))")
-            }
         }
-        .onChange(of: model.lastApplyReceipt) { _, receipt in
-            if receipt != nil { TrainerSaveEditorAccessibility.announce(text("hades2.saveEditor.applyOutcome.title")) }
-        }
+
         .onChange(of: model.baselineGeneration) { _, _ in
             reviewing = false
             selectedEntityID = nil
@@ -343,7 +337,6 @@ struct Hades2SaveEditorView: View {
                         else { model.selectScope(item.rawValue) }
                     }
                     .accessibilityIdentifier("hades2.saveEditor.scope." + item.rawValue)
-                    .accessibilityLabel(text(item.titleKey))
                     .disabled(!model.canBrowse
                         || !model.availableDomains.contains(item == .advanced ? .advanced : .entities))
                 }
@@ -353,7 +346,7 @@ struct Hades2SaveEditorView: View {
         }
         .frame(width: 208)
         .trainerSurface(.sidebar)
-        .accessibilityLabel(text("hades2.saveEditor.workbench.scope"))
+
     }
 
     private var advancedLocation: String {
@@ -392,7 +385,7 @@ struct Hades2SaveEditorView: View {
             .buttonStyle(.borderless)
             .disabled(!model.canBrowse)
             .help(text("host.saveEditor.refreshDocument"))
-            .accessibilityLabel(text("host.saveEditor.refreshDocument"))
+            .accessibilityIdentifier("hades2.saveEditor.refreshRows")
         }
     }
 
@@ -425,7 +418,7 @@ struct Hades2SaveEditorView: View {
                     ForEach(sections) { section in
                         HStack(spacing: theme.compactControlSpacing) {
                             TrainerGlyph(section.icon)
-                            Text(text(section.titleKey)).accessibilityAddTraits(.isHeader)
+                            Text(text(section.titleKey))
                         }
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -441,7 +434,7 @@ struct Hades2SaveEditorView: View {
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     if entity.entries.contains(where: { changed.contains($0.id) }) {
                                         TrainerGlyph(.edit).foregroundStyle(theme.accent)
-                                            .accessibilityLabel(text("host.saveEditor.review"))
+
                                     }
                                 }
                                 .font(.callout.weight(active ? .semibold : .regular))
@@ -451,9 +444,8 @@ struct Hades2SaveEditorView: View {
                             }
                             .buttonStyle(.plain)
                             .help(entity.title)
-                            .accessibilityLabel(entity.title)
                             .accessibilityIdentifier("hades2.saveEditor.entity." + entity.id)
-                            .accessibilityAddTraits(active ? .isSelected : [])
+
                         }
                     }
                 }
@@ -489,7 +481,6 @@ struct Hades2SaveEditorView: View {
                         if selected.entries.first?.domain != "advanced" {
                             Text(selected.title)
                                 .font(.headline)
-                                .accessibilityAddTraits(.isHeader)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(theme.rowHorizontalPadding)
@@ -512,7 +503,6 @@ struct Hades2SaveEditorView: View {
                     Text(title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .accessibilityAddTraits(.isHeader)
                         .padding(.horizontal, theme.rowHorizontalPadding)
                         .padding(.top, theme.sectionSpacing)
                 }
@@ -621,7 +611,7 @@ struct Hades2SaveEditorView: View {
                 .font(.caption)
                 .foregroundStyle(theme.warning)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel(entry.displayName + ": " + localization.string(failure))
+
         }
     }
 
@@ -656,7 +646,7 @@ struct Hades2SaveEditorView: View {
             ) {
                 openAdvancedEditor(entry)
             }
-            .accessibilityLabel(text("hades2.saveEditor.advanced.editValueNamed", arguments: [entry.displayName]))
+
             .accessibilityIdentifier("hades2.saveEditor.editValue." + entry.id)
         } else if entry.id.hasPrefix("dialogueReset:") {
             TrainerSecondaryActionButton(
@@ -689,7 +679,8 @@ struct Hades2SaveEditorView: View {
                           toolTip: Hades2Presentation.description(entry.choiceDescriptions[choice] ?? [:],
                                                                    using: localization))
                 },
-                accessibilityLabel: entry.displayName
+                menuTitle: entry.displayName,
+                accessibilityIdentifier: "hades2.saveEditor.choice." + entry.id
             ) { choice in
                 guard model.canUseEntry(entry), model.workspaceID == workspaceID else { return }
                 _ = model.completeTextEdit(entry, text: choice)
@@ -712,13 +703,14 @@ struct Hades2SaveEditorView: View {
                 }
             }
             .labelsHidden()
+            .accessibilityIdentifier("hades2.saveEditor.choice." + entry.id)
             .trainerPicker(.rowValue, state: rowEnabled ? .interactive : .unavailable)
             .help(warningHelp ?? "")
         } else {
             TrainerTextField(
                 title: text("host.value"),
                 text: draft,
-                accessibilityLabel: entry.displayName,
+                accessibilityIdentifier: "hades2.saveEditor.field." + entry.id,
                 helpText: warningHelp,
                 onCommit: { edit in
                     guard model.workspaceID == workspaceID && entry.baselineGeneration == model.baselineGeneration else { return edit.text }
@@ -795,7 +787,7 @@ struct Hades2SaveEditorView: View {
                     ) {
                         openAdvancedEditor(entry)
                     }
-                    .accessibilityLabel(text("hades2.saveEditor.advanced.editValueNamed", arguments: [entry.displayName]))
+
                     .accessibilityIdentifier("hades2.saveEditor.editValue." + entry.id)
                 }
                 if entry.mutationKinds.contains("unset") {
@@ -807,7 +799,7 @@ struct Hades2SaveEditorView: View {
                     ) {
                         model.stage(entryID: entry.id, operation: "unset", value: nil, baseline: entry.baselineGeneration)
                     }
-                    .accessibilityLabel(text("hades2.saveEditor.advanced.removeFieldNamed", arguments: [entry.displayName]))
+
                     .accessibilityIdentifier("hades2.saveEditor.unset." + entry.id)
                 }
             }
@@ -871,8 +863,7 @@ struct Hades2SaveEditorView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("hades2.saveEditor.reviewToggle")
-            .accessibilityLabel(title)
-            .accessibilityValue(summary)
+
             .disabled(!hasReview || !model.canBrowse)
             Spacer(minLength: 0)
             TrainerSecondaryActionButton(
@@ -896,7 +887,7 @@ struct Hades2SaveEditorView: View {
     private var reviewList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
-                Text(text("host.saveEditor.review")).font(.headline).accessibilityAddTraits(.isHeader)
+                Text(text("host.saveEditor.review")).font(.headline)
                 ForEach(model.pendingActions) { action in
                     stagedAction(action)
                 }
@@ -937,7 +928,6 @@ struct Hades2SaveEditorView: View {
                     }
                     .buttonStyle(.borderless)
                     .help(removeLabel)
-                    .accessibilityLabel(removeLabel)
                     .accessibilityIdentifier("hades2.saveEditor.remove." + action.entryID)
                     .disabled(!model.canUseEntry(action.editorEntry))
                 }
@@ -1178,7 +1168,7 @@ private struct SaveReviewDelta: View {
 }
 
 /// Give expanded raw values AppKit's native selection and copy behavior,
-/// including on OS versions where SwiftUI Text only exposes an AX label.
+/// independently of SwiftUI Text selection.
 private struct SaveReviewSelectableValue: NSViewRepresentable {
     let value: String
     let secondary: Bool
@@ -1204,7 +1194,6 @@ private struct SaveReviewSelectableValue: NSViewRepresentable {
         }
         view.textColor = secondary ? .secondaryLabelColor : .labelColor
         view.isSelectable = expanded
-        view.setAccessibilityElement(expanded)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize? {
@@ -1233,6 +1222,6 @@ private struct SaveEditorDiscardAlert: ViewModifier {
             discard: localization.string("host.saveEditor.discardPrompt.discard"),
             cancel: model.keepEditing,
             confirm: model.discardAndContinue
-        ).allowsHitTesting(false).accessibilityHidden(true))
+        ).allowsHitTesting(false))
     }
 }

@@ -204,7 +204,7 @@ enum SaveEditorPlayerJourney {
         }
         func numericInput(_ id: String, basket: Bool = false) -> NSTextField {
             let name = basket ? model.pendingActions.first(where: { $0.entryID == id })!.name : entry(id).displayName
-            guard let field = fields(root).first(where: { $0.isEditable && $0.accessibilityLabel() == name }) else {
+            guard let field = fields(root).first(where: { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + id }) else {
                 fatalError("native numeric Save control missing: \(name)")
             }
             return field
@@ -379,7 +379,7 @@ enum SaveEditorPlayerJourney {
         search("Sorceress")
         let unlock = entry("card:ChanneledCast:Unlocked")
         try hold("save_editor_stage") {
-            require(namedNativeControl(root, role: "AXCheckBox", name: unlock.displayName)?.press() == true,
+            require(namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + unlock.displayName)?.press() == true,
                     "native inline boolean did not dispatch")
             pump()
             navigationDuringStage()
