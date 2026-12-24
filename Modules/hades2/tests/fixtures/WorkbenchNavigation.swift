@@ -160,7 +160,11 @@ func workbenchNavigation(labelsURL: URL) throws {
     XCTAssertTrue(Hades2WorkbenchCatalog.orderedShortcutActions.count == ShortcutAction.allCases.count)
     XCTAssertTrue(entries.contains { $0.titleKey == "hades2.feature.damageMultiplier" && $0.shortcut == nil && $0.section == .values })
     XCTAssertTrue(!ShortcutAction.allCases.contains { $0.rawValue == "damageEnabled" })
-    for action in ShortcutAction.allCases {
+    // Disable All is projected from the real Management action rather than
+    // duplicated in the module's shortcut search catalog. The native model
+    // flow verifies its stable shortcut.disableAll result, labels and admission.
+    XCTAssertTrue(!entries.contains { $0.section == .management })
+    for action in ShortcutAction.allCases where action != .disableAll {
         XCTAssertTrue(entries.filter { $0.searchKeys.contains(action.presentationKey) }.count == 1,
                      "a current shortcut action is absent or duplicated")
     }
@@ -186,7 +190,7 @@ func workbenchNavigation(labelsURL: URL) throws {
             XCTAssertTrue(matches(alias).contains { $0.id == entry.id }, "lost search alias \(alias)")
         }
     }
-    XCTAssertTrue(ShortcutAction.allCases.allSatisfy { action in
+    XCTAssertTrue(ShortcutAction.allCases.filter { $0 != .disableAll }.allSatisfy { action in
         matches(resolve(action.presentationKey)[0]).contains { $0.searchKeys.contains(action.presentationKey) }
     })
     print("hades2_workbench_navigation_ok")

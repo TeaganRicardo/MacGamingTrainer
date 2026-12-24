@@ -82,11 +82,8 @@ extension DaveTheDiverModel {
             return key == .gameSpeed ? field.editable(desiredSpeed) : current
         }
         let range = bounds(key)
-        let raw = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Double(raw), range.contains(value), !key.usesIntegers || Int(exactly: value) != nil else {
-            let message = TrainerTextToken(
-                key: key.usesIntegers ? "daveTheDiver.error.integer" : "daveTheDiver.error.range",
-                arguments: [Self.numberText(range.lowerBound), Self.numberText(range.upperBound)])
+        guard let value = TrainerCountField.number(input.text, bounds: range, whole: key.usesIntegers) else {
+            let message = TrainerCountField.rejection(range, whole: key.usesIntegers)
             return input.rejected(message: localization.string(message), restoring: current)
         }
         setValue(key, value)

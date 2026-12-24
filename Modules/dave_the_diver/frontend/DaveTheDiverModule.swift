@@ -49,12 +49,22 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     )
 
     static func workbenchSections(model: DaveTheDiverModel) -> [TrainerWorkbenchSectionItem] {
-        [values, common, fishing, restaurant, farm, items, management]
+        var expandedValues = values
+        expandedValues.onSelect = { model.numericControlsExpanded = true }
+        return [expandedValues, common, fishing, restaurant, farm, items, management]
     }
 
     static func workbenchSearch(model: DaveTheDiverModel) -> TrainerWorkbenchSearchCatalog? {
         TrainerWorkbenchSearchCatalog(
-            query: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 })
+            query: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 }),
+            management: .init(sectionID: management.id, titleKey: management.titleKey,
+                resultIDPrefix: presentationKeyPrefix + "search.manage.",
+                existingResultIDs: ["saveManagement": "host.saveManagement", "refreshStatus": "host.refreshStatus",
+                    "prepare": "daveTheDiver.manage.prepare", "restore": "daveTheDiver.manage.restore",
+                    "disableAll": "host.disableAll", "shortcuts": "host.shortcutSettings",
+                    "diagnostics": presentationKeyPrefix + "diagnostics.title"],
+                aliasKeysByActionID: ["saveManagement": ["host.save.createBackup", "host.restore",
+                    "daveTheDiver.saves.steam", "daveTheDiver.saves.local"]])
         ) { query, localization in
             var searchKeys: [String: [String]] = [:]
             @MainActor func entry(_ key: String, _ section: TrainerWorkbenchSectionItem, _ icon: TrainerSemanticIcon,
@@ -62,9 +72,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
                 searchKeys[id ?? key] = [key, section.titleKey]
                 return .init(id: id ?? key, title: localization.string(key), detail: localization.string(section.titleKey),
                       icon: icon, sectionID: section.id, isAvailable: reason == nil, canNavigate: true,
-                      unavailableReason: reason.map { localization.string($0) }, onNavigate: {
-                          if section.id == values.id { model.numericControlsExpanded = true }
-                      })
+                      unavailableReason: reason.map { localization.string($0) }, onNavigate: {})
             }
             let numeric = DaveValue.allCases.filter { $0 != .gameSpeed }.map { field in
                 entry(field.definition.label.rawKey, values, field.icon,
@@ -92,17 +100,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
                       reason: model.featureReason($0.rawValue))
             } + [entry("daveTheDiver.metric.ownedItems", items, .chest, reason: model.storageReason)]
             let sceneControls = commonControls + [speed] + fishingControls + restaurantControls
-            let entries = numeric + sceneControls + farmControls + itemControls + [
-                entry("host.saveManagement", management, .archive,
-                      reason: model.admission.issue(for: DaveTheDiverCommand.status, connected: false)),
-                entry("host.refreshStatus", management, .refresh, reason: model.unavailableReason(.status)),
-                entry("daveTheDiver.manage.prepare", management, .hammer, reason: model.setupReason(.prepare)),
-                entry("daveTheDiver.manage.restore", management, .undo, reason: model.setupReason(.restore)),
-                entry("host.disableAll", management, TrainerSemanticIcon.Tool.disableAll, reason: model.disableAllReason),
-                entry("host.shortcutSettings", management, TrainerSemanticIcon.Tool.shortcuts),
-                entry("host.diagnostics.title", management, TrainerSemanticIcon.Tool.diagnostics,
-                      reason: model.unavailableReason(.diagnostics))
-            ]
+            let entries = numeric + sceneControls + farmControls + itemControls
             guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return entries }
             return TrainerWorkbenchSearch.matches(query, entries: entries) { item in
                 ((searchKeys[item.id] ?? []) + searchAliases(item.id)).flatMap { key in
@@ -113,10 +111,6 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     }
 
     private static func searchAliases(_ id: String) -> [String] {
-        if id == "host.diagnostics.title" { return ["host.diagnostics.export"] }
-        if id == "host.saveManagement" {
-            return ["host.save.createBackup", "host.restore", "daveTheDiver.saves.steam", "daveTheDiver.saves.local"]
-        }
         let prefix = "daveTheDiver.search."
         guard id.hasPrefix(prefix) else { return [] }
         switch String(id.dropFirst(prefix.count)) {
@@ -154,17 +148,21 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     ) -> TrainerManagementCatalog? {
         TrainerManagementCatalog(
             refresh: .init(.refreshStatus, localization: localization,
+                           searchUnavailableReason: { model.unavailableReason(.status) },
                            enabled: { model.canRefreshFromHost }, action: model.refreshFromHost),
             disableAll: .init(.disableAll, localization: localization,
+                              searchUnavailableReason: { model.disableAllReason },
                               enabled: { model.disableAllReason == nil }, action: model.disableAll),
             shortcuts: .init(.shortcuts, localization: localization) { model.showShortcuts = true },
             diagnostics: .init(.diagnostics, localization: localization,
+                               searchAliasKeys: ["host.diagnostics.export"],
+                               searchUnavailableReason: { model.unavailableReason(.diagnostics) },
                                enabled: { model.unavailableReason(.diagnostics) == nil }, action: model.openDiagnostics),
             additionalMaintenance: [
-                .init(id: "prepare", title: localization.string("daveTheDiver.manage.prepare"), icon: .hammer,
-                      enabled: { model.setupReason(.prepare) == nil }) { model.confirmSetup = .prepare },
-                .init(id: "restore", title: localization.string("daveTheDiver.manage.restore"), icon: .undo,
-                      enabled: { model.setupReason(.restore) == nil }) { model.confirmSetup = .restore }
+                .init(id: "prepare", title: localization.string("daveTheDiver.manage.prepare"), icon: .hammer, searchTitleKey: "daveTheDiver.manage.prepare",
+                      searchUnavailableReason: { model.setupReason(.prepare) }, enabled: { model.setupReason(.prepare) == nil }) { model.confirmSetup = .prepare },
+                .init(id: "restore", title: localization.string("daveTheDiver.manage.restore"), icon: .undo, searchTitleKey: "daveTheDiver.manage.restore",
+                      searchUnavailableReason: { model.setupReason(.restore) }, enabled: { model.setupReason(.restore) == nil }) { model.confirmSetup = .restore }
             ]
         )
     }

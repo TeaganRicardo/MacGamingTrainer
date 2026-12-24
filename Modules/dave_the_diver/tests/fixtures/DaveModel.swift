@@ -471,12 +471,47 @@ func verifyCheatCatalog(searchIDs: [String]) {
         precondition(model.launchActionFromHost == nil && !model.liveAvailable)
         model.applyBackendPayload(["connected": false, "liveAvailable": false, "directState": "absent",
                                    "preparation": "newer", "canLaunch": true])
+        let newerBackupSearch = context.resolvedWorkbenchSearch(localization: localization)!
         for command in [DaveTheDiverCommand.prepare, .restore] {
-            precondition(model.setupReason(command)?.key == "daveTheDiver.error.newerBackupRecord")
+            guard let reason = model.setupReason(command), reason.key == "daveTheDiver.error.newerBackupRecord",
+                  let destination = newerBackupSearch.search("", localization).first(where: {
+                      $0.id == "daveTheDiver.manage." + command.rawValue
+                  }) else { preconditionFailure("Missing newer backup management refusal") }
+            precondition(!destination.isAvailable && destination.canNavigate
+                         && destination.unavailableReason == localization.string(reason),
+                         "Management search disagreed with the actual preparation refusal")
         }
         model.applyBackendPayload(["connected": false, "liveAvailable": false, "directState": "absent",
                                    "preparation": "missing", "canLaunch": false])
-        let search = DaveTheDiverGameModule.workbenchSearch(model: model)!
+        let search = context.resolvedWorkbenchSearch(localization: localization)!
+        let savedLanguage = localization.language
+        for language in TrainerPresentationLanguage.allCases {
+            localization.language = language
+            let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
+            let actions = context.managementGroups(localization: localization).flatMap(\.actions)
+            let projected = search.search("", localization).filter { $0.sectionID == DaveTheDiverGameModule.management.id }
+            precondition(projected.map(\.id) == ["host.refreshStatus", "host.saveManagement", "host.disableAll", "host.shortcutSettings",
+                "daveTheDiver.search.manage.log", "daveTheDiver.diagnostics.title", "daveTheDiver.search.manage.logHistory",
+                "daveTheDiver.search.manage.clearLogs", "daveTheDiver.manage.prepare", "daveTheDiver.manage.restore"], "management result inventory differs")
+            precondition(actions.count == projected.count, "management action omitted or duplicated")
+            for (result, action) in zip(projected, actions) {
+                precondition(result.title == action.title && result.icon == action.icon && result.isAvailable == action.isEnabled
+                      && result.canNavigate && (action.isEnabled || result.unavailableReason?.isEmpty == false) && result.unavailableReason == (action.isEnabled ? nil : action.searchUnavailableReason.map { localization.string($0) }),
+                      "management result differs from its actual action: " + action.id)
+                guard let key = action.searchTitleKey else { preconditionFailure("Missing management source key: " + action.id) }
+                precondition(search.search(localization.string(key, language: alternate), localization).contains { $0.id == result.id },
+                             "alternate-language management search omitted " + action.id)
+            }
+        }
+        localization.language = savedLanguage
+
+        for result in search.search("", localization) where result.sectionID == DaveTheDiverGameModule.management.id {
+            search.query.wrappedValue = result.title
+            search.reveal(result, navigate: { precondition($0 == DaveTheDiverGameModule.management.id) })
+            precondition(search.query.wrappedValue.isEmpty)
+        }
+        precondition(!model.backendStatus.busy && !model.showDiagnostics && !model.showShortcuts && model.confirmSetup == nil)
+
         verifyCheatCatalog(searchIDs: search.search("", localization).map(\.id))
         for language in TrainerPresentationLanguage.allCases {
             localization.language = language
@@ -498,8 +533,14 @@ func verifyCheatCatalog(searchIDs: [String]) {
         }
         let depth = search.search("", localization).first { $0.id == "daveTheDiver.search.depthBonus" }!
         precondition(!model.numericControlsExpanded && depth.canNavigate)
-        depth.onNavigate()
-        precondition(model.numericControlsExpanded && depth.sectionID == DaveTheDiverGameModule.values.id)
+        search.query.wrappedValue = depth.title
+        search.reveal(depth, navigate: { precondition($0 == DaveTheDiverGameModule.values.id) })
+        precondition(model.numericControlsExpanded && depth.sectionID == DaveTheDiverGameModule.values.id && search.query.wrappedValue.isEmpty)
+        model.numericControlsExpanded = false
+        search.query.wrappedValue = "Values"
+        let valuesSection = DaveTheDiverGameModule.workbenchSections(model: model).first { $0.id == DaveTheDiverGameModule.values.id }!
+        search.selectSection(valuesSection, navigate: { precondition($0 == valuesSection.id) })
+        precondition(model.numericControlsExpanded && search.query.wrappedValue.isEmpty)
         for (language, query) in [(TrainerPresentationLanguage.en, "cache"), (.zhCN, "缓存")] {
             localization.language = language
             let result = search.search(query, localization)

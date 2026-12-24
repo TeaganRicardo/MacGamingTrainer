@@ -106,3 +106,83 @@ package enum TrainerJSONNumericInput {
         return negative ? "-" + digits : digits
     }
 }
+
+/// Workbench counts and non-percent scalar fields share the same width
+/// folding, whitespace and exact numeric rules before checking caller bounds.
+/// Keep JSON/save token parsing unchanged: only this user-input entry point
+/// normalizes localized input.
+package enum TrainerCountField {
+    private static let posix = Locale(identifier: "en_US_POSIX")
+
+    private static func normalized(_ text: String) -> String {
+        text.folding(options: .widthInsensitive, locale: posix)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// For count editors whose contract requires an integer literal.
+    package static func integer(_ input: String, bounds: ClosedRange<Int>) -> Int? {
+        guard let value = Int(normalized(input)), bounds.contains(value) else { return nil }
+        return value
+    }
+
+    /// Integer fields use the same literal grammar even when their existing
+    /// wire contract is a Double. Conversion must preserve the exact count.
+    /// Non-integer fields allow a decimal separator, but never grouping,
+    /// exponent notation, nonfinite values or silent rounding.
+    package static func number(_ input: String, bounds: ClosedRange<Double>, whole: Bool,
+                               locale: Locale = .current) -> Double? {
+        var raw = normalized(input)
+        if whole {
+            guard let count = Int(raw), let value = Double(exactly: count),
+                  bounds.contains(value) else { return nil }
+            return value
+        }
+        if raw.contains(",") {
+            guard locale.decimalSeparator == ",", !raw.contains("."),
+                  raw.split(separator: ",", omittingEmptySubsequences: false).count == 2 else { return nil }
+            raw = raw.replacingOccurrences(of: ",", with: ".")
+        }
+        guard !raw.contains("e"), !raw.contains("E"),
+              let value = TrainerJSONNumericInput.number(raw), bounds.contains(value) else { return nil }
+        // Foundation Decimal may truncate input beyond 38 significant digits.
+        let digits = raw.filter(\.isNumber).drop(while: { $0 == "0" })
+        guard digits.dropLast(digits.reversed().prefix(while: { $0 == "0" }).count).count <= 38,
+              let entered = Decimal(string: raw, locale: posix),
+              let encoded = Decimal(string: String(value), locale: posix), entered == encoded else { return nil }
+        return value
+    }
+
+    /// Portable feedback descriptor. The native presentation layer resolves
+    /// it using the shared Host localization table; standalone Save numeric
+    /// validation does not depend on Core's RPC/presentation token type.
+    package struct RangeFeedback: Equatable {
+        package let key: String
+        package let arguments: [String]
+    }
+
+    package static func rangeFeedback(_ bounds: ClosedRange<Int>) -> RangeFeedback {
+        .init(key: "host.count.range", arguments: [String(bounds.lowerBound), String(bounds.upperBound)])
+    }
+
+    package static func rangeFeedback(_ bounds: ClosedRange<Double>, whole: Bool) -> RangeFeedback {
+        .init(key: whole ? "host.count.range" : "host.number.range", arguments: [
+            TrainerJSONNumericInput.numberText(bounds.lowerBound), TrainerJSONNumericInput.numberText(bounds.upperBound),
+        ])
+    }
+
+    package static func secondsFeedback(maximum: Int) -> RangeFeedback {
+        .init(key: "host.clock.range", arguments: [String(maximum)])
+    }
+
+    /// The seconds editor also accepts its displayed minutes:seconds form.
+    package static func seconds(_ input: String, maximum: Int) -> Int? {
+        guard maximum >= 0 else { return nil }
+        let raw = normalized(input)
+        if !raw.contains(":") { return integer(raw, bounds: 0...maximum) }
+        let parts = raw.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, let minutes = integer(String(parts[0]), bounds: 0...(maximum / 60)),
+              let seconds = integer(String(parts[1]), bounds: 0...59),
+              seconds <= maximum - minutes * 60 else { return nil }
+        return minutes * 60 + seconds
+    }
+}

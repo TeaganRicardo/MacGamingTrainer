@@ -268,21 +268,11 @@ extension Hades2TrainerModel {
     }
 
     static func parseBiomeTime(_ text: String) -> Int? {
-        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.contains(":") {
-            let parts = raw.split(separator: ":", omittingEmptySubsequences: false)
-            guard parts.count == 2, let minutes = Int(parts[0]), let seconds = Int(parts[1]),
-                  minutes >= 0, (0..<60).contains(seconds), minutes <= 16_666 else { return nil }
-            let total = minutes * 60 + seconds
-            return total <= 999_999 ? total : nil
-        }
-        guard let seconds = Int(raw), (0...999_999).contains(seconds) else { return nil }
-        return seconds
+        TrainerCountField.seconds(text, maximum: 999_999)
     }
 
     func amountValue(_ text: String) -> Int? {
-        guard let value = Int(text), (0...999_999).contains(value) else { return nil }
-        return value
+        TrainerCountField.integer(text, bounds: 0...999_999)
     }
 
     /// Validation and runtime meaning stay with Hades; Core only owns completion.
@@ -293,6 +283,7 @@ extension Hades2TrainerModel {
         var percentField: TrainerPercentField?
         var range = 0.0...999_999.0
         var integer = false
+        var probability = false
         var available = canSetResource
         var apply: (String) -> Void
         switch edit {
@@ -341,9 +332,11 @@ extension Hades2TrainerModel {
             available = speedUnavailableReason == nil
             apply = { self.setGameSpeed($0) }
         case let .gathering(family):
+            probability = true
             current = rooms.gatheringProbabilities[family]; range = 0...100; available = canEditDesired
             apply = { if let probability = Double($0) { self.setGatheringProbability(family, probability: probability) } }
         case .chaosGate:
+            probability = true
             current = rooms.chaosGateProbability; range = 0...100; available = canEditDesired
             apply = { if let probability = Double($0) { self.setChaosGateProbability(probability) } }
         }
@@ -356,7 +349,13 @@ extension Hades2TrainerModel {
                 presentFeedback(presentation("hades2.input.unavailable"), tone: .warning)
                 return restored
             }
-            guard let target = Self.parseBiomeTime(text), !(values.biomeTimeLocked && target == 0) else {
+            guard let target = Self.parseBiomeTime(text) else {
+                let token = TrainerCountField.secondsRejection(maximum: 999_999)
+                onRejection(token)
+                presentFeedback(token, tone: .warning)
+                return restored
+            }
+            guard !(values.biomeTimeLocked && target == 0) else {
                 onRejection(presentation("hades2.input.invalid"))
                 presentFeedback(presentation("hades2.input.invalid"), tone: .warning)
                 return restored
@@ -414,15 +413,19 @@ extension Hades2TrainerModel {
                 return restored
             }
         }
-        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Double(raw), value.isFinite, range.contains(value),
-              !integer || (Int(raw) != nil && value.rounded() == value) else {
-            onRejection(presentation("hades2.input.invalid"))
-            presentFeedback(presentation("hades2.input.invalid"), tone: .warning)
+        let parsed = probability
+            ? Double(text.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isFinite && range.contains($0) ? $0 : nil }
+            : TrainerCountField.number(text, bounds: range, whole: integer)
+        guard let value = parsed else {
+            let token = probability ? presentation("hades2.input.invalid") : TrainerCountField.rejection(range, whole: integer)
+            onRejection(token)
+            presentFeedback(token, tone: .warning)
             return restored
         }
         let normalized = canonical(value)
-        if current != Double(normalized) { apply(normalized) }
+        // Count/scalar setters validate the original input too; a canonical
+        // Double string may use exponent notation even for a valid decimal.
+        if current != value { apply(probability ? normalized : text) }
         return normalized
     }
 
@@ -438,7 +441,7 @@ extension Hades2TrainerModel {
     }
 
     func setVital(_ vital: String, field: String, text: String) {
-        guard canSetVital(vital), let value = Double(text), value.isFinite, (0...999_999).contains(value) else { return }
+        guard canSetVital(vital), let value = TrainerCountField.number(text, bounds: 0...999_999, whole: false) else { return }
         if vital == "health" && value < 1 { return }
         guard let current = vitalValue(vital, field: field) else { return }
         if abs(current - value) < 0.0001 { return }
@@ -474,9 +477,12 @@ extension Hades2TrainerModel {
 
     func setStat(_ stat: String, text: String) {
         guard canEditStat(stat), let rule = Self.statRules[stat] else { return }
-        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Double(raw), value.isFinite, (rule.min...rule.max).contains(value) else { return }
-        if rule.integer && value.rounded() != value { return }
+        // Percent stat callers already pass the encoded value, not raw input.
+        let bounds = rule.min...rule.max
+        let parsed = Hades2WorkbenchPercent.stats[stat] != nil
+            ? Double(text.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isFinite && bounds.contains($0) ? $0 : nil }
+            : TrainerCountField.number(text, bounds: bounds, whole: rule.integer)
+        guard let value = parsed else { return }
         let encodedValue: Any = rule.integer ? Int(value) : value
         sendEdit(request: .setStat(stat: stat, locked: nil, value: encodedValue), title: "hades2.op.updateStat")
     }
@@ -509,7 +515,7 @@ extension Hades2TrainerModel {
                      title: "hades2.op.updateBiomeTime")
             return
         }
-        guard counter == "spellCharge", canSetSpellCharge, let value = Double(text), value.isFinite, (0...999_999).contains(value) else { return }
+        guard counter == "spellCharge", canSetSpellCharge, let value = TrainerCountField.number(text, bounds: 0...999_999, whole: false) else { return }
         if counter == "spellCharge", let current = values.spellCharge, abs(current - value) < 0.0001 { return }
         sendEdit(request: .setCounter(counter: counter, value: value), title: "hades2.op.updateCounter")
     }

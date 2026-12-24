@@ -46,7 +46,11 @@ def main():
         if sys.platform == "linux":
             sources.append(BACKEND / "State/LinuxSHA256.swift")
             flags = ["-I", str(ROOT / "Native/LinuxWorker")]
-        core = SwiftModule("TrainerCore", (ROOT / "Sources/Core/Input/TrainerPercentField.swift",))
+        core = SwiftModule("TrainerCore", (
+            ROOT / "Sources/Core/Input/TrainerPercentField.swift",
+            ROOT / "Sources/Core/Input/TrainerJSONNumericInput.swift",
+            RUNTIME / "TrainerJSON.swift",
+        ))
         catalog = MODULE / "frontend/DeadCellsWorkshopCatalog.swift"
         build_offline_fixture("deadcells_workshop_collision", modules=[core], flags=flags, harness_sources=[harness, catalog, *sources], output=binary)
 

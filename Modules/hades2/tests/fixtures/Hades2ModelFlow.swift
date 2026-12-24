@@ -405,7 +405,7 @@ struct Main {
         try withModel(expectedNewCommands: 0) { $0.removeTrait(trait) }  // Already absent.
         try withModel(expectedNewCommands: 1) { model in
             model.traits.currentRunTraits = [trait]
-            model.setTraitLevel(trait, targetLevel: "5")
+            model.setTraitLevel(trait, targetLevel: " ５ ")
         }
         try withModel(expectedNewCommands: 1) { model in
             model.traits.currentRunTraits = [makeTrait(displayName: "Omega Explosion")]
@@ -457,6 +457,9 @@ struct Main {
             model.setTraitLevel(trait, targetLevel: "2")
             model.setTraitLevel(trait, targetLevel: "1")
             model.setTraitLevel(trait, targetLevel: "not-a-level")
+            model.setTraitLevel(trait, targetLevel: "５.０")
+            model.setTraitLevel(trait, targetLevel: "1e2")
+            model.setTraitLevel(trait, targetLevel: "１００００００")
         }
         check(commands(at: commandLog).count == 4, "guarded trait operation reached backend transport")
 
@@ -1300,6 +1303,27 @@ struct Main {
             discoveryModel.backendAvailable && !discoveryModel.busy && discoveryModel.hostActionsEnabled
                 && commands(at: discoveryCommandLog).contains { $0["command"] as? String == "scan" }
         }
+        let managementLocale = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        discoveryContext.registerPresentation(managementLocale)
+        let managementBaseline = commands(at: discoveryCommandLog).count
+        verifyFixtureManagementSearch(context: discoveryContext, localization: managementLocale,
+            sectionID: Hades2WorkbenchSection.management.id,
+            expectedIDs: ["host.refreshStatus", "hades2.saveEditor.title", "host.saveManagement", "shortcut.disableAll",
+                "hades2.manage.profiles", "host.shortcutSettings", "host.viewLog", "hades2.manage.diagnostics",
+                "host.viewLogHistory", "host.clearCompletedLogs", "hades2.manage.prepareSigning", "hades2.manage.restoreSigning"])
+        check(commands(at: discoveryCommandLog).count == managementBaseline && !discoveryModel.profileSection.isPresented
+              && !discoveryModel.management.diagnosticsPresented, "revealing Management ran an action")
+        let resolvedSearch = discoveryContext.resolvedWorkbenchSearch(localization: managementLocale)!
+        let valuesSection = Hades2GameModule.workbenchSections(model: discoveryModel).first { $0.id == Hades2WorkbenchSection.values.id }!
+        discoveryModel.values.numericControlsExpanded = false
+        resolvedSearch.query.wrappedValue = "Health"
+        let valuesDestination = resolvedSearch.search("", managementLocale).first { $0.sectionID == valuesSection.id }!
+        resolvedSearch.reveal(valuesDestination, navigate: { check($0 == valuesSection.id, "Hades II search destination") })
+        check(discoveryModel.values.numericControlsExpanded && resolvedSearch.query.wrappedValue.isEmpty, "Hades II search did not reveal Values")
+        discoveryModel.values.numericControlsExpanded = false
+        resolvedSearch.query.wrappedValue = "Health"
+        resolvedSearch.selectSection(valuesSection, navigate: { check($0 == valuesSection.id, "Hades II sidebar destination") })
+        check(discoveryModel.values.numericControlsExpanded && resolvedSearch.query.wrappedValue.isEmpty, "Hades II sidebar did not reveal Values")
         var exportedDiagnostics: [[String: Any]] = []
         let captureDiagnostics: TrainerDiagnosticsService.ExportSaveHandler = { data, _, finish in
             exportedDiagnostics.append((try! JSONSerialization.jsonObject(with: data)) as! [String: Any])
@@ -1590,7 +1614,8 @@ struct Main {
                 && model.backendStatus.admissionIssue(for: Hades2Command.resetDesired, connected: false) == nil,
               "the fixture did not reach detached-owner recovery with offline reset admitted")
         check(model.canDisableAll, "detached Disable All blocked a Core-admitted offline reset")
-        let disableAllEntry = Hades2GameModule.workbenchSearch(model: model)?
+        let disableAllEntry = fixtureWorkbenchSearch(Hades2GameModule.self, model: model, services: model.services,
+                                                        localization: localization)?
             .search(localization.string("host.disableAll"), localization)
             .first { $0.id == "shortcut.disableAll" }
         check(disableAllEntry?.isAvailable == true, "search did not reflect the available offline reset")
@@ -2190,10 +2215,18 @@ struct Main {
             _ = model.completeTextEdit(edit, text: draft, generation: model.editGeneration)
             waitEdit("command \(command) sent") { sent(command).count == before + 1 && !model.busy }
         }
-        complete(.resource("MetaCurrency"), "23", command: "set_resource")
-        complete(.rerolls, "24", command: "set_rerolls")
-        complete(.counter("spellCharge"), "25.5", command: "set_counter")
-        complete(.biomeTime, "06:30", command: "set_counter")
+        complete(.resource("MetaCurrency"), " ２３ ", command: "set_resource")
+        let invalidResourceWrites = sent("set_resource").count
+        for invalid in ["２３.０", "23.5", "1e2", "inf", "1000000"] {
+            var rejected = false
+            _ = model.completeTextEdit(.resource("MetaCurrency"), text: invalid, generation: model.editGeneration) { _ in rejected = true }
+            check(rejected && sent("set_resource").count == invalidResourceWrites, "invalid material count reached the worker: \(invalid)")
+        }
+        complete(.rerolls, "２４", command: "set_rerolls")
+        complete(.counter("spellCharge"), "２５．５", command: "set_counter")
+        check((sent("set_counter").last?["params"] as? [String: Any])?["value"] as? Double == 25.5,
+              "full-width scalar input lost its fractional value")
+        complete(.biomeTime, "０６：３０", command: "set_counter")
         check((sent("set_counter").last?["params"] as? [String: Any])?["value"] as? Double == 390 && model.values.biomeTime == 390,
               "biomeTime did not normalize 06:30 to 390 seconds")
         model.applyBackendPayload(["biomeTime": NSNull(), "biomeTimeLocked": true])
@@ -2209,7 +2242,7 @@ struct Main {
         let vitalUnlock = sent("lock_vital").last?["params"] as? [String: Any]
         check(vitalUnlock?["vital"] as? String == "health" && vitalUnlock?["locked"] as? Bool == false,
               "vital unlock with missing current sample sent wrong parameters")
-        complete(.element("Fire"), "26", command: "set_element")
+        complete(.element("Fire"), "２６", command: "set_element")
         complete(.stat("dodge"), "27.5", command: "set_stat")
 
         // Movement already has a native 30% bonus. Entering 130 must compare against

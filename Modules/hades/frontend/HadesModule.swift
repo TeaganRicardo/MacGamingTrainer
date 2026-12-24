@@ -18,7 +18,7 @@ struct HadesGameModule: TrainerGameModule {
                 icon: section.icon,
                 separatedFromPrevious: section == .management
             ) {
-                model.showWorkbenchSection(section)
+                if section == .values { model.values.numericControlsExpanded = true }
             }
         }
     }
@@ -28,8 +28,15 @@ struct HadesGameModule: TrainerGameModule {
                 get: { model.workbenchSearch },
                 set: { model.workbenchSearch = $0 }
             ),
+            management: .init(sectionID: HadesWorkbenchSection.management.id,
+                titleKey: HadesWorkbenchSection.management.titleKey, resultIDPrefix: presentationKeyPrefix + "search.manage.",
+                existingResultIDs: ["refreshStatus": "host.refreshStatus", "saveEditor": presentationKeyPrefix + "saveEditor.title",
+                    "saveManagement": "host.saveManagement", "shortcuts": "host.shortcutSettings",
+                    "profiles": presentationKeyPrefix + "manage.profiles", "diagnostics": presentationKeyPrefix + "manage.diagnostics",
+                    "log": "host.viewLog", "logHistory": "host.viewLogHistory", "clearLogs": "host.clearCompletedLogs",
+                    "disableAll": "shortcut.disableAll"]),
             search: { query, localization in
-                HadesWorkbenchCatalog.matches(query, resources: model.workbenchDisplay.resources, worldTerms: model.workbenchDisplay.worldTerms) { key in
+                HadesWorkbenchCatalog.matches(query, resources: model.workbenchDisplay.resources, worldTerms: model.workbenchDisplay.worldTerms, includeAllWhenEmpty: true) { key in
                     TrainerPresentationLanguage.allCases.map {
                         localization.string(key, language: $0)
                     }
@@ -52,12 +59,7 @@ struct HadesGameModule: TrainerGameModule {
                         isAvailable: unavailableReason == nil,
                         canNavigate: true,
                         unavailableReason: unavailableReason.map { localization.string($0) },
-                        onNavigate: {
-                            if entry.requiresExpandedMetrics || entry.section == .values {
-                                model.values.numericControlsExpanded = true
-                            }
-                            model.workbenchSearch = ""
-                        }
+                        onNavigate: {}
                     )
                 }
             }

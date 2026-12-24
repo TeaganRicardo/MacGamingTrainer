@@ -347,9 +347,7 @@ extension Hades2TrainerModel {
     }
 
     private var acquisitionLevelValue: Int? {
-        guard let level = Int(boonCatalog.acquisitionLevel.trimmingCharacters(in: .whitespacesAndNewlines)),
-              (1...999_999).contains(level) else { return nil }
-        return level
+        TrainerCountField.integer(boonCatalog.acquisitionLevel, bounds: 1...999_999)
     }
 
     private func acquisitionParameters(for option: BoonOption) -> Hades2Acquisition? {

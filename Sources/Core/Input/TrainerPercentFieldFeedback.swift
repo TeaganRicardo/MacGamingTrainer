@@ -14,3 +14,21 @@ extension TrainerPercentField {
         }
     }
 }
+
+// Both numeric editor types map their portable validation result to Host feedback.
+extension TrainerCountField {
+    package static func rejection(_ bounds: ClosedRange<Int>) -> TrainerTextToken {
+        let feedback = rangeFeedback(bounds)
+        return .init(key: feedback.key, arguments: feedback.arguments)
+    }
+
+    package static func rejection(_ bounds: ClosedRange<Double>, whole: Bool) -> TrainerTextToken {
+        let feedback = rangeFeedback(bounds, whole: whole)
+        return .init(key: feedback.key, arguments: feedback.arguments)
+    }
+
+    package static func secondsRejection(maximum: Int) -> TrainerTextToken {
+        let feedback = secondsFeedback(maximum: maximum)
+        return .init(key: feedback.key, arguments: feedback.arguments)
+    }
+}

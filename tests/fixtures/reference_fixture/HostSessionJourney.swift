@@ -376,7 +376,7 @@ let localizationContractPassed = MainActor.assumeIsolated {
         return false
     }
     model.searchQuery = " "
-    guard let searchCatalog = ReferenceFixtureGameModule.workbenchSearch(model: model) else {
+    guard let searchCatalog = context.resolvedWorkbenchSearch(localization: localization) else {
         return false
     }
     let items = searchCatalog.search("", localization)
@@ -388,10 +388,19 @@ let localizationContractPassed = MainActor.assumeIsolated {
         "referenceFixture.search.sampleChance",
         "referenceFixture.search.sampleFeature",
         "referenceFixture.search.goldPreset",
+        "referenceFixture.search.manage.refreshStatus",
         "referenceFixture.search.saveEditor",
+        "referenceFixture.search.manage.saveManagement",
+        "referenceFixture.search.manage.disableAll",
+        "referenceFixture.search.manage.profiles",
+        "referenceFixture.search.manage.shortcuts",
+        "referenceFixture.search.manage.log",
         "referenceFixture.search.diagnostics",
+        "referenceFixture.search.manage.logHistory",
+        "referenceFixture.search.manage.clearLogs",
     ],
-          items.map(\.sectionID) == Array(repeating: sections[0].id, count: 4) + sections.dropFirst().flatMap({ [$0.id, $0.id] }),
+          items.map(\.sectionID) == Array(repeating: sections[0].id, count: 4)
+            + Array(repeating: sections[1].id, count: 2) + Array(repeating: sections[2].id, count: 10),
           searchCatalog.search("feature reference", localization).map(\.id) == ["referenceFixture.search.sampleFeature"],
           items.allSatisfy({ $0.isAvailable && $0.unavailableReason == nil }) else {
         return false
@@ -418,6 +427,28 @@ let localizationContractPassed = MainActor.assumeIsolated {
           ] else {
         return false
     }
+    for language in TrainerPresentationLanguage.allCases {
+        localization.language = language
+        let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
+        let actions = context.managementGroups(localization: localization).flatMap(\.actions)
+        let projected = searchCatalog.search("", localization).filter { $0.sectionID == sections[2].id }
+        guard actions.count == projected.count else { return false }
+        for (result, action) in zip(projected, actions) {
+            guard result.title == action.title, result.icon == action.icon, result.isAvailable == action.isEnabled,
+                  result.canNavigate, action.isEnabled || result.unavailableReason?.isEmpty == false, result.unavailableReason == (action.isEnabled ? nil : action.searchUnavailableReason.map { localization.string($0) }),
+                  let key = action.searchTitleKey,
+                  searchCatalog.search(localization.string(key, language: alternate), localization).contains(where: { $0.id == result.id }) else {
+                return false
+            }
+        }
+    }
+    localization.language = .en
+    for result in items where result.sectionID == sections[2].id {
+        searchCatalog.query.wrappedValue = result.title
+        searchCatalog.reveal(result, navigate: { precondition($0 == sections[2].id) })
+        guard searchCatalog.query.wrappedValue.isEmpty else { return false }
+    }
+    guard !model.busy && !model.profilesPresented && !model.diagnosticsPresented && !model.shortcutSettingsPresented else { return false }
     return TrainerLocalizationStore(defaults: localizationDefaults).language == .en
 }
 if !localizationContractPassed {
@@ -512,6 +543,20 @@ do {
     guard ready({ findGold(host)?.stringValue == "44" && probe.drafts["gold"] == "44" }), probe.focused == nil, probe.writes == 0
     else { fail("fresh observation restored retired text or wrote") }
 
+    // A native editor may suspend focus during disclosure or retire before
+    // SwiftUI delivers the complete snapshot. An unchanged reading preserves
+    // that suspended draft; the key disappearing retires it even without focus.
+    probe.drafts["gold"] = "77"
+    probe.readings["other"] = "12"
+    guard ready({ probe.drafts["other"] == "12" }), probe.focused == nil, probe.drafts["gold"] == "77"
+    else { fail("unrelated observation erased suspended draft") }
+    probe.readings = ["other": "13"]
+    guard ready({ probe.drafts["other"] == "13" }), probe.focused == nil, probe.drafts.values["gold"] == nil
+    else { fail("absent unfocused key retained retired draft") }
+    probe.readings["gold"] = "45"
+    guard ready({ probe.drafts["gold"] == "45" && findGold(host)?.stringValue == "45" }), probe.writes == 0
+    else { fail("returning retired key inherited old draft or wrote") }
+
     // The existing overload remains non-opted-in: a caller passing a partial
     // snapshot can preserve the currently focused draft across absent readings.
     let legacy = LostObservationDraftProbe()
@@ -551,7 +596,7 @@ do {
     func option(_ id: String) -> NSMenuItem? {
         picker()?.itemArray.first { ($0.representedObject as? String) == id }
     }
-    guard let catalog = ReferenceFixtureGameModule.workbenchSearch(model: model) else { fail("missing search") }
+    guard let catalog = context.resolvedWorkbenchSearch(localization: localization) else { fail("missing search") }
     for (language, caption, preset) in [(TrainerPresentationLanguage.zhCN, "金币", "设置金币"), (.en, "Gold", "Set Gold")] {
         localization.language = language
         guard waitUntil(3, { field(caption)?.stringValue == "0" && picker()?.menu?.title == preset }) else {
@@ -601,11 +646,13 @@ do {
         typeGold(text)
         guard window.makeFirstResponder(nil) else { fail("Gold editor did not resign") }
     }
-    edit("10000")
-    guard !model.busy, model.gold == 0, field("Gold")?.stringValue == "0",
-          field("Gold")?.toolTip == localization.string("referenceFixture.error.goldRange", arguments: ["0", "9999"])
-    else { fail("invalid Gold was dispatched or not explained") }
-    edit("100")
+    for invalid in ["１００００", "1.0", "1e2", "inf"] {
+        edit(invalid)
+        guard !model.busy, model.gold == 0, field("Gold")?.stringValue == "0",
+              field("Gold")?.toolTip == localization.string("host.count.range", arguments: ["0", "9999"])
+        else { fail("invalid Gold was dispatched or not explained: \(invalid)") }
+    }
+    edit(" １００ ")
     guard waitUntil(3, { model.gold == 100 && !model.busy && option("100")?.isEnabled == false
         && option("500")?.isEnabled == true && field("Gold")?.stringValue == "100" })
     else { fail("the numeric edit did not update the observed preset") }
@@ -855,7 +902,7 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
     guard waitUntil(2.0, { FileManager.default.fileExists(atPath: ready.path) }) else {
         fail("diagnostics export reply was not held (\(stage))")
     }
-    guard let catalog = ReferenceFixtureGameModule.workbenchSearch(model: model),
+    guard let catalog = context.resolvedWorkbenchSearch(localization: searchLocalization),
           context.resolvedManagementCatalog(localization: searchLocalization)?.diagnostics?.isEnabled == false else {
         fail("busy diagnostics control could not be resolved (\(stage))")
     }
@@ -864,7 +911,16 @@ func rejectStaleDiagnosticsExport(_ stage: String) {
         (.zhCN, "请等待后端完成当前操作。"),
     ] {
         searchLocalization.language = language
-        let items = catalog.search("", searchLocalization)
+        let allItems = catalog.search("", searchLocalization)
+        let actions = context.managementGroups(localization: searchLocalization).flatMap(\.actions)
+        let management = allItems.filter { $0.sectionID == ReferenceFixtureWorkbenchSection.management.id }
+        guard management.count == 10, actions.count == management.count,
+              zip(management, actions).allSatisfy({ row, action in
+                  row.isAvailable == action.isEnabled && row.canNavigate
+                      && (action.isEnabled || row.unavailableReason?.isEmpty == false)
+                      && row.unavailableReason == (action.isEnabled ? nil : action.searchUnavailableReason.map { searchLocalization.string($0) })
+              }) else { fail("busy projected management differs from controls") }
+        let items = allItems.filter { !$0.id.hasPrefix("referenceFixture.search.manage.") }
         // The profile count, the queueable toggle and the independent Save
         // Editor entry stay reachable.
         let availableIDs = ["referenceFixture.search.profiles", "referenceFixture.search.sampleFeature",
@@ -932,7 +988,7 @@ guard waitUntil(2.0, { !model.connected && !model.enabled && !model.busy }) else
 // Both the offline toggle and read-only diagnostics remain available
 // while the backend is idle and the fixture target is disconnected.
 let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
-    guard let catalog = ReferenceFixtureGameModule.workbenchSearch(model: model) else { return false }
+    guard let catalog = context.resolvedWorkbenchSearch(localization: searchLocalization) else { return false }
     let results = catalog.search("", searchLocalization)
     guard let profilesItem = results.first(where: { $0.id == "referenceFixture.search.profiles" }),
           let toggleItem = results.first(where: { $0.id == "referenceFixture.search.sampleFeature" }),

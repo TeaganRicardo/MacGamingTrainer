@@ -22,10 +22,8 @@ struct DeadCellsValuesSection: View {
         }
 
         func parse(_ raw: String) -> Double? {
-            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let bounds, let value = Double(text), bounds.contains(value),
-                  self == .heroInfection || self == .gameTimeS || Int(exactly: value) != nil else { return nil }
-            return value
+            guard let bounds else { return nil }
+            return TrainerCountField.number(raw, bounds: bounds, whole: self != .heroInfection && self != .gameTimeS)
         }
     }
 
@@ -56,12 +54,7 @@ struct DeadCellsValuesSection: View {
             }
         }
         .trainerSectionTarget(section.id)
-        .onChange(of: observedDrafts, initial: true) { _, next in
-            if let focusedField, next[focusedField] == nil || next[focusedField] == "" {
-                self.focusedField = nil
-            }
-            drafts.observe(next, focused: focusedField)
-        }
+        .trainerObservedDrafts($drafts, observed: observedDrafts, releasingLostFocus: $focusedField)
         .environment(\.trainerDraftGeneration, model.editGeneration)
         .trainerResetDrafts($drafts, focus: $focusedField, on: model.editGeneration, to: observedDrafts)
     }
@@ -179,9 +172,8 @@ struct DeadCellsValuesSection: View {
                 guard input.changed else { return input.text }
                 let current = model.live?.ammunition?[slot].map { String($0.current) } ?? ""
                 guard generation == model.editGeneration, let ammo else { return current }
-                guard let value = Int(input.text.trimmingCharacters(in: .whitespacesAndNewlines)),
-                      (0...ammo.capacity).contains(value) else {
-                    return input.rejected(message: text("deadcells.error.invalidValue"))
+                guard let value = TrainerCountField.integer(input.text, bounds: 0...ammo.capacity) else {
+                    return input.rejected(message: localization.string(TrainerCountField.rejection(0...ammo.capacity)))
                 }
                 model.commitValueEdit(.ammo(value, slot: slot, token: ammo.token))
                 return current
@@ -332,8 +324,10 @@ struct DeadCellsValuesSection: View {
             let current = observedText(field)
             guard generation == model.editGeneration,
                   isObserved(field), canEdit(field) || model.canKeepLiveDraft else { return current }
+            guard let bounds = field.bounds else { return current }
             guard let value = field.parse(input.text) else {
-                return input.rejected(message: text("deadcells.error.invalidValue"))
+                let token = TrainerCountField.rejection(bounds, whole: field != .heroInfection && field != .gameTimeS)
+                return input.rejected(message: localization.string(token))
             }
             model.commitValueEdit(.value(field.rawValue, value))
             return current

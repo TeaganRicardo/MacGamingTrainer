@@ -110,6 +110,81 @@ import SwiftUI
         check(field("enemyProjectileSpeed").stringValue == "65" && model.values.observedStatTargets["enemyProjectileSpeed"] == 42,
               "a lock target replaced the reported projectile coefficient")
 
+        // The Values section contains independent connection, stat and
+        // durable-setting projections. A full draft snapshot must not mistake
+        // an update in another projection for a missing focused field.
+        let damageField = field("damageMultiplier")
+        let beforeDurableDraft = commands("set_desired").count
+        let damageDraft = type("376%", at: "damageMultiplier")
+        model.applyBackendPayload(["stats": [
+            "enemyProjectileSpeed": ["value": 39, "target": 42],
+            "manaCost": ["value": 80.1234, "target": 80.1234],
+        ]])
+        wait("a stat-only observation retired a durable focused draft") {
+            field("enemyProjectileSpeed").stringValue == "39"
+                && damageField.currentEditor() != nil && damageDraft.string == "376%"
+        }
+        damageDraft.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        refreshObservation()
+        wait("cancelled durable draft did not restore reported value") {
+            damageField.currentEditor() == nil && damageField.stringValue == "375"
+        }
+        check(commands("set_desired").count == beforeDurableDraft,
+              "refresh or cancel sent a durable draft")
+        print("hades2_cross_projection_draft_preserved_ok")
+
+        // Exercise the shipping element grid separately so its native layout
+        // does not affect the rest of this percentage journey.
+        do {
+            let elementHost = NSHostingView(rootView: Hades2ElementsPanel(model: model)
+                .frame(width: viewport).environmentObject(localization).trainerTheme(theme))
+            let elementWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: viewport, height: 140),
+                styleMask: [.titled], backing: .buffered, defer: false)
+            elementWindow.isReleasedWhenClosed = false
+            elementWindow.contentView = elementHost
+            defer { elementWindow.contentView = nil; elementWindow.close() }
+            func elements(_ fire: Int?, _ water: Int) {
+                var rows: [[String: Any]] = [["id": "Water", "name": "Water", "count": water]]
+                if let fire { rows.append(["id": "Fire", "name": "Fire", "count": fire]) }
+                model.applyBackendPayload(["elements": rows])
+            }
+            let elementGeneration = model.editGeneration
+            let beforeElement = commands("set_element").count
+            model.applyBackendPayload(["capabilities": ["setStats": true, "setFeature": true, "setElements": true]])
+            elements(17, 19)
+            wait("element readings did not mount") {
+                elementHost.layoutSubtreeIfNeeded()
+                return fields(elementHost).contains { $0.stringValue == "17" && $0.isEnabled }
+            }
+            let fire = fields(elementHost).first { $0.stringValue == "17" }!
+            check(elementWindow.makeFirstResponder(fire), "element editor could not focus")
+            guard let editor = fire.currentEditor() as? NSTextView else { fatalError("missing element editor") }
+            editor.insertText("23", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+            elements(18, 20)
+            wait("same-owner element update replaced active draft") {
+                elementHost.layoutSubtreeIfNeeded()
+                return fire.currentEditor() != nil && editor.string == "23"
+                    && fields(elementHost).contains { $0.stringValue == "20" }
+            }
+            elements(nil, 21)
+            wait("lost element observation retained active editor") {
+                elementHost.layoutSubtreeIfNeeded()
+                return fire.currentEditor() == nil && fire.stringValue.isEmpty
+                    && fields(elementHost).contains { $0.stringValue == "21" }
+            }
+            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            elements(17, 19)
+            wait("returning element retained obsolete draft") {
+                elementHost.layoutSubtreeIfNeeded()
+                return fire.currentEditor() == nil && fire.stringValue == "17"
+            }
+            check(model.editGeneration == elementGeneration && commands("set_element").count == beforeElement,
+                  "observation-only element changes retired the wrong owner or wrote")
+            model.applyBackendPayload(["elements": [] as [[String: Any]]])
+        }
+        refreshObservation()
+        print("hades2_element_observation_draft_retired_ok")
+
         let beforeIncoming = commands("set_stat").count
         model.applyBackendPayload(["stats": [
             "enemyProjectileSpeed": ["value": 38, "target": 42],

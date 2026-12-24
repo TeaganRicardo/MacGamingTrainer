@@ -106,10 +106,6 @@ struct HadesWorkbenchEntry: Identifiable {
             return model.shortcutUnavailableReason(.generateFishing)
         case "world.trove", "world.well", "world.purge":
             return model.chamberObjectUnavailableReason(String(id.dropFirst("world.".count)))
-        case "host.refreshStatus", "host.profile.title", "host.diagnostics.title":
-            return model.hostActionsEnabled ? nil : HadesModel.workbenchUnavailable
-        case "host.saveEditor.title", "host.saveManagement":
-            return model.canUseBackend ? nil : HadesModel.workbenchUnavailable
         default:
             // Catalog pickers, locally scoped selections and other read-only
             // navigation still have a usable destination without a game lease.
@@ -163,7 +159,7 @@ enum HadesWorkbenchCatalog {
     }
 
     static let entries: [HadesWorkbenchEntry] = {
-        let actions = orderedShortcutActions.map { action in
+        let actions = orderedShortcutActions.filter { $0 != .disableAll }.map { action in
             HadesWorkbenchEntry(
                 id: "shortcut.\(action.rawValue)",
                 titleKey: action.key,
@@ -219,17 +215,6 @@ enum HadesWorkbenchCatalog {
                 ("hades.spawn.pickupRewards", HadesShortcutAction.spawnPickup.icon),
                 ("hades.spawn.characterRewards", HadesShortcutAction.spawnSpecial.icon),
             ]),
-            (.management, [
-                ("host.refreshStatus", TrainerSemanticIcon.Tool.refreshStatus),
-                ("host.saveEditor.title", TrainerSemanticIcon.Tool.saveEditor),
-                ("host.saveManagement", TrainerSemanticIcon.Tool.saveManagement),
-                ("host.shortcutSettings", TrainerSemanticIcon.Tool.shortcuts),
-                ("host.profile.title", TrainerSemanticIcon.Tool.profiles),
-                ("host.diagnostics.title", TrainerSemanticIcon.Tool.diagnostics),
-                ("host.viewLog", TrainerSemanticIcon.Tool.log),
-                ("host.viewLogHistory", TrainerSemanticIcon.Tool.logHistory),
-                ("host.clearCompletedLogs", TrainerSemanticIcon.Tool.clearLogs),
-            ]),
         ]
         let fixed = other.flatMap { section, entries in
             entries.map { HadesWorkbenchEntry(id: $0.0, titleKey: $0.0, section: section, icon: $0.1) }
@@ -246,6 +231,7 @@ enum HadesWorkbenchCatalog {
         _ query: String,
         resources: [HadesResourceDefinition],
         worldTerms: [String: [String: String]] = [:],
+        includeAllWhenEmpty: Bool = false,
         resolving labels: (String) -> [String]
     ) -> [HadesWorkbenchEntry] {
         let dynamic = resources.map {
@@ -256,7 +242,9 @@ enum HadesWorkbenchCatalog {
             HadesWorkbenchEntry(id: "world.\(key)", titleKey: "hades.chamberObject",
                 section: key == "fishing" ? .resources : .rooms, icon: worldIcon(for: key), worldNames: names)
         }
-        return TrainerWorkbenchSearch.matches(query, entries: entries + dynamic + world) { entry in
+        let destinations = entries + dynamic + world
+        if includeAllWhenEmpty && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return destinations }
+        return TrainerWorkbenchSearch.matches(query, entries: destinations) { entry in
             labels(entry.titleKey) + labels(entry.section.titleKey)
                 + (entry.resource.map { Array($0.names.values) + [$0.id] } ?? [])
                 + (entry.worldNames.map { Array($0.values) } ?? [])

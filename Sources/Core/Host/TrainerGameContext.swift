@@ -349,11 +349,17 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         }
     }
 
-    var canOpenSaveManagementFromHost: Bool {
+    private var saveManagementUnavailableReason: TrainerTextToken? {
         let status = backendStatus
-        return status.backendAvailable && status.protocolCompatible
-            && !terminationRequested && model.canAcceptManagementActionsFromHost
+        if !status.backendAvailable { return .init(key: "host.backend.error.unavailable") }
+        if !status.protocolCompatible { return .init(key: "host.backend.error.protocolMismatch") }
+        if terminationRequested || !model.canAcceptManagementActionsFromHost {
+            return .init(key: "host.backend.error.unavailable")
+        }
+        return nil
     }
+
+    var canOpenSaveManagementFromHost: Bool { saveManagementUnavailableReason == nil }
 
     func openSaveManagement(localization: TrainerLocalizationStore, theme: TrainerTheme) {
         guard Module.descriptor.supportsSaveManagement, canOpenSaveManagementFromHost else { return }
@@ -386,6 +392,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         ) ?? TrainerManagementCatalog()
         if let refresh = catalog.refresh {
             catalog.refresh = TrainerManagementAction(.refreshStatus, localization: localization,
+                searchAliasKeys: refresh.searchAliasKeys, searchUnavailableReason: { refresh.searchUnavailableReason },
                 enabled: { refresh.isEnabled }) { [weak self] in
                 guard let self else { return }
                 if self.session.hasTargetOwnership {
@@ -400,6 +407,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             ? TrainerManagementAction(
                 .saveManagement,
                 localization: localization,
+                searchUnavailableReason: { [weak self] in self?.saveManagementUnavailableReason },
                 enabled: { [weak self] in self?.canOpenSaveManagementFromHost ?? false },
                 action: { [weak self] in self?.openSaveManagement(localization: localization, theme: theme) }
             )
@@ -416,6 +424,16 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         theme: TrainerTheme = .standard
     ) -> [TrainerManagementGroup] {
         resolvedManagementCatalog(localization: localization, theme: theme)?.groups ?? []
+    }
+
+    package func resolvedWorkbenchSearch(
+        localization: TrainerLocalizationStore,
+        theme: TrainerTheme = .standard
+    ) -> TrainerWorkbenchSearchCatalog? {
+        let management = TrainerManagementGroupSource(changes: objectWillChange) { [weak self] in
+            self?.managementGroups(localization: localization, theme: theme) ?? []
+        }
+        return Module.resolvedWorkbenchSearch(model: model, management: management)
     }
 
     func registerPresentation(_ localization: TrainerLocalizationStore) {

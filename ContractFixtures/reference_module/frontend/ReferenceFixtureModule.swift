@@ -23,14 +23,17 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             set: { model.searchQuery = $0 }
         )
         return TrainerWorkbenchSearchCatalog(
-            query: queryBinding
+            query: queryBinding,
+            management: .init(sectionID: ReferenceFixtureWorkbenchSection.management.id,
+                titleKey: ReferenceFixtureWorkbenchSection.management.titleKey,
+                resultIDPrefix: presentationKeyPrefix + "search.manage.",
+                existingResultIDs: ["saveEditor": presentationKeyPrefix + "search.saveEditor",
+                    "diagnostics": presentationKeyPrefix + "search.diagnostics"])
         ) { query, localization in
             let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
             let featureUnavailableReason = model.featureUnavailableReason
-            let diagnosticsUnavailableKey = model.backendActionUnavailableKey
             let values = ReferenceFixtureWorkbenchSection.values
             let common = ReferenceFixtureWorkbenchSection.common
-            let management = ReferenceFixtureWorkbenchSection.management
             // Search destinations share availability with their controls and retain
             // their source keys for matching every supported presentation language.
             var searchKeys: [String: [String]] = [:]
@@ -53,19 +56,13 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                 entry(cheat.id, cheat.label.rawKey, common, cheat.icon,
                       reason: featureUnavailableReason.map { localization.string($0) })
             }
-            let managementResults = [
-                entry("saveEditor", "host.saveEditor.title", management, TrainerSemanticIcon.Tool.saveEditor,
-                      reason: model.saveEditorUnavailableKey.map { localization.string($0) }),
-                entry("diagnostics", "host.diagnostics.title", management, TrainerSemanticIcon.Tool.diagnostics,
-                      reason: diagnosticsUnavailableKey.map { localization.string($0) }),
-            ]
             let preset = entry("goldPreset", "referenceFixture.feature.goldPreset", common,
                                ReferenceFixtureCheats.gold.icon, reason: goldReason)
             let percentages = ReferencePercent.allCases.map { field in
                 entry(field.definition.id, field.definition.label.rawKey, values, field.definition.icon,
                       reason: model.percentUnavailableReason(field).map { localization.string($0) })
             }
-            let results = valueResults + percentages + cheatResults + [preset] + managementResults
+            let results = valueResults + percentages + cheatResults + [preset]
             guard !normalized.isEmpty else { return results }
             return TrainerWorkbenchSearch.matches(normalized, entries: results) { result in
                 (searchKeys[result.id] ?? []).flatMap { key in
@@ -82,21 +79,25 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
     ) -> TrainerManagementCatalog? {
         let canUseBackend = { model.canUseBackend }
         let canStartBackendAction = { canUseBackend() && !model.busy }
+        let backendReason = { model.backendActionUnavailableKey.map { TrainerTextToken(key: $0) } }
         return TrainerManagementCatalog(
             refresh: .init(
                 .refreshStatus,
                 localization: localization,
+                searchUnavailableReason: backendReason,
                 enabled: canStartBackendAction,
                 action: model.refreshFromHost
             ),
             disableAll: .init(
                 .disableAll,
                 localization: localization,
+                searchUnavailableReason: { model.unavailableReason(.disableAll) },
                 enabled: { model.unavailableReason(.disableAll) == nil },
                 action: model.disableAll
             ),
-            profiles: .init(.profiles, localization: localization,
-                enabled: canStartBackendAction
+            profiles: .init(
+                .profiles, localization: localization,
+                searchUnavailableReason: backendReason, enabled: canStartBackendAction
             ) {
                 model.profilesPresented = true
                 model.listProfiles()
@@ -104,12 +105,14 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             shortcuts: .init(.shortcuts, localization: localization) {
                 model.shortcutSettingsPresented = true
             },
-            diagnostics: .init(.diagnostics, localization: localization,
-                enabled: { model.hostActionsEnabled },
+            diagnostics: .init(
+                .diagnostics, localization: localization,
+                searchUnavailableReason: backendReason, enabled: { model.hostActionsEnabled },
                 action: model.openDiagnostics
             ),
-            saveEditor: .init(.saveEditor, localization: localization,
-                enabled: canUseBackend
+            saveEditor: .init(
+                .saveEditor, localization: localization,
+                searchUnavailableReason: { model.saveEditorUnavailableKey.map { TrainerTextToken(key: $0) } }, enabled: canUseBackend
             ) {
                 toolWindows.open("\(descriptor.id)-save-editor", localization.string("host.saveEditor.title")) {
                     model.makeSaveEditorWindow()

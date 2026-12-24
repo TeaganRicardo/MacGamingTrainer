@@ -157,7 +157,7 @@ private struct HadesCurrentTraitControls: View {
 
     private var canApplyLevel: Bool {
         guard let trait, model.canMutate, trait.canEdit, entry?.supportsLevel != false,
-              let amount = Int(level), (1...100).contains(amount) else { return false }
+              let amount = TrainerCountField.integer(level, bounds: 1...100) else { return false }
         return amount != trait.level
     }
 
@@ -206,8 +206,8 @@ private struct HadesCurrentTraitControls: View {
                         onEditingChanged: { active in if active { owner = model.target } },
                         onCommit: { completion in
                             guard completion.changed, trait != nil else { return completion.text }
-                            guard let amount = Int(completion.text), (1...100).contains(amount) else {
-                                return completion.rejected(message: text("hades.error.invalidValue"))
+                            guard let amount = TrainerCountField.integer(completion.text, bounds: 1...100) else {
+                                return completion.rejected(message: localization.string(TrainerCountField.rejection(1...100)))
                             }
                             return String(amount)
                         }
@@ -221,8 +221,8 @@ private struct HadesCurrentTraitControls: View {
                         helpText: levelHelp
                     ) {
                         guard let trait else { return }
-                        guard let amount = Int(level), (1...100).contains(amount) else {
-                            model.rejectInvalidValue()
+                        guard let amount = TrainerCountField.integer(level, bounds: 1...100) else {
+                            model.presentFeedback(TrainerCountField.rejection(1...100), tone: .warning)
                             return
                         }
                         model.updateTrait(trait, rarity: trait.rarity, level: amount, target: owner)

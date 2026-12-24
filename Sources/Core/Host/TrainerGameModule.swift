@@ -215,20 +215,47 @@ package struct TrainerWorkbenchSearchCatalog {
         }
     }
 
+    /// Opt in to Host management results using explicit stable identities.
+    /// Modules still own their section destination and can retain old result IDs.
+    package struct ManagementDestination {
+        let sectionID: String
+        let titleKey: String
+        let resultIDPrefix: String
+        let existingResultIDs: [String: String]
+        let aliasKeysByActionID: [String: [String]]
+
+        package init(sectionID: String, titleKey: String, resultIDPrefix: String,
+                     existingResultIDs: [String: String] = [:],
+                     aliasKeysByActionID: [String: [String]] = [:]) {
+            self.sectionID = sectionID
+            self.titleKey = titleKey
+            self.resultIDPrefix = resultIDPrefix
+            self.existingResultIDs = existingResultIDs
+            self.aliasKeysByActionID = aliasKeysByActionID
+        }
+
+        func resultID(for actionID: String) -> String {
+            existingResultIDs[actionID] ?? resultIDPrefix + actionID
+        }
+    }
+
     package let query: Binding<String>
     package let placeholderKey: String
     package let emptyLabelKey: String
+    let management: ManagementDestination?
     package let search: @MainActor (String, TrainerLocalizationStore) -> [Result]
 
     package init(
         query: Binding<String>,
         placeholderKey: String = "host.workbench.search",
         emptyLabelKey: String = "host.workbench.searchEmpty",
+        management: ManagementDestination? = nil,
         search: @escaping @MainActor (String, TrainerLocalizationStore) -> [Result]
     ) {
         self.query = query
         self.placeholderKey = placeholderKey
         self.emptyLabelKey = emptyLabelKey
+        self.management = management
         self.search = search
     }
 }

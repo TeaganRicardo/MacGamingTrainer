@@ -16,6 +16,9 @@
 "host.percent.invalid" = "Enter a valid percentage.";
 "host.percent.range" = "Enter a percentage from {0}% to {1}%.";
 "host.percent.points" = "pp";
+"host.count.range" = "Enter a whole number from {0} to {1}.";
+"host.number.range" = "Enter a number from {0} to {1}.";
+"host.clock.range" = "Enter 0 to {0} seconds, or minutes:seconds.";
 "host.unit.seconds" = "s";
 "host.amount" = "Amount";
 "host.input.refreshNotApplied" = "The edit wasn’t sent. Check the refreshed value and enter the change again.";

@@ -3,7 +3,7 @@ import TrainerCore
 
 struct Hades2ResourcesSection: View {
     private enum EditField: Hashable {
-        case material, moneyMultiplier, resourceMultiplier
+        case material(String), moneyMultiplier, resourceMultiplier
     }
 
     private static let moneyPercent = Hades2WorkbenchPercent.factors[.moneyMultiplier]!
@@ -19,12 +19,6 @@ struct Hades2ResourcesSection: View {
                 .resourceMultiplier: resourcePercent.editable(resource),
             ]
         }
-    }
-
-    private struct MaterialSnapshot: Equatable {
-        let id: String?
-        let count: Double?
-        let filteredIDs: [String]
     }
 
     let model: Hades2TrainerModel
@@ -59,18 +53,14 @@ struct Hades2ResourcesSection: View {
             .trainerGroupedRows()
         }
         .trainerSectionTarget(Hades2WorkbenchSection.resources.id)
-        .onChange(of: gainMultipliers, initial: true) { _, values in
-            drafts.observe(values.draftValues, focused: focusedField)
+        .onChange(of: filtered.map(\.id), initial: true) { _, ids in
+            if !ids.contains(selectedMaterial) {
+                selectedMaterial = search.isEmpty && ids.contains("MetaCurrency")
+                    ? "MetaCurrency" : (ids.first ?? "")
+            }
         }
-        .onChange(of: materialSnapshot, initial: true) { previous, current in
-            applyMaterialChanges(from: previous, to: current)
-        }
-        .onChange(of: model.editGeneration) { _, _ in
-            focusedField = nil
-            var restored = TrainerObservedDrafts<EditField>(gainMultipliers.draftValues)
-            if model.connected { restored[.material] = material.map { Hades2DraftText.number($0.count) } ?? "" }
-            if drafts != restored { drafts = restored }
-        }
+        .trainerObservedDrafts($drafts, observed: observedDrafts, releasingLostFocus: $focusedField)
+        .trainerResetDrafts($drafts, focus: $focusedField, on: model.editGeneration, to: observedDrafts)
     }
 
     private func text(_ key: String) -> String {
@@ -105,20 +95,12 @@ struct Hades2ResourcesSection: View {
         GainMultipliers(money: model.settings.moneyMultiplier, resource: model.settings.resourceMultiplier)
     }
 
-    private var materialSnapshot: MaterialSnapshot {
-        MaterialSnapshot(id: material?.id, count: material?.count, filteredIDs: filtered.map(\.id))
-    }
-
-    private func applyMaterialChanges(from previous: MaterialSnapshot, to current: MaterialSnapshot) {
-        if previous.id != current.id {
-            drafts[.material] = current.count.map { Hades2DraftText.number($0) } ?? ""
-        } else if previous.count != current.count {
-            drafts.observe(.material, value: current.count.map { Hades2DraftText.number($0) } ?? "", focused: focusedField)
+    private var observedDrafts: [EditField: String] {
+        var observed = gainMultipliers.draftValues
+        if !selectedMaterial.isEmpty {
+            observed[.material(selectedMaterial)] = material.map { Hades2DraftText.number($0.count) } ?? ""
         }
-        if !current.filteredIDs.contains(selectedMaterial) {
-            selectedMaterial = search.isEmpty && current.filteredIDs.contains("MetaCurrency")
-                ? "MetaCurrency" : (current.filteredIDs.first ?? "")
-        }
+        return observed
     }
 
     private func resourcePopupLabel(_ resource: MaterialResource.Definition, observation: MaterialResource?) -> TrainerPopupLabel {
@@ -175,7 +157,7 @@ struct Hades2ResourcesSection: View {
                 icon: .crystal,
                 search: $search,
                 selection: $selectedMaterial,
-                amount: draft(.material),
+                amount: draft(.material(selectedMaterial)),
                 sections: resourceGroups(filtered),
                 enabled: model.presentsMaterialEditor && material != nil,
                 preserveDisabledDraft: model.preservesMaterialDraft,
@@ -186,7 +168,7 @@ struct Hades2ResourcesSection: View {
                 itemLabel: { label($0).plainText },
                 popupItemLabel: label,
                 itemDescription: { Hades2Presentation.description($0.officialDescription, using: localization) },
-                onEditingChanged: tracking(.material),
+                onEditingChanged: tracking(.material(selectedMaterial)),
                 onCommit: model.textCompletion(.resource(selectedMaterial), localization: localization)
             )
             .environment(\.trainerActionPause, model.idlePause)

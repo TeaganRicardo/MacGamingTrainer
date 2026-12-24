@@ -277,7 +277,7 @@ private struct DeadCellsGearLevelRow: View {
         guard completion.changed else { return completion.text }
         guard let level = parseEquipmentLevel(completion.text) else {
             return completion.rejected(
-                message: localization.string("deadcells.error.invalidValue"),
+                message: localization.string(TrainerCountField.rejection(1...50)),
                 restoring: observedLevel
             )
         }
@@ -287,9 +287,7 @@ private struct DeadCellsGearLevelRow: View {
 }
 
 private func parseEquipmentLevel(_ text: String) -> Int? {
-    guard let level = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
-          (1 ... 50).contains(level) else { return nil }
-    return level
+    TrainerCountField.integer(text, bounds: 1...50)
 }
 
 @MainActor
@@ -386,7 +384,7 @@ private struct DeadCellsEquipmentSpawnPanel: View {
     private func validateLevel(_ completion: TrainerTextField.Completion) -> String {
         guard completion.changed else { return completion.text }
         guard let level = parseEquipmentLevel(completion.text) else {
-            return completion.rejected(message: text("deadcells.error.invalidValue"), restoring: "1")
+            return completion.rejected(message: localization.string(TrainerCountField.rejection(1...50)), restoring: "1")
         }
         return String(level)
     }

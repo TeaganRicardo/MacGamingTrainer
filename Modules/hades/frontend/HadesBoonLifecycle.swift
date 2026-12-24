@@ -13,7 +13,7 @@ struct HadesEffectLifecycleControls: View {
     private var canApplyUses: Bool {
         guard model.canMutate, trait.canSetUses == true,
               let remaining = trait.remainingUses,
-              let value = Int(uses.text), (0...1000).contains(value) else { return false }
+              let value = TrainerCountField.integer(uses.text, bounds: 0...1000) else { return false }
         return value != remaining
     }
 
@@ -38,9 +38,10 @@ struct HadesEffectLifecycleControls: View {
                         },
                         onCommit: { completed in
                             guard completed.changed else { return completed.text }
-                            guard let value = Int(completed.text), (0...1000).contains(value) else {
-                                model.rejectInvalidValue()
-                                return completed.rejected(message: text("hades.error.invalidValue"))
+                            guard let value = TrainerCountField.integer(completed.text, bounds: 0...1000) else {
+                                let token = TrainerCountField.rejection(0...1000)
+                                model.presentFeedback(token, tone: .warning)
+                                return completed.rejected(message: localization.string(token))
                             }
                             return String(value)
                         }
@@ -53,8 +54,8 @@ struct HadesEffectLifecycleControls: View {
                         widthRole: .compactRow,
                         helpText: unavailableHelp
                     ) {
-                        guard let value = Int(uses.text), (0...1000).contains(value) else {
-                            model.rejectInvalidValue()
+                        guard let value = TrainerCountField.integer(uses.text, bounds: 0...1000) else {
+                            model.presentFeedback(TrainerCountField.rejection(0...1000), tone: .warning)
                             return
                         }
                         model.setTraitUses(trait, uses: value, target: uses.target ?? model.target)

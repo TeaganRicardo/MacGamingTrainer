@@ -67,7 +67,7 @@ private struct KeyboardActionProbe: View {
         localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix,
                                               resolver: HadesGameModule.presentationText)
         localization.language = .en
-        let search = HadesGameModule.workbenchSearch(model: model)!
+        let search = fixtureWorkbenchSearch(HadesGameModule.self, model: model, services: model.services, localization: localization)!
         let coldModel = makeFixtureModel(HadesGameModule.self, session: TrainerBackendSession(bundledFor: HadesGameModule.descriptor),
             logSink: TrainerLogSink(url: hostLog)) {
             HadesModel(services: $0, defaults: InMemoryDefaults(),
@@ -113,7 +113,7 @@ private struct KeyboardActionProbe: View {
             check(heroFields.allSatisfy { heroReadback.observed($0) == nil && heroReadback.editorValue($0, ready: true) == nil },
                   "a retired hero sample was still presented after clearRuntime")
         }
-        let coldSearch = HadesGameModule.workbenchSearch(model: coldModel)!
+        let coldSearch = fixtureWorkbenchSearch(HadesGameModule.self, model: coldModel, services: coldModel.services, localization: localization)!
         check(coldModel.workbenchDisplay.resources.count == 7 && !coldModel.backendAvailable,
               "packaged permanent resource count with no worker: \(coldModel.workbenchDisplay.resources.count)")
         for (language, query, title) in [
@@ -129,8 +129,8 @@ private struct KeyboardActionProbe: View {
         }
         localization.language = .en
         func result(_ id: String) -> TrainerWorkbenchSearchCatalog.Result {
-            guard let entry = HadesWorkbenchCatalog.entries.first(where: { $0.id == id }),
-                  let result = search.search(localization.string(entry.titleKey), localization).first(where: { $0.id == id })
+            guard let destination = search.search("", localization).first(where: { $0.id == id }),
+                  let result = search.search(destination.title, localization).first(where: { $0.id == id })
             else { fatalError("Search did not discover \(id)") }
             return result
         }
@@ -195,6 +195,34 @@ private struct KeyboardActionProbe: View {
             let subscription = context.objectWillChange.sink { _ in hostPublishes += 1 }
             defer { subscription.cancel() }
             wait("observation fixture startup") { observed.backendAvailable && !observed.busy }
+            // Exercise the actual Host-resolved catalog before mounting the
+            // native observation/paint fixture, including all Core log actions
+            // and Save Management. Search must not run any management action.
+            let beforeSearch = try! Data(contentsOf: observationLog)
+            verifyFixtureManagementSearch(context: context, localization: observationLocalization,
+                sectionID: HadesWorkbenchSection.management.id,
+                expectedIDs: ["host.refreshStatus", "hades.saveEditor.title", "host.saveManagement", "shortcut.disableAll",
+                    "hades.manage.profiles", "host.shortcutSettings", "host.viewLog", "hades.manage.diagnostics",
+                    "host.viewLogHistory", "host.clearCompletedLogs"])
+            check((try? Data(contentsOf: observationLog)) == beforeSearch
+                  && !observed.profileSection.isPresented && !observed.management.diagnosticsPresented
+                  && !observed.management.shortcutSettingsPresented, "revealing Management ran an action")
+            let catalog = context.resolvedWorkbenchSearch(localization: observationLocalization)!
+            let values = HadesGameModule.workbenchSections(model: observed).first { $0.id == HadesWorkbenchSection.values.id }!
+            let originalExpansion = observed.values.numericControlsExpanded
+            observed.values.numericControlsExpanded = false
+            catalog.query.wrappedValue = "Values"
+            catalog.selectSection(values, navigate: { check($0 == values.id, "unexpected sidebar destination") })
+            check(observed.values.numericControlsExpanded && catalog.query.wrappedValue.isEmpty,
+                  "sidebar selection did not reveal Values")
+            observed.values.numericControlsExpanded = false
+            let row = catalog.search("", observationLocalization).first { $0.sectionID == values.id }!
+            catalog.query.wrappedValue = row.title
+            catalog.reveal(row, navigate: { check($0 == values.id, "unexpected search destination") })
+            check(observed.values.numericControlsExpanded && catalog.query.wrappedValue.isEmpty,
+                  "search did not reveal Values")
+            observed.values.numericControlsExpanded = originalExpansion
+            print("hades_management_search_projection_and_section_reveal_ok")
             let application = TrainerApplicationCoordinator(contexts: [page], localization: observationLocalization)
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 2650),
                                   styleMask: [.titled], backing: .buffered, defer: false)
@@ -1007,7 +1035,9 @@ private struct KeyboardActionProbe: View {
                     check(!row.isAvailable && row.unavailableReason == reason,
                           "\(id) did not explain blocked destination in \(language.rawValue)")
                 }
-                check(result("hades.catalog").isAvailable && result("host.diagnostics.title").isAvailable,
+                let diagnostics = result("hades.manage.diagnostics")
+                check(result("hades.catalog").isAvailable && diagnostics.isAvailable
+                      && diagnostics.title == localization.string("host.diagnostics.title"),
                       "lost browse/diagnostics access without ownership")
             }
             checkNativeReasons(occupied: true)
@@ -1068,8 +1098,7 @@ private struct KeyboardActionProbe: View {
             let sellID = "shortcut.\(sell.rawValue)"
             var navigatedTo: [String] = []
             let navigate = { (row: TrainerWorkbenchSearchCatalog.Result) in
-                navigatedTo.append(row.sectionID)
-                row.onNavigate()
+                search.reveal(row, navigate: { navigatedTo.append($0) })
             }
             var keyboard = TrainerWorkbenchSearchPresentation<String>()
             search.query.wrappedValue = sellQuery

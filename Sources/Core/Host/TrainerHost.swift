@@ -20,14 +20,14 @@ struct TrainerHostView<Module: TrainerGameModule>: View {
     var body: some View {
         TrainerWorkbenchViewport(navigation: context.navigation) {
             VStack(alignment: .leading, spacing: theme.pageSpacing) {
-                if let search = Module.workbenchSearch(model: model) {
+                let management = TrainerManagementGroupSource(changes: context.objectWillChange) {
+                    context.managementGroups(localization: localization, theme: theme)
+                }
+                if let search = Module.resolvedWorkbenchSearch(model: model, management: management) {
                     TrainerHostWorkbenchSearch(catalog: search)
                 }
                 Module.makeContent(model: model)
-                    .environment(\.trainerManagementGroups,
-                                 TrainerManagementGroupSource(changes: context.objectWillChange) {
-                                     context.managementGroups(localization: localization, theme: theme)
-                                 })
+                    .environment(\.trainerManagementGroups, management)
             }
             .frame(minWidth: theme.contentMinWidth, maxWidth: .infinity, minHeight: theme.contentMinHeight, alignment: .topLeading)
         } feedback: {
@@ -63,9 +63,12 @@ struct TrainerHostSidebarSections<Module: TrainerGameModule>: View {
                             || (selectedSection == nil && section.id == sections.first?.id),
                         compact: true
                     ) {
-                        section.onSelect?()
-                        Module.workbenchSearch(model: context.model)?.clearQuery()
-                        navigation.navigate(to: section.id)
+                        if let catalog = Module.workbenchSearch(model: context.model) {
+                            catalog.selectSection(section, navigate: navigation.navigate(to:))
+                        } else {
+                            section.onSelect?()
+                            navigation.navigate(to: section.id)
+                        }
                     }
                     .accessibilityIdentifier("trainer.section.\(section.id)")
                     if let shortcut = section.keyboardShortcut {
@@ -80,8 +83,62 @@ struct TrainerHostSidebarSections<Module: TrainerGameModule>: View {
 }
 
 extension TrainerWorkbenchSearchCatalog {
+    /// The Host uses the same live resolved groups that supply the rendered
+    /// management controls. Search only reveals their section, never performs
+    /// an action (even if a returned management control is enabled).
+    @MainActor package func includingManagement(from source: TrainerManagementGroupSource) -> Self {
+        guard let management else { return self }
+        return Self(query: query, placeholderKey: placeholderKey, emptyLabelKey: emptyLabelKey) { query, localization in
+            let detail = localization.string(management.titleKey)
+            var reserved = Set(management.existingResultIDs.values)
+            var seen: Set<String> = []
+            let actions = source.groups.flatMap(\.actions).compactMap { action -> (result: Result, keys: [String])? in
+                let id = management.resultID(for: action.id)
+                guard seen.insert(id).inserted else { return nil }
+                reserved.insert(id)
+                let isAvailable = action.isEnabled
+                let result = Result(id: id, title: action.title, detail: detail, icon: action.icon,
+                    sectionID: management.sectionID, isAvailable: isAvailable, canNavigate: true,
+                    unavailableReason: isAvailable ? nil : action.searchUnavailableReason.map { localization.string($0) },
+                    onNavigate: {})
+                return (result, [management.titleKey] + (action.searchTitleKey.map { [$0] } ?? []) + action.searchAliasKeys
+                                + (management.aliasKeysByActionID[action.id] ?? []))
+            }
+            let moduleResults = search(query, localization).filter { !reserved.contains($0.id) }
+            let matching = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? actions
+                : TrainerWorkbenchSearch.matches(query, entries: actions) { entry in
+                    [entry.result.title, entry.result.detail] + entry.keys.flatMap { key in
+                        TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
+                    }
+                }
+            return moduleResults + matching.map(\.result)
+        }
+    }
+
+    /// Search and explicit sidebar selection use the same section reveal callback.
+    /// The section owns its disclosure state; Core decides when to reveal it.
+    @MainActor func revealingSections(_ sections: [TrainerWorkbenchSectionItem]) -> Self {
+        Self(query: query, placeholderKey: placeholderKey, emptyLabelKey: emptyLabelKey) { query, localization in
+            search(query, localization).map { result in
+                guard let select = sections.first(where: { $0.id == result.sectionID })?.onSelect else { return result }
+                return Result(id: result.id, title: result.title, detail: result.detail, icon: result.icon,
+                    sectionID: result.sectionID, isAvailable: result.isAvailable, canNavigate: result.canNavigate,
+                    unavailableReason: result.unavailableReason, onNavigate: {
+                        result.onNavigate()
+                        select()
+                    })
+            }
+        }
+    }
+
     @MainActor func clearQuery() {
         if !query.wrappedValue.isEmpty { query.wrappedValue = "" }
+    }
+
+    @MainActor func selectSection(_ section: TrainerWorkbenchSectionItem, navigate: (String) -> Void) {
+        section.onSelect?()
+        clearQuery()
+        navigate(section.id)
     }
 
     /// The search presentation has already resolved the current navigable result.
@@ -90,6 +147,15 @@ extension TrainerWorkbenchSearchCatalog {
         result.onNavigate()
         clearQuery()
         navigate(result.sectionID)
+    }
+}
+
+extension TrainerGameModule {
+    @MainActor package static func resolvedWorkbenchSearch(
+        model: Model, management: TrainerManagementGroupSource
+    ) -> TrainerWorkbenchSearchCatalog? {
+        workbenchSearch(model: model)?.includingManagement(from: management)
+            .revealingSections(workbenchSections(model: model))
     }
 }
 

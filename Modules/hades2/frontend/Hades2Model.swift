@@ -156,10 +156,6 @@ final class Hades2TrainerModel: TrainerHostModel {
     var launchActionFromHost: (@MainActor () -> Void)? { { [weak self] in self?.launchGame() } }
     var workbenchSearch = ""
 
-    func showWorkbenchSection(_ section: Hades2WorkbenchSection) {
-        if section == .values { values.numericControlsExpanded = true }
-        workbenchSearch = ""
-    }
     private enum RecoveryOutcome: String { case unknown, confirmed, unavailable }
     private var recoveryOutcome: RecoveryOutcome?
     var recoveryText: TrainerTextToken? {

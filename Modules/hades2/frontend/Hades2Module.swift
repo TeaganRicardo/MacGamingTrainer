@@ -36,7 +36,7 @@ struct Hades2GameModule: TrainerGameModule {
                 icon: section.icon,
                 separatedFromPrevious: section == .management
             ) {
-                model.showWorkbenchSection(section)
+                if section == .values { model.values.numericControlsExpanded = true }
             }
         }
     }
@@ -46,8 +46,16 @@ struct Hades2GameModule: TrainerGameModule {
                 get: { model.workbenchSearch },
                 set: { model.workbenchSearch = $0 }
             ),
+            management: .init(sectionID: Hades2WorkbenchSection.management.id,
+                titleKey: Hades2WorkbenchSection.management.titleKey, resultIDPrefix: presentationKeyPrefix + "search.manage.",
+                existingResultIDs: ["refreshStatus": "host.refreshStatus", "saveEditor": presentationKeyPrefix + "saveEditor.title",
+                    "saveManagement": "host.saveManagement", "shortcuts": "host.shortcutSettings",
+                    "profiles": presentationKeyPrefix + "manage.profiles", "diagnostics": presentationKeyPrefix + "manage.diagnostics",
+                    "log": "host.viewLog", "logHistory": "host.viewLogHistory", "clearLogs": "host.clearCompletedLogs",
+                    "disableAll": "shortcut.disableAll", "prepareSigning": "hades2.manage.prepareSigning",
+                    "restoreSigning": "hades2.manage.restoreSigning"]),
             search: { query, localization in
-                Hades2WorkbenchCatalog.matches(query) { key in
+                Hades2WorkbenchCatalog.matches(query, includeAllWhenEmpty: true) { key in
                     TrainerPresentationLanguage.allCases.map {
                         localization.string(key, language: $0)
                     }
@@ -62,9 +70,7 @@ struct Hades2GameModule: TrainerGameModule {
                         isAvailable: reason == nil,
                         canNavigate: true,
                         unavailableReason: reason,
-                        onNavigate: {
-                            model.showWorkbenchSection(entry.section)
-                        }
+                        onNavigate: {}
                     )
                 }
             }
@@ -145,8 +151,6 @@ private extension Hades2WorkbenchEntry {
                     reason: model.specialRewardOptions.isEmpty ? "hades2.spawn.noItems" : nil)
             case .openSellTraits:
                 return model.openSellTraitsUnavailable.map { localization.string($0) }
-            case .disableAll:
-                return unavailable(model.canDisableAll)
             default:
                 if let feature = shortcut.featureKey {
                     return model.featureUnavailableReason(feature).map { localization.string($0) }
@@ -221,17 +225,6 @@ private extension Hades2WorkbenchEntry {
         case "hades2.traits.remove":
             return unavailable(model.canMutateTraits && model.traits.selectedManagedTrait?.canRemove == true,
                 reason: "hades2.error.traitRemovalUnavailable")
-        case "host.saveEditor.title", "host.saveManagement", "host.profile.title", "host.diagnostics.title",
-             "host.refreshStatus", "hades2.manage.prepareSigning", "hades2.manage.restoreSigning":
-            let canUseBackend = model.backendAvailable && model.protocolCompatible && model.canAcceptManagementActionsFromHost
-            switch titleKey {
-            case "host.saveEditor.title", "host.saveManagement": return unavailable(canUseBackend)
-            case "hades2.manage.prepareSigning", "hades2.manage.restoreSigning":
-                return unavailable(canUseBackend && !model.busy && !model.connected && model.pid == nil,
-                    reason: "hades2.manage.signatureExplanation")
-            default: return unavailable(canUseBackend && !model.busy)
-            }
-        case "host.shortcutSettings": return unavailable(model.canAcceptManagementActionsFromHost)
         default: return nil
         }
     }

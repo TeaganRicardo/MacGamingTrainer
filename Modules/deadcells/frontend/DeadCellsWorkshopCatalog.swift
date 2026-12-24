@@ -97,12 +97,11 @@ struct DeadCellsWorkshopRule: Decodable, Equatable, Identifiable {
     }
 
     func parseNumber(_ text: String) -> DeadCellsWorkshopValue? {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         switch control {
         case .toggle:
             return nil
         case .integer(_, let minimum, let maximum):
-            guard let integer = Int(value), integer >= minimum, integer <= maximum else { return nil }
+            guard minimum <= maximum, let integer = TrainerCountField.integer(text, bounds: minimum...maximum) else { return nil }
             return .integer(integer)
         case .percent(let percent):
             return (try? percent.input.parse(text)).map(DeadCellsWorkshopValue.number)
