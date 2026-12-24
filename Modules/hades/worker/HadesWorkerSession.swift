@@ -202,7 +202,8 @@ final class HadesWorkerSession {
             do {
                 // Losing a scene can invalidate the observation before close.
                 // The process lease and durable journal still own this reset.
-                try journal.requireClear(owner.lifetime)
+                do { try journal.requireClear(owner.lifetime) }
+                catch { throw HadesColdConnect.refusal(error, by: journal, for: owner.lifetime) }
                 _ = try mailbox.setSpeed(1, journal: journal, deadline: .now.advanced(by: .seconds(8)))
             } catch {
                 try? mailbox.close()

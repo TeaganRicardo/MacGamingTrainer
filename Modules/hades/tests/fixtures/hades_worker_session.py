@@ -237,6 +237,35 @@ def check_worker_session(root, launcher, invoke, steam_id):
     # The matching first sample still gets one write. Later reads get none.
     assert trace.count("write") == 1 and trace.index("write") == trace.index("sample") + 1, trace
 
+    # Another writer can leave a journal row between a successful status
+    # and an explicit disconnect. A live speed reset must not start, nor
+    # may its refusal be disguised as a generic operation failure.
+    for outcome, code in (("unknown", "outcome_unknown"), ("confirmed", "restart_required")):
+        other = root / ("clock-exit-replaced-" + outcome)
+        other.mkdir()
+        (other / "received").touch()
+        marker = other / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
+        requests = [
+            dict(id="seed", command="set_feature", params={"feature": "gameSpeed", "value": 2.5}),
+            dict(id="join", command="connect"),
+            dict(id="sample", command="status"),
+            dict(id="changed-receipt", command="disconnect"),
+            dict(id="after", command="status"),
+            dict(id="retry", command="connect"),
+        ]
+        rows = invoke(other, launcher, requests, worker=worker, replace_journal=marker)["replies"]
+        assert all(row["ok"] for row in rows[:3]), rows
+        assert rows[2]["result"]["features"]["gameSpeed"] == healthy, rows[2]
+        for row in (rows[3], rows[5]):
+            assert not row["ok"] and row["error"]["code"] == code, row
+            assert row["error"].get("earlierAction", False) == (outcome == "unknown"), row
+        assert not rows[4]["result"]["connected"], rows[4]
+        assert rows[4]["result"]["recovery"]["outcome"] == outcome, rows[4]
+        assert marker.read_bytes() == marker.with_suffix(".json.next").read_bytes()
+        assert (other / "trace").read_text().splitlines() == [
+            "ping", "status", "ack", "sample", "speed:2.5", "status", "ack", "sample", "close",
+        ]
+
     launch_fixture(
         [sys.executable, "-I", "-S", str(Path(__file__).with_name("hades_clock_exit.py").resolve()),
          str(root / "host"), str(launcher), FixtureWorker(str(worker)), str(root / "module.json")],
