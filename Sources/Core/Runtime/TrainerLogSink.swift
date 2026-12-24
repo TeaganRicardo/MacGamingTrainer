@@ -280,14 +280,6 @@ package final class TrainerLogSink {
             .appendingPathComponent(gameID, isDirectory: true)
     }
 
-    static func moduleLogURL(
-        gameID: String,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
-    ) -> URL {
-        moduleLogDirectory(gameID: gameID, homeDirectory: homeDirectory)
-            .appendingPathComponent("trainer.log")
-    }
-
     deinit {
         for opened in handles.values {
             try? opened.handle.synchronize()
