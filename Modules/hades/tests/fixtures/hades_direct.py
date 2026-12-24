@@ -546,12 +546,45 @@ def lost_worker(session, binary):
 
 
 def alternative_plan(session, worker):
-    """Core's bootstrap also finds an export in an image named by its file and stops the first thread."""
+    """Try alternate bootstrap and the real clock guard after a competing reservation."""
+    root, marker = session.root, session.marker
+    trigger = root / "clock-journal-race"
+    witness = marker.with_suffix(".json.fixture-before")
     with session:
-        row = session.connect_once(worker, "variant")
-        assert row["ok"] and row["result"]["heroReady"] and not session.marker.exists(), row
-        assert session.line().split()[0] == "connected"
+        with session.start(worker) as variant:
+            # Leave the clean connection at 1x so shutdown has no pending
+            # reset and the clock-read count has one unambiguous baseline.
+            row, _ = session.request(variant, "set_feature", "neutral", params={"feature": "gameSpeed", "value": 1})
+            assert row["ok"], row
+            row, _ = session.request(variant, "connect", "variant")
+            assert row["ok"] and row["result"]["heroReady"] and not marker.exists(), row
+            assert row["result"]["features"]["gameSpeed"]["actual"] == 1, row
+            assert session.line().split()[0] == "connected"
+            assert session.line() == "delivered 1"
+            trigger.touch()
+            try:
+                refused, _ = session.request(variant, "status", "clock-race")
+            finally:
+                trigger.unlink()
+            assert not refused["ok"] and refused["error"]["code"] == "outcome_unknown", refused
+            assert refused["error"]["earlierAction"] and not refused["state"]["connected"], refused
+            assert session.line() == "delivered 2"
+            assert marker.read_bytes() == witness.read_bytes()
+            pending = json.loads(marker.read_bytes())
+            assert pending["pid"] == session.peer.pid and pending["method"] == "fixture_clock_race", pending
+            retry, _ = session.request(variant, "connect", "blocked")
+            assert not retry["ok"] and retry["error"]["code"] == "outcome_unknown", retry
+            assert retry["error"]["earlierAction"] and marker.read_bytes() == witness.read_bytes(), retry
         session.assert_running()
+        (root / "done").touch()
+        try:
+            # The successful connection sampled the clock; the racing Status
+            # delivered its own observation but could not send a second read.
+            assert session.line() == "clock 1"
+            assert session.line() == "done 2" and session.peer.wait(5) == 0
+        finally:
+            (root / "done").unlink()
+            witness.unlink()
 
 
 def run(root, target, worker, unavailable, reads=4, variant=None):
