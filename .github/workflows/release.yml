@@ -58,4 +58,14 @@ jobs:
           tag="v$version"
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then tag="v$version+b$build"; fi
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then echo "$tag already exists" >&2; exit 1; fi
-          gh release create "$tag" "$zip" "$zip.sha256" --target "$GITHUB_SHA" --title "$tag" --generate-notes
+          # Generated notes list every PR and can exceed GitHub's 125,000-character limit.
+          previous="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            jq -r '"Requires macOS \(.minimumMacOS) or later (\(.architectures | join(", "))).\n"' app.json
+            echo "Included games:"
+            for module in $(jq -r '.modules[]' app.json); do jq -r '"- \(.displayName)"' "Modules/$module/module.json"; done
+            printf '\nSource: %s\n\nFull changelog: %s\n' "$GITHUB_SHA" \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$tag"
+          } > "$notes"
+          gh release create "$tag" "$zip" "$zip.sha256" --target "$GITHUB_SHA" --title "$tag" --notes-file "$notes"
