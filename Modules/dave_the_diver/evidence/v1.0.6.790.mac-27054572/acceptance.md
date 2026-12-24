@@ -89,23 +89,29 @@ only: Ripen Crops on a farm it cannot read, and an item edit from an earlier sce
 
 The unified App built from `304d2b66` launched the game on macOS 27.3 (`26C62`)
 and connected at the title screen. On the boat, a script outside the trainer let
-the game finish a command, then killed the worker with `SIGKILL`.
+the game finish a command, then killed the worker with `SIGKILL` before it read
+the result. To do so it paused the game for about 55 ms. What the game showed was
+read from screenshots.
 
 | Check | Observed |
 | --- | --- |
 | Keep Materials on | Reported active by the game. Its effect was not checked. |
-| Worker killed during `set_feature` (Ignore Tank Density) | The outcome was proven from the game's kept receipt. The trainer reconnected by itself in about 2 s with both switches active. Nothing was sent again. |
+| Worker killed during `set_feature` (Ignore Tank Density) | The outcome was proven from the game's kept receipt. That request was not sent again. The trainer reconnected by itself in about 2 s and applied the stored switches, so both being active does not show by itself that the crashed command took effect. |
 | Worker killed during `set_lock` (gold) | Proven and reconnected the same way. The lock was not on afterwards: a new connection releases locks, and only switches, speed and rates are stored. |
 | Gold | 163,622 in the App and the game before, and in the App after both crashes. |
 | Disable All | Every switch went off, and the stored switches and speed were back to their defaults. |
 
-Loading for more than 2 s ended the connection in this run, and in several local
-sessions since 2026-12-20. [#2100](https://github.com/TeaganRicardo/MacGamingTrainer/pull/2100)
-fixed it. With the App from `d1ccaf2c`, a scene read used the full 2 s about 10 s
-after launch, the connection stayed up and the owned items were read next.
+Loading for more than 2 s ended the connection in this run. The local logs show
+the same after a 2 s read on 2026-12-21 and 2026-12-22.
+[#2100](https://github.com/TeaganRicardo/MacGamingTrainer/pull/2100) fixed it.
+With the App from `d1ccaf2c`, a commit of that PR, a scene read took the full 2 s
+about 10 s after launch, the connection stayed up and the owned items were read
+next. That this read was withdrawn is inferred from the 2 s. The PR's last commit
+then changed how a refused edit is put back and was not run in the game.
 
-Not covered: a crash during a value or item edit, a crash during a dive, and an
-edit made while the game is loading (fixture only).
+Not covered: a crash before the game finishes the command, a crash during any
+other command or during a dive, and, in the real game, an edit or a repeated item
+read during a loading stall (fixture only).
 
 ## Expanded module verification
 

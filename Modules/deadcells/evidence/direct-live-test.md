@@ -373,7 +373,7 @@ Phase 2 Route C (`#1721` → `#1722` → `#1723` → `#1724`) is unblocked; `Mod
 
 - **App:** unified App built from `304d2b66` (`main`, 0.5.1 build 10), started with `open`; the games were launched from its sidebar.
 - **Host:** Apple Silicon, macOS 27.3 (`26C62`).
-- **Method:** a script outside the trainer waited for the named command's recovery record, let the game finish the command, then killed that game's worker with `SIGKILL`. It did not touch the game's data. "Proven" means that the Host logged `Outcome recovery proved request …`, the recovery record was cleared and no command was sent again.
+- **Method:** a script outside the trainer waited for the named command's recovery record, let the game finish the command, then killed that game's worker with `SIGKILL` before it read the result. To do so it paused the game for about 55 ms. It did not touch the game's data. What the game showed was read from screenshots. "Proven" means that the Host logged `Outcome recovery proved request …`, the recovery record was cleared and no command was sent again.
 
 | Check | Result |
 | --- | --- |
@@ -384,3 +384,5 @@ Phase 2 Route C (`#1721` → `#1722` → `#1723` → `#1724`) is unblocked; `Mod
 | Game restarted | The block lifted and the trainer reconnected. The one command sent afterwards got a definite `blocked` from the game, so no successful write after the restart was shown. |
 
 Invincibility stayed on after recovery; its effect in play was not checked.
+
+Not covered: a crash before the game finishes the command, and recoverable commands other than the two above.

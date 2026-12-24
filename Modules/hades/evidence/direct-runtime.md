@@ -110,7 +110,7 @@ Unavailable environments remain unverified. No real-game acceptance or default s
 
 - **App:** unified App built from `d1ccaf2c`, started with `open`. Its Hades and shared code is the same as `main` at `1758d9d5`.
 - **Host:** Apple Silicon, macOS 27.3 (`26C62`). Hades version `38284`, windowed, launched from the App's sidebar.
-- **Method:** a script outside the trainer waited for the command's recovery record, let the game finish the command, then killed the Hades worker with `SIGKILL`. It did not touch the game's data. "Proven" means that the Host logged `Outcome recovery proved request …`, the recovery record was cleared and no command was sent again. The owner played the game and reported the drops, gold and speed.
+- **Method:** a script outside the trainer waited for the command's recovery record, let the game finish the command, then killed the Hades worker with `SIGKILL` before it read the result. To do so it paused the game for about 55 ms. It did not touch the game's data. "Proven" means that the Host logged `Outcome recovery proved request …`, the recovery record was cleared and no command was sent again. The owner played the game and reported the drops, gold and speed.
 
 | Check | Result |
 | --- | --- |
@@ -124,4 +124,4 @@ Unavailable environments remain unverified. No real-game acceptance or default s
 
 Drops from repeated spawns land on the same spot and can look like one, so count by gold.
 
-Not covered: the other seven recoverable commands, a crash during a setting change, a crash in which the game reports an error, and a crash between a save load and the first status read in play, where #2098 says the speed can stay changed. Speed was judged by eye, and the time until it returned to normal was not measured.
+Not covered: a crash before the game finishes the command, the other seven recoverable commands, a crash during a setting change, a crash in which the game reports an error, and a crash between a save load and the first status read in play, where #2098 says the speed can stay changed. Speed was judged by eye, and the time until it returned to normal was not measured.

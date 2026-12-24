@@ -82,7 +82,7 @@ The two cases seeded unknown and confirmed recovery records. With synthetic proc
 
 - **App:** unified App built from `304d2b66` (`main`, 0.5.1 build 10), started with `open`; the games were launched from its sidebar.
 - **Host:** Apple Silicon, macOS 27.3 (`26C62`).
-- **Method:** a script outside the trainer waited for the named command's recovery record, let the game finish the command, then killed that game's worker with `SIGKILL`. It did not touch the game's data. "Proven" means that the Host logged `Outcome recovery proved request …`, the recovery record was cleared and no command was sent again.
+- **Method:** a script outside the trainer waited for the named command's recovery record, let the game finish the command, then killed that game's worker with `SIGKILL` before it read the result. To do so it paused the game for about 55 ms. It did not touch the game's data. What the game showed was read from screenshots. "Proven" means that the Host logged `Outcome recovery proved request …`, the recovery record was cleared and no command was sent again.
 
 | Check | Result |
 | --- | --- |
@@ -90,8 +90,8 @@ The two cases seeded unknown and confirmed recovery records. With synthetic proc
 | Values shown against the game; `spawn_reward`; Invincibility on | Pass. The effect of Invincibility in play was not checked. |
 | Worker killed during `spawn_reward`, three times | Pass. Each outcome was proven and the game kept running. |
 | Reconnect | With the trainer in front, by itself in about 1 s (two runs). With it in the background, only once it came to the front (one run), as [the connection policy](../../../Sources/Core/Host/TrainerConnectionPolicy.swift) intends. |
-| The reward is given once | Pass. Gold went from 1999 to 2019 for one +20 pickup. The run's own `DoubleRewardBoon` had to be removed first, because it can duplicate a pickup. |
+| The reward is given once | Pass, checked for the third crash only. Gold went from 1999 to 2019 for one +20 pickup. The run's own `DoubleRewardBoon` was removed before that run, because it can duplicate a pickup, so the first two runs cannot show this. |
 | `remove_trait`, then giving the boon back | Pass |
 | After quitting | `Profile1.sav`, `Profile1_Temp.sav` and the trainer's stored settings were byte-identical to the copies taken before the test. |
 
-Not covered: a crash during a setting change, and a crash in which the game reports an error.
+Not covered: a crash before the game finishes the command, recoverable commands other than `spawn_reward`, a crash during a setting change, and a crash in which the game reports an error.
