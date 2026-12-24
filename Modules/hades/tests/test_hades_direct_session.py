@@ -39,9 +39,21 @@ def main():
             "hades", unavailable, optimize=False,
             source_overrides={"RosettaDebugserver.swift": missing_source},
         )
+        # This variant also stages one competing journal reservation after
+        # session-level admission, immediately before the real clock call.
+        # No interleaving sleeps or production test hooks are needed.
+        clock_source = (ROOT / "Modules/hades/worker/HadesResidentMailbox.swift").read_text()
+        clock_call = "        return try HadesMailboxClock.currentSpeed(on: lease, endpoint: endpoint, lifetime: lifetime, journal: journal)"
+        assert clock_source.count(clock_call) == 1
+        clock_source = clock_source.replace(clock_call, '''        if FileManager.default.fileExists(atPath: "clock-journal-race") {
+            let competing = RuntimeRecoveryJournal(path: journal.path, codec: journal.codec)
+            _ = try competing.begin(lifetime, method: "fixture_clock_race")
+            try Data(contentsOf: journal.path).write(to: journal.path.appendingPathExtension("fixture-before"))
+        }
+''' + clock_call)
         build_swift_worker.build_worker(
             "hades", variant, optimize=False,
-            source_overrides={"HadesDirect.swift": source},
+            source_overrides={"HadesDirect.swift": source, "HadesResidentMailbox.swift": clock_source},
         )
         launch_fixture([sys.executable, __file__, "--owned", str(root), str(target)],
                        journey="hades.direct_session", budgets={"hades.direct_session": 90}, check=True)
