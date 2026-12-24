@@ -189,7 +189,6 @@
     "hades2.error.profileNameSeparator": "自定义配置名称不能包含路径分隔符。",
     "hades2.error.profileNotFound": "未找到该自定义配置。",
     "hades2.error.profileSchemaInvalid": "自定义配置的格式版本无效。",
-    "hades2.error.profileShortcutLayoutUnsupported": "此自定义配置使用了不受支持的快捷键布局版本 {0}。其他设置已载入，现有快捷键保持不变。",
     "hades2.error.profileShortcutsInvalid": "自定义配置中保存的快捷键无效。",
     "hades2.error.profileUnknownFields": "自定义配置包含此版本无法读取的设置。",
     "hades2.error.profileUpdatedAtInvalid": "自定义配置的更新时间无效。",

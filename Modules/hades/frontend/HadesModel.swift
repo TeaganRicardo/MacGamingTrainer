@@ -385,7 +385,7 @@ final class HadesModel: TrainerHostModel {
 
     private func consumeRunLogReadySignalIfPossible() {
         guard !exiting, !terminationRequestedFromHost else { return }
-        guard HadesRunLogRefreshGate.shouldConsume(
+        guard TrainerDeferredRefreshGate.shouldConsume(
             pending: pendingRunReadySignal,
             connected: connected,
             backendAvailable: backendAvailable,

@@ -32,7 +32,6 @@
     "deadcells.error.profileWriteFailed": "Could not write profile.",
     "deadcells.error.profileNotFound": "Profile was not found.",
     "deadcells.error.profileNewerFormat": "This profile uses a newer schema version and cannot be opened.",
-    "deadcells.error.profileShortcutLayoutUnsupported": "Profile shortcut layout version v{0} is unsupported; kept existing shortcuts.",
     "deadcells.section.runActions": "Run Actions",
     "deadcells.metric.flasks": "Health Flask",
     "deadcells.stat.brutality": "Brutality",

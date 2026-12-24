@@ -431,20 +431,9 @@ final class ReferenceFixtureModel: TrainerHostModel {
 
     private func applyProfileShortcuts(_ payload: [String: Any]) {
         if let profileShortcuts = payload["shortcuts"] as? [String: Any] {
-            switch shortcuts.applyProfile(profileShortcuts) {
-            case .applied:
-                management.profileShortcutWarning = nil
-                installShortcuts()
-            case .unsupportedLayoutVersion(let version):
-                management.profileShortcutWarning = TrainerTextToken(
-                    key: "referenceFixture.error.profileShortcutLayoutUnsupported",
-                    arguments: [String(version)]
-                )
-            case .invalidLayoutVersion:
-                management.profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.profileLayoutInvalid")
-            case .storageUnavailable:
-                management.profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
-            }
+            let result = shortcuts.applyProfile(profileShortcuts)
+            management.profileShortcutWarning = result.warningToken
+            if result == .applied { installShortcuts() }
         }
     }
 

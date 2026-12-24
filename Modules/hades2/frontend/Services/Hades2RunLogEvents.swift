@@ -76,7 +76,7 @@ extension Hades2Model {
 
     func consumeRunLogReadySignalIfPossible() {
         guard !terminationRequestedFromHost, !requiresTargetRestart else { return }
-        guard Hades2RunLogRefreshGate.shouldConsume(
+        guard TrainerDeferredRefreshGate.shouldConsume(
             pending: pendingRunReadySignal,
             connected: connected,
             backendAvailable: backendAvailable,

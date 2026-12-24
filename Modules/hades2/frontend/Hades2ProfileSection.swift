@@ -31,12 +31,6 @@ final class Hades2ProfileSection {
     }
 
     func applyShortcutResult(_ result: TrainerShortcutProfileApplyResult) {
-        switch result {
-        case .applied: clearWarning()
-        case .unsupportedLayoutVersion(let version):
-            warning = TrainerTextToken(key: "hades2.error.profileShortcutLayoutUnsupported", arguments: [String(version)])
-        case .invalidLayoutVersion: warning = TrainerTextToken(key: "host.hotkeys.profileLayoutInvalid")
-        case .storageUnavailable: warning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
-        }
+        warning = result.warningToken
     }
 }

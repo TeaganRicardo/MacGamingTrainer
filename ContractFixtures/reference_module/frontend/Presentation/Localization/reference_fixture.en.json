@@ -11,7 +11,6 @@
     "referenceFixture.error.profileWriteFailed": "Could not write profile.",
     "referenceFixture.error.profileNotFound": "Profile was not found.",
     "referenceFixture.error.profileNewerFormat": "This profile uses a newer schema version and cannot be opened.",
-    "referenceFixture.error.profileShortcutLayoutUnsupported": "Profile shortcut layout version v{0} is unsupported; kept existing shortcuts.",
     "referenceFixture.error.outcomeUnknown": "The command's outcome is unknown; it may have run and was not retried. Restart the target before reconnecting.",
     "referenceFixture.error.restartRequired": "The previous command's outcome is unknown. Restart the target before reconnecting.",
     "referenceFixture.error.notConnected": "The target is not connected.",

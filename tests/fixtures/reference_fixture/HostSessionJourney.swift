@@ -858,6 +858,12 @@ guard model.shortcutEditingUnavailableKey == "host.hotkeys.layoutUnavailable",
       model.shortcutText(.toggleFeature) == defaultChord
 else { fail("Reference accepted an unreadable local layout") }
 localizationDefaults.set(1, forKey: versionKey)
+model.applyBackendPayload(["shortcuts": ["_layoutVersion": 99, "toggleFeature": customChord.payload]])
+guard model.profileShortcutWarning == TrainerTextToken(key: "host.hotkeys.profileLayoutUnsupported", arguments: ["99"]),
+      model.shortcutText(.toggleFeature) == defaultChord else { fail("Reference accepted a newer shortcut layout or did not use the Host warning") }
+model.applyBackendPayload(["shortcuts": ["_layoutVersion": "invalid", "toggleFeature": customChord.payload]])
+guard model.profileShortcutWarning?.key == "host.hotkeys.profileLayoutInvalid",
+      model.shortcutText(.toggleFeature) == defaultChord else { fail("Reference accepted invalid shortcut layout") }
 model.clearProfileShortcutWarning()
 if model.setShortcut(.toggleFeature, chord: customChord) != .applied
     || model.shortcutText(.toggleFeature) != "⌃⌥5"
