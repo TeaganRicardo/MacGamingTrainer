@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
-import plistlib
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import Sequence
 
@@ -19,22 +16,6 @@ TOOLS_DIR = Path(__file__).resolve().parent
 ROOT = TOOLS_DIR.parent
 
 HOST_LANGUAGES = ("en", "zh-CN")
-
-
-def manifest_field(manifest_path: Path, field_path: str) -> str:
-    """Resolve a dotted field from a normalized build selection manifest for shell callers."""
-    value: object = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
-    for part in field_path.split("."):
-        value = value.get(part) if isinstance(value, dict) else None
-        if value is None:
-            break
-    if isinstance(value, bool):
-        return "1" if value else "0"
-    if isinstance(value, list):
-        return " ".join(str(item) for item in value)
-    if value is None:
-        return ""
-    return str(value)
 
 
 def prepare_swift_inputs(manifest_path: Path, root: Path, generated_dir: Path, lists_dir: Path) -> list[str]:
@@ -58,103 +39,6 @@ def prepare_swift_inputs(manifest_path: Path, root: Path, generated_dir: Path, l
         (lists / f"{name}.txt").write_text("".join(f"{source}\n" for source in sources), encoding="utf-8")
         lines.append("\t".join((name, module["role"], ",".join(module["dependencies"]))))
     return lines
-
-
-def _assemble_executable(destination: Path, slices: list[Path]) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if len(slices) == 1:
-        shutil.copyfile(slices[0], destination)
-    else:
-        subprocess.run(["xcrun", "lipo", "-create", *slices, "-output", destination], check=True)
-    destination.chmod(0o755)
-
-
-def build_swiftpm_products(selection: dict, contents: Path, root: Path, sdk: str) -> None:
-    """Build one selected package graph per architecture and stage only its App and workers."""
-    from build_inputs import runtime_source_files
-    from swift_module_layout import SWIFT_APP_MODULE
-
-    # An implicit SwiftPM directory scan also compiles untracked files. Supply the
-    # same indexed source lists as a direct build, relative to each package target.
-    targets = [path for module in selection["frontend"]["swift"]["modules"]
-               if module["role"] != "app" for path in module["sources"]]
-    targets.extend(f"{module['moduleDirectory']}/worker" for module in selection["modules"])
-    inputs = {
-        path: [file.relative_to(root / path).as_posix() for file in runtime_source_files(root, root / path)
-               if file.suffix == ".swift"]
-        for path in targets
-    }
-    modules = ",".join(selection["moduleIDs"])
-    environment = dict(os.environ, MGT_SWIFTPM_MODULES=modules, MGT_SWIFTPM_SOURCES=json.dumps(inputs),
-                       MGT_SWIFTPM_MINIMUM_MACOS=selection["frontend"]["minimumMacOS"])
-    directories = []
-    batch = os.environ.get("MGT_SWIFTPM_BATCH_SCRATCH_DIR")
-    for arch in selection["frontend"]["architectures"]:
-        if batch:
-            # Only a fresh, serial CI batch supplies this directory, with one
-            # selected SDK/toolchain. Share compatible objects, not the App
-            # catalog: SwiftPM still gets the selected inputs and a fresh manifest.
-            scratch = Path(batch) / selection["frontend"]["minimumMacOS"] / arch
-        else:
-            scratch = root / ".build" / "packaging" / modules / arch
-        # Swift Build can drop SDKROOT from the final Clang invocation. Give
-        # Clang the same SDK as Swift so it reads the linked SDK from SDKSettings.
-        # Package.swift also reads app.json and module.json, which SwiftPM's
-        # manifest cache does not track. Keep caching compiled products.
-        command = ["xcrun", "swift", "build", "--package-path", root, "--scratch-path", scratch,
-                   "--manifest-cache", "none", "--configuration", "release", "--arch", arch, "--sdk", sdk,
-                   "-Xswiftc", "-Xclang-linker", "-Xswiftc", f"-isysroot{sdk}"]
-        subprocess.run(command, env=environment, check=True)
-        output = subprocess.check_output([*command, "--show-bin-path"], env=environment, text=True)
-        directories.append(Path(output.strip()))
-
-    host = contents / "MacOS" / selection["app"]["executable"]
-    _assemble_executable(host, [directory / SWIFT_APP_MODULE for directory in directories])
-    for game_id in selection["swiftWorkerIDs"]:
-        worker = contents / "Helpers" / f"{game_id}-worker"
-        _assemble_executable(worker, [directory / worker.name for directory in directories])
-
-
-def build_swift_workers(selection: dict, contents: Path, compiler: str, *, typecheck: bool) -> None:
-    """Build only the selected workers, with a private slice set per executable."""
-    from build_swift_worker import build_worker
-
-    frontend = selection["frontend"]
-    worker_ids = selection["swiftWorkerIDs"]
-
-    def build_one(game_id: str) -> None:
-        worker = contents / "Helpers" / f"{game_id}-worker"
-        with tempfile.TemporaryDirectory(prefix=f"mgt-{game_id}-") as staging:
-            slices = []
-            for arch in frontend["architectures"]:
-                binary = Path(staging) / f"{worker.name}.{arch}"
-                build_worker(game_id, binary, target=f"{arch}-apple-macosx{frontend['minimumMacOS']}",
-                             typecheck=typecheck, compiler=compiler, direct=True)
-                slices.append(binary)
-            if not typecheck:
-                _assemble_executable(worker, slices)
-
-    # Only the hosted unified App job opts in. Each worker has its own
-    # temporary slices/output; signing and verification still follow this join.
-    if not typecheck and len(worker_ids) > 1 and os.environ.get("MGT_PARALLEL_SWIFT_WORKERS") == "1":
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            for _ in executor.map(build_one, worker_ids):
-                pass
-    else:
-        for game_id in worker_ids:
-            build_one(game_id)
-
-
-def sign_swift_workers(selection: dict, contents: Path, root: Path) -> None:
-    """Never sign a worker with the Host's merged entitlements."""
-    modules = {module["id"]: module for module in selection["modules"]}
-    for game_id in selection["swiftWorkerIDs"]:
-        worker = contents / "Helpers" / f"{game_id}-worker"
-        identifier = f"{selection['app']['bundleIdentifier']}.{worker.name}"
-        entitlements = modules[game_id]["buildRequirements"]["entitlements"]
-        flags = ["--entitlements", root / entitlements] if entitlements else []
-        subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none",
-                        "--identifier", identifier, *flags, worker], check=True)
 
 
 def verify_host_localization(
@@ -280,12 +164,6 @@ def _package_app_resources(manifest: dict, root: Path, resources: Path) -> None:
             raise ValueError(f"App resource was not packaged: {item['destination']}")
 
 
-def write_game_modules_marker(manifest_path: Path, output_path: Path) -> None:
-    """Write `Contents/Resources/GAME_MODULES.json` from the normalized selection manifest."""
-    selection = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
-    Path(output_path).write_text(json.dumps(selection["moduleIDs"]) + "\n", encoding="utf-8")
-
-
 def app_build_identity(root: Path, selection: dict) -> dict:
     """Record what this build read, not GitHub's triggering ref or a later checkout."""
     def git(*args: str) -> str:
@@ -314,77 +192,15 @@ def app_build_identity(root: Path, selection: dict) -> dict:
     }
 
 
-def patch_info_plist(
-    plist_path: Path,
-    bundle_id: str,
-    app_name: str,
-    minimum_macos: str,
-    has_icon: bool,
-    asset_info_path: Path,
-    architectures: Sequence[str],
-    build_identity: dict,
-) -> None:
-    """Patch the selected and built App's identity before signing it."""
-    path = Path(plist_path)
-    asset_info = plistlib.loads(Path(asset_info_path).read_bytes())
-    with path.open("rb") as stream:
-        data = plistlib.load(stream)
-    data["CFBundleIdentifier"] = bundle_id
-    data["CFBundleName"] = app_name
-    data["CFBundleDisplayName"] = app_name
-    data["LSMinimumSystemVersion"] = minimum_macos
-    data["LSArchitecturePriority"] = list(architectures)
-    if has_icon:
-        data["CFBundleIconFile"] = "AppIcon"
-    else:
-        data.pop("CFBundleIconFile", None)
-    data["NSAccentColorName"] = asset_info["NSAccentColorName"]
-    data["MGTBuildIdentity"] = build_identity
-    with path.open("wb") as stream:
-        plistlib.dump(data, stream, sort_keys=False)
-
-
-def merge_entitlements(manifest_path: Path, root: Path, destination: Path) -> None:
-    """Merge declared module entitlements into a single plist, rejecting conflicting values."""
-    manifest = Path(manifest_path)
-    root = Path(root)
-    merged: dict[str, object] = {}
-    for relative in json.loads(manifest.read_text(encoding="utf-8"))["buildRequirements"]["entitlements"]:
-        values = plistlib.loads((root / relative).read_bytes())
-        for key, value in values.items():
-            if key in merged and merged[key] != value:
-                raise ValueError(f"Incompatible module entitlement: {key}")
-            merged[key] = value
-    Path(destination).write_bytes(plistlib.dumps(merged))
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-
-    p_field = subparsers.add_parser("manifest-field")
-    p_field.add_argument("manifest", type=Path)
-    p_field.add_argument("field")
 
     p_swift = subparsers.add_parser("prepare-swift-inputs")
     p_swift.add_argument("manifest", type=Path)
     p_swift.add_argument("root", type=Path)
     p_swift.add_argument("generated", type=Path)
     p_swift.add_argument("lists", type=Path)
-
-    p_products = subparsers.add_parser("build-swiftpm-products")
-    p_products.add_argument("manifest", type=Path)
-    p_products.add_argument("contents", type=Path)
-
-    p_workers = subparsers.add_parser("build-swift-workers")
-    p_workers.add_argument("manifest", type=Path)
-    p_workers.add_argument("contents", type=Path)
-    p_workers.add_argument("compiler")
-    p_workers.add_argument("--typecheck", action="store_true")
-
-    p_sign = subparsers.add_parser("sign-swift-workers")
-    p_sign.add_argument("manifest", type=Path)
-    p_sign.add_argument("contents", type=Path)
 
     p_loc = subparsers.add_parser("verify-host-localization")
     p_loc.add_argument("source_root", type=Path)
@@ -405,41 +221,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_res.add_argument("root", type=Path)
     p_res.add_argument("resources", type=Path)
 
-    p_modules = subparsers.add_parser("write-game-modules")
-    p_modules.add_argument("manifest", type=Path)
-    p_modules.add_argument("output", type=Path)
-
-    p_plist = subparsers.add_parser("patch-info-plist")
-    p_plist.add_argument("plist", type=Path)
-    p_plist.add_argument("bundle_id")
-    p_plist.add_argument("app_name")
-    p_plist.add_argument("minimum_macos")
-    p_plist.add_argument("has_icon")
-    p_plist.add_argument("asset_info", type=Path)
-    p_plist.add_argument("architectures", nargs="+")
-    p_plist.add_argument("--source-root", type=Path, required=True)
-    p_plist.add_argument("--selection-manifest", type=Path, required=True)
-
-    p_ent = subparsers.add_parser("merge-entitlements")
-    p_ent.add_argument("manifest", type=Path)
-    p_ent.add_argument("root", type=Path)
-    p_ent.add_argument("destination", type=Path)
-
     args = parser.parse_args(argv)
     try:
-        if args.command == "manifest-field":
-            print(manifest_field(args.manifest, args.field))
-        elif args.command == "prepare-swift-inputs":
+        if args.command == "prepare-swift-inputs":
             for line in prepare_swift_inputs(args.manifest, args.root, args.generated, args.lists):
                 print(line)
-        elif args.command == "build-swiftpm-products":
-            build_swiftpm_products(json.loads(args.manifest.read_text(encoding="utf-8")), args.contents, ROOT,
-                                   os.environ["SDKROOT"])
-        elif args.command == "build-swift-workers":
-            selection = json.loads(args.manifest.read_text(encoding="utf-8"))
-            build_swift_workers(selection, args.contents, args.compiler, typecheck=args.typecheck)
-        elif args.command == "sign-swift-workers":
-            sign_swift_workers(json.loads(args.manifest.read_text(encoding="utf-8")), args.contents, ROOT)
         elif args.command == "verify-host-localization":
             verify_host_localization(args.source_root, args.resources)
         elif args.command == "stage-source-tree":
@@ -449,21 +235,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             stage_runtime(selection, args.root, args.resources)
         elif args.command == "package-app-resources":
             package_app_resources(args.manifest, args.root, args.resources)
-        elif args.command == "write-game-modules":
-            write_game_modules_marker(args.manifest, args.output)
-        elif args.command == "patch-info-plist":
-            patch_info_plist(
-                args.plist,
-                args.bundle_id,
-                args.app_name,
-                args.minimum_macos,
-                args.has_icon == "1",
-                args.asset_info,
-                args.architectures,
-                app_build_identity(args.source_root, json.loads(args.selection_manifest.read_text(encoding="utf-8"))),
-            )
-        elif args.command == "merge-entitlements":
-            merge_entitlements(args.manifest, args.root, args.destination)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(str(error), file=sys.stderr)
         return 1
