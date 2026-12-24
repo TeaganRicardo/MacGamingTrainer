@@ -13,7 +13,7 @@ Build the Swift Reference worker in a disposable project and run the CLI against
 ```sh
 scratch=$(mktemp -d)
 PYTHONPATH=tests python3 -B -c 'from reference_module_project import create_swift_project; from pathlib import Path; import sys; create_swift_project(Path(sys.argv[1]))' "$scratch/project"
-python3 "$scratch/project/Tools/build_swift_worker.py" reference_fixture --output "$scratch/reference-worker"
+bash "$scratch/project/Tools/build_swift_worker.sh" reference_fixture --output "$scratch/reference-worker"
 python3 Tools/run_backend.py --implementation swift --worker "$scratch/reference-worker" --scenario reference-smoke
 python3 Tools/run_backend.py --implementation swift --worker "$scratch/reference-worker" --scenario reference-save
 python3 tests/headless_backend_fixture.py "$scratch/reference-worker"
@@ -28,14 +28,14 @@ Installed offline replay cases select their own worker: use `--scenario NAME` al
 
 ## A module example (macOS)
 
-In a full checkout, the standard worker command builds its SwiftPM product and
+In a full checkout, the native standalone worker command builds its SwiftPM product and
 reuses the SwiftPM build directory. Module-only exports like the Reference
 project above still compile directly; `--direct` selects that compiler path in
 a full checkout too. `--development` remains the per-checkout incremental workflow.
 
 ```sh
 scratch=$(mktemp -d)
-python3 Tools/build_swift_worker.py deadcells --output "$scratch/worker"
+bash Tools/build_swift_worker.sh deadcells --output "$scratch/worker"
 python3 Tools/run_backend.py --module deadcells --implementation swift --worker "$scratch/worker" \
   --request '{"command":"set_desired","params":{"feature":"gameSpeed","value":1.5}}'
 ```

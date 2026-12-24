@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import CryptoKit
 import Darwin
@@ -164,3 +165,4 @@ enum BuildAssets {
         print("MGT_APP_ASSET_CACHE \(hit ? "hit" : "miss")")
     }
 }
+#endif

@@ -1,0 +1,166 @@
+import Foundation
+
+/// Direct compiler modes share the same manifest and binding renderer as the
+/// distributable package. The flattened Worker is one compiler module.
+enum DirectWorkers {
+    struct Inputs {
+        let sources: [URL]
+        let binding: String
+    }
+
+    static func inputs(root rawRoot: URL, id: String) throws -> Inputs {
+        let root = rawRoot.resolvingSymlinksInPath().standardizedFileURL
+        let manifest = try MGTBuildManifest.loadModule(root: root, id: id)
+        try MGTBuildManifest.validateOutputIdentities(root: root, module: manifest)
+        let module = root.appendingPathComponent(try text(manifest["moduleDirectory"], "moduleDirectory"))
+        let worker = module.appendingPathComponent("worker")
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: worker.path, isDirectory: &directory), directory.boolValue else {
+            throw BuildToolError("\(id) has no Swift worker")
+        }
+        let backend = try BuildIO.sourceFiles(root: root, directory: root.appendingPathComponent("Sources/Backend"))
+        let adapter = try BuildIO.sourceFiles(root: root, directory: worker)
+        let sources = workerSharedCoreSources(root, layout: .flattened) + (backend + adapter).filter { $0.pathExtension == "swift" }
+        return Inputs(sources: sources, binding: try workerBinding(root: root, manifest: object(module.appendingPathComponent("module.json")),
+                                                                    module: module, layout: .flattened))
+    }
+
+    static func nativeHeaders(root: URL) -> URL {
+        #if os(Linux)
+        root.appendingPathComponent("Native/LinuxWorker")
+        #else
+        root.appendingPathComponent("Native/CommandMailbox/SwiftClient")
+        #endif
+    }
+
+    static func baseFlags(root: URL) -> [String] {
+        ["-package-name", "MacGamingTrainer", "-parse-as-library", "-I", nativeHeaders(root: root).path,
+         "-module-name", "MGTWorker"]
+    }
+
+    private static func withTemporaryDirectory<T>(_ body: (URL) throws -> T) throws -> T {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-worker-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        return try body(directory)
+    }
+
+    static func build(root: URL, id: String, output: URL, compiler: String, target: String? = nil,
+                      typecheck: Bool = false, optimize: Bool = true, sourceOverrides: [String: URL] = [:]) throws {
+        let root = root.resolvingSymlinksInPath().standardizedFileURL
+        let inputs = try inputs(root: root, id: id)
+        try withTemporaryDirectory { directory in
+            var sources = inputs.sources
+            let generated = directory.appendingPathComponent("WorkerBinding.swift")
+            try Data(inputs.binding.utf8).write(to: generated)
+            for (name, replacement) in sourceOverrides.sorted(by: { $0.key < $1.key }) {
+                let indices = sources.indices.filter { sources[$0].lastPathComponent == name }
+                guard indices.count == 1 else {
+                    throw BuildToolError("Expected one worker source named '\(name)', found \(indices.count)")
+                }
+                let override = directory.appendingPathComponent(name)
+                try FileManager.default.copyItem(at: replacement, to: override)
+                sources[indices[0]] = override
+            }
+            var flags = baseFlags(root: root)
+            if let target { flags += ["-target", target] }
+            if typecheck {
+                flags.append("-typecheck")
+            } else {
+                flags += optimize ? ["-O", "-whole-module-optimization"] : ["-whole-module-optimization", "-num-threads", "4"]
+                flags += ["-o", output.path]
+            }
+            try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path])
+        }
+    }
+
+    private static func buildSelection(_ args: [String]) throws {
+        let typecheck = args.last == "--typecheck"
+        guard args.count == (typecheck ? 4 : 3) else {
+            throw BuildToolError("build-swift-workers MANIFEST CONTENTS COMPILER [--typecheck]")
+        }
+        let selection = try BuildIO.json(args[0])
+        let frontend = try MGTBuildManifest.object(selection["frontend"], "frontend")
+        let ids = try BuildIO.strings(selection["swiftWorkerIDs"])
+        let architectures = try BuildIO.strings(frontend["architectures"])
+        let minimum = try text(frontend["minimumMacOS"], "minimumMacOS")
+        let contents = URL(fileURLWithPath: args[1]), compiler = args[2], root = BuildIO.root
+
+        @Sendable func buildOne(_ id: String) throws {
+            let worker = contents.appendingPathComponent("Helpers/\(id)-worker")
+            try withTemporaryDirectory { staging in
+                var slices: [URL] = []
+                for arch in architectures {
+                    let slice = staging.appendingPathComponent(worker.lastPathComponent + "." + arch)
+                    try build(root: root, id: id, output: slice, compiler: compiler,
+                              target: "\(arch)-apple-macosx\(minimum)", typecheck: typecheck)
+                    slices.append(slice)
+                }
+                if !typecheck { try BuildProducts.assemble(worker, slices) }
+            }
+        }
+
+        // Retain the hosted unified App build's opt-in two-worker fanout.
+        if !typecheck, ids.count > 1, ProcessInfo.processInfo.environment["MGT_PARALLEL_SWIFT_WORKERS"] == "1" {
+            let queue = OperationQueue()
+            queue.maxConcurrentOperationCount = 2
+            let failures = Failures()
+            for (index, id) in ids.enumerated() {
+                queue.addOperation {
+                    do { try buildOne(id) } catch { failures.record(index, error) }
+                }
+            }
+            queue.waitUntilAllOperationsAreFinished()
+            if let error = failures.first { throw error }
+        } else {
+            for id in ids { try buildOne(id) }
+        }
+    }
+
+    private final class Failures: @unchecked Sendable {
+        private let lock = NSLock()
+        private var errors: [Int: Error] = [:]
+        func record(_ index: Int, _ error: Error) {
+            lock.lock()
+            errors[index] = error
+            lock.unlock()
+        }
+        var first: Error? {
+            lock.lock()
+            defer { lock.unlock() }
+            return errors.min(by: { $0.key < $1.key })?.value
+        }
+    }
+
+    static func run(_ command: String, _ args: [String]) throws -> Bool {
+        switch command {
+        case "build-swift-workers":
+            try buildSelection(args)
+        case "build-swift-worker":
+            let usage = "build-swift-worker ROOT ID OUTPUT [--compiler PATH] [--target TRIPLE] [--typecheck] [--debug] [--source-override NAME PATH]"
+            guard args.count >= 3 else { throw BuildToolError(usage) }
+            var compiler = "swiftc", target: String?, typecheck = false, optimize = true, overrides: [String: URL] = [:]
+            var options = args.dropFirst(3).makeIterator()
+            while let option = options.next() {
+                switch option {
+                case "--compiler":
+                    guard let value = options.next() else { throw BuildToolError(usage) }
+                    compiler = value
+                case "--target":
+                    guard let value = options.next() else { throw BuildToolError(usage) }
+                    target = value
+                case "--typecheck": typecheck = true
+                case "--debug": optimize = false
+                case "--source-override":
+                    guard let name = options.next(), let path = options.next(), overrides[name] == nil else { throw BuildToolError(usage) }
+                    overrides[name] = URL(fileURLWithPath: path)
+                default: throw BuildToolError(usage)
+                }
+            }
+            try build(root: URL(fileURLWithPath: args[0]), id: args[1], output: URL(fileURLWithPath: args[2]),
+                      compiler: compiler, target: target, typecheck: typecheck, optimize: optimize, sourceOverrides: overrides)
+        default: return false
+        }
+        return true
+    }
+}

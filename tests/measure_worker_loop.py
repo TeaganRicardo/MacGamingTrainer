@@ -12,9 +12,9 @@ import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from reference_module_project import MODULE_ID, ROOT, create_swift_project, tool
+from reference_module_project import ROOT, create_swift_project
 from headless_backend_fixture import run as headless
-from swift_worker_development_fixture import BUILDER, exercise, with_gold_increment, with_reply_probe
+from swift_worker_development_fixture import native_tool, exercise, with_gold_increment, with_reply_probe
 
 
 def summary(values):
@@ -39,10 +39,15 @@ def measure(project, samples, clean_samples):
     sibling.mkdir(parents=True)
     (sibling / "Unused.swift").write_text('#error("sibling compiled")')
     groups = {}
+    for label in ("bootstrap_cold", "bootstrap_warm"):
+        start = perf_counter()
+        result = subprocess.check_output(["bash", project / "Tools/BuildSupport/run.sh", "--tool-path"], text=True)
+        groups[label] = [{"cli_wall": perf_counter() - start}]
+        assert Path(result.strip()).is_file()
 
     def build(group, *flags):
         start = perf_counter()
-        report = json.loads(tool(project, BUILDER, MODULE_ID, "--development", "--output", worker, *flags).stdout)
+        report = json.loads(native_tool(project, "build-development-worker", worker, *flags).stdout)
         elapsed = perf_counter() - start
         names = sorted(Path(name).name for name in report["compiled"])
         assert report["linked"] == (group != "noop")
@@ -82,7 +87,7 @@ def measure(project, samples, clean_samples):
         )
     for _ in range(clean_samples):
         start = perf_counter()
-        tool(project, BUILDER, MODULE_ID, "--output", project / "optimized")
+        native_tool(project, "build-swift-worker", project / "optimized")
         groups.setdefault("optimized", []).append({"cli_wall": perf_counter() - start})
         assert exercise(project, "optimized") == exercise(project)
     for _ in range(samples):
