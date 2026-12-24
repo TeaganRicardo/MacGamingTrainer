@@ -18,6 +18,7 @@ ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from swiftpm_worker_build import build_swiftpm_worker
+from build_swift_worker import build_worker
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from macho_uuid import macho_slice_uuid
 from portable_worker_fixture import worker_exchange
@@ -241,6 +242,37 @@ def check_cold_connect(worker, root):
         str(signed_worker),
     ], check=True, capture_output=True)
 
+    # Exercise the actual Dave worker and Core mailbox with deterministic
+    # faults at the packet publication boundary, not synthetic success replies.
+    source = (MODULE / "worker/Live/DaveDirect.swift").read_text()
+    before = "        guard let mailbox else { "
+    packet = "                packet: { _ in Data(frame) }"
+    after = "        let result = try decode(JSONDecoder().decode([UInt32].self, from: Data(reply.text.utf8)))"
+    assert all(source.count(anchor) == 1 for anchor in (before, packet, after))
+    source = source.replace(before, '''        let fault = directory.appendingPathComponent("fixture-exchange-mode")
+        var mode: String?
+        if frame.dropFirst(4).prefix(4).contains(where: { $0 != 0 }), FileManager.default.fileExists(atPath: fault.path) {
+            mode = try String(contentsOf: fault, encoding: .utf8)
+            try FileManager.default.removeItem(at: fault)
+            if mode == "missing" { close() } // Drop the idle lease before the guard.
+        }
+''' + before).replace(packet, '''                packet: { _ in
+                    switch mode {
+                    case "notSent": throw MailboxFailure.notSent(ESRCH)
+                    case "rejected": throw MailboxFailure.rejected(-1, "fixture before publication")
+                    case "invalid": return Data() // Real Core invalid-request check.
+                    default: return Data(frame)
+                    }
+                }''').replace(after, '''        if mode == "after" { throw WorkerFailure.invalid("fixture after receipt, before ACK") }
+''' + after)
+    refusal_worker = root / "DavePublicationFixture"
+    build_worker(MODULE.name, refusal_worker, optimize=False, source_overrides={"DaveDirect.swift": source})
+    subprocess.run([
+        "codesign", "--force", "--sign", "-", "--timestamp=none",
+        "--entitlements", str(MODULE / "signing/trainer-entitlements.plist"),
+        str(refusal_worker),
+    ], check=True, capture_output=True)
+
     with tempfile.TemporaryDirectory(prefix="mgt-dave-cold-", dir="/private/tmp") as rendezvous:
         previous_rdv = os.environ.get("MGT_MAILBOX_RENDEZVOUS_DIR")
         os.environ["MGT_MAILBOX_RENDEZVOUS_DIR"] = rendezvous
@@ -294,6 +326,28 @@ def check_cold_connect(worker, root):
                 assert disc_reply["ok"] and not disc_reply["result"]["connected"], disc_reply
                 assert reconn["ok"] and reconn["result"]["connected"], reconn
 
+                # The same target can immediately recover from faults proven
+                # before publication; the refused setting must not be replayed.
+                data = home / "Library/Application Support/MacGamingTrainer/dave_the_diver"
+                trigger = data / "fixture-exchange-mode"
+                journal = data / "runtime-recovery.json"
+                oxygen_on = dict(command="set_feature", id="on", params={"feature": "oxygen", "enabled": True})
+                oxygen_off = dict(command="set_feature", id="off", params={"feature": "oxygen", "enabled": False})
+                for mode, code in (("invalid", "not_ready"), ("notSent", "runtime_unavailable"),
+                                   ("rejected", "runtime_unavailable"), ("missing", "runtime_unavailable")):
+                    trigger.write_text(mode)
+                    initial, refused, status, recovered, on, off = worker_exchange(refusal_worker, manifest, home, [
+                        dict(command="connect", id="initial"), dict(oxygen_on, id="refused"),
+                        dict(command="status", id="status"), dict(command="connect", id="recovered"), oxygen_on, oxygen_off,
+                    ])
+                    assert initial["ok"] and "oxygen" not in initial["result"]["active"], initial
+                    assert not refused["ok"] and refused["error"]["code"] == code, refused
+                    assert status["ok"] and not status["result"]["liveRestartRequired"], status
+                    assert recovered["ok"] and "oxygen" not in recovered["result"]["active"], recovered
+                    assert on["ok"] and "oxygen" in on["result"]["active"], on
+                    assert off["ok"] and "oxygen" not in off["result"]["active"], off
+                    assert not trigger.exists() and not journal.exists()
+
                 # Unresolved journal entry persists across worker restart and blocks connect without replay.
                 lstart = subprocess.run(
                     ["ps", "-p", str(proc1.pid), "-o", "lstart="],
@@ -342,6 +396,27 @@ def check_cold_connect(worker, root):
             finally:
                 proc2.terminate()
                 proc2.wait(timeout=5)
+
+            # A fault after a real receipt is not a never-started command.
+            # It leaves the journal and fences a later request on this target.
+            proc3 = subprocess.Popen([str(executable)])
+            try:
+                trigger.write_text("after")
+                connected, failed, blocked = worker_exchange(refusal_worker, manifest, home, [
+                    dict(command="connect", id="initial"), dict(oxygen_on, id="applied"),
+                    dict(command="connect", id="blocked"),
+                ])
+                assert connected["ok"], connected
+                assert not failed["ok"] and failed["error"]["code"] == "outcome_unknown", failed
+                assert not failed["error"].get("earlierAction", False), failed
+                assert not blocked["ok"] and blocked["error"]["code"] == "outcome_unknown", blocked
+                assert blocked["error"]["earlierAction"], blocked
+                pending = json.loads(journal.read_bytes())
+                assert pending["pid"] == proc3.pid and any(row["outcome"] == "unknown" for row in pending["requests"]), pending
+                assert not trigger.exists()
+            finally:
+                proc3.terminate()
+                proc3.wait(timeout=5)
         finally:
             if previous_rdv is None:
                 os.environ.pop("MGT_MAILBOX_RENDEZVOUS_DIR", None)
