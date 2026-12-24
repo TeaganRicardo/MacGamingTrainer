@@ -34,7 +34,8 @@ from build_module_native import build_process_time_warp  # noqa: E402
 from macho_uuid import MH_DYLIB, macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 from direct_peer_session import (direct_session_environment, start_direct_worker,
-                                 send_direct_request, read_direct_reply)  # noqa: E402
+                                 encode_direct_request, write_direct_frame,
+                                 read_direct_frame, decode_direct_reply)  # noqa: E402
 
 MH_EXECUTE = 2
 EXPECTED_APP_UPDATE_PROLOGUE = "eb2bb86de923016dfc6f02a9fa6703a9"
@@ -338,11 +339,12 @@ class WorkerClient:
         request: dict[str, Any] = {"id": req_id, "command": command, "params": params or {}}
         if host_seconds is not None:  # When the Host stops waiting, on BackendRequestDeadline's clock.
             request["deadline"] = time.clock_gettime_ns(time.CLOCK_UPTIME_RAW) + int(host_seconds * 1e9)
+        payload = encode_direct_request(request)
         started = time.monotonic()
-        send_direct_request(self.proc, request, flush=True)
-        row = read_direct_reply(self.proc, req_id, timeout=timeout,
-                                description=f"reply for {command}", legacy_file_reply=True)
+        write_direct_frame(self.proc, payload, flush=True)
+        raw = read_direct_frame(self.proc, timeout=timeout, description=f"reply for {command}")
         elapsed_ms = (time.monotonic() - started) * 1000.0
+        row = decode_direct_reply(raw, req_id, legacy_file_reply=True)
         return row, elapsed_ms
 
     def __exit__(self, *_args: object) -> None:

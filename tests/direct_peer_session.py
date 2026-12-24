@@ -33,24 +33,39 @@ def start_direct_worker(binary, manifest, module_id, *, env, cwd=None, capture_s
                             cwd=cwd, env=env, bufsize=0)
 
 
-def send_direct_request(worker, request, *, flush=False):
+def encode_direct_request(request):
+    return json.dumps(request).encode("utf-8") + b"\n"
+
+
+def write_direct_frame(worker, payload, *, flush=False):
     assert worker.stdin is not None
-    worker.stdin.write(json.dumps(request).encode("utf-8") + b"\n")
+    worker.stdin.write(payload)
     if flush:
         worker.stdin.flush()
 
 
-def read_direct_reply(worker, request_id, *, timeout=None, description="Direct worker reply", legacy_file_reply=False):
+def send_direct_request(worker, request, *, flush=False):
+    write_direct_frame(worker, encode_direct_request(request), flush=flush)
+
+
+def read_direct_frame(worker, *, timeout=None, description="Direct worker reply"):
     assert worker.stdout is not None
     # Hades I / Dead Cells use the outer native journey watchdog. Hades II
     # additionally bounds each request, including explicit Host deadlines.
-    raw = (worker.stdout.readline() if timeout is None else
-           read_fixture_line(worker.stdout, deadline=time.monotonic() + timeout, description=description))
+    return (worker.stdout.readline() if timeout is None else
+            read_fixture_line(worker.stdout, deadline=time.monotonic() + timeout, description=description))
+
+
+def decode_direct_reply(raw, request_id, *, legacy_file_reply=False):
     row = json.loads(raw)
     if legacy_file_reply and row.get("type") == "file":
         row = json.loads(Path(row["path"]).read_text(encoding="utf-8"))
     assert row.get("id") == request_id, row
     return row
+
+
+def read_direct_reply(worker, request_id):
+    return decode_direct_reply(read_direct_frame(worker), request_id)
 
 
 class OwnedDirectSession:
