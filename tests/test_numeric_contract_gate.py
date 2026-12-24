@@ -14,11 +14,11 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
-from ci_scope import ci_plan  # noqa: E402
+from oracles.ci_scope import ci_plan  # noqa: E402
 from command_metadata import CommandMetadataError, parse_command_contract  # noqa: E402
 from generate_module_commands import check_scoped_bindings, render_contract, render_manifest_commands  # noqa: E402
 from module_inventory import discover_module_ids  # noqa: E402
-from test_platform import native_numeric_coverage, select_tests  # noqa: E402
+from oracles.test_platform import native_numeric_coverage, select_tests  # noqa: E402
 
 CASE = TestCase()
 NUMERIC = {
@@ -294,7 +294,7 @@ def check_scopes(root, rows, command_binary):
     write(".git/info/exclude", "__pycache__/\n")
     (root / "Tools").mkdir()
     for name in ("generate_module_commands.py", "command_metadata.py", "module_inventory.py", "numeric_control.py",
-                 "test_platform.py", "test_platform.sh", "test_platform.swift", "test_platform_weights.json",
+                 "test_platform.sh", "test_platform.swift", "test_platform_weights.json",
                  "run_linux_checks.sh"):
         shutil.copyfile(ROOT / "Tools" / name, root / "Tools" / name)
     write("Tools/python_static_checks.py", """print('{"sources": []}')""")
@@ -512,7 +512,7 @@ let title = "6 × 4"
 def check_native_execution(root):
     tools = root / "Tools"
     tools.mkdir(parents=True)
-    for name in ("test_platform.py", "test_platform.sh", "test_platform.swift", "test_platform_weights.json",
+    for name in ("test_platform.sh", "test_platform.swift", "test_platform_weights.json",
                  "run_linux_checks.sh", "run_macos_checks.sh"):
         shutil.copyfile(ROOT / "Tools" / name, tools / name)
     # Isolate the preflight's effect on the required Linux outcome. Generated

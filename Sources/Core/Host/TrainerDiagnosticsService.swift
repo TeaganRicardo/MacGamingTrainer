@@ -70,7 +70,7 @@ package enum TrainerDiagnosticsExportOutcome: Equatable {
 ///
 /// The Host reads only its own `TrainerLogSink` session bundle or fallback
 /// log file and serializes module-supplied read-only check/state payloads into
-/// one JSON report, keeping Python backends independent of Host log layout.
+/// one JSON report, keeping module Workers independent of Host log layout.
 @MainActor
 package final class TrainerDiagnosticsService {
     package typealias ExportSaveHandler = @MainActor (

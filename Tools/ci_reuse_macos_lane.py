@@ -349,8 +349,8 @@ def live():
     }
     require(e["MGT_RECEIPT_SDK_BUILD"] == runner["sdk_build"], "current SDK differs")
     matrix = json.loads(e["MGT_RECEIPT_MATRIX"])
-    require(json.loads(command([sys.executable, "Tools/ci_scope.py", "--base", parent, "--macos-plan"]))["macos_jobs"]
-            == matrix, "current plan does not match independent discovery")
+    require(json.loads(command(["bash", "Tools/ci_scope.sh", "--base", parent, "--macos-plan"]))["macos_jobs"]
+            == matrix, "current plan does not match recomputed native discovery")
     return Lane(int(e["GITHUB_REPOSITORY_ID"]), int(e["GITHUB_RUN_ID"]), int(e["MGT_RECEIPT_CHECK_RUN_ID"]),
                 sha, parent, command(["git", "rev-parse", "HEAD^{tree}"]), matrix,
                 discover(), runner, toolchain, command(["xcrun", "swift", "-e", LOCALE]),

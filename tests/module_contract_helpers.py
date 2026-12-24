@@ -245,37 +245,6 @@ def check_supported_build_contract(game_id: str, *, c_sources: tuple[str, ...] =
     return supported
 
 
-def check_native_tool_paths(expected_by_file: dict[str, dict[str, list[str]]], *, root: Path = ROOT) -> None:
-    for relative, expected_by_method in expected_by_file.items():
-        path = root / relative
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        calls = {method: [] for method in expected_by_method}
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
-                continue
-            if not isinstance(node.func.value, ast.Name) or node.func.value.id != "subprocess":
-                continue
-            method = node.func.attr
-            assert method in calls, f"{relative}:{node.lineno}: unexpected subprocess.{method} tool call"
-            assert node.args and isinstance(node.args[0], (ast.List, ast.Tuple)), (
-                f"{relative}:{node.lineno}: subprocess.{method} must use an argv sequence"
-            )
-            argv = node.args[0]
-            assert argv.elts and isinstance(argv.elts[0], ast.Constant), (
-                f"{relative}:{node.lineno}: tool executable must be a literal absolute path"
-            )
-            executable = argv.elts[0].value
-            assert isinstance(executable, str) and executable.startswith("/usr/bin/"), (
-                f"{relative}:{node.lineno}: PATH-searching executable {executable!r}"
-            )
-            shell = next((kw.value for kw in node.keywords if kw.arg == "shell"), None)
-            assert isinstance(shell, ast.Constant) and shell.value is False, (
-                f"{relative}:{node.lineno}: subprocess.{method} must explicitly set shell=False"
-            )
-            calls[method].append(executable)
-        assert calls == expected_by_method, f"{relative}: unexpected subprocess tool paths: {calls!r}"
-
-
 def _fixture_arguments(source: str, constructor: str, label: str) -> list[str]:
     """Read one top-level argument from each call to a fixture constructor."""
     values: list[str] = []

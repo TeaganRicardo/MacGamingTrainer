@@ -39,7 +39,7 @@ enum BuildVerifyChecks {
         while let line = readLine() {
             let r = try! JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String:Any]
             let game: [String:Any] = ["id":m["id"]!, "displayName":m["displayName"]!, "protocolVersion":m["protocolVersion"]!, "targetApplication":m["targetApplication"]!]
-            let response: [String:Any] = ["id":r["id"]!, "type":"result", "gameID":m["id"]!, "protocolVersion":6, "moduleProtocolVersion":m["protocolVersion"]!, "ok":true, "result":["hostProtocolVersion":6,"game":game]]
+            let response: [String:Any] = ["id":r["id"]!, "type":"result", "gameID":m["id"]!, "protocolVersion":\#(MGTModuleManifestContract.hostProtocolVersion), "moduleProtocolVersion":m["protocolVersion"]!, "ok":true, "result":["hostProtocolVersion":\#(MGTModuleManifestContract.hostProtocolVersion),"game":game]]
             let data = try! JSONSerialization.data(withJSONObject: response,options:[.sortedKeys])
             FileHandle.standardOutput.write(data + Data([10]))
         }
@@ -71,7 +71,7 @@ enum BuildVerifyChecks {
                 try FileManager.default.copyItem(at: worker, to: helper)
                 _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--identifier","test.fixture.\(id)-worker","--timestamp=none",helper.path])
                 var normalized = metadata
-                normalized["hostProtocolVersion"] = 6; normalized["manifestPath"] = "Modules/\(id)/module.json"; normalized["moduleDirectory"] = "Modules/\(id)"
+                normalized["hostProtocolVersion"] = MGTModuleManifestContract.hostProtocolVersion; normalized["manifestPath"] = "Modules/\(id)/module.json"; normalized["moduleDirectory"] = "Modules/\(id)"
                 normalized["buildRequirements"] = ["entitlements": ""]
                 modules.append(normalized)
             }

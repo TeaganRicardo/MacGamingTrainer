@@ -15,7 +15,14 @@ _SUPPORTED_BUILD_RESOURCE_PREFIX = '@supportedBuild/'
 
 # Host protocol covers only the JSONL envelope and request semantics. Each game
 # module has its own independent protocol/schema version exposed alongside it.
-HOST_PROTOCOL_VERSION = 6
+# Keep this test/maintenance tooling portable: read the literal declaration
+# from Core's shared Swift contract without compiling a tool or defining a
+# second version. The BuildSupport path is a symlink to the Core source.
+(_host_protocol_version,) = re.findall(
+    r"(?m)^    static let hostProtocolVersion = ([1-9][0-9]*)$",
+    (Path(__file__).resolve().parent / "BuildSupport/ModuleManifestContract.swift").read_text(encoding="utf-8"),
+)
+HOST_PROTOCOL_VERSION = int(_host_protocol_version)
 
 
 def product_version(*info_plists: Path) -> str:

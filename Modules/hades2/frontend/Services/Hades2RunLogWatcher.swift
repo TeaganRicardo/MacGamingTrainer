@@ -8,7 +8,7 @@ enum Hades2RunLogEvent: Equatable, Sendable {
 }
 
 /// Hades-specific lifecycle signal. It watches the game's own log writes
-/// instead of polling the process or crossing an LLDB boundary on a timer.
+/// instead of polling the process or connecting on a timer.
 final class Hades2RunLogWatcher {
     private final class Parser {
         private var runtimeResetPending = false

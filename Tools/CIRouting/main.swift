@@ -187,7 +187,10 @@ struct Router {
                           diagnostics: macos && env["GITHUB_EVENT_NAME"] == "pull_request" && artifacts.0 ? [] : artifacts.1,
                           reason: "full suite because scope could not be determined (\(error)); \(artifacts.2)")
         }
-        paths = changed.filter { !nonBuildDocumentation($0) && !(macos && ($0.hasPrefix("docs/") || linuxOnly.contains($0))) }
+        paths = changed.filter {
+            !nonBuildDocumentation($0) && !(macos &&
+                ($0.hasPrefix("docs/") || linuxOnly.contains($0) || nativePreviewOnlyPath($0)))
+        }
         if !changed.isEmpty && paths.isEmpty {
             return skipped(macos: macos)
         }
@@ -215,7 +218,8 @@ struct Router {
         let artifacts = try artifactPlan(base: base, paths: artifactPaths)
         let diagnostics = macos && !full && env["GITHUB_EVENT_NAME"] == "pull_request" && artifacts.0 && !paths.contains("build.sh")
             ? [] : artifacts.1
-        return try result(scopes: scopes, app: artifacts.0, diagnostics: diagnostics, reason: "\(reason); \(artifacts.2)")
+        return try result(scopes: scopes, app: artifacts.0, diagnostics: diagnostics,
+                          reason: "\(reason); \(artifacts.2)")
     }
 
     private func classify(paths: [String], facts: RoutingFacts) -> ([String], String) {
@@ -242,18 +246,40 @@ struct Router {
     private func result(scopes: [String], app: Bool, diagnostics: [String], reason: String) throws -> [String: Any] {
         let data = try command(["bash", discovery, "--macos-weights"] + scopes)
         let weights = try JSONDecoder().decode([String: Int].self, from: data)
-        return ["run": true, "scopes": scopes, "macos_jobs": lanes(scopes, weights), "app": app,
+        let jobs = lanes(scopes, weights)
+        return ["run": true, "scopes": scopes, "macos_jobs": jobs, "app": app,
                 "diagnostics": diagnostics, "reason": reason]
     }
+
 }
 
 do {
     let args = Array(CommandLine.arguments.dropFirst())
-    guard args.count == 5, args[0] == "--base", ["--plan", "--macos-plan"].contains(args[2]) else {
-        throw RoutingFailure("Expected --base COMMIT (--plan|--macos-plan) ROOT DISCOVERY")
+    guard args.count == 5, args[0] == "--base",
+          ["--plan", "--macos-plan", "--native-preview-plan", "--artifacts", "--documentation-only"].contains(args[2]) else {
+        throw RoutingFailure("Expected --base COMMIT (--plan|--macos-plan|--native-preview-plan|--artifacts|--documentation-only) ROOT DISCOVERY")
     }
-    let value = try Router(root: URL(fileURLWithPath: args[3]).resolvingSymlinksInPath(), discovery: args[4])
-        .plan(base: args[1], macos: args[2] == "--macos-plan")
+    let root = URL(fileURLWithPath: args[3]).resolvingSymlinksInPath()
+    if args[2] == "--documentation-only" {
+        // Failure to classify an input must not permit a documentation skip.
+        do {
+            let router = try Router(root: root, discovery: args[4])
+            let paths = try router.changedPaths(args[1])
+            exit(!paths.isEmpty && paths.allSatisfy(router.nonBuildDocumentation) ? 0 : 1)
+        } catch {
+            exit(1)
+        }
+    }
+    let router = try Router(root: root, discovery: args[4])
+    let value: [String: Any]
+    if args[2] == "--artifacts" {
+        let (app, diagnostics, reason) = try router.artifactPlan(base: args[1], paths: nil)
+        value = ["app": app, "diagnostics": diagnostics, "reason": reason]
+    } else if args[2] == "--native-preview-plan" {
+        value = try router.nativePreviewPlan(base: args[1])
+    } else {
+        value = try router.plan(base: args[1], macos: args[2] == "--macos-plan")
+    }
     let json = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
     print(String(decoding: json, as: UTF8.self))
 } catch {

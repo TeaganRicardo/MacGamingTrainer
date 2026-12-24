@@ -39,9 +39,18 @@ in [#1836](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1836)
 (scope and queue policy), [#1838](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1838)
 (Swift cache) and [#1839](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1839)
 (portable Linux cases). For [#1770](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1770),
-discovery at `145d25fc` selected 150 unique entrypoints (115 Linux, 35 macOS,
-no overlap). This meets the entrypoint target, not the separate runner-occupancy
-target; queue wait and runs cancelled before execution are not runner occupancy.
+historical discovery at `145d25fc` selected 150 unique entrypoints (115 Linux,
+35 macOS, no overlap). The #2121 F8 audit found 155 (116 Linux, 66 macOS, 27
+shared). Consolidating duplicate Hades II resident and reroll fixture runners
+keeps every prior case in an isolated Lua process. Current discovery has 149
+unique entries (110 Linux, 66 macOS, 27 shared); add the scheduled foreground
+speed preview (one additional independent macOS invocation when selected) for
+**150 total scheduled entrypoints**. Its independent result is separate from
+the required regular Build 2 gate. Verify the current revision with
+`bash Tools/test_platform.sh linux --scope all` and the corresponding `macos`
+command, counting the union plus scheduled tests outside discovery.
+The count alone does not establish the separate runner-occupancy target;
+queue wait and runs cancelled before execution are not runner occupancy.
 
 At handoff, use the **recorded** values, not a checksum computed from the file being checked. From a checkout containing the tested commit, run:
 

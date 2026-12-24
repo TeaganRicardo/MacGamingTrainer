@@ -35,16 +35,48 @@ let selection = environment["MGT_SWIFTPM_MODULES"].map { $0.isEmpty ? [] : $0.co
 // packaging inputs still selects the built-in portable Reference test slice.
 let portableReference = selection == ["reference_fixture"] && environment["MGT_SWIFTPM_SOURCES"] == nil
 let includeReference = (selection == nil && !config.modules.contains("reference_fixture")) || portableReference
-// Dedicated offline contract selection; the colon cannot name a product module.
-let includeHades2PreferenceTests = selection == [":test-hades2-preferences"]
-let includeHadesPreferenceTests = selection == [":test-hades-preferences"]
-let includeDeadCellsPreferenceTests = selection == [":test-deadcells-preferences"]
-let includeDaveOfflineSaveTests = selection == [":test-dave-offline-saves"]
-let includeOfflineSaveProviders = selection == [":test-offline-save-providers"]
+// A module owns its offline test graph as well as its test sources. Read
+// these fragments only for a dedicated test selection; product/pack builds
+// never depend on test declarations in another module.
+struct ModuleTestContracts: Decodable {
+    struct Graph: Decodable {
+        struct Plugin: Decodable { let name: String; let path: String }
+        struct Target: Decodable {
+            enum Kind: String, Decodable { case library, test, executable }
+            let name: String
+            let kind: Kind
+            let path: String
+            let dependencies: [String]
+            let sources: [String]?
+            let linuxNative: Bool?
+            let plugin: String?
+        }
+        let name: String
+        let targets: [Target]
+        let plugins: [Plugin]?
+    }
+    let selections: [Graph]
+}
 let includeMountedCoreSaveFixtures = selection == [":test-mounted-core-save"]
-let preferenceTests = includeHadesPreferenceTests || includeHades2PreferenceTests || includeDeadCellsPreferenceTests
-let offlineModuleTests = preferenceTests || includeDaveOfflineSaveTests || includeOfflineSaveProviders
-    || includeMountedCoreSaveFixtures
+let moduleTestGraph: ModuleTestContracts.Graph?
+if let selection, selection.count == 1, selection[0].hasPrefix(":test:") {
+    let fields = selection[0].split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+    precondition(fields.count == 4, "Expected :test:<module-id>:<graph>")
+    let id = fields[2], name = fields[3]
+    precondition(id.range(of: #"\A[a-z][a-z0-9_]{0,63}\z"#, options: .regularExpression) != nil,
+                 "Invalid test module identifier \(id)")
+    let testModule: Game = try read("Modules/\(id)/module.json")
+    precondition(testModule.id == id)
+    let contracts: ModuleTestContracts = try read("Modules/\(id)/tests/swiftpm-test-contracts.json")
+    let matches = contracts.selections.filter { $0.name == name }
+    precondition(matches.count == 1, "Expected one offline test graph \(id)/\(name)")
+    moduleTestGraph = matches[0]
+} else {
+    moduleTestGraph = nil
+}
+let moduleTestTargets = moduleTestGraph?.targets ?? []
+let preferenceTests = moduleTestTargets.contains { $0.plugin == "PreferenceSources" }
+let offlineModuleTests = moduleTestGraph != nil || includeMountedCoreSaveFixtures
 let ids = portableReference || offlineModuleTests ? [] : (selection ?? config.modules)
 let games: [Game] = try ids.map { id in
     // The packaging wrapper can build any valid standalone module, not only the unified selection.
@@ -71,8 +103,8 @@ var targets: [Target] = !offlineModuleTests || preferenceTests ? [
                       exclude: try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Tools").path)
                         .filter { !["BindingGenerator", "BuildSupport"].contains($0) }
                         + FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Tools/BuildSupport").path)
-                            .filter { !["Manifest.swift", "MetadataJSON.swift", "SupportedBuild.swift", "BuildManifest.swift"].contains($0) }.map { "BuildSupport/" + $0 },
-                      sources: ["BindingGenerator", "BuildSupport/Manifest.swift", "BuildSupport/MetadataJSON.swift",
+                            .filter { !["Manifest.swift", "ModuleManifestContract.swift", "MetadataJSON.swift", "SupportedBuild.swift", "BuildManifest.swift"].contains($0) }.map { "BuildSupport/" + $0 },
+                      sources: ["BindingGenerator", "BuildSupport/Manifest.swift", "BuildSupport/ModuleManifestContract.swift", "BuildSupport/MetadataJSON.swift",
                                 "BuildSupport/SupportedBuild.swift", "BuildSupport/BuildManifest.swift"]),
 ] : []
 if !offlineModuleTests {
@@ -114,26 +146,26 @@ func exclusions(for directory: String, keeping sources: [String], in subpath: St
         return [relative]
     }
 }
-let hostFlags: [SwiftSetting] = [.unsafeFlags(["-strict-concurrency=targeted", "-warnings-as-errors"])]
+let compilerGateFlags: [SwiftSetting] = [.unsafeFlags(["-strict-concurrency=targeted", "-warnings-as-errors"])]
 if buildApp {
-    targets.append(.target(name: "TrainerCore", path: "Sources/Core", sources: inputs?["Sources/Core"], swiftSettings: hostFlags))
+    targets.append(.target(name: "TrainerCore", path: "Sources/Core", sources: inputs?["Sources/Core"], swiftSettings: compilerGateFlags))
     for game in games {
         let directory = "Modules/\(game.id)/\(game.frontend.sourceDirectory)"
         targets.append(.target(name: game.frontend.swiftModule, dependencies: ["TrainerCore"],
                                path: directory, exclude: game.stagedResources, sources: inputs?[directory],
-                               swiftSettings: hostFlags, plugins: bindings))
+                               swiftSettings: compilerGateFlags, plugins: bindings))
     }
     let frontends: [Target.Dependency] = games.map { .target(name: $0.frontend.swiftModule) }
     targets.append(.executableTarget(
         name: "TrainerApp", dependencies: ["TrainerCore"] + frontends,
         path: "Sources", exclude: ["Core", "Backend"], sources: ["App.swift"],
-        swiftSettings: hostFlags,
+        swiftSettings: compilerGateFlags,
         linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI"), .linkedFramework("Carbon")],
         plugins: bindings))
     products.append(.executable(name: "TrainerApp", targets: ["TrainerApp"]))
 } else if !offlineModuleTests {
     let core = "Sources/Core"
-    let portable = ["Runtime/TrainerJSON.swift", "Runtime/BackendWire.swift",
+    let portable = ["Runtime/TrainerJSON.swift", "Runtime/BackendWire.swift", "Runtime/ModuleManifestContract.swift",
                     "Runtime/BackendProcess.swift", "Runtime/TrainerTargetExecutable.swift",
                     "Runtime/TrainerDeferredReadinessGate.swift", "Runtime/TrainerDesiredIntents.swift",
                     "Input/TrainerJSONNumericInput.swift", "Host/TrainerModuleResources.swift",
@@ -151,7 +183,7 @@ if !offlineModuleTests {
     let state = "Sources/Backend/State"
     let stateFiles = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(state).path)
     targets.append(.target(name: "TrainerBackendCore", path: state, exclude: stateFiles.filter { $0 != "BackendFiles.swift" },
-                           sources: ["BackendFiles.swift"], plugins: bindings))
+                           sources: ["BackendFiles.swift"], swiftSettings: compilerGateFlags, plugins: bindings))
 }
 // Each worker has exactly one concrete adapter and one WorkerConfiguration.
 // Shared adapter-dependent sources are supplied by the build tool.
@@ -160,7 +192,8 @@ func worker(_ game: Game, path: String) -> (Product, Target) {
     let name = game.frontend.swiftModule + "Worker"
     return (.executable(name: game.id + "-worker", targets: [name]),
             .executableTarget(name: name, dependencies: ["TrainerBackendCore", .target(name: native)],
-                              path: path + "/worker", sources: inputs?[path + "/worker"], plugins: bindings))
+                              path: path + "/worker", sources: inputs?[path + "/worker"],
+                              swiftSettings: compilerGateFlags, plugins: bindings))
 }
 for game in games {
     let (product, target) = worker(game, path: "Modules/" + game.id)
@@ -187,80 +220,33 @@ if includeReference {
                                path: "tests/SwiftPM", resources: [.copy("Fixtures")]))
 }
 
-if includeHades2PreferenceTests {
-    #if os(macOS)
-    let dependencies: [Target.Dependency] = []
-    #else
-    let dependencies: [Target.Dependency] = [.target(name: native)]
-    #endif
-    targets.append(.testTarget(name: "Hades2PreferenceTests", dependencies: dependencies,
-                               path: "Modules/hades2/tests/SwiftPM", plugins: [.plugin(name: "PreferenceSources")]))
-}
-
-if includeHadesPreferenceTests {
-    let core = "Sources/Core"
-    let coreSources = ["Input/TrainerPercentField.swift", "Cheats/TrainerCheatDefinition.swift", "UI/TrainerSemanticIcon.swift"]
-    targets.append(.target(name: "TrainerCore", path: core,
-                           exclude: try exclusions(for: core, keeping: coreSources), sources: coreSources))
-    let frontend = "Modules/hades/frontend"
-    let sources = ["Sections/HadesWorkbenchPercent.swift", "HadesCheats.swift"]
-    targets.append(.target(name: "HadesPercentFixture", dependencies: ["TrainerCore"],
-                           path: frontend, exclude: try exclusions(for: frontend, keeping: sources), sources: sources))
-    var dependencies: [Target.Dependency] = ["TrainerCore", "HadesPercentFixture"]
-    #if !os(macOS)
-    dependencies.append(.target(name: native))
-    #endif
-    targets.append(.testTarget(name: "HadesPreferenceTests", dependencies: dependencies,
-                               path: "Modules/hades/tests/SwiftPM", plugins: [.plugin(name: "PreferenceSources")]))
-}
-
-if includeDeadCellsPreferenceTests {
-    let core = "Sources/Core"
-    let coreSources = [
-        "Input/TrainerPercentField.swift", "Save/TrainerSaveRequest.swift", "Runtime/TrainerJSON.swift",
-        "Runtime/BackendWire.swift", "Runtime/BackendProcess.swift", "Runtime/BackendClient.swift",
-        "Runtime/TrainerBackendSession.swift", "Host/TrainerTargetOwnership.swift",
-        "Cheats/TrainerCheatDefinition.swift", "UI/TrainerSemanticIcon.swift",
-    ]
-    targets.append(.target(name: "TrainerCore", path: core,
-                           exclude: try exclusions(for: core, keeping: coreSources), sources: coreSources,
-                           plugins: [.plugin(name: "PreferenceSources")]))
-    let frontend = "Modules/deadcells/frontend"
-    let sources = ["Generated/DeadCellsCommand.generated.swift", "DeadCellsCheats.swift", "Sections/DeadCellsWorkbenchPercent.swift"]
-    targets.append(.target(name: "DeadCellsPercentFixture", dependencies: ["TrainerCore"],
-                           path: frontend, exclude: try exclusions(for: frontend, keeping: sources), sources: sources))
-    targets.append(.testTarget(name: "DeadCellsPreferenceTests", dependencies: ["TrainerCore", "DeadCellsPercentFixture"],
-                               path: "Modules/deadcells/tests/SwiftPM", plugins: [.plugin(name: "PreferenceSources")]))
-}
-
-if includeDaveOfflineSaveTests {
-    #if os(macOS)
-    let dependencies: [Target.Dependency] = []
-    #else
-    let dependencies: [Target.Dependency] = [.target(name: native)]
-    #endif
-    targets.append(.plugin(name: "DaveOfflineSaveSources", capability: .buildTool(),
-                           path: "Modules/dave_the_diver/tests/SwiftPMPlugins/OfflineSaveSources"))
-    targets.append(.testTarget(name: "DaveOfflineSaveTests", dependencies: dependencies,
-                               path: "Modules/dave_the_diver/tests/SwiftPM", plugins: [.plugin(name: "DaveOfflineSaveSources")]))
-}
-
-if includeOfflineSaveProviders {
-    #if os(macOS)
-    let dependencies: [Target.Dependency] = []
-    #else
-    let dependencies: [Target.Dependency] = [.target(name: native)]
-    #endif
-    let plugin = "OfflineSaveProviderSources"
-    targets.append(.plugin(name: plugin, capability: .buildTool(),
+// Shared source-staging plugins are generic; module-specific plugins and all
+// game test target identities come from their owning fragment.
+if moduleTestTargets.contains(where: { $0.plugin == "OfflineSaveProviderSources" }) {
+    targets.append(.plugin(name: "OfflineSaveProviderSources", capability: .buildTool(),
                            path: "tests/SwiftPMPlugins/OfflineSaveProviderSources"))
-    for (product, module) in [("HadesOfflineSaveProvider", "hades"),
-                              ("Hades2OfflineSaveProvider", "hades2"),
-                              ("DeadCellsOfflineSaveProvider", "deadcells")] {
-        products.append(.executable(name: product, targets: [product]))
-        targets.append(.executableTarget(name: product, dependencies: dependencies,
-                                         path: "Modules/\(module)/tests/SwiftPMOfflineSave",
-                                         plugins: [.plugin(name: plugin)]))
+}
+for plugin in moduleTestGraph?.plugins ?? [] {
+    targets.append(.plugin(name: plugin.name, capability: .buildTool(), path: plugin.path))
+}
+for fixture in moduleTestTargets {
+    var dependencies: [Target.Dependency] = fixture.dependencies.map { .byName(name: $0) }
+    #if !os(macOS)
+    if fixture.linuxNative == true { dependencies.append(.target(name: native)) }
+    #endif
+    let plugins: [Target.PluginUsage]? = fixture.plugin.map { [.plugin(name: $0)] }
+    switch fixture.kind {
+    case .library:
+        let excluded = try fixture.sources.map { try exclusions(for: fixture.path, keeping: $0) } ?? []
+        targets.append(.target(name: fixture.name, dependencies: dependencies, path: fixture.path,
+                               exclude: excluded, sources: fixture.sources, plugins: plugins))
+    case .test:
+        targets.append(.testTarget(name: fixture.name, dependencies: dependencies,
+                                   path: fixture.path, plugins: plugins))
+    case .executable:
+        products.append(.executable(name: fixture.name, targets: [fixture.name]))
+        targets.append(.executableTarget(name: fixture.name, dependencies: dependencies,
+                                         path: fixture.path, plugins: plugins))
     }
 }
 

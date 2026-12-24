@@ -34,6 +34,7 @@ private struct GraphExecution {
     }
     let swift: String
     let sdk: String
+    let minimumMacOS: String
     let workspace: String
     let packageName: String
     let targets: [Target]
@@ -162,21 +163,6 @@ private func declaration(_ target: GraphExecution.Target, files: [String]) throw
     return common + ", swiftSettings: [.unsafeFlags(\(literals(swift)))]\(linker))"
 }
 
-private func platform(_ swiftc: URL, sdk: String) throws -> String {
-    guard !sdk.isEmpty else { return "" }
-    struct TargetInfo: Decodable {
-        struct Triple: Decodable { let triple: String }
-        let target: Triple
-    }
-    let info = try JSONDecoder().decode(TargetInfo.self, from: run(swiftc, ["-print-target-info"], capture: true))
-    let regex = try NSRegularExpression(pattern: #"apple-macosx([\d.]+)"#)
-    if let version = regex.firstMatch(in: info.target.triple, range: NSRange(info.target.triple.startIndex..., in: info.target.triple)),
-       let range = Range(version.range(at: 1), in: info.target.triple) {
-        return "platforms: [.macOS(\(literal(String(info.target.triple[range]))))], "
-    }
-    return ""
-}
-
 private func build(_ request: GraphExecution) throws {
     let root = URL(fileURLWithPath: request.workspace, isDirectory: true)
     let package = root.appendingPathComponent(request.packageName, isDirectory: true)
@@ -188,7 +174,7 @@ private func build(_ request: GraphExecution) throws {
     let executable = request.targets.filter { $0.kind == "executableTarget" }
     let products = executable.map { ".executable(name: \(literal($0.name)), targets: \(literals([$0.name])))" }
     let productList = request.methods == nil ? "products: [\(products.joined(separator: ", "))], " : ""
-    let mac = try platform(swiftc, sdk: request.sdk)
+    let mac = request.sdk.isEmpty ? "" : "platforms: [.macOS(\(literal(request.minimumMacOS)))], "
     let manifest = "// swift-tools-version: 6.1\nimport PackageDescription\n"
         + "let package = Package(name: \(literal(request.packageName)), \(mac)\(productList)"
         + "targets: [\(declarations.joined(separator: ", "))], swiftLanguageModes: [.v5])\n"
@@ -215,7 +201,13 @@ private func build(_ request: GraphExecution) throws {
     if let diagnostic = request.diagnostic {
         let sdkVerify = sdk.isEmpty ? [] : ["-sdk", request.sdk]
         let verifier = ["-Xfrontend", "-verify"] + (sdk.isEmpty ? [] : ["-Xfrontend", "-verify-ignore-unrelated"])
-        try run(swiftc, sdkVerify + ["-package-name", package.lastPathComponent.lowercased(), "-typecheck"]
+        #if arch(arm64)
+        let architecture = "arm64"
+        #else
+        let architecture = "x86_64"
+        #endif
+        let target = sdk.isEmpty ? [] : ["-target", "\(architecture)-apple-macosx\(request.minimumMacOS)"]
+        try run(swiftc, sdkVerify + target + ["-package-name", package.lastPathComponent.lowercased(), "-typecheck"]
                 + verifier + ["-I", built.appendingPathComponent("Modules").path, diagnostic], cwd: request.workingDirectory)
     }
     for target in executable {
@@ -243,6 +235,7 @@ private struct Recipe: Decodable {
     let sdk: String
     let developerDirectory: String
     let platform: String
+    let minimumMacOS: String
     let packageName: String
     let cache: String
     let cacheEnabled: Bool
@@ -337,12 +330,18 @@ private func fingerprints(_ sources: [GraphExecution.Source]) throws -> [[String
     try sources.map { let (name, content) = try $0.read(); return [name, try digest(content)] }
 }
 
+// Linux has no deployment minimum. Keep its existing graph keys unchanged;
+// macOS cache identity separates every declared deployment floor.
+private func deploymentKey(_ recipe: Recipe) -> [Any] {
+    recipe.minimumMacOS.isEmpty ? [] : [recipe.minimumMacOS]
+}
+
 private func supportKey(_ recipe: Recipe, _ modules: [Recipe.Module], _ flags: [String]) throws -> String {
     let primary: [[Any]] = modules.prefix(1).map { module in
         [module.name, module.dependencies, module.sources.map { URL(fileURLWithPath: $0).lastPathComponent }]
     }
     return try identity([recipe.swift, recipe.developerDirectory, recipe.sdk, recipe.platform, primary,
-                         flags, primary.isEmpty ? recipe.profile : ""], length: 20)
+                         flags, primary.isEmpty ? recipe.profile : ""] + deploymentKey(recipe), length: 20)
 }
 private func runnerName(_ profile: String, slot: Int = 0) throws -> String {
     "TrainerTestHarness" + (try identity([profile, slot], length: 16))
@@ -372,7 +371,7 @@ private func stagePlan(_ recipe: Recipe) throws -> Graph {
         let snapshots: [[Any]] = try targets.map { [$0.name, $0.dependencies, try fingerprints($0.sources)] }
         let sources = try frozenSources(recipe.sources)
         let key = try identity([recipe.swift, recipe.sdk, recipe.developerDirectory, recipe.platform, recipe.profile,
-                                snapshots, try fingerprints(sources), recipe.flags], length: 20)
+                                snapshots, try fingerprints(sources), recipe.flags] + deploymentKey(recipe), length: 20)
         targets.append(GraphExecution.Target(name: "OfflineFixtureTests", dependencies: targets.map(\.name), sources: sources,
                                       flags: [], kind: "testTarget", publishTo: nil))
         return Graph(key: "xctest-" + key, isPrivate: recipe.modules.contains(where: \.isPrivate), targets: targets, testMethods: recipe.methods)
@@ -403,7 +402,7 @@ private func stagePlan(_ recipe: Recipe) throws -> Graph {
                 try targets.map { [$0.name, $0.dependencies, try fingerprints($0.sources), $0.flags] }
             }
             key = "batch-" + (try identity([recipe.profile, recipe.swift, recipe.developerDirectory, recipe.sdk, recipe.platform,
-                                            try inputs(libraries), try inputs(runners)], length: 20))
+                                            try inputs(libraries), try inputs(runners)] + deploymentKey(recipe), length: 20))
         }
         return Graph(key: key, isPrivate: isPrivate, targets: libraries + runners, testMethods: nil)
     default: throw DriverError(message: "Unknown SwiftPM fixture recipe: \(recipe.kind)")
@@ -439,7 +438,8 @@ private func withWorkspace(_ recipe: Recipe, graph: Graph, _ use: (URL) throws -
 private func execute(_ recipe: Recipe) throws {
     let graph = try stagePlan(recipe)
     try withWorkspace(recipe, graph: graph) { root in
-        try build(GraphExecution(swift: recipe.swift, sdk: recipe.sdk, workspace: root.path, packageName: recipe.packageName,
+        try build(GraphExecution(swift: recipe.swift, sdk: recipe.sdk, minimumMacOS: recipe.minimumMacOS,
+                          workspace: root.path, packageName: recipe.packageName,
                           targets: graph.targets, diagnostic: recipe.diagnostic,
                           workingDirectory: recipe.workingDirectory, methods: graph.testMethods))
     }
