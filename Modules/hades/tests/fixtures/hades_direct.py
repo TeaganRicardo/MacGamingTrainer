@@ -250,7 +250,8 @@ def unknown(session, worker):
         session.assert_running()
         pending = held()
         refused = session.connect_once(worker, "retry")
-        assert refused["error"]["code"] == "restart_required" and marker.read_bytes() == pending, refused
+        assert refused["error"]["code"] == "outcome_unknown" and refused["error"]["earlierAction"], refused
+        assert marker.read_bytes() == pending
 
     with session:
         (root / "hang").touch()
@@ -384,7 +385,8 @@ def journey(session, binary, report, reads):
         pending = marker.read_bytes()
         assert json.loads(pending).get("outcome", "unknown") == "unknown"
     refused = session.connect_once(binary, "retry")
-    assert refused["error"]["code"] == "restart_required" and marker.read_bytes() == pending
+    assert refused["error"]["code"] == "outcome_unknown" and refused["error"]["earlierAction"], refused
+    assert marker.read_bytes() == pending
     (root / "done").touch()
     assert line() == f"clock {reads + 15}"
     assert line() == f"done {reads + 17}" and session.peer.wait(5) == 0
