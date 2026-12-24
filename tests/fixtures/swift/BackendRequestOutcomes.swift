@@ -99,17 +99,18 @@ for descriptor in descriptors {
                 session.send("unsent", operation: "ignored", started: { preconditionFailure("unexpected dispatch") })
             }
             wait { done != nil }
-            if command == "hello" {
+            if command == "initial" {
                 let log = sink.exportSnapshot().logs["backend.log"]!
                 precondition(log.contains(" BACKEND RequestOutcome "), "missing outcome before shutdown")
             }
-            precondition(done == ["hello", "status", "retired"].contains(command))
+            precondition(done == ["initial", "status", "retired"].contains(command))
         }
         session.stop()
         wait { !session.isStarted }
         session.flushDiagnostics()
     }
-    try run(["hello", "refuse", "status", "uncertain", "retired", "missing"])
+    // This real first business request runs only after the private hello.
+    try run(["initial", "refuse", "status", "uncertain", "retired", "missing"])
     try run(["mismatch"])
     let exported = sink.exportSnapshot().logs
     for name in ["host.log", "backend.log"] {

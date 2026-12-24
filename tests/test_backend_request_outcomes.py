@@ -52,11 +52,18 @@ with tempfile.TemporaryDirectory(prefix="mgt-request-outcomes-") as tmp:
             bundle, = (directory / "sessions").iterdir()
             host_log = (bundle / "host.log").read_text()
             backend = (bundle / "backend.log").read_text()
-            ids = dict(re.findall(r"request (\w+) · ([A-F0-9-]+)", host_log))
+            wire_requests = re.findall(r"request (\w+) · ([A-F0-9-]+)", host_log)
+            # The two process lifetimes each verify a private hello, which
+            # appears in transport diagnostics but isn't a business outcome.
+            greetings = [request_id for command, request_id in wire_requests if command == "hello"]
+            assert len(greetings) == 2 and len(set(greetings)) == 2, host_log
+            business = [(command, request_id) for command, request_id in wire_requests if command != "hello"]
+            ids = dict(business)
+            assert len(ids) == len(business), host_log
             assert re.search(r"queued unsent · [A-F0-9-]+", host_log), host_log
             # A failure records its command and code, so a session log says
             # which request failed and why without quoting the worker's text.
-            expected = {"hello": ("success", None), "refuse": ("error", "fixture_refused"),
+            expected = {"initial": ("success", None), "refuse": ("error", "fixture_refused"),
                         "status": ("success", None), "uncertain": ("unknown", "unrecognized"),
                         "missing": ("unknown", "backend_timeout"), "mismatch": ("unknown", "protocol_mismatch")}
 
@@ -71,5 +78,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-request-outcomes-") as tmp:
             assert records == [record(name, *result) for name, result in expected.items()]
             assert all(backend.count(item["request_id"]) == 1 for item in records)
             unscoped = (directory / "trainer-host.log").read_text()
-            assert outcomes(unscoped) == [record("retired", "success")]
+            unscoped_records = outcomes(unscoped)
+            assert unscoped_records == [record("retired", "success")]
+            assert set(greetings).isdisjoint(item["request_id"] for item in records + unscoped_records)
             assert "PRIVATE-" not in backend + unscoped + host_log
