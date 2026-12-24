@@ -8,7 +8,7 @@ final class FakeRoute: DeadCellsLiveRoute {
 
     private func exchange(_ object: [String: Any]) -> [String: Any] {
         if fenced {
-            return ["failure": ["code": "restart_required", "presentation": "deadcells.live.unknownOutcome"]]
+            return ["failure": ["code": "outcome_unknown", "presentation": "deadcells.live.unknownOutcome"]]
         }
         let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         print(String(decoding: data, as: UTF8.self))
@@ -22,9 +22,9 @@ final class FakeRoute: DeadCellsLiveRoute {
         return WorkerFailure(raw["code"] as! String, raw["presentation"] as! String)
     }
 
-    func observe() throws -> DeadCellsLiveRead {
+    func observe(attaching: Bool) throws -> DeadCellsLiveRead {
         sequence += 1
-        let reply = exchange(["call": "observe", "sequence": Int(sequence)])
+        let reply = exchange(["call": "observe", "sequence": Int(sequence), "attaching": attaching])
         if let failure = failure(reply) { throw failure }
         if let phase = reply["phase"] as? String {
             return phase == "waiting" ? .waiting(pid: pid) : .stopped
@@ -83,7 +83,7 @@ final class FakeRoute: DeadCellsLiveRoute {
         }
     }
 
-    func launch() throws {}
+    func launch() throws { _ = exchange(["call": "launch"]) }
 
     func close() {}
 }

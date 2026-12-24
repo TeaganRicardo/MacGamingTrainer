@@ -59,11 +59,12 @@ for name in save_editor:
     assert not row["requiresTrustedTarget"] and not row["requiresTargetOwnership"] and not row["supportsOfflineIntent"]
     assert row["timeoutSeconds"] == {"save_editor_open": 35, "save_editor_close": 10}.get(name, 30), name
 
-# Polling and launch have distinct admission flags and budgets; edits must never be offline intents.
+# Only a trusted command may reach the game: a lost reply to any other raises no restart lock.
+# live_observe and live_launch never connect. Edits must never be offline intents.
 for name, row in commands.items():
     if name.startswith("live_"):
         assert not row["supportsOfflineIntent"]
-        assert row["requiresTrustedTarget"] == (name not in {"live_state", "live_launch"}), name
+        assert row["requiresTrustedTarget"] == (name not in {"live_observe", "live_launch"}), name
         assert row["requiresTargetOwnership"] == (name == "live_launch"), name
         assert row["timeoutSeconds"] == {"live_launch": 35, "live_state": 120}.get(name, 15), name
 assert not commands["status"]["requiresTrustedTarget"]

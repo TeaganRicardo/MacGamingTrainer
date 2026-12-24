@@ -189,6 +189,14 @@ class Session:
         assert not row["ok"] and row["error"]["code"] == code, row
         return row
 
+    def earlier_unknown(self, worker, command, **params):
+        """Refused without sending anything, because an earlier command is unresolved. Only this code makes the Host
+        lock the game, also when the record is from before the App restarted."""
+        before = self.marker.read_bytes()
+        refused = self.failure(worker, command, "outcome_unknown", **params)["error"]
+        assert refused["presentation"] == "deadcells.live.unknownOutcome" and refused["earlierAction"] is True, refused
+        assert self.marker.read_bytes() == before
+
     def pending(self, method):
         record = json.loads(self.marker.read_bytes())
         assert record["pid"] == self.peer.pid and record["method"] == method, record
@@ -269,8 +277,15 @@ def check_worker_live(live, pid, *, money=None, run=12, gameTimeS=321.25, stopGa
 
 
 def refusals(session, worker):
-    """A definite refusal releases the game without a mailbox; only a missed frame is tried again."""
+    """Only a trusted read connects. A definite refusal releases the game without a mailbox; only a missed frame is
+    tried again."""
     with session.start(worker) as first:
+        # Losing a launch or observe reply raises no restart lock, so neither may touch the game.
+        # The game runs, so a launch opens nothing.
+        for command, params in (("live_launch", {}), ("live_observe", {}), ("live_state", {"readOnly": True})):
+            apart = session.request(first, command, **params)
+            assert apart["ok"] and apart["result"]["live"] == {"phase": "stopped", "rows": []}, apart
+            assert not session.traced() and not session.marker.exists()
         session.touch("refuse")
         refused = session.failure(first, "live_state", "incompatible")
         assert refused["error"]["presentation"] == "deadcells.live.unsupportedBuild", refused
@@ -430,13 +445,19 @@ def journey(session, worker, report):
         pending = session.pending("status")
         session.remove("garble")
         # Never replayed, and nothing else is sent to this process.
-        session.failure(warm, "live_state", "restart_required")
-        assert session.marker.read_bytes() == pending
+        session.earlier_unknown(warm, "live_state")
     with session.start(worker) as later:
-        session.failure(later, "live_state", "restart_required")
+        for command, params in (("live_state", {}), ("live_state", {"readOnly": True}), ("live_observe", {}),
+                                ("live_launch", {})):
+            session.earlier_unknown(later, command, **params)
         # A fresh worker has observed no run yet; the write refuses before any packet.
         session.failure(later, "live_set", "runtime_not_ready", field="money", value=1)
         assert session.marker.read_bytes() == pending
+        # A record whose result is known still refuses this process, but is not reported as unknown.
+        known = dict(json.loads(pending), schemaVersion=2, outcome="confirmed",
+                     receipt=dict(method="status", ackSequence=22, runId=13))
+        session.marker.write_text(json.dumps(known))
+        session.failure(later, "live_state", "restart_required")
     session.touch("done")
     assert line() == "done 22 50" and session.peer.wait(5) == 0
     session.remove("refuse", "newrun", "done")
@@ -525,7 +546,7 @@ def live_test(session, worker, report):
     session.remove("garble")
     code, rows = test("--direct-live-test=gold:1")
     assert code == 2 and [row["step"] for row in rows] == ["status"], (code, rows)
-    assert rows[0]["error"]["code"] == "restart_required", rows
+    assert rows[0]["error"]["code"] == "outcome_unknown", rows
     assert session.marker.read_bytes() == pending
     session.assert_running()
 
@@ -554,10 +575,9 @@ def unknown(session, worker):
                 session.failure(worker_process, "live_set", "outcome_unknown", field=field, value=value)
                 assert session.line() == "delivered 2"
             session.assert_running()
-            pending = session.pending(method)
+            session.pending(method)
             session.remove(mode)
-            session.failure(worker_process, "live_state", "restart_required")
-            assert session.marker.read_bytes() == pending
+            session.earlier_unknown(worker_process, "live_state")
     with session, session.start(worker) as restarted:
         session.read(restarted, money=606)
         assert session.line() == "bootstrapped"
