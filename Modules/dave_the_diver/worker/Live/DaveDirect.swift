@@ -11,8 +11,8 @@ final class DaveDirect {
     enum State: String { case absent, unsupported, incompatible, verified, ready, restart }
     enum PreparationState: String { case missing, stock, prepared, repair, conflict }
 
-    /// The game never started this packet: a loading game answers nothing for
-    /// a while. Core withdrew it, so nothing is unknown and the lease stays good.
+    /// Core proved this packet never ran (no publication or verified cancellation).
+    /// The reservation can be withdrawn; a lost/refused lease must still close.
     struct NotStarted: Error { let targetLost: Bool }
 
     private let probe: BackendTargetProbe
@@ -289,7 +289,7 @@ final class DaveDirect {
 
     func exchange<Result>(_ frame: [UInt8], decode: ([UInt32]) throws -> Result) throws -> Result {
         #if canImport(Darwin)
-        guard let mailbox else { throw DaveLive.unavailable }
+        guard let mailbox else { throw NotStarted(targetLost: true) }
         let reply: MailboxCommandReply
         do {
             reply = try mailbox.execute(
@@ -298,6 +298,13 @@ final class DaveDirect {
             )
         } catch MailboxFailure.notStarted(let targetLost) {
             throw NotStarted(targetLost: targetLost)
+        } catch MailboxFailure.notSent, MailboxFailure.rejected {
+            // execute rejected publication before submitting this packet.
+            // Discard the unusable lease but do not fence a new action as unknown.
+            throw NotStarted(targetLost: true)
+        } catch MailboxFailure.invalidRequest {
+            // Validation happened before publication; the lease is still usable.
+            throw NotStarted(targetLost: false)
         } catch MailboxFailure.restartRequired {
             // Nothing was sent: the game still keeps a lost worker's receipt.
             throw DaveLive.earlierUnknown
