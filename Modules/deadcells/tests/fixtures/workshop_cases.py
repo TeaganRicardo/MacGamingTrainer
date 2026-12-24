@@ -286,7 +286,9 @@ def check_workshop_percent(root, invoke):
     assert edit(full, {"normalScrolls": "2", "health": "125%"}, toggles={"openFountains": True}) == {
         "changes": {"normalScrolls": 2, "health": 1.25, "openFountains": True},
     }
-    assert edit(full, {"normalScrolls": "2%"}) == {"invalidDraft": True}
+    assert edit(full, {"normalScrolls": " ２ "}) == {"changes": {"normalScrolls": 2}}
+    for invalid in ("2%", "2.0", "1e0", "-1", "６", "inf"):
+        assert edit(full, {"normalScrolls": invalid}) == {"invalidDraft": True}, invalid
 
     before = 9223372036854775809
     source = asset("percent-operands", [
