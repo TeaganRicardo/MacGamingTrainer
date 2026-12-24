@@ -7,11 +7,9 @@ packaged library stands in for CommandMailbox.c on Core's real rendezvous."""
 import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 import plistlib
 import shutil
-import signal
 import struct
 import subprocess
 import sys
@@ -24,7 +22,7 @@ ROOT = MODULE.parents[1]
 FIXTURES = Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(FIXTURES)]
 from macho_uuid import CPU_TYPE_X86_64, macho_slice_uuid  # noqa: E402
-from macos_fixture_policy import read_fixture_line  # noqa: E402
+from direct_peer_session import OwnedDirectSession, send_direct_request, read_direct_reply  # noqa: E402
 from offline_contract import translations_mo  # noqa: E402
 
 RESOURCES = ("workshop/rules.json", "editor/labels.json", "editor/settings_fields.json",
@@ -124,57 +122,16 @@ def prepare(root):
     return binary
 
 
-class Session:
-    """One owned Intel process and the workers that reach it."""
-
+class Session(OwnedDirectSession):
     def __init__(self, root, target):
-        self.root, self.target = root, target
-        self.env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root), TMPDIR=str(root),
-                        MGT_MAILBOX_RENDEZVOUS_DIR=str(root), MGT_JSONL_SESSION_V1=str(root))
-        (root / "session.json").write_text(json.dumps({"hostPID": os.getpid(), "version": 1, "inlineBytes": 1048576}))
-        self.marker = root / "Library/Application Support/MacGamingTrainer/deadcells/direct-request.json"
+        super().__init__(root, target, "deadcells", "direct-request.json", peer_description="Dead Cells Intel peer")
         self.requests = 0
-
-    def __enter__(self):
-        self.peer = subprocess.Popen([self.target], stdout=subprocess.PIPE, cwd=self.root, env=self.env, bufsize=0)
-        assert self.line() == "started"
-        return self
-
-    def __exit__(self, *_):
-        # While attached, the process is debugserver's child, and Popen would take it for exited.
-        if self.peer.returncode is None:
-            os.kill(self.peer.pid, signal.SIGKILL)
-        self.peer.wait()
-        self.peer.stdout.close()
-
-    def line(self):
-        return read_fixture_line(self.peer.stdout, deadline=time.monotonic() + 5, description="Dead Cells Intel peer")
-
-    def traced(self):
-        state = subprocess.run(["ps", "-o", "stat=", "-p", str(self.peer.pid)], capture_output=True, text=True)
-        return "X" in state.stdout
-
-    def assert_running(self):
-        """The game was let go and its threads make progress again."""
-        assert not self.traced() and self.peer.poll() is None
-        beat = self.root / "beat"
-        before = beat.stat().st_mtime_ns
-        deadline = time.monotonic() + 10
-        while beat.stat().st_mtime_ns <= before:
-            assert time.monotonic() < deadline, "the released process does not run"
-            time.sleep(0.005)
-
-    def start(self, binary):
-        return subprocess.Popen([binary, self.root / "module.json", "--game", "deadcells"], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, cwd=self.root, env=self.env, bufsize=0)
 
     def request(self, worker, command, **params):
         self.requests += 1
         name = f"{command}-{self.requests}"
-        worker.stdin.write(json.dumps(dict(command=command, id=name, params=params)).encode() + b"\n")
-        row = json.loads(worker.stdout.readline())
-        assert row["id"] == name, row
-        return row
+        send_direct_request(worker, dict(command=command, id=name, params=params))
+        return read_direct_reply(worker, name)
 
     def read(self, worker, *, money=None, run=12, **values):
         """A status read that reached the game; only observed values are shown."""

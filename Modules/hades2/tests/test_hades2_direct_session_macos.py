@@ -33,6 +33,8 @@ from swiftpm_worker_build import build_swiftpm_worker  # noqa: E402
 from build_module_native import build_process_time_warp  # noqa: E402
 from macho_uuid import MH_DYLIB, macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
+from direct_peer_session import (direct_session_environment, start_direct_worker,
+                                 send_direct_request, read_direct_reply)  # noqa: E402
 
 MH_EXECUTE = 2
 EXPECTED_APP_UPDATE_PROLOGUE = "eb2bb86de923016dfc6f02a9fa6703a9"
@@ -315,24 +317,8 @@ class WorkerClient:
         self.ipc_dir.mkdir(parents=True, exist_ok=True)
         self.rdv_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.rdv_dir, 0o700)
-        (self.ipc_dir / "session.json").write_text(
-            json.dumps({"version": 1, "inlineBytes": 65536, "hostPID": os.getpid()}),
-            encoding="utf-8",
-        )
-        env = dict(
-            os.environ,
-            HOME=str(self.home),
-            MGT_JSONL_SESSION_V1=str(self.ipc_dir),
-            MGT_MAILBOX_RENDEZVOUS_DIR=str(self.rdv_dir),
-        )
-        self.proc = subprocess.Popen(
-            [str(self.worker), str(self.manifest), "--game", "hades2"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=env,
-            bufsize=0,
-        )
+        env = direct_session_environment(self.home, self.ipc_dir, self.rdv_dir, inline_bytes=65536)
+        self.proc = start_direct_worker(self.worker, self.manifest, "hades2", env=env, capture_stderr=True)
         hello, _ = self.call("hello")
         assert hello.get("ok") is True and hello["result"]["game"]["id"] == "hades2", hello
         assert hello["moduleProtocolVersion"] == json.loads((MODULE / "module.json").read_text())["protocolVersion"], hello
@@ -352,21 +338,11 @@ class WorkerClient:
         request: dict[str, Any] = {"id": req_id, "command": command, "params": params or {}}
         if host_seconds is not None:  # When the Host stops waiting, on BackendRequestDeadline's clock.
             request["deadline"] = time.clock_gettime_ns(time.CLOCK_UPTIME_RAW) + int(host_seconds * 1e9)
-        payload = json.dumps(request).encode("utf-8") + b"\n"
         started = time.monotonic()
-        self.proc.stdin.write(payload)
-        self.proc.stdin.flush()
-        raw = read_fixture_line(
-            self.proc.stdout,
-            deadline=time.monotonic() + timeout,
-            description=f"reply for {command}",
-        )
+        send_direct_request(self.proc, request, flush=True)
+        row = read_direct_reply(self.proc, req_id, timeout=timeout,
+                                description=f"reply for {command}", legacy_file_reply=True)
         elapsed_ms = (time.monotonic() - started) * 1000.0
-        row = json.loads(raw)
-        if row.get("type") == "file":
-            ref = Path(row["path"])
-            row = json.loads(ref.read_text(encoding="utf-8"))
-        assert row.get("id") == req_id, row
         return row, elapsed_ms
 
     def __exit__(self, *_args: object) -> None:
