@@ -30,6 +30,15 @@ func verifyRetainedHostPages() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+    // Metric card suffixes use the Host locale, including live language changes.
+    check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/秒", "Chinese rate unit must be localized")
+    check(TrainerStatMetricUnit.seconds.suffix(using: localization) == "秒", "Chinese duration unit changed")
+    localization.language = .en
+    check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/s", "English rate unit changed")
+    check(TrainerStatMetricUnit.seconds.suffix(using: localization) == "s", "English duration unit changed")
+    check(TrainerStatMetricUnit.count.suffix(using: localization).isEmpty, "Count must remain unitless")
+    check(TrainerStatMetricUnit.capacity(42).suffix(using: localization) == "/ 42", "Capacity formatting changed")
+    localization.language = .zhCN
     let alpha = TrainerGameContext<ProbeModule<AlphaPageProbe>>(
         session: TrainerBackendSession(bundledFor: ProbeModule<AlphaPageProbe>.descriptor))
     let beta = TrainerGameContext<ProbeModule<BetaPageProbe>>(
