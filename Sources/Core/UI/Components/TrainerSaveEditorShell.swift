@@ -147,9 +147,10 @@ package struct TrainerSaveEditorDocumentBar: View {
     }
 
     /// A sticky target may instead live next to Apply in the shared review header.
+    /// The optional accessibility identifier belongs to the native refresh button.
     package init(source: TrainerSaveEditorDocumentPicker, sourceRefreshTitle: String,
                  sourceEnabled: Bool, onRefreshSources: @escaping () -> Void,
-                 sourceRefreshIdentifier: String? = nil,
+                 accessibilityIdentifier sourceRefreshIdentifier: String? = nil,
                  target: TrainerSaveEditorDocumentPicker? = nil) {
         self.source = source
         self.sourceRefreshTitle = sourceRefreshTitle

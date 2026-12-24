@@ -171,7 +171,7 @@ struct HadesSaveEditorView: View {
                           accessibilityIdentifier: "hades.saveEditor.source"),
             sourceRefreshTitle: text("host.saveEditor.refreshFiles"), sourceEnabled: !model.busy,
             onRefreshSources: { model.refreshInventory() },
-            sourceRefreshIdentifier: "hades.saveEditor.source.refreshFiles"
+            accessibilityIdentifier: "hades.saveEditor.source.refreshFiles"
         )
     }
 
