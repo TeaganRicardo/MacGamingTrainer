@@ -87,16 +87,15 @@ The ordinary command uses the cached SwiftPM product; `--direct` explicitly uses
 ## Repository guide
 
 - `Sources/Core/` — shared Host, runtime, input, UI, and optional Save infrastructure.
-- `Modules/hades/frontend/` — Hades frontend and game-owned state/presentation.
-- `Modules/hades2/frontend/` — Hades II frontend and game-owned presentation/state.
+- `Modules/<id>/frontend/` — game-owned state and presentation for `hades`, `hades2`, `deadcells`, and `dave_the_diver`.
 - `Sources/Backend/` — shared Swift worker, persistence, Save, and Direct infrastructure.
 - `Native/CommandMailbox/` — shared native mailbox contract.
 - `Modules/hades/runtime/` and `Modules/hades2/runtime/` — module-owned scripts and symbol data mapped to their packaged destinations by each manifest.
-- `Modules/hades/worker/` — Hades Swift session, live controls and Save Editor.
-- `Modules/hades2/worker/` — Hades II Swift session, Direct attach, live controls, Time Warp, and Save Editor.
+- `Modules/<id>/worker/` — each module’s Swift Worker, live controls, and Save capabilities.
+- `Modules/<id>/native/` — module-owned native libraries declared by its manifest.
 - `ContractFixtures/reference_module/` — Swift starter template and executable offline module contract.
-- `Modules/hades/evidence/`, `Modules/hades2/evidence/` — each game's research, coverage data, incident records and supported-build evidence.
-- `Modules/hades2/tools/` — Hades II catalog and code generators.
+- `Modules/<id>/evidence/` — each game’s research, coverage data, incident records and supported-build evidence.
+- `Modules/<id>/tools/` — module-owned tools, including catalog and code generators where applicable.
 - `Tools/` and `tests/` — build, validation, and executable contracts.
 - `docs/` — shared platform standards, the supported-build runbook and Core references.
 

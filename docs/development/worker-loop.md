@@ -2,7 +2,7 @@
 
 [Tracking issue #1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) · [migration #1360](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1360)
 
-**Historical #1393 result:** the Reference module fit the local edit and offline case targets at the measured revision. The hosted Core job took longer with the extra coverage. This is not a post-cleanup baseline or a CI deadline. See the [cleanup status and hosted receipts](../reference/core/backend-test-inventory.md#phase-53-closeout-1729) for the current layout.
+**Historical #1393 result:** the Reference module fit the local edit and offline case targets at the measured revision. The hosted Core job took longer with the extra coverage. This is not a post-cleanup baseline or a CI deadline. See the [migration inventory and hosted receipts](../reference/core/backend-test-inventory.md#phase-53-closeout-1729) for the historical cleanup evidence and [the repository guide](../../README.md#repository-guide) for the current layout.
 
 ## Current native build entries (#2132)
 
@@ -72,10 +72,10 @@ superseded #1770’s local Mac routing: routine CI is GitHub-hosted only.
 See the [December 20 occupancy ledger](ci-occupancy-ledger-2026-12-20.md) for
 assigned runner time, matched full routes and queue time.
 
-The final #1729 baseline needs the same clean, no-change, module-edit,
-shared-edit and ready-worker workloads on one post-#1728 revision. Compare
-successful equivalent shards separately; queue time, skipped jobs and
-cancelled attempts are not successful test durations.
+The December 19 measurement plan called for the same clean, no-change,
+module-edit, shared-edit and ready-worker workloads on one post-#1728 revision.
+#1729 and #1728 have since closed. Keep successful equivalent shards separate;
+queue time, skipped jobs and cancelled attempts are not successful test durations.
 
 ## Product archive comparison (#1744)
 
@@ -155,8 +155,9 @@ requires the SwiftPM build phase and strictly verifies fresh extractions with a
 Worker hello/exit check for the unified App and every planned diagnostic. A
 `build.sh` pull request plans all four diagnostics with the unified App.
 [Issue #1744](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1744)
-remains open for remaining custom compiler/test paths. This comparison does
-not establish CI time savings.
+has closed. The remaining duplicate development-build paths are tracked in
+[#2132](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2132).
+This comparison does not establish CI time savings.
 
 ## Reproduce the offline run
 

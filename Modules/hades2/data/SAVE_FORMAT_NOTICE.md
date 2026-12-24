@@ -1,6 +1,6 @@
 # Hades save-format attribution
 
-The SGB1/LZ4/luabins format implementation in `save_document.py` was developed from format information and implementation evidence published by **Hades-SavesExtractor** by Uladzislau Nikalayevich (TheNormalnij). This attribution also covers the raw LZ4 encoder and decoder extracted into `Backend/core/lz4_block.py` and shared by the Hades I and Hades II save codecs. The copyright, permission and warranty notices below apply to that shared primitive.
+The SGB1/LZ4/luabins save-format work in `worker/Hades2SaveDocument.swift` draws on format information and implementation evidence published by **Hades-SavesExtractor** by Uladzislau Nikalayevich (TheNormalnij). This attribution includes the earlier raw LZ4 implementation, now replaced by the module’s Swift codec using Apple’s Compression framework. The copyright, permission and warranty notices below are retained for this work.
 
 Source: `https://github.com/TheNormalnij/Hades-SavesExtractor`
 

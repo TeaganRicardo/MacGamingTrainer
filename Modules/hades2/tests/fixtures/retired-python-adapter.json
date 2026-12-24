@@ -1,7 +1,0 @@
-{
-  "backend": {
-    "adapter": "games.hades2.adapter:Hades2Adapter",
-    "sourceDirectory": "backend"
-  },
-  "saveProvider": "games.hades2.save_provider:Hades2SaveProvider"
-}

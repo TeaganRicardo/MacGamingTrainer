@@ -101,12 +101,8 @@ expected and observed values. Expected refusals count as a match, not a CLI erro
   The [Linux Core recovery test](../../tests/test_reference_recovery_replay.py)
   added in [#1870](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1870)
   runs the same replay and checks the persisted journal and target file bytes.
-- The Hades II replay still uses the retained Python router and adapter
-  against the shipped resident in a local Lua pipe. It is a test-only
-  [migration holdout](../reference/core/backend-test-inventory.md#phase-53-closeout-1729),
-  not a second product worker. Synthetic engine changes drive the Crossroads, first room,
-  boon picker, Trait Tray, death, slot change and exit. The fixture records
-  the tray close and the single edit in order. No runtime discovery, game,
-  installed text, existing saves or captured Host replies are used.
+The former Hades II Python replay was retired with the legacy backend. Its
+[migration history](../reference/core/backend-test-inventory.md#phase-53-closeout-1729)
+is separate from the current Reference recovery scenario.
 
-Neither scenario exercises the native transport, App rendering or a real game.
+This scenario does not exercise the native transport, App rendering or a real game.

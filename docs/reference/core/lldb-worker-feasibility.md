@@ -1,6 +1,6 @@
 # Isolated LLDB worker: attach-only pilot (#1369)
 
-> **Historical record:** The Python/LLDB worker pilot scripts referenced below (`Tools/bundled_lldb_runtime.py`, `Tools/native_lldb_candidate.py`, `tests/fixtures/lldb_worker/{baseline,measure,survival}.py`, and `Modules/hades2/tests/fixtures/speed_worker.py`) have been retired and removed (#1728 / #1944 / #1946).
+> **Historical record:** The Python/LLDB worker pilot scripts referenced below (`Tools/bundled_lldb_runtime.py`, `Tools/native_lldb_candidate.py`, `tests/fixtures/lldb_worker/{baseline,measure,survival}.py`, and `Modules/hades2/tests/fixtures/speed_worker.py`) have been retired and removed (#1728 / #1944 / #1946). The remaining obsolete C++ sidecar, fixtures and CMake toolchain were subsequently removed (#2121, F2). The reproduction commands are historical and refer to [the recorded checkout](https://github.com/TeaganRicardo/MacGamingTrainer/tree/01d781bf589d1fc9a7b8df81bb32231f38a47cf1).
 
 **Decision:** use a separate Python-disabled build of the optimized LLDB for
 native debugger work. Keep both shipping bindings until consumer parity.
@@ -315,7 +315,7 @@ product default or deployment target changes in this slice.
 
 ## Retain one checked pilot for comparison (#1486)
 
-The [source lock](../../../Tools/native_lldb_sources.json) names upstream release
+The [source lock](../../../Modules/hades/evidence/1263-rosetta-cache/native_lldb_sources.json) names upstream release
 assets, their published SHA-256 values, the two patch files and the exact
 notices from those archives. Obtain the four **release assets**, not GitHub's
 automatic source snapshots. Keep their basenames in `$ARCHIVES`. No tool

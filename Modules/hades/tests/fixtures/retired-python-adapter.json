@@ -1,6 +1,0 @@
-{
-  "backend": {
-    "adapter": "games.hades.adapter:HadesAdapter",
-    "sourceDirectory": "backend"
-  }
-}

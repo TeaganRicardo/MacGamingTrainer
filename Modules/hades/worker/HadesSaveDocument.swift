@@ -2,6 +2,7 @@ import Compression
 import Foundation
 import zlib
 
+// SGB1 / raw LZ4 / luabins format credit: see data/SAVE_FORMAT_NOTICE.md.
 private func invalidSave(_ reason: String, key: String = "invalidFormat") -> SaveFailure {
     SaveFailure("save_editor_invalid", "hades.saveEditor.error." + key, reason)
 }
