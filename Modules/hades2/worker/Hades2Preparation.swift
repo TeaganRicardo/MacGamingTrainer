@@ -24,6 +24,11 @@ struct Hades2Preparation {
     private let supportedOriginalSHA256: String
     private let launcher: Launcher
 
+    private static let newerRecord = WorkerFailure(
+        "newer_format",
+        "hades2.error.newerBackupRecord",
+        diagnostic: "A signature backup record uses a newer format. No files were changed."
+    )
     private static let commandTimeoutSeconds: TimeInterval = 30
     private static let launchTimeoutSeconds: TimeInterval = 10
 
@@ -85,7 +90,8 @@ struct Hades2Preparation {
         let evidence = try scan.inspect(install)
         let current = try sha256(of: install.executable)
 
-        for (root, var record) in records(in: backupParent, game: install.bundle) {
+        let records = records(in: backupParent, game: install.bundle)
+        for (root, var record) in records.readable {
             guard preparedHashes(in: record).contains(current) else { continue }
             let original = try verifyBackup(root: root, record: record)
             let existing = try entitlements(of: install.executable)
@@ -133,6 +139,10 @@ struct Hades2Preparation {
                 "manifest": record,
             ]
         }
+
+        // Only the supported original is known to be untouched. The newer
+        // record may describe any other file, which is then not an original.
+        if records.newer, current != supportedOriginalSHA256 { throw Self.newerRecord }
 
         if try entitlements(of: install.executable)["com.apple.security.get-task-allow"] as? Bool == true {
             throw WorkerFailure(
@@ -196,7 +206,8 @@ struct Hades2Preparation {
         _ = try scan.inspect(install)
         let current = try sha256(of: install.executable)
 
-        for (root, var record) in records(in: backupParent, game: install.bundle) {
+        let records = records(in: backupParent, game: install.bundle)
+        for (root, var record) in records.readable {
             if record["original_sha256"] as? String == current {
                 return ["restored": true, "already_restored": true]
             }
@@ -221,6 +232,7 @@ struct Hades2Preparation {
             ]
         }
 
+        if records.newer { throw Self.newerRecord }
         throw WorkerFailure(
             "invalid_request",
             "hades2.error.noOriginalBackup",
@@ -248,6 +260,7 @@ struct Hades2Preparation {
         let warnings: [String] = evidence.verified ? [] : [warningKey]
         let warningArguments: [String: [String]] = evidence.verified ? [:] : [warningKey: warningArgs]
         return [
+            "schemaVersion": 1,
             "version": evidence.rawVersion ?? NSNull(),
             "steam_build": evidence.build as Any? ?? NSNull(),
             "uuid": evidence.uuid,
@@ -300,22 +313,30 @@ struct Hades2Preparation {
         return plist
     }
 
-    private func records(in backupParent: URL, game: URL) -> [(URL, Object)] {
+    /// The records of this game that this version can read, newest first, and
+    /// whether there is one that it cannot.
+    private func records(in backupParent: URL, game: URL) -> (readable: [(URL, Object)], newer: Bool) {
         guard let entries = try? FileManager.default.contentsOfDirectory(
             at: backupParent, includingPropertiesForKeys: nil, options: []
-        ) else { return [] }
+        ) else { return ([], false) }
         let sorted = entries
             .filter { $0.lastPathComponent.hasPrefix("signature-") }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         var matched: [(URL, Object)] = []
+        var newer = false
         for root in sorted {
             guard let data = try? Data(contentsOf: root.appendingPathComponent("manifest.json")),
-                  let record = try? BackendFiles.json(data),
-                  record["game"] as? String == game.path
+                  let record = try? BackendFiles.json(data)
             else { continue }
-            matched.append((root, record))
+            let path = record["game"] as? String
+            // Records from before the field existed are version 1.
+            guard (try? BackendFiles.schemaVersion(record, missing: 1)) == 1 else {
+                newer = newer || path == nil || path == game.path
+                continue
+            }
+            if path == game.path { matched.append((root, record)) }
         }
-        return matched
+        return (matched, newer)
     }
 
     private func preparedHashes(in record: Object) -> Set<String> {
