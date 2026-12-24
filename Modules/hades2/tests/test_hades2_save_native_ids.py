@@ -12,6 +12,10 @@ GENERATOR = MODULE / "tools/generate_hades2_save_ids.py"
 for family in ("Resources", "History", "Arcana", "Equipment", "Relationships", "Narrative"):
     generated = subprocess.check_output([sys.executable, "-I", "-S", GENERATOR, f"--swift-{family.lower()}"])
     assert generated == (MODULE / f"worker/Hades2Save{family}.generated.swift").read_bytes(), family
+localized = json.loads(subprocess.check_output([sys.executable, "-I", "-S", GENERATOR, "--worker-localizations"]))
+for language, entries in localized.items():
+    table = json.loads((MODULE / f"frontend/Presentation/Localization/hades2.{language}.json").read_text())["entries"]
+    assert {key: value for key, value in table.items() if key.startswith("hades2.worker.generated.")} == entries
 
 catalog = json.loads((MODULE / "data/save_native_ids.json").read_bytes())
 assert "QuestHelpOdysseus" in catalog["questIDs"]

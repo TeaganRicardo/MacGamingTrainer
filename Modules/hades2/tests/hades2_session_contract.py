@@ -165,7 +165,10 @@ def check_resource_readback(root, journal):
 def check(staged, limit):
     with tempfile.TemporaryDirectory(prefix="mgt-h2-session-", dir="/tmp") as tmp:
         root = Path(tmp).resolve()
-        for name in ("host", "worker", "module.json", "ui_terminology.json"):
+        manifest = json.loads((staged / "module.json").read_bytes())
+        locales = [resource["destination"] for resource in manifest["appResources"]
+                   if resource["destination"].endswith((".en.json", ".zh-CN.json"))]
+        for name in ("host", "worker", "module.json", "ui_terminology.json", *locales):
             shutil.copy(staged / name, root / name)
         fixture_text(root)
         directory = root / DATA_DIR

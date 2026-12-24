@@ -9,7 +9,7 @@ package struct TrainerSaveEditorView: View {
 
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @Environment(\.trainerCloseToolWindow) private var closeWindow
     @Environment(\.dismiss) private var dismiss
 
@@ -75,32 +75,22 @@ package struct TrainerSaveEditorView: View {
                 }
             }
             .animation(
-                TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
+                TrainerMotion.animation(.transientFeedback),
                 value: model.receipt?.installedSHA256
             )
         }
         .trainerSaveEditorWindow(protectsDrafts: hasReview)
         .animation(
-            TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
+            TrainerMotion.animation(.transientFeedback),
             value: model.failures.keys.sorted()
         )
         .animation(
-            TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
+            TrainerMotion.animation(.transientFeedback),
             value: model.recoveryPath
         )
         .onAppear { model.open(language: localization.language) }
         .onChange(of: localization.language) { _, value in model.setLanguage(value) }
         .onChange(of: model.search) { _, _ in model.searchChanged() }
-        .onChange(of: model.review.count) { _, count in
-            if count > 0 || model.receipt == nil {
-                TrainerSaveEditorAccessibility.announce(text("host.saveEditor.changes") + " (\(count))")
-            }
-        }
-        .onChange(of: model.receipt?.installedSHA256) { _, sha in
-            if sha != nil {
-                TrainerSaveEditorAccessibility.announce(text("host.saveEditor.applied"))
-            }
-        }
         .onChange(of: model.selectedSourceID) { _, identifier in
             guard !identifier.isEmpty, identifier != loadedSourceID else { return }
             if model.busy {
@@ -149,7 +139,6 @@ package struct TrainerSaveEditorView: View {
             confirm: { model.resolveClose(discard: true) }
         )
         .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     private var sourceOptions: [TrainerSaveEditorDocumentOption] {
@@ -248,7 +237,7 @@ package struct TrainerSaveEditorView: View {
             .buttonStyle(.borderless)
             .disabled(model.workspaceID == nil || model.hasWorkspaceLock)
             .help(text("host.saveEditor.refreshRows"))
-            .accessibilityLabel(text("host.saveEditor.refreshRows"))
+            .accessibilityIdentifier(text("host.saveEditor.refreshRows"))
         }
     }
 
@@ -296,7 +285,6 @@ package struct TrainerSaveEditorView: View {
                                 if let owner = owned.first?.owner, !owner.isEmpty {
                                     Text(owner)
                                         .font(.headline)
-                                        .accessibilityAddTraits(.isHeader)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .padding(.horizontal, theme.rowHorizontalPadding)
                                         .padding(.vertical, theme.sectionSpacing)
@@ -308,7 +296,6 @@ package struct TrainerSaveEditorView: View {
                                             Text(row.group)
                                                 .font(.subheadline.weight(.semibold))
                                                 .foregroundStyle(.secondary)
-                                                .accessibilityAddTraits(.isHeader)
                                                 .padding(.horizontal, theme.rowHorizontalPadding)
                                                 .padding(.top, theme.sectionSpacing)
                                         }
@@ -380,7 +367,6 @@ package struct TrainerSaveEditorView: View {
                                     }
                                     .buttonStyle(.borderless)
                                     .help(text("host.saveEditor.remove"))
-                                    .accessibilityLabel(text("host.saveEditor.remove"))
                                     .accessibilityIdentifier("saveEditor.remove." + action.id)
                                     .disabled(!model.canEditEntry(action.id, baseline: baseline))
                                 }
@@ -714,11 +700,12 @@ package struct TrainerSaveJSONEditorView: NSViewRepresentable {
         view.string = text
         view.isEditable = enabled
         view.isSelectable = enabled
-        view.setAccessibilityLabel(title)
+        view.identifier = NSUserInterfaceItemIdentifier(title)
+        view.setAccessibilityIdentifier(title)
         if scroll.toolTip != helpText { scroll.toolTip = helpText }
-        if scroll.accessibilityHelp() != helpText { scroll.setAccessibilityHelp(helpText) }
+
         if view.toolTip != helpText { view.toolTip = helpText }
-        if view.accessibilityHelp() != helpText { view.setAccessibilityHelp(helpText) }
+
         scroll.documentView = view
         return scroll
     }
@@ -730,11 +717,12 @@ package struct TrainerSaveJSONEditorView: NSViewRepresentable {
         if view.string != text { view.string = text }
         view.isEditable = enabled
         view.isSelectable = enabled
-        view.setAccessibilityLabel(title)
+        view.identifier = NSUserInterfaceItemIdentifier(title)
+        view.setAccessibilityIdentifier(title)
         if scroll.toolTip != helpText { scroll.toolTip = helpText }
-        if scroll.accessibilityHelp() != helpText { scroll.setAccessibilityHelp(helpText) }
+
         if view.toolTip != helpText { view.toolTip = helpText }
-        if view.accessibilityHelp() != helpText { view.setAccessibilityHelp(helpText) }
+
         if !enabled || !focused, view.window?.firstResponder === view {
             view.window?.makeFirstResponder(nil)
         }

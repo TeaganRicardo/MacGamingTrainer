@@ -28,8 +28,6 @@ struct HadesGameModule: TrainerGameModule {
                 get: { model.workbenchSearch },
                 set: { model.workbenchSearch = $0 }
             ),
-            placeholderKey: "hades.workbench.search",
-            emptyLabelKey: "hades.workbench.searchEmpty",
             search: { query, localization in
                 HadesWorkbenchCatalog.matches(query, resources: model.workbenchDisplay.resources, worldTerms: model.workbenchDisplay.worldTerms) { key in
                     TrainerPresentationLanguage.allCases.map {
@@ -74,7 +72,7 @@ struct HadesGameModule: TrainerGameModule {
             model: model,
             localization: localization,
             openSaveEditor: {
-                toolWindows.open("hades-save-editor", localization.string("hades.saveEditor.title")) {
+                toolWindows.open("hades-save-editor", localization.string("host.saveEditor.title")) {
                     makeSaveEditorWindow(model: model)
                 }
             }

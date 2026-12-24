@@ -104,8 +104,7 @@ struct HadesLuaBrowser {
     }
 
     static func physicalWarning(_ language: String) -> String {
-        language == "zh-CN" ? "此字段的完整游戏影响尚未确认；将按所选类型和物理位置写入。"
-                             : "The complete gameplay impact is unknown. This writes the selected type and physical occurrence."
+        BackendFiles.localizedText("hades.worker.luaBrowser.the.complete.gameplay.impact.is.unknown.this.writes.the.selected", language)
     }
 
     // Even path tokens select keys, including table-valued keys that could

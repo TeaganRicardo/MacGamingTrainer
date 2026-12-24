@@ -98,7 +98,7 @@ final class HadesColdConnect {
     /// The only bootstrap answers that prove the game was released without a mailbox.
     private static let refusalKeys = [
         "incompatible": "hades.error.unsupportedBuild", "attach_denied": "hades.error.attachDenied",
-        "debugger_start": "hades.error.directUnavailable", "debugger_lost": "hades.error.debuggerLost",
+        "debugger_start": "hades.error.directUnavailable", "debugger_lost": "hades.error.connectionLost",
         "not_connected": "hades.error.notConnected", "runtime_not_ready": "hades.error.runtimeNotReady",
     ]
     private static let refusals = Set(refusalKeys.keys)

@@ -248,11 +248,11 @@ private struct InvestigationEvidence {
                 }
             }
             var requirements = [SaveObject]()
-            for (key, title) in [("UnlockGameStateRequirements", zh ? "解锁条件" : "Unlock conditions"),
-                                 ("CompleteGameStateRequirements", zh ? "完成条件" : "Completion conditions"),
-                                 ("SetupEvents", zh ? "阶段条件（由原生运行时选择）" : "Stage conditions (selected by native runtime)")] {
+            for (key, title) in [("UnlockGameStateRequirements", BackendFiles.localizedText("hades2.worker.saveQuestDetail.unlock.conditions", zh ? "zh-CN" : "en")),
+                                 ("CompleteGameStateRequirements", BackendFiles.localizedText("hades2.worker.saveQuestDetail.completion.conditions", zh ? "zh-CN" : "en")),
+                                 ("SetupEvents", BackendFiles.localizedText("hades2.worker.saveQuestDetail.stage.conditions.selected.by.native.runtime", zh ? "zh-CN" : "en"))] {
                 guard let condition = conditions[key] else { continue }
-                let suffix = inherited ? (zh ? "（继承定义）" : " (inherited definition)") : ""
+                let suffix = inherited ? (BackendFiles.localizedText("hades2.worker.saveQuestDetail.inherited.definition", zh ? "zh-CN" : "en")) : ""
                 requirements.append(["line": line, "scope": id + " · " + key, "tree": group(title + suffix, [condition])])
             }
             return (parents, requirements)
@@ -360,8 +360,7 @@ private struct InvestigationEvidence {
         try collect(name)
         return context.merging([
             "scene": "quest:" + name, "status": status,
-            "reason": language == "zh-CN" ? "此项展示原生条件和调查结果；保存字段在同一任务下单独编辑。"
-                : "Shows authored conditions and investigation results; edit saved fields on this quest.",
+            "reason": BackendFiles.localizedText("hades2.worker.saveQuest.shows.authored.conditions.and.investigation.results.edit.saved.f", language),
             "blockReasonCode": unresolved.isEmpty ? "questContextReadOnly" : "questSourceUnresolved",
             "character": title, "definitions": definitions,
             "sourceResolution": unresolved.isEmpty ? "resolved" : "unresolved", "unresolvedOwners": unresolved,
@@ -456,7 +455,7 @@ extension Hades2SaveCodec {
         }
         let name = String(scene.dropFirst("quest:".count))
         guard Self.questIDs.contains(where: { $0.utf8.elementsEqual(name.utf8) }) else { throw Hades2SaveAdvanced.invalid }
-        let title = text?.locationName(name, language) ?? (language == "zh-CN" ? "任务 · " : "Quest · ") + name
+        let title = text?.locationName(name, language) ?? (BackendFiles.localizedText("hades2.worker.saveQuest.quest", language)) + name
         return try InvestigationEvidence(InvestigationInputs(installation), expected: expected, read: readInstalledSource)
             .questDetail(name, file: file, title: title, language: language)
     }

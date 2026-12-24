@@ -37,8 +37,8 @@ struct HadesSaveProgress {
                                       "Expected a known prophecy status, boolean flag or native companion level.")
     static func owns(_ id: String) -> Bool { Kind.allCases.contains { id.hasPrefix($0.rawValue + ":") } }
     private static let statuses: [(HadesLuaValue, String, String)] = [
-        (.none, "Not recorded", "未记录"), (.string(Data("Unlocked".utf8)), "Unlocked", "已解锁"),
-        (.string(Data("Complete".utf8)), "Complete", "已完成"), (.string(Data("CashedOut".utf8)), "Claimed", "已领取"),
+        (.none, BackendFiles.localizedText("hades.worker.saveProgress.not.recorded", "en"), BackendFiles.localizedText("hades.worker.saveProgress.not.recorded", "zh-CN")), (.string(Data("Unlocked".utf8)), BackendFiles.localizedText("hades.worker.saveProgress.unlocked", "en"), BackendFiles.localizedText("hades.worker.saveProgress.unlocked", "zh-CN")),
+        (.string(Data("Complete".utf8)), BackendFiles.localizedText("hades.worker.saveProgress.complete", "en"), BackendFiles.localizedText("hades.worker.saveProgress.complete", "zh-CN")), (.string(Data("CashedOut".utf8)), BackendFiles.localizedText("hades.worker.saveProgress.claimed", "en"), BackendFiles.localizedText("hades.worker.saveProgress.claimed", "zh-CN")),
     ]
 
     let kind: Kind
@@ -126,23 +126,22 @@ struct HadesSaveProgress {
         let names = catalog.names[key]!, zh = language == "zh-CN", title = names[language]!
         if kind == .companion {
             return [
-                "id": id, "domain": kind.domain, "name": zh ? "等级" : "Level", "englishName": "Level",
-                "owner": title, "ownerId": id, "group": zh ? "冥界伙伴" : "Companions", "groupId": id,
+                "id": id, "domain": kind.domain, "name": BackendFiles.localizedText("hades.worker.saveProgress.level", zh ? "zh-CN" : "en"), "englishName": BackendFiles.localizedText("hades.worker.saveProgress.level", "en"),
+                "owner": title, "ownerId": id, "group": BackendFiles.localizedText("hades.worker.saveProgress.companions", zh ? "zh-CN" : "en"), "groupId": id,
                 "valueType": value.kind, "displayValue": value.display, "value": value.typed,
                 "editable": true, "operations": ["set"], "hasChildren": false,
                 "choices": (1...5).map { ["name": String($0), "value": HadesLuaValue.number(bits: Double($0).bitPattern).typed] as SaveObject },
-                "warning": zh ? "只修改伙伴的保存等级，不解锁、装备或消耗资源。"
-                              : "Changes the saved companion level without unlocking, equipping, or spending resources.",
+                "warning": BackendFiles.localizedText("hades.worker.saveProgress.changes.the.saved.companion.level.without.unlocking.equipping.or", zh ? "zh-CN" : "en"),
             ]
         }
         let quest = kind != .trait
-        let label = kind == .status ? (zh ? "进度" : "Status") : (zh ? "已查看" : "Viewed")
+        let label = kind == .status ? (BackendFiles.localizedText("hades.worker.saveProgress.status", zh ? "zh-CN" : "en")) : (BackendFiles.localizedText("hades.worker.saveProgress.viewed", zh ? "zh-CN" : "en"))
         let ownerID = quest ? "prophecy:" + key : id
-        let english = kind == .status ? "Status" : "Viewed"
-        let group = quest ? (zh ? "命运清单" : "Fated List") : (zh ? "祝福收集记录" : "Boon collection")
+        let english = BackendFiles.localizedText(kind == .status ? "hades.worker.saveProgress.status" : "hades.worker.saveProgress.viewed", "en")
+        let group = quest ? (BackendFiles.localizedText("hades.worker.saveProgress.fated.list", zh ? "zh-CN" : "en")) : (BackendFiles.localizedText("hades.worker.saveProgress.boon.collection", zh ? "zh-CN" : "en"))
         let warning = quest
-            ? (zh ? "只更新存档中的任务记录，不发放奖励或判定是否符合条件。" : "Updates the saved quest record only. Does not grant a reward or evaluate eligibility.")
-            : (zh ? "修改是否曾获得此祝福，不装备祝福或修改当前挑战。" : "Updates whether this boon has been collected; does not equip it or modify the current run.")
+            ? (BackendFiles.localizedText("hades.worker.saveProgress.updates.the.saved.quest.record.only.does.not.grant.a.reward.or.e", zh ? "zh-CN" : "en"))
+            : (BackendFiles.localizedText("hades.worker.saveProgress.updates.whether.this.boon.has.been.collected.does.not.equip.it.o", zh ? "zh-CN" : "en"))
         var row: SaveObject = [
             "id": id, "domain": kind.domain, "name": quest ? label : title, "englishName": quest ? english : names["en"]!,
             "owner": title, "ownerId": ownerID, "group": group, "groupId": ownerID,

@@ -358,7 +358,7 @@ struct Hades2RoomsSection: View {
         return TrainerNestedPopupButton(
             title: title,
             entries: entries,
-            accessibilityLabel: text("hades2.worldActions.target"),
+            menuTitle: text("hades2.worldActions.target"),
             accessibilityIdentifier: "hades2.worldActions.target"
         ) { selectedID in
             model.rooms.selectedWorldExitTarget = selectedID
@@ -382,7 +382,7 @@ struct Hades2RoomsSection: View {
                           selected: row.doorToken == model.rooms.selectedWorldExitToken,
                           toolTip: worldRewardDescription(row.reward))
                 },
-                accessibilityLabel: text("hades2.worldActions.exit"),
+                menuTitle: text("hades2.worldActions.exit"),
                 accessibilityIdentifier: "hades2.worldActions.currentExit"
             ) { selectedID in
                 model.rooms.selectedWorldExitToken = selectedID
@@ -402,9 +402,7 @@ struct Hades2RoomsSection: View {
                 subduedLatched: true,
                 widthRole: .compactRow,
                 helpText: actionReason.map { localization.string($0) }
-                    ?? text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply"),
-                accessibilityLabel: text("hades2.worldActions.modifyExit") + ", "
-                    + text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
+                    ?? text(model.selectedWorldExitWillUndo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
             ) {
                 _ = model.toggleSelectedWorldExit()
             }
@@ -484,7 +482,7 @@ struct Hades2RoomsSection: View {
             TrainerNestedPopupButton(
                 title: TrainerPopupLabel(primary: primaryTitle, mutedSuffixes: badgeSuffix),
                 entries: entries,
-                accessibilityLabel: text("hades2.occurrence.title"),
+                menuTitle: text("hades2.occurrence.title"),
                 accessibilityIdentifier: "hades2.occurrence.target",
                 toolTip: statusText
             ) { model.rooms.selectedNextOccurrenceTarget = $0 }
@@ -500,9 +498,7 @@ struct Hades2RoomsSection: View {
                 subduedLatched: true,
                 helpText: actionReason.map { localization.string($0) }
                     ?? statusText
-                    ?? text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply"),
-                accessibilityLabel: text("hades2.occurrence.title") + ", "
-                    + text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
+                    ?? text(pending ? "hades2.worldActions.cancel" : "hades2.worldActions.apply")
             ) {
                 _ = model.toggleNextOccurrence()
             }
@@ -553,7 +549,7 @@ struct Hades2RoomsSection: View {
                 selection: Bindable(model.boonCatalog).selectedOlympianReward,
                 shortcut: .spawnOlympian,
                 actionEnabled: olympianEnabled,
-                actionHelp: olympianEnabled ? nil : text("hades2.workbench.unavailable"),
+                actionHelp: olympianEnabled ? nil : text("host.workbench.unavailable"),
                 onAction: model.spawnBoon
             )
             spawnRow(
@@ -563,7 +559,7 @@ struct Hades2RoomsSection: View {
                 selection: Bindable(model.boonCatalog).selectedPickupReward,
                 shortcut: .spawnPickup,
                 actionEnabled: pickupEnabled,
-                actionHelp: pickupEnabled ? nil : text("hades2.workbench.unavailable"),
+                actionHelp: pickupEnabled ? nil : text("host.workbench.unavailable"),
                 onAction: model.spawnBoon
             )
             spawnRow(
@@ -574,7 +570,7 @@ struct Hades2RoomsSection: View {
                 shortcut: .spawnSpecial,
                 actionEnabled: specialEnabled,
                 actionTitleKey: opensChoice ? "hades2.spawn.open" : "hades2.spawn.generate",
-                actionHelp: specialEnabled ? nil : text(rewards.isEmpty ? "hades2.spawn.noItems" : "hades2.workbench.unavailable"),
+                actionHelp: specialEnabled ? nil : text(rewards.isEmpty ? "hades2.spawn.noItems" : "host.workbench.unavailable"),
                 onAction: model.performSpecialReward
             )
         }

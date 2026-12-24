@@ -227,8 +227,7 @@ extension Hades2SaveAdvanced {
     func physical(_ prefix: [Key], _ index: Int?, _ key: Key, _ value: LuaValue, _ ambiguous: Bool,
                   container: Bool = false, discoveryTrail: [Int]? = nil) -> SaveObject {
         let name = key.display
-        let warning = zh ? "这是按实际 Lua 类型和路径编辑的原始数据；用途或游戏内影响可能未知。请检查修改和关联效果。"
-            : "This edits raw data by its actual Lua type and path. Its purpose or in-game effects may be unknown; inspect the changes and linked effects."
+        let warning = BackendFiles.localizedText("hades2.worker.saveArcana.this.edits.raw.data.by.its.actual.lua.type.and.path.its.purpose", zh ? "zh-CN" : "en")
         let item = Self.scalar(value)
         let path = prefix + [key]
         var wire = path.map(Self.wire)
@@ -246,15 +245,13 @@ extension Hades2SaveAdvanced {
         if item.type == "table" { row["childCount"] = value.entries.count }
         if ambiguous && discoveryTrail != nil {
             row["value"] = item.wire
-            row["reason"] = zh ? "此原始路径存在重复键或路径歧义；仅允许只读检查。"
-                : "This raw path contains duplicate keys or ambiguous ownership and is read-only."
+            row["reason"] = BackendFiles.localizedText("hades2.worker.savePhysical.this.raw.path.contains.duplicate.keys.or.ambiguous.ownership.and", zh ? "zh-CN" : "en")
             return row
         }
         row["warning"] = warning
         row["reason"] = warning
         if ambiguous {
-            row["readOnlyReason"] = zh ? "此路径包含重复的物理 Lua 键，无法唯一确定写入目标。"
-                : "This path contains duplicate physical Lua keys, so its write target is ambiguous."
+            row["readOnlyReason"] = BackendFiles.localizedText("hades2.worker.savePhysical.this.path.contains.duplicate.physical.lua.keys.so.its.write.targ", zh ? "zh-CN" : "en")
             row["readOnlyReasonDiagnostic"] = "Save Editor Advanced path has duplicate physical keys."
             if item.type != "number" { row["value"] = item.wire }
         } else {
@@ -262,8 +259,7 @@ extension Hades2SaveAdvanced {
                 row["editable"] = true
                 row["mutationKinds"] = Self.operations(value)
             } else {
-                row["readOnlyReason"] = zh ? "原生存档编辑器暂时只支持查看这条记录。"
-                    : "Native Save Editor can currently only display this record."
+                row["readOnlyReason"] = BackendFiles.localizedText("hades2.worker.savePhysical.native.save.editor.can.currently.only.display.this.record", zh ? "zh-CN" : "en")
             }
             if item.tagged == nil { row["value"] = item.wire }
             else if item.type == "string" { row["valueType"] = "binary" }

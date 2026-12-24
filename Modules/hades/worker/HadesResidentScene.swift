@@ -39,7 +39,7 @@ extension HadesColdConnect.Observation {
             location["detailArguments"] = [label, room]
         }
         var hero: [String: Any] = ["id": "hero", "name": "hades.diagnostics.hero", "ok": !heroID.isEmpty,
-                                   "detail": heroID.isEmpty ? "hades.diagnostics.detail.notAvailable" : heroID]
+                                   "detail": heroID.isEmpty ? "host.diagnostics.detail.unavailable" : heroID]
         if heroID.isEmpty { hero["status"] = "unknown" }
         return [location, hero]
     }

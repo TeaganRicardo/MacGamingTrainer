@@ -23,6 +23,7 @@ from build_swift_worker import build_worker
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from macho_uuid import macho_slice_uuid
 from portable_worker_fixture import worker_exchange
+from headless_worker import stage_worker_localizations
 from supported_build import native_header
 from swiftpm_offline_fixture import build_offline_fixture
 
@@ -76,6 +77,7 @@ def check_plugin(worker, root):
     declaration["supportedBuild"]["uuid"] = stock_uuid
     declaration["supportedBuild"]["originalExecutableSHA256"] = stock_sha
     manifest.write_text(json.dumps(declaration))
+    stage_worker_localizations(MODULE / "module.json", module)
     reference = module / "dave_the_diver.installed_source_hashes.json"
     reference.write_text(json.dumps({"files": {"Resources/Data/dep.bin": hashlib.sha256(b"dep-v1").hexdigest()}}))
     settings = app / "Resources/Data/globalgamemanagers"
@@ -410,6 +412,7 @@ def check_cold_connect(worker, root):
     declaration["supportedBuild"]["uuid"] = stock_uuid
     declaration["supportedBuild"]["originalExecutableSHA256"] = stock_sha
     manifest.write_text(json.dumps(declaration))
+    stage_worker_localizations(MODULE / "module.json", module)
     reference = module / "dave_the_diver.installed_source_hashes.json"
     reference.write_text(json.dumps({"files": {"Resources/Data/dep.bin": hashlib.sha256(b"cold-dep").hexdigest()}}))
 
@@ -639,6 +642,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
 
     manifest = directory / "module.json"
     declaration = json.loads((MODULE / "module.json").read_text())
+    stage_worker_localizations(MODULE / "module.json", directory)
     worker = directory / "DaveOffline"
     build_swiftpm_worker(ROOT, None, MODULE.name, worker, optimize=False)
     check_plugin(worker, directory)

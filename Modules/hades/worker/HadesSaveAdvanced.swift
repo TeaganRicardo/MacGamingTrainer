@@ -35,7 +35,7 @@ extension HadesLuaBrowser {
         let value = try headerValue(id)
         return [
             "id": id, "baselineGeneration": generation, "name": label(key, language, catalog),
-            "englishName": label(key, "en", catalog), "group": language == "zh-CN" ? "文件头" : "File header",
+            "englishName": label(key, "en", catalog), "group": BackendFiles.localizedText("hades.worker.saveAdvanced.file.header", language),
             "owner": "SGB1", "ownerId": "header", "groupId": "header", "valueType": value.kind,
             "displayValue": value.display, "typedValue": value.typed, "hasChildren": false,
             "editable": true, "operations": ["set"], "warning": Self.physicalWarning(language),
@@ -68,9 +68,7 @@ extension HadesLuaBrowser {
         let cache = field.contains("Cache") || keys.count == 2 && (
             keys[0].display == "GameState" && Self.statisticsRoots.contains(field)
             || keys[0].display == "CurrentRun" && field == "GameplayTime")
-        row["warning"] = !cache ? Self.physicalWarning(language) : language == "zh-CN"
-            ? "直接修改保存的数值；游戏之后重新计算缓存时可能覆盖此值。"
-            : "Edits the stored value directly. A later native cache recalculation may replace it."
+        row["warning"] = !cache ? Self.physicalWarning(language) : BackendFiles.localizedText("hades.worker.saveAdvanced.edits.the.stored.value.directly.a.later.native.cache.recalculati", language)
         row["editable"] = true
         var operations = ["set"]
         if row["id"] as? String != prefix + "0" { operations.append("unset") }
@@ -85,8 +83,8 @@ extension HadesLuaBrowser {
         guard !keys.isEmpty else {
             let owner = "root:\(tokens[0])"
             var root: SaveObject = [
-                "id": path[0], "baselineGeneration": generation, "name": zh ? "保存的全局状态" : "Saved globals",
-                "englishName": "Saved globals", "group": zh ? "全局状态" : "Global state", "groupId": owner,
+                "id": path[0], "baselineGeneration": generation, "name": BackendFiles.localizedText("hades.worker.saveAdvanced.saved.globals", zh ? "zh-CN" : "en"),
+                "englishName": BackendFiles.localizedText("hades.worker.saveAdvanced.saved.globals", "en"), "group": BackendFiles.localizedText("hades.worker.saveAdvanced.global.state", zh ? "zh-CN" : "en"), "groupId": owner,
                 "owner": "", "ownerId": owner, "valueType": item.kind, "displayValue": item.display,
                 "hasChildren": item.kind == "table",
             ]
@@ -98,7 +96,7 @@ extension HadesLuaBrowser {
         let purpose = sceneKey ? nil : try ordinaryRow(item, path: path, keys: keys, full: full)
         var row = purpose ?? storedRow(item, path: path, keys: keys, full: full, catalog: catalog,
                                        entity: Self.rawEntity(keys))
-        if key { row["name"] = (row["name"] as! String) + (zh ? " · 键" : " · key") }
+        if key { row["name"] = (row["name"] as! String) + (BackendFiles.localizedText("hades.worker.saveAdvanced.key", zh ? "zh-CN" : "en")) }
         return (writable(row, keys: keys), purpose != nil)
     }
 

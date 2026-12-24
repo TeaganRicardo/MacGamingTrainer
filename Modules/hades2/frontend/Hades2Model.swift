@@ -130,9 +130,9 @@ final class Hades2TrainerModel: TrainerHostModel {
     }
 
     var operation: TrainerTextToken { backendStatus.operation }
-    var connectionDetailText: Hades2Presentation.Text { Hades2ConnectionPresentation.detail(version: version, pid: pid) }
-    var statusTitle: Hades2Presentation.Text {
-        Hades2ConnectionPresentation.title(status: status, scene: scene, exiting: exiting, startFailed: backendAccess.isStartFailure)
+    var connectionDetailText: TrainerTextToken { TrainerConnectionStatus.detail(.version, value: version, pid: pid) }
+    var connectionStatus: TrainerConnectionStatus {
+        Hades2ConnectionPresentation.state(status: status, scene: scene, exiting: exiting, startFailed: backendAccess.isStartFailure)
     }
     var hostActionsEnabled: Bool {
         canAcceptRuntimeAction && !foregroundObservationPending && !exiting && protocolCompatible

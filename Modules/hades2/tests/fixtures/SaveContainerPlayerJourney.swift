@@ -50,7 +50,7 @@ enum SaveContainerPlayerJourney {
             owner.makeFirstResponder(nil); pump()
         }
         func search(_ value: String) -> Hades2SaveEditorEntry {
-            let input = fields(root).first { $0.placeholderString == text("hades2.saveEditor.workbench.search") }!
+            let input = fields(root).first { $0.placeholderString == text("host.saveEditor.searchContent") }!
             edit(input, value)
             until("container search failed: " + value) {
                 !model.querying && model.items.count == 1 &&
@@ -66,12 +66,12 @@ enum SaveContainerPlayerJourney {
         func browse(_ kind: String, _ title: String) {
             let row = search(title)
             require(row.path == [.saveContainer(kind)], "container namespace decoded as a Lua key")
-            press(root, "hades2.saveEditor.workbench.browse")
+            press(root, "host.saveEditor.browse")
             until("container browse failed") { !model.querying && model.advancedPath == [.saveContainer(kind)] }
         }
         func scalar(_ key: String, _ value: String) {
             let row = search(key)
-            let field = fields(root).first { $0.isEditable && $0.accessibilityLabel() == row.displayName }!
+            let field = fields(root).first { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + row.id }!
             edit(field, value)
             until("container scalar did not stage") { !model.busy && model.pendingActions.contains { $0.entryID == row.id } }
         }
@@ -81,13 +81,13 @@ enum SaveContainerPlayerJourney {
             until("container sheet did not open") { window.attachedSheet != nil }
             let sheet = window.attachedSheet!.contentView!
             until("typed container value did not load") {
-                fields(sheet).contains { $0.isEditable && $0.accessibilityLabel()?.contains(text("hades2.saveEditor.advanced.typedValue")) == true }
+                fields(sheet).contains { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.advanced.typedValue" }
             }
             return sheet
         }
         func typed(_ key: String, _ value: String) {
             let row = search(key), sheet = openValue(row)
-            edit(fields(sheet).first { $0.isEditable && $0.accessibilityLabel()?.contains(text("hades2.saveEditor.advanced.typedValue")) == true }!, value)
+            edit(fields(sheet).first { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.advanced.typedValue" }!, value)
             until("typed payload did not stage") { !model.busy && model.pendingActions.contains { $0.entryID == row.id } }
             press(sheet, "host.done"); until("container sheet remained open") { window.attachedSheet == nil }
         }
@@ -102,12 +102,12 @@ enum SaveContainerPlayerJourney {
         typed("2", "{\"luaType\":\"table\",\"entries\":[{\"key\":{\"luaType\":\"string\",\"value\":\"Child\"},\"value\":{\"luaType\":\"string\",\"value\":\"container table\"}}]}")
         typed("3", "{\"luaType\":\"number\",\"encoding\":\"nonfinite\",\"value\":\"-inf\"}")
         let infiniteTable = search("4")
-        press(root, "hades2.saveEditor.workbench.browse")
+        press(root, "host.saveEditor.browse")
         until("infinite-key table browse failed") { !model.querying && model.advancedPath == infiniteTable.path }
         let infinite = search("inf")
         let infiniteKey = Hades2SaveTypedValue(["luaType": "number", "encoding": "nonfinite", "value": "inf"])!
         require(infinite.path.last == .typed(infiniteKey), "infinite key lost its typed path")
-        press(root, "hades2.saveEditor.workbench.browse")
+        press(root, "host.saveEditor.browse")
         until("infinite-key child browse failed") { !model.querying && model.advancedPath == infinite.path }
         scalar("Nested", "infinite edited")
         model.leaveAdvanced(); until("infinite child leave failed") { !model.querying && model.advancedPath == infiniteTable.path }
@@ -126,7 +126,7 @@ enum SaveContainerPlayerJourney {
         require(model.pendingCount == 8, "container action count wrong")
         let stagedTarget = try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
         require(stagedTarget == targetBefore, "Stage changed disk bytes")
-        press(root, "hades2.saveEditor.apply")
+        press(root, "host.saveEditor.applyChanges")
         until("container Apply failed") { !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil }
         let installedSource = try Data(contentsOf: base.appendingPathComponent("saves/Profile1.sav"))
         require(installedSource == original, "container edit changed fixed source")

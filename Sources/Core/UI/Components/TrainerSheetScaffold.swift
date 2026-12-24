@@ -118,7 +118,6 @@ extension View {
         background(
             TrainerSheetDoneMonitor(enabled: enabled, outsideWindowClicks: outsideWindowClicks, action: action)
                 .allowsHitTesting(false)
-                .accessibilityHidden(true)
         )
     }
 

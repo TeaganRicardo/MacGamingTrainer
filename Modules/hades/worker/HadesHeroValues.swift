@@ -12,7 +12,7 @@ extension HadesColdConnect {
             throw WorkerFailure("not_connected", "hades.error.notConnected")
         }
         guard before.hasValidLocks else {
-            throw WorkerFailure("debugger_protocol", "hades.error.debuggerProtocol")
+            throw WorkerFailure("debugger_protocol", "hades.error.connectionReplyInvalid")
         }
         guard let target = params["target"] as? HadesPreferences.Fields,
               let hero = target["heroId"] as? String, !hero.isEmpty else {

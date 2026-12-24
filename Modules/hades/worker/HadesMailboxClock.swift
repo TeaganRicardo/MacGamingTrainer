@@ -97,7 +97,7 @@ final class HadesMailboxClock {
     /// Closing an abandoned lease must not implicitly repeat a failed reset.
     func close() throws {
         do { try box.close() }
-        catch { throw WorkerFailure("detach_failed", "hades.error.detachFailed", diagnostic: String(describing: error)) }
+        catch { throw WorkerFailure("detach_failed", "hades.error.disconnectFailed", diagnostic: String(describing: error)) }
     }
 
     private func classify(_ reply: MailboxReply, operation: Operation, value: Float) -> MailboxControlVerdict {
@@ -111,12 +111,12 @@ final class HadesMailboxClock {
             case .unknown: return .failed(.unknown(reply.diagnostic))
             case .tainted: return .failed(.refusal(MailboxFailure.restartRequired))
             case _ where operation == .current && reply.status == MGT_RDV_OK:
-                return refuse("debugger_protocol", "hades.error.debuggerProtocol")
+                return refuse("debugger_protocol", "hades.error.connectionReplyInvalid")
             case .invalidValue: return refuse("invalid_value", "hades.error.invalidValue")
             case .notReady: return refuse("runtime_not_ready", "hades.error.runtimeNotReady")
             case .verifyFailed:
                 guard operation != .current || (reply.status == MGT_RDV_FAILURE && reply.ready) else {
-                    return refuse("debugger_protocol", "hades.error.debuggerProtocol")
+                    return refuse("debugger_protocol", "hades.error.connectionReplyInvalid")
                 }
                 return refuse("time_warp_verify_failed", "host.timeWarp.error.verifyFailed")
             case .incompatible, nil: return .failed(.refusal(MailboxFailure.rejected(reply.status, reply.diagnostic)))
@@ -126,7 +126,7 @@ final class HadesMailboxClock {
             return refuse("runtime_not_ready", "hades.error.runtimeNotReady")
         }
         guard (0...10).contains(reply.number) else {
-            if operation == .current { return refuse("debugger_protocol", "hades.error.debuggerProtocol") }
+            if operation == .current { return refuse("debugger_protocol", "hades.error.connectionReplyInvalid") }
             return .failed(.unknown("Invalid Hades clock readback"))
         }
         switch operation {

@@ -510,7 +510,7 @@ func verifyCheatCatalog(searchIDs: [String]) {
 
         @MainActor func checkPresence(_ running: Bool) throws {
             waitFor("observed game lifetime") { model.gameRunning == running && model.hostActionsEnabled }
-            precondition(model.statusTitle.key == (running ? "daveTheDiver.status.running" : "daveTheDiver.status.stopped"))
+            precondition(model.statusTitle.key == (running ? "host.status.running" : "host.status.notRunning"))
             precondition(!model.connected && !context.connectionStatusCard(onLaunch: nil).primaryActionEnabled)
             var exported: Data?
             model.exportDiagnostics { data, _, done in

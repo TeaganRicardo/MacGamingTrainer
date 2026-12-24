@@ -131,15 +131,14 @@ final class Hades2FeatureSettings {
     private static func projectIssues(
         errors: [String: String], tokens: [String: TrainerTextToken]
     ) -> [Hades2RuntimeIssuePresentation] {
-        // The backend supplies a registry presentation for every resident
-        // feature failure; its raw runtime text is diagnostic only and stays a
-        // defensive fallback. Presentations override the same feature so a
-        // Core-owned Host key never becomes an opaque argument in a sentence.
+        // The backend's structured presentations own player copy. Raw errors
+        // remain evidence; without a presentation use the existing generic
+        // localized error rather than displaying internal text or a raw key.
         var entries = errors.compactMap { featureID, message -> Hades2RuntimeIssuePresentation? in
             guard !message.isEmpty else { return nil }
             return Hades2RuntimeIssuePresentation(
                 featureID: featureID,
-                token: TrainerTextToken(key: message)
+                token: TrainerTextToken(key: "hades2.error.runtimeActionFailed")
             )
         }
         for (featureID, token) in tokens where !token.key.isEmpty {
@@ -154,7 +153,7 @@ extension Hades2TrainerModel {
     func supportsFeature(_ key: Hades2FeatureKey) -> Bool { settings.featureSupport[key.rawValue] ?? true }
     func featureUnavailableReason(_ key: Hades2FeatureKey) -> TrainerTextToken? {
         guard supportsFeature(key) else { return presentation("hades2.workbench.unsupported") }
-        guard !exiting else { return presentation("hades2.workbench.unavailable") }
+        guard !exiting else { return presentation("host.workbench.unavailable") }
         return desiredEditUnavailableReason
     }
 
@@ -192,14 +191,14 @@ extension Hades2TrainerModel {
 
     var speedUnavailableReason: TrainerTextToken? {
         if let issue = desiredEditUnavailableReason { return issue }
-        guard !exiting else { return presentation("hades2.workbench.unavailable") }
+        guard !exiting else { return presentation("host.workbench.unavailable") }
         // Detached edits update only the stored target. A connected game must
         // positively report speed support before any control can change it.
         guard connected else { return nil }
         switch settings.featureSupport["gameSpeed"] {
         case true: return nil
         case false: return presentation("hades2.workbench.unsupported")
-        case nil: return presentation("hades2.workbench.unavailable")
+        case nil: return presentation("host.workbench.unavailable")
         }
     }
 

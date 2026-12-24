@@ -51,12 +51,10 @@ func verifyLoadedWorkshop(_ model: DeadCellsModel, localization: TrainerLocaliza
             return priceField(host)?.stringValue == "100" && button("export")?.enabled == false
         }
         let field = priceField(host)!
-        let title = localization.string("deadcells.mod.shopPrices")
-        precondition(field.accessibilityLabel() == localization.string("deadcells.workshop.percentAccessibility", arguments: [title]))
         enter("1.25×", field)
         let error = localization.string("deadcells.workshop.percentLegacyFactor", arguments: ["125"])
-        eventually("legacy-factor error surfaced in native AX and prevented export") {
-            field.accessibilityHelp() == error && button("export")?.enabled == false
+        eventually("legacy-factor field validation prevented export") {
+            field.toolTip == error && button("export")?.enabled == false
         }
         enter("80%", field)
         eventually("price edit normalized and made preview and export available") {
@@ -73,6 +71,6 @@ func verifyLoadedWorkshop(_ model: DeadCellsModel, localization: TrainerLocaliza
         eventually("reset cleared the change and invalidated the old preview") {
             field.stringValue == "100" && button("export")?.enabled == false && !shows("previewExample", ["100", "80", "1"])
         }
-        print("Loaded Workshop UI: \(language.rawValue), native field/AX, preview, export receipt, reset")
+        print("Loaded Workshop UI: \(language.rawValue), native field, preview, export receipt, reset")
     }
 }

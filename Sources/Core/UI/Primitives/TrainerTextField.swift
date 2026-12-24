@@ -29,7 +29,7 @@ extension EnvironmentValues {
         set { self[TrainerPreserveDisabledDraftKey.self] = newValue }
     }
 
-    /// Optional native tooltip and accessibility help for a field's disabled state.
+    /// Optional native tooltip for a field's disabled state.
     package var trainerUnavailableFieldHelp: String? {
         get { self[TrainerUnavailableFieldHelpKey.self] }
         set { self[TrainerUnavailableFieldHelpKey.self] = newValue }
@@ -78,13 +78,13 @@ package struct TrainerTextField: NSViewRepresentable {
     }
     @Environment(\.isEnabled) private var enabled
     @Environment(\.trainerUnavailableFieldHelp) private var unavailableHelp
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @Environment(\.trainerDisclosureExpanded) private var disclosureExpanded
     @Environment(\.trainerPreserveDisabledDraft) private var preserveDisabledDraft
     @Environment(\.trainerDraftGeneration) private var draftGeneration
     let title: String
     @Binding var text: String
-    var accessibilityLabel: String? = nil
+
     var accessibilityIdentifier: String? = nil
     var helpText: String? = nil
     var onEditingChanged: (Bool) -> Void = { _ in }
@@ -95,10 +95,10 @@ package struct TrainerTextField: NSViewRepresentable {
     var alignment: NSTextAlignment = .left
     var font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
 
-    package init(title: String, text: Binding<String>, accessibilityLabel: String? = nil, accessibilityIdentifier: String? = nil, helpText: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onCancel: (() -> Void)? = nil, focusOnAppear: Bool = false, style: TrainerTextField.Style = .rounded, alignment: NSTextAlignment = .left, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)) {
+    package init(title: String, text: Binding<String>, accessibilityIdentifier: String? = nil, helpText: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onCancel: (() -> Void)? = nil, focusOnAppear: Bool = false, style: TrainerTextField.Style = .rounded, alignment: NSTextAlignment = .left, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)) {
         self.title = title
         self._text = text
-        self.accessibilityLabel = accessibilityLabel
+
         self.accessibilityIdentifier = accessibilityIdentifier
         self.helpText = helpText
         self.onEditingChanged = onEditingChanged
@@ -369,11 +369,6 @@ package struct TrainerTextField: NSViewRepresentable {
         enum Presentation: Equatable { case idle, hovered, focused, invalid, disabled }
         var focusOnAppear = false
         var onFocus: (() -> Void)?
-        var reduceMotion = false {
-            didSet {
-                if reduceMotion { emphasis.removeAnimation(forKey: "field.emphasis") }
-            }
-        }
         private(set) var validationMessage: String?
         var defaultHelpText: String?
         private(set) var presentation = Presentation.idle
@@ -450,7 +445,6 @@ package struct TrainerTextField: NSViewRepresentable {
             self.validationMessage = validationMessage
             let resolvedHelp = validationMessage ?? defaultHelpText
             if toolTip != resolvedHelp { toolTip = resolvedHelp }
-            if accessibilityHelp() != resolvedHelp { setAccessibilityHelp(resolvedHelp) }
             updatePresentation()
         }
 
@@ -484,7 +478,7 @@ package struct TrainerTextField: NSViewRepresentable {
             emphasis.opacity = opacity
             CATransaction.commit()
             emphasis.removeAnimation(forKey: "field.emphasis")
-            let duration = TrainerMotion.duration(.selection, reduceMotion: reduceMotion)
+            let duration = TrainerMotion.duration(.selection)
             // Rejection is immediately legible. Only decorative hover emphasis
             // fades; native focus rings, text, and validation never wait for it.
             if duration > 0 && previous != opacity && next != .invalid {
@@ -558,11 +552,12 @@ package struct TrainerTextField: NSViewRepresentable {
         if field.placeholderString != title {
             field.placeholderString = title
         }
-        if field.accessibilityLabel() != (accessibilityLabel ?? title) {
-            field.setAccessibilityLabel(accessibilityLabel ?? title)
+        let identifier = accessibilityIdentifier ?? title
+        if field.identifier?.rawValue != identifier {
+            field.identifier = NSUserInterfaceItemIdentifier(identifier)
         }
-        if field.accessibilityIdentifier() != accessibilityIdentifier {
-            field.setAccessibilityIdentifier(accessibilityIdentifier)
+        if field.accessibilityIdentifier() != identifier {
+            field.setAccessibilityIdentifier(identifier)
         }
         if field.font != font {
             field.font = font
@@ -574,12 +569,10 @@ package struct TrainerTextField: NSViewRepresentable {
             field.isEnabled = enabled
         }
         if let field = field as? Field {
-            field.reduceMotion = reduceMotion
             let defaultHelp = enabled ? helpText : unavailableHelp ?? helpText
             field.defaultHelpText = defaultHelp
             let resolvedHelp = field.validationMessage ?? defaultHelp
             if field.toolTip != resolvedHelp { field.toolTip = resolvedHelp }
-            if field.accessibilityHelp() != resolvedHelp { field.setAccessibilityHelp(resolvedHelp) }
             field.updatePresentation()
         }
         // AppKit clears a bezel when isBordered is assigned, even false.
@@ -698,7 +691,7 @@ extension View {
     package func trainerTextEditingCancelRegion(_ active: Bool = true) -> some View {
         background {
             if active {
-                TrainerTextEditingCancelRegion().allowsHitTesting(false).accessibilityHidden(true)
+                TrainerTextEditingCancelRegion().allowsHitTesting(false)
             }
         }
     }

@@ -434,7 +434,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     /// legacy publish does.
     private func trackHostState() {
         withObservationTracking {
-            _ = (model.connected, model.statusTitle, model.connectionDetailText, model.hostActionsEnabled,
+            _ = (model.connected, model.connectionStatus, model.connectionDetailText, model.hostActionsEnabled,
                  model.canRefreshFromHost, model.canAcceptManagementActionsFromHost, model.connectionMode,
                  model.primaryConnectionAction, model.hostCurrentIssues, model.launchActionFromHost)
         } onChange: { [weak self] in

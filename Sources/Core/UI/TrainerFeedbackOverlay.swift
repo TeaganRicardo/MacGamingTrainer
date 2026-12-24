@@ -20,7 +20,7 @@ package struct TrainerFeedbackNotice: Identifiable {
 
 struct TrainerFeedbackOverlay: View {
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @State private var pageVisible = true
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var timing = TrainerFeedbackTiming()
@@ -74,10 +74,9 @@ struct TrainerFeedbackOverlay: View {
                         .foregroundStyle(color)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel(text)
                         .allowsHitTesting(false)
                         .contentTransition(.opacity)
-                        .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
+                        .animation(TrainerMotion.animation(.transientFeedback),
                                    value: notice.text)
                     HStack(spacing: 8) {
                         if let onDetails {
@@ -94,14 +93,12 @@ struct TrainerFeedbackOverlay: View {
                         } label: {
                             TrainerGlyph(.close)
                         }
-                        .accessibilityLabel(localization.localized("host.feedback.collapse"))
                         .help(localization.localized("host.feedback.collapse"))
                         .focused($focusedAction, equals: .dismiss)
                         .accessibilityIdentifier("host.feedback.dismiss")
                     }
                     .buttonStyle(.plain)
                     .font(.caption)
-                    .transaction { TrainerMotion.nativeControlTransaction(&$0, reduceMotion: reduceMotion) }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -113,7 +110,7 @@ struct TrainerFeedbackOverlay: View {
                 // The timer is asynchronous. A replacement is immediately
                 // visible, while retaining the same controls and their focus.
                 .opacity(timing.currentID == notice.id && timing.isFading ? 0 : 1)
-                .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
+                .animation(TrainerMotion.animation(.transientFeedback),
                            value: timing.currentID == notice.id && timing.isFading)
                 .onHover { hovered = $0 }
                 .onExitCommand {
@@ -123,8 +120,7 @@ struct TrainerFeedbackOverlay: View {
                 .transition(.opacity)
             }
         }
-        .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: notice != nil)
-        .transaction { TrainerMotion.nativeControlTransaction(&$0, reduceMotion: reduceMotion) }
+        .animation(TrainerMotion.animation(.transientFeedback), value: notice != nil)
         .background {
             TrainerGamePageVisibilityObserver { visible in
                 pageVisible = visible
@@ -138,17 +134,9 @@ struct TrainerFeedbackOverlay: View {
         .task(id: Schedule(noticeID: notice?.id, paused: paused, visible: pageVisible)) {
             let now = ProcessInfo.processInfo.systemUptime
             let duration = notice?.tone == .warning ? TrainerFeedbackTiming.errorDuration : TrainerFeedbackTiming.ordinaryDuration
-            let announce = timing.synchronize(noticeID: notice?.id, duration: duration,
-                                              visible: pageVisible, paused: paused, at: now)
+            timing.synchronize(noticeID: notice?.id, duration: duration,
+                               visible: pageVisible, paused: paused, at: now)
             guard pageVisible, let notice else { return }
-            if announce {
-                NSAccessibility.post(
-                    element: NSApplication.shared,
-                    notification: .announcementRequested,
-                    userInfo: [.announcement: localization.string(notice.text),
-                               .priority: NSAccessibilityPriorityLevel.medium.rawValue]
-                )
-            }
             guard !paused else { return }
             do {
                 try await Task.sleep(for: .seconds(timing.remainingReadableTime(at: now)))

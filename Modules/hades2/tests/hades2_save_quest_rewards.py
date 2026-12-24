@@ -6,6 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from fixtures.hades2_journey_reader import read_save
+from fixtures.hades2_journey_setup import probe_environment
 from fixtures.hades2_save import save_bytes
 from fixtures.hades2_save_case import Refused, SwiftSaveCase, node
 from macos_fixture_policy import launch_fixture
@@ -490,7 +491,9 @@ class RewardCases(SwiftSaveCase):
             self.apply()
 
     def test_browse_localizes_only_the_displayed_language(self):
-        launch_fixture([self.worker, self.base / "module.json", "quest-reward-labels"],
+        manifest = self.base / "module.json"
+        launch_fixture([self.worker, manifest, "quest-reward-labels"],
+                       env=probe_environment(manifest),
                        journey="hades2.quest_reward_labels", provisional=True, check=True)
         text_root = self.scripts.parent / "Game/Text"
         expected = [("zh-CN", "多拉的请求", "花蜜", "发放奖励并标记已领取"),

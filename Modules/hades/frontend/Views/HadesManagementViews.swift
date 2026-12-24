@@ -24,9 +24,7 @@ struct HadesProfileManagerView: View {
     var body: some View {
         let activity = activity()
         TrainerProfileManagerView(
-            labels: .init(title: text("hades.manage.profiles"), explanation: text("hades.profile.explanation"),
-                name: text("hades.profile.name"), picker: text("hades.manage.profiles"),
-                save: text("hades.profile.save"), load: text("hades.profile.load"), empty: text("hades.profile.empty")),
+            labels: .init(localization: localization, explanation: text("hades.profile.explanation")),
             entries: section.entries,
             busy: activity.busy, enabled: enabled(),
             warning: section.warning.map { localization.string($0) } ?? "",
@@ -49,8 +47,7 @@ struct HadesDiagnosticsView: View {
 
     var body: some View {
         TrainerDiagnosticsView(
-            labels: .init(title: text("hades.manage.diagnostics"), explanation: text("hades.diagnostics.explanation"),
-                refresh: text("hades.diagnostics.rerun"), export: text("hades.diagnostics.export")),
+            labels: .init(localization: localization, explanation: text("hades.diagnostics.explanation")),
             checks: model.management.diagnostics.map {
                 TrainerDiagnosticEntry(check: displayCheck($0), localization: localization,
                                        replacesNativeDetailOnChange: speedDiagnosticDetailKeys.contains($0.detail.key))

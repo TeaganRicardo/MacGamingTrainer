@@ -13,8 +13,7 @@ package enum TrainerMotion {
 
     /// AppKit presentation uses the same role timing as SwiftUI without
     /// animating native editing, focus, or popup tracking themselves.
-    static func duration(_ role: Role, reduceMotion: Bool) -> TimeInterval {
-        guard !reduceMotion else { return 0 }
+    static func duration(_ role: Role) -> TimeInterval {
         switch role {
         case .directManipulation: return 0
         case .selection: return 0.18
@@ -23,35 +22,25 @@ package enum TrainerMotion {
         }
     }
 
-    package static func animation(_ role: Role, reduceMotion: Bool) -> Animation? {
-        guard !reduceMotion else { return nil }
+    package static func animation(_ role: Role) -> Animation? {
         switch role {
         case .directManipulation:
             return nil
         case .selection:
             // A short, zero-bounce spring can retarget without a timing-curve
             // restart when someone reverses a selection rapidly.
-            return .smooth(duration: duration(role, reduceMotion: reduceMotion))
+            return .smooth(duration: duration(role))
         case .disclosure:
-            return .smooth(duration: duration(role, reduceMotion: reduceMotion))
+            return .smooth(duration: duration(role))
         case .transientFeedback:
             // This role is for opacity, not moving a notice through content.
-            return .easeOut(duration: duration(role, reduceMotion: reduceMotion))
+            return .easeOut(duration: duration(role))
         }
     }
 
-    static func transaction(_ role: Role, reduceMotion: Bool) -> Transaction {
-        var transaction = Transaction(animation: animation(role, reduceMotion: reduceMotion))
+    static func transaction(_ role: Role) -> Transaction {
+        var transaction = Transaction(animation: animation(role))
         transaction.disablesAnimations = transaction.animation == nil
         return transaction
-    }
-
-    /// Leave native motion authoritative normally, including native keyboard
-    /// focus and pressed feedback. Reduced motion also blocks any enclosing
-    /// layout animation from reaching a native control's state update.
-    static func nativeControlTransaction(_ transaction: inout Transaction, reduceMotion: Bool) {
-        guard reduceMotion else { return }
-        transaction.animation = nil
-        transaction.disablesAnimations = true
     }
 }

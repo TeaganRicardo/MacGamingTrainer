@@ -99,7 +99,8 @@ extension Hades2TrainerModel {
             } else if let percent = Hades2WorkbenchPercent.stats[id] {
                 append("stat.\(id)", title: title, value: percent.display(target))
             } else {
-                append("stat.\(id)", title: title, value: number(target) + (id == "manaRegen" ? "/s" : ""))
+                append("stat.\(id)", title: title, value: number(target),
+                       key: id == "manaRegen" ? "hades2.lock.pendingPerSecond" : "hades2.lock.pendingValue")
             }
         }
         for (id, target) in values.desiredLocks.vitals.sorted(by: { $0.key < $1.key }) {

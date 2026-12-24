@@ -23,7 +23,7 @@ private func waitUntil(_ seconds: TimeInterval, _ predicate: @escaping () -> Boo
 
 private final class StubHostModel: ObservableObject, TrainerHostModel {
     let connected = false
-    let statusTitle = TrainerTextToken(key: "")
+    let connectionStatus: TrainerConnectionStatus = .disconnected
     let connectionDetailText = TrainerTextToken(key: "")
     let hostActionsEnabled = true
     func connectFromHost(reason: TrainerHostConnectReason) {}

@@ -138,8 +138,8 @@ struct Hades2SaveGift {
                     "path": ["GameState", "GiftRecord", person, resource],
                     "name": zh ? chinese : english, "englishName": english, "chineseName": chinese,
                     "entityId": "person:" + person, "entityName": (zh ? labels.cn : labels.en)[person] ?? person,
-                    "valueType": "integer", "choices": [String](), "group": zh ? "赠礼数量" : "Gift quantities",
-                    "_search": ["Gift quantities", "赠礼数量"],
+                    "valueType": "integer", "choices": [String](), "group": BackendFiles.localizedText("hades2.worker.saveGift.gift.quantities", zh ? "zh-CN" : "en"),
+                    "_search": [BackendFiles.localizedText("hades2.worker.saveGift.gift.quantities", "en"), BackendFiles.localizedText("hades2.worker.saveGift.gift.quantities", "zh-CN")],
                 ]
                 do {
                     let gift = try Self(id, in: file)
@@ -147,9 +147,7 @@ struct Hades2SaveGift {
                     row["editable"] = true
                     row["mutationKinds"] = ["set"]
                     row["constraints"] = ["min": 0, "max": Hades2SaveCodec.maxInteger, "integer": true] as SaveObject
-                    row["reason"] = zh
-                        ? "修改已存储的赠礼数量及资源总计；保留赠礼顺序、剧情与当前挑战，不执行赠礼事件。"
-                        : "Edit the stored quantity and resource total; preserve gift order, narrative and CurrentRun without replaying a gift."
+                    row["reason"] = BackendFiles.localizedText("hades2.worker.saveGift.edit.the.stored.quantity.and.resource.total.preserve.gift.order", zh ? "zh-CN" : "en")
                     row["warning"] = row["reason"]
                 } catch let problem as Problem {
                     row["value"] = NSNull()
@@ -157,9 +155,7 @@ struct Hades2SaveGift {
                     row["mutationKinds"] = [String]()
                     row["ownerState"] = problem.ambiguous ? "ambiguous" : "unsupported"
                     row["blockReasonCode"] = problem.ambiguous ? "ambiguousOwner" : "unsupportedOwner"
-                    row["reason"] = zh
-                        ? "数量或所需资源总计的路径有歧义或类型不符；请检查具体原始记录。"
-                        : "The quantity or its required aggregate has an ambiguous path or incompatible type; inspect that record."
+                    row["reason"] = BackendFiles.localizedText("hades2.worker.saveGift.the.quantity.or.its.required.aggregate.has.an.ambiguous.path.or", zh ? "zh-CN" : "en")
                     row["blockReasonDiagnostic"] = problem.message
                 }
                 result.append(row)
@@ -190,7 +186,7 @@ struct Hades2SaveGift {
             guard owner.storedTotal != after else { return nil }
             return [
                 "id": "linked:giftTotal:" + owner.resource, "domain": "relationships", "rawId": owner.resource,
-                "name": "Gift resource total · " + owner.resource, "path": path, "operation": "set",
+                "name": BackendFiles.localizedText("hades2.worker.saveEditor.gift.resource.total", "en") + owner.resource, "path": path, "operation": "set",
                 "before": owner.storedTotal as Any? ?? NSNull(), "after": after,
             ]
         }

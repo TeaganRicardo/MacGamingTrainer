@@ -70,9 +70,9 @@ final class Hades2SaveCodec: SaveEditorCodec {
     }
 
     private static let fields = [
-        Field(name: "GameplayTime", english: "Gameplay Time (seconds)", chinese: "有效游戏时间（秒）", integer: false),
-        Field(name: "TotalTime", english: "Total Run Time (seconds)", chinese: "累计运行时间（秒）", integer: false),
-        Field(name: "TotalRequiredEnemyKills", english: "Required Enemy Kills", chinese: "关卡必要敌人击杀数", integer: true),
+        Field(name: "GameplayTime", english: BackendFiles.localizedText("hades2.worker.saveCodec.gameplay.time.seconds", "en"), chinese: BackendFiles.localizedText("hades2.worker.saveCodec.gameplay.time.seconds", "zh-CN"), integer: false),
+        Field(name: "TotalTime", english: BackendFiles.localizedText("hades2.worker.saveCodec.total.run.time.seconds", "en"), chinese: BackendFiles.localizedText("hades2.worker.saveCodec.total.run.time.seconds", "zh-CN"), integer: false),
+        Field(name: "TotalRequiredEnemyKills", english: BackendFiles.localizedText("hades2.worker.saveCodec.required.enemy.kills", "en"), chinese: BackendFiles.localizedText("hades2.worker.saveCodec.required.enemy.kills", "zh-CN"), integer: true),
     ] + resourceIDs.map { Field(name: $0, english: $0, chinese: $0, integer: true, resource: true) }
     static let maxInteger = 9_007_199_254_740_991
 

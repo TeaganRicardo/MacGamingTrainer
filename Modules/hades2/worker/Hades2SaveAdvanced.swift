@@ -208,10 +208,10 @@ struct Hades2SaveAdvanced {
         }
         if path.isEmpty {
             include(0, .text("header"), .table(array: 0, entries: []),
-                    labels: ("Save container header", "存档容器头"), count: Self.headerFields(document.header).count, root: true)
+                    labels: (BackendFiles.localizedText("hades2.worker.saveAdvanced.save.container.header", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.save.container.header", "zh-CN")), count: Self.headerFields(document.header).count, root: true)
             include(1, .text("payload"), .table(array: 0, entries: []),
-                    labels: ("Extra Lua payloads", "额外 Lua 数据"), count: document.values.count - 1, root: true)
-            include(2, .text("main"), owner, labels: ("Main Lua root · structure", "主 Lua 根 · 结构编辑"), root: true)
+                    labels: (BackendFiles.localizedText("hades2.worker.saveAdvanced.extra.lua.payloads", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.extra.lua.payloads", "zh-CN")), count: document.values.count - 1, root: true)
+            include(2, .text("main"), owner, labels: (BackendFiles.localizedText("hades2.worker.saveAdvanced.main.lua.root.structure", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.main.lua.root.structure", "zh-CN")), root: true)
         }
         return (items, total)
     }
@@ -255,30 +255,30 @@ struct Hades2SaveAdvanced {
         return found
     }
 
-    static let notable: Names = ("Notable Lua data names", "关键 Lua 数据名称")
+    static let notable: Names = (BackendFiles.localizedText("hades2.worker.saveAdvanced.notable.lua.data.names", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.notable.lua.data.names", "zh-CN"))
 
     static func headerFields(_ h: Hades2SaveHeader, cosmetics: Bool? = nil) -> [(key: String, names: Names, value: LuaValue)] {
         func number(_ n: some BinaryInteger) -> LuaValue { .number(bits: Double(n).bitPattern) }
         func text(_ s: String) -> LuaValue { .string(Data(s.utf8)) }
         var fields: [(String, Names, LuaValue)] = [
-            ("game_version", ("Save format version", "存档格式版本"), number(h.version)),
-            ("save_flags", ("Save flags", "存档标志位"), number(h.flags)),
-            ("timestamp", ("Timestamp · uint64 decimal", "时间戳 · 64 位无符号十进制"), text(String(h.timestamp))),
-            ("location", ("Location", "位置"), text(h.location)),
-            ("completed_runs", ("Completed runs", "已完成轮次数"), number(h.completedRuns)),
-            ("accumulated_meta_points", ("Accumulated meta points", "累计强化点数"), number(h.metaPoints)),
-            ("active_shrine_points", ("Active shrine points", "当前誓约点数"), number(h.shrinePoints)),
-            ("meta_upgrade_level", ("Meta upgrade level", "强化等级"), number(h.grasp)),
+            ("game_version", (BackendFiles.localizedText("hades2.worker.saveAdvanced.save.format.version", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.save.format.version", "zh-CN")), number(h.version)),
+            ("save_flags", (BackendFiles.localizedText("hades2.worker.saveAdvanced.save.flags", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.save.flags", "zh-CN")), number(h.flags)),
+            ("timestamp", (BackendFiles.localizedText("hades2.worker.saveAdvanced.timestamp.uint64.decimal", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.timestamp.uint64.decimal", "zh-CN")), text(String(h.timestamp))),
+            ("location", (BackendFiles.localizedText("hades2.worker.saveAdvanced.location", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.location", "zh-CN")), text(h.location)),
+            ("completed_runs", (BackendFiles.localizedText("hades2.worker.saveAdvanced.completed.runs", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.completed.runs", "zh-CN")), number(h.completedRuns)),
+            ("accumulated_meta_points", (BackendFiles.localizedText("hades2.worker.saveAdvanced.accumulated.meta.points", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.accumulated.meta.points", "zh-CN")), number(h.metaPoints)),
+            ("active_shrine_points", (BackendFiles.localizedText("hades2.worker.saveAdvanced.active.shrine.points", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.active.shrine.points", "zh-CN")), number(h.shrinePoints)),
+            ("meta_upgrade_level", (BackendFiles.localizedText("hades2.worker.saveAdvanced.meta.upgrade.level", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.meta.upgrade.level", "zh-CN")), number(h.grasp)),
         ]
         if cosmetics ?? (h.cosmetics != nil) {
-            fields.append(("cosmetics_points", ("Cosmetics points", "装饰点数"), number(h.cosmetics ?? 0)))
+            fields.append(("cosmetics_points", (BackendFiles.localizedText("hades2.worker.saveAdvanced.cosmetics.points", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.cosmetics.points", "zh-CN")), number(h.cosmetics ?? 0)))
         }
         fields += [
-            ("easy_mode", ("Easy mode byte", "简单模式字节"), number(h.easyMode)),
-            ("hard_mode", ("Hard mode byte", "困难模式字节"), number(h.hardMode)),
+            ("easy_mode", (BackendFiles.localizedText("hades2.worker.saveAdvanced.easy.mode.byte", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.easy.mode.byte", "zh-CN")), number(h.easyMode)),
+            ("hard_mode", (BackendFiles.localizedText("hades2.worker.saveAdvanced.hard.mode.byte", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.hard.mode.byte", "zh-CN")), number(h.hardMode)),
             ("notable_lua_data", notable, .table(array: 0, entries: [])),
-            ("map_name", ("Map name", "地图名称"), text(h.mapName)),
-            ("next_map_name", ("Next map name", "下一地图名称"), text(h.nextMapName)),
+            ("map_name", (BackendFiles.localizedText("hades2.worker.saveAdvanced.map.name", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.map.name", "zh-CN")), text(h.mapName)),
+            ("next_map_name", (BackendFiles.localizedText("hades2.worker.saveAdvanced.next.map.name", "en"), BackendFiles.localizedText("hades2.worker.saveAdvanced.next.map.name", "zh-CN")), text(h.nextMapName)),
         ]
         return fields
     }

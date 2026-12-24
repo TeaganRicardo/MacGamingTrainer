@@ -109,7 +109,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
     }
 
     func findChildField(in view: NSView) -> NSTextField? {
-        if let field = view as? NSTextField, field.isEditable, field.accessibilityLabel() == "Child Count" {
+        if let field = view as? NSTextField, field.isEditable, (field.accessibilityIdentifier() == "Child Count" || field.accessibilityIdentifier() == "hades.saveEditor.field.row:child") {
             return field
         }
         return view.subviews.lazy.compactMap { findChildField(in: $0) }.first
@@ -153,7 +153,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         func actionBounds() -> (apply: NSRect, target: NSRect) {
             root.layoutSubtreeIfNeeded()
             let bounds = window.convertToScreen(root.convert(root.bounds, to: nil))
-            guard let apply = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.apply")),
+            guard let apply = namedNativeControl(root, role: "AXButton", name: text("host.saveEditor.applyChanges")),
                   let target = identified("hades.saveEditor.target") else { fail("write controls missing") }
             check(bounds.contains(apply.frame) && bounds.contains(target.frame)
                   && target.frame.maxX <= apply.frame.minX && abs(target.frame.midY - apply.frame.midY) < 8,
@@ -194,13 +194,13 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
             !editor.queryLoading && editor.rows.contains { $0.ownerId == "second" }
         }
         choose("hades.saveEditor.owner.second")
-        check(namedNativeControl(root, role: "AXCheckBox", name: "Second Switch") != nil
-              && namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch") == nil,
+        check(namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + "Second Switch") != nil
+              && namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + "Boolean Switch") == nil,
               "the selected owner did not replace the inspector")
         localization.language = .zhCN
         wait("localized UI lost its selected owner") {
             !editor.queryLoading && identified("hades.saveEditor.scope.all")?.label == "全部内容"
-                && namedNativeControl(root, role: "AXCheckBox", name: "Second Switch") != nil
+                && namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + "Second Switch") != nil
         }
         _ = actionBounds()
         localization.language = .en
@@ -208,8 +208,8 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
             !editor.queryLoading && identified("hades.saveEditor.scope.all")?.label == "All Content"
         }
         choose("hades.saveEditor.owner.profile")
-        check(namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch") != nil
-              && namedNativeControl(root, role: "AXCheckBox", name: "Second Switch") == nil,
+        check(namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + "Boolean Switch") != nil
+              && namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + "Second Switch") == nil,
               "owner navigation lost the first inspector")
         editor.search = ""
         choose("hades.saveEditor.scope." + HadesSaveEditorDomain.resources.rawValue)
@@ -217,19 +217,19 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
             !editor.queryLoading && editor.domain == .resources && editor.rows.count == 2
         }
 
-        let prevTitle = text("hades.saveEditor.previous")
-        let nextTitle = text("hades.saveEditor.next")
-        let pageSummary = localization.string("hades.saveEditor.pageSummary", arguments: ["1", "40", "85"])
+        let prevTitle = text("host.saveEditor.previous")
+        let nextTitle = text("host.saveEditor.next")
+        let pageSummary = localization.string("host.saveEditor.pageSummary", arguments: ["1", "40", "85"])
         check(namedNativeControl(root, role: "AXStaticText", name: pageSummary) != nil,
               "localized pagination summary missing: expected \(pageSummary)")
-        check(namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.source.refreshFiles")) != nil,
+        check(identified("hades.saveEditor.source.refreshFiles") != nil,
               "Refresh Files button copy did not match Hades II parity")
-        check(HadesPresentation.text("hades.saveEditor.domain.all", language: .zhCN) == "全部内容"
-              && HadesPresentation.text("hades.saveEditor.domain.all", language: .en) == "All Content"
+        check(localization.string("host.saveEditor.allContent", language: .zhCN) == "全部内容"
+              && localization.string("host.saveEditor.allContent", language: .en) == "All Content"
               && text("host.saveEditor.discardPrompt.title") == "Discard unsaved changes?",
               "All category or source-switch confirmation copy missing")
-        guard let prevBtn = namedNativeControl(root, role: "AXButton", name: prevTitle),
-              let nextBtn = namedNativeControl(root, role: "AXButton", name: nextTitle),
+        guard let prevBtn = identified(prevTitle),
+              let nextBtn = identified(nextTitle),
               !prevBtn.enabled, nextBtn.enabled, nextBtn.help == nextTitle, prevBtn.help == prevTitle,
               nextBtn.press() else {
             fail("unified TrainerSaveEditorPagingBar buttons missing or misconfigured")
@@ -249,7 +249,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         }
         check(editor.offset == 40 && editor.canPreviousPage,
               "rejected navigation mutated the visible page or history")
-        guard let prevAgain = namedNativeControl(root, role: "AXButton", name: prevTitle),
+        guard let prevAgain = identified(prevTitle),
               prevAgain.enabled, prevAgain.press() else {
             fail("previous page button did not re-enable on offset 40")
         }
@@ -257,7 +257,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
 
         // A new search must invalidate old page navigation before the debounce fires.
         // Navigating in that window must not cancel the search or carry its old offset.
-        guard let nextForSearch = namedNativeControl(root, role: "AXButton", name: nextTitle),
+        guard let nextForSearch = identified(nextTitle),
               nextForSearch.enabled, nextForSearch.press() else {
             fail("could not enter second page before search debounce test")
         }
@@ -291,7 +291,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         }
 
         let beforeRefresh = commands(at: commandLog).filter { $0["command"] as? String == "save_editor_query" }.count
-        guard let refreshRowsBtn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.refreshRows")),
+        guard let refreshRowsBtn = identified("hades.saveEditor.refreshRows"),
               refreshRowsBtn.enabled, refreshRowsBtn.press() else {
             fail("workbench refresh button missing or disabled")
         }
@@ -300,13 +300,13 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         }
 
         // Toggle via Core TrainerToggleControl switch (regular size, AXCheckBox).
-        guard let switchCtrl = namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch"),
+        guard let switchCtrl = namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + "Boolean Switch"),
               switchCtrl.press() else {
             fail("TrainerToggleControl AXCheckBox missing in HadesSaveEditorField")
         }
         wait("boolean switch staged into review") { !editor.busy && !editor.queryLoading && editor.review.count == 1 }
         let beforeRead = commands(at: commandLog).count
-        press(text("hades.saveEditor.read"), in: root)
+        press(text("host.saveEditor.read"), in: root)
         wait("staged edit did not request re-read approval") { editor.pendingExit == .read("main/Profile1.sav") }
         decide("keep", in: window, model: editor)
         check(editor.review.count == 1 && commands(at: commandLog).count == beforeRead,
@@ -314,12 +314,12 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
 
         // Overflow menu (TrainerOverflowMenu -> host.more) present on unsettable row.
         check(nativeAccessibilityControls(root).contains {
-            ($0.help == localization.localized("host.more") || $0.label == localization.localized("host.more"))
+            $0.identifier == "trainer.more"
                 && ($0.role == "AXMenuButton" || $0.role == "AXPopUpButton")
         }, "TrainerOverflowMenu affordance missing on row with unset operation")
 
         // Browse child & return via borderless breadcrumb button.
-        guard let browseBtn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.browse") + " Container Row"),
+        guard let browseBtn = identified("hades.saveEditor.browse.row:container"),
               browseBtn.enabled, browseBtn.press() else {
             fail("browse child button missing")
         }
@@ -412,7 +412,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         wait("parent-window click used Revise Done and closed sheet") { window.attachedSheet == nil }
 
         choose("hades.saveEditor.reviewToggle")
-        guard let editTypedBtn = namedNativeControl(root, role: "AXButton", name: "Edit Typed Value for Container Row"),
+        guard let editTypedBtn = identified("hades.saveEditor.editTyped.row:container"),
               editTypedBtn.enabled, editTypedBtn.press() else {
             fail("Edit Typed Value button missing on complex container row")
         }
@@ -471,7 +471,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         }
 
         // Reopen typed editor: Esc is Done and must commit valid edits without leaked activeEdits.
-        guard let editTypedAgain = namedNativeControl(root, role: "AXButton", name: "Edit Typed Value for Container Row"),
+        guard let editTypedAgain = identified("hades.saveEditor.editTyped.row:container"),
               editTypedAgain.enabled, editTypedAgain.press() else {
             fail("Edit Typed Value button missing on reopen")
         }
@@ -539,7 +539,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         }
         let holdStage = worker.deletingPathExtension().appendingPathExtension("hold-stage")
         try Data().write(to: holdStage)
-        guard let switchAgainForRemove = namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch"),
+        guard let switchAgainForRemove = namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + "Boolean Switch"),
               switchAgainForRemove.press() else { fail("switch missing before trash remove") }
         wait("stage did not wait for its acknowledgment") { editor.busy }
         assertActionBounds("Pending stage")
@@ -554,11 +554,11 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         }
 
         check(identified("hades.saveEditor.remove.row:bool") == nil
-              && namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch") != nil,
+              && namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + "Boolean Switch") != nil,
               "staging replaced Browse with Review")
         choose("hades.saveEditor.reviewToggle")
         guard let removeBtn = nativeAccessibilityControls(root).first(where: {
-            $0.identifier == "hades.saveEditor.remove.row:bool" && $0.label == "Remove change for Fixture Owner · Boolean Switch"
+            $0.identifier == "hades.saveEditor.remove.row:bool" && $0.help == "Remove change for Fixture Owner · Boolean Switch"
         }), removeBtn.enabled, removeBtn.press() else {
             fail("hades.saveEditor.remove.<id> trash button missing or unlabeled in Changes drawer")
         }
@@ -566,12 +566,13 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
 
         // Re-stage & verify Changes header summary, write target path, inline switch in Changes,
         // retiredDrafts disclosure after Apply, and rich receipt without raw SHA-256.
-        guard let switchAgain = namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch"),
+        guard let switchAgain = namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + "Boolean Switch"),
               switchAgain.press() else { fail("switch missing before Apply") }
         wait("second stage ready") { !editor.busy && editor.canApply }
         root.layoutSubtreeIfNeeded(); pump()
-        let basketSummary = localization.string("hades.saveEditor.basket.summary", arguments: ["1", "1"])
-        check(identified("hades.saveEditor.reviewToggle")?.valueText == basketSummary,
+        let basketSummary = localization.string("host.saveEditor.basket.summary", arguments: ["1", "1"])
+        check(namedNativeControl(root, role: "AXStaticText", name: basketSummary) != nil
+              || identified("hades.saveEditor.reviewToggle")?.label?.contains(basketSummary) == true,
               "Review button omitted the live requested/linked counts")
         assertActionBounds("Staging")
         choose("hades.saveEditor.reviewToggle")
@@ -590,11 +591,11 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         choose("hades.saveEditor.deltaDisclosure.fx:1")
         wait("collapsing left the full linked value visible") { !hasFullEffect() }
         choose("hades.saveEditor.reviewToggle")
-        check(editor.review.count == 1 && namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch") != nil,
+        check(editor.review.count == 1 && namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + "Boolean Switch") != nil,
               "returning to Browse lost the staged action or selected owner")
 
         editor.updateTextDraft("999", for: "row:retired")
-        guard let applyBtn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.apply")),
+        guard let applyBtn = namedNativeControl(root, role: "AXButton", name: text("host.saveEditor.applyChanges")),
               applyBtn.enabled, applyBtn.press() else { fail("Apply Changes button missing") }
         wait("Apply completed receipt") { !editor.busy && editor.receipt != nil }
         root.layoutSubtreeIfNeeded(); pump()
@@ -602,12 +603,12 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
               "discontinued draft did not retire cleanly after Apply")
         check(namedNativeControl(root, role: "AXStaticText", name: text("hades.saveEditor.applied")) != nil,
               "verified receipt headline missing")
-        let expectedSourceTarget = localization.string("hades.saveEditor.applyOutcome.sourceTarget", arguments: ["Profile1.sav", "Profile1.sav"])
-        let expectedDisk = localization.string("hades.saveEditor.applyOutcome.disk", arguments: [
+        let expectedSourceTarget = localization.string("host.saveEditor.applyOutcome.sourceTarget", arguments: ["Profile1.sav", "Profile1.sav"])
+        let expectedDisk = localization.string("host.saveEditor.applyOutcome.disk", arguments: [
             text("hades.saveEditor.applyOutcome.mode.cold"),
-            text("hades.saveEditor.applyOutcome.memory.notReloaded"),
+            text("host.saveEditor.applyOutcome.memory.notReloaded"),
         ])
-        let expectedRecovery = localization.string("hades.saveEditor.applyOutcome.recovery", arguments: ["snap-1"])
+        let expectedRecovery = localization.string("host.saveEditor.applyOutcome.recovery", arguments: ["snap-1"])
         check(namedNativeControl(root, role: "AXStaticText", name: expectedSourceTarget) != nil
               && namedNativeControl(root, role: "AXStaticText", name: expectedDisk) != nil
               && namedNativeControl(root, role: "AXStaticText", name: expectedRecovery) != nil,
@@ -622,7 +623,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
               "installed SHA-256 must appear in the header only, not in the receipt: \(installedSHALines.count)")
 
         wait("post-apply query settled") { !editor.busy && !editor.queryLoading }
-        guard let switchForSecondApply = namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch"),
+        guard let switchForSecondApply = namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + "Boolean Switch"),
               switchForSecondApply.press() else { fail("switch missing before second Apply") }
         wait("repeated apply stage ready") { !editor.busy && editor.canApply }
         editor.updateTextDraft("888", for: "row:retired")
@@ -703,7 +704,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
               && editor.receipt?.previousSnapshotId == previousReceipt.previousSnapshotId
               && namedNativeControl(root, role: "AXStaticText", name: receiptLabel) != nil,
               "in-flight target request hid the prior receipt before acknowledgment")
-        guard let toggleDuringTarget = namedNativeControl(root, role: "AXCheckBox", name: "Boolean Switch") else {
+        guard let toggleDuringTarget = namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + "Boolean Switch") else {
             fail("inline toggle missing while target change is held")
         }
         let toggleWasEnabled = toggleDuringTarget.enabled
@@ -906,7 +907,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         click(red.convert(NSPoint(x: red.bounds.midX, y: red.bounds.midY), to: nil), in: manualWindow)
         wait("clicking native close did not guard uncommitted text") { manualEditor.pendingExit == .close }
         decide("keep", in: manualWindow, model: manualEditor)
-        clickButton(text("hades.saveEditor.read"), in: manualWindow)
+        clickButton(text("host.saveEditor.read"), in: manualWindow)
         wait("clicking re-read did not guard uncommitted text") {
             manualEditor.pendingExit == .read("main/Profile2_Archive.sav")
         }

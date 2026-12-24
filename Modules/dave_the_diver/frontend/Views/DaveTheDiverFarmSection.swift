@@ -27,8 +27,7 @@ struct DaveTheDiverFarmSection: View {
         } actionButton: {
             TrainerSecondaryActionButton(
                 title: localization.string(action.label.rawKey + ".action"), enabled: issue == nil,
-                helpText: issue.map { localization.string($0) } ?? action.help?.resolve(using: localization) ?? "",
-                accessibilityLabel: action.label.resolve(using: localization)
+                helpText: issue.map { localization.string($0) } ?? action.help?.resolve(using: localization) ?? ""
             ) { model.run(action) }
             .accessibilityIdentifier("daveTheDiver.\(action.id).action")
         }

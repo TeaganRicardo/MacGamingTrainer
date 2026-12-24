@@ -38,7 +38,7 @@ extension HadesLuaBrowser {
                 for line in lines { terms.append(contentsOf: line.values) }
             }
         } else if keys.count == 4, let suffix = Self.codexSlot(keys[3]) {
-            terms += ["宝典解锁页" + suffix, "Codex unlock" + suffix]
+            terms += [BackendFiles.localizedText("hades.worker.saveNarrative.codex.unlock", "zh-CN") + suffix, BackendFiles.localizedText("hades.worker.saveNarrative.codex.unlock", "en") + suffix]
         }
     }
 
@@ -102,14 +102,14 @@ extension HadesLuaBrowser {
             guard let lines = scene.content[language], let speaker = lines.first?["speaker"] else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            row["name"] = zh ? "已发生" : "Played"
-            row["englishName"] = "Played"
+            row["name"] = BackendFiles.localizedText("hades.worker.saveNarrative.played", zh ? "zh-CN" : "en")
+            row["englishName"] = BackendFiles.localizedText("hades.worker.saveNarrative.played", "en")
             row["owner"] = scene.owner.isEmpty ? speaker : label(.string(Data(scene.owner.utf8)), language, catalog)
             row["content"] = lines
         }
         if let unlock {
-            row["name"] = (zh ? "宝典解锁页" : "Codex unlock") + unlock
-            row["englishName"] = "Codex unlock" + unlock
+            row["name"] = (BackendFiles.localizedText("hades.worker.saveNarrative.codex.unlock", zh ? "zh-CN" : "en")) + unlock
+            row["englishName"] = BackendFiles.localizedText("hades.worker.saveNarrative.codex.unlock", "en") + unlock
         }
         return row
     }

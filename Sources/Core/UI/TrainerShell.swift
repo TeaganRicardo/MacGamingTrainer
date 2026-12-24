@@ -22,7 +22,7 @@ extension EnvironmentValues {
 
 struct TrainerShell<Sidebar: View, Content: View, Feedback: View>: View {
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.colorSchemeContrast) private var contrast
+
     @StateObject private var navigation = TrainerSectionNavigation()
     private let sidebar: Sidebar
     private let content: Content
@@ -39,10 +39,9 @@ struct TrainerShell<Sidebar: View, Content: View, Feedback: View>: View {
         HStack(spacing: 0) {
             sidebar
             Rectangle()
-                .fill(theme.boundaryColor(for: contrast))
+                .fill(theme.separator)
                 .frame(width: 1)
                 .ignoresSafeArea(edges: .top)
-                .accessibilityHidden(true)
             TrainerWorkbenchViewport(navigation: navigation) {
                 content
             } feedback: {
@@ -62,7 +61,7 @@ struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.trainerUnifiedTopBar) private var unifiedTopBar
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @StateObject private var sectionScroll = TrainerSectionScroll()
     @ObservedObject var navigation: TrainerSectionNavigation
     let content: Content
@@ -82,7 +81,7 @@ struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
                 .padding(.horizontal, theme.pagePadding)
                 .padding(.bottom, theme.pagePadding)
                 .padding(.top, unifiedTopBar ? 0 : theme.pagePadding)
-                .background(TrainerSectionViewportProbe().allowsHitTesting(false).accessibilityHidden(true))
+                .background(TrainerSectionViewportProbe().allowsHitTesting(false))
         }
         .overlay(alignment: .bottom) { feedback.padding(16) }
         .task(id: navigation.request) {
@@ -99,7 +98,6 @@ struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
                 if !visible { sectionScroll.cancel() }
             }
         }
-        .onChange(of: reduceMotion, initial: true) { _, reduced in sectionScroll.setReduceMotion(reduced) }
         .onDisappear { sectionScroll.cancel() }
         .environment(\.trainerSectionScroll, sectionScroll)
         .environment(\.trainerNavigateToSection, navigation.navigate)

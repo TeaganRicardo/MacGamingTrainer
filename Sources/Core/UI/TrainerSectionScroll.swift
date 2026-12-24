@@ -46,7 +46,6 @@ final class TrainerSectionScroll: ObservableObject {
     private var targets: [String: Target] = [:]
     private var pending: Pending?
     private var active: Jump?
-    private var reduceMotion = false
     private var layoutCheckScheduled = false
     private var inputMonitor: Any?
     private weak var viewportProbe: NSView?
@@ -105,11 +104,6 @@ final class TrainerSectionScroll: ObservableObject {
         startIfReady()
     }
 
-    func setReduceMotion(_ enabled: Bool) {
-        reduceMotion = enabled
-        if enabled, let active { finish(active.request) }
-    }
-
     func cancel() {
         let cancelled = pending
         pending = nil
@@ -134,7 +128,7 @@ final class TrainerSectionScroll: ObservableObject {
             self?.finish(request)
         }) else { return }
         self.pending = nil
-        let duration = TrainerMotion.duration(.selection, reduceMotion: reduceMotion)
+        let duration = TrainerMotion.duration(.selection)
         if duration == 0 || scroll.contentView.bounds.origin == destination {
             setOffset(destination, in: scroll)
             pending.navigation.didFinishScroll(request)
@@ -291,6 +285,6 @@ private struct TrainerSectionTarget: NSViewRepresentable {
 
 extension View {
     package func trainerSectionTarget(_ id: String) -> some View {
-        self.id(id).background(TrainerSectionTarget(id: id).allowsHitTesting(false).accessibilityHidden(true))
+        self.id(id).background(TrainerSectionTarget(id: id).allowsHitTesting(false))
     }
 }

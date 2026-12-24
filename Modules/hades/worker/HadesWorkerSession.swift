@@ -211,7 +211,7 @@ final class HadesWorkerSession {
             }
         }
         do { try mailbox.close() }
-        catch { throw WorkerFailure("detach_failed", "hades.error.detachFailed", diagnostic: String(describing: error)) }
+        catch { throw WorkerFailure("detach_failed", "hades.error.disconnectFailed", diagnostic: String(describing: error)) }
     }
 }
 

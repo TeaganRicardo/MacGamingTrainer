@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from Tools.command_metadata import load_command_rows, parse_command_contract  # noqa: E402
-from Tools.headless_worker import WorkerSession, decode_json  # noqa: E402
+from Tools.headless_worker import WorkerSession, decode_json, stage_worker_localizations  # noqa: E402
 from Tools.module_inventory import find_module_manifest  # noqa: E402
 from reference_module_project import MODULE_ID, create_swift_project  # noqa: E402
 
@@ -58,6 +58,7 @@ def exercise(args, base: Path, report: dict) -> None:
     if reference:
         module = create_swift_project(base / "project")
         manifest = module / "module.json"
+        stage_worker_localizations(manifest, module)
         allowed = None  # The Reference adapter has no live transport.
     else:
         if args.scenario:

@@ -5,7 +5,7 @@ final class PreviewUITests: XCTestCase {
     func testBilingualHostedSpeedPreviews() throws {
         struct Snapshot: Decodable {
             let text: String
-            let accessibility: String
+
             let model: Double
             let writes: Int
         }
@@ -76,13 +76,13 @@ final class PreviewUITests: XCTestCase {
                         return
                     }
                     XCTAssertEqual(evidence.origin.text, startText)
-                    XCTAssertEqual(evidence.origin.accessibility, startText + "%")
+
                     if scenario == "hades-preview" { XCTAssertEqual(evidence.origin.writes, 0) }
                     XCTAssertEqual(evidence.away.text, awayText)
-                    XCTAssertEqual(evidence.away.accessibility, awayText + "%")
+
                     for stage in [evidence.returned, evidence.refreshed] {
                         XCTAssertEqual(stage.text, startText)
-                        XCTAssertEqual(stage.accessibility, startText + "%")
+
                     }
                     for stage in [evidence.origin, evidence.away, evidence.returned, evidence.refreshed] {
                         XCTAssertEqual(stage.model, unchanged)

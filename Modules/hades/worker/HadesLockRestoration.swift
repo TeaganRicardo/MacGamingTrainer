@@ -15,7 +15,7 @@ extension HadesColdConnect {
             throw WorkerFailure("not_connected", "hades.error.notConnected")
         }
         guard let existing = try? LockSettings(observed: before.fields) else {
-            throw WorkerFailure("debugger_protocol", "hades.error.debuggerProtocol")
+            throw WorkerFailure("debugger_protocol", "hades.error.connectionReplyInvalid")
         }
         let includeResources = !existing.resources.isEmpty || !desired.resources.isEmpty
         guard !includeResources || before.fields["resourcesReady"] as? Bool == true else {

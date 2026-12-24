@@ -50,7 +50,6 @@ package struct TrainerIconLabel: View {
                 .frame(width: theme.rowGlyphSize, height: theme.rowGlyphSize)
                 .frame(width: theme.rowIconSize, height: theme.rowIconSize)
                 .background((tint ?? theme.accent).opacity(emphasized ? theme.rowGlyphActiveOpacity : theme.rowGlyphIdleOpacity), in: RoundedRectangle(cornerRadius: theme.controlCornerRadius, style: .continuous))
-                .accessibilityHidden(true)
             Text(title)
                 .font(.subheadline.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)

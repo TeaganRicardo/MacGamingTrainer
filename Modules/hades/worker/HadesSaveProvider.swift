@@ -57,8 +57,8 @@ struct HadesSaveProvider: SaveProvider {
         func label(_ name: String) -> [String: Any] {
             ["name": "\(timestamp) · \(name)", "details": [name]]
         }
-        let primary = label("Save Slot \(slot)")
+        let primary = label(BackendFiles.localizedText("hades.worker.saveProvider.save.slot.0", "en", [String(describing: slot)]))
         return ["defaultName": primary["name"]!, "nameDetails": primary["details"]!,
-                "localizedPresentation": ["zh-CN": label("存档 \(slot)"), "en": primary]]
+                "localizedPresentation": ["zh-CN": label(BackendFiles.localizedText("hades.worker.saveProvider.save.slot.0", "zh-CN", [String(describing: slot)])), "en": primary]]
     }
 }

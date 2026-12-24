@@ -27,11 +27,11 @@ extension HadesLuaBrowser {
         guard let key = keys.last, case .number = key else { return nil }
         if keys.count == 5, keys[1].display == "RecordLastClearedShrineReward",
            let index = sequenceSlot(key, startingAt: 0) {
-            return ("热度奖励记录 #\(index)", "Heat reward record #\(index)")
+            return (BackendFiles.localizedText("hades.worker.saveRuns.heat.reward.record.0", "zh-CN", [String(describing: index)]), BackendFiles.localizedText("hades.worker.saveRuns.heat.reward.record.0", "en", [String(describing: index)]))
         }
         guard let index = sequenceSlot(key) else { return nil }
-        if keys.count == 3 { return ("挑战记录 #\(index)", "Run #\(index)") }
-        return ("祝福与效果 #\(index)", "Boon/effect #\(index)")
+        if keys.count == 3 { return (BackendFiles.localizedText("hades.worker.saveRuns.run.0", "zh-CN", [String(describing: index)]), BackendFiles.localizedText("hades.worker.saveRuns.run.0", "en", [String(describing: index)])) }
+        return (BackendFiles.localizedText("hades.worker.saveRuns.boon.effect.0", "zh-CN", [String(describing: index)]), BackendFiles.localizedText("hades.worker.saveRuns.boon.effect.0", "en", [String(describing: index)]))
     }
 
     private static let weaponRecords = ["TimesClearedWeapon", "WeaponRecordsClearTime", "WeaponRecordsShrinePoints"]

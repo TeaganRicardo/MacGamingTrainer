@@ -65,7 +65,7 @@ def check_connect(root, run, directory):
             if presentation:
                 assert reply["error"]["presentation"] == "hades2.error." + presentation, (mode, reply)
                 assert reply["error"].get("diagnostic") == "recorded reason", (mode, reply)
-            if presentation == "attachDenied":  # The text names the reason.
+            if presentation == "attachDenied":  # Keep the reason in the wire evidence.
                 assert reply["error"].get("arguments") == ["recorded reason"], reply
             assert refresh["error"]["code"] == "disconnected"
         else:

@@ -112,10 +112,6 @@ private struct HadesCurrentTraitControls: View {
 
     private var entry: HadesCatalogEntry? { trait.flatMap { current in model.boons.catalog.first { $0.id == current.name } } }
     private var rarities: [String] { trait.map { entry?.rarities ?? [$0.rarity] } ?? [] }
-    private var accessibilityTarget: String {
-        trait.map { model.workbenchDisplay.traitName($0.name, catalog: model.boons.catalog, language: localization.language) }
-            ?? text("hades.currentTraits")
-    }
     private func text(_ key: String) -> String { localization.string(key) }
 
     static func suggestedLevel(for trait: HadesCurrentTrait, supportsLevel: Bool) -> String {
@@ -203,7 +199,7 @@ private struct HadesCurrentTraitControls: View {
                         numeric: .count(basis: "boon target level"),
                         text: $level,
                         placeholder: "—",
-                        accessibilityLabel: text("hades.level"),
+
                         accessibilityIdentifier: "hades.currentTrait.level",
                         width: theme.inlineFieldWidth,
                         enabled: canEditLevel,
@@ -222,8 +218,7 @@ private struct HadesCurrentTraitControls: View {
                         title: text("hades.setLevel"),
                         enabled: canApplyLevel,
                         widthRole: .compactRow,
-                        helpText: levelHelp,
-                        accessibilityLabel: accessibilityTarget + ", " + text("hades.setLevel")
+                        helpText: levelHelp
                     ) {
                         guard let trait else { return }
                         guard let amount = Int(level), (1...100).contains(amount) else {
@@ -257,7 +252,7 @@ private struct HadesCurrentTraitControls: View {
                                 selected: option == rarity
                             )
                         },
-                        accessibilityLabel: text("hades.rarity"),
+                        menuTitle: text("hades.rarity"),
                         accessibilityIdentifier: "hades.currentTrait.rarity",
                         toolTip: canEditRarity ? nil : rarityHelp
                     ) { rarity = $0 }
@@ -267,8 +262,7 @@ private struct HadesCurrentTraitControls: View {
                         title: text("hades.setRarity"),
                         enabled: canApplyRarity,
                         widthRole: .compactRow,
-                        helpText: rarityHelp,
-                        accessibilityLabel: accessibilityTarget + ", " + text("hades.setRarity")
+                        helpText: rarityHelp
                     ) {
                         guard let trait else { return }
                         model.updateTrait(trait, rarity: rarity, level: trait.level, target: owner)
@@ -287,7 +281,6 @@ private struct HadesCurrentTraitControls: View {
                     enabled: model.canMutate && trait?.canRemove == true,
                     widthRole: .managedRow,
                     helpText: removeHelp,
-                    accessibilityLabel: accessibilityTarget + ", " + removalLabel,
                     role: .destructive
                 ) {
                     guard let trait else { return }

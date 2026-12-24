@@ -117,7 +117,7 @@ enum SaveAdvancedPlayerJourney {
             }
         }
         func search(_ value: String) -> Hades2SaveEditorEntry {
-            guard let input = fields(root).first(where: { $0.placeholderString == text("hades2.saveEditor.workbench.search") })
+            guard let input = fields(root).first(where: { $0.placeholderString == text("host.saveEditor.searchContent") })
             else { fatalError("native search field missing") }
             edit(input, value)
             until("Advanced search did not complete") { !model.querying && model.items.contains { $0.rawID == value } }
@@ -129,7 +129,7 @@ enum SaveAdvancedPlayerJourney {
             pump()
         }
         func scalarInput(_ row: Hades2SaveEditorEntry) -> NSTextField {
-            guard let input = fields(root).first(where: { $0.isEditable && $0.accessibilityLabel() == row.displayName })
+            guard let input = fields(root).first(where: { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + row.id })
             else { fatalError("editable Advanced scalar has no actual inline control: \(row.rawID)") }
             return input
         }
@@ -145,7 +145,7 @@ enum SaveAdvancedPlayerJourney {
             until("Advanced structure sheet did not open") { window.attachedSheet != nil }
             let sheet = window.attachedSheet!.contentView!
             until("Advanced typed value did not load") {
-                fields(sheet).contains { $0.isEditable && $0.accessibilityLabel()?.contains(text("hades2.saveEditor.advanced.typedValue")) == true }
+                fields(sheet).contains { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.advanced.typedValue" }
             }
             return sheet
         }
@@ -153,7 +153,7 @@ enum SaveAdvancedPlayerJourney {
             var sheet = openValue(row)
             var sheetWindow = window.attachedSheet!
             func typedInput(_ owner: NSView) -> NSTextField {
-                fields(owner).first { $0.isEditable && $0.accessibilityLabel()?.contains(text("hades2.saveEditor.advanced.typedValue")) == true }!
+                fields(owner).first { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.advanced.typedValue" }!
             }
             var input = typedInput(sheet)
             if probeLanguage {
@@ -282,7 +282,7 @@ enum SaveAdvancedPlayerJourney {
         }
         func apply(_ expected: Int) {
             require(model.pendingCount == expected, "unexpected independently removable Advanced action count")
-            press(root, "hades2.saveEditor.apply")
+            press(root, "host.saveEditor.applyChanges")
             until("Advanced Apply did not verify and refresh") { !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil }
             require(model.lastApplyReceipt!.source == "main/Profile1.sav" && model.lastApplyReceipt!.target == "main/Profile2.sav"
                     && !model.lastApplyReceipt!.runtimeReloaded, "Advanced receipt lost source/target or promised runtime reload")
@@ -313,7 +313,7 @@ enum SaveAdvancedPlayerJourney {
                     == "2535301200456458802993406410752",
                 "large staged scalar prefill changed across observation refresh")
         let boolean = search("Boolean")
-        require(namedNativeControl(root, role: "AXCheckBox", name: boolean.displayName)?.press() == true, "Advanced boolean is not a native inline control")
+        require(namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + boolean.displayName)?.press() == true, "Advanced boolean is not a native inline control")
         until("Advanced boolean did not stage") { !model.busy && model.pendingActions.contains { $0.entryID == boolean.id } }
         numericOrText("Text", "  exact  "); numericOrText("Empty", "")
         try typed(search("Binary"), "{\"luaType\":\"string\",\"encoding\":\"base64\",\"value\":\"AP4=\"}", probeLanguage: true)
@@ -322,7 +322,7 @@ enum SaveAdvancedPlayerJourney {
         let precision = search("Precision")
         let precisionSheet = openValue(precision)
         let precisionInput = fields(precisionSheet).first {
-            $0.isEditable && $0.accessibilityLabel()?.contains(text("hades2.saveEditor.advanced.typedValue")) == true
+            $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.advanced.typedValue"
         }!
         let precisionPrefill = precisionInput.stringValue
         require(precisionPrefill.contains("1267650600228229401496703205376")

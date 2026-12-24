@@ -126,7 +126,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         else:
             assert location["detail"] == scene_key and "detailArguments" not in location
         assert hero_check["id"] == "hero" and hero_check["ok"] is bool(hero)
-        assert hero_check["detail"] == (hero or "hades.diagnostics.detail.notAvailable")
+        assert hero_check["detail"] == (hero or "host.diagnostics.detail.unavailable")
         if not hero:
             assert hero_check["status"] == "unknown"
         if label == "other_slot":

@@ -121,3 +121,69 @@ package enum BackendFiles {
         throw BackendStorageError.malformed
     }
 }
+
+/// Player-facing Worker labels come from the selected module's declared locale tables.
+/// The Worker resolves them before returning established Save row/presentation values.
+extension BackendFiles {
+    private static let localizationTables: [String: [String: String]] = {
+        let urls: [URL]
+        let args = CommandLine.arguments
+        let moduleWorker = (args.count == 4 && args[2] == "--game") ||
+            (args.count == 3 && args[2] == "--bootstrap-mailbox")
+        if moduleWorker {
+            // Worker mode is authoritative even if the declaration disappears
+            // after startup. A corrupt pack must never select fixture authority.
+            let manifestURL = URL(fileURLWithPath: args[1])
+            guard let bytes = try? Data(contentsOf: manifestURL), let manifest = try? BackendFiles.json(bytes),
+                  let resources = manifest["appResources"] as? [[String: Any]]
+            else { preconditionFailure("Missing or malformed Worker localization manifest/appResources") }
+            let root = manifestURL.deletingLastPathComponent()
+            urls = resources.map { $0["destination"] as! String }
+                .filter { $0.hasSuffix(".en.json") || $0.hasSuffix(".zh-CN.json") }
+                .map { root.appendingPathComponent($0) }
+        } else if let fixture = ProcessInfo.processInfo.environment["MGT_WORKER_LOCALIZATION_FILES"] {
+            // Source-only fixture executables that do not take a module manifest
+            // explicitly supply their one module's localization files.
+            let files = try! JSONDecoder().decode([String].self, from: Data(fixture.utf8))
+            urls = files.map { URL(fileURLWithPath: $0) }
+        } else {
+            urls = []
+        }
+        var result: [String: [String: String]] = [:]
+        for url in urls {
+            let language = url.lastPathComponent.hasSuffix(".zh-CN.json") ? "zh-CN" : "en"
+            precondition(result[language] == nil, "Duplicate Worker locale: " + language)
+            result[language] = try! localizedEntries(Data(contentsOf: url))
+        }
+        return result
+    }()
+    /// The Host's localization contract accepts the original headerless v1 tables.
+    /// The exact token must be 1 if versioned: Foundation may bridge 1.0 to Int(1).
+    package static func localizedEntries(_ data: Data) throws -> [String: String] {
+        let payload = try json(data)
+        if payload["schemaVersion"] != nil {
+            _ = try TrainerJSON.numberTokens(with: data, rejectTrailingCommas: true)
+            let (index, ranges) = try TrainerJSON.indexEncodedNumbers(data)
+            guard case .object(let fields) = index.nodes[0], let version = fields["schemaVersion"],
+                  case .number(let ordinal) = index.nodes[version], data[ranges[ordinal]] == Data([49])
+            else { throw BackendStorageError.malformed }
+        }
+        guard let entries = payload["entries"] as? [String: String] else { throw BackendStorageError.malformed }
+        return entries
+    }
+
+    private static let placeholders = try! NSRegularExpression(pattern: #"\{([0-9]+)\}"#)
+
+    package static func localizedText(_ key: String, _ language: String, _ arguments: [String] = []) -> String {
+        let locale = language == "zh-CN" ? "zh-CN" : "en"
+        guard let template = localizationTables[locale]?[key] else { preconditionFailure("Missing Worker localization: \(key) (\(locale))") }
+        // Replace from the end so interpolated argument text is never interpreted as a token.
+        let result = NSMutableString(string: template)
+        let matches = placeholders.matches(in: template, range: NSRange(location: 0, length: result.length))
+        for match in matches.reversed() {
+            let index = Int((template as NSString).substring(with: match.range(at: 1)))!
+            result.replaceCharacters(in: match.range, with: arguments[index])
+        }
+        return result as String
+    }
+}

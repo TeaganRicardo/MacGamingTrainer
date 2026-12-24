@@ -26,12 +26,12 @@ enum Hades2WorkbenchSection: String, CaseIterable, Identifiable {
     var id: String { "hades2-workbench-\(rawValue)" }
     var titleKey: String {
         switch self {
-        case .values: "hades2.section.runData"
-        case .common: "hades2.section.common"
+        case .values: "host.section.values"
+        case .common: "host.section.common"
         case .boons: "hades2.section.boonsAndEffects"
         case .resources: "hades2.section.resourcesAndGathering"
         case .rooms: "hades2.section.roomsAndRewards"
-        case .management: "hades2.section.management"
+        case .management: "host.section.management"
         }
     }
     var icon: TrainerSemanticIcon {
@@ -181,9 +181,9 @@ enum Hades2WorkbenchCatalog {
                 ("hades2.chaosGate.probability", .percent),
             ]),
             (.management, [
-                ("hades2.manage.profiles", TrainerSemanticIcon.Tool.profiles),
-                ("hades2.saveEditor.title", TrainerSemanticIcon.Tool.saveEditor),
-                ("hades2.manage.diagnostics", TrainerSemanticIcon.Tool.diagnostics),
+                ("host.profile.title", TrainerSemanticIcon.Tool.profiles),
+                ("host.saveEditor.title", TrainerSemanticIcon.Tool.saveEditor),
+                ("host.diagnostics.title", TrainerSemanticIcon.Tool.diagnostics),
                 ("hades2.manage.prepareSigning", .signature),
                 ("hades2.manage.restoreSigning", .undo),
                 ("host.saveManagement", TrainerSemanticIcon.Tool.saveManagement),

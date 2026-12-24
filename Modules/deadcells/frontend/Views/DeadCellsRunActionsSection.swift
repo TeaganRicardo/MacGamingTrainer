@@ -48,7 +48,7 @@ struct DeadCellsRunActionsSection: View {
         let owner = actionOwner
         let button = TrainerSecondaryActionButton(
             title: localization.string(cheat.label.rawKey + ".action"),
-            enabled: issue == nil, helpText: help, accessibilityLabel: title
+            enabled: issue == nil, helpText: help
         ) {
             guard owner == actionOwner else { return }
             model.performRunShortcut(cheat.id)
@@ -83,7 +83,7 @@ struct DeadCellsRunActionsSection: View {
             entries: exits.map { exit in
                 .item(id: exit.id, label: TrainerPopupLabel(primary: exit.names?[localization.language.rawValue] ?? exit.title), enabled: true, selected: exit.id == selection)
             },
-            accessibilityLabel: localization.string("deadcells.feature.teleportToExit.exit"),
+            menuTitle: localization.string("deadcells.feature.teleportToExit.exit"),
             accessibilityIdentifier: "deadcells.teleportToExit.exit"
         ) { id in
             guard owner == actionOwner, model.liveExits.contains(where: { $0.id == id }) else { return }
@@ -110,11 +110,11 @@ private struct DeadCellsDropChanceRow: View {
         let generation = model.editGeneration
         TrainerPercentageSettingRow(
             title: function.label.resolve(using: localization),
+            identifier: "deadcells.dropChance.\(function.id)",
             icon: function.icon,
             input: Binding(get: { draft ?? current }, set: { draft = $0 }),
             hasOverride: model.dropChance(function.id) >= 0,
             enabled: reason == nil || (editing && model.canKeepLiveDraft),
-            probabilityLabel: localization.string("deadcells.dropChance.probability"),
             nativeLabel: localization.string("deadcells.dropChance.stock"),
             resetLabel: localization.string("deadcells.dropChance.reset"),
             probabilityHelp: reason.map { localization.string($0) } ?? function.help?.resolve(using: localization) ?? "",

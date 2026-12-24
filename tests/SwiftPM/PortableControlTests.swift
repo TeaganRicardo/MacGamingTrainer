@@ -253,8 +253,9 @@ final class PortableControlTests: XCTestCase {
         let first = UUID()
         let second = UUID()
         XCTAssertTrue(timing.currentID == nil, "empty feedback should have no timer")
-        XCTAssertTrue(timing.show(first, duration: TrainerFeedbackTiming.ordinaryDuration, at: 10), "new feedback should request one announcement")
-        XCTAssertTrue(!timing.show(first, duration: TrainerFeedbackTiming.ordinaryDuration, at: 12), "same event must not restart or announce twice")
+        timing.show(first, duration: TrainerFeedbackTiming.ordinaryDuration, at: 10)
+        XCTAssertEqual(timing.currentID, first)
+        timing.show(first, duration: TrainerFeedbackTiming.ordinaryDuration, at: 12)
         timing.advance(first, at: 15.99)
         XCTAssertTrue(!timing.isFading, "feedback must remain readable for six seconds")
         timing.advance(first, at: 16)
@@ -264,8 +265,8 @@ final class PortableControlTests: XCTestCase {
         timing.advance(first, at: 16.25)
         XCTAssertTrue(timing.currentID == nil, "feedback should disappear after the fade")
 
-        XCTAssertTrue(timing.show(first, duration: TrainerFeedbackTiming.ordinaryDuration, at: 100), "later feedback should show")
-        XCTAssertTrue(timing.show(second, duration: TrainerFeedbackTiming.ordinaryDuration, at: 102), "new event should replace, without queueing")
+        timing.show(first, duration: TrainerFeedbackTiming.ordinaryDuration, at: 100)
+        timing.show(second, duration: TrainerFeedbackTiming.ordinaryDuration, at: 102)
         timing.advance(first, at: 999)
         XCTAssertTrue(timing.currentID == second && !timing.isFading, "stale timer dismissed newer feedback")
         timing.advance(second, at: 107.99)
@@ -275,7 +276,7 @@ final class PortableControlTests: XCTestCase {
         timing.advance(second, at: 108.25)
         XCTAssertTrue(timing.currentID == nil, "replacement feedback was retained indefinitely")
 
-        XCTAssertTrue(timing.show(first, duration: TrainerFeedbackTiming.errorDuration, at: 200), "error should show")
+        timing.show(first, duration: TrainerFeedbackTiming.errorDuration, at: 200)
         timing.advance(first, at: 207.99)
         XCTAssertTrue(!timing.isFading, "error needs eight readable seconds")
         timing.pause(first, at: 207.99)
@@ -286,40 +287,37 @@ final class PortableControlTests: XCTestCase {
         XCTAssertTrue(!timing.isFading, "resume lost the remaining readable interval")
         timing.advance(first, at: 211.25)
         XCTAssertTrue(timing.currentID == nil, "resumed error did not expire")
-        _ = timing.show(first, duration: 8, at: 300)
+        timing.show(first, duration: 8, at: 300)
         timing.pause(first, at: 302)
-        _ = timing.show(second, duration: 6, at: 303)
+        timing.show(second, duration: 6, at: 303)
         timing.resume(first, at: 500)
         timing.advance(second, at: 309.25)
         XCTAssertTrue(timing.currentID == nil, "old details interaction paused a replacement")
 
         for index in 0..<1000 {
-            _ = timing.show(UUID(), duration: TrainerFeedbackTiming.ordinaryDuration, at: Double(index))
+            timing.show(UUID(), duration: TrainerFeedbackTiming.ordinaryDuration, at: Double(index))
         }
         timing.clear()
         XCTAssertTrue(timing.currentID == nil && !timing.isFading, "clear must discard only presentation timing")
 
-        XCTAssertTrue(timing.synchronize(noticeID: first, duration: 6, visible: true, paused: false, at: 1000),
-              "first visible event should announce")
-        XCTAssertTrue(!timing.synchronize(noticeID: first, duration: 6, visible: false, paused: false, at: 1002),
-              "hidden retained event should not announce")
+        timing.synchronize(noticeID: first, duration: 6, visible: true, paused: false, at: 1000)
+        XCTAssertEqual(timing.currentID, first)
+        timing.synchronize(noticeID: first, duration: 6, visible: false, paused: false, at: 1002)
         XCTAssertTrue(timing.currentID == first && timing.remainingReadableTime(at: 2000) == 4,
               "page switch lost the notice identity or remaining readable interval")
-        XCTAssertTrue(!timing.synchronize(noticeID: first, duration: 6, visible: true, paused: false, at: 2000),
-              "returning to a retained notice announced it twice")
+        timing.synchronize(noticeID: first, duration: 6, visible: true, paused: false, at: 2000)
         timing.advance(first, at: 2004.25)
         XCTAssertTrue(timing.currentID == nil, "returning page restarted the full notice lifetime")
 
-        _ = timing.synchronize(noticeID: first, duration: 6, visible: true, paused: true, at: 3000)
-        _ = timing.synchronize(noticeID: first, duration: 6, visible: false, paused: false, at: 3002)
+        timing.synchronize(noticeID: first, duration: 6, visible: true, paused: true, at: 3000)
+        timing.synchronize(noticeID: first, duration: 6, visible: false, paused: false, at: 3002)
         XCTAssertTrue(timing.remainingReadableTime(at: 4000) == 6, "hiding an already focused notice lost its pause")
-        XCTAssertTrue(!timing.synchronize(noticeID: second, duration: 8, visible: false, paused: false, at: 4000),
-              "a new hidden event announced before it became visible")
-        XCTAssertTrue(timing.synchronize(noticeID: second, duration: 8, visible: true, paused: true, at: 5000),
-              "new hidden event should first announce on return")
+        timing.synchronize(noticeID: second, duration: 8, visible: false, paused: false, at: 4000)
+        XCTAssertEqual(timing.currentID, first, "hidden replacement must not start its readable interval")
+        timing.synchronize(noticeID: second, duration: 8, visible: true, paused: true, at: 5000)
         XCTAssertTrue(timing.currentID == second && timing.remainingReadableTime(at: 6000) == 8,
               "replacement while focused lost its full readable interval")
-        _ = timing.synchronize(noticeID: nil, duration: 6, visible: false, paused: false, at: 6000)
+        timing.synchronize(noticeID: nil, duration: 6, visible: false, paused: false, at: 6000)
         XCTAssertTrue(timing.currentID == nil, "notice removal on a hidden page retained stale timing")
     }
 

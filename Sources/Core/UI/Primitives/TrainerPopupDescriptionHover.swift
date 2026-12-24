@@ -17,11 +17,12 @@ struct TrainerPopupDescriptionDwell {
 }
 
 @MainActor
-final class TrainerPopupDescriptionButton: NSPopUpButton {
+package final class TrainerPopupDescriptionButton: NSPopUpButton {
+    package var descriptionText: String? { descriptionHover?.closedText }
     weak var descriptionHover: TrainerPopupDescriptionHover?
     private var descriptionTracking: NSTrackingArea?
 
-    override func updateTrackingAreas() {
+    package override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let descriptionTracking { removeTrackingArea(descriptionTracking) }
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
@@ -30,15 +31,19 @@ final class TrainerPopupDescriptionButton: NSPopUpButton {
         descriptionTracking = area
     }
 
-    override func mouseEntered(with event: NSEvent) {
+    package override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
         descriptionHover?.closedPointer(inside: true)
     }
 
-    override func mouseExited(with event: NSEvent) {
+    package override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         descriptionHover?.closedPointer(inside: false)
     }
+}
+
+package final class TrainerPopupDescriptionItem: NSMenuItem {
+    package var descriptionText: String?
 }
 
 /// The same TextKit container measures and paints the tooltip. Trimming outer
@@ -72,7 +77,6 @@ enum TrainerPopupDescriptionText {
         view.textContainerInset = .zero
         view.isHorizontallyResizable = false
         view.isVerticallyResizable = false
-        view.setAccessibilityElement(false)
         func contentHeight() -> CGFloat {
             layout.ensureLayout(for: container)
             return ceil(layout.usedRect(for: container).maxY)
@@ -85,7 +89,7 @@ enum TrainerPopupDescriptionText {
                 visibleEnd = NSMaxRange(layout.characterRange(forGlyphRange: range, actualGlyphRange: nil))
             }
             guard visibleEnd > 0 else { return nil }
-            // The complete string remains on the item's accessibility help.
+            // The complete description remains on the menu item.
             // Explicitly mark clipping even when it occurs between paragraphs.
             let utf16Prefix = (text as NSString).substring(to: visibleEnd)
             var visibleText = utf16Prefix.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -163,8 +167,8 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         for menu in trackedMenus.reversed() {
             let frame = menu.accessibilityFrame()
             guard frame.contains(point) else { continue }
-            guard let item = menu.accessibilityHitTest(point) as? NSMenuItem, item.menu === menu,
-                  let text = item.accessibilityHelp(), !text.isEmpty else { return nil }
+            guard let item = menu.accessibilityHitTest(point) as? TrainerPopupDescriptionItem, item.menu === menu,
+                  let text = item.descriptionText, !text.isEmpty else { return nil }
             return Target(key: ObjectIdentifier(item), text: text, frame: item.accessibilityFrame(),
                           anchor: frame, opened: true)
         }

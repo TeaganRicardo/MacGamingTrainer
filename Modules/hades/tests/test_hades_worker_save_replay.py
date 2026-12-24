@@ -15,6 +15,7 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).wit
 
 from build_swift_worker import build_worker
 from hades_save import build_save, sized
+from headless_worker import worker_fixture_localization_files, stage_worker_localizations
 from hades_save_deep_details import exercise as deep
 from hades_save_workspace_native import exercise as workspace
 from hades_save_readonly_scope import exercise as readonly_scope
@@ -67,6 +68,7 @@ def host_receipts(worker, host, root):
     raw["saveManagement"]["roots"][0]["path"] = "~/saves"
     declaration = module / "module.json"
     declaration.write_text(json.dumps(raw))
+    stage_worker_localizations(declaration, module)
     selected = GameModuleManifest.load(declaration)
     (module / "fixture-hello.json").write_text(json.dumps({
         "hostVersion": HOST_PROTOCOL_VERSION, "moduleVersion": selected.module_protocol_version,
@@ -167,6 +169,8 @@ def exercise_unbound(binary, root):
 
 
 def main(*, workspace_only=False):
+    # This standalone replay program takes its fixture directory rather than a manifest.
+    os.environ["MGT_WORKER_LOCALIZATION_FILES"] = worker_fixture_localization_files(ROOT, "hades")
     backend, runtime, worker = ROOT / "Sources/Backend", ROOT / "Sources/Core/Runtime", ROOT / "Modules/hades/worker"
     fixtures = Path(__file__).with_name("fixtures")
     with tempfile.TemporaryDirectory(prefix="mgt-hades-save-replay-") as temporary:

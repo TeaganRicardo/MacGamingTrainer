@@ -15,29 +15,27 @@ struct TrainerFeedbackTiming {
 
     /// Reconcile presentation without replacing a retained notice's lifetime.
     /// A hidden page pauses its existing notice. A new hidden notice starts
-    /// its readable interval and requests an announcement only on return.
+    /// its readable interval only on return.
     mutating func synchronize(noticeID: UUID?, duration: TimeInterval,
-                              visible: Bool, paused: Bool, at time: TimeInterval) -> Bool {
-        guard let noticeID else { clear(); return false }
+                              visible: Bool, paused: Bool, at time: TimeInterval) {
+        guard let noticeID else { clear(); return }
         guard visible else {
             if let currentID { pause(currentID, at: time) }
-            return false
+            return
         }
-        let isNew = show(noticeID, duration: duration, at: time)
+        show(noticeID, duration: duration, at: time)
         if paused { pause(noticeID, at: time) }
         else { resume(noticeID, at: time) }
-        return isNew
     }
 
-    /// Returns true only for a new event, which may be announced once.
-    mutating func show(_ id: UUID, duration: TimeInterval, at time: TimeInterval) -> Bool {
-        guard currentID != id else { return false }
+    /// The same notice retains its original readable lifetime.
+    mutating func show(_ id: UUID, duration: TimeInterval, at time: TimeInterval) {
+        guard currentID != id else { return }
         currentID = id
         shownAt = time
         readableDuration = duration
         pausedAt = nil
         isFading = false
-        return true
     }
 
     mutating func advance(_ id: UUID, at time: TimeInterval) {

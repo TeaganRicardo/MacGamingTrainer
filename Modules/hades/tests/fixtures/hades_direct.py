@@ -54,6 +54,8 @@ def prepare(root, *, process_name=None):
     uuid = macho_slice_uuid(binary, target_cputype=CPU_TYPE_X86_64, dashed=True)
     metadata["supportedBuild"]["uuid"] = uuid
     (root / "module.json").write_text(json.dumps(metadata))
+    for table in (MODULE / "frontend/Presentation/Localization").glob("*.json"):
+        shutil.copyfile(table, root / table.name)
     (root / "backend").mkdir()
     shutil.copyfile(MODULE / "runtime/hades.lua", root / "backend/runtime.lua")
     (root / "data").mkdir()

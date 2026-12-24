@@ -56,7 +56,7 @@ struct ReferenceFixtureCommonControlsSection: View {
                     return .item(id: String(amount), label: TrainerPopupLabel(primary: String(amount), mutedSuffixes: suffix),
                                  enabled: reason == nil && !current, selected: current)
                 },
-                accessibilityLabel: title, accessibilityIdentifier: "referenceFixture.goldPreset"
+                menuTitle: title, accessibilityIdentifier: "referenceFixture.goldPreset"
             ) { id in
                 guard let amount = Int(id), amounts.contains(amount) else { return }
                 model.setGold(amount, generation: generation)

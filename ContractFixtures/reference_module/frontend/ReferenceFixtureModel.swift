@@ -77,7 +77,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
             session: backendSession,
             snapshotID: snapshotID,
             repairState: saveRecovery,
-            titleKey: "referenceFixture.saveEditor.title"
+            titleKey: "host.saveEditor.title"
         )
     }
 
@@ -94,9 +94,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     // Language-neutral tokens resolved against the Host / module presentation layer.
-    var statusTitle: TrainerTextToken {
-        TrainerTextToken(key: connected ? "host.connected" : "host.disconnected")
-    }
+    var connectionStatus: TrainerConnectionStatus { connected ? .connected : .disconnected }
     var connectionDetailText: TrainerTextToken { TrainerTextToken(key: "host.gameLibrary") }
     var hostActionsEnabled: Bool { backendActionUnavailableKey == nil }
     var canAcceptRuntimeAction: Bool { !backendStatus.blocksFollowingAction && !backendStatus.requiresTargetRestart }
@@ -257,13 +255,13 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     func listProfiles() {
-        send(.listProfiles, operation: "referenceFixture.manage.profiles", announceSuccess: false)
+        send(.listProfiles, operation: "host.profile.title", announceSuccess: false)
     }
 
     func saveProfile(_ name: String, completion: ((Bool) -> Void)? = nil) {
         send(
             .saveProfile(name: name, shortcuts: shortcuts.payload()),
-            operation: "referenceFixture.profile.save",
+            operation: "host.profile.save",
             completion: completion
         )
     }
@@ -272,7 +270,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
         guard unavailableReason(.loadProfile) == nil else { return }
         profileShortcutWarning = nil
         editGeneration &+= 1
-        send(.loadProfile(name: name), operation: "referenceFixture.profile.load")
+        send(.loadProfile(name: name), operation: "host.profile.load")
     }
 
     func deleteProfile(_ name: String) {
@@ -284,7 +282,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     func runDiagnostics() {
-        send(.diagnostics, operation: "referenceFixture.manage.diagnostics", announceSuccess: false)
+        send(.diagnostics, operation: "host.diagnostics.title", announceSuccess: false)
     }
 
     func openDiagnostics() {
@@ -296,7 +294,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
         send(
             .diagnostics,
-            operation: "referenceFixture.diagnostics.export",
+            operation: "host.diagnostics.export",
             announceSuccess: false,
             reply: { [weak self] reply in
                 self?.services.exportDiagnosticReply(reply, report: { $0["diagnostics"] as? [String: Any] },

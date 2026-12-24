@@ -12,6 +12,8 @@ struct PublishedCheatSpec: Decodable {
 final class FixtureContracts: XCTestCase {
     func testPublishedCatalog() throws {
         XCTAssertTrue(HadesCheatCatalog.catalog.validationErrors().isEmpty, "Hades catalog reported validation errors")
+        XCTAssertEqual(HadesCheatCatalog.definition(id: "gameSpeed")?.help, .key("hades.gameSpeed.hint"),
+                       "Hades must own the hint for its game speed ranges")
         let data = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_CATALOG"])))
         let published = try JSONDecoder().decode([PublishedCheatSpec].self, from: data)
         XCTAssertTrue(published.count == HadesCheatCatalog.catalog.definitions.count, "cheat definition count drifted")

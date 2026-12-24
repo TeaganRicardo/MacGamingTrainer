@@ -43,12 +43,14 @@ def load_strings_table(path: Path) -> dict[str, str]:
 
 
 def load_json_localization_table(english_path: Path) -> tuple[str, dict[str, dict[str, str]]]:
-    tables = {
-        language: json.loads(
-            english_path.with_name(english_path.name.replace(".en.", f".{language}.")).read_text(encoding="utf-8")
-        )["entries"]
-        for language in LANGUAGES
-    }
+    tables = {}
+    for language in LANGUAGES:
+        path = english_path.with_name(english_path.name.replace(".en.", f".{language}."))
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        assert set(payload) == {"schemaVersion", "entries"} and type(payload["schemaVersion"]) is int and payload["schemaVersion"] == 1, (
+            f"{path}: unsupported localization table schema"
+        )
+        tables[language] = payload["entries"]
     namespaces = {key.split(".", 1)[0] for key in tables["en"]}
     assert len(namespaces) == 1, (english_path, namespaces)
     return namespaces.pop(), tables
@@ -112,12 +114,27 @@ def verify_source_keys(paths: list[Path], tables: dict[str, dict[str, dict[str, 
     return len(prefixes)
 
 
-def check_swift_no_cjk(swift_dir: Path, *, root: Path = ROOT, excluded_subdirs: tuple[Path, ...] = ()) -> None:
+def check_swift_no_cjk(
+    swift_dir: Path,
+    *,
+    root: Path = ROOT,
+    excluded_subdirs: tuple[Path, ...] = (),
+    worker: bool = False,
+    native_identities: dict[str, set[str]] | None = None,
+) -> None:
+    allowed = native_identities or {}
     for path in sorted(swift_dir.rglob("*.swift")):
         if any(path.is_relative_to(excluded) for excluded in excluded_subdirs):
             continue
-        for token in extract_code_literals(path):
-            assert not CJK_RE.search(token), f"{path.relative_to(root)} hard-codes player text: {token!r}"
+        # Unlike localization-key checking, Worker text checking also inspects
+        # literals in identifier contexts; only module-declared exact native identities are exempt.
+        literals = (m.group().strip('"') for m in SWIFT_TOKENS.finditer(path.read_text(encoding="utf-8"))
+                    if not m.group().startswith(("//", "/*"))) if worker else extract_code_literals(path)
+        declared = allowed.get(path.relative_to(swift_dir).as_posix(), set())
+        for token in literals:
+            assert not CJK_RE.search(token) or (worker and token in declared), (
+                f"{path.relative_to(root)} hard-codes player text: {token!r}"
+            )
 
 
 def check_module_localization(
@@ -126,6 +143,7 @@ def check_module_localization(
     expected_namespace: str | None = None,
     check_swift_cjk: bool = False,
     allow_term_placeholders: bool = False,
+    worker_native_identities: dict[str, set[str]] | None = None,
     root: Path = ROOT,
 ) -> tuple[str, dict[str, dict[str, dict[str, str]]]]:
     from module_support import load_manifest
@@ -160,6 +178,8 @@ def check_module_localization(
     verify_source_keys(sorted(path for path in paths if path.is_file()), tables, root=root)
     if check_swift_cjk:
         check_swift_no_cjk(root / manifest.frontend.source_directory, root=root)
+    if manifest.requirements.swift_worker:
+        check_swift_no_cjk(module / "worker", root=root, worker=True, native_identities=worker_native_identities)
     return namespace, tables
 
 

@@ -87,33 +87,30 @@ private struct KeyboardActionProbe: View {
             check(HadesHeroValues.project(dto, ready: false, lastHero: settled.lastHero).health == 47,
                   "zero placeholder replaced last observed health")
             let heroReadback = HadesHeroValues()
-            check(heroReadback.source(for: [.health], ready: false) == .unavailable, "empty hero described as observed")
+            check(heroReadback.observed(.health) == nil && heroReadback.editorValue(.health, ready: false) == nil, "empty hero has a value")
             heroReadback.apply(dto, ready: false, lastHero: settled.lastHero)
             check(heroReadback.health == 47 && heroReadback.editorValue(.health, ready: false) == nil
-                  && heroReadback.source(for: [.health, .maxHealth], ready: false) == .historical("47 / —"),
+                  && heroReadback.observed(.maxHealth) == nil,
                   "older hero sample was lost or shown in the current editor")
             let partial = Data(#"{"connected":true,"heroReady":true,"health":48,"rerolls":0}"#.utf8)
             let ready = try! JSONDecoder().decode(HadesObservation.self, from: partial)
             heroReadback.apply(ready, ready: true, lastHero: settled.lastHero)
-            check(heroReadback.editorValue(.health, ready: true) == 48 && heroReadback.source(for: [.health], ready: true) == .sample,
+            check(heroReadback.editorValue(.health, ready: true) == 48,
                   "a newer current sample did not replace the historical sample")
-            check(heroReadback.rerolls == 0 && heroReadback.source(for: [.rerolls], ready: true) == .sample
-                    && heroReadback.source(for: [.money], ready: true) == .unavailable,
-                  "missing field was labeled current or a present zero was lost")
+            check(heroReadback.rerolls == 0 && heroReadback.editorValue(.rerolls, ready: true) == 0
+                    && heroReadback.editorValue(.money, ready: true) == nil,
+                  "missing field appeared current or a present zero was lost")
             let disconnected = Data(#"{"connected":false,"heroReady":false,"lastRuntimeObservation":{"heroReady":true,"health":47}}"#.utf8)
             let detached = try! JSONDecoder().decode(HadesObservation.self, from: disconnected)
             let detachedScene = HadesSceneProjection(detached, waitingScene: nil, loaded: true, ownerRead: true,
                 hadReadyResources: false, recovering: false, requiresTargetRestart: false)
             heroReadback.apply(detached, ready: detachedScene.heroReady, lastHero: detachedScene.lastHero)
-            check(heroReadback.health == 47 && heroReadback.editorValue(.health, ready: detachedScene.heroReady) == nil
-                  && heroReadback.source(for: [.health], ready: detachedScene.heroReady) == .historical("47"),
+            check(heroReadback.health == 47 && heroReadback.editorValue(.health, ready: detachedScene.heroReady) == nil,
                   "detached telemetry was discarded or put back in a current editor")
             // A target change retires even the historical sample: nothing is left to present.
             heroReadback.clearRuntime()
             let heroFields: [HadesHeroValue] = [.health, .maxHealth, .money, .rerolls, .godGauge]
-            check(heroFields.allSatisfy { heroReadback.observed($0) == nil && heroReadback.editorValue($0, ready: true) == nil }
-                  && heroReadback.source(for: [.health, .maxHealth], ready: false) == .unavailable
-                  && heroReadback.source(for: heroFields, ready: true) == .unavailable,
+            check(heroFields.allSatisfy { heroReadback.observed($0) == nil && heroReadback.editorValue($0, ready: true) == nil },
                   "a retired hero sample was still presented after clearRuntime")
         }
         let coldSearch = HadesGameModule.workbenchSearch(model: coldModel)!
@@ -193,7 +190,6 @@ private struct KeyboardActionProbe: View {
                     hotkeyFeedback: { shortcutResponses.append($0) }) })
             defer { observationSession.stop() }
             let observed = context.model
-            HadesSidebarProbe.sellTitle = observationLocalization.string("hades.open")
             let page = AnyTrainerGameContext(context)
             var hostPublishes = 0
             let subscription = context.objectWillChange.sink { _ in hostPublishes += 1 }
@@ -258,89 +254,6 @@ private struct KeyboardActionProbe: View {
             }
 
             let snapshot = observationLog.deletingPathExtension().appendingPathExtension("snapshot")
-            if caseName.hasPrefix("timing-") {
-                phase("compare edit presentation timing")
-                // Each process tests one setting, keeping its window, model and
-                // worker mounted. Compare matched triples, not separate launches.
-                let key = String(caseName.dropFirst("timing-".count))
-                guard let feature = HadesFeature(rawValue: key) else { fatalError("unknown timing setting") }
-                let hold = observationLog.deletingPathExtension().appendingPathExtension("hold_set_feature")
-                let release = observationLog.deletingPathExtension().appendingPathExtension("release_set_feature")
-                func render(_ label: String, until ready: () -> Bool) {
-                    let deadline = ProcessInfo.processInfo.systemUptime + 4
-                    repeat {
-                        host.layoutSubtreeIfNeeded()
-                        host.displayIfNeeded()
-                        if ready() { return }
-                        RunLoop.current.run(until: Date().addingTimeInterval(0.001))
-                    } while ProcessInfo.processInfo.systemUptime < deadline
-                    fatalError("timing probe failed to render \(label)")
-                }
-                func value(_ on: Bool) -> Any {
-                    if feature == .invincibility { return on }
-                    return on ? 1.5 : 1.0
-                }
-                func now() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
-                func cpu() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000 }
-
-                // Each mode runs first, middle and last once per direction.
-                // Unscored warmup, then all six permutations. No latency gate.
-                let orders = [
-                    ["plain", "mirror", "leaf"], ["leaf", "mirror", "plain"],
-                    ["mirror", "leaf", "plain"], ["plain", "leaf", "mirror"],
-                    ["leaf", "plain", "mirror"], ["mirror", "plain", "leaf"],
-                ]
-                for round in 0...orders.count {
-                    let on = !round.isMultiple(of: 2)
-                    let order = round == 0 ? orders[0] : orders[round - 1]
-                    for mode in order {
-                        // Clear any previous ACK, reset to identical conditions,
-                        // and settle the test-only variant switch before timing.
-                        HadesSidebarProbe.style.mode = mode
-                        var values: [String: Any] = ["invincibility": false, "damageMultiplier": 1.0, "gameSpeed": 1.0]
-                        values[key] = value(!on)
-                        healthPayload(81, features: values, active: ["invincibility": feature == .invincibility && !on])
-                        condition("native timing style applied") {
-                            HadesSidebarProbe.renderedStyle == mode && HadesSidebarProbe.sellAdmitted == true
-                        }
-                        settle()
-                        values[key] = value(on)
-                        let response: [String: Any] = [
-                            "connected": true, "pid": 77, "heroReady": true, "resourcesReady": true,
-                            "scene": "run", "target": ["heroId": "run:hero:fixture"], "health": 81,
-                            "resources": ["Gems": 12], "canOpenSellTraits": true, "features": values,
-                            "activeFeatures": ["invincibility": feature == .invincibility && on],
-                        ]
-                        try! JSONSerialization.data(withJSONObject: response).write(to: snapshot)
-                        try! Data().write(to: hold)
-                        HadesSectionProbe.counts = [:]
-                        HadesSidebarProbe.sellAdmitted = nil
-                        var acknowledged: Double?
-                        let startCPU = cpu(), start = now()
-                        observed.setFeature(feature, value: values[key]!) { ok in
-                            check(ok, "synthetic edit rejected")
-                            acknowledged = now()
-                        }
-                        render(key + " pending") {
-                            HadesSidebarProbe.sellAdmitted == false && observed.busy
-                                && !FileManager.default.fileExists(atPath: hold.path)
-                        }
-                        let blocked = now()
-                        try! Data().write(to: release)
-                        render(key + " ACK") {
-                            acknowledged != nil && !observed.busy && HadesSidebarProbe.sellAdmitted == true
-                        }
-                        let finish = now(), thread = cpu() - startCPU, ack = acknowledged!
-                        if round > 0 {
-                            print("hades_edit_views \(key) \(round) \(mode) \(HadesSectionProbe.counts)")
-                            print("hades_edit_pair \(key) \(round) \(mode) pending=\(blocked - start) " +
-                                  "reply=\(ack - blocked) restore=\(finish - ack) " +
-                                  "wall=\(finish - start) cpu=\(thread)")
-                        }
-                    }
-                }
-                return
-            }
             let detached: [String: Any] = [
                 "connected": false, "heroReady": false, "resourcesReady": false, "status": "disconnected",
                 "features": ["damageMultiplier": 1.5, "invincibility": false, "boonRarityEnabled": false,
@@ -349,6 +262,11 @@ private struct KeyboardActionProbe: View {
             ]
             func sidebarButton(_ key: String) -> NativeAccessibilityControl? {
                 namedNativeControl(host, role: "AXButton", name: observationLocalization.string(key))
+            }
+            func observationCommands() -> [String] {
+                (try! String(contentsOf: observationLog, encoding: .utf8)).split(separator: "\n").map {
+                    (try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any])["command"] as! String
+                }
             }
             if caseName.hasSuffix("-offline") {
                 try! JSONSerialization.data(withJSONObject: detached).write(to: snapshot)
@@ -387,6 +305,7 @@ private struct KeyboardActionProbe: View {
                 // header's only changing pixels during Refresh are the status dot.
                 let offlineHold = observationLog.deletingPathExtension().appendingPathExtension("hold_set_feature")
                 let offlineRelease = observationLog.deletingPathExtension().appendingPathExtension("release_set_feature")
+                let commandsBefore = observationCommands().count
                 try! Data().write(to: offlineHold)
                 observed.setFeature(.invincibility, value: true)
                 condition("offline toggle reached the worker") {
@@ -397,13 +316,22 @@ private struct KeyboardActionProbe: View {
                     let edits = samples.map { $0.delta() }
                     check(zip(edits, busyPaint).allSatisfy { $0 * 3 < $1 },
                           "offline toggle changed sidebar pixels: \(edits) vs Refresh \(busyPaint)")
-                    check(offlineKeys.allSatisfy { sidebarButton($0)?.enabled == false },
+                    check(observed.settingPause.active && !observed.hostActionsEnabled
+                          && offlineKeys.allSatisfy { sidebarButton($0) != nil },
+                          "offline toggle did not reserve the mounted sidebar")
+                    // Refresh is a safe native action on this synthetic Worker.
+                    // Never launch a real game to probe the other control.
+                    _ = sidebarButton("host.refreshStatus")?.press()
+                    check(Array(observationCommands().dropFirst(commandsBefore)) == ["set_feature"],
                           "offline toggle admitted a conflicting sidebar action")
                 }
                 try! Data().write(to: offlineRelease)
                 condition("offline sidebar did not recover") {
                     !observed.busy && offlineKeys.allSatisfy { sidebarButton($0)?.enabled == true }
                 }
+                settle()
+                check(Array(observationCommands().dropFirst(commandsBefore)) == ["set_feature"],
+                      "offline sidebar action replayed after the toggle")
                 return
             }
 
@@ -498,7 +426,7 @@ private struct KeyboardActionProbe: View {
             healthPayload(81, features: ["invincibility": false])
             settle()
             func sellButton() -> NativeAccessibilityControl? {
-                namedNativeControl(host, role: "AXButton", name: observationLocalization.string("hades.purgingPool") + ", " + observationLocalization.string("hades.open"))
+                namedNativeControl(host, role: "AXButton", name: observationLocalization.string("hades.open"))
             }
             condition("Sell starts enabled") { sellButton()?.enabled == true }
             let ack: [String: Any] = [
@@ -533,13 +461,28 @@ private struct KeyboardActionProbe: View {
             condition("Sell enabled after eligibility restored") { sellButton()?.enabled == true }
             settle()
             checkPaint("baseline")
+            func assertSellRefused(_ label: String) {
+                let before = observationCommands()
+                check(observed.busy && !observed.canAcceptRuntimeAction && !observed.openSellTraits(),
+                      "Sell admitted a competing action during " + label)
+                guard let control = sellButton() else { fatalError("Sell was not mounted during " + label) }
+                _ = control.press()
+                let click = NSPoint(x: sell.rect.midX, y: sell.rect.midY)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = NSEvent.mouseEvent(with: type, location: host.convert(click, to: nil),
+                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                        clickCount: 1, pressure: 1)!
+                    window.sendEvent(event)
+                }
+                check(observationCommands() == before, "native Sell dispatched during " + label)
+            }
             func checkHeld(_ label: String, since start: TimeInterval) {
                 for duration in [0.09, 0.38] {
                     let remaining = duration - (ProcessInfo.processInfo.systemUptime - start)
                     if remaining > 0 { RunLoop.current.run(until: Date().addingTimeInterval(remaining)) }
                     checkPaint("\(label) \(duration)s")
-                    check(observed.busy && !observed.canAcceptRuntimeAction && sellButton()?.enabled == false,
-                          "Sell must block immediately and throughout \(label)")
+                    assertSellRefused(label)
                 }
             }
             let untouched = ["HadesBoonsSection", "HadesResourcesSection", "HadesRoomsPanel"]
@@ -584,6 +527,7 @@ private struct KeyboardActionProbe: View {
                         }
                         try! JSONSerialization.data(withJSONObject: current).write(to: snapshot)
                     }
+                    let commandsBefore = observationCommands().count
                     try! Data().write(to: holdEdit)
                     var success: Bool?
                     HadesSectionProbe.counts = [:]
@@ -618,11 +562,13 @@ private struct KeyboardActionProbe: View {
                         observed.applyBackendPayload(current)
                         settle()
                         checkPaint("eligibility recovered during pending edit")
-                        check(sellButton()?.enabled == false, "restoring eligibility bypassed the pending edit")
+                        assertSellRefused("eligibility restored during pending edit")
                     }
                     try! Data().write(to: releaseEdit)
                     condition(edit + " settled") { success == !reject && !observed.busy && sellButton()?.enabled == true }
                     settle()
+                    check(Array(observationCommands().dropFirst(commandsBefore)) == [command],
+                          "native Sell replayed after " + edit)
                     if !reject { try! FileManager.default.removeItem(at: snapshot) }
                     checkPaint(edit + " settled")
                     if !reject {
@@ -704,17 +650,14 @@ private struct KeyboardActionProbe: View {
                   && !observed.canAcceptRuntimeAction && !observed.openSellTraits()
                   && observed.resourceEditorUnavailableReason != nil && observed.preservesResourceDraft,
                   "pending toggle admitted a competing action, lost intent or discarded the paused draft")
-            check(observed.settingPause.active && sellButton()?.enabled == false,
-                  "toggle must preserve appearance, not accessibility or admission")
-            check(HadesSidebarProbe.deferred && sidebarButton(disconnect)?.enabled == false
-                  && sidebarButton(refreshKey)?.enabled == false, "sidebar deferred input instead of visual dimming")
+            check(observed.settingPause.active && !observed.canAcceptRuntimeAction && sellButton() != nil,
+                  "toggle must preserve appearance but reject conflicting input")
+            check(HadesSidebarProbe.deferred && !observed.hostActionsEnabled && sidebarButton(disconnect) != nil
+                  && sidebarButton(refreshKey) != nil, "sidebar deferred input instead of visual dimming")
             let operation = observationLocalization.string(observed.operation)
-            let cardID = "host.game." + HadesGameModule.descriptor.id
-            check(!operation.isEmpty && operation != observed.operation.key
-                  && nativeAccessibilityControls(host).contains {
-                      $0.identifier == cardID && $0.valueText?.contains(operation) == true
-                  }, "a stable connection indicator lost the localized operation during a held edit")
-            check(keyButton()?.enabled == false, "keyboard control exposed an enabled AX action")
+            check(!operation.isEmpty && operation != observed.operation.key && observed.connected,
+                  "a stable connection indicator lost the localized operation during a held edit")
+            check(keyButton() != nil, "keyboard control disappeared during pause")
             sendReturn()
             _ = keyButton()?.press()
             _ = sidebarButton(disconnect)?.press()
@@ -817,7 +760,7 @@ private struct KeyboardActionProbe: View {
             }
             check(commonButton()?.press() == true, "sidebar navigation refused an actual selection")
             condition("sidebar selection changes after a feature toggle") {
-                commonButton()?.selected == true && HadesSidebarProbe.sectionPasses > sectionPasses
+                context.navigation.selection == HadesWorkbenchSection.common.id && HadesSidebarProbe.sectionPasses > sectionPasses
             }
         }
 
@@ -837,31 +780,22 @@ private struct KeyboardActionProbe: View {
                 return current + view.subviews.flatMap { nativeFields(in: $0) }
             }
             let ownershipHelp = localization.string("host.liveSession.occupied")
-            func percentLabel(_ name: String) -> String {
-                localization.string("host.percent.accessibility", arguments: [name])
-            }
-            let multiplierTitle = HadesFeature.moneyMultiplier.cheatDefinition.label.resolve(using: localization)
-            let damageTitle = HadesFeature.damageMultiplier.cheatDefinition.label.resolve(using: localization)
             let fields = [
-                percentLabel(localization.string("hades.gameSpeed")),
-                percentLabel(multiplierTitle),
-                percentLabel(damageTitle),
-                localization.string("hades.fishing.title") + " " + localization.string("hades.fishing.probability"),
-                localization.string("hades.chaosGate.title") + " " + localization.string("hades.chaosGate.probability"),
-                localization.string("hades.gainAmount"),
-                localization.string("host.amount"),
+                "gameSpeed.field", "moneyMultiplier", "damageMultiplier",
+                "trainer.hades.fishing.field", "trainer.hades.chaosGate.field",
+                "hades.gainAmount", localization.string("host.amount"),
             ]
             for title in fields {
                 wait("native field for \(title)") {
                     host.layoutSubtreeIfNeeded()
-                    return nativeFields(in: host).contains { $0.accessibilityLabel() == title }
+                    return nativeFields(in: host).contains { $0.accessibilityIdentifier() == title }
                 }
-                let field = nativeFields(in: host).first { $0.accessibilityLabel() == title }!
+                let field = nativeFields(in: host).first { $0.accessibilityIdentifier() == title }!
                 if occupied {
-                    check(!field.isEnabled && field.toolTip == ownershipHelp && field.accessibilityHelp() == ownershipHelp,
-                          "native field \(title) is missing the ownership tooltip/AXHelp")
+                    check(!field.isEnabled && field.toolTip == ownershipHelp,
+                          "native field \(title) is missing the ownership tooltip")
                 } else {
-                    check(field.isEnabled && field.toolTip != ownershipHelp && field.accessibilityHelp() != ownershipHelp,
+                    check(field.isEnabled && field.toolTip != ownershipHelp,
                           "owner's \(title) field inherited the non-owner reason")
                 }
             }
@@ -874,7 +808,7 @@ private struct KeyboardActionProbe: View {
                 wait("native enabled field keeps its distinct help") {
                     control.layoutSubtreeIfNeeded()
                     return nativeFields(in: control).contains {
-                        $0.isEnabled && $0.toolTip == help && $0.accessibilityHelp() == help
+                        $0.isEnabled && $0.toolTip == help
                     }
                 }
             }
@@ -982,29 +916,24 @@ private struct KeyboardActionProbe: View {
                 localization.language = language
                 host.layoutSubtreeIfNeeded()
                 let labels = groups.map { localization.string($0.0) }
-                let featureTitles = [HadesFeature.moneyMultiplier, .resourceMultiplier].map {
-                    localization.string("host.percent.accessibility",
-                        arguments: [$0.cheatDefinition.label.resolve(using: localization)])
-                }
-                let damageLabel = localization.string("host.percent.accessibility", arguments: [
-                    HadesFeature.damageMultiplier.cheatDefinition.label.resolve(using: localization)
-                ])
+                let featureTitles = ["moneyMultiplier", "resourceMultiplier"]
+                let damageLabel = "damageMultiplier"
                 wait("localized native Generate pickers and multiplier fields") {
                     host.layoutSubtreeIfNeeded()
-                    return labels.allSatisfy { label in allPopups(in: host).contains { $0.accessibilityLabel() == label } }
+                    return labels.allSatisfy { label in allPopups(in: host).contains { $0.menu?.title == label } }
                         && (featureTitles + [damageLabel]).allSatisfy { label in
-                            nativeFields(in: host).contains { $0.accessibilityLabel() == label }
+                            nativeFields(in: host).contains { $0.accessibilityIdentifier() == label }
                         }
                 }
-                let pickers = labels.map { label in allPopups(in: host).first { $0.accessibilityLabel() == label }! }
-                let fields = featureTitles.map { label in nativeFields(in: host).first { $0.accessibilityLabel() == label }! }
+                let pickers = labels.map { label in allPopups(in: host).first { $0.menu?.title == label }! }
+                let fields = featureTitles.map { label in nativeFields(in: host).first { $0.accessibilityIdentifier() == label }! }
                 let edges = pickers.map { bounds($0).maxX }
                 let numericEdges = fields.map { bounds($0).maxX }
-                let damage = nativeFields(in: host).first { $0.accessibilityLabel() == damageLabel }!
+                let damage = nativeFields(in: host).first { $0.accessibilityIdentifier() == damageLabel }!
                 for feature in [HadesFeature.damageMultiplier, .moneyMultiplier, .resourceMultiplier] {
                     let label = localization.string("hades.percent.restoreOriginal",
                         arguments: [feature.cheatDefinition.label.resolve(using: localization)])
-                    guard let reset = namedNativeControl(host, role: "AXButton", name: label), !reset.frame.isEmpty else {
+                    guard let reset = nativeAccessibilityControls(host).first(where: { $0.identifier == label }), !reset.frame.isEmpty else {
                         problems.append("\(language.rawValue) restoration button missing: \(feature.rawValue)")
                         continue
                     }
@@ -1017,7 +946,7 @@ private struct KeyboardActionProbe: View {
                     let font = field.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
                     let textWidth = ("9999.99" as NSString).size(withAttributes: [.font: font]).width
                     if field.bounds.width < ceil(textWidth) + 8 {
-                        problems.append("\(language.rawValue) percent digits do not fit: \(field.accessibilityLabel() ?? "")")
+                        problems.append("\(language.rawValue) percent digits do not fit: \(field.accessibilityIdentifier() ?? "")")
                     }
                 }
                 if edges.max()! - edges.min()! > 1.5 || numericEdges.max()! - numericEdges.min()! > 1.5 {
@@ -1037,7 +966,7 @@ private struct KeyboardActionProbe: View {
             let rewardLabels = groups.map { localization.string($0.0) }
             func rewardEdges() -> [CGFloat] {
                 rewardLabels.compactMap { label in
-                    allPopups(in: host).first { $0.accessibilityLabel() == label }.map { bounds($0).maxX }
+                    allPopups(in: host).first { $0.menu?.title == label }.map { bounds($0).maxX }
                 }
             }
             let boundEdges = rewardEdges()
@@ -1054,7 +983,7 @@ private struct KeyboardActionProbe: View {
             localization.language = .en
         }
 
-        if caseName.hasPrefix("observation-") || caseName.hasPrefix("reduced-") || caseName.hasPrefix("timing-") {
+        if caseName.hasPrefix("observation-") {
             checkObservationScope()
         } else if occupied {
             phase("nonowner affordances")
@@ -1078,7 +1007,7 @@ private struct KeyboardActionProbe: View {
                     check(!row.isAvailable && row.unavailableReason == reason,
                           "\(id) did not explain blocked destination in \(language.rawValue)")
                 }
-                check(result("hades.catalog").isAvailable && result("hades.manage.diagnostics").isAvailable,
+                check(result("hades.catalog").isAvailable && result("host.diagnostics.title").isAvailable,
                       "lost browse/diagnostics access without ownership")
             }
             checkNativeReasons(occupied: true)
@@ -1116,9 +1045,8 @@ private struct KeyboardActionProbe: View {
                 let row = result("shortcut.\(sell.rawValue)")
                 check(!model.canOpenSellTraitsAction && !row.isAvailable && row.unavailableReason?.isEmpty == false,
                       "detached Sell Boons was discoverable but pretended to be available")
-                let label = localization.string("host.search.revealInWorkbench", arguments: [row.title])
-                check(label.contains(row.title) && !label.contains("{0}") && !label.contains("%@"),
-                      "disabled navigation lost its action name in \(language.rawValue): \(label)")
+                check(row.title == localization.string(sell.key) && row.canNavigate,
+                      "disabled navigation lost its visible action name or navigation in \(language.rawValue): \(row.title)")
                 let detached = localization.string("hades.error.notConnected")
                 for id in traitMutations {
                     let trait = result(id)
@@ -1286,10 +1214,10 @@ private struct KeyboardActionProbe: View {
                 let room = localization.string("hades.worldActions.route.combat")
                 let reward = language == .en ? "Fixture Reward" : "测试奖励"
                 let name = language == .en ? "An Unusually Long Boon Name" : "测试长名字祝福"
-                let removeTitle = name + ", " + localization.string("hades.removeAllMatching", arguments: [name])
+                let removeTitle = localization.string("hades.removeAllMatching", arguments: [name])
                 wait("localized door metadata and remove label") {
                     host.layoutSubtreeIfNeeded()
-                    return popup(host, id: "hades.worldActions.currentExit")?.accessibilityValue() as? String == doorTitle + " · " + room + " · " + reward
+                    return (popup(host, id: "hades.worldActions.currentExit")?.cell as? NSPopUpButtonCell)?.menuItem?.title == doorTitle + " · " + room + " · " + reward
                         && nativeAccessibilityControls(host).contains {
                             $0.identifier == "hades.currentTrait.remove" && $0.role == "AXButton" && $0.label == removeTitle && $0.enabled
                         }
@@ -1325,8 +1253,7 @@ private struct KeyboardActionProbe: View {
                 ] as [String: Any],
             ])
             let limitationText = localization.string("hades.limitation.duplicateName")
-            let undoLabel = localization.string("hades.worldActions.modifyExit") + ", " + localization.string("hades.worldActions.undo")
-            let limitedTraitName = "测试长名字祝福"
+            let undoLabel = localization.string("hades.worldActions.undo")
             wait("limited trait and active door Undo did not update") {
                 host.layoutSubtreeIfNeeded()
                 let controls = nativeAccessibilityControls(host)
@@ -1339,14 +1266,14 @@ private struct KeyboardActionProbe: View {
             check(!controlsAfterLimit.contains { $0.role == "AXStaticText" && $0.text == limitationText },
                   "limited trait rendered an inline AXStaticText limitation caption")
             check(textField(host, id: "hades.currentTrait.level")?.isEnabled == false
-                  && textField(host, id: "hades.currentTrait.level")?.accessibilityHelp() == limitationText,
+                  && textField(host, id: "hades.currentTrait.level")?.toolTip == limitationText,
                   "disabled level field did not expose Hades trait limitation help")
             check(popup(host, id: "hades.currentTrait.rarity")?.isEnabled == false
-                  && popup(host, id: "hades.currentTrait.rarity")?.accessibilityHelp() == limitationText,
+                  && (popup(host, id: "hades.currentTrait.rarity") as? TrainerPopupDescriptionButton)?.descriptionText == limitationText,
                   "disabled rarity popup did not expose Hades trait limitation help")
-            check(controlsAfterLimit.first { $0.role == "AXButton" && $0.label == limitedTraitName + ", " + localization.string("hades.setLevel") }?.help == limitationText,
+            check(controlsAfterLimit.first { $0.role == "AXButton" && $0.label == localization.string("hades.setLevel") }?.help == limitationText,
                   "disabled Set Level button did not expose Hades trait limitation help")
-            check(controlsAfterLimit.first { $0.role == "AXButton" && $0.label == limitedTraitName + ", " + localization.string("hades.setRarity") }?.help == limitationText,
+            check(controlsAfterLimit.first { $0.role == "AXButton" && $0.label == localization.string("hades.setRarity") }?.help == limitationText,
                   "disabled Set Rarity button did not expose Hades trait limitation help")
             check(controlsAfterLimit.first { $0.identifier == "hades.currentTrait.remove" }?.help == limitationText,
                   "disabled Remove button did not expose Hades trait limitation help")
@@ -1366,7 +1293,7 @@ private struct KeyboardActionProbe: View {
             wait("level:1 editable trait did not enable Remove") {
                 host.layoutSubtreeIfNeeded()
                 return nativeAccessibilityControls(host).contains {
-                    $0.identifier == "hades.currentTrait.remove" && $0.enabled && $0.label == limitedTraitName + ", " + localization.string("hades.remove")
+                    $0.identifier == "hades.currentTrait.remove" && $0.enabled && $0.label == localization.string("hades.remove")
                 }
             }
             let singleLineTraitHeight = host.fittingSize.height

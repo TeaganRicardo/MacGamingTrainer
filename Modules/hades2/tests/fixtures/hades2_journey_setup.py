@@ -1,10 +1,20 @@
 """Stage disposable saves, installed text and source attestations for the Hades II UI fixture."""
 import hashlib
 import json
+import os
 import struct
 from manifest_contract import GameModuleManifest, HOST_PROTOCOL_VERSION
+from headless_worker import stage_worker_localizations
 
 from fixtures.hades2_save import document
+
+
+def probe_environment(manifest):
+    """These bespoke executable probes use their staged module's declared locale files."""
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    files = [str(manifest.parent / resource["destination"]) for resource in raw["appResources"]
+             if resource["destination"].endswith((".en.json", ".zh-CN.json"))]
+    return dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps(files))
 
 
 def stage(base, kind, module):
@@ -16,6 +26,7 @@ def stage(base, kind, module):
     manifest = json.loads((module / "module.json").read_bytes())
     manifest["saveManagement"]["roots"][0]["path"] = str(base / "saves")
     (base / "module.json").write_text(json.dumps(manifest))
+    stage_worker_localizations(module / "module.json", base)
     saves = base / "saves"
     saves.mkdir()
     variants = dict(records=kind == "record", container=kind == "container")

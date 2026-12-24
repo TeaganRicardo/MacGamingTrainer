@@ -30,7 +30,7 @@ struct HadesEffectLifecycleControls: View {
                     TrainerNumberField(
                         numeric: .count(basis: "remaining boon uses"),
                         text: Binding(get: { uses.text }, set: { uses.update($0) }),
-                        accessibilityLabel: text("hades.remainingUses"),
+                        accessibilityIdentifier: "hades.remainingUses",
                         width: theme.inlineFieldWidth,
                         enabled: model.canMutate && trait.canSetUses == true,
                         onEditingChanged: { active in
@@ -51,8 +51,7 @@ struct HadesEffectLifecycleControls: View {
                         title: text("hades.apply"),
                         enabled: canApplyUses,
                         widthRole: .compactRow,
-                        helpText: unavailableHelp,
-                        accessibilityLabel: text("hades.remainingUses") + ", " + text("hades.apply")
+                        helpText: unavailableHelp
                     ) {
                         guard let value = Int(uses.text), (0...1000).contains(value) else {
                             model.rejectInvalidValue()
@@ -71,9 +70,7 @@ struct HadesEffectLifecycleControls: View {
                     title: text("hades.refreshEffect"),
                     enabled: model.canMutate,
                     widthRole: .compactRow,
-                    helpText: unavailableHelp,
-                    accessibilityLabel: model.workbenchDisplay.traitName(trait.name, catalog: model.boons.catalog, language: localization.language)
-                        + ", " + text("hades.refreshEffect")
+                    helpText: unavailableHelp
                 ) {
                     model.refreshTrait(trait)
                 }
@@ -84,9 +81,7 @@ struct HadesEffectLifecycleControls: View {
                     title: text(trait.blessing == nil ? "hades.expireEffect" : "hades.activateBlessing"),
                     enabled: model.canMutate && trait.canRemove,
                     widthRole: .compactRow,
-                    helpText: unavailableHelp,
-                    accessibilityLabel: model.workbenchDisplay.traitName(trait.name, catalog: model.boons.catalog, language: localization.language)
-                        + ", " + text(trait.blessing == nil ? "hades.expireEffect" : "hades.activateBlessing")
+                    helpText: unavailableHelp
                 ) {
                     model.expireTrait(trait)
                 }
