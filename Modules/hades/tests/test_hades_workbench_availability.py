@@ -37,6 +37,12 @@ import json, pathlib, sys, time
 log = pathlib.Path(__file__).with_suffix(".commands.jsonl")
 for raw in sys.stdin:
     req = json.loads(raw)
+    if req["command"] == "hello":
+        print(json.dumps({"type": "result", "id": req["id"], "protocolVersion": HOST_VERSION,
+                          "moduleProtocolVersion": MODULE_VERSION, "gameID": "hades", "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": HOST_VERSION,
+                                     "game": {"id": "hades"}}}), flush=True)
+        continue
     with log.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(req, sort_keys=True) + "\n")
     command = req["command"]

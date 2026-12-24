@@ -21,6 +21,11 @@ previous_reply = None
 for raw in sys.stdin:
     req=json.loads(raw)
     command=req['command']
+    if command == 'hello':
+        print(json.dumps({'type':'result', 'id':req['id'], 'protocolVersion':6,
+            'moduleProtocolVersion':5, 'gameID':args.game, 'ok':True,
+            'result':{'backendVersion':'fixture', 'hostProtocolVersion':6, 'game':{'id':args.game}}}), flush=True)
+        continue
     envelope = {
         'type':'result','id':req['id'],'protocolVersion':6,
         'moduleProtocolVersion':5,'gameID':args.game,
@@ -53,6 +58,14 @@ def record(command):
 for raw in sys.stdin:
     req=json.loads(raw)
     command=req.get('command','')
+    if command == 'hello':
+        if args.game == 'hello-exit':
+            sys.exit(1)
+        result = {} if args.game == 'hello-empty' else {
+            'backendVersion':'fixture', 'hostProtocolVersion':6, 'game':{'id':args.game}}
+        print(json.dumps({'type':'result', 'id':req['id'], 'protocolVersion':6,
+            'moduleProtocolVersion':5, 'gameID':args.game, 'ok':True, 'result':result}), flush=True)
+        continue
     record(command)
     if command == 'held-sibling-read':
         (scratch / 'sibling-reading').touch()
@@ -109,6 +122,11 @@ def reply(req, **fields):
 for raw in sys.stdin:
     req = json.loads(raw)
     command = req.get('command', '')
+    if command == 'hello':
+        print(json.dumps({'type':'result', 'id':req['id'], 'protocolVersion':6,
+            'moduleProtocolVersion':5, 'gameID':args.game, 'ok':True,
+            'result':{'backendVersion':'fixture', 'hostProtocolVersion':6, 'game':{'id':args.game}}}), flush=True)
+        continue
     with (scratch / 'commands.jsonl').open('a', encoding='utf-8') as log:
         log.write(json.dumps({'id': req['id'], 'command': command, 'params': req.get('params', {})}) + '\n')
     if command == 'mutate-then-exit':
@@ -220,7 +238,7 @@ class BackendHostLifecycle(unittest.TestCase):
                 raise AssertionError(f'same-target request reached recovered worker: {commands!r}')
             if 'invalid-before-write' in commands:
                 raise AssertionError(f'encoding rejection reached worker: {commands!r}')
-            if any(command in commands for command in ('queued-after-unknown', 'queued-during-unknown-status', 'stale-queued-target')) or commands.count('unknown-reply') != 2:
+            if any(command in commands for command in ('initial-failure-mutation', 'coalesced-before-greeting', 'stale-before-greeting', 'queued-after-unknown', 'queued-during-unknown-status', 'stale-queued-target')) or commands.count('unknown-reply') != 2:
                 raise AssertionError(f'unknown reply replayed or released queued target work: {commands!r}')
             if commands.count('set_enabled') != 1:
                 raise AssertionError(f'detached durable edit was blocked or its connected counterpart executed: {commands!r}')

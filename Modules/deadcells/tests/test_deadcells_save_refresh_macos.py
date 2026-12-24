@@ -74,6 +74,12 @@ def review(*actions):
 
 for line in sys.stdin:
     request = json.loads(line)
+    if request["command"] == "hello":
+        print(json.dumps({"type": "result", "id": request["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": __MODULE_PROTOCOL__, "gameID": "deadcells", "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": "deadcells"}}}), flush=True)
+        continue
     command, params = request["command"], request["params"]
     module_window = (home / "module-options").exists()
     assist_window = (home / "assist-percent").exists()

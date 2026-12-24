@@ -106,6 +106,12 @@ def review_payload():
 
 for raw in sys.stdin:
     req = json.loads(raw)
+    if req["command"] == "hello":
+        print(json.dumps({"type": "result", "id": req["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": MODULE_VERSION, "gameID": "hades", "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": "hades"}}}), flush=True)
+        continue
     cmd = req["command"]
     params = req.get("params", {})
     with log_path.open("a", encoding="utf-8") as handle:

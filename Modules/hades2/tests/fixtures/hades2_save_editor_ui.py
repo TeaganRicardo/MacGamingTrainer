@@ -86,6 +86,12 @@ def staged_result():
 
 for raw in sys.stdin:
     req = json.loads(raw)
+    if req["command"] == "hello":
+        print(json.dumps({"type": "result", "id": req["id"], "protocolVersion": 6,
+                          "moduleProtocolVersion": __MGT_MODULE_PROTOCOL__, "gameID": args.game, "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": 6,
+                                     "game": {"id": args.game}}}), flush=True)
+        continue
     with log_path.open('a', encoding='utf-8') as handle:
         handle.write(json.dumps(req, sort_keys=True) + '\\n')
     command = req['command']

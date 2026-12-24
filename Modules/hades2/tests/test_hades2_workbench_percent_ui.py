@@ -51,6 +51,12 @@ locks = {"manaCost": 80.1234}
 connected = True
 for raw in sys.stdin:
     request = json.loads(raw)
+    if request["command"] == "hello":
+        print(json.dumps({"type": "result", "id": request["id"], "protocolVersion": __HOST__,
+                          "moduleProtocolVersion": __MODULE__, "gameID": arguments.game, "ok": True,
+                          "result": {"backendVersion": "fixture", "hostProtocolVersion": __HOST__,
+                                     "game": {"id": arguments.game}}}), flush=True)
+        continue
     cmd, params = request["command"], request.get("params", {})
     with command_log.open("a") as log:
         log.write(raw)

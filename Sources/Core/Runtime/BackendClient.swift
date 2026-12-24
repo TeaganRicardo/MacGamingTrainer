@@ -88,9 +88,11 @@ final class BackendClient {
         let timeout: TimeInterval
         let canDispatch: (() -> Bool)?
         let started: (() -> Void)?
+        let awaitingGreeting: (() -> Void)?
         let reply: ((BackendReply) -> Void)?
         let failed: ((BackendFailure) -> Void)?
         let completion: ((Bool) -> Void)?
+        var internalGreeting = false
     }
 
     private let process: BackendProcess
@@ -101,11 +103,14 @@ final class BackendClient {
     private var timeoutTask: Task<Void, Never>?
     private var deliveringReply = false
     private var terminalFailureReported = false
+    private var greetingVerified = false
+    private var greetingActivityPending = false
     private var stderrTail = ""
     private var scopedStderrLine = ""
     private(set) var lastDispatchedRequestID: String?
 
     private var onRequestStarted: ((TrainerTextToken, Bool) -> Void)?
+    private var onGreetingDrained: (() -> Void)?
     private var onReply: ((inout BackendReply) -> Void)?
     private var onProtocolMismatch: ((BackendFailure) -> Void)?
     private var onStderr: ((String) -> Void)?
@@ -137,7 +142,8 @@ final class BackendClient {
         onLog: @escaping (String) -> Void,
         onTermination: @escaping (Int32, String) -> Void,
         onClientError: @escaping (BackendFailure, Bool) -> Void,
-        onScopedStderr: ((String, String?) -> Void)? = nil
+        onScopedStderr: ((String, String?) -> Void)? = nil,
+        onGreetingDrained: (() -> Void)? = nil
     ) throws {
         guard !process.isStarted else { return }
         self.expectation = expectation
@@ -146,6 +152,7 @@ final class BackendClient {
         self.onProtocolMismatch = onProtocolMismatch
         self.onStderr = onStderr
         self.onScopedStderr = onScopedStderr
+        self.onGreetingDrained = onGreetingDrained
         scopedStderrLine = ""
         lastDispatchedRequestID = nil
         self.onLog = onLog
@@ -154,6 +161,8 @@ final class BackendClient {
         stderrTail = ""
         deliveringReply = false
         terminalFailureReported = false
+        greetingVerified = false
+        greetingActivityPending = false
         cancelCurrentTimeout()
         current = nil
         queue.removeAll()
@@ -185,6 +194,7 @@ final class BackendClient {
         timeout: TimeInterval = 6.0,
         canDispatch: (() -> Bool)? = nil,
         started: (() -> Void)? = nil,
+        awaitingGreeting: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
         failed: ((BackendFailure) -> Void)? = nil,
         completion: ((Bool) -> Void)? = nil
@@ -216,6 +226,7 @@ final class BackendClient {
             timeout: timeout.isFinite && timeout > 0 ? timeout : 6.0,
             canDispatch: canDispatch,
             started: started,
+            awaitingGreeting: awaitingGreeting,
             reply: reply,
             failed: failed,
             completion: completion
@@ -253,12 +264,20 @@ final class BackendClient {
         if let key = request.coalesceKey, let index = queue.lastIndex(where: { $0.coalesceKey == key }) {
             let replaced = queue[index]
             queue[index] = request
+            if index == 0 && current?.internalGreeting == true {
+                // The first unsent request can be coalesced while hello is
+                // active. Its replacement owns the pending admission state.
+                request.awaitingGreeting?()
+            }
             replaced.failed?(cancelledFailure)
             replaced.completion?(false)
             onLog?("merged queued request \(request.command) · \(key)")
             return
         }
-        guard queue.count < maxQueueDepth else {
+        // The first business request waiting behind the private hello owns
+        // the active slot; it does not consume an additional queued slot.
+        let capacity = maxQueueDepth + (current?.internalGreeting == true ? 1 : 0)
+        guard queue.count < capacity else {
             let failure = BackendFailure(
                 code: "backend_queue_full",
                 presentation: "host.backend.error.queueFull",
@@ -286,6 +305,7 @@ final class BackendClient {
         }
         guard process.isRunning && !terminalFailureReported else {
             terminalFailureReported = true
+            greetingActivityPending = false
             let queued = takeQueuedRequests()
             let failure = BackendFailure(
                 code: "backend_unavailable",
@@ -301,12 +321,35 @@ final class BackendClient {
             process.stop()
             return
         }
+        // Never put an application command on the wire until this process
+        // has returned a validated, typed hello. A development handoff's
+        // explicit hello goes through the same validation below.
+        if !greetingVerified && request.command != "hello" {
+            queue.insert(request, at: 0)
+            var hello = Request(id: UUID().uuidString, admittedAt: BackendOperationProfile.now(),
+                command: "hello", body: .typed(BackendTypedParameters(BackendHello.Parameters())),
+                operation: "hello", operationArguments: [], coalesceKey: nil, announceSuccess: false,
+                timeout: 6, canDispatch: nil, started: nil, awaitingGreeting: request.awaitingGreeting,
+                reply: nil, failed: nil, completion: nil)
+            hello.internalGreeting = true
+            dispatch(hello)
+            return
+        }
         BackendOperationProfile.emit("host.request_queue", id: request.id, command: request.command,
             seconds: BackendOperationProfile.now() - request.admittedAt, log: onLog)
         current = request
-        lastDispatchedRequestID = request.id
-        request.started?()
-        onRequestStarted?(TrainerTextToken(key: request.operation, arguments: request.operationArguments), request.announceSuccess)
+        if request.internalGreeting {
+            // Preserve admission while compatibility is checked without
+            // reporting a business request ID, scope or execution start.
+            greetingActivityPending = true
+            request.awaitingGreeting?()
+            guard current?.id == request.id, !terminalFailureReported else { return }
+        } else {
+            greetingActivityPending = false
+            lastDispatchedRequestID = request.id
+            request.started?()
+            onRequestStarted?(TrainerTextToken(key: request.operation, arguments: request.operationArguments), request.announceSuccess)
+        }
         let sendStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
         let deadline = scheduleTimeout(for: request)
         onLog?("request \(request.command) · \(request.id) · timeout=\(String(format: "%.1f", request.timeout))s")
@@ -315,10 +358,14 @@ final class BackendClient {
             BackendOperationProfile.emit("host.request_encode_write", id: request.id, command: request.command,
                 seconds: BackendOperationProfile.now() - sendStarted, log: self.onLog)
             guard let failure else { return }
-            self.terminalFailureReported = failure.terminal
+            // A failed greeting makes this process unusable. A business
+            // command has not been sent, even if the greeting itself was.
+            let terminal = failure.terminal || request.command == "hello"
+            self.terminalFailureReported = terminal
+            if terminal { self.greetingActivityPending = false }
             self.cancelCurrentTimeout()
             self.current = nil
-            let queued = failure.terminal ? self.takeQueuedRequests() : []
+            let queued = terminal ? self.takeQueuedRequests() : []
             self.deliveringReply = true
             let requestFailure = BackendFailure(
                 code: "backend_send_failed",
@@ -326,18 +373,36 @@ final class BackendClient {
                 diagnostic: BackendDiagnostic.detail(for: failure.error),
                 recoveryPath: nil,
                 presentationArguments: [],
-                outcomeUnknown: failure.outcomeUnknown
+                outcomeUnknown: request.command != "hello" && failure.outcomeUnknown
             )
-            self.onClientError?(requestFailure, failure.terminal)
-            if failure.terminal { self.process.stop() }
+            self.onClientError?(requestFailure, terminal)
+            if terminal { self.process.stop() }
             request.failed?(requestFailure)
             request.completion?(false)
             self.complete(queued, success: false)
             self.deliveringReply = false
-            if !failure.terminal { self.flushNext() }
+            if !terminal { self.flushNext() }
         }
     }
 
+    /// Foundation's Int decoding accepts rounded decimal/exponent tokens. A
+    /// protocol greeting is an identity contract, not an approximate number.
+    /// Inspect the validated receipt's original numeric spellings at all three
+    /// version paths instead of changing ordinary business-value decoding.
+    private func greetingHasExactVersions(_ payload: Data, _ expectation: BackendProtocolExpectation) -> Bool {
+        guard let index = try? TrainerJSON.indexEncodedNumbers(payload),
+              case .object(let root) = index.root.nodes[0],
+              let bodySlot = root["result"], case .object(let body) = index.root.nodes[bodySlot] else { return false }
+        let bytes = Array(payload)
+        func matches(_ fields: [String: Int], _ key: String, _ expected: Int) -> Bool {
+            guard let node = fields[key], case .number(let ordinal) = index.root.nodes[node],
+                  index.ranges.indices.contains(ordinal) else { return false }
+            return String(decoding: bytes[index.ranges[ordinal]], as: UTF8.self) == String(expected)
+        }
+        return matches(root, "protocolVersion", expectation.hostProtocolVersion)
+            && matches(root, "moduleProtocolVersion", expectation.moduleProtocolVersion)
+            && matches(body, "hostProtocolVersion", expectation.hostProtocolVersion)
+    }
 
     private func receive(_ received: BackendProcess.Received) {
         guard let envelope = received.envelope, let id = envelope.id else {
@@ -364,6 +429,7 @@ final class BackendClient {
               moduleVersion == expectation.moduleProtocolVersion,
               gameID == expectation.gameID else {
             terminalFailureReported = true
+            greetingActivityPending = false
             cancelCurrentTimeout()
             current = nil
             let queued = takeQueuedRequests()
@@ -376,7 +442,7 @@ final class BackendClient {
                 presentation: "host.backend.error.protocolMismatch",
                 diagnostic: "host expected v\(expectation.hostProtocolVersion), actual \(actualHost); module expected v\(expectation.moduleProtocolVersion), actual \(actualModule); game=\(actualGame)",
                 recoveryPath: nil,
-                presentationArguments: [], outcomeUnknown: true
+                presentationArguments: [], outcomeUnknown: request.command != "hello"
             )
             onProtocolMismatch?(failure)
             request.failed?(failure)
@@ -418,12 +484,33 @@ final class BackendClient {
                 ? received.payload : nil
         )
 
+        if request.command == "hello" {
+            guard reply.success, greetingHasExactVersions(received.payload, expectation),
+                  reply.hello?.matches(gameID: expectation.gameID, protocolVersion: expectation.hostProtocolVersion) == true else {
+                terminalFailureReported = true
+                greetingActivityPending = false
+                cancelCurrentTimeout()
+                current = nil
+                let queued = takeQueuedRequests()
+                process.stop()
+                let mismatch = BackendFailure(code: "protocol_mismatch",
+                    presentation: "host.backend.error.protocolMismatch",
+                    diagnostic: "Worker did not return a compatible typed hello.",
+                    recoveryPath: nil, presentationArguments: [], outcomeUnknown: false)
+                onProtocolMismatch?(mismatch)
+                request.failed?(mismatch)
+                request.completion?(false)
+                complete(queued, success: false)
+                return
+            }
+            greetingVerified = true
+        }
         cancelCurrentTimeout()
         current = nil
         if terminal { terminalFailureReported = true }
         deliveringReply = true
         let applyStarted = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
-        onReply?(&reply)
+        if !request.internalGreeting { onReply?(&reply) }
         let cancelled = terminal ? takeQueuedRequests() :
             (failure?.outcomeUnknown == true ? takeUnsafeQueuedRequests() : [])
         request.reply?(reply)
@@ -503,7 +590,7 @@ final class BackendClient {
             diagnostic: "request=\(request.command) id=\(request.id) timeout=\(String(format: "%.1f", request.timeout))s",
             recoveryPath: nil,
             presentationArguments: [],
-            outcomeUnknown: true
+            outcomeUnknown: request.command != "hello"
         )
         onClientError?(failure, true)
         process.stop()
@@ -513,7 +600,7 @@ final class BackendClient {
     private func protocolViolation(_ message: String) {
         guard !terminalFailureReported else { return }
         terminalFailureReported = true
-        let outcomeUnknown = current != nil
+        let outcomeUnknown = current.map { $0.command != "hello" } ?? false
         let activeID = current?.id
         let outstanding = takeOutstandingRequests()
         let failure = BackendFailure(
@@ -544,17 +631,25 @@ final class BackendClient {
     private func reportInterruptedRequest() -> BackendFailure? {
         guard !terminalFailureReported, let request = current else { return nil }
         let failure = BackendFailure(
-            code: "backend_interrupted", presentation: "host.backend.error.outcomeUnknown",
+            code: "backend_interrupted",
+            presentation: request.command == "hello" ? "host.backend.error.unavailable" : "host.backend.error.outcomeUnknown",
             diagnostic: "request=\(request.command) id=\(request.id)", recoveryPath: nil,
-            presentationArguments: [], outcomeUnknown: true
+            presentationArguments: [], outcomeUnknown: request.command != "hello"
         )
         onClientError?(failure, true)
         return failure
     }
 
     private func flushNext() {
-        guard current == nil, !deliveringReply, !queue.isEmpty else { return }
-        dispatch(queue.removeFirst())
+        guard current == nil, !deliveringReply else { return }
+        if !queue.isEmpty {
+            dispatch(queue.removeFirst())
+        } else if greetingActivityPending {
+            // All waiting work became stale. No business start/reply will
+            // clear admission, so release the private greeting activity.
+            greetingActivityPending = false
+            onGreetingDrained?()
+        }
     }
 
     private func cancelCurrentTimeout() {
@@ -584,6 +679,7 @@ final class BackendClient {
     }
 
     private func takeOutstandingRequests() -> [Request] {
+        greetingActivityPending = false
         cancelCurrentTimeout()
         var requests: [Request] = []
         if let active = current { requests.append(active) }
