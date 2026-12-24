@@ -8,7 +8,6 @@ import shutil
 import sys
 import subprocess
 from tempfile import TemporaryDirectory
-import threading
 from unittest.mock import patch
 
 import mounted_core_save_build as mounted_save
@@ -16,7 +15,7 @@ from reference_module_project import MODULE_ID, create_swift_project, stage_proj
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
-from package_app import app_build_identity, build_swift_workers, build_swiftpm_products
+from package_app import app_build_identity
 from verify_module_build import _verify_linked_host_modules
 
 
@@ -81,7 +80,7 @@ def test_mounted_core_save_group_is_private_and_complete():
 
 
 
-def test_swiftpm_selected_products():
+def test_swiftpm_selected_products(call, native_env):
     with TemporaryDirectory(prefix="mgt package ") as temporary:
         root = Path(temporary).resolve()
         directories = ["Sources/Core", "Modules/a/frontend", "Modules/b/frontend",
@@ -115,7 +114,7 @@ else:
         "-Xswiftc", "-Xclang-linker", "-Xswiftc", "-isysroot" + option("--sdk")]
     scratch = Path(option("--scratch-path"))
     selection = os.environ["MGT_SWIFTPM_MODULES"]
-    batch = os.environ["MGT_SWIFTPM_BATCH_SCRATCH_DIR"]
+    batch = os.environ.get("MGT_SWIFTPM_BATCH_SCRATCH_DIR")
     expected = Path(batch) / minimum if batch else Path(__file__).parent / ".build" / "packaging" / selection
     assert scratch == expected / option("--arch")
     products = scratch / "build output"
@@ -123,7 +122,7 @@ else:
         print(products)
     else:
         products.mkdir(parents=True, exist_ok=True)
-        paths = ["Sources/Core"] + [f"Modules/{game}/{part}" for game in selection.split(",")
+        paths = ["Sources/Core"] + [f"Modules/{game}/{part}" for game in filter(None, selection.split(","))
                                     for part in ("frontend", "worker")]
         assert json.loads(os.environ["MGT_SWIFTPM_SOURCES"]) == {path: ["Nested/Input.swift"] for path in paths}
         for name in ("TrainerApp", "a-worker", "b-worker", "unrelated-worker"):
@@ -138,6 +137,8 @@ else:
             (["b"], ["arm64"], "27.0", batch),
             (["a"], ["arm64"], "27.1", batch),
             (["a", "b"], ["arm64", "x86_64"], "27.0", batch),
+            (["b", "a"], ["arm64"], "27.0", None),
+            ([], ["arm64"], "27.0", ""),
         )
         for i, (ids, arches, minimum, batch_dir) in enumerate(cases):
             targets = [{"role": "core", "sources": ["Sources/Core"]}]
@@ -149,14 +150,20 @@ else:
                                      "swift": {"modules": targets}},
                          "app": {"executable": "Selected App"}}
             contents = root / f"stage-{i}" / "Contents"
-            with patch.dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
-                            MGT_SWIFTPM_MODULES="unrelated", MGT_SWIFTPM_MINIMUM_MACOS="99.0",
-                            MGT_SWIFTPM_BATCH_SCRATCH_DIR=batch_dir):
-                build_swiftpm_products(selection, contents, root, str(root / "Mac OS.sdk"))
+            manifest = root / f"selection-{i}.json"
+            manifest.write_text(json.dumps(selection))
+            env = {"PATH": str(root) + os.pathsep + native_env["PATH"],
+                   "SDKROOT": str(root / "Mac OS.sdk"), "MGT_SWIFTPM_MODULES": "unrelated",
+                   "MGT_SWIFTPM_MINIMUM_MACOS": "99.0"}
+            if batch_dir is not None:
+                env["MGT_SWIFTPM_BATCH_SCRATCH_DIR"] = batch_dir
+            call(root, "build-swiftpm-products", manifest, contents, extra_env=env,
+                 unset_env=("MGT_SWIFTPM_BATCH_SCRATCH_DIR",) if batch_dir is None else ())
             helpers = contents / "Helpers"
-            assert {p.name for p in helpers.iterdir()} == {f"{game}-worker" for game in ids}
+            helper_paths = list(helpers.iterdir()) if helpers.exists() else []
+            assert {p.name for p in helper_paths} == {f"{game}-worker" for game in ids}
             host = contents / "MacOS/Selected App"
-            for path in (host, *helpers.iterdir()):
+            for path in (host, *helper_paths):
                 product = "TrainerApp" if path == host else path.name
                 assert path.read_text() == "".join(f"{','.join(ids)}/{arch}/{product}\n" for arch in arches)
                 assert os.access(path, os.X_OK)
@@ -299,61 +306,133 @@ def test_swiftpm_manifest_standalone_and_deployment():
         assert targets["ReferenceFixtureWorker"] == f"{module_path}/worker"
 
 
-def test_packaged_worker_build_slots():
+def test_packaged_worker_build_slots(native):
+    """Check the real native product worker route with a deterministic compiler peer."""
+    workers = json.loads((ROOT / "app.json").read_text())["modules"][:2]
+    assert len(workers) == 2
     selection = {
-        "swiftWorkerIDs": ["first", "second"],
+        "swiftWorkerIDs": workers,
         "frontend": {"architectures": ["arm64"], "minimumMacOS": "26.0"},
     }
     with TemporaryDirectory(prefix="mgt-worker-slots-") as temporary:
-        root = Path(temporary)
+        root = Path(temporary).resolve()
+        compiler = root / "fixture-swiftc"
+        compiler.write_text(f"#!{sys.executable}\n" + r'''import fcntl
+import json
+import os
+from pathlib import Path
+import sys
+import time
 
-        def check(label, *, enabled, typecheck=False, workers=None, fail=False):
-            selected = {**selection, "swiftWorkerIDs": workers or selection["swiftWorkerIDs"]}
+args = sys.argv[1:]
+modules = Path(os.environ["MGT_BUILD_ROOT"]) / "Modules"
+ids = {Path(value).relative_to(modules).parts[0] for value in args
+       if Path(value).is_relative_to(modules)}
+assert len(ids) == 1, ids
+game_id = ids.pop()
+binding, = [Path(value) for value in args if value.endswith("/WorkerBinding.swift")]
+assert f'gameID: "{game_id}"' in binding.read_text()
+assert args[args.index("-target") + 1] == "arm64-apple-macosx26.0"
+assert args[args.index("-module-name") + 1] == "MGTWorker"
+assert "-parse-as-library" in args
+assert "-warnings-as-errors" in args and "-strict-concurrency=targeted" in args
+
+typecheck = "-typecheck" in args
+assert typecheck == (os.environ["FIXTURE_TYPECHECK"] == "1")
+if typecheck:
+    assert "-o" not in args
+    output = None
+else:
+    output = Path(args[args.index("-o") + 1])
+    assert output.name == f"{game_id}-worker.arm64"
+
+log = Path(os.environ["FIXTURE_LOG"])
+def record(stage):
+    with log.open("a+") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        stream.write(json.dumps(dict(stage=stage, game=game_id, binding=str(binding.parent),
+                                     output=str(output.parent) if output else None)) + "\n")
+        stream.flush()
+
+record("start")
+# Both compiler subprocesses must enter the peer before either may finish.
+# A sequential implementation cannot pass the parallel scenario by luck.
+if os.environ["FIXTURE_PARALLEL"] == "1":
+    deadline = time.monotonic() + 5
+    while True:
+        with log.open() as stream:
+            fcntl.flock(stream, fcntl.LOCK_SH)
+            started = [row for line in stream if (row := json.loads(line))["stage"] == "start"]
+        if len(started) == 2:
+            break
+        assert time.monotonic() < deadline, "expected two concurrent compiler processes"
+        time.sleep(0.01)
+
+if game_id == os.environ["FIXTURE_FAIL_GAME"]:
+    record("fail")
+    sys.exit(23)
+if output:
+    output.write_bytes(game_id.encode())
+record("finish")
+''')
+        compiler.chmod(0o755)
+
+        def check(label, *, enabled, typecheck=False, selected=None, fail=False):
+            selected = workers if selected is None else selected
+            manifest = root / f"{label}.json"
+            manifest.write_text(json.dumps({**selection, "swiftWorkerIDs": selected}))
             contents = root / label
-            (contents / "Helpers").mkdir(parents=True)
-            expected_parallel = enabled and not typecheck and len(selected["swiftWorkerIDs"]) > 1
-            barrier = threading.Barrier(2, timeout=5) if expected_parallel else None
-            calls = []
-            lock = threading.Lock()
-            main_thread = threading.get_ident()
-
-            def fake_worker(game_id, output, *, target, typecheck, compiler, direct):
-                assert direct and target == "arm64-apple-macosx26.0" and compiler == "fixture-swiftc"
-                assert output.name == f"{game_id}-worker.arm64"
-                with lock:
-                    calls.append((game_id, output.parent, threading.get_ident()))
-                if barrier:
-                    barrier.wait()
-                if fail and game_id == "first":
-                    raise subprocess.CalledProcessError(23, compiler)
-                if not typecheck:
-                    output.write_bytes(game_id.encode())
-
-            with patch.dict(os.environ, {"MGT_PARALLEL_SWIFT_WORKERS": "1" if enabled else "0"}), patch(
-                "build_swift_worker.build_worker", fake_worker,
-            ):
-                try:
-                    build_swift_workers(selected, contents, "fixture-swiftc", typecheck=typecheck)
-                except subprocess.CalledProcessError as error:
-                    assert fail and error.returncode == 23
-                else:
-                    assert not fail, "unexpectedly swallowed a failed worker compile"
-
-            assert sorted(game for game, _, _ in calls) == sorted(selected["swiftWorkerIDs"])
-            assert len({folder for _, folder, _ in calls}) == len(calls)
-            if expected_parallel:
-                assert len({thread for _, _, thread in calls}) == 2
+            helpers = contents / "Helpers"
+            helpers.mkdir(parents=True)
+            expected_parallel = enabled and not typecheck and len(selected) > 1
+            log = root / f"{label}.jsonl"
+            command = [native, "build-swift-workers", manifest, contents, compiler]
+            if typecheck:
+                command.append("--typecheck")
+            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=30,
+                env=dict(os.environ, MGT_BUILD_ROOT=str(ROOT),
+                         MGT_PARALLEL_SWIFT_WORKERS="1" if enabled else "0",
+                         FIXTURE_LOG=str(log), FIXTURE_PARALLEL="1" if expected_parallel else "0",
+                         FIXTURE_TYPECHECK="1" if typecheck else "0",
+                         FIXTURE_FAIL_GAME=workers[0] if fail else ""))
+            if fail:
+                # The native CLI maps a failed compiler to its build-tool
+                # status, but must retain the underlying compiler exit code.
+                assert result.returncode == 2 and "Command failed (23)" in result.stderr, result
             else:
-                assert [game for game, _, _ in calls] == selected["swiftWorkerIDs"]
-                assert all(thread == main_thread for _, _, thread in calls)
-            return {p.name: p.read_bytes() for p in (contents / "Helpers").iterdir()}
+                assert result.returncode == 0, result.stderr
+
+            events = [json.loads(line) for line in log.read_text().splitlines()]
+            starts = [event for event in events if event["stage"] == "start"]
+            ends = [event for event in events if event["stage"] in ("finish", "fail")]
+            assert sorted(event["game"] for event in starts) == sorted(selected)
+            assert sorted(event["game"] for event in ends) == sorted(selected)
+            assert [event["game"] for event in ends if event["stage"] == "fail"] == (workers[:1] if fail else [])
+            assert len({event["binding"] for event in starts}) == len(starts)
+            assert all(not Path(event["binding"]).exists() for event in starts), events
+            if typecheck:
+                assert all(event["output"] is None for event in starts)
+            else:
+                assert len({event["output"] for event in starts}) == len(starts)
+                assert all(not Path(event["output"]).exists() for event in starts), events
+            if expected_parallel:
+                assert [event["stage"] for event in events[:2]] == ["start", "start"], events
+            else:
+                assert [(event["stage"], event["game"]) for event in events] == [
+                    (stage, game) for game in selected for stage in ("start", "finish")
+                ], events
+            artifacts = {path.name: path.read_bytes() for path in helpers.iterdir()}
+            assert all(os.access(helpers / name, os.X_OK) for name in artifacts)
+            return artifacts
 
         serial = check("serial", enabled=False)
-        assert serial == {"first-worker": b"first", "second-worker": b"second"}
+        expected = {f"{game}-worker": game.encode() for game in workers}
+        assert serial == expected
         assert check("parallel", enabled=True) == serial
         assert check("typecheck", enabled=True, typecheck=True) == {}
-        assert check("single", enabled=True, workers=["first"]) == {"first-worker": b"first"}
-        assert check("failure", enabled=True, fail=True) == {"second-worker": b"second"}
+        assert check("single", enabled=True, selected=workers[:1]) == {f"{workers[0]}-worker": workers[0].encode()}
+        assert check("failure", enabled=True, fail=True) == {f"{workers[1]}-worker": workers[1].encode()}
+    print("native_worker_build_slots_ok")
 
 
 def test_app_asset_catalog_reuse():
@@ -682,12 +761,18 @@ def test_native_direct_inputs_and_worker_routes():
         assert control.returncode == 97 and denial.read_text() == "denied"
         denial.unlink()
 
-        def call(root, *args, success=True, extra_env=None):
+        def call(root, *args, success=True, extra_env=None, unset_env=()):
+            env = {**native_env, "MGT_BUILD_ROOT": str(root), **(extra_env or {})}
+            for name in unset_env:
+                env.pop(name, None)
             result = subprocess.run([native, *args], cwd=root, capture_output=True, text=True,
-                                    env={**native_env, "MGT_BUILD_ROOT": str(root), **(extra_env or {})}, timeout=120)
+                                    env=env, timeout=120)
             assert not denial.exists(), "native entry point attempted to execute Python"
             assert (result.returncode == 0) == success, result.stderr + result.stdout
             return result.stdout
+
+        test_swiftpm_selected_products(call, native_env)
+        test_packaged_worker_build_slots(native)
 
         def oracle(root, tool_name, *args):
             return subprocess.check_output([sys.executable, "-B", root / "Tools" / tool_name, *args],
@@ -899,11 +984,9 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
 
 if __name__ == "__main__":
     test_native_direct_inputs_and_worker_routes()
-    test_swiftpm_selected_products()
     test_mounted_core_save_group_is_private_and_complete()
     test_linked_host_modules()
     test_swiftpm_manifest_standalone_and_deployment()
-    test_packaged_worker_build_slots()
     test_app_asset_catalog_reuse()
     test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
