@@ -471,13 +471,26 @@ func verifyCheatCatalog(searchIDs: [String]) {
         precondition(model.launchActionFromHost == nil && !model.liveAvailable)
         let search = DaveTheDiverGameModule.workbenchSearch(model: model)!
         verifyCheatCatalog(searchIDs: search.search("", localization).map(\.id))
-        for (alias, feature) in [("currency", "gold"), ("currency", "bei"), ("threeStars", "perfectCatch"),
-                                 ("condiment", "infiniteWasabi")] {
-            let query = localization.string("daveTheDiver.search." + alias)
-            precondition(search.search(query, localization).contains { $0.id == "daveTheDiver.search." + feature })
+        for language in TrainerPresentationLanguage.allCases {
+            localization.language = language
+            let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
+            for (alias, feature) in [("currency", "gold"), ("currency", "bei"), ("threeStars", "perfectCatch"),
+                                     ("condiment", "infiniteWasabi")] {
+                let query = localization.string("daveTheDiver.search." + alias, language: alternate)
+                precondition(search.search(query, localization).contains { $0.id == "daveTheDiver.search." + feature },
+                             "alternate-language alias missing: \(alias) in \(language)")
+            }
+            let goldKey = DaveValue.gold.definition.label.rawKey
+            let title = localization.string(goldKey, language: alternate)
+            let detail = localization.string(DaveTheDiverGameModule.values.titleKey)
+            let gold = search.search(title + " " + detail, localization).first { $0.id == "daveTheDiver.search.gold" }
+            precondition(gold?.title == localization.string(goldKey) && gold?.isAvailable == false && gold?.canNavigate == true
+                && gold?.unavailableReason == model.valueReason(.gold).map { localization.string($0) },
+                "alternate-language detached Gold destination")
+            precondition(search.search("", localization).allSatisfy(\.canNavigate))
         }
         let depth = search.search("", localization).first { $0.id == "daveTheDiver.search.depthBonus" }!
-        precondition(!model.numericControlsExpanded)
+        precondition(!model.numericControlsExpanded && depth.canNavigate)
         depth.onNavigate()
         precondition(model.numericControlsExpanded && depth.sectionID == DaveTheDiverGameModule.values.id)
         for (language, query) in [(TrainerPresentationLanguage.en, "cache"), (.zhCN, "缓存")] {
