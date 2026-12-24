@@ -10,6 +10,10 @@ import subprocess
 import sys
 import zlib
 
+# -I -S intentionally excludes the script directory. Admit only the
+# fixture-owned sibling helper staged alongside this isolated driver.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 
 def request(request_id, command, **params):
     return {"id": request_id, "command": command, "params": params}

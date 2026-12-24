@@ -1,8 +1,9 @@
 """Check offline profiles and durable settings against frozen pre-migration replies and documents.
 
 The gzip file holds plain JSON captured from Python at f5a07cd9, not output regenerated
-by this test. Only manifest build and validated save timestamps vary. The byte-preserving
-exports, error fields, sparse replies and committed documents remain independently comparable.
+by this test. Only manifest build, validated save timestamps and the explicit v25→v26
+diagnostics-envelope protocol migration vary. The byte-preserving exports, error fields,
+sparse replies and committed documents remain independently comparable.
 """
 
 from datetime import datetime
@@ -75,6 +76,11 @@ def check_profiles(root, run):
             if "error" in reply:
                 reply = {**reply, "error": {key: val for key, val in row["error"].items() if key != "diagnostic"}}
             wanted = expand(vector)
+            # This capture predates the canonical diagnostics envelope. Only
+            # its outer module protocol identity changed for these profile
+            # operations; keep the frozen capture and every other field exact.
+            assert wanted["moduleProtocolVersion"] == 25
+            wanted["moduleProtocolVersion"] = 26
             assert reply == wanted, (item, {k: (reply.get(k), wanted.get(k)) for k in reply.keys() | wanted.keys()
                                             if reply.get(k) != wanted.get(k)})
         docs = {p.relative_to(directory).as_posix(): json.loads(p.read_bytes()) for p in directory.rglob("*.json")}

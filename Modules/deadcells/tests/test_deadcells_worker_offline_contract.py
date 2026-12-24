@@ -35,5 +35,7 @@ if __name__ == "__main__":
         for name in ("host", "worker"):
             shutil.copy2(root / name, isolated / name)
         driver = shutil.copy2(Path(__file__).with_name("fixtures") / "offline_contract.py", isolated)
+        # The isolated interpreter keeps only fixture-owned staged helpers.
+        shutil.copy2(ROOT / "tests/diagnostics_report_contract.py", isolated)
         launch_fixture([sys.executable, "-I", "-S", driver, FixtureWorker(str(isolated / "worker"))],
                        journey="deadcells_swift_offline_contract", provisional=True, cwd=isolated, check=True)

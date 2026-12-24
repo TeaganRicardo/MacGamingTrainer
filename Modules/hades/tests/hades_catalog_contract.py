@@ -152,7 +152,7 @@ if __name__ == "__main__":
     identity = {"gameID": manifest.id, "protocolVersion": HOST_PROTOCOL_VERSION,
                 "moduleProtocolVersion": manifest.module_protocol_version}
     hello = {"game": manifest.public_metadata(), "backendVersion": product_version(root / "Info.plist"),
-             "hostProtocolVersion": HOST_PROTOCOL_VERSION}
+             "hostProtocolVersion": HOST_PROTOCOL_VERSION, "lifecycleEventsVersion": 1}
 
     # Reuse the fixed legacy detached profile projection. Before a status poll
     # the worker has not searched for an installation; the error reflects this.
