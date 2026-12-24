@@ -18,99 +18,6 @@ from offline_contract import translations_mo  # noqa: E402
 from offline_xctest import run_offline_xctest  # noqa: E402
 from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
 
-PROJECTION = r"""
-import Foundation
-
-func projection(_ catalog: DeadCellsLiveCatalog) throws -> Data {
-    let witness = DeadCellsLiveCatalog.WardrobeWitness(generation: 42, outfitID: "Prisoner", headID: "BaseFlame")
-    let noHead = DeadCellsLiveCatalog.WardrobeWitness(generation: 43, outfitID: "GuillainThief", headID: "BaseFlame")
-    let otherHead = DeadCellsLiveCatalog.WardrobeWitness(generation: 44, outfitID: "Prisoner", headID: "FreeFlame")
-    struct Projection: Encodable {
-        let levels: [String: DeadCellsLiveCatalog.Level]
-        let items: [String: DeadCellsLiveCatalog.Choice]
-        let affixes: [String: DeadCellsLiveCatalog.Choice]
-        let equipment: [DeadCellsLiveCatalog.Equipment]
-        let mutations: [DeadCellsLiveCatalog.Mutation]
-        let blueprintChoices: [DeadCellsLiveCatalog.Choice]
-        let exits: [DeadCellsLiveCatalog.Choice]
-        let paidExits: [DeadCellsLiveCatalog.Choice]
-        let wardrobe: DeadCellsLiveCatalog.WardrobeSelection?
-        let heads: DeadCellsLiveCatalog.WardrobeSelection?
-        let paidHeads: DeadCellsLiveCatalog.WardrobeSelection?
-        let otherWardrobe: DeadCellsLiveCatalog.WardrobeSelection?
-        let noHead: DeadCellsLiveCatalog.WardrobeSelection?
-        let noWitness: DeadCellsLiveCatalog.WardrobeSelection?
-        let unknownLevel: [DeadCellsLiveCatalog.Choice]
-        let ranged: [String]
-        let legendary: [String]
-    }
-    return try JSONEncoder().encode(Projection(
-        levels: catalog.levels, items: catalog.items, affixes: catalog.affixes, equipment: catalog.equipment,
-        mutations: catalog.mutations, blueprintChoices: catalog.discoverableBlueprints,
-        exits: catalog.exitChoices(from: "Hub", ownedDLC: []), paidExits: catalog.exitChoices(from: "Hub", ownedDLC: ["Paid"]),
-        wardrobe: catalog.wardrobeChoices(witness: witness, ownedDLC: [], head: false),
-        heads: catalog.wardrobeChoices(witness: witness, ownedDLC: [], head: true),
-        paidHeads: catalog.wardrobeChoices(witness: witness, ownedDLC: ["Paid"], head: true),
-        otherWardrobe: catalog.wardrobeChoices(witness: otherHead, ownedDLC: [], head: false),
-        noHead: catalog.wardrobeChoices(witness: noHead, ownedDLC: [], head: true),
-        noWitness: catalog.wardrobeChoices(witness: nil, ownedDLC: [], head: false),
-        unknownLevel: catalog.exitChoices(from: "Unknown", ownedDLC: []),
-        ranged: catalog.rangedWeapons.sorted(), legendary: catalog.legendaryCandidates.sorted()
-    ))
-}
-
-"""
-
-ARCHIVE_HARNESS = PROJECTION + r"""
-let input = URL(fileURLWithPath: CommandLine.arguments[1])
-do {
-    let catalog: DeadCellsLiveCatalog
-    if input.pathExtension == "pak" {
-        catalog = try .read(input)
-    } else {
-        let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: input)) as! [String: Any]
-        catalog = DeadCellsLiveCatalog(rows: raw["rows"] as! DeadCellsLiveCatalog.Rows,
-                                       names: raw["names"] as! DeadCellsLiveCatalog.Languages)
-    }
-    FileHandle.standardOutput.write(try projection(catalog))
-} catch {
-    FileHandle.standardOutput.write(try JSONEncoder().encode(["error": String(describing: error)]))
-}
-"""
-
-
-NATIVE_CASES = PROJECTION + r"""
-import XCTest
-
-final class FixtureContracts: XCTestCase {
-    private func checkCatalog(_ name: String, choiceList: String) throws {
-        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_DIRECTORY"])
-        let directory = URL(fileURLWithPath: path, isDirectory: true)
-        let source = directory.appendingPathComponent(name + ".json")
-        let before = try Data(contentsOf: source)
-        let raw = try XCTUnwrap(JSONSerialization.jsonObject(with: before) as? [String: Any])
-        let rows = try XCTUnwrap(raw["rows"] as? DeadCellsLiveCatalog.Rows)
-        let names = try XCTUnwrap(raw["names"] as? DeadCellsLiveCatalog.Languages)
-        let result = try projection(DeadCellsLiveCatalog(rows: rows, names: names))
-        let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: result) as? [String: Any])
-        let choices = try XCTUnwrap(envelope[choiceList] as? [[String: Any]])
-        let ids = try choices.map { try XCTUnwrap($0["id"] as? String) }
-        let gold = try JSONDecoder().decode([String: [String]].self,
-            from: Data(contentsOf: directory.appendingPathComponent("expected.json")))
-        XCTAssertEqual(ids, try XCTUnwrap(gold[name]), name)
-        XCTAssertEqual(try Data(contentsOf: source), before, name)
-        try result.write(to: directory.appendingPathComponent(name + ".result.json"))
-    }
-
-    func testDecodedPickerCatalog() throws { try checkCatalog("tables", choiceList: "exits") }
-
-    func testBlueprintEligibility() throws {
-        try checkCatalog("pinned", choiceList: "blueprintChoices")
-        try checkCatalog("restricted", choiceList: "blueprintChoices")
-    }
-}
-"""
-
 
 def item(id, group, name=None, tags=(), **fields):
     return dict(id=id, group=group, name=name or id, tags=[{"tag": tag} for tag in tags], **fields)
@@ -253,9 +160,10 @@ def verify(result):
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
     work = Path(path)
     main = work / "main.swift"
-    main.write_text(ARCHIVE_HARNESS)
+    main.write_text((Path(__file__).with_name("fixtures") / "PickerCatalogArchive/main.swift").read_text())
     binary = work / "catalog"
-    sources = [WORKSHOP / "DeadCellsLiveCatalog.swift"]
+    projection = Path(__file__).with_name("fixtures") / "PickerCatalogProjection.swift"
+    sources = [projection, WORKSHOP / "DeadCellsLiveCatalog.swift"]
     sources += [WORKSHOP / name for name in (
         "DeadCellsCatalogArchive.swift", "DeadCellsLocalization.swift", "DeadCellsPak.swift",
         "CastleDatabase.swift", "WorkshopRule.swift",
@@ -298,9 +206,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
     }
     (work / "expected.json").write_text(json.dumps(expected))
     tests = work / "PickerCatalogTests.swift"
-    tests.write_text(NATIVE_CASES)
+    tests.write_text((Path(__file__).with_name("fixtures") / "PickerCatalogTests.swift").read_text())
     run_offline_xctest("deadcells_decoded_picker_catalog", methods=["testDecodedPickerCatalog", "testBlueprintEligibility"],
-                      test_sources=[WORKSHOP / "DeadCellsLiveCatalog.swift", tests], inputs={"DIRECTORY": work})
+                      test_sources=[projection, WORKSHOP / "DeadCellsLiveCatalog.swift", tests], inputs={"DIRECTORY": work})
 
     direct = json.loads((work / "tables.result.json").read_bytes())
     verify(direct)

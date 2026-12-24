@@ -22,135 +22,6 @@ from offline_contract import translations_mo  # noqa: E402
 from offline_xctest import run_offline_xctest  # noqa: E402
 from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
 
-PROJECTION = r"""
-import Foundation
-
-func projectObservation(_ input: [String: Any], catalog: DeadCellsLiveCatalog) -> [String: Any] {
-    let pid = Int32(input["pid"] as! Int)
-    var presenter = DeadCellsLivePresenter()
-    var steps = [[String: Any]]()
-    for step in input["steps"] as! [[String: Any]] {
-        if step["reset"] as? Bool == true {
-            presenter.reset()
-            steps.append(["reset": true])
-            continue
-        }
-        let tokens = (step["receipt"] as! String)
-            .split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
-        let sequence = UInt64(step["sequence"] as! Int)
-        guard var observation = DeadCellsLiveObservation(tokens: tokens, sequence: sequence) else {
-            steps.append(["observation": NSNull(), "payload": NSNull()])
-            continue
-        }
-        if let ids = step["blueprintDiscovery"] as? [String] { observation.blueprintDiscovery = ids }
-        let payload = presenter.confirmed(observation, pid: pid, catalog: catalog)
-        steps.append([
-            "outcome": observation.outcome, "detail": observation.detail,
-            "observation": observation.confirmedJSON(pid: pid).map { $0 as Any } ?? NSNull(),
-            "payload": payload.map { $0 as Any } ?? NSNull(),
-        ])
-    }
-    let fields: [[Any]] = DeadCellsLiveFields.fields.map { field in
-        [field.id, field.category, field.kind.rawValue,
-         field.minimum.map { $0.json } ?? NSNull(), field.maximum.map { $0.json } ?? NSNull()]
-    }
-    let areaKills: [Any] = [
-        DeadCellsLiveFields.areaKills.id, DeadCellsLiveFields.areaKills.category,
-        DeadCellsLiveFields.areaKills.kind.rawValue, DeadCellsLiveFields.areaKills.minimum!.json,
-        DeadCellsLiveFields.areaKills.maximum!.json,
-    ]
-    return ["fields": fields, "areaKills": areaKills, "editable": DeadCellsLiveFields.editableFields.sorted(),
-            "steps": steps]
-}
-"""
-
-
-ARCHIVE_HARNESS = PROJECTION + r"""
-func emit(_ object: Any) {
-    let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-    print(String(decoding: data, as: UTF8.self))
-}
-
-let input = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String: Any]
-do {
-    let catalog: DeadCellsLiveCatalog
-    if let raw = input["catalog"] as? [String: Any] {
-        catalog = DeadCellsLiveCatalog(rows: raw["rows"] as! DeadCellsLiveCatalog.Rows,
-                                       names: raw["names"] as! DeadCellsLiveCatalog.Languages)
-    } else {
-        #if os(macOS)
-        catalog = try DeadCellsLiveCatalog.read(URL(fileURLWithPath: input["pak"] as! String))
-        #else
-        fatalError("The portable fixture takes decoded CastleDB tables.")
-        #endif
-    }
-    emit(projectObservation(input, catalog: catalog))
-} catch {
-    emit(["error": String(describing: error)])
-}
-"""
-
-
-NATIVE_CASES = PROJECTION + r"""
-import XCTest
-
-final class FixtureContracts: XCTestCase {
-    private func report(_ name: String) throws -> ([String: Any], [String: Any]) {
-        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_DIRECTORY"])
-        let home = URL(fileURLWithPath: path, isDirectory: true)
-        func read(_ suffix: String) throws -> [String: Any] {
-            let bytes = try Data(contentsOf: home.appendingPathComponent(name + suffix + ".json"))
-            return try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-        }
-
-        let input = try read("")
-        let raw = try XCTUnwrap(input["catalog"] as? [String: Any])
-        let rows = try XCTUnwrap(raw["rows"] as? DeadCellsLiveCatalog.Rows)
-        let names = try XCTUnwrap(raw["names"] as? DeadCellsLiveCatalog.Languages)
-        let actual = projectObservation(input, catalog: DeadCellsLiveCatalog(rows: rows, names: names))
-        try encoded(actual).write(to: home.appendingPathComponent(name + ".result.json"))
-        return (actual, try read(".expected"))
-    }
-
-    private func encoded(_ value: Any) throws -> Data {
-        try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
-    }
-
-    func testInMemoryObservationProjection() throws {
-        let (actual, expected) = try report("tables")
-        for key in ["fields", "areaKills", "editable"] {
-            XCTAssertEqual(try encoded(XCTUnwrap(actual[key])), try encoded(XCTUnwrap(expected[key])), key)
-        }
-        let steps = try XCTUnwrap(actual["steps"] as? [[String: Any]])
-        XCTAssertEqual(steps.count, try XCTUnwrap(expected["stepCount"] as? Int))
-        let rejected = ["observation": NSNull(), "payload": NSNull()]
-        for (offset, step) in steps.enumerated().dropFirst(try XCTUnwrap(expected["firstRejected"] as? Int)) {
-            XCTAssertEqual(try encoded(step), try encoded(rejected), "rejected input \(offset)")
-        }
-    }
-
-    func testDeduplicatedAffixProjection() throws {
-        let (actual, expected) = try report("dedup-affixes")
-        let steps = try XCTUnwrap(actual["steps"] as? [[String: Any]])
-        XCTAssertEqual(steps.count, 1)
-        let payload = try XCTUnwrap(steps.first?["payload"] as? [String: Any])
-        let table = try XCTUnwrap(payload["compatibleAffixChoices"] as? [String: [String: Any]])
-        let equipment = try XCTUnwrap(payload["equipment"] as? [[String: Any]])
-        let expectedOrders = try XCTUnwrap(expected["orders"] as? [[String]])
-        let expectedChoices = try XCTUnwrap(expected["choices"] as? [String: [String: Any]])
-        XCTAssertEqual(Set(table.keys), Set(expectedOrders.flatMap { $0 }))
-        XCTAssertEqual(try equipment.map { try XCTUnwrap($0["slot"] as? String) },
-                       try XCTUnwrap(expected["slots"] as? [String]))
-        XCTAssertEqual(equipment.count, expectedOrders.count)
-        for (item, order) in zip(equipment, expectedOrders) {
-            let keys = try XCTUnwrap(item["compatibleAffixes"] as? [String])
-            XCTAssertEqual(try encoded(keys.map { try XCTUnwrap(table[$0]) }),
-                           try encoded(order.map { try XCTUnwrap(expectedChoices[$0]) }))
-        }
-    }
-}
-"""
-
 
 # Hand-transcribed overlay field contract: (id, category, kind, minimum, maximum).
 FIELDS = [
@@ -560,9 +431,10 @@ def run(binary, work, name, document):
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as path:
     work = Path(path)
     main = work / "main.swift"
-    main.write_text(ARCHIVE_HARNESS)
+    main.write_text((Path(__file__).with_name("fixtures") / "ObservationArchive/main.swift").read_text())
     binary = work / "observation"
     sources = [
+        Path(__file__).with_name("fixtures") / "ObservationProjection.swift",
         WORKER / "DeadCellsLiveFields.swift", WORKER / "DeadCellsLiveObservation.swift",
         WORKER / "DeadCellsLivePayload.swift", WORKER / "DeadCellsLiveReceipt.swift",
         WORKSHOP / "DeadCellsLiveCatalog.swift",
@@ -649,7 +521,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
         (work / f"{name}.json").write_text(json.dumps(fixture))
         (work / f"{name}.expected.json").write_text(json.dumps(expected))
     tests = work / "ObservationProjectionTests.swift"
-    tests.write_text(NATIVE_CASES)
+    tests.write_text((Path(__file__).with_name("fixtures") / "ObservationTests.swift").read_text())
     run_offline_xctest("deadcells_observation_projection",
                       methods=["testInMemoryObservationProjection", "testDeduplicatedAffixProjection"],
                       test_sources=[*sources, tests], inputs={"DIRECTORY": work})

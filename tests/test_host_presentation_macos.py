@@ -18,21 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SWIFT = shutil.which("swiftc")
 assert SWIFT, "swiftc is required for the macOS Host presentation tests"
 
-ENTRYPOINT = """
-@MainActor
-@main
-struct HostPresentationEntrypoint {
-    static func main() throws {
-        if CommandLine.arguments.dropFirst() == ["--localization"] {
-            LocalizationBehaviorTest.main()
-        } else if CommandLine.arguments.dropFirst() == ["--held-hotkey"] {
-            HostHotkeyHoldJourney.run()
-        } else {
-            try HostFeedbackDiagnosticsTest.main()
-        }
-    }
-}
-"""
+ENTRYPOINT = (ROOT / "tests/fixtures/swift/HostPresentationEntrypoint.swift").read_text(encoding="utf-8")
 
 
 def stage_localizations(directory):

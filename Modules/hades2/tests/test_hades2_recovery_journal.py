@@ -2,27 +2,33 @@
 """Hades II recovery journal: version 1 migration, newer-version refusal, and the one keyed row a retained receipt may settle."""
 from pathlib import Path
 import os
+import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tests"))
+from swiftpm_offline_fixture import OfflineExecutable, build_offline_executables
 
 
 def run() -> None:
     with TemporaryDirectory(prefix="mgt-hades2-journal-") as directory:
         work = Path(directory)
         swiftc = os.environ.get("SWIFTC", "swiftc")
+        swiftc = shutil.which(swiftc) or swiftc
         state = ROOT / "Sources/Backend/State"
         binary = work / "journal"
-        subprocess.run([
-            swiftc, "-swift-version", "6", "-package-name", "MacGamingTrainer",
-            "-module-cache-path", work / "modules", "-o", binary,
+        sources = [
             ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
             *[state / name for name in ("BackendFiles.swift", "RuntimeRecovery.swift", "JournalFormat.swift")],
             ROOT / "Modules/hades2/worker/Hades2RecoveryJournal.swift",
             ROOT / "Modules/hades2/tests/fixtures/RecoveryJournal.swift",
-        ], check=True, timeout=180)
+        ]
+        build_offline_executables("hades2_recovery_journal",
+                                  [OfflineExecutable(binary, sources, flags=("-parse-as-library", "-swift-version", "6"))],
+                                  swiftc=swiftc, timeout=180)
         cases = work / "cases"
         cases.mkdir()
         result = subprocess.run([binary, cases], check=True, timeout=30, capture_output=True, text=True)

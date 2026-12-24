@@ -610,7 +610,10 @@ final class Hades2Worker: WorkerAdapter {
                 return publish(projectConnected(rawReply, owner: reader.latest.owner), full: false)
             } catch let failure as WorkerFailure {
                 if failure.code == "resident_generation_missing" { invalidateTimeWarpObservation(markDirty: true) }
-                if action == .setDesired && !reader.hasConnectionError {
+                // Only a definite refusal is an inline error of a saved setting. The
+                // Host must see an unknown result as a failure to stop further writes.
+                if action == .setDesired && !reader.hasConnectionError
+                    && !["outcome_unknown", "restart_required"].contains(failure.code) {
                     preferenceApplyError = failure.diagnostic ?? failure.presentation
                     let base = reader.lastRawState ?? Hades2Presence.waiting(reader.latest.owner)
                     var overlaid = profiles.overlay(onto: base, presence: presence, observing: reader.latest.owner,
@@ -618,7 +621,6 @@ final class Hades2Worker: WorkerAdapter {
                                                     preferenceApplyError: preferenceApplyError)
                     if failure.code == "waiting" { overlaid["status"] = "waiting" }
                     else if failure.code == "disconnected" { overlaid["status"] = "disconnected"; overlaid["connected"] = false }
-                    else if ["restart_required", "outcome_unknown"].contains(failure.code) { overlaid["status"] = "restart_required" }
                     return publish(WorkerReply(overlaid, target: ["kind": "process", "pid": pid]), full: false)
                 }
                 previous = nil
@@ -1167,7 +1169,10 @@ final class Hades2SnapshotReader {
 
     struct InitialStatus {
         let deadline: ContinuousClock.Instant
+        /// Before each request: the lease is held and the deadline has not passed.
         let requireLease: () throws -> Void
+        /// After the reply: the lease is held. The game has already run the status.
+        let requireOwner: () throws -> Void
     }
 
     private func snapshot(_ first: Data, catalogGeneration: String?, initial: InitialStatus? = nil) throws -> Object {
@@ -1244,7 +1249,7 @@ final class Hades2SnapshotReader {
             let raw = try source.status(acknowledgedRevision: observation.revision)
             crossed = true
             let reply = try accept(decodeSnapshot(raw, initial: initial), initial: initial, statusReceipt: pending)
-            try initial?.requireLease()
+            try initial?.requireOwner()
             try finishStatus(pending)
             return reply
         } catch let failure as WorkerFailure where !crossed && !source.tainted &&
@@ -1518,10 +1523,10 @@ final class Hades2SnapshotReader {
                   (capabilities?["setFeature"] as? NSNumber) === kCFBooleanTrue else { throw unresolved() }
         }
         if let statusReceipt {
-            try initial?.requireLease()
+            try initial?.requireOwner()
             let receipt = state.filter { ["requestId", "actionOutcome", "applied", "lastAction"].contains($0.key) }
             try finishStatus(statusReceipt, outcome: .confirmed, receipt: receipt)
-            try initial?.requireLease()
+            try initial?.requireOwner()
         }
         do {
             // ACK failure takes precedence over the observation diagnostic.
