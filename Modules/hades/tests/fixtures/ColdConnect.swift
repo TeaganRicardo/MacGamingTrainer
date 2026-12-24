@@ -109,7 +109,11 @@ enum ColdConnect {
                 let calls = trace
                 let restarted = RuntimeRecoveryJournal(path: file, codec: JournalFormat.singleRequest(version: 2))
                 do { try run(HadesColdConnect(journal: restarted)); fatalError("replayed") }
-                catch let error as WorkerFailure { precondition(error.code == "restart_required") }
+                catch let error as WorkerFailure {
+                    // A new worker reports the unknown row as unknown, not as this Connect's own result.
+                    let unknown = try restarted.read()!.requests[0].outcome == .unknown
+                    precondition(error.code == (unknown ? "outcome_unknown" : "restart_required") && error.earlierAction == unknown)
+                }
                 let after = try Data(contentsOf: file)
                 precondition(previous == after && calls == trace)
             }

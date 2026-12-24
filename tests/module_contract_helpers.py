@@ -348,12 +348,14 @@ def check_module_fixture_preference_isolation(
     model_file: str,
     model_ctor: str,
     defaults_label: str,
+    harness_file: str | None = None,
     require_localization: bool = True,
     root: Path = ROOT,
 ) -> None:
     module_tests = root / "Modules" / game_id / "tests"
     assert_no_global_defaults_mutation(module_tests)
-    source = (module_tests / model_file).read_text(encoding="utf-8")
+    driver = (module_tests / model_file).read_text(encoding="utf-8")
+    source = (module_tests / harness_file).read_text(encoding="utf-8") if harness_file else driver
     assert "InMemoryDefaults()" in source, f"{model_file}: fixture must construct InMemoryDefaults()"
     models = _fixture_arguments(source, model_ctor, defaults_label)
     assert models, f"{model_file}: fixture no longer exercises {model_ctor}"
@@ -367,7 +369,7 @@ def check_module_fixture_preference_isolation(
         assert localizations, f"{model_file}: fixture no longer constructs a localization store"
         for value in localizations:
             assert value == "InMemoryDefaults()", f"{model_file}: localization must use in-memory defaults, got {value!r}"
-    assert '"CFFIXED_USER_HOME"' in source, f"{model_file}: fixture must isolate CFFIXED_USER_HOME"
+    assert '"CFFIXED_USER_HOME"' in driver, f"{model_file}: fixture must isolate CFFIXED_USER_HOME"
 
 
 _FINDER_DUPLICATE_RE = re.compile(r"^(.+) [2-9]\d*$")

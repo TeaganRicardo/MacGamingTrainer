@@ -1,0 +1,113 @@
+
+let args = CommandLine.arguments
+if args.count == 4 && args[2] == "--game" {
+    let module = descriptors.first { $0.id == args[3] }!
+    precondition(URL(fileURLWithPath: args[1]).deletingLastPathComponent().lastPathComponent == module.id)
+    let identity = BackendProtocolExpectation(gameID: module.id,
+        hostProtocolVersion: module.expectedHostProtocolVersion,
+        moduleProtocolVersion: module.expectedModuleProtocolVersion)
+    // This synthetic peer deliberately mutates otherwise valid receipts.
+    // Keep its raw test envelope local rather than exposing it in transport.
+    func fixtureEnvelope(_ id: String, ok: Bool) -> [String: Any] {
+        ["id": id, "type": "result", "ok": ok, "gameID": identity.gameID,
+         "protocolVersion": identity.hostProtocolVersion,
+         "moduleProtocolVersion": identity.moduleProtocolVersion]
+    }
+    func emit(_ message: [String: Any]) throws {
+        FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: message) + Data([10]))
+    }
+    var refusedID: String?
+    while let line = readLine() {
+        let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+        let id = request["id"] as! String
+        let command = request["command"] as! String
+        if command == "missing" { continue }
+        if command == "mismatch" {
+            var wrong = fixtureEnvelope("PRIVATE-request-id", ok: true)
+            wrong["result"] = [:] as [String: Any]
+            try emit(wrong)
+            wrong["id"] = id
+            wrong["gameID"] = "PRIVATE-game-id"
+            try emit(wrong)
+            continue
+        }
+        if let previous = refusedID {
+            // Contradict a settled refusal while another request is in flight.
+            var late = fixtureEnvelope(previous, ok: true)
+            late["result"] = ["value": "PRIVATE-late"]
+            try emit(late)
+            refusedID = nil
+        }
+        if command == "refuse" || command == "uncertain" {
+            var reply = fixtureEnvelope(id, ok: false)
+            // A refusal's identifier code is recorded. A code that is not an
+            // identifier is replaced, even when it starts like one.
+            let code = command == "refuse" ? "fixture_refused" : "fixture_code\nPRIVATE-code"
+            reply["error"] = ["code": code, "presentation": "PRIVATE-label",
+                "diagnostic": "PRIVATE-detail", "arguments": ["PRIVATE-argument"],
+                "recoveryPath": "/PRIVATE-save", "outcomeUnknown": command == "uncertain"]
+            reply["state"] = ["value": "PRIVATE-state"]
+            try emit(reply)
+            if command == "refuse" { refusedID = id }
+        } else {
+            var reply = fixtureEnvelope(id, ok: true)
+            reply["result"] = ["value": "PRIVATE-result"]
+            try emit(reply)
+        }
+    }
+    return
+}
+
+let requestedLocale = args[args.firstIndex(of: "-AppleLocale")! + 1]
+precondition(Locale.current.region?.identifier == String(requestedLocale.suffix(2)))
+precondition(Locale.preferredLanguages.first?.hasPrefix(String(requestedLocale.prefix(2))) == true)
+
+let root = URL(fileURLWithPath: args[1])
+let contents = root.appendingPathComponent("App/Contents")
+func wait(_ condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(6)
+    while !condition() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+    precondition(condition(), "request or shutdown did not settle")
+}
+for descriptor in descriptors {
+    let helper = contents.appendingPathComponent("Helpers/\(descriptor.id)-worker")
+    try FileManager.default.copyItem(at: URL(fileURLWithPath: args[2]), to: helper)
+    let sink = TrainerLogSink(gameID: descriptor.id, homeDirectory: root)
+    sink.targetLifetimeChanged(running: true, identity: .init(
+        processName: "Fixture", bundleIdentifier: "test.fixture", processIdentifier: 42))
+    func run(_ commands: [String]) throws {
+        let session = TrainerBackendSession(bundledFor: descriptor, contentsURL: contents)
+        try session.start(descriptor: descriptor, applyPayload: { _ in }, resetGameState: {},
+            log: { sink.append($0) }, backendLog: { sink.append($0, source: "BACKEND") },
+            unscopedBackendLog: { sink.appendUnscopedBackend($0) })
+        for command in commands {
+            var done: Bool?
+            session.send(command, params: ["value": "PRIVATE-param"], operation: "PRIVATE-operation",
+                operationArguments: ["PRIVATE-title"], announceSuccess: false,
+                timeout: command == "missing" ? 0.15 : 5, requiresTrustedTarget: false,
+                started: { if command == "retired" { session.invalidateTargetObservation() } },
+                completion: { done = $0 })
+            if command == "missing" {
+                // The timeout also cancels this queued request. It was never dispatched.
+                session.send("unsent", operation: "ignored", started: { preconditionFailure("unexpected dispatch") })
+            }
+            wait { done != nil }
+            if command == "hello" {
+                let log = sink.exportSnapshot().logs["backend.log"]!
+                precondition(log.contains(" BACKEND RequestOutcome "), "missing outcome before shutdown")
+            }
+            precondition(done == ["hello", "status", "retired"].contains(command))
+        }
+        session.stop()
+        wait { !session.isStarted }
+        session.flushDiagnostics()
+    }
+    try run(["hello", "refuse", "status", "uncertain", "retired", "missing"])
+    try run(["mismatch"])
+    let exported = sink.exportSnapshot().logs
+    for name in ["host.log", "backend.log"] {
+        let file = sink.currentSessionURL()!.appendingPathComponent(name)
+        let persisted = try String(contentsOf: file, encoding: .utf8)
+        precondition(exported[name] == persisted)
+    }
+}

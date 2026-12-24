@@ -200,6 +200,23 @@ def product_app_spec(raw, executable):
     return app_spec_from_manifest(raw, 'product', 'Product', executable)
 
 
+def app_executable():
+    with (ROOT / 'Info.plist').open('rb') as stream:
+        root_plist = plistlib.load(stream)
+    duplicate_keys = sorted({'CFBundleDisplayName', 'CFBundleName', 'CFBundleIdentifier', 'LSMinimumSystemVersion'} & root_plist.keys())
+    if duplicate_keys:
+        raise ManifestError(
+            'Info.plist declares build-owned keys ' + ', '.join(duplicate_keys)
+            + '; remove these keys and edit module app.displayName/app.bundleIdentifier or minimumMacOS in app.json/module frontend instead.'
+        )
+    executable = root_plist.get('CFBundleExecutable')
+    if (not isinstance(executable, str) or not executable or executable in ('.', '..')
+            or '/' in executable or ':' in executable or '\\' in executable
+            or any(ord(character) < 32 for character in executable)):
+        raise ManifestError('Info.plist CFBundleExecutable must be a safe executable filename.')
+    return executable
+
+
 def load_manifest(game_id: str) -> BuildManifest:
     path = manifest_path(game_id)
     resolved_root = ROOT.resolve()
@@ -218,20 +235,7 @@ def load_manifest(game_id: str) -> BuildManifest:
     except (ModuleInventoryError, ValueError, OSError) as error:
         raise ManifestError(str(error)) from error
 
-    with (ROOT / 'Info.plist').open('rb') as stream:
-        root_plist = plistlib.load(stream)
-    duplicate_keys = sorted({'CFBundleDisplayName', 'CFBundleName', 'CFBundleIdentifier', 'LSMinimumSystemVersion'} & root_plist.keys())
-    if duplicate_keys:
-        raise ManifestError(
-            'Info.plist declares build-owned keys ' + ', '.join(duplicate_keys)
-            + '; remove these keys and edit module app.displayName/app.bundleIdentifier or minimumMacOS in app.json/module frontend instead.'
-        )
-    executable = root_plist.get('CFBundleExecutable')
-    if (not isinstance(executable, str) or not executable or executable in ('.', '..')
-            or '/' in executable or ':' in executable or '\\' in executable
-            or any(ord(character) < 32 for character in executable)):
-        raise ManifestError('Info.plist CFBundleExecutable must be a safe executable filename.')
-
+    executable = app_executable()
     frontend = raw.get('frontend')
     if not isinstance(frontend, dict):
         raise ManifestError('frontend must be an object.')

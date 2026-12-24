@@ -9,11 +9,13 @@ import sys
 import tempfile
 import tokenize
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from generate_game_binding import generate_module_sources  # noqa: E402,I001
 from module_contract_helpers import (  # noqa: E402
+    check_module_fixture_preference_isolation,
     check_module_test_isolation,
     check_single_module_production_isolation,
     check_single_module_python_imports,
@@ -28,6 +30,7 @@ from module_contract_helpers import (  # noqa: E402
     target_matches_game,
 )
 from module_inventory import discover_module_manifests  # noqa: E402
+import product_support  # noqa: E402
 from product_support import load_selection, swift_module_sources  # noqa: E402
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE  # noqa: E402
 
@@ -95,6 +98,18 @@ assert layout[SWIFT_APP_MODULE]["dependencies"] == [SWIFT_CORE_MODULE, *games]
 for module in selection.modules:
     isolated = load_selection(module.id).normalized()["frontend"]["swift"]["modules"]
     assert [item["name"] for item in isolated] == [SWIFT_CORE_MODULE, module.frontend.swift_module, SWIFT_APP_MODULE]
+
+# Only an explicit Core-only build has no games, and its marker differs from the product's.
+core_only = load_selection(":core").normalized()
+assert (normalized["id"], core_only["id"], core_only["moduleIDs"]) == ("all", "core-only", [])
+emptied = {**product_support.load_product_declaration(), "modules": []}
+with patch.object(product_support, "load_product_declaration", return_value=emptied):
+    try:
+        load_selection("all")
+    except product_support.ManifestError:
+        pass
+    else:
+        raise AssertionError("an emptied app.json built an App with no games")
 
 with tempfile.TemporaryDirectory(prefix="mgt-swift-sources-") as tmp_gen:
     gen_dir = Path(tmp_gen)
@@ -237,5 +252,47 @@ with tempfile.TemporaryDirectory(prefix="mgt-single-module-isolation-") as tempo
                for err in reference_errors), reference_errors
     assert any("tools/catalog.py:" in err and "imports foreign game package 'games.beta'" in err
                for err in reference_errors), reference_errors
+
+with tempfile.TemporaryDirectory(prefix="mgt-fixture-preferences-") as temporary:
+    fixture = Path(temporary)
+    module_tests = fixture / "Modules/alpha/tests"
+    module_tests.mkdir(parents=True)
+    driver = module_tests / "driver.py"
+    harness = module_tests / "Harness.swift"
+    isolated_home = 'env = {"CFFIXED_USER_HOME": "scratch"}\n'
+    isolated_preferences = (
+        "let model = FixtureModel(defaults: InMemoryDefaults())\n"
+        "let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())\n"
+    )
+
+    def check_preferences(**arguments):
+        check_module_fixture_preference_isolation(
+            "alpha", model_file=driver.name, model_ctor="FixtureModel", defaults_label="defaults",
+            root=fixture, **arguments,
+        )
+
+    # Preserve the original embedded-source contract and enforce both halves
+    # after Swift moves into its own file.
+    driver.write_text(isolated_home + repr(isolated_preferences))
+    check_preferences()
+    driver.write_text(isolated_home)
+    harness.write_text(isolated_preferences)
+    check_preferences(harness_file=harness.name)
+    for source, home, message in (
+        (isolated_preferences.replace("FixtureModel(defaults: InMemoryDefaults())", "FixtureModel(defaults: .standard)"),
+         isolated_home, "must use in-memory defaults"),
+        (isolated_preferences.replace("TrainerLocalizationStore(defaults: InMemoryDefaults())",
+                                     "TrainerLocalizationStore(defaults: .standard)"),
+         isolated_home, "localization must use in-memory defaults"),
+        (isolated_preferences, "", "must isolate CFFIXED_USER_HOME"),
+    ):
+        harness.write_text(source)
+        driver.write_text(home)
+        try:
+            check_preferences(harness_file=harness.name)
+        except AssertionError as error:
+            assert message in str(error), str(error)
+        else:
+            raise AssertionError(f"unsafe fixture accepted: {message}")
 
 print("cross_game_isolation_ok")

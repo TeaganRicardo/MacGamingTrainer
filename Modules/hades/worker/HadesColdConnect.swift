@@ -116,16 +116,33 @@ final class HadesColdConnect {
 
     func detach() { session.detach() }
 
-    private func checkingRecovery<T>(_ action: () throws -> T) throws -> T {
-        do { return try action() }
-        catch RecoveryFailure.confirmed { throw WorkerFailure("restart_required", "hades.error.commandResultConnectionLost") }
-        catch is RecoveryFailure { throw WorkerFailure("restart_required", "hades.error.restartRequired") }
-        catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
+    /// Refuses a request because an earlier one is still unknown. The Host fences
+    /// the game on this answer, also when that one is from before the App restarted.
+    static let earlierUnknown = WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown").aboutEarlierAction
+
+    /// Why `journal` did not admit or settle a request.
+    static func refusal(_ error: Error, by journal: RuntimeRecoveryJournal, for lifetime: ProcessLifetime) -> WorkerFailure {
+        var reason = error
+        if case RecoveryFailure.unknown = error {
+            // A new reservation reports any row already there as unknown, even a confirmed one.
+            reason = RecoveryFailure.lifetime
+            do { try journal.requireClear(lifetime) } catch { reason = error }
+        }
+        switch reason {
+        case RecoveryFailure.unknown: return earlierUnknown
+        case RecoveryFailure.confirmed: return WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
+        case RecoveryFailure.lifetime: return WorkerFailure("restart_required", "hades.error.restartRequired")
+        default: return WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: reason))
+        }
+    }
+
+    private func checkingRecovery<T>(_ lifetime: ProcessLifetime, _ action: () throws -> T) throws -> T {
+        do { return try action() } catch { throw Self.refusal(error, by: journal, for: lifetime) }
     }
 
     func requireClear() throws {
         guard let owner = session.binding else { throw WorkerFailure("not_connected", "hades.error.notConnected") }
-        try checkingRecovery { try journal.requireClear(owner.lifetime) }
+        try checkingRecovery(owner.lifetime) { try journal.requireClear(owner.lifetime) }
     }
 
     func connect(
@@ -140,7 +157,7 @@ final class HadesColdConnect {
         guard session.binding == nil, target.lifetime.pid > 0, !socketPath.isEmpty,
               current()?.same(target.lifetime) == true, ContinuousClock.now < deadline else { throw disconnected }
 
-        let owner = try checkingRecovery {
+        let owner = try checkingRecovery(target.lifetime) {
             let binding = try session.bind(target)
             try journal.requireClear(binding.lifetime)
             return binding
@@ -161,7 +178,7 @@ final class HadesColdConnect {
             try receive(.status, owner: owner, valid: valid, dispatch: resume)
             return
         }
-        let result = try checkingRecovery {
+        let result = try checkingRecovery(owner.lifetime) {
             try session.bootstrapMailbox(owner, method: "connect", socketPath: socketPath,
                 deadline: deadline, definiteRefusals: Self.refusals, current: current, dispatch: bootstrap)
         }
@@ -272,12 +289,9 @@ final class HadesColdConnect {
         let unknown = WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown")
         let lost = WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
         guard valid() else { throw disconnected }
-        let pending: RecoveryRequest
-        do {
-            pending = try journal.begin(owner.lifetime, method: read.method, receiptKey: receiptKey)
+        let pending = try checkingRecovery(owner.lifetime) {
+            try journal.begin(owner.lifetime, method: read.method, receiptKey: receiptKey)
         }
-        catch RecoveryFailure.unknown { throw WorkerFailure("restart_required", "hades.error.restartRequired") }
-        catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }
         guard valid() else {
             guard (try? journal.finish(pending)) == true else { throw unknown }
             throw disconnected

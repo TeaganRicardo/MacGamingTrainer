@@ -145,7 +145,10 @@ enum HeroValues {
                 let bytes = try fixtureRoute(WorkerRouter(adapter: replacement), ["id": "fresh", "command": "connect"])
                 let error = try BackendFiles.json(bytes)["error"] as! ValuePeer.Row
                 let after = try Data(contentsOf: source.journal.path)
-                precondition(error["code"] as? String == "restart_required" && replacement.trace.isEmpty && after == outstanding)
+                let unknown = try replacement.journal.read()!.requests[0].outcome == .unknown
+                precondition(error["code"] as? String == (unknown ? "outcome_unknown" : "restart_required"))
+                precondition(error["earlierAction"] as? Bool ?? false == unknown)
+                precondition(replacement.trace.isEmpty && after == outstanding)
             }
         }
     }

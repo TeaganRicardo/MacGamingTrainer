@@ -13,7 +13,7 @@ MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
 sys.path[:0] = [str(MODULE / "tools"), str(ROOT / "tests"), str(ROOT / "Tools")]
 
-from build_swift_worker import build_worker
+from swiftpm_worker_build import build_swiftpm_worker
 from macho_uuid import CPU_TYPE_ARM64, LC_UUID, MH_MAGIC_64
 from module_contract_helpers import (
     check_command_contract_codegen, check_module_localization,
@@ -80,7 +80,7 @@ def check_install(root):
 def check_inventory(root):
     home = root / "home"
     worker = root / "worker"
-    build_worker(MODULE.name, worker, optimize=False)
+    build_swiftpm_worker(ROOT, None, MODULE.name, worker, optimize=False)
 
     # Inventory checks must not discover a real running game.
     manifest = root / "module.json"

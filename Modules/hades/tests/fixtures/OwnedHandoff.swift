@@ -127,7 +127,7 @@ enum OwnedHandoff {
                 let calls = trace
                 current = lifetime
                 do { try connect(adapter()); fatalError("replayed") }
-                catch let failure as WorkerFailure { precondition(failure.code == "restart_required") }
+                catch let failure as WorkerFailure { precondition(failure.outcomeUnknown && failure.earlierAction) }
                 let after = try Data(contentsOf: marker)
                 precondition(before == after && calls == trace)
             } else {

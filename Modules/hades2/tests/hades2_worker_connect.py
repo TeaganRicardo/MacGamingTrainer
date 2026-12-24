@@ -80,6 +80,10 @@ def check_connect(root, run, directory):
     assert not check("ready", success, prior="confirmed")
     assert not check("waiting", success)
     assert not check("paged", [*acknowledged, "page::4096", "ack", "status:1", "ack", "close"])
+    # The deadline passes as the status reply, its journal row or its ACK completes.
+    # The game has run the status, so the connection is made, never refused.
+    for mode in ("lateStatus", "lateConfirm", "lateACK"):
+        assert not check(mode, success)
     expired = check("latePage", [*acknowledged, "close"], "outcome_unknown")
     assert len(expired) == 1 and expired[0]["outcome"] == "unknown"
     assert not check("beforeSend", [], "disconnected")
@@ -122,9 +126,8 @@ def check_connect(root, run, directory):
     for mode in ("missing", "numeric", "beforeACK"):
         rows = check(mode, [*attempt, "close"], "disconnected" if mode == "beforeACK" else "outcome_unknown")
         assert len(rows) == 1 and rows[0]["method"] == "status" and rows[0]["outcome"] == "unknown"
-    for mode in ("ackLost", "replaced", "lateACK", "lateConfirm"):
-        before_close = attempt if mode == "lateConfirm" else acknowledged
-        rows = check(mode, [*before_close, "close"], "restart_required" if mode == "ackLost" else "disconnected")
+    for mode in ("ackLost", "replaced"):
+        rows = check(mode, [*acknowledged, "close"], "restart_required" if mode == "ackLost" else "disconnected")
         assert len(rows) == 1 and rows[0]["method"] == "status" and rows[0]["outcome"] == "confirmed"
     print("Hades II scripted Connect: release, peer, status, ACK, journal and replay checked")
 
