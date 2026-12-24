@@ -226,20 +226,21 @@ extension DeadCellsModel {
         )
     }
 
-    func toggleLiveFeature(_ id: String) {
+    func toggleLiveFeature(_ id: String, completion: ((Bool) -> Void)? = nil) {
         let field = nativeToggleField(id)
         guard liveToggleUnavailableReason(id) == nil,
               let function = DeadCellsCheats.catalog.definition(id: id), function.kind == .toggle else { return }
         if liveReady, let state = live?.flag(field) {
-            setLive(field, value: !state, operation: function.label.rawKey)
+            setLive(field, value: !state, operation: function.label.rawKey, completion: completion)
             return
         }
         let value = !desiredToggle(field)
         let requestID = TrainerDesiredIntents.enqueue(
             value, in: &settings.pendingToggles[field], acknowledged: settings.desiredToggles[field] ?? false
         )
-        send(.setDesiredToggle(field: field, value: value), operation: function.label.rawKey, completion: { [weak self] _ in
+        send(.setDesiredToggle(field: field, value: value), operation: function.label.rawKey, completion: { [weak self] success in
             if let self { TrainerDesiredIntents.settle(requestID, in: &self.settings.pendingToggles[field]) }
+            completion?(success)
         })
     }
 
@@ -249,10 +250,10 @@ extension DeadCellsModel {
 
     // MARK: Desired settings
 
-    func setInfiniteHealth(_ value: Bool) {
+    func setInfiniteHealth(_ value: Bool, completion: ((Bool) -> Void)? = nil) {
         let operation = "deadcells.field.lifeLock"
         if liveReady {
-            setLive("lifeLock", value: value, operation: operation)
+            setLive("lifeLock", value: value, operation: operation, completion: completion)
             return
         }
         // Queue first: a request refused before it is sent settles here too.
@@ -260,7 +261,8 @@ extension DeadCellsModel {
         send(
             .setInfiniteHealth(value),
             operation: operation,
-            completion: { [weak self] _ in
+            completion: { [weak self] success in
+                defer { completion?(success) }
                 // The reply has been applied; only this request's entry retires.
                 if let self { TrainerDesiredIntents.settle(requestID, in: &self.settings.pendingInfiniteHealth) }
             }
@@ -460,9 +462,15 @@ extension DeadCellsModel {
         }
     }
 
-    func disableAll() {
+    var disableAllUnavailableReason: TrainerTextToken? {
+        unavailableReason(liveReady ? .liveDisable : .disableAll)
+    }
+
+    func disableAll() { disableAll(completion: nil) }
+
+    func disableAll(completion: ((Bool) -> Void)?) {
         let request: DeadCellsRequest = liveReady ? .liveResetAll : .disableAll
         guard unavailableReason(request.command) == nil else { return }
-        send(request, operation: "host.disableAll")
+        send(request, operation: "host.disableAll", completion: completion)
     }
 }

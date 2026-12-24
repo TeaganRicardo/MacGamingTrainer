@@ -173,6 +173,7 @@
 "host.feature.phase.mismatch" = "Enable was requested, but the runtime has not confirmed it yet.";
 "host.hotkeys.conflict" = "Shortcut {0} is already assigned to “{1}”.";
 "host.hotkeys.resetDefaults" = "Restore Default Shortcuts";
+"host.hotkeys.speedTarget" = "Game speed target: {0}";
 "host.hotkeys.layoutUnavailable" = "Shortcut editing is unavailable because the saved settings are unreadable or use a newer format.";
 "host.hotkeys.profileLayoutInvalid" = "This Profile’s shortcut layout is unreadable. Other settings were loaded; your current shortcuts are unchanged.";
 "host.timeWarp.error.disconnected" = "The game process exited or the debugger connection was lost.";

@@ -97,6 +97,11 @@ package struct HotkeyChord: Equatable {
 /// Shared physical-key reservation and visible-order allocation. Modules own
 /// action identities, persistence and migrations; Core owns this pure policy.
 package enum TrainerHotkeyLayout {
+    package static let decreaseSpeedChord = HotkeyChord(
+        keyCode: 27, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "−")
+    package static let increaseSpeedChord = HotkeyChord(
+        keyCode: 24, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "+")
+
     package static let disableAllChord = HotkeyChord(
         keyCode: 51,
         modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier,

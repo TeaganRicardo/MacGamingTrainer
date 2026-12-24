@@ -208,13 +208,14 @@ final class ReferenceFixtureModel: TrainerHostModel {
         send(.setGold(value), operation: ReferenceFixtureCheats.gold.label.rawKey, announceSuccess: false)
     }
 
-    func setEnabled(_ value: Bool) {
+    func setEnabled(_ value: Bool, completion: ((Bool) -> Void)? = nil) {
         // Queue first: a request refused before it is sent settles here too.
         let id = TrainerDesiredIntents.enqueue(value, in: &pendingFeature, acknowledged: enabled)
         send(
             .setEnabled(value),
             operation: value ? "host.feature.enable" : "host.feature.disable",
-            completion: { [weak self] _ in
+            completion: { [weak self] success in
+                defer { completion?(success) }
                 // The reply has been applied; only this request's entry retires.
                 if let self { TrainerDesiredIntents.settle(id, in: &self.pendingFeature) }
             }
@@ -240,9 +241,11 @@ final class ReferenceFixtureModel: TrainerHostModel {
         setEnabled(!featureEnabled)
     }
 
-    func disableAll() {
+    func disableAll() { disableAll(completion: nil) }
+
+    func disableAll(completion: ((Bool) -> Void)?) {
         guard unavailableReason(.disableAll) == nil else { return }
-        send(.disableAll, operation: "host.disableAll")
+        send(.disableAll, operation: "host.disableAll", completion: completion)
     }
 
     func listProfiles() {
@@ -344,12 +347,13 @@ final class ReferenceFixtureModel: TrainerHostModel {
         guard !shortcutSettingsPresented, let action = ReferenceFixtureShortcutAction(rawValue: rawValue) else {
             return
         }
+        let reason = action == .toggleFeature ? featureUnavailableReason : unavailableReason(.disableAll)
+        guard services.admitShortcut(rawValue, unavailable: reason) else { return }
         switch action {
         case .toggleFeature:
-            guard featureUnavailableReason == nil else { return }
-            setEnabled(!featureEnabled)
+            setEnabled(!featureEnabled, completion: services.shortcutCompletion(connected ? .completed : .deferred))
         case .disableAll:
-            disableAll()
+            disableAll(completion: services.shortcutCompletion())
         }
     }
 

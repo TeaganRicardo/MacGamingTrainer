@@ -41,7 +41,7 @@ extension DeadCellsModel {
         let exits = liveExits
         return exits.first { $0.id == runSelection.selectedLiveExitID } ?? exits.first
     }
-    func performLiveEncounter(_ action: String, exitID: String? = nil) {
+    func performLiveEncounter(_ action: String, exitID: String? = nil, completion: ((Bool) -> Void)? = nil) {
         guard liveReady, unavailableReason(.liveEncounter) == nil,
               let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
         if action == "exit" {
@@ -52,7 +52,7 @@ extension DeadCellsModel {
         case "teleporters": DeadCellsCheats.activateTeleporters.label.rawKey
         default: DeadCellsCheats.revealMap.label.rawKey
         }
-        send(.liveEncounter(action: action, runID: runID, sceneID: sceneID, exitID: exitID), operation: title)
+        send(.liveEncounter(action: action, runID: runID, sceneID: sceneID, exitID: exitID), operation: title, completion: completion)
     }
 
     func runActionUnavailableReason(_ id: String) -> TrainerTextToken? {
@@ -82,27 +82,27 @@ extension DeadCellsModel {
 
     func canPerformRunAction(_ id: String) -> Bool { runActionUnavailableReason(id) == nil }
 
-    func performRunShortcut(_ id: String) {
+    func performRunShortcut(_ id: String, completion: ((Bool) -> Void)? = nil) {
         guard canPerformRunAction(id) else { return }
         switch id {
         case "refillFlasks":
             guard let runID = live?.runId else { return }
-            send(.liveRefillFlasks(runID: runID), operation: DeadCellsCheats.refillFlasks.label.rawKey)
+            send(.liveRefillFlasks(runID: runID), operation: DeadCellsCheats.refillFlasks.label.rawKey, completion: completion)
         case "addScroll":
             guard let runID = live?.runId else { return }
-            send(.liveAddScroll(runID: runID), operation: DeadCellsCheats.addScroll.label.rawKey)
-        case "liftCurse": setLive("curseCounter", value: 0, operation: DeadCellsCheats.liftCurse.label.rawKey)
-        case "clearMalaise": setLive("heroInfection", value: 0, operation: DeadCellsCheats.clearMalaise.label.rawKey)
-        case "freezeTimer": toggleFreezeTimer()
-        case "revealMap": performLiveEncounter("reveal")
-        case "activateTeleporters": performLiveEncounter("teleporters")
+            send(.liveAddScroll(runID: runID), operation: DeadCellsCheats.addScroll.label.rawKey, completion: completion)
+        case "liftCurse": setLive("curseCounter", value: 0, operation: DeadCellsCheats.liftCurse.label.rawKey, completion: completion)
+        case "clearMalaise": setLive("heroInfection", value: 0, operation: DeadCellsCheats.clearMalaise.label.rawKey, completion: completion)
+        case "freezeTimer": toggleLiveFeature("freezeTimer", completion: completion)
+        case "revealMap": performLiveEncounter("reveal", completion: completion)
+        case "activateTeleporters": performLiveEncounter("teleporters", completion: completion)
         case "refreshShop":
             guard let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
-            send(.liveRefreshShop(runID: runID, sceneID: sceneID), operation: DeadCellsCheats.refreshShop.label.rawKey)
+            send(.liveRefreshShop(runID: runID, sceneID: sceneID), operation: DeadCellsCheats.refreshShop.label.rawKey, completion: completion)
         case "restockShop":
             guard let runID = live?.runId, let sceneID = live?.encounter?.sceneId else { return }
-            send(.liveRestockShop(runID: runID, sceneID: sceneID), operation: DeadCellsCheats.restockShop.label.rawKey)
-        case "teleportToExit": performLiveEncounter("exit", exitID: effectiveLiveExit?.id)
+            send(.liveRestockShop(runID: runID, sceneID: sceneID), operation: DeadCellsCheats.restockShop.label.rawKey, completion: completion)
+        case "teleportToExit": performLiveEncounter("exit", exitID: effectiveLiveExit?.id, completion: completion)
         default: break
         }
     }

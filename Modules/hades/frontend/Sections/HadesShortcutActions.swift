@@ -85,11 +85,8 @@ extension HadesModel {
         }
     }
 
-    /// Hades II's refusal feedback: a log line, a warning notice and the rejected sound.
-    private func rejectShortcut(_ actionID: String, reason: TrainerTextToken? = nil) {
-        logSink.append("shortcut.rejected action=\(actionID) reason=\(reason?.key ?? "unavailable")")
-        presentFeedback(reason ?? TrainerTextToken(key: "hades.shortcut.unavailable"), tone: .warning)
-        playHotkeyFeedback(.rejected)
+    private func rejectShortcut(_ actionID: String) {
+        services.rejectShortcut(actionID, reason: .init(key: "hades.shortcut.unavailable"), play: playHotkeyFeedback)
     }
 
     private func makeOneShotShortcutResult() -> (Bool) -> Void {
@@ -141,7 +138,7 @@ extension HadesModel {
     }
 
     private func speedShortcutTarget(_ action: HadesShortcutAction) -> Double {
-        TrainerPercentField.gameSpeed.offset(settings.number(.gameSpeed), by: action == .decreaseGameSpeed ? -10 : 10)
+        TrainerPercentField.gameSpeed.speedShortcutTarget(settings.number(.gameSpeed), decreasing: action == .decreaseGameSpeed)
     }
 
     func performShortcut(_ rawValue: String, speedReceipt: ((Bool) -> Void)? = nil) {
@@ -150,8 +147,7 @@ extension HadesModel {
             speedReceipt?(false)
             return
         }
-        if let reason = shortcutUnavailableReason(action) {
-            rejectShortcut(rawValue, reason: reason)
+        guard services.admitShortcut(rawValue, unavailable: shortcutUnavailableReason(action), play: playHotkeyFeedback) else {
             speedReceipt?(false)
             return
         }

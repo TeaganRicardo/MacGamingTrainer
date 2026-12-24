@@ -126,10 +126,8 @@ extension Hades2TrainerModel {
         }
     }
 
-    private func rejectShortcut(_ action: ShortcutAction, reason: TrainerTextToken? = nil) {
-        appendLog("shortcut.rejected action=\(action.rawValue) reason=\(reason?.key ?? "unavailable")")
-        presentFeedback(reason ?? presentation("hades2.shortcut.unavailable"), tone: .warning)
-        TrainerHotkeyFeedbackPlayer.play(.rejected)
+    private func rejectShortcut(_ action: ShortcutAction) {
+        services.rejectShortcut(action.rawValue, reason: presentation("hades2.shortcut.unavailable"))
     }
 
     var admitsHeldSpeedShortcut: Bool {
@@ -153,7 +151,7 @@ extension Hades2TrainerModel {
     }
 
     private func speedShortcutTarget(_ action: ShortcutAction) -> Double {
-        TrainerPercentField.gameSpeed.offset(settings.gameSpeed, by: action == .decreaseGameSpeed ? -10 : 10)
+        TrainerPercentField.gameSpeed.speedShortcutTarget(settings.gameSpeed, decreasing: action == .decreaseGameSpeed)
     }
 
     // Also used by synthetic Model -> Backend tests. Registration and event
@@ -184,11 +182,11 @@ extension Hades2TrainerModel {
              .forceEnableRerolls, .moneyMultiplierEnabled, .resourceMultiplierEnabled:
             // Durable desired edits are FIFO; earlier requests do not discard
             // newer hotkey intent.
-            guard let key = action.featureKey else { rejectShortcut(action); return }
-            if let reason = featureUnavailableReason(key) {
-                rejectShortcut(action, reason: reason)
+            guard let key = action.featureKey else {
+                rejectShortcut(action)
                 return
             }
+            guard services.admitShortcut(action.rawValue, unavailable: featureUnavailableReason(key)) else { return }
             performFeatureShortcut(key)
         case .applyWorldExit:
             guard toggleSelectedWorldExit(completion: { success in

@@ -238,6 +238,12 @@ import SwiftUI
         try FileManager.default.removeItem(at: missing)
         print("deadcells_multiplier_clears_pending_receipts_diagnostics_bilingual_ok")
 
+        let blocked = model.runActionUnavailableReason("refillFlasks")
+        model.performShortcut("refillFlasks")
+        precondition(blocked != nil && model.feedbackCenter.notice?.text == blocked
+            && model.feedbackCenter.notice?.tone == .warning && !model.busy)
+        model.feedbackCenter.clearNotice()
+
         func speedField() -> NSTextField? {
             let label = localization.string("host.percent.accessibility", arguments: [localization.string("deadcells.feature.gameSpeed")])
             return nativeFields(host).first { $0.accessibilityLabel() == label }

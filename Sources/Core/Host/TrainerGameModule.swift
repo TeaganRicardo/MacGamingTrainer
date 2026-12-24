@@ -139,6 +139,36 @@ package final class TrainerModuleServices: ObservableObject {
         ), saveHandler: saveHandler)
     }
 
+    /// A shortcut uses its control's current refusal reason. Deliver the
+    /// explanation and sound together before the module can stage an edit.
+    package func admitShortcut(
+        _ actionID: String, unavailable reason: TrainerTextToken?,
+        play: (TrainerHotkeyFeedback) -> Void = TrainerHotkeyFeedbackPlayer.play
+    ) -> Bool {
+        guard let reason else { return true }
+        rejectShortcut(actionID, reason: reason, play: play)
+        return false
+    }
+
+    package func rejectShortcut(
+        _ actionID: String, reason: TrainerTextToken,
+        play: (TrainerHotkeyFeedback) -> Void = TrainerHotkeyFeedbackPlayer.play
+    ) {
+        logSink.append("shortcut.rejected action=\(actionID) reason=\(reason.key)")
+        feedback.present(reason, tone: .warning)
+        play(.rejected)
+    }
+
+    /// A successful command acknowledges the request. Only the game can
+    /// confirm that an effect is active. Keep stale receipts silent.
+    package func shortcutCompletion(_ accepted: TrainerHotkeyFeedback = .completed) -> (Bool) -> Void {
+        let owner = targetObservation
+        return { [weak self] success in
+            guard let self, owner == targetObservation else { return }
+            TrainerHotkeyFeedbackPlayer.play(success ? accepted : .rejected)
+        }
+    }
+
     package func makeHotkeys(
         registrationChanged: @escaping @MainActor (TrainerHotkeyRegistrationFailure?) -> Void = { _ in },
         action: @escaping @MainActor (String) -> Void
