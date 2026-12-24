@@ -30,7 +30,7 @@ def replay(gh, rid):
     mode = pilot.receipts.one_env(lines, "MGT_CI_FULL")
     pilot.require(mode == "0", "main was not a scoped run")
     os.environ["MGT_CI_FULL"] = mode
-    matrix = json.loads(pilot.command([sys.executable, "Tools/ci_scope.py", "--base", parent, "--macos-plan"]))["macos_jobs"]
+    matrix = json.loads(pilot.command(["bash", "Tools/ci_scope.sh", "--base", parent, "--macos-plan"]))["macos_jobs"]
     scopes = h.declared_lane_scopes(raw)
     pilot.require(scopes == list(pilot.SCOPES) and pilot.receipts.one_env(lines, "LANE_SHARD") == "1/1",
                   "different main scope or shard")

@@ -28,7 +28,9 @@ def main():
         # file, a boundary found from an export, and the process's first thread.
         source = (ROOT / "Modules/hades/worker/HadesDirect.swift").read_text()
         image = f'.file("{target.name}")'
-        for old, new in (("Identity(image: .main,", f"Identity(image: {image},"),
+        for old, new in (("guard let update = table.symbols[updateSymbol] else",
+                          "guard table.symbols[updateSymbol] != nil else"),
+                         ("Identity(image: .main,", f"Identity(image: {image},"),
                          ("boundary: .executable(rva: update.rva + boundaryOffset)",
                           f"boundary: .export(updateSymbol, image: {image}, offset: boundaryOffset)"),
                          ('thread: .named("MainThread")', "thread: .first"),

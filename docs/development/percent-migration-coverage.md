@@ -30,7 +30,7 @@ All four production workbench fixtures compare the declarations by ID, not just 
 
 ## Numeric gate scope (#1897)
 
-The scoped check is the existing `Tools/generate_module_commands.py --check --scope …`
+The scoped check is the existing `Tools/generate_module_commands.sh --check --scope …`
 step in `backend-contracts`. The portable fixtures extend existing scheduled tests,
 not the workflow. The synthetic scope regression exercises the actual CLI and
 Git-index test discovery:
@@ -86,7 +86,10 @@ Run from the repository root with the CI Swift toolchain and Lua 5.2 on PATH (or
 ```sh
 python3 tests/test_core_percent_fields.py
 python3 tests/test_numeric_contract_gate.py
-python3 Tools/generate_module_commands.py --check --scope all --require-portable-numeric
+portable_plan="$(mktemp)"
+bash Tools/test_platform.sh linux --scope all > "$portable_plan"
+bash Tools/generate_module_commands.sh --check --scope all --require-portable-numeric --portable-plan "$portable_plan"
+rm "$portable_plan"
 bash Tools/test_platform.sh macos --scope all --native-numeric-coverage
 python3 tests/test_reference_swift_worker.py
 python3 tests/test_backend_host_lifecycle.py
@@ -103,7 +106,6 @@ python3 Modules/deadcells/tests/test_deadcells_workshop_collision.py
 python3 Modules/deadcells/tests/test_deadcells_worker_save_provider.py
 python3 Modules/hades2/tests/test_hades2_workbench_percent.py
 python3 Modules/hades2/tests/test_hades2_scene_owner_availability.py
-python3 Modules/hades2/tests/test_hades2_relative_locks.py
 python3 Modules/hades2/tests/test_hades2_combat_stats.py
 python3 Modules/dave_the_diver/tests/test_dave_the_diver_workbench.py --portable
 ```

@@ -26,35 +26,55 @@ final class PreviewUITests: XCTestCase {
             for locale in ["en", "zh-CN"] {
                 try XCTContext.runActivity(named: "Native preview: \(scenario) · \(locale)") { activity in
                     let folder = work.appendingPathComponent("peers/\(scenario)")
-                    // The fixture app owns all writes to its isolated peer
-                    // folder; XCTest reads only this launch's fresh witness.
+                    // XCTest grants this launch a start signal through the
+                    // app's native fixture-only button after foregrounding it.
                     let nonce = UUID().uuidString
                     let result = folder.appendingPathComponent("preview-result-\(nonce).json")
                     app.launchArguments = [work.path, scenario, locale, FixturePaths.python, startText, nonce]
                     app.launch()
                     defer { app.terminate() }
-                    XCTAssertTrue(app.windows["Workbench Speed Preview"].waitForExistence(timeout: 10))
+                    guard app.windows["Workbench Speed Preview"].waitForExistence(timeout: 10) else {
+                        XCTFail("XCTest did not find the preview window")
+                        return
+                    }
                     app.activate()
                     let activationDeadline = Date().addingTimeInterval(5)
                     while app.state != .runningForeground && Date() < activationDeadline {
                         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
                     }
-                    XCTAssertEqual(app.state, .runningForeground)
-                    let deadline = Date().addingTimeInterval(18)
+                    guard app.state == .runningForeground else {
+                        XCTFail("XCTest did not foreground the preview app")
+                        return
+                    }
+                    let start = app.buttons["fixture.preview.start"]
+                    guard start.waitForExistence(timeout: 5), start.isHittable else {
+                        XCTFail("XCTest did not expose the foreground preview start control")
+                        return
+                    }
+                    start.click()
+                    // Allow the fixture to report its bounded readiness, drag
+                    // and refresh failures as well as successful evidence.
+                    let deadline = Date().addingTimeInterval(24)
                     var captured: Data?
                     repeat {
                         captured = try? Data(contentsOf: result)
                         if captured != nil { break }
                         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
                     } while Date() < deadline
-                    let raw = try XCTUnwrap(captured, "the active fixture did not produce preview evidence")
+                    guard let raw = captured else {
+                        XCTFail("the active fixture did not produce preview evidence")
+                        return
+                    }
                     let text = String(decoding: raw, as: UTF8.self)
                     let witness = XCTAttachment(string: text)
                     witness.name = "\(scenario)-\(locale)-native-preview"
                     witness.lifetime = .keepAlways
                     activity.add(witness)
                     print("HOSTED_SPEED_PREVIEW \(scenario) \(locale): \(text)")
-                    let evidence = try XCTUnwrap(try? JSONDecoder().decode(Evidence.self, from: raw), text)
+                    guard let evidence = try? JSONDecoder().decode(Evidence.self, from: raw) else {
+                        XCTFail(text)
+                        return
+                    }
                     XCTAssertEqual(evidence.origin.text, startText)
                     XCTAssertEqual(evidence.origin.accessibility, startText + "%")
                     if scenario == "hades-preview" { XCTAssertEqual(evidence.origin.writes, 0) }

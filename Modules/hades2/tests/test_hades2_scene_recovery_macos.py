@@ -67,6 +67,8 @@ def main() -> None:
         print(proc.stdout, end="")
         assert "hades2_runtime_recovery_contract_swift_ok" in proc.stdout
         assert "hades2_scene_owner_transport_swift_ok" in proc.stdout
+        assert "hades2_historical_durable_replay_ok" in proc.stdout
+        assert "hades2_historical_tray_handoff_ok" in proc.stdout
 
 
 if __name__ == "__main__":

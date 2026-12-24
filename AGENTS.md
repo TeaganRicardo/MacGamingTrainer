@@ -22,7 +22,7 @@ Use the [new-module checklist](docs/development/game-module-standard.md#13-new-m
 
 ## Versions
 
-Keep product version and build number in `Info.plist`, and change them only in release work. Never reuse or move a tag. Keep supported build identity in `module.json`. Bump a protocol or schema version only for a change to its own contract. Read versions, UUIDs and hashes from their owners rather than duplicating them.
+Keep product version and build number in `Info.plist`, and change them only in release work. Never reuse or move a tag. Keep supported build identity in `module.json`. Bump a protocol or schema version only for a change to its own contract. Read versions, UUIDs and hashes from their owners rather than duplicating them. The Host JSONL protocol version and shared public module metadata contract live in [ModuleManifestContract.swift](Sources/Core/Runtime/ModuleManifestContract.swift); build tools compile that same source.
 
 ## Keep these guarantees
 
@@ -38,7 +38,7 @@ Test the changed behavior through the narrowest applicable check. Use `bash Tool
 
 For numeric editing PRs, link the declaration and the scoped [numeric checks](docs/development/game-module-standard.md#11-test-harness--ci-tribal-knowledge), and report what §11 asks for.
 
-The required PR checks are `backend-contracts` and `build`. Use [CI scope planning](Tools/ci_scope.py) and the [Linux](.github/workflows/linux-contracts.yml) and [macOS](.github/workflows/build2-macos.yml) workflows as the source of truth for scopes, builds and runner setup.
+The required PR checks are `backend-contracts` and `build`. Use [CI scope planning](Tools/ci_scope.sh) and the [Linux](.github/workflows/linux-contracts.yml) and [macOS](.github/workflows/build2-macos.yml) workflows as the source of truth for scopes, builds and runner setup.
 
 Branch from current `main`. Keep one change per PR. Merge only when the exact head passes required checks. Squash-merge pinned to the checked head. Report what the real App or game did not verify; don't keep an issue open solely for owner acceptance.
 

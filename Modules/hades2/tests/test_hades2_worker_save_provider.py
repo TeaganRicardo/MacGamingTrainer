@@ -121,5 +121,5 @@ def exercise(binary):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-provider-") as temporary:
-        binary = build_offline_save_provider("Hades2OfflineSaveProvider", Path(temporary) / "swiftpm")
+        binary = build_offline_save_provider("hades2", "Hades2OfflineSaveProvider", Path(temporary) / "swiftpm")
         exercise(binary)

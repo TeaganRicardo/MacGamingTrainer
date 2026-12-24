@@ -100,7 +100,7 @@ def tool_cache_controls(work: Path, swift: Path, env: dict[str, str]) -> None:
     source.write_text('print("source A")\n')
     support = root / "Tools/BuildSupport"
     support.mkdir()
-    for name in ("BuildManifest.swift", "Manifest.swift", "MetadataJSON.swift", "SupportedBuild.swift"):
+    for name in ("BuildManifest.swift", "Manifest.swift", "ModuleManifestContract.swift", "MetadataJSON.swift", "SupportedBuild.swift"):
         (support / name).touch()
     compiler = _layout_compiler(swift, env)
     wrapper = work / "editing-swiftc"

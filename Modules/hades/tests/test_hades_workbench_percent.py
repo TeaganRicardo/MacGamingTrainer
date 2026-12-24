@@ -28,4 +28,4 @@ if __name__ == "__main__":
         subprocess.run([
             "swift", "test", "--package-path", str(ROOT), "--scratch-path", scratch,
             "--manifest-cache", "none", "--filter", "HadesPreferenceTests",
-        ], env=dict(os.environ, MGT_SWIFTPM_MODULES=":test-hades-preferences"), check=True)
+        ], env=dict(os.environ, MGT_SWIFTPM_MODULES=":test:hades:preferences"), check=True)

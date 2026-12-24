@@ -113,16 +113,3 @@ A new module runs the same scope check even before it is listed in `app.json`.
   then verify exact stored values, rejected inputs and no-op reads. New
   fields do not inherit a legacy exception. See
   [module standard §§5 and 11](../../docs/development/game-module-standard.md).
-
-## Application-owned mailbox receipt observation
-
-Run `python3 tests/test_owned_mailbox_receipts.py` on Linux or macOS to compile the
-portable C owner and query it through the Swift recovery journal. Keep the C
-owner alive across client instances; an evicted or missing receipt is unknown,
-not proof of non-execution. Native completion, a classified refusal, and an
-atomic pre-claim cancellation are distinct results, keyed by lease generation,
-sequence and exact request ID bytes, and by the owner’s verified PID and start
-token. The query neither acknowledges nor submits
-commands, and the journal observation neither changes disk state nor clears its
-existing fence. This opt-in test does not add a rendezvous opcode, connect to a
-game, or enable recovery for a shipped adapter.

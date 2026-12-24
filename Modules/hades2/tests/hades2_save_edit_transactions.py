@@ -3,13 +3,14 @@ from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
+import plistlib
 import struct
 from tempfile import TemporaryDirectory
 import unittest
 
 from fixtures.hades2_journey_setup import stage
 from fixtures.hades2_save import lua_roots
-from hades2_raw_corpus import _check_lua_edit, literal_lz4, unpack_lz4, with_checksum
+from hades2_raw_corpus import _check_lua_edit, literal_lz4, named_header, unpack_lz4, with_checksum
 from headless_worker import WorkerSession
 
 
@@ -28,9 +29,9 @@ def lua(amount):
                        "CurrentRun": {"RunDepthCache": 7}}])
 
 
-def authored(amount):
+def authored(amount, version=18):
     data = literal_lz4(lua(amount))
-    return with_checksum(HEADER + struct.pack("<I", len(data)) + data)
+    return with_checksum(named_header(version) + struct.pack("<I", len(data)) + data)
 
 
 class SaveTransactions(unittest.TestCase):
@@ -140,6 +141,48 @@ class SaveTransactions(unittest.TestCase):
             assert self.send("review") == previous and self.path.read_bytes() == self.original
             assert self.send("apply")["verified"]
             self.installed(400)
+
+    def test_historical_installation_and_layout_acknowledgement(self):
+        target = json.loads((self.base / "module.json").read_bytes())["targetApplication"]
+        name = target["processName"]
+        installed = (self.base / "Library/Application Support/Steam/steamapps/common" /
+                     name / (name + ".app"))
+        for bundle, label in ((installed, "Ashes"), (self.base / "Running.app", "Running copy")):
+            executable = bundle / "Contents/MacOS" / name
+            executable.parent.mkdir(parents=True)
+            executable.touch()  # Inert files, never executed.
+            (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleExecutable": name, "CFBundleIdentifier": target["bundleIdentifier"],
+            }))
+            text = bundle / "Contents/Resources/Content/Game/Text/en/HelpText.sjson"
+            text.parent.mkdir(parents=True)
+            text.write_text(f'{{ Id = "MetaCurrency" DisplayName = "{label}" }}')
+        (self.base / "historical-installation").touch()
+        (self.base / ".target-running").touch()
+
+        # Both source layouts have nonzero independently authored header fields.
+        # The external target can change layout between open and Apply. An
+        # interrupted install must restore those exact bytes, not the source.
+        for version, displaced_version in ((17, 18), (18, 17)):
+            with self.subTest(version=version):
+                source = authored(123, version)
+                displaced = authored(321, displaced_version)
+                self.path.write_bytes(source)
+                (self.base / "transaction-original.sav").write_bytes(source)
+                (self.base / "transaction-displaced.sav").write_bytes(displaced)
+                with self.run_worker("lost-ack"):
+                    previous = self.stage(456)
+                    self.path.write_bytes(displaced)
+                    self.send("apply", refused="restore_failed", allowRunning=True)
+                    candidate = (self.base / "interrupted-candidate.sav").read_bytes()
+                    _check_lua_edit(candidate, named_header(version), lua(456), decompress=unpack_lz4)
+                    assert self.path.read_bytes() == displaced and self.send("review") == previous
+                    state = self.send("list")
+                    assert not state["recoveryPaths"]
+                    receipt = self.send("apply", allowRunning=True)
+                    assert receipt["verified"] and receipt["hot"]
+                    assert self.path.read_bytes() == candidate
+                    assert self.checkpoint(receipt["previousSnapshotId"]) == displaced
 
     def test_newer_writer_after_codec_reopen_is_preserved(self):
         (self.base / ".target-running").touch()

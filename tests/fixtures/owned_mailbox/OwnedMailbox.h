@@ -1,7 +1,7 @@
 #ifndef MGT_OWNED_MAILBOX_H
 #define MGT_OWNED_MAILBOX_H
 
-#include "../MailboxProtocol.h"
+#include "MailboxProtocol.h"
 
 /* Only for application-owned peers. The native owner and its receipt ring
  * outlive producer instances. Neither ring storage nor its request binding

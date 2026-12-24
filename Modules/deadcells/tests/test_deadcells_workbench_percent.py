@@ -103,6 +103,6 @@ if __name__ == "__main__":
         subprocess.run([
             "swift", "test", "--package-path", str(ROOT), "--scratch-path", str(directory / "swiftpm"),
             "--manifest-cache", "none", "--filter", "DeadCellsPreferenceTests",
-        ], env=dict(os.environ, MGT_SWIFTPM_MODULES=":test-deadcells-preferences"), check=True)
+        ], env=dict(os.environ, MGT_SWIFTPM_MODULES=":test:deadcells:preferences"), check=True)
         if sys.platform == "darwin":
             check_native_offline_percent(directory)

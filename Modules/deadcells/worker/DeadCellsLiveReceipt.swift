@@ -87,7 +87,7 @@ struct DeadCellsLiveWrite: Equatable {
         return DeadCellsLiveWrite("money", argument: gold, expected: .integer(gold))
     }
 
-    /// Seconds, rounded to hundredths as the Python backend rounds them. The
+    /// Seconds, rounded to hundredths with ties to even. The
     /// consumer stores the hundredths over 100, as the overlay does, so the
     /// receipt carries exactly that binary64.
     static func gameTime(_ seconds: Double) -> DeadCellsLiveWrite? {

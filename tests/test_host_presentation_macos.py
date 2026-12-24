@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import unittest
 from build_support_fixture import compile_build_tool
-from swiftpm_offline_fixture import build_offline_fixture
+from swiftpm_offline_fixture import build_offline_fixture, fixture_minimum_macos
 
 ROOT = Path(__file__).resolve().parents[1]
 SWIFT = shutil.which("swiftc")
@@ -96,7 +96,7 @@ def check_feedback(executable, temp):
         env = dict(os.environ, GITHUB_ACTIONS="true" if origin == "ci" else "false",
                    GITHUB_SHA="f" * 40)
         subprocess.run([build_tool, "patch-info-plist", str(info),
-                        "com.example.trainer.fixture", "Trainer Fixture", "26.0", "0", str(asset), "arm64",
+                        "com.example.trainer.fixture", "Trainer Fixture", fixture_minimum_macos(), "0", str(asset), "arm64",
                         "--source-root", str(source), "--selection-manifest", str(manifest)],
                        env=env, check=True)
         fields = plistlib.loads(info.read_bytes())

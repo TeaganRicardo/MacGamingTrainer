@@ -1,15 +1,11 @@
-#!/usr/bin/env python3
-"""Read test metadata, including pre-header revisions used by CI comparisons."""
-import argparse
+"""Independent discovery oracle, including historical pre-header revisions."""
 import ast
 import json
-import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 # Median seconds of the slow macOS tests on the hosted runner (Build 2 macOS,
 # December 2026). --shard and CI lane grouping use them only to balance the
@@ -73,13 +69,6 @@ def shard(paths, part, parts):
         loads[lightest] += HOSTED_SECONDS.get(path, DEFAULT_SECONDS)
         members[lightest].add(path)
     return [path for path in paths if path in members[part - 1]]
-
-
-def shard_argument(value):
-    match = re.fullmatch(r'([1-9][0-9]*)/([1-9][0-9]*)', value)
-    if not match or int(match[1]) > int(match[2]):
-        raise argparse.ArgumentTypeError('expected K/N with 1 <= K <= N')
-    return int(match[1]), int(match[2])
 
 
 def estimated_seconds(paths):
@@ -163,47 +152,3 @@ def native_numeric_coverage(root=ROOT, scope='all'):
                 "register a native fixture journey and completion marker with MGT_NATIVE_NUMERIC_COVERAGE"
             )
     return contracts
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('platform', choices=('linux', 'macos'))
-    parser.add_argument('--scope', default=None,
-                        help='select only all, core, or a single game module id')
-    parser.add_argument('--exclude', action='append', default=[], metavar='PATH',
-                        help='leave out this test; may repeat')
-    parser.add_argument('--shard', type=shard_argument, metavar='K/N',
-                        help='select part K of N parts with similar hosted run time')
-    parser.add_argument('--only', type=Path, metavar='FILE',
-                        help='keep only the discovered tests listed in FILE, before sharding')
-    parser.add_argument('--native-numeric-coverage', action='store_true',
-                        help='require native coverage in every selected scope and list its test contracts')
-    args = parser.parse_args()
-    if args.native_numeric_coverage and (args.platform != 'macos' or args.exclude or args.shard or args.only):
-        parser.error('--native-numeric-coverage requires an unfiltered macOS scope')
-    scope = args.scope or os.environ.get('MGT_CI_SCOPE') or 'all'
-    if scope not in ('all', 'core') and not (ROOT / 'Modules' / scope / 'module.json').is_file():
-        print(f'Unknown test scope: {scope!r}', file=sys.stderr)
-        return 2
-    try:
-        if args.native_numeric_coverage:
-            for contract in native_numeric_coverage(scope=scope):
-                print('	'.join(contract))
-            return 0
-        selected = select_tests(args.platform, scope=scope)
-        if args.only is not None:
-            listed = set(args.only.read_text(encoding='utf-8').splitlines())
-            selected = [path for path in selected if path in listed]
-    except (OSError, SyntaxError, ValueError, subprocess.CalledProcessError) as error:
-        print(f'Test discovery failed: {error}', file=sys.stderr)
-        return 2
-    selected = [path for path in selected if path not in args.exclude]
-    if args.shard:
-        selected = shard(selected, *args.shard)
-    if selected:
-        print('\n'.join(selected))
-    return 0
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

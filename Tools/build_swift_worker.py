@@ -32,7 +32,8 @@ def worker_inputs(game_id: str) -> tuple[list[Path], str]:
 NATIVE = ROOT / ("Native/LinuxWorker" if sys.platform == "linux" else "Native/CommandMailbox/SwiftClient")
 # SwiftClient's headers include their neighbours in Native/CommandMailbox.
 NATIVE_ROOT = NATIVE if sys.platform == "linux" else NATIVE.parent
-FLAGS = ["-package-name", "MacGamingTrainer", "-parse-as-library", "-I", str(NATIVE)]
+FLAGS = ["-package-name", "MacGamingTrainer", "-parse-as-library", "-I", str(NATIVE),
+         "-strict-concurrency=targeted", "-warnings-as-errors"]
 
 
 def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: str | None = None,

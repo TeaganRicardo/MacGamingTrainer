@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix="dave-offline-") as scratch:
         # The native builder emits a directly selectable XCTest executable.
         # SwiftBuild instead emits its own test-runner front end on Linux.
         options.extend(["--build-system", "native"])
-    build_environment = dict(os.environ, MGT_SWIFTPM_MODULES=":test-dave-offline-saves")
+    build_environment = dict(os.environ, MGT_SWIFTPM_MODULES=":test:dave_the_diver:offline-saves")
     subprocess.run(["swift", "build", *options, "--build-tests"], env=build_environment, check=True)
     binaries = Path(subprocess.check_output(
         ["swift", "build", *options, "--show-bin-path"], env=build_environment, text=True,

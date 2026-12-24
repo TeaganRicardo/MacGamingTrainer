@@ -26,7 +26,14 @@ from swift_fixture_layout import (
     fixture_driver as _driver,
 )
 
+from product_support import load_selection
+
 CORE_CACHE = ROOT / ".build" / "offline-fixtures"
+
+
+def fixture_minimum_macos() -> str:
+    """The shared fixture graph follows the formal unified product floor."""
+    return load_selection("all").minimum_macos
 
 
 def _fixture_command(swift: Path, *arguments: str) -> list[str]:
@@ -48,6 +55,7 @@ def _fixture_recipe(profile: str, swift: Path, env: Mapping[str, str], sdk: str,
     return {
         "kind": kind, "profile": profile, "swift": str(swift), "sdk": sdk,
         "developerDirectory": env.get("DEVELOPER_DIR", ""), "platform": sys.platform,
+        "minimumMacOS": fixture_minimum_macos() if sdk else "",
         "packageName": SWIFT_PACKAGE_NAME, "cache": str(CORE_CACHE),
         "cacheEnabled": fixture_cache_enabled(env),
         "forcePrivate": False, "modules": [], "sources": [], "flags": [], "methods": [], "executables": [],

@@ -46,6 +46,12 @@ def host_receipts(worker, host, root):
         shutil.copy2(src / "tests/fixtures" / name, copies / name)
     for name in ("headless_worker.py", "manifest_contract.py"):
         shutil.copy2(ROOT / "Tools" / name, copies / name)
+    # The isolated -I -S Python client reads the same version owner, not a
+    # symlink back into the real checkout. The Linux workspace entry exercises
+    # this exact staging path too.
+    contract = copies / "BuildSupport/ModuleManifestContract.swift"
+    contract.parent.mkdir()
+    shutil.copy2(ROOT / "Sources/Core/Runtime/ModuleManifestContract.swift", contract)
     (module / "tools").mkdir()
     for name in ("generate_hades_catalog.py", "generate_hades_save_catalog.py"):
         shutil.copy2(src / "tools" / name, module / "tools" / name)

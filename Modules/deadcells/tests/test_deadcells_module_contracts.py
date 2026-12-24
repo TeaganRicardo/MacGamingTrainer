@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 
@@ -39,6 +40,12 @@ assert not (ROOT / "Sources/DeadCells").exists()
 module_dir = ROOT / "Modules/deadcells"
 overlay = Path("data/direct_overlay_patch.json")
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-runtime-inventory-") as work:
+    # The retired default output is refused before any source asset can be read.
+    missing = Path(work) / "absent-source"
+    result = subprocess.run([sys.executable, module_dir / "tools/build_live_boot.py", missing],
+                            capture_output=True, text=True)
+    assert result.returncode == 2 and "Specify --direct-hl or --direct-manifest." in result.stderr, result.stderr
+    assert not missing.exists()
     for app in (selection, unified):
         resources = Path(work) / f"{app.selection_id}.app/Contents/Resources"
         stage_worker_runtime(ROOT, app.selection_id, resources)

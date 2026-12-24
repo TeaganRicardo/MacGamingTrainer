@@ -289,7 +289,7 @@ def _make_hotpatch_bytecode() -> tuple[bytes, bytes]:
 
 
 class _MiniVM:
-    """Execute actual HashLink opcodes emitted by LiveUpdate(transport='globals')."""
+    """Execute actual HashLink opcodes emitted by LiveUpdate."""
 
     def __init__(self, code: Bytecode, update: LiveUpdate, *, raise_on_call: int | None = None) -> None:
         self.code = code
@@ -475,7 +475,7 @@ class DirectOverlayTests(unittest.TestCase):
     def test_globals_bridge_state_machine_native_money_and_hard_rule_2(self):
         code = _make_synthetic_bytecode()
         stock_nglobals = len(code.global_types)
-        update = LiveUpdate(code, transport="globals")
+        update = LiveUpdate(code)
 
         # Verify the 8 fixed bridge globals sit at stock_nglobals + 0..7.
         self.assertEqual(update.req_seq, stock_nglobals + 0)

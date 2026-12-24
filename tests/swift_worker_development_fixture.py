@@ -100,6 +100,7 @@ def check_mid_build_edits(project):
 if [ -n "${{MGT_TEST_EDIT_FILE:-}}" ]; then
     for arg in "$@"; do
         if [ "$arg" = "-parseable-output" ]; then
+            printf '%s\\n' "$@" > "$MGT_TEST_JOB_LOG.args"
             {real} "$@" 2>"$MGT_TEST_JOB_LOG"
             status=$?
             cat "$MGT_TEST_JOB_LOG" >&2
@@ -129,6 +130,8 @@ exec {real} "$@"
             with patch.dict(os.environ, MGT_TEST_EDIT_FILE=str(path), MGT_TEST_EDIT_BYTES=str(replacement), MGT_TEST_JOB_LOG=str(jobs)):
                 result = native_tool(project, "build-development-worker", output, check=False)
             assert result.returncode and "Worker inputs changed during the build" in result.stderr, result
+            assert {"-strict-concurrency=targeted", "-warnings-as-errors"} <= set(
+                jobs.with_suffix(".args").read_text().splitlines())
             messages = io.BytesIO(jobs.read_bytes())
             compiled = []
             for line in messages:

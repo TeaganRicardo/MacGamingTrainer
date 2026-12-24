@@ -1,4 +1,3 @@
-#if canImport(MGTOwnedMailbox)
 import Foundation
 import MGTOwnedMailbox
 
@@ -37,4 +36,43 @@ struct OwnedMailboxReceiptClient {
         }
     }
 }
-#endif
+
+enum OwnedMailboxReceipt: Equatable {
+    case completedOK(Data)
+    case completedError(status: Int32, detail: Data)
+    case notClaimedProven
+    case inFlightOrUnknown
+}
+
+extension RuntimeRecoveryJournal {
+    /// Observe only a matching pending row, without settling it or lifting the
+    /// fence. A successful probe of an old/replaced reservation is not usable.
+    /// Both snapshots use the journal’s atomic publication, and need no write
+    /// or lock-file creation. The native query may be called after reconnect.
+    func queryOwnedMailbox(
+        _ lifetime: ProcessLifetime, requestID: String,
+        query: (OwnedMailboxReceiptKey, ProcessLifetime) throws -> OwnedMailboxReceipt
+    ) throws -> OwnedMailboxReceipt {
+        guard codec.supportsOwnedMailbox, let observedToken = lifetime.nativeReceiptStartToken else {
+            return .inFlightOrUnknown
+        }
+
+        func pending() throws -> RecoveryDocument.Entry? {
+            guard let document = try read(), document.lifetime.pid == lifetime.pid,
+                  let storedToken = document.lifetime.nativeReceiptStartToken,
+                  storedToken.utf8.elementsEqual(observedToken.utf8) else { return nil }
+            let matches = document.requests.filter { $0.requestID?.utf8.elementsEqual(requestID.utf8) == true }
+            guard matches.count == 1, let entry = matches.first, entry.outcome == .unknown,
+                  entry.receipt == nil, entry.ownedMailbox != nil else { return nil }
+            return entry
+        }
+
+        guard let before = try pending(), let key = before.ownedMailbox else { return .inFlightOrUnknown }
+        let observed = try query(key, lifetime)
+        guard observed != .inFlightOrUnknown,
+              let after = try pending(), after.id == before.id, after.ownedMailbox == key else {
+            return .inFlightOrUnknown
+        }
+        return observed
+    }
+}

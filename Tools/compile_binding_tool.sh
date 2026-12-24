@@ -5,7 +5,7 @@ root="$(cd "$(dirname "$0")/.." && pwd -P)"
 compile() {
   local output="$1" module="$2"
   swiftc -module-name "$module" "$root"/Tools/BindingGenerator/*.swift \
-    "$root"/Tools/BuildSupport/{Manifest,MetadataJSON,SupportedBuild,BuildManifest}.swift -o "$output"
+    "$root"/Tools/BuildSupport/{Manifest,ModuleManifestContract,MetadataJSON,SupportedBuild,BuildManifest}.swift -o "$output"
 }
 
 entry="${1:-}"

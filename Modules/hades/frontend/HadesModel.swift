@@ -332,7 +332,7 @@ final class HadesModel: TrainerHostModel {
     private func recordLaunchReadiness() {
         launchAttachGate.observeRuntimeReady()
         guard launchAttachGate.isPending else { return }
-        // Let all events in this log batch settle before crossing into LLDB.
+        // Let all events in this log batch settle before connecting through the Worker.
         DispatchQueue.main.async { [weak self] in
             self?.consumeDeferredLaunchAttachIfPossible()
         }

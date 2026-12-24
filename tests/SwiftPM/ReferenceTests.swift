@@ -16,6 +16,45 @@ final class ReferenceTests: XCTestCase {
         }
     }
 
+    func testHistoricalHostProtocolFixture() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let fixture = try BackendFiles.json(Data(contentsOf: root.appendingPathComponent("ContractFixtures/host_protocol_v6.json")))
+        XCTAssertEqual(BackendFiles.integer(fixture["fixtureSchemaVersion"]), 1)
+        let host = try XCTUnwrap(BackendFiles.integer(fixture["hostProtocolVersion"]))
+        let game = try XCTUnwrap(fixture["game"] as? [String: Any])
+        let module = try XCTUnwrap(BackendFiles.integer(game["moduleProtocolVersion"]))
+        let steps = try XCTUnwrap(fixture["steps"] as? [[String: Any]])
+        XCTAssertEqual(steps.count, 6)
+        var requests: [String: BackendFields] = [:]
+        var replies: [String: Data] = [:]
+        for step in steps {
+            let name = try XCTUnwrap(step["name"] as? String)
+            let requestBytes = try JSONSerialization.data(withJSONObject: XCTUnwrap(step["request"]))
+            let request = try XCTUnwrap(BackendInboundRequest.parse(requestBytes), name)
+            let id = try XCTUnwrap(request.id, name)
+            XCTAssertNotNil(request.command, name)
+            XCTAssertEqual(request.parameters == nil, name == "invalid-params", name)
+            requests[name] = request.fields
+
+            let reply = try JSONSerialization.data(withJSONObject: XCTUnwrap(step["reply"]), options: [.sortedKeys])
+            let decoded = try JSONDecoder().decode(BackendResult<BackendFields>.self, from: reply)
+            XCTAssertEqual(decoded.id, id, name)
+            XCTAssertEqual(decoded.identity.hostProtocolVersion, host, name)
+            XCTAssertEqual(decoded.identity.moduleProtocolVersion, module, name)
+            XCTAssertEqual(decoded.identity.gameID, game["id"] as? String, name)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            XCTAssertEqual(try encoder.encode(decoded), reply, name)
+            replies[name] = reply
+        }
+        // The recorded duplicate has identical request and reply; changing the
+        // payload while retaining its ID is deliberately a different request.
+        XCTAssertEqual(requests["success"], requests["duplicate-replay"])
+        XCTAssertEqual(replies["success"], replies["duplicate-replay"])
+        XCTAssertNotEqual(requests["success"], requests["duplicate-conflict"])
+    }
+
     func testEncodedRequestNumberPositionsKeepOpaqueKeysAndNumericKinds() throws {
         let spelling = #"{"n":"0","bytes":1}"#
         let positionKey = "s:n/\"1"

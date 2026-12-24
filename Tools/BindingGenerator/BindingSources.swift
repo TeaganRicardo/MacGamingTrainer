@@ -65,35 +65,35 @@ func swiftCase(_ name: String) -> String {
     return parts[0] + parts.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
 }
 func matches(_ value: String, _ pattern: String) -> Bool { value.range(of: pattern, options: .regularExpression) != nil }
-func publicMetadata(_ m: [String: Any]) throws -> String {
-    let target = m["targetApplication"] as? [String: Any] ?? [:]
-    var fields = ["\"processName\": " + quote(try text(target["processName"], "processName").trimmingCharacters(in: .whitespacesAndNewlines)),
-                  "\"bundleIdentifier\": " + quote((target["bundleIdentifier"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines))]
-    let suffix = (target["executablePathSuffix"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    if !suffix.isEmpty { fields.append("\"executablePathSuffix\": " + quote(suffix)) }
-    var result = ["\"id\": " + quote(try text(m["id"], "id")),
-                  "\"displayName\": " + quote(try text(m["displayName"], "displayName").trimmingCharacters(in: .whitespacesAndNewlines)),
-                  "\"protocolVersion\": " + (try number(m["protocolVersion"], "protocolVersion")).stringValue,
+/// Serialize the shared contract's normalized metadata in the established
+/// binding field order. Defaults and validation belong to that contract.
+func renderPublicMetadata(_ m: MGTModuleManifestContract.Object) -> String {
+    let target = m["targetApplication"] as! MGTModuleManifestContract.Object
+    var fields = ["\"processName\": " + quote(target["processName"] as! String),
+                  "\"bundleIdentifier\": " + quote(target["bundleIdentifier"] as! String)]
+    if let suffix = target["executablePathSuffix"] as? String { fields.append("\"executablePathSuffix\": " + quote(suffix)) }
+    var result = ["\"id\": " + quote(m["id"] as! String),
+                  "\"displayName\": " + quote(m["displayName"] as! String),
+                  "\"protocolVersion\": " + String(m["protocolVersion"] as! Int),
                   "\"targetApplication\": {" + fields.joined(separator: ", ") + "}"]
-    if let save = m["saveManagement"] as? [String: Any] {
-        let hot = try bool(save["hotBackup"] ?? true, "hotBackup")
-        let staged = try bool(save["stagedRestore"] ?? false, "stagedRestore")
-        result.append("\"saveManagement\": {\"supported\": true, \"hotBackup\": \(hot), \"restorePolicy\": " + quote(save["restorePolicy"] as? String ?? "hotPreferred") + ", \"stagedRestore\": \(staged)}")
+    if let save = m["saveManagement"] as? MGTModuleManifestContract.Object {
+        result.append("\"saveManagement\": {\"supported\": \(save["supported"] as! Bool), \"hotBackup\": \(save["hotBackup"] as! Bool), \"restorePolicy\": " + quote(save["restorePolicy"] as! String) + ", \"stagedRestore\": \(save["stagedRestore"] as! Bool)}")
     }
     return "{" + result.joined(separator: ", ") + "}"
 }
 let header = "// Generated from module manifests. Do not edit.\n"
-func binding(_ m: [String: Any], swiftWorker: Bool = true) throws -> String {
-    let f = m["frontend"] as? [String: Any] ?? [:], t = m["targetApplication"] as? [String: Any] ?? [:]
+func binding(_ raw: [String: Any], swiftWorker: Bool = true) throws -> String {
+    let m = try MGTModuleManifestContract.publicMetadata(raw: raw)
+    let f = raw["frontend"] as? [String: Any] ?? [:], t = m["targetApplication"] as! [String: Any]
     let module = try text(f["moduleType"], "moduleType")
     return header + "import SwiftUI\nimport TrainerCore\n" + """
     extension \(module) {
         static let descriptor = GameModuleDescriptor(
             id: \(quote(try text(m["id"], "id"))),
-            displayName: \(quote(try text(m["displayName"], "displayName").trimmingCharacters(in: .whitespacesAndNewlines))),
-            targetProcessName: \(quote(try text(t["processName"], "processName").trimmingCharacters(in: .whitespacesAndNewlines))),
-            targetBundleIdentifier: \(quote((t["bundleIdentifier"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines))),
-            targetExecutablePathSuffix: \(quote((t["executablePathSuffix"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines))),
+            displayName: \(quote(m["displayName"] as! String)),
+            targetProcessName: \(quote(t["processName"] as! String)),
+            targetBundleIdentifier: \(quote(t["bundleIdentifier"] as! String)),
+            targetExecutablePathSuffix: \(quote(t["executablePathSuffix"] as? String ?? "")),
             expectedHostProtocolVersion: \(MGTBuildManifest.hostProtocolVersion),
             expectedModuleProtocolVersion: \(try number(m["protocolVersion"], "protocolVersion")),
             swiftWorker: \(swiftWorker),
@@ -275,7 +275,7 @@ enum WorkerBindingLayout {
 }
 
 func workerBinding(root: URL, manifest: [String: Any], module: URL, layout: WorkerBindingLayout) throws -> String {
-    _ = try MGTBuildManifest.publicMetadata(raw: manifest)
+    let metadata = try MGTModuleManifestContract.publicMetadata(raw: manifest)
     let (enumName, contract) = try commands(module.appendingPathComponent("commands.json"), manifest: manifest)
     let plist = (try? Data(contentsOf: root.appendingPathComponent("Info.plist")))
         .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
@@ -288,11 +288,11 @@ func workerBinding(root: URL, manifest: [String: Any], module: URL, layout: Work
     enum WorkerConfiguration {
         static let manifestURL = URL(fileURLWithPath: CommandLine.arguments[1])
         static let identity = BackendProtocolExpectation(
-            gameID: \(quote(try text(manifest["id"], "id"))), hostProtocolVersion: \(MGTBuildManifest.hostProtocolVersion),
-            moduleProtocolVersion: \(try number(manifest["protocolVersion"], "protocolVersion")))
+            gameID: \(quote(metadata["id"] as! String)), hostProtocolVersion: \(MGTBuildManifest.hostProtocolVersion),
+            moduleProtocolVersion: \(metadata["protocolVersion"] as! Int))
         static let backendVersion = \(quote(version))
-        static let gameJSON = \(quote(try publicMetadata(manifest)))
-        static let displayName = \(quote(try text(manifest["displayName"], "displayName").trimmingCharacters(in: .whitespacesAndNewlines)))
+        static let gameJSON = \(quote(renderPublicMetadata(metadata)))
+        static let displayName = \(quote(metadata["displayName"] as! String))
     }
 
     """

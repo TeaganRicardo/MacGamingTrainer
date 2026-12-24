@@ -208,7 +208,7 @@ def test_swiftpm_manifest_standalone_and_deployment():
                 "frontend": {"swiftModule": name, "sourceDirectory": "frontend", "minimumMacOS": "26.0"},
             }))
 
-        def plan(selection=None, minimum=None, source_index=None):
+        def plan(selection=None, minimum=None, source_index=None, *, success=True):
             env = {k: v for k, v in os.environ.items() if not k.startswith("MGT_SWIFTPM_")}
             if source_index is not None:
                 env["MGT_SWIFTPM_SOURCES"] = json.dumps(source_index)
@@ -220,14 +220,53 @@ def test_swiftpm_manifest_standalone_and_deployment():
                 ["swift", "package", "--package-path", str(root), "--manifest-cache", "none", "dump-package"],
                 env=env, capture_output=True, text=True,
             )
-            assert run.returncode == 0, run.stderr
+            assert (run.returncode == 0) == success, run.stderr
+            if not success:
+                return None
             package = json.loads(run.stdout)
+            gate = {"-strict-concurrency=targeted", "-warnings-as-errors"}
+            worker_targets = {name + "Worker" for name in ("StandaloneFixture", "Bundled", "ReferenceFixture")}
+            for target in package["targets"]:
+                if target["name"] in worker_targets | {"TrainerBackendCore"}:
+                    flags = {flag for setting in target["settings"] if setting["tool"] == "swift"
+                             for flag in setting["kind"].get("unsafeFlags", {}).get("_0", [])}
+                    assert gate <= flags, target
             return ({p["name"] for p in package["products"]}, package["platforms"][0]["version"],
                     {t["name"]: t.get("path") for t in package["targets"]})
 
         diagnostic, minimum, _ = plan("standalone_fixture")
         assert {p for p in diagnostic if p.endswith("-worker")} == {"standalone_fixture-worker"}
         assert minimum == "26.0", minimum
+        # A new module can own an offline graph without adding its identity or
+        # source filenames to the root package. Owner-qualified selections
+        # never read a sibling's declaration, even with duplicate local names.
+        fragment = root / "Modules/standalone_fixture/tests/swiftpm-test-contracts.json"
+        fragment.parent.mkdir()
+        fragment.write_text(json.dumps({"selections": [{
+            "name": "contract", "targets": [{"name": "StandaloneContractTests",
+            "kind": "test", "path": "Modules/standalone_fixture/tests/SwiftPM", "dependencies": []}],
+        }]}))
+        sibling = root / "Modules/bundled/tests/swiftpm-test-contracts.json"
+        sibling.parent.mkdir()
+        sibling.write_text(json.dumps({"selections": [{
+            "name": "contract", "targets": [{"name": "BundledContractTests", "kind": "test",
+            "path": "Modules/bundled/tests/SwiftPM", "dependencies": []}],
+        }]}))
+        selector = ":test:standalone_fixture:contract"
+        probe, minimum, targets = plan(selector)
+        assert not probe and "StandaloneContractTests" in targets and "TrainerApp" not in targets
+        assert targets["StandaloneContractTests"] == "Modules/standalone_fixture/tests/SwiftPM"
+        assert "BundledContractTests" not in targets
+        sibling.write_text("intentionally invalid sibling test declaration")
+        assert plan(selector) == (probe, minimum, targets)
+        assert plan(":test:standalone_fixture:missing", success=False) is None
+        assert plan(":test:absent:contract", success=False) is None
+        fragment.write_text("intentionally invalid offline test declaration")
+        assert plan(selector, success=False) is None
+        unaffected, _, targets = plan("standalone_fixture")
+        assert unaffected == diagnostic and "StandaloneContractTests" not in targets
+        fragment.unlink()
+        sibling.unlink()
         selected, minimum, _ = plan("bundled", "27.0")
         assert {p for p in selected if p.endswith("-worker")} == {"bundled-worker"}
         assert minimum == "27.0", minimum
@@ -768,6 +807,8 @@ done
         release = worker()
         for flag in ("-O", "-whole-module-optimization", "-package-name", "MacGamingTrainer", "-parse-as-library", "-module-name", "MGTWorker"):
             assert flag in release, release
+        gate = {"-strict-concurrency=targeted", "-warnings-as-errors"}
+        assert gate <= set(release)
         assert output.read_bytes() == b"compiled"
         # Old direct route is an independent source-list and binding oracle.
         receipt = subprocess.check_output([sys.executable, "-B", "-c", '''import json
@@ -794,8 +835,10 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
         assert split_binding((capture / "binding.swift").read_text()) == split_binding(expected_worker["binding"])
         debug = worker("--debug")
         assert "-O" not in debug and debug[debug.index("-num-threads") + 1] == "4"
+        assert gate <= set(debug)
         checked = worker("--target", "arm64-apple-macosx26.0", "--typecheck", "--source-override", probe.name, replacement)
         assert "-typecheck" in checked and "-o" not in checked and "-target" in checked and "arm64-apple-macosx26.0" in checked
+        assert gate <= set(checked)
         assert (capture / "override.swift").read_bytes() == replacement.read_bytes()
         assert probe.read_text() == "let overrideProbe = 1\n" and output.read_bytes() == b"compiled"
         assert not worker("--source-override", "Absent.swift", replacement, success=False)
@@ -831,6 +874,18 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
                         str(duplicate.relative_to(exported))], check=True, stdout=subprocess.DEVNULL)
         real = work / "reference-direct-worker"
         call(exported, "build-swift-worker", exported, MODULE_ID, real, "--debug")
+        good = real.read_bytes()
+        adapter = reference / "worker/ReferenceWorker.swift"
+        warning = work / "warning.swift"
+        warning.write_text(adapter.read_text() + '\n#warning("Worker diagnostic gate probe")\n')
+        refused = subprocess.run(
+            [native, "build-swift-worker", exported, MODULE_ID, real, "--typecheck",
+             "--source-override", adapter.name, warning], cwd=exported, capture_output=True, text=True,
+            env=native_env, timeout=120,
+        )
+        assert not denial.exists() and refused.returncode
+        assert "error: Worker diagnostic gate probe" in refused.stderr, refused.stderr
+        assert real.read_bytes() == good
         from portable_worker_fixture import worker_exchange
         hello, connected, updated, status = worker_exchange(real, reference / "module.json", work / "home", [
             {"id": "hello", "command": "hello"}, {"id": "connect", "command": "connect"},

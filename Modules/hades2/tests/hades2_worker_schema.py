@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import json
+from pathlib import Path
 
 from portable_worker_fixture import worker_exchange
 
@@ -114,3 +115,67 @@ def check_schema(root, worker, manifest):
     assert current["schemaVersion"] == 7 and current["desiredSchemaVersion"] == 14
     assert current["shortcuts"] == {"infiniteHealth": chord}
     assert "gardenQoL" not in current["desired"] and "mature_garden" not in current["desired"]
+
+
+def check_historical_profiles(root, worker, manifest):
+    """Load the original v3-v6 envelopes using the shipping Worker, never rewriting historical bytes."""
+    fixtures = Path(__file__).with_name("fixtures") / "profiles"
+    directory = root / "Library/Application Support/MacGamingTrainer/hades2"
+    profiles = directory / "profiles"
+    profiles.mkdir(parents=True)
+
+    def chord(key, label, modifiers=6144):
+        return {"keyCode": key, "modifiers": modifiers, "keyLabel": label}
+
+    # Expected shortcuts are explicit: v3 integer digits, v4 chord format,
+    # v5 custom modifiers, v6 layout marker and renamed world-action identity.
+    cases = {
+        "profile-v3-0.1": (True, 2, 3, True, {
+            "invincibility": chord(18, "1"), "infiniteHealth": chord(19, "2"),
+            "infiniteMana": chord(20, "3"), "instantCastCooldown": chord(21, "4"),
+            "hexAlwaysReady": chord(23, "5"), "infiniteAmmo": chord(22, "6"),
+            "autoMiniGames": chord(28, "8"), "moneyMultiplierEnabled": chord(25, "9"),
+            "disableAll": chord(29, "0"),
+        }),
+        "profile-v4-desired-v3": (True, 1, 4, True, {
+            "invincibility": chord(18, "1"), "disableAll": chord(29, "0"),
+        }),
+        "profile-v4-desired-v4": (False, 1, 5, True, {"invincibility": chord(18, "1")}),
+        "profile-v5-desired-v4": (True, 1, 2, False, {
+            "invincibility": chord(7, "X", 768), "disableAll": chord(38, "J"),
+        }),
+        "profile-v6-desired-v13": (True, 3, 2, False, {
+            "_layoutVersion": 1, "applyWorldExit": chord(13, "W"),
+        }),
+    }
+    originals = {}
+    expected_names = set()
+    for filename, (invincible, damage, money, money_enabled, shortcuts) in cases.items():
+        original = (fixtures / (filename + ".json")).read_bytes()
+        name = json.loads(original)["name"]
+        expected_names.add(name)
+        profile = profiles / (sha256(name.encode()).hexdigest()[:24] + ".json")
+        profile.write_bytes(original)
+        originals[profile] = original
+        (loaded,) = worker_exchange(worker, manifest, root, [
+            {"id": "load", "command": "load_profile", "params": {"name": name}},
+        ])
+        assert loaded["ok"] is True, (filename, loaded)
+        result = loaded["result"]
+        assert result["loadedProfile"] == name and result["shortcuts"] == shortcuts, (filename, result)
+        expected = {"invincibility": invincible, "damageMultiplier": damage,
+                    "moneyMultiplier": money, "moneyMultiplierEnabled": money_enabled}
+        desired = json.loads((directory / "desired-state.json").read_bytes())
+        for values in (result, desired):
+            assert {key: values[key] for key in expected} == expected, (filename, values)
+        assert desired["schemaVersion"] == 14
+        assert not {"godMode", "gardenQoL", "damageEnabled", "nextRoomReward", "nextRoomRewardToken",
+                    "nextOccurrenceTarget", "nextOccurrenceToken"} & desired.keys(), (filename, desired)
+        assert all(path.read_bytes() == data for path, data in originals.items()), filename
+
+    (listed,) = worker_exchange(worker, manifest, root, [
+        {"id": "list", "command": "list_profiles", "params": {}},
+    ])
+    assert listed["ok"] is True and {row["name"] for row in listed["result"]["profiles"]} == expected_names
+    assert all(path.read_bytes() == data for path, data in originals.items())
+    print("hades2_historical_profile_envelopes_ok: 5 original profiles")

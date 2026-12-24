@@ -12,26 +12,6 @@ struct TrainerSectionHeading: View {
     }
 }
 
-struct TrainerPageHeader<Trailing: View>: View {
-    let title: String
-    let trailing: Trailing
-
-    init(title: String, @ViewBuilder trailing: () -> Trailing) {
-        self.title = title
-        self.trailing = trailing()
-    }
-
-    var body: some View {
-        HStack(alignment: .top) {
-            Text(title)
-                .font(.largeTitle.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            trailing
-        }
-    }
-}
-
 /// Shared vertical section rhythm for every game module. Game-specific views
 /// provide only their controls; heading typography and spacing stay global.
 struct TrainerSectionHeader<Accessory: View>: View {

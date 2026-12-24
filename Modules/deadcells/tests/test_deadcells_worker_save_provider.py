@@ -52,7 +52,7 @@ class DeadCellsOfflineSaveTests(unittest.TestCase):
     def setUpClass(cls):
         scratch = tempfile.TemporaryDirectory(prefix="mgt-deadcells-save-probe-")
         cls.addClassCleanup(scratch.cleanup)
-        cls.binary = build_offline_save_provider("DeadCellsOfflineSaveProvider", Path(scratch.name) / "swiftpm")
+        cls.binary = build_offline_save_provider("deadcells", "DeadCellsOfflineSaveProvider", Path(scratch.name) / "swiftpm")
 
     def test_codec(self):
         driver = Path(__file__).with_name("deadcells_save_vectors.py")

@@ -15,10 +15,10 @@ concurrency:
 jobs:
   release:
     if: github.ref == 'refs/heads/main'
-    runs-on: xcode-27
+    runs-on: mgt-bitrise-mac
     timeout-minutes: 60
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode-27.2.0.app/Contents/Developer
       MGT_PACKAGING_SDK: "27.2"
       GH_TOKEN: ${{ github.token }}
     steps:

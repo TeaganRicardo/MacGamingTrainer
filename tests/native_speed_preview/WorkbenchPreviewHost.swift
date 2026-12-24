@@ -2,6 +2,33 @@ import AppKit
 import Foundation
 import SwiftUI
 
+/// A per-launch, in-process start gate. XCTest's native click is the only
+/// event that grants it; the overlay must disappear before the drag starts.
+@MainActor
+private final class PreviewStartGate: ObservableObject {
+    @Published var requested = false
+    private(set) var removed = false
+
+    var ready: Bool { requested && removed }
+
+    func controlDisappeared() {
+        if requested { removed = true }
+    }
+}
+
+private struct PreviewStartControl: View {
+    @ObservedObject var gate: PreviewStartGate
+
+    var body: some View {
+        if !gate.requested {
+            Button("Start Pointer Preview") { gate.requested = true }
+                .accessibilityIdentifier("fixture.preview.start")
+                .padding(8)
+                .onDisappear { gate.controlDisappeared() }
+        }
+    }
+}
+
 @main
 struct WorkbenchPreviewHost {
     @MainActor
@@ -73,9 +100,11 @@ struct WorkbenchPreviewHost {
         let width = theme.contentMinWidth - 2 * theme.pagePadding
         // Speed sits at the bottom of the full Common Controls section.
         // Keep the real 704-point content width without clipping that row.
+        let start = PreviewStartGate()
         let view = ScrollView { content.frame(width: width) }
             .defaultScrollAnchor(.bottom)
             .environmentObject(localization).trainerTheme(theme)
+            .overlay(alignment: .topTrailing) { PreviewStartControl(gate: start) }
         let viewportHeight = min(704, (NSScreen.main?.visibleFrame.height ?? 784) - 80)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: viewportHeight),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -91,10 +120,23 @@ struct WorkbenchPreviewHost {
             let label = localization.string("host.percent.accessibility", arguments: [speedName])
             let output = folder.appendingPathComponent("preview-result-\(arguments[6]).json")
             enableNativeAccessibility()
+            // XCTest activates the app and clicks the fixture-only native
+            // button. Do not post a pointer event before that control is gone.
+            // The XCTest runner need not write into the fixture's filesystem.
+            let startDeadline = Date().addingTimeInterval(30)
+            while !start.ready && Date() < startDeadline {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard start.ready else {
+                let message = "ERROR: XCTest start control did not finish: requested=\(start.requested), "
+                    + "removed=\(start.removed), active=\(NSApp.isActive), key=\(window.isKeyWindow)"
+                try? message.write(to: output, atomically: true, encoding: .utf8)
+                return
+            }
             let deadline = Date().addingTimeInterval(12)
             while Date() < deadline {
                 host.layoutSubtreeIfNeeded()
-                if window.isKeyWindow, NSApp.isActive,
+                if window.isKeyWindow, NSApp.isActive, !target.busy(), target.observe() == target.start,
                    let field = findField(in: host, matches: { $0.accessibilityLabel() == label }),
                    field.isEnabled, field.stringValue == arguments[5],
                    let slider = namedNativeControl(host, role: "AXSlider", name: speedName), !slider.frame.isEmpty {
@@ -109,8 +151,13 @@ struct WorkbenchPreviewHost {
                 }
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            try? "ERROR: XCTest did not activate the fixture and expose the speed control".write(to: output,
-                atomically: true, encoding: .utf8)
+            let field = findField(in: host, matches: { $0.accessibilityLabel() == label })
+            let slider = namedNativeControl(host, role: "AXSlider", name: speedName)
+            let message = "ERROR: XCTest did not expose the ready speed control: active=\(NSApp.isActive), "
+                + "key=\(window.isKeyWindow), field=\(field?.stringValue ?? "missing"), "
+                + "enabled=\(String(describing: field?.isEnabled)), model=\(target.observe()), busy=\(target.busy()), "
+                + "sliderFrame=\(String(describing: slider?.frame))"
+            try? message.write(to: output, atomically: true, encoding: .utf8)
         }
         NSApplication.shared.run()
     }

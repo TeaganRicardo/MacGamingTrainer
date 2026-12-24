@@ -7,8 +7,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build_offline_save_provider(product: str, scratch: Path) -> Path:
-    env = dict(os.environ, MGT_SWIFTPM_MODULES=":test-offline-save-providers")
+def build_offline_save_provider(module_id: str, product: str, scratch: Path) -> Path:
+    env = dict(os.environ, MGT_SWIFTPM_MODULES=f":test:{module_id}:offline-save-provider")
     options = ["swift", "build", "--package-path", str(ROOT), "--scratch-path", str(scratch),
                "--manifest-cache", "none", "--configuration", "debug"]
     subprocess.run([*options, "--product", product], env=env, check=True)

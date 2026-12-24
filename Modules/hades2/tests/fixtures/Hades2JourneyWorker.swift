@@ -17,6 +17,7 @@ private final class Hades2TransactionProbe: SaveProvider {
     let names: Hades2SaveProvider
     let mode: String
     let original: Data
+    let displaced: Data?
     var installedReads = 0
     var fired = false
 
@@ -25,6 +26,8 @@ private final class Hades2TransactionProbe: SaveProvider {
         self.mode = mode
         self.names = names
         original = try Data(contentsOf: root.appendingPathComponent("transaction-original.sav"))
+        let external = root.appendingPathComponent("transaction-displaced.sav")
+        displaced = try FileManager.default.fileExists(atPath: external.path) ? Data(contentsOf: external) : nil
     }
 
     func describeSnapshot(files: [SaveFile], createdAt: String) -> [String: Any]? {
@@ -40,13 +43,18 @@ private final class Hades2TransactionProbe: SaveProvider {
 
     func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
         let keys = declared.map(\.key)
-        guard !fired, mode != "busy", let file = declared.first(where: { $0.key.relativePath == "Profile1.sav" }),
-              try file.data() != original else { return keys }
+        guard !fired, mode != "busy", let file = declared.first(where: { $0.key.relativePath == "Profile1.sav" })
+        else { return keys }
+        let bytes = try file.data()
+        guard bytes != original, bytes != displaced else { return keys }
         installedReads += 1
         if mode == "after-reopen" && installedReads == 1 { return keys }
         try record(mode)
         switch mode {
         case "lost-ack", "exit-during-rollback":
+            if mode == "lost-ack" {
+                try bytes.write(to: root.appendingPathComponent("interrupted-candidate.sav"))
+            }
             throw SaveFailure.restore("The installed fixture was not acknowledged.")
         case "after-reopen":
             // Second post-install resolve: the codec's exact round-trip already succeeded.
@@ -85,6 +93,42 @@ enum Hades2RollbackInterruption {
     }
 }
 
+/// The historical Save entry used fake process discovery, but real selected-bundle
+/// text loading. Keep that unique behavior in the existing offline fixture.
+private func historicalInstallation(base: URL, manifest: SaveObject) throws -> Hades2Installation {
+    let target = manifest["targetApplication"] as! SaveObject
+    let name = target["processName"] as! String
+    let path = base.appendingPathComponent("Running.app/Contents/MacOS/" + name).path
+
+    func select(_ pids: [Int32], replaced: Bool = false, readable: Bool = true) throws -> Hades2Installation {
+        var seen = false
+        let probe = try BackendTargetProbe(targetApplication: target,
+            candidates: { pids.map { .init(pid: $0, command: name) } },
+            path: { _ in readable ? path : nil },
+            identify: { pid in
+                defer { seen = true }
+                return ProcessLifetime(pid: pid, identity: seen && replaced ? "new" : "original")
+            })
+        return try Hades2Installation(home: base, manifest: manifest, probe: probe)
+    }
+    let installed = try select([])
+    let running = try select([10])
+    precondition(installed.provider.locationName("MetaCurrency", "en") == "Ashes")
+    precondition(running.provider.locationName("MetaCurrency", "en") == "Running copy")
+    let ambiguous = try select([10, 11])
+    let unreadable = try select([10], readable: false)
+    let replaced = try select([10], replaced: true)
+    guard case .unavailable(BackendTargetError.ambiguous) = ambiguous,
+          case .unavailable(BackendTargetError.identityUnavailable) = unreadable,
+          case .unavailable(BackendTargetError.replaced) = replaced else {
+        preconditionFailure("Invalid target must not borrow Steam text.")
+    }
+    for rejected in [ambiguous, unreadable, replaced] {
+        precondition(rejected.text == nil)
+    }
+    return installed
+}
+
 final class SelectedWorkerAdapter: WorkerAdapter {
     private let base = WorkerConfiguration.base
     private let codec: Hades2SaveCodec
@@ -97,8 +141,13 @@ final class SelectedWorkerAdapter: WorkerAdapter {
 
     init(dataDirectory: URL) throws {
         let game = base.appendingPathComponent("native-game")
-        let installation = Hades2Installation.selected(bundle: game, text: Hades2InstalledText(game: game))
         let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
+        let installation: Hades2Installation
+        if FileManager.default.fileExists(atPath: base.appendingPathComponent("historical-installation").path) {
+            installation = try historicalInstallation(base: base, manifest: manifest)
+        } else {
+            installation = .selected(bundle: game, text: Hades2InstalledText(game: game))
+        }
         let readTrace = FileHandle(forWritingAtPath: base.appendingPathComponent("installed-source-reads.txt").path)
         codec = Hades2SaveCodec(installation: installation, manifest: manifest) { file in
             if let readTrace { try! readTrace.write(contentsOf: Data((file.path + "\n").utf8)) }
