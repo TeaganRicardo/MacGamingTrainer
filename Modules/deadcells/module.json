@@ -11,7 +11,7 @@
       "Sections/DeadCellsDesiredSettings.swift": {"TrainerPercentField": 3},
       "Sections/DeadCellsManagement.swift": {"TrainerPercentField": 5},
       "Sections/DeadCellsWorkbenchPercent.swift": {"TrainerPercentField": 4},
-      "Views/DeadCellsCommonControlsSection.swift": {"TrainerPercentField": 2, "TrainerTimeWarpRow": 1},
+      "Views/DeadCellsCommonControlsSection.swift": {"TrainerTimeWarpRow": 2},
       "Views/DeadCellsEquipmentSection.swift": {"TrainerNumberField": 2},
       "Views/DeadCellsProgressionSection.swift": {"TrainerCounterMetricCard": 1},
       "Views/DeadCellsRunActionsSection.swift": {"TrainerPercentageSettingRow": 1},
