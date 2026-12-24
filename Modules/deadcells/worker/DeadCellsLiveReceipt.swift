@@ -114,18 +114,18 @@ struct DeadCellsLiveWrite: Equatable {
     }
 }
 
-/// Native refusals that prove a request changed nothing. A readback that
-/// differs from a write (-1105) is an unknown outcome, never a refusal.
+/// The statuses the native library sends for a request that changed nothing
+/// (`mgtMailboxStatusProvesUnevaluated`). Any other status, such as -1105 for
+/// an aborted command, is an unknown outcome and never a refusal.
 enum DeadCellsLiveRefusal: Int32 {
-    case notInRun = -1100, unsupported = -1101, malformed = -1102, invalidValue = -1103, layoutMismatch = -1104
+    case notInRun = -1100, malformed = -1102, layoutMismatch = -1104
     /// The game was drawing frames but not running its update, as while it loads.
     case notStarted = -1106
 
     var failure: WorkerFailure {
         switch self {
         case .notInRun, .notStarted: return WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
-        case .unsupported, .malformed: return WorkerFailure("operation_failed", "deadcells.live.actionUnavailable")
-        case .invalidValue: return WorkerFailure("invalid_value", "deadcells.error.invalidValue")
+        case .malformed: return WorkerFailure("operation_failed", "deadcells.live.actionUnavailable")
         case .layoutMismatch: return WorkerFailure("incompatible", "deadcells.live.unsupportedBuild")
         }
     }
@@ -228,7 +228,7 @@ struct DeadCellsLiveReceipt: Equatable {
     }
 }
 
-/// What one Direct read showed: no game, a game outside a run, or a run.
+/// What one Direct read showed: no connected game, a game outside a run, or a run.
 enum DeadCellsLiveRead {
     case stopped
     case waiting(pid: Int32)
@@ -295,10 +295,11 @@ struct DeadCellsLiveMismatch: Error {
 
 /// A live run reached over the Direct route (#1724).
 protocol DeadCellsLiveRoute: AnyObject {
-    /// Launch Dead Cells via Steam when no instance is running.
+    /// Launch Dead Cells via Steam when no instance is running. Never connects.
     func launch() throws
-    /// Connect to the running game on first use, then read it.
-    func observe() throws -> DeadCellsLiveRead
+    /// Read the connected game. Without a connection, `attaching` first connects
+    /// to the running game; otherwise the read is `.stopped`.
+    func observe(attaching: Bool) throws -> DeadCellsLiveRead
     /// Write one plain field in the observed run and confirm it by readback.
     func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead
     /// Send one live command packet in the observed run and classify its receipt.
