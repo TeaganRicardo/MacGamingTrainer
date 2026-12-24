@@ -9,7 +9,9 @@ extension Hades2TrainerModel {
             issues.append(TrainerCurrentIssue(id: id, text: text, title: title))
         }
         if let result = notices.receivedActionResultText { append("result", result) }
-        append("operation", errorText)
+        // Known action refusals are one-shot feedback; uncertain receipts
+        // remain alongside their unresolved recovery state.
+        if notices.transientFailureReceiptID == nil { append("operation", errorText) }
         if let local = localErrorToken, local != errorText { append("local", local) }
         if !settings.runtimeIssuePresentations.isEmpty {
             for issue in settings.runtimeIssuePresentations {

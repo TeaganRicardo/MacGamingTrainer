@@ -342,7 +342,7 @@ import SwiftUI
                 model.refreshFromHost()
                 wait("read offline settings without clearing process trust") { !model.busy }
                 precondition(model.backendStatus.requiresTargetRestart && model.backendStatus.errorCode == "outcome_unknown")
-                precondition(model.hostCurrentIssues.contains { $0.id == "deadcells.restartRequired" })
+                precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text.key) == ["host.backend.admission.targetRestartRequired"])
                 precondition(model.unavailableReason(.liveApplyPreferences)?.key == "host.backend.admission.targetRestartRequired")
                 model.performRunShortcut("addScroll")
                 model.launchActionFromHost?()
@@ -385,11 +385,14 @@ import SwiftUI
                 + #""presentation": "deadcells.live.unknownOutcome", "earlierAction": \#(unknown)}"#
             try Data(refusal.utf8).write(to: home.appendingPathComponent("refusal"), options: .atomic)
             wait("the refusal replaces the waiting status") {
-                !model.busy && !model.hostCurrentIssues.isEmpty && model.live == nil
+                !model.busy && !context.feedback.currentIssues.isEmpty && model.live == nil
             }
             precondition(model.backendStatus.requiresTargetRestart == unknown)
-            precondition(model.hostCurrentIssues.map(\.id) == [unknown ? "deadcells.restartRequired" : "deadcells.runtime"],
-                         "one refusal shows as \(model.hostCurrentIssues.map(\.id))")
+            precondition(model.hostCurrentIssues.map(\.id) == (unknown ? [] : ["deadcells.runtime"]),
+                         "module repeated Core admission or lost runtime issue: \(model.hostCurrentIssues.map(\.id))")
+            let coreRestart = context.feedback.currentIssues.filter { $0.id == "target-restart" }
+            precondition(coreRestart.count == (unknown ? 1 : 0))
+            precondition(!unknown || coreRestart.first?.text.key == "host.backend.admission.targetRestartRequired")
             precondition(unknown || model.hostCurrentIssues.first?.text.key == "deadcells.live.unknownOutcome")
             precondition(model.statusTitle.key == "host.disconnected")
             let refused = requests()
@@ -536,7 +539,7 @@ import SwiftUI
                 !model.busy && model.gameSpeed == 0.5 && requests().last == "live_observe"
             }
             precondition(model.connected && model.backendStatus.requiresTargetRestart)
-            precondition(model.infiniteHealthEnabled && model.hostCurrentIssues.map(\.id).contains("deadcells.restartRequired"))
+            precondition(model.infiniteHealthEnabled && context.feedback.currentIssues.map(\.id).contains("target-restart"))
             precondition(!model.canPerformRunAction("addScroll"))
         }
 

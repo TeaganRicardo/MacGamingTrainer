@@ -1526,8 +1526,8 @@ struct Main {
         check(repeated.id != completed.id, "identical completion text reused notice identity")
         let failed = nextNotice("hades2.receipt.failed")
         model.dismissFeedback(failed.id)
-        check(model.feedbackNotice == nil && !model.errorText.key.isEmpty && !model.currentIssues.isEmpty,
-              "dismissing overlay erased retained failure")
+        check(model.feedbackNotice == nil && !model.errorText.key.isEmpty && model.currentIssues.isEmpty,
+              "a confirmed one-shot refusal became a persistent Current Issue")
         model.showFeedbackDetails(for: failed.id)
         check(!model.feedbackDetailsPresented, "stale notice opened details after collapse")
 
@@ -1558,7 +1558,9 @@ struct Main {
         check(model.errorText.key.isEmpty && !model.currentIssues.contains { $0.id == "operation" },
               "successful refresh retained a previous known refusal in Current Issues")
         let unknown = nextNotice("hades2.receipt.outcomeUnknown")
-        check(model.currentIssues.contains { $0.id == "recovery" }, "outcome-unknown omitted restart requirement")
+        check(model.currentIssues.contains { $0.id == "recovery" }
+              && model.currentIssues.contains { $0.id == "target-restart" && $0.text.key == "host.backend.admission.targetRestartRequired" },
+              "outcome-unknown omitted Core's persistent restart requirement or module recovery")
         let originalLanguage = localization.language
         let uncertainMessages = [unknown.text] + [
             "hades2.error.outcomeUnknownEmpty", "hades2.error.outcomeUnknownGeneric",
@@ -1604,6 +1606,7 @@ struct Main {
               "read-only refresh released recovery or announced a successful operation")
         check(model.values.health == nil, "unverified process identity retained a previous runtime observation")
         check(model.currentIssues.contains { $0.id == "operation" && $0.text == unknown.text }
+                && model.currentIssues.contains { $0.id == "target-restart" }
                 && model.currentIssues.contains { $0.id == "pendingLock.rerolls" },
               "successful read-only observation erased an unknown receipt or pending lock")
         let feedbackCommands = commands(at: commandLog).compactMap { $0["command"] as? String }

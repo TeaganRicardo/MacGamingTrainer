@@ -100,10 +100,6 @@ final class DeadCellsModel: TrainerHostModel {
 
     var hostCurrentIssues: [TrainerCurrentIssue] {
         var issues: [TrainerCurrentIssue] = []
-        if admission.requiresTargetRestart {
-            issues.append(.init(id: "deadcells.restartRequired", text: connectionDetailText,
-                                title: .init(key: "deadcells.status.readOnly")))
-        }
         if let runtimeIssue {
             issues.append(.init(id: "deadcells.runtime", text: runtimeIssue, title: .init(key: "host.refreshStatus")))
         }
