@@ -285,7 +285,7 @@ final class Hades2Worker: WorkerAdapter {
             session = nil
         } catch {
             session = .restartRequired(owner)
-            throw WorkerFailure("restart_required", "hades2.error.restartRequired", diagnostic: String(describing: error))
+            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired", diagnostic: String(describing: error))
         }
     }
 
@@ -334,7 +334,7 @@ final class Hades2Worker: WorkerAdapter {
                 case .waiting, .observed: throw WorkerFailure.invalid("Already connected")
                 case .restartRequired(let owner):
                     guard target.lifetime.replaces(owner) else {
-                        throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+                        throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
                     }
                     session = nil
                 case nil: break
@@ -368,7 +368,7 @@ final class Hades2Worker: WorkerAdapter {
                     guard target.lifetime.replaces(owner) else {
                         previous = nil
                         errorState = profiles.observation()
-                        throw WorkerFailure("restart_required", "hades2.error.restartRequired")
+                        throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
                     }
                     session = nil
                 }
@@ -433,7 +433,7 @@ final class Hades2Worker: WorkerAdapter {
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                                 diagnostic: "Connect provider is unavailable in this diagnostic fixture.")
         case .disconnect where session != nil:
-            guard let last = latest else { throw WorkerFailure("restart_required", "hades2.error.restartRequired") }
+            guard let last = latest else { throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired") }
             try retire()
             profiles?.runtimeDirty = true
             if last.connectionLost || last.tainted { session = .restartRequired(last.owner) }

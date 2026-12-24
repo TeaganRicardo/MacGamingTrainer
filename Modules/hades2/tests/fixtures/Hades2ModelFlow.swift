@@ -1577,6 +1577,11 @@ struct Main {
                 check(required.allSatisfy { rendered.contains($0) },
                       "unknown-action feedback conflicts with restart recovery in \(language): \(rendered)")
             }
+            let canonical = localization.string("host.backend.error.targetOutcomeUnknown")
+            let genericRequired = language == .en
+                ? ["may have executed", "Do not repeat", "Inspect the game state", "restart the game", "before reconnecting"]
+                : ["可能已执行", "请勿重复", "检查游戏状态", "重启游戏", "后再连接"]
+            check(genericRequired.allSatisfy { canonical.contains($0) }, "canonical unknown guidance lost a safety clause: \(canonical)")
             // The Host's own warning for the same lost result names the action too.
             let hostWarning = localization.string(model.backendErrorText)
             check(hostWarning.hasPrefix(language == .en ? "Open Pool of Purging: " : "打开净化之池："),
@@ -1600,7 +1605,7 @@ struct Main {
         check(model.values.health == 73, "fixture did not start with a previous runtime observation")
         model.refreshFromHost()
         waitFeedback("read-only refresh projects recovery") {
-            !model.busy && model.recoveryText?.key == "hades2.error.restartRequired"
+            !model.busy && model.recoveryText?.key == "host.backend.error.targetOutcomeUnknown"
         }
         check(model.status == "restart_required" && !model.hostActionsEnabled && model.feedbackNotice == nil,
               "read-only refresh released recovery or announced a successful operation")

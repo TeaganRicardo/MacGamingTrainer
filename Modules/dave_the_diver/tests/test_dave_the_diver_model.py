@@ -577,6 +577,12 @@ def check_cold_connect(worker, root):
                     case "rejected": throw MailboxFailure.rejected(-1, "fixture before publication")
                     case "unacknowledged": throw MailboxFailure.unacknowledged
                     case "restart": throw MailboxFailure.restartRequired
+                    case "restartRollback":
+                        // The fixture has already persisted the new desired value.
+                        // Deny rollback through its actual private settings lock.
+                        try FileManager.default.setAttributes([.posixPermissions: 0],
+                            ofItemAtPath: directory.appendingPathComponent("dave-settings.json.lock").path)
+                        throw MailboxFailure.restartRequired
                     case "invalid": return Data() // Real Core invalid-request check.
                     default: return Data(frame)
                     }
@@ -669,6 +675,44 @@ def check_cold_connect(worker, root):
                     assert on["ok"] and "oxygen" in on["result"]["active"], on
                     assert off["ok"] and "oxygen" not in off["result"]["active"], off
                     assert not trigger.exists() and not journal.exists()
+
+                # A prior retained receipt also blocks a read, without calling
+                # it a lost result of the new read. A local unacknowledged lease
+                # is a definite not-sent failure, not a new unknown action.
+                for mode, code in (("unacknowledged", "restart_required"), ("restart", "outcome_unknown")):
+                    trigger.write_text(mode)
+                    entered, refused, reentered = worker_exchange(refusal_worker, manifest, home, [
+                        dict(command="connect", id="read-connect"), dict(command="observe_items", id="refused-read"),
+                        dict(command="connect", id="read-reconnect"),
+                    ])
+                    assert entered["ok"] and reentered["ok"], (entered, reentered)
+                    assert not refused["ok"] and refused["error"]["code"] == code, refused
+                    assert bool(refused["error"].get("earlierAction")) == (mode == "restart"), refused
+                    assert not journal.exists() and not trigger.exists()
+
+                # Even a failure putting the previous desired value back must
+                # not erase earlier-action uncertainty or leave our unsent
+                # command in the recovery journal. Restore the disposable
+                # fixture's settings bytes before the next synthetic journey.
+                settings = data / "dave-settings.json"
+                settings_lock = settings.with_name(settings.name + ".lock")
+                original_settings = settings.read_bytes()
+                mode = settings_lock.stat().st_mode
+                trigger.write_text("restartRollback")
+                try:
+                    entered, refused = worker_exchange(refusal_worker, manifest, home, [
+                        dict(command="connect", id="rollback-connect"), dict(oxygen_on, id="rollback-refused"),
+                    ])
+                    assert entered["ok"] and not refused["ok"], (entered, refused)
+                    error = refused["error"]
+                    assert error["code"] == "outcome_unknown" and error["earlierAction"] is True, refused
+                    assert "could not be restored" in error.get("diagnostic", ""), refused
+                    assert not journal.exists() and not trigger.exists()
+                finally:
+                    settings_lock.chmod(mode)
+                    settings.write_bytes(original_settings)
+                recovered, = worker_exchange(refusal_worker, manifest, home, [dict(command="connect", id="rollback-reconnect")])
+                assert recovered["ok"] and "oxygen" not in recovered["result"]["active"], recovered
 
                 # Unresolved journal entry persists across worker restart and blocks connect without replay.
                 journal.write_text(journal_row(proc1.pid, "unknown"))

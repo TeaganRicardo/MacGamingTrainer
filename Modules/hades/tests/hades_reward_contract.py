@@ -107,7 +107,7 @@ def check(binary, root):
             assert confirmed == dict(owner, schemaVersion=2, outcome="confirmed", receipt=dict(
                 method="spawn_reward", ackSequence=2, connected=True, heroId="first", requestId="gem"))
         else:
-            assert (failure["code"], failure["presentation"]) == ("outcome_unknown", "hades.error.outcomeUnknown")
+            assert (failure["code"], failure["presentation"]) == ("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
             assert json.loads(marker.read_bytes()) == owner, name
 
 

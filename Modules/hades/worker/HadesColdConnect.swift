@@ -118,7 +118,7 @@ final class HadesColdConnect {
 
     /// Refuses a request because an earlier one is still unknown. The Host fences
     /// the game on this answer, also when that one is from before the App restarted.
-    static let earlierUnknown = WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown").aboutEarlierAction
+    static let earlierUnknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
 
     /// Why `journal` did not admit or settle a request.
     static func refusal(_ error: Error, by journal: RuntimeRecoveryJournal, for lifetime: ProcessLifetime) -> WorkerFailure {
@@ -131,7 +131,7 @@ final class HadesColdConnect {
         switch reason {
         case RecoveryFailure.unknown: return earlierUnknown
         case RecoveryFailure.confirmed: return WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
-        case RecoveryFailure.lifetime: return WorkerFailure("restart_required", "hades.error.restartRequired")
+        case RecoveryFailure.lifetime: return WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         default: return WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: reason))
         }
     }
@@ -152,7 +152,7 @@ final class HadesColdConnect {
         resume: ((String) throws -> Receipt)? = nil
     ) throws {
         let disconnected = WorkerFailure("not_connected", "hades.error.notConnected")
-        let unknown = WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown")
+        let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
 
         guard session.binding == nil, target.lifetime.pid > 0, !socketPath.isEmpty,
               current()?.same(target.lifetime) == true, ContinuousClock.now < deadline else { throw disconnected }
@@ -286,7 +286,7 @@ final class HadesColdConnect {
                          validate: (Observation) -> Bool = { _ in true },
                          renew: (() throws -> Void)? = nil, dispatch: (String) throws -> Receipt) throws -> Observation {
         let disconnected = WorkerFailure("not_connected", "hades.error.notConnected")
-        let unknown = WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown")
+        let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
         let lost = WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
         guard valid() else { throw disconnected }
         let pending = try checkingRecovery(owner.lifetime) {

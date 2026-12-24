@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+from module_contract_helpers import load_strings_table
+
 
 def snapshot(revision, generation="A", **fields):
     return dict(scene="run", status="ready", health=40 + revision,
@@ -41,6 +43,8 @@ def check_action(reply, error, expected):
     localization = Path(__file__).resolve().parents[1] / "frontend/Presentation/Localization"
     for lang in ("en", "zh-CN"):
         entries = json.loads((localization / f"hades2.{lang}.json").read_bytes())["entries"]
+        host = Path(__file__).resolve().parents[3] / f"Resources/Localization/{lang}.lproj/Host.strings"
+        entries.update(load_strings_table(host))
         assert entries[error["presentation"]]
 
 
@@ -187,7 +191,7 @@ def check_recovery(root, run, directory):
     _, (unknown, duplicate, blocked, read, reset_state, stale, cached) = worker([
         change("once"), change("once"), change("blocked"), status, reset, change("stale"), observe,
     ], [*start, ["set:A:1:once:MetaCurrency:123", "lost"], owner, owner])
-    lost = dict(code="outcome_unknown", presentation="hades2.error.outcomeUnknownGeneric")
+    lost = dict(code="outcome_unknown", presentation="host.backend.error.targetOutcomeUnknown")
     pending = dict(pid=4242, method="set_resource", requestId="once", outcome="unknown")
     check_action(unknown, lost, dict(baseline, status="restart_required", recovery=dict(pending, receipt=None)))
     actions["once"] = unknown

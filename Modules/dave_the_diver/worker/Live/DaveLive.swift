@@ -4,7 +4,7 @@ import Foundation
 /// Keep durable settings separate from a session's observations and one-shot edits.
 final class DaveLive {
     static let unavailable = WorkerFailure("runtime_unavailable", "daveTheDiver.status.unavailable")
-    static let unknown = WorkerFailure("outcome_unknown", "daveTheDiver.status.restart")
+    static let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
     /// An earlier action's result is unknown, so this request was refused.
     static let earlierUnknown = unknown.aboutEarlierAction
     private static let notStarted = WorkerFailure("not_ready", "daveTheDiver.error.notStarted")
@@ -148,7 +148,7 @@ final class DaveLive {
         guard idle.targetLost else { return Self.notStarted }
         close()
         if idle.priorOutcomeUnknown { return Self.earlierUnknown }
-        if idle.requiresRestart { return WorkerFailure("restart_required", "host.status.restartRequired") }
+        if idle.requiresRestart { return WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired") }
         return Self.unavailable
     }
 
@@ -312,6 +312,23 @@ final class DaveLive {
         } catch { throw WorkerFailure("settings_unavailable", "daveTheDiver.status.settings") }
     }
 
+    /// The current request never reached the game. Restore its previous
+    /// desired settings, but don't hide an already-unresolved earlier action
+    /// if the local store refuses the rollback.
+    private func rejectUnsent(_ failure: WorkerFailure, previous: DavePreferences) throws -> Never {
+        do { try saveSettings(previous) }
+        catch {
+            if failure.code == "outcome_unknown" && failure.earlierAction {
+                let detail = [failure.diagnostic, "The desired settings could not be restored after the refused request."]
+                    .compactMap { $0 }.joined(separator: "\n")
+                throw WorkerFailure(failure.code, failure.presentation, diagnostic: detail,
+                                    arguments: failure.presentationArguments, recoveryPath: failure.recoveryPath).aboutEarlierAction
+            }
+            throw error
+        }
+        throw failure
+    }
+
     func resetDesired() throws -> WorkerReply {
         try saveSettings(DavePreferences())
         return WorkerReply(session.desired.payload, target: ["kind": "independent"])
@@ -327,8 +344,10 @@ final class DaveLive {
         let packet: Packet
         if let settings, command != .disableAll { packet = Self.settingsPacket(settings) }
         else { packet = try Self.packet(command, params, observed: session.observed) }
-        guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
+        guard let owner = session.binding, let target = try? direct.locate(),
               target.lifetime.same(owner.lifetime) else { close(); throw Self.unavailable }
+        if direct.state == .restart { close(); throw Self.earlierUnknown }
+        guard direct.state == .ready else { close(); throw Self.unavailable }
         try requireReady(owner)
         if let settings { try saveSettings(settings) }
         let result: Snapshot
@@ -338,26 +357,14 @@ final class DaveLive {
         do {
             request = try session.begin(owner, method: command.rawValue, requestID: requestID, receiptKey: receiptKey)
         } catch {
-            let failure = notAdmitted(error)
-            // A local rollback failure cannot erase evidence of an earlier
-            // unresolved game operation: preserve the original fence report.
-            do { try saveSettings(previous) }
-            catch {
-                if failure.code == "outcome_unknown" { throw failure }
-                throw error
-            }
-            throw failure
+            try rejectUnsent(notAdmitted(error), previous: previous)
         }
         do {
             result = try exchange(packet, request, for: owner)
             try session.complete(request, for: owner)
             try session.observe(result, for: owner, verifiedReady: true)
         } catch let idle as DaveDirect.NotStarted {
-            let failure = refused(idle)
-            // The setting did not change either. A later connection must not
-            // apply it, so a failure to put it back is the one to report.
-            try saveSettings(previous)
-            throw failure
+            try rejectUnsent(refused(idle), previous: previous)
         } catch {
             close()
             throw Self.unknown
@@ -381,13 +388,16 @@ final class DaveLive {
 
     /// Read every owned item once. The names and groups ship with the App.
     func observeItems() throws -> WorkerReply {
-        guard let owner = session.binding, let target = try? direct.locate(), direct.state == .ready,
+        guard let owner = session.binding, let target = try? direct.locate(),
               target.lifetime.same(owner.lifetime) else { close(); throw Self.unavailable }
+        if direct.state == .restart { close(); throw Self.earlierUnknown }
+        guard direct.state == .ready else { close(); throw Self.unavailable }
         try requireReady(owner)
         do {
             let counts = try direct.exchange(Packet.counts.frame) { try ItemCounts($0) }
             return WorkerReply(["items": counts.stores], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
-        } catch let idle as DaveDirect.NotStarted where !idle.targetLost {
+        } catch let idle as DaveDirect.NotStarted {
+            if idle.targetLost { throw refused(idle) }
             // No counts yet, as for a scene read. The App asks again.
             return reply(pid: target.lifetime.pid)
         } catch {

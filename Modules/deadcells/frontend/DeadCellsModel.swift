@@ -92,7 +92,7 @@ final class DeadCellsModel: TrainerHostModel {
         if admission.requiresTargetRestart { return .init(key: "host.backend.admission.targetRestartRequired") }
         if launching || launchAwaitingApplication || live?.phase == .waiting { return .init(key: "deadcells.status.waiting") }
         if liveReady { return .init(key: "host.connected") }
-        if disconnectCheck == .unknown { return .init(key: "deadcells.live.unknownOutcome") }
+        if disconnectCheck == .unknown { return .init(key: "host.backend.error.targetOutcomeUnknown") }
         if case .refused(let reason) = disconnectCheck { return reason }
         if detached || recheckingPID != nil { return statusTitle }
         return .init(key: "deadcells.status.connectionUnavailable")

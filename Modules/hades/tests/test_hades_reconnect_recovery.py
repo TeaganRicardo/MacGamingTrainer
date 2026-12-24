@@ -99,6 +99,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-reconnect-") as tmp:
         assert records[name] == dict(method=case["method"], requestId="lost", connected=True, heroId="first"), name
     assert {name for name, record in records.items() if record is None} == set(UNPROVEN), records
     assert result["keyed"] == {method: method in {case["method"] for case in PROVEN.values()} for method in REQUESTS}
-    assert result["refused"] == {"unknown": ["outcome_unknown", "hades.error.outcomeUnknown", True],
+    assert result["refused"] == {"unknown": ["outcome_unknown", "host.backend.error.targetOutcomeUnknown", True],
                                  "confirmed": ["restart_required", "hades.error.commandResultConnectionLost", False]}
 print("hades_reconnect_recovery_ok")

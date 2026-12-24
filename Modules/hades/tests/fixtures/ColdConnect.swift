@@ -168,7 +168,7 @@ enum ColdConnect {
                         throw HadesColdConnect.Refusal(id: clean ? id : "previous", reason: reason)
                     }
                     let diagnostic = name == "unknown-with-inner-refusal" ? "hades.error.unsupportedRuntime" : nil
-                    throw WorkerFailure("outcome_unknown", "hades.error.outcomeUnknown", diagnostic: diagnostic)
+                    throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: diagnostic)
                 }
                 fatalError("Unexpected accepted action: " + name)
             } catch let failure as WorkerFailure {
