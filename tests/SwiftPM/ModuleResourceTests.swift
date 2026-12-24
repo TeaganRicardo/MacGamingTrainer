@@ -42,9 +42,28 @@ final class ModuleResourceTests: XCTestCase {
     }
 
     func testStringTableSchemaRejectsUnsupportedOrMalformedVersions() {
-        for version in ["0", "-1", "2", "2147483647", "1.5", "true", "false", "null", #""1""#, "[]", "{}"] {
+        for version in ["0", "-1", "2", "2147483647", "1.5", "1.0", "1e0", "1.0000000000000001",
+                        "1.00000000000000000000000000000000000000000000001",
+                        "0.99999999999999999999999999999999999", "true", "false", "null", #""1""#, "[]", "{}"] {
             let data = Data((#"{"schemaVersion":"# + version + #", "entries":{"alpha.title":"Title"}}"#).utf8)
             XCTAssertNil(TrainerModuleStringTable.decodeTable(data), "Accepted schemaVersion \(version)")
+        }
+    }
+
+    func testSchemaTokenReadsOnlyTheTopLevelVersionKey() {
+        let escaped = #"{"schema\u0056ersion":1,"entries":{"schemaVersion":"2","title":"\"schemaVersion\":2"}}"#
+        XCTAssertEqual(TrainerModuleStringTable.decodeTable(Data(escaped.utf8)),
+                       ["schemaVersion": "2", "title": #""schemaVersion":2"#])
+        let nested = #"{"extra":{"schemaVersion":2},"entries":{"alpha.title":"Title"},"schemaVersion": 1 }"#
+        XCTAssertEqual(TrainerModuleStringTable.decodeTable(Data(nested.utf8)), ["alpha.title": "Title"])
+        let versionOne = #"{"schemaVersion":1,"entries":{"alpha.title":"Title"}}"#
+        let utf8BOM = Data([0xef, 0xbb, 0xbf]) + Data(versionOne.utf8)
+        XCTAssertEqual(TrainerModuleStringTable.decodeTable(utf8BOM), ["alpha.title": "Title"])
+        XCTAssertNil(TrainerModuleStringTable.decodeTable(versionOne.data(using: .utf16)!))
+        for payload in [#"{"schemaVersion":1,"schemaVersion":2,"entries":{}}"#,
+                        #"{"schemaVersion":1,"schema\u0056ersion":1,"entries":{}}"#,
+                        #"{"schema\u0056ersion":1.0000000000000001,"entries":{}}"#] {
+            XCTAssertNil(TrainerModuleStringTable.decodeTable(Data(payload.utf8)), payload)
         }
     }
 

@@ -178,11 +178,16 @@ package struct TrainerModuleStringTable {
     }
 
     package static func decodeTable(_ data: Data) -> [String: String]? {
-        try? JSONDecoder().decode(EncodedTable.self, from: data).entries
+        guard let table = try? JSONDecoder().decode(EncodedTable.self, from: data),
+              !table.hasExplicitVersion || hasVersionOneToken(data) else {
+            return nil
+        }
+        return table.entries
     }
 
     private struct EncodedTable: Decodable {
         let entries: [String: String]
+        let hasExplicitVersion: Bool
 
         private enum CodingKeys: String, CodingKey {
             case schemaVersion, entries
@@ -192,7 +197,8 @@ package struct TrainerModuleStringTable {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             // Existing module tables without a header are the original v1 format.
             // An explicit version must be supported; null is not a legacy table.
-            if container.contains(.schemaVersion) {
+            hasExplicitVersion = container.contains(.schemaVersion)
+            if hasExplicitVersion {
                 let version = try container.decode(Int.self, forKey: .schemaVersion)
                 guard version == 1 else {
                     throw DecodingError.dataCorruptedError(
@@ -203,6 +209,59 @@ package struct TrainerModuleStringTable {
             }
             entries = try container.decode([String: String].self, forKey: .entries)
         }
+    }
+
+    /// JSONDecoder may round a fractional number to Int(1). After decoding
+    /// the object, verify the explicit version is exactly one top-level integer
+    /// token, not a decimal/exponent or duplicate key. Versioned module tables
+    /// use UTF-8 JSON. Skip quoted strings and nested values; JSONDecoder remains
+    /// responsible for validating JSON.
+    private static func hasVersionOneToken(_ data: Data) -> Bool {
+        let bytes = Array(data)
+        var depth = 0
+        var cursor = 0
+        var found = false
+
+        func skipWhitespace() {
+            while cursor < bytes.count, [UInt8(9), 10, 13, 32].contains(bytes[cursor]) {
+                cursor += 1
+            }
+        }
+
+        while cursor < bytes.count {
+            switch bytes[cursor] {
+            case 0x7B, 0x5B: // { [
+                depth += 1
+            case 0x7D, 0x5D: // } ]
+                depth -= 1
+            case 0x22: // quote
+                let start = cursor
+                cursor += 1
+                while cursor < bytes.count, bytes[cursor] != 0x22 {
+                    cursor += bytes[cursor] == 0x5C ? 2 : 1 // escaped byte
+                }
+                guard cursor < bytes.count else { return false }
+                let end = cursor
+                cursor += 1
+                skipWhitespace()
+                if depth == 1, cursor < bytes.count, bytes[cursor] == 0x3A,
+                   (try? JSONDecoder().decode(String.self, from: Data(bytes[start...end]))) == "schemaVersion" {
+                    guard !found else { return false }
+                    cursor += 1
+                    skipWhitespace()
+                    guard cursor < bytes.count, bytes[cursor] == 0x31 else { return false }
+                    cursor += 1
+                    skipWhitespace()
+                    guard cursor < bytes.count, [UInt8(0x2C), 0x7D].contains(bytes[cursor]) else { return false }
+                    found = true
+                }
+                continue
+            default:
+                break
+            }
+            cursor += 1
+        }
+        return found
     }
 
     package static func substitute(
