@@ -27,7 +27,7 @@ struct Hades2Preparation {
     private static let newerRecord = WorkerFailure(
         "newer_format",
         "hades2.error.newerBackupRecord",
-        diagnostic: "A signature backup record uses a newer format. No files were changed."
+        diagnostic: "A signature backup record uses a newer or unreadable format. No files were changed."
     )
     private static let commandTimeoutSeconds: TimeInterval = 30
     private static let launchTimeoutSeconds: TimeInterval = 10
@@ -91,8 +91,14 @@ struct Hades2Preparation {
         let current = try sha256(of: install.executable)
 
         let records = records(in: backupParent, game: install.bundle)
-        for (root, var record) in records.readable {
-            guard preparedHashes(in: record).contains(current) else { continue }
+        guard records.scannable else { throw Self.newerRecord }
+        let matching = records.readable.filter { preparedHashes(in: $0.1).contains(current) }
+        let proven = matching.filter { installationProof($0.1, current: current, executable: install.executable) != nil }
+        guard proven.count <= 1, !records.opaque || matching.isEmpty || proven.count == 1 else { throw Self.newerRecord }
+        for (root, var record) in proven.isEmpty ? matching : proven {
+            let requiredIdentity = records.opaque
+                ? installationProof(record, current: current, executable: install.executable) : nil
+            if records.opaque, requiredIdentity == nil { throw Self.newerRecord }
             let original = try verifyBackup(root: root, record: record)
             let existing = try entitlements(of: install.executable)
             guard existing["com.apple.security.get-task-allow"] as? Bool == true else {
@@ -103,9 +109,12 @@ struct Hades2Preparation {
                 )
             }
             if existing["com.apple.security.cs.disable-library-validation"] as? Bool == true {
+                if let requiredIdentity, fileIdentity(at: install.executable) != requiredIdentity {
+                    throw WorkerFailure("operation_failed", "hades2.error.installationUnverified")
+                }
                 if record.removeValue(forKey: "previous_prepared_sha256") != nil || record["status"] as? String != "prepared" {
                     record["status"] = "prepared"
-                    try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
+                    try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
                 }
                 return [
                     "prepared": true,
@@ -121,16 +130,18 @@ struct Hades2Preparation {
                 original: original,
                 previousPreparedSHA256: current
             )
-            try atomicInstall(
+            let installed = try atomicInstall(
                 source: staged,
                 destination: install.executable,
                 expectedCurrent: current,
+                expectedIdentity: requiredIdentity,
                 backupParent: backupParent,
                 presence: presence
             )
+            record["installedIdentity"] = installed
             record.removeValue(forKey: "previous_prepared_sha256")
             record["status"] = "prepared"
-            try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
+            try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
             return [
                 "prepared": true,
                 "already_prepared": false,
@@ -142,7 +153,10 @@ struct Hades2Preparation {
 
         // Only the supported original is known to be untouched. The newer
         // record may describe any other file, which is then not an original.
-        if records.newer, current != supportedOriginalSHA256 { throw Self.newerRecord }
+        if records.opaque {
+            guard current == supportedOriginalSHA256,
+                  (try? arm64UUID(of: install.executable)) == supportedUUID else { throw Self.newerRecord }
+        }
 
         if try entitlements(of: install.executable)["com.apple.security.get-task-allow"] as? Bool == true {
             throw WorkerFailure(
@@ -179,18 +193,19 @@ struct Hades2Preparation {
 
         let details = try runCommand("/usr/bin/codesign", ["-dvvv", install.executable.path])
         try (details.stdout + details.stderr).write(to: root.appendingPathComponent("original-signature.txt"))
-        try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
+        try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
 
         let staged = try stagePrepared(root: root, record: &record, original: original)
-        try atomicInstall(
+        let installed = try atomicInstall(
             source: staged,
             destination: install.executable,
             expectedCurrent: current,
             backupParent: backupParent,
             presence: presence
         )
+        record["installedIdentity"] = installed
         record["status"] = "prepared"
-        try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
+        try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
         return [
             "prepared": true,
             "already_prepared": false,
@@ -207,24 +222,42 @@ struct Hades2Preparation {
         let current = try sha256(of: install.executable)
 
         let records = records(in: backupParent, game: install.bundle)
-        for (root, var record) in records.readable {
+        guard records.scannable else { throw Self.newerRecord }
+        let matching = records.readable.filter { preparedHashes(in: $0.1).contains(current) }
+        let proven = matching.filter { installationProof($0.1, current: current, executable: install.executable) != nil }
+        guard proven.count <= 1 else { throw Self.newerRecord }
+        if records.opaque, proven.isEmpty {
+            // A corrupt readable record can falsely label a prepared file as
+            // its original. Verify the actual backup before reporting an
+            // already-restored result, and prefer real installation proof.
+            guard let (root, record) = records.readable.first(where: { $0.1["original_sha256"] as? String == current }),
+                  (try? verifyBackup(root: root, record: record)) != nil else { throw Self.newerRecord }
+            return ["restored": true, "already_restored": true]
+        }
+        for (root, var record) in proven.isEmpty ? records.readable : proven {
             if record["original_sha256"] as? String == current {
+                if records.opaque, (try? verifyBackup(root: root, record: record)) == nil { throw Self.newerRecord }
                 return ["restored": true, "already_restored": true]
             }
             guard preparedHashes(in: record).contains(current) else { continue }
+            let requiredIdentity = records.opaque
+                ? installationProof(record, current: current, executable: install.executable) : nil
+            if records.opaque, requiredIdentity == nil { throw Self.newerRecord }
             let original = try verifyBackup(root: root, record: record)
-            try atomicInstall(
+            _ = try atomicInstall(
                 source: original,
                 destination: install.executable,
                 expectedCurrent: current,
+                expectedIdentity: requiredIdentity,
                 originalSHA256: record["original_sha256"] as? String,
                 originalUUID: record["uuid"] as? String,
                 backupParent: backupParent,
                 presence: presence
             )
+            record.removeValue(forKey: "installedIdentity")
             record.removeValue(forKey: "previous_prepared_sha256")
             record["status"] = "restored"
-            try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
+            try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
             return [
                 "restored": true,
                 "already_restored": false,
@@ -232,7 +265,7 @@ struct Hades2Preparation {
             ]
         }
 
-        if records.newer { throw Self.newerRecord }
+        if records.opaque { throw Self.newerRecord }
         throw WorkerFailure(
             "invalid_request",
             "hades2.error.noOriginalBackup",
@@ -313,30 +346,69 @@ struct Hades2Preparation {
         return plist
     }
 
-    /// The records of this game that this version can read, newest first, and
-    /// whether there is one that it cannot.
-    private func records(in backupParent: URL, game: URL) -> (readable: [(URL, Object)], newer: Bool) {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: backupParent, includingPropertiesForKeys: nil, options: []
-        ) else { return ([], false) }
+    /// A matching signature hash is not an installation identity: signing
+    /// two originals can yield identical bytes. Record the exact file that
+    /// our own atomic install published, never infer ownership from dates.
+    private func fileIdentity(_ info: stat) -> String? {
+        guard info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return [String(info.st_dev), String(info.st_ino), String(info.st_gen), String(info.st_size),
+                String(info.st_birthtimespec.tv_sec), String(info.st_birthtimespec.tv_nsec),
+                String(info.st_ctimespec.tv_sec), String(info.st_ctimespec.tv_nsec),
+                String(info.st_mtimespec.tv_sec), String(info.st_mtimespec.tv_nsec)].joined(separator: ":")
+    }
+
+    private func fileIdentity(at url: URL) -> String? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        return fileIdentity(info)
+    }
+
+    private func fileIdentity(fd: Int32) -> String? {
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { return nil }
+        return fileIdentity(info)
+    }
+
+    private func installationProof(_ record: Object, current: String, executable: URL) -> String? {
+        guard record["prepared_sha256"] as? String == current,
+              let proof = record["installedIdentity"] as? String,
+              proof == fileIdentity(at: executable) else { return nil }
+        return proof
+    }
+
+    /// Read only records with an unambiguous v1 schema. Unreadable records
+    /// may describe this executable, so retain them and fail closed.
+    private func records(in backupParent: URL, game: URL) -> (readable: [(URL, Object)], opaque: Bool, scannable: Bool) {
+        let entries: [URL]
+        do {
+            entries = try FileManager.default.contentsOfDirectory(at: backupParent, includingPropertiesForKeys: nil)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return ([], false, true)
+        } catch {
+            return ([], true, false)
+        }
         let sorted = entries
             .filter { $0.lastPathComponent.hasPrefix("signature-") }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         var matched: [(URL, Object)] = []
-        var newer = false
+        var opaque = false
         for root in sorted {
             guard let data = try? Data(contentsOf: root.appendingPathComponent("manifest.json")),
-                  let record = try? BackendFiles.json(data)
-            else { continue }
-            let path = record["game"] as? String
-            // Records from before the field existed are version 1.
-            guard (try? BackendFiles.schemaVersion(record, missing: 1)) == 1 else {
-                newer = newer || path == nil || path == game.path
+                  (try? TrainerJSON.object(with: data, rejectTrailingCommas: true, uniqueKeys: true,
+                                           number: { _ in NSNumber(value: 0) })) != nil,
+                  let record = try? BackendFiles.json(data),
+                  let path = record["game"] as? String else {
+                opaque = true
                 continue
             }
-            if path == game.path { matched.append((root, record)) }
+            guard path == game.path else { continue }
+            guard (try? BackendFiles.schemaVersion(record, missing: 1)) == 1 else {
+                opaque = true
+                continue
+            }
+            matched.append((root, record))
         }
-        return (matched, newer)
+        return (matched, opaque, true)
     }
 
     private func preparedHashes(in record: Object) -> Set<String> {
@@ -417,6 +489,7 @@ struct Hades2Preparation {
                 diagnostic: "Prepared signature validation failed. No game files were changed."
             )
         }
+        record.removeValue(forKey: "installedIdentity")
         record["status"] = "staged"
         record["prepared_sha256"] = try sha256(of: staged)
         if let previousPreparedSHA256 {
@@ -424,7 +497,7 @@ struct Hades2Preparation {
         } else {
             record.removeValue(forKey: "previous_prepared_sha256")
         }
-        try writeJSON(record, to: root.appendingPathComponent("manifest.json"))
+        try writeRecord(&record, to: root.appendingPathComponent("manifest.json"))
         return staged
     }
 
@@ -432,11 +505,12 @@ struct Hades2Preparation {
         source: URL,
         destination: URL,
         expectedCurrent: String,
+        expectedIdentity: String? = nil,
         originalSHA256: String? = nil,
         originalUUID: String? = nil,
         backupParent: URL,
         presence: Hades2Presence
-    ) throws {
+    ) throws -> String {
         try FileManager.default.createDirectory(at: backupParent, withIntermediateDirectories: true)
         let expectedSource = try sha256(of: source)
         let verificationDir = try makeBackupDirectory(parent: backupParent, prefix: "verification")
@@ -495,6 +569,9 @@ struct Hades2Preparation {
         defer { try? handle.close() }
         try handle.synchronize()
 
+        guard fileIdentity(fd: handle.fileDescriptor) != nil else {
+            throw WorkerFailure("invalid_request", "hades2.error.stagedVerificationFailed")
+        }
         try requireStopped(presence)
         guard try sha256(of: destination) == expectedCurrent else {
             throw WorkerFailure(
@@ -503,10 +580,23 @@ struct Hades2Preparation {
                 diagnostic: "The game file changed during the operation and was not overwritten."
             )
         }
+        if let expectedIdentity, fileIdentity(at: destination) != expectedIdentity {
+            throw WorkerFailure("operation_failed", "hades2.error.installationUnverified",
+                                diagnostic: "Installed file identity changed during the operation; original backup retained.")
+        }
         guard rename(staged.path, destination.path) == 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
         }
         BackendFiles.syncDirectory(parentDir)
+        // The still-open descriptor belongs to the file just installed.
+        // Do not report success or record false proof if the path no longer
+        // identifies it. The staged record and original backup remain.
+        guard let installed = fileIdentity(fd: handle.fileDescriptor),
+              fileIdentity(at: destination) == installed else {
+            throw WorkerFailure("operation_failed", "hades2.error.installationUnverified",
+                                diagnostic: "Installed file could not be verified after replacement; original backup retained.")
+        }
+        return installed
     }
 
     private func makeBackupDirectory(parent: URL, prefix: String) throws -> URL {
@@ -524,9 +614,10 @@ struct Hades2Preparation {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
-    private func writeJSON(_ value: Object, to url: URL) throws {
+    private func writeRecord(_ record: inout Object, to url: URL) throws {
+        record["schemaVersion"] = 1
         let data = try JSONSerialization.data(
-            withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            withJSONObject: record, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         )
         try BackendFiles.write(data, to: url)
     }
