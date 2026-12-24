@@ -8,12 +8,12 @@ import SwiftUI
             exit(1)
         }
 
-        func wait(_ message: String, for predicate: () -> Bool) {
+        func wait(_ message: @autoclosure () -> String, for predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(10)
             while !predicate() && Date() < deadline {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.02))
             }
-            if !predicate() { fail(message) }
+            if !predicate() { fail(message()) }
         }
 
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -152,6 +152,9 @@ import SwiftUI
         // This window contains Values only: a same-named switch in Common Controls cannot
         // accidentally make the assertions pass. No game or live observation is required.
         enableNativeAccessibility()
+        // Mount expanded Values directly; this check inspects the six shared
+        // lock controls rather than depending on a hidden window's disclosure animation.
+        model.settings.numericControlsExpanded = true
         let metricWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1050, height: 1200),
                                     styleMask: [.titled], backing: .buffered, defer: false)
         metricWindow.isReleasedWhenClosed = false
@@ -165,12 +168,17 @@ import SwiftUI
         func metricOn(_ feature: TrainerCheatDefinition) -> Bool {
             model.featurePresentation(feature).enabled
         }
-        model.settings.numericControlsExpanded = true
+        func metricEvidence(_ feature: TrainerCheatDefinition) -> String {
+            let state = model.featurePresentation(feature)
+            let nodes = nativeAccessibilityControls(metricHost).filter { $0.identifier == "deadcells.lock." + feature.id }
+            let controls = nodes.map { "\($0.role ?? "unknown") enabled=\($0.enabled) frame=\($0.frame)" }
+            return "expanded=\(model.settings.numericControlsExpanded), desired=\(state.enabled), interactive=\(state.isInteractive), nodes=\(controls)"
+        }
         for lang in [TrainerPresentationLanguage.en, .zhCN] {
             localization.language = lang
             for feature in [DeadCellsCheats.infiniteHealth, DeadCellsCheats.infiniteCells, DeadCellsCheats.infiniteGold,
                             DeadCellsCheats.infiniteFlasks, DeadCellsCheats.noMalaise, DeadCellsCheats.freezeTimer] {
-                wait("Values shows the shared effect, not an inert fixed lock: " + feature.id) {
+                wait("Values shows the shared effect, not an inert fixed lock: " + feature.id + " · " + metricEvidence(feature)) {
                     metricToggle(feature)?.enabled == true && metricOn(feature) == false
                 }
             }

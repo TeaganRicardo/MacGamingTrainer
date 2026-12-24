@@ -82,20 +82,16 @@ import AppKit
         print("Dead Cells Save refresh: draft preserved, retired page ignored, replacement slot owns the shared field")
 
         // Invoke the actual module action with the fake peer only. No target monitor
-        // or live/game worker is constructed. The distinct module title also verifies
-        // that the mounted view resolves the Dead Cells title key, not the Core one.
+        // or live/game worker is constructed. The shared Save Editor title belongs to Core.
         NSApplication.shared.setActivationPolicy(.accessory)
         enableNativeAccessibility()
         try mark("module-options")
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.language = .en
-        let titleKey = "host.saveEditor.title"
-        let moduleTitle = DeadCellsGameModule.presentationText(key: titleKey, arguments: [], language: .en)
-        precondition(moduleTitle != titleKey)
-        let expectedTitle = "Fixture " + moduleTitle
+        let expectedTitle = localization.localized("host.saveEditor.title")
+        precondition(expectedTitle == "Save Editor")
         precondition(localization.registerModulePresentation(prefix: DeadCellsGameModule.presentationKeyPrefix) { key, args, language in
-            let translated = DeadCellsGameModule.presentationText(key: key, arguments: args, language: language)
-            return key == titleKey ? "Fixture " + translated : translated
+            DeadCellsGameModule.presentationText(key: key, arguments: args, language: language)
         })
         let services = TrainerModuleServices(
             descriptor: descriptor, session: session, logSink: TrainerLogSink(url: marker("module.log")),

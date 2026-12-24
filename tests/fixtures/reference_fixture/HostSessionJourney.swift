@@ -955,7 +955,7 @@ let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
         searchLocalization.language = language
         let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
         let key = ReferenceFixtureCheats.gold.label.rawKey
-        let query = searchLocalization.string(key, language: alternate) + " " + searchLocalization.string("referenceFixture.section.values")
+        let query = searchLocalization.string(key, language: alternate) + " " + searchLocalization.string("host.section.values")
         guard let gold = catalog.search(query, searchLocalization).first(where: { $0.id == "referenceFixture.search.gold" }),
               gold.title == searchLocalization.string(key), !gold.isAvailable, gold.canNavigate,
               gold.unavailableReason == model.goldUnavailableReason.map({ searchLocalization.string($0) }),

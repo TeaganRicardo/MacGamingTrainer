@@ -114,7 +114,6 @@ struct DeadCellsEquipmentSection: View {
     ) -> some View {
         let generation = model.runGeneration
         let reason = model.equipmentUnavailableReason(command, item: item)
-        let title = function.label.resolve(using: localization)
         let help = reason.map { localization.string($0) } ?? function.help?.resolve(using: localization) ?? ""
         return TrainerCheatOneShotRow(definition: function, tint: reason == nil ? theme.accent : theme.inactive) {
             EmptyView()

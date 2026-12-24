@@ -126,6 +126,6 @@ extension HadesModel {
         }
     }
     var connectionDetailText: TrainerTextToken {
-        TrainerConnectionStatus.detail(.build, value: version, pid: pid)
+        TrainerConnectionStatus.detail(.build, value: version, pid: pid.map(Int.init))
     }
 }

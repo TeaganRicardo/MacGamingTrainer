@@ -506,8 +506,32 @@ enum Hades2SaveEditorUI {
             || unrelatedDraftField.stringValue != "3.5" {
             fail("Unrelated invalid draft was not retained before per-item removal")
         }
-        let nectarCorrection = "Nectar: " + localization.string("hades2.saveEditor.invalidDraft")
-        if namedNativeControl(window.contentView!, role: "AXStaticText", name: nectarCorrection) == nil {
+        let nectarID = "resource:GiftPoints"
+        func correctionVisible(for entryID: String) -> Bool {
+            guard model.editFailures[entryID]?.key == "hades2.saveEditor.invalidDraft",
+                  let root = window.contentView else { return false }
+            let resourceFields = fields(root).filter {
+                $0.accessibilityIdentifier()?.hasPrefix("hades2.saveEditor.field.resource:") == true
+            }
+            guard let owner = resourceFields.first(where: {
+                $0.accessibilityIdentifier() == "hades2.saveEditor.field." + entryID
+            }), owner.stringValue == "3.5" else { return false }
+            let frame = window.convertToScreen(owner.convert(owner.bounds, to: nil))
+            let nextRowTop = resourceFields.filter { $0 !== owner }
+                .map { window.convertToScreen($0.convert($0.bounds, to: nil)).maxY }
+                .filter { $0 <= frame.minY }.max()
+            let correction = localization.string("hades2.saveEditor.invalidDraft")
+            // The plain warning Text is rendered below its owner, before the
+            // next resource input. Do not depend on the retired synthesized
+            // "field name: warning" accessibility label, or accidentally accept
+            // the identical warning belonging to another resource.
+            return nativeAccessibilityControls(root).contains { node in
+                node.role == "AXStaticText" && node.text == correction && !node.frame.isEmpty
+                    && node.frame.maxY <= frame.minY + 1
+                    && (nextRowTop.map { lower in node.frame.minY >= lower - 1 } ?? true)
+            }
+        }
+        if !correctionVisible(for: nectarID) {
             let observed = nativeAccessibilityControls(window.contentView!).filter {
                 $0.text?.contains("Nectar") == true || $0.text?.contains("valid") == true
             }.map { "\($0.role ?? "nil"): \($0.text ?? "nil")" }
@@ -534,7 +558,7 @@ enum Hades2SaveEditorUI {
             commands(at: commandLog).last?["command"] as? String != "save_editor_stage" {
             fail("Direct Save result editing did not stage on blur")
         }
-        if namedNativeControl(window.contentView!, role: "AXStaticText", name: nectarCorrection) == nil {
+        if !correctionVisible(for: nectarID) {
             fail("An unrelated successful Save edit cleared the retained invalid draft's correction feedback")
         }
 
@@ -705,7 +729,7 @@ enum Hades2SaveEditorUI {
         if inlineField("3.5") == nil {
             fail("Removing the last staged action discarded an unrelated invalid field draft")
         }
-        if namedNativeControl(window.contentView!, role: "AXStaticText", name: nectarCorrection) == nil {
+        if !correctionVisible(for: nectarID) {
             fail("Removing an unrelated action cleared the invalid draft's correction feedback")
         }
 
@@ -810,7 +834,7 @@ enum Hades2SaveEditorUI {
         pumpUntil(nativeEvents: true) {
             !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil
                 && inlineField("3.5")?.window === window
-                && namedNativeControl(window.contentView!, role: "AXStaticText", name: nectarCorrection) != nil
+                && correctionVisible(for: nectarID) && correctionVisible(for: "resource:MetaCurrency")
                 && fields(window.contentView!).contains(where: {
                     $0.isEditable && $0.isEnabled && $0.accessibilityIdentifier() == "hades2.saveEditor.field.resource:MetaCurrency" && $0.stringValue == "3.5"
                 })
@@ -822,10 +846,10 @@ enum Hades2SaveEditorUI {
             fail("successful Apply did not reload the installed page")
         }
         if inlineField("3.5") == nil
-            || namedNativeControl(window.contentView!, role: "AXStaticText", name: nectarCorrection) == nil {
+            || !correctionVisible(for: nectarID) {
             fail("Applying unrelated acknowledged changes discarded an invalid Save draft or its correction feedback")
         }
-        if model.editFailures["resource:MetaCurrency"]?.key != "hades2.saveEditor.invalidDraft"
+        if !correctionVisible(for: "resource:MetaCurrency")
             || !fields(window.contentView!).contains(where: {
                 $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field.resource:MetaCurrency" && $0.stringValue == "3.5"
             }) {
