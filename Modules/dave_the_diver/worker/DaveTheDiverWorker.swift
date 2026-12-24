@@ -49,6 +49,7 @@ final class DaveTheDiverWorker: WorkerAdapter {
                     var report = payload
                     report.removeValue(forKey: "pid")
                     report["checks"] = checks
+                    WorkerDiagnosticsIdentity().add(to: &report)
                     payload["diagnostics"] = report
                 } else {
                     payload["saveSources"] = checks

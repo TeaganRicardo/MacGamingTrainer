@@ -78,7 +78,7 @@ final class DeadCellsWorker: WorkerAdapter {
         struct Body: Codable {
             let connected: Bool
             let desired: BackendFields
-            let diagnostics: BackendDiagnosticReport<DetachedStatus>
+            let diagnostics: IdentifiedWorkerDiagnosticReport<DetachedStatus>
         }
 
         let reply: WorkerReply
@@ -104,7 +104,7 @@ final class DeadCellsWorker: WorkerAdapter {
             }
             let observation = try status(outer)
             let body = Body(connected: observation.connected, desired: observation.desired,
-                            diagnostics: BackendDiagnosticReport(checks: checks, state: try status(state)))
+                            diagnostics: IdentifiedWorkerDiagnosticReport(checks: checks, state: try status(state), identity: identity))
             return try TypedWorkerReply(body: body, target: BackendTargetScope(evidence: reply.target)).encode(id: id, identity: identity)
         }
     }

@@ -542,6 +542,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         if command == "hello":
             payload.update(game=manifest.public_metadata(), hostProtocolVersion=HOST_PROTOCOL_VERSION,
                            backendVersion=product_version(ROOT / "Info.plist"))
+        elif command == "diagnostics":
+            # The historical report body is kept intact; the Worker now adds its
+            # own version and identity from the same configuration as hello.
+            identity = {key: expected[key] for key in ("gameID", "protocolVersion", "moduleProtocolVersion")}
+            identity["backendVersion"] = product_version(ROOT / "Info.plist")
+            report = actual["result"]["diagnostics"]
+            assert {key: report.get(key) for key in identity} == identity, report
+            payload["diagnostics"].update(identity)
         if "desiredChanges" in payload:
             previous_desired = {**previous_desired, **payload.pop("desiredChanges")}
             payload["desired"] = previous_desired
