@@ -1,5 +1,5 @@
 # mgt-test: both
-"""Which retained receipts settle a lost Hades worker's room command, and its journal format."""
+"""Which lost Hades room commands a later worker may settle, and the journal that says so."""
 
 import json
 from pathlib import Path
@@ -34,17 +34,9 @@ PROVEN = {
     "reward in a room": receipt("spawn_reward"),
     "reward in the House": receipt("spawn_reward", "house"),
     "reward in the Courtyard": receipt("spawn_reward", "courtyard"),
-    "object": receipt("generate_chamber_object", world=OBJECTS),
     "fishing point": receipt("generate_fishing", world=EXISTING_FISH),
     "Chaos gate": receipt("generate_chaos_gate", world=EXISTING_GATE),
-    "occurrence": receipt("apply_world_occurrence", world=OCCURRENCE),
     "cancelled occurrence": receipt("cancel_world_occurrence"),
-    "exit": receipt("apply_world_exit", world=dict(doors=[DOOR])),
-    "boon shown by its run progress": receipt(
-        "apply_world_exit", world=dict(doors=[dict(DOOR, reward="AthenaUpgradeRunProgress")])),
-    "exit reserved for another room": receipt(
-        "apply_world_exit", world=dict(doors=[dict(DOOR, roomKind="shop", reward="Shop")])),
-    "cancelled exit": receipt("cancel_world_exit", world=dict(doors=[dict(doorToken="door-1", reward="Shop")])),
 }
 UNPROVEN = {
     "another request": receipt("spawn_reward", request_id="other"),
@@ -53,20 +45,30 @@ UNPROVEN = {
     "Hero not ready": dict(method="spawn_reward", receipt=dict(
         __mgtReceipt=dict(id="lost", method="spawn_reward"),
         result=dict(scene="run", heroReady=False, heroId="", status="waiting", world=dict(roomId="A")))),
-    "object in a hub": receipt("generate_chamber_object", "house"),
-    "no object placed": receipt("generate_chamber_object", world=dict(
-        objects=["well", "trove"], objectReasons={"purge": "hades.error.chamberObjectPlacement"})),
-    "facility missing": receipt("generate_chamber_object", world=dict(
-        objects=[], objectReasons={"trove": "hades.error.chamberObjectExists"})),
+    # The worker that sent these compares them with the player's choice or with the
+    # doors before it. Their receipts alone cannot show that, so none is accepted,
+    # even under a key that an earlier version journaled.
+    "a facility, not which was asked for": receipt("generate_chamber_object", world=OBJECTS),
+    "an occurrence, not which was asked for": receipt("apply_world_occurrence", world=OCCURRENCE),
+    "an exit, not which was asked for": receipt("apply_world_exit", world=dict(doors=[DOOR])),
+    "an exit that is still reserved": receipt("cancel_world_exit", world=dict(doors=[DOOR])),
+    "an exit, not what it was before": receipt("cancel_world_exit", world=dict(doors=[dict(doorToken="door-1", reward="Shop")])),
     "no fishing point": receipt("generate_fishing", world=dict(canFish=False, fishingReason="blocked")),
     "fishing still possible": receipt("generate_fishing", world=dict(canFish=True, fishingReason="existing")),
-    "another request's occurrence": receipt("apply_world_occurrence", world=dict(
-        occurrence=dict(target="Story", leaseToken="occurrence:other"))),
     "occurrence still reserved": receipt("cancel_world_occurrence", world=OCCURRENCE),
-    "another request's exit": receipt("apply_world_exit", world=dict(
-        doors=[dict(DOOR, activeLease=dict(DOOR["activeLease"], leaseToken="exit:other"))])),
-    "reward not shown": receipt("apply_world_exit", world=dict(doors=[dict(DOOR, reward="ZeusUpgrade")])),
-    "ambiguous doors": receipt("cancel_world_exit", world=dict(doors=[DOOR, DOOR])),
+}
+# Each room command, with a room that offers it.
+COMBAT = dict(kind="roomCategory", id="combat", enabled=True, acceptsReward=True)
+REQUESTS = {
+    "spawn_reward": (dict(reward="GemDrop"), {}),
+    "generate_fishing": ({}, dict(canFish=True)),
+    "generate_chaos_gate": ({}, dict(canChaos=True)),
+    "generate_chamber_object": (dict(object="well"), dict(objects=["trove", "well", "purge"], objectReasons={})),
+    "apply_world_occurrence": (dict(targetID="Story"), dict(occurrenceTargets=[dict(id="Story")])),
+    "cancel_world_occurrence": (dict(leaseToken="occurrence:lost"), OCCURRENCE),
+    "apply_world_exit": (dict(doorToken="door-1", room="combat"),
+                         dict(doors=[dict(doorToken="door-1", roomKind="shop", reward="Shop", targets=[COMBAT])])),
+    "cancel_world_exit": (dict(doorToken="door-1", leaseToken="exit:lost"), dict(doors=[DOOR])),
 }
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades-reconnect-") as tmp:
@@ -83,9 +85,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-reconnect-") as tmp:
         ROOT / "tests/fixtures/swift/JournalFormatContract.swift", MODULE / "tests/fixtures/ReconnectRecovery.swift",
         "-o", binary,
     ], check=True, timeout=90)
-    (root / "cases.json").write_text(json.dumps(PROVEN | UNPROVEN))
-    records = json.loads(subprocess.run([binary, root], check=True, capture_output=True, timeout=30).stdout)
+    (root / "catalog.json").write_text(json.dumps(dict(entries=[], traitNames={}, traitDescriptions={})))
+    (root / "resource_catalog.json").write_text("[]")
+    (root / "world_catalog.json").write_text(json.dumps(dict(
+        rewards={"GemDrop": {}}, rewardOrder=["GemDrop"], terms={}, descriptions={})))
+    (root / "cases.json").write_text(json.dumps(dict(receipts=PROVEN | UNPROVEN, requests={
+        method: dict(params=dict(params, target=dict(heroId="first"), roomId="A"),
+                     state=receipt("status", world=world)["receipt"]["result"])
+        for method, (params, world) in REQUESTS.items()})))
+    result = json.loads(subprocess.run([binary, root], check=True, capture_output=True, timeout=30).stdout)
+    records = result["proven"]
     for name, case in PROVEN.items():
         assert records[name] == dict(method=case["method"], requestId="lost", connected=True, heroId="first"), name
     assert {name for name, record in records.items() if record is None} == set(UNPROVEN), records
+    assert result["keyed"] == {method: method in {case["method"] for case in PROVEN.values()} for method in REQUESTS}
+    assert result["refused"] == {"unknown": ["outcome_unknown", "hades.error.outcomeUnknown", True],
+                                 "confirmed": ["restart_required", "hades.error.commandResultConnectionLost", False]}
 print("hades_reconnect_recovery_ok")

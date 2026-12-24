@@ -79,7 +79,10 @@ enum ConnectedLocks {
                 precondition(!connection.ready && connection.observed == nil)
                 let fresh = RuntimeRecoveryJournal(path: file, codec: JournalFormat.singleRequest(version: 2))
                 do { try connect(HadesColdConnect(journal: fresh)); fatalError("replayed unresolved settings") }
-                catch let error as WorkerFailure { precondition(error.code == "restart_required") }
+                catch let error as WorkerFailure {
+                    let unknown = try fresh.read()!.requests[0].outcome == .unknown
+                    precondition(error.code == (unknown ? "outcome_unknown" : "restart_required") && error.earlierAction == unknown)
+                }
                 let still = try Data(contentsOf: file)
                 precondition(still == outstanding)
             }

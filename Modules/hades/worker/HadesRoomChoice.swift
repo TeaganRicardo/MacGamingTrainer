@@ -3,9 +3,17 @@ import Foundation
 
 /// What a room command's status shows once the command has run. The worker
 /// that sent it checks its reply here, and a later worker checks the receipt a
-/// lost one left. Neither may accept less than the status can show.
+/// lost one left. The later one may never accept less than the first would.
 enum HadesRoomEffect {
     typealias World = [String: Any]
+
+    /// The commands a later worker can check as strictly as the one that sent
+    /// them. The others are checked against the choice the player made or the
+    /// doors before it. The journal keeps neither, so a lost one stays unknown.
+    static let provable: Set<SelectedWorkerCommand> = [
+        .spawnReward, .generateFishing, .generateChaosGate, .cancelWorldOccurrence,
+    ]
+
     static let objects: Set<String> = ["trove", "well", "purge"]
     static let existingObject = "hades.error.chamberObjectExists"
 
@@ -59,23 +67,18 @@ enum HadesRoomEffect {
 extension HadesColdConnect {
     /// The record to journal for a lost worker's room command, or nil when its
     /// receipt does not show the command's effect. The row does not say which
-    /// Hero, room or choice the worker sent, so those cannot be compared. The
-    /// resident checked them before it changed anything.
+    /// Hero or room the worker sent, so those cannot be compared. The resident
+    /// checked them in the same call, before it changed anything.
     static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String, pid: Int32) -> [String: Any]? {
-        guard let action = SelectedWorkerCommand(rawValue: method),
+        guard let action = SelectedWorkerCommand(rawValue: method), HadesRoomEffect.provable.contains(action),
               let state = try? Observation(bytes, id: requestID, read: .command(method), pid: pid),
               state.ready else { return nil }
         let shown: Bool
         if let world = HadesRoomEffect.room(state)?.world {
             switch action {
             case .spawnReward: shown = true
-            case .generateChamberObject:
-                shown = HadesRoomEffect.objectReasons(world)?.values.contains(HadesRoomEffect.existingObject) == true
             case .generateFishing, .generateChaosGate: shown = HadesRoomEffect.generated(action, world)
-            case .applyWorldOccurrence: shown = HadesRoomEffect.occurrence(world, requestID: requestID) != nil
             case .cancelWorldOccurrence: shown = world["occurrence"] == nil
-            case .applyWorldExit: shown = HadesExitChoice.applied(world, requestID: requestID)
-            case .cancelWorldExit: shown = HadesExitChoice.readable(world)
             default: shown = false
             }
         } else {
@@ -107,6 +110,7 @@ extension HadesColdConnect {
         guard let id = WorkerRouter.validID(requestID) else {
             throw WorkerFailure("invalid_value", "hades.error.invalidValue")
         }
+        let nextReceiptKey = HadesRoomEffect.provable.contains(action) ? nextReceiptKey : nil
         var values: [String: Any] = ["target": ["heroId": hero], "requestId": id]
         if action == .spawnReward {
             guard let reward = params["reward"] as? String, catalog.rewardIDs.contains(Data(reward.utf8)) else {

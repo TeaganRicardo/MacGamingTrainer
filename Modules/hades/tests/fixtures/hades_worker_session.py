@@ -148,13 +148,25 @@ def check_worker_session(root, launcher, invoke, steam_id):
             else:
                 assert observed["status"] == "disconnected" and observed["recovery"] is None
         if changed:
-            assert rows[4]["error"]["code"] == "restart_required"
+            assert rows[4]["error"]["code"] == "outcome_unknown" and rows[4]["error"]["earlierAction"], rows[4]
             assert marker.read_bytes() == marker.with_suffix(".json.next").read_bytes()
         else:
             assert not marker.exists()
         assert (other / "trace").read_text().splitlines() == [
             "ping", "bootstrap", "ping", "configure", "ack", "status", "ack", "close",
         ]
+
+    # An edit on a live session is refused the same way, before it is saved.
+    other = root / "replaced-edit"
+    other.mkdir()
+    shutil.copy2(home / "Child", other / "Child")
+    data = other / "Library/Application Support/MacGamingTrainer/hades"
+    rows = invoke(other, launcher, [dict(id="connect", command="connect"), dict(id="ready", command="status"),
+                                    dict(batch[9], id="changed-receipt")],
+                  worker=worker, replace_journal=data / "runtime-request.json")["replies"]
+    assert rows[1]["result"]["heroReady"], rows[1]
+    assert rows[2]["error"]["code"] == "outcome_unknown" and rows[2]["error"]["earlierAction"], rows[2]
+    assert not (data / "preferences.json").exists()
 
     # A new lease can supersede a confirmed status before the ACK returns.
     # Same lifetime and method are not enough to identify the receipt.
@@ -166,8 +178,9 @@ def check_worker_session(root, launcher, invoke, steam_id):
         ("connect", "disconnect", "connect", "status", "connect"))]
     rows = invoke(other, launcher, batch, worker=worker)["replies"]
     assert rows[0]["result"]["connected"] and not rows[1]["result"]["connected"]
-    for index in (2, 4):
-        assert not rows[index]["ok"] and rows[index]["error"]["code"] == "restart_required", rows[index]
+    for index, code in ((2, "restart_required"), (4, "outcome_unknown")):
+        assert not rows[index]["ok"] and rows[index]["error"]["code"] == code, rows[index]
+        assert rows[index]["error"].get("earlierAction", False) == (index == 4), rows[index]
         assert not rows[index]["state"]["connected"] and not rows[index]["state"]["heroReady"]
     assert rows[3]["result"]["status"] == "restart_required" and rows[3]["result"]["recovery"]["outcome"] == "unknown"
     assert marker.read_bytes() == marker.with_suffix(".json.next").read_bytes()

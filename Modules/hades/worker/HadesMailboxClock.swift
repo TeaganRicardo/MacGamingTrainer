@@ -34,7 +34,7 @@ final class HadesMailboxClock {
             guard !peer.tainted else { throw MailboxFailure.restartRequired }
         } catch { throw Self.transportFailure(error) }
         do { try journal.prepare(lifetime) }
-        catch { throw Self.recoveryFailure(error) }
+        catch { throw HadesColdConnect.refusal(error, by: journal, for: lifetime) }
         do { box = try CommandMailbox(endpoint) }
         catch { throw Self.transportFailure(error) }
     }
@@ -52,17 +52,6 @@ final class HadesMailboxClock {
     static func currentSpeed(on lease: CommandMailbox, endpoint: MailboxEndpoint, lifetime: ProcessLifetime,
                              journal: RuntimeRecoveryJournal) throws -> Double {
         try HadesMailboxClock(borrowing: lease, endpoint: endpoint, lifetime: lifetime, journal: journal).currentSpeed()
-    }
-
-    private static func recoveryFailure(_ error: Error) -> WorkerFailure {
-        switch error {
-        case RecoveryFailure.confirmed:
-            return WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
-        case RecoveryFailure.lifetime, RecoveryFailure.unknown:
-            return WorkerFailure("restart_required", "hades.error.restartRequired")
-        default:
-            return WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error))
-        }
     }
 
     /// Core wraps lost mutating receipts as .unknown. Bare socket failures
@@ -157,7 +146,7 @@ final class HadesMailboxClock {
     private func perform(_ operation: Operation, method: String, value: Float = 1) throws -> Double {
         let pending: RecoveryRequest
         do { pending = try journal.begin(lifetime, method: method) }
-        catch { throw Self.recoveryFailure(error) }
+        catch { throw HadesColdConnect.refusal(error, by: journal, for: lifetime) }
         let payload = operation == .set ? withUnsafeBytes(of: value) { Data($0) } : Data()
         func send() throws -> (MailboxReply, MailboxTicket?) {
             try box.control(.init(operation.rawValue, payload: payload), mutating: operation != .current) {
