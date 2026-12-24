@@ -95,6 +95,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             ROOT / "tests/fixtures/swift/HostPageJourney.swift",
+            ROOT / "tests/fixtures/swift/ChangeableGameSetJourney.swift",
             harness_swift,
         ],
         output=executable,
@@ -128,6 +129,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
             "native.trainer_text_field_lifecycle",
             "trainer_text_field_lifecycle_ok",
             "text-field.complete",
+        ),
+        (
+            "game-set",
+            [str(executable), "game-set", FixtureWorker(PYTHON), str(worker_py)],
+            "native.changeable_game_set",
+            "changeable_game_set_ok",
+            "game-set.complete",
         ),
     ):
         case_dir = temp / f"run-{name}"

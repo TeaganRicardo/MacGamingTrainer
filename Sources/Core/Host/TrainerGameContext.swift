@@ -442,6 +442,35 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         registeredStores.add(localization)
     }
 
+    /// Whether an unknown outcome still locks the running game against writes.
+    var runningTargetNeedsRestart: Bool {
+        targetMonitor.refresh()
+        return backendStatus.requiresTargetRestart && services.targetObservation.isRunning
+    }
+
+    var restartLock: TrainerRestartLock? {
+        backendStatus.requiresTargetRestart ? TrainerRestartLock(process: lastKnownTargetProcessIdentifier) : nil
+    }
+
+    /// Continue the lock of the context that controlled this game before, unless
+    /// the game has restarted since. The usual lifetime evidence releases it.
+    func inherit(_ lock: TrainerRestartLock) {
+        if let current = lastKnownTargetProcessIdentifier, current != lock.process { return }
+        lastKnownTargetProcessIdentifier = lock.process
+        session.requireTargetRestart()
+    }
+
+    /// Give up what the game's next version needs, once this one has stopped.
+    /// A closing view can hold this context a little longer.
+    func release(_ localization: TrainerLocalizationStore) {
+        subscriptions.removeAll()
+        session.releaseTargetOwnership()
+        services.logSink.flush()
+        guard registeredStores.contains(localization) else { return }
+        registeredStores.remove(localization)
+        localization.unregisterModulePresentation(prefix: Module.presentationKeyPrefix)
+    }
+
     /// An `@Observable` model never publishes `objectWillChange`. Track only
     /// the `TrainerHostModel` requirements, so state that only the module page
     /// shows never reaches the Host, and a host-state change reconciles as a
@@ -495,6 +524,10 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         // Already-admitted replies still settle during quit. Keep validating
         // their observations without scheduling any new lifecycle work.
         guard !terminationRequested else {
+            // A lock that is already held belongs to the process before this one.
+            if !backendStatus.requiresTargetRestart, let pid = observed.processIdentifier {
+                lastKnownTargetProcessIdentifier = pid
+            }
             session.invalidateTargetObservation()
             return
         }
@@ -603,10 +636,19 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     }
 }
 
+/// The unknown-outcome lock of a context that has left, with the last game
+/// process it had seen when the lock began.
+struct TrainerRestartLock {
+    let process: pid_t?
+}
+
 @MainActor
 package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     package nonisolated let descriptor: GameModuleDescriptor
     package nonisolated var id: String { descriptor.id }
+    /// Empty for a module built into the App.
+    package let moduleVersion: String
+    fileprivate let presentationKeyPrefix: String
     let content: AnyView
     private let sidebarCard: (Bool, @escaping () -> Void) -> AnyView
     private let setPageVisible: (Bool) -> Void
@@ -622,10 +664,17 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     fileprivate let replaceWorker: @MainActor (Bool) async throws -> Void
     #endif
     private let startBackend: () -> Void
+    fileprivate let workerIsStarted: () -> Bool
+    fileprivate let runningTargetNeedsRestart: () -> Bool
+    fileprivate let restartLock: () -> TrainerRestartLock?
+    fileprivate let inherit: (TrainerRestartLock) -> Void
+    fileprivate let release: (TrainerLocalizationStore) -> Void
     private var subscription: AnyCancellable?
 
-    package init<Module>(_ context: TrainerGameContext<Module>) {
+    package init<Module>(_ context: TrainerGameContext<Module>, version: String = "") {
         descriptor = Module.descriptor
+        moduleVersion = version
+        presentationKeyPrefix = Module.presentationKeyPrefix
         storage = context
         content = AnyView(TrainerHostView(context: context))
         sidebarCard = { selected, onSelect in
@@ -644,6 +693,11 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
         suspendInteraction = context.beginTermination
         registerPresentationResolver = context.registerPresentation
         startBackend = context.startBackendIfNeeded
+        workerIsStarted = { context.session.isStarted }
+        runningTargetNeedsRestart = { context.runningTargetNeedsRestart }
+        restartLock = { context.restartLock }
+        inherit = context.inherit
+        release = context.release
         #if MGT_DEVELOPMENT_WORKER
         replaceWorker = { rollback in
             // Quit may be waiting for a build that failed before any status change.
@@ -689,9 +743,41 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     }
 }
 
+/// One version of a game's module to add while the App runs. Its identity is
+/// checked before `makeContext` runs, because a new context can start its worker.
+@MainActor
+package struct TrainerModuleVersion {
+    let id: String
+    let version: String
+    let presentationKeyPrefix: String
+    let makeContext: () -> AnyTrainerGameContext
+
+    package init<Module>(_ version: String, makeContext: @escaping @MainActor () -> TrainerGameContext<Module>) {
+        id = Module.descriptor.id
+        self.version = version
+        presentationKeyPrefix = Module.presentationKeyPrefix
+        self.makeContext = { AnyTrainerGameContext(makeContext(), version: version) }
+    }
+}
+
+/// Why the set of games did not change. Every game keeps working, and the
+/// caller can try again when the reason is gone.
+package enum TrainerGameChangeRefusal: Equatable {
+    case quitting, anotherChangeRunning, alreadyInstalled, notInstalled
+    /// Malformed, or overlaps the keys of the Host or another game.
+    case presentationPrefix
+    case connected
+    /// A request, save operation or tool window is still working.
+    case busy
+    /// An unknown outcome locks the running game until it restarts.
+    case targetRestartRequired
+    /// The player kept a tool window that has unsaved work.
+    case toolWindowKept
+}
+
 @MainActor
 package final class TrainerApplicationCoordinator: ObservableObject {
-    let contexts: [AnyTrainerGameContext]
+    @Published package private(set) var contexts: [AnyTrainerGameContext]
     @Published package var selectedGameID: String? {
         didSet {
             // Cancel pending navigation synchronously, before SwiftUI updates
@@ -707,9 +793,17 @@ package final class TrainerApplicationCoordinator: ObservableObject {
     /// page the player returns to keeps its drafts. Selection also starts the
     /// game's worker, so launch starts one for the selected game.
     @Published package private(set) var mountedGameIDs: Set<String>
-    private var subscriptions: Set<AnyCancellable> = []
+    private let localization: TrainerLocalizationStore
+    private var subscriptions: [String: AnyCancellable] = [:]
     @Published package private(set) var terminationRequested = false
     private var approvingTermination = false
+    /// The game that is shutting down to be replaced or removed.
+    @Published private(set) var stoppingGameID: String?
+    private var changingGames = false
+    private var quitAfterChange: (() -> Void)?
+    private var restartLocks: [String: TrainerRestartLock] = [:]
+    /// Every game on quit, or the one being replaced or removed.
+    private var stoppingContexts: [AnyTrainerGameContext] = []
     private var terminationCompletion: (() -> Void)?
     private var nextTerminationIndex = 0
     private var finalizingContext = false
@@ -717,21 +811,116 @@ package final class TrainerApplicationCoordinator: ObservableObject {
 
     package init(contexts: [AnyTrainerGameContext], localization: TrainerLocalizationStore) {
         self.contexts = contexts
+        self.localization = localization
         contexts.forEach { $0.registerPresentation(localization) }
         selectedGameID = contexts.first?.id
         mountedGameIDs = Set(contexts.prefix(1).map(\.id))
         contexts.forEach { $0.pageVisibilityChanged($0.id == selectedGameID) }
         contexts.first?.startBackendIfNeeded()
         GlobalHotkeys.selectGame(selectedGameID)
-        for context in contexts {
-            context.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
-                self?.objectWillChange.send()
-                self?.attemptTermination()
-            }.store(in: &subscriptions)
+        contexts.forEach(observe)
+    }
+
+    private func observe(_ context: AnyTrainerGameContext) {
+        subscriptions[context.id] = context.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.objectWillChange.send()
+            self?.attemptTermination()
         }
     }
 
-    package func context(id: String?) -> AnyTrainerGameContext? { contexts.first { $0.id == id } }
+    /// A game that is shutting down takes no new work.
+    package func context(id: String?) -> AnyTrainerGameContext? {
+        contexts.first { $0.id == id && $0.id != stoppingGameID }
+    }
+
+    package func addGame(_ game: TrainerModuleVersion) -> TrainerGameChangeRefusal? {
+        if let refusal = changeRefusal { return refusal }
+        guard !contexts.contains(where: { $0.id == game.id }) else { return .alreadyInstalled }
+        guard canPresent(game) else { return .presentationPrefix }
+        contexts.append(open(game))
+        selectedGameID = selectedGameID ?? game.id
+        return nil
+    }
+
+    /// Stop the installed version as quitting would, then open the new one in its place.
+    package func replaceGame(with game: TrainerModuleVersion, completion: @escaping (TrainerGameChangeRefusal?) -> Void) {
+        changeGame(game.id, to: game, completion: completion)
+    }
+
+    package func removeGame(id: String, completion: @escaping (TrainerGameChangeRefusal?) -> Void) {
+        changeGame(id, to: nil, completion: completion)
+    }
+
+    private var changeRefusal: TrainerGameChangeRefusal? {
+        if approvingTermination || terminationRequested || quitAfterChange != nil { return .quitting }
+        return changingGames ? .anotherChangeRunning : nil
+    }
+
+    private func canPresent(_ game: TrainerModuleVersion, replacing old: AnyTrainerGameContext? = nil) -> Bool {
+        game.presentationKeyPrefix.isEmpty || localization.canRegisterModulePresentation(
+            prefix: game.presentationKeyPrefix, replacing: old?.presentationKeyPrefix ?? "")
+    }
+
+    private func open(_ game: TrainerModuleVersion) -> AnyTrainerGameContext {
+        let context = game.makeContext()
+        // Before the new worker's greeting, so before any request can reach the game.
+        if let lock = restartLocks.removeValue(forKey: game.id) { context.inherit(lock) }
+        context.registerPresentation(localization)
+        observe(context)
+        return context
+    }
+
+    private func changeGame(_ id: String, to game: TrainerModuleVersion?,
+                            completion: @escaping (TrainerGameChangeRefusal?) -> Void) {
+        if let refusal = changeRefusal { completion(refusal); return }
+        guard let old = contexts.first(where: { $0.id == id }) else { completion(.notInstalled); return }
+        if let game {
+            guard game.version != old.moduleVersion else { completion(.alreadyInstalled); return }
+            guard canPresent(game, replacing: old) else { completion(.presentationPrefix); return }
+        }
+        func stopRefusal() -> TrainerGameChangeRefusal? {
+            if old.runningTargetNeedsRestart() { return .targetRestartRequired }
+            if old.connected { return .connected }
+            return old.canTerminate ? nil : .busy
+        }
+        if let refusal = stopRefusal() { completion(refusal); return }
+        changingGames = true
+        func finish(_ refusal: TrainerGameChangeRefusal?) {
+            changingGames = false
+            let quit = quitAfterChange
+            quitAfterChange = nil
+            completion(refusal)
+            quit?()
+        }
+        approveClosingToolWindows(of: [old]) { [self] approved in
+            // The game stayed usable while a window asked the player.
+            if let refusal = approved ? stopRefusal() : .toolWindowKept { finish(refusal); return }
+            stoppingGameID = id
+            GlobalHotkeys.retire(gameID: id)
+            stop([old]) { [self] in
+                install(game, inPlaceOf: old)
+                finish(nil)
+            }
+        }
+    }
+
+    private func install(_ game: TrainerModuleVersion?, inPlaceOf old: AnyTrainerGameContext) {
+        // Its own shutdown requests can also end with an unknown outcome.
+        restartLocks[old.id] = old.restartLock()
+        subscriptions[old.id] = nil
+        old.release(localization)
+        let index = contexts.firstIndex { $0 === old }!
+        var games = contexts
+        games.remove(at: index)
+        if let game { games.insert(open(game), at: index) }
+        contexts = games
+        mountedGameIDs.remove(old.id)
+        stoppingGameID = nil
+        // The next game in the sidebar takes a removed selection. Assigning an
+        // unchanged one shows or hides the new version's page.
+        selectedGameID = games.contains { $0.id == selectedGameID }
+            ? selectedGameID : games.indices.contains(index) ? games[index].id : games.last?.id
+    }
 
     #if MGT_DEVELOPMENT_WORKER
     package func replaceSelectedWorker(rollback: Bool) {
@@ -752,23 +941,33 @@ package final class TrainerApplicationCoordinator: ObservableObject {
 
     package func prepareForTermination(completion: @escaping (Bool) -> Void) {
         guard !approvingTermination, !terminationRequested else { return }
+        // A game that is being replaced or removed finishes first.
+        guard !changingGames else {
+            quitAfterChange = { [weak self] in self?.prepareForTermination(completion: completion) }
+            return
+        }
         approvingTermination = true
+        approveClosingToolWindows(of: contexts) { [self] approved in
+            approvingTermination = false
+            guard approved else { completion(false); return }
+            terminationRequested = true
+            GlobalHotkeys.selectGame(nil)
+            stop(contexts) { completion(true) }
+        }
+    }
+
+    private func approveClosingToolWindows(of contexts: [AnyTrainerGameContext], completion: @escaping (Bool) -> Void) {
         var approvals = Array(repeating: TrainerToolCloseApprovals(), count: contexts.count)
 
         func approve(_ index: Int) {
             if index == contexts.count {
-                // Other windows remain usable during a sheet. Recheck the
-                // whole application before making shutdown irreversible.
+                // Other windows remain usable during a sheet. Recheck them
+                // all before making shutdown irreversible.
                 if !zip(contexts, approvals).allSatisfy({ $0.0.toolCloseStamps == $0.1 }) {
                     approve(0)
                     return
                 }
-                approvingTermination = false
-                terminationCompletion = { completion(true) }
-                terminationRequested = true
-                GlobalHotkeys.selectGame(nil)
-                contexts.forEach { $0.suspendUserActions() }
-                attemptTermination()
+                completion(true)
                 return
             }
             contexts[index].approveClosingToolWindows(keeping: approvals[index]) { approved in
@@ -776,7 +975,6 @@ package final class TrainerApplicationCoordinator: ObservableObject {
                     approvals[index] = approved
                     approve(index + 1)
                 } else {
-                    self.approvingTermination = false
                     completion(false)
                 }
             }
@@ -785,20 +983,33 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         approve(0)
     }
 
+    private func stop(_ contexts: [AnyTrainerGameContext], completion: @escaping () -> Void) {
+        stoppingContexts = contexts
+        nextTerminationIndex = 0
+        finalizationStarted = false
+        terminationCompletion = completion
+        contexts.forEach { $0.suspendUserActions() }
+        attemptTermination()
+    }
+
     private func attemptTermination() {
         guard terminationCompletion != nil, !finalizingContext else { return }
         if !finalizationStarted {
-            guard contexts.allSatisfy(\.canTerminate) else { return }
+            guard stoppingContexts.allSatisfy(\.canTerminate) else { return }
             finalizationStarted = true
         }
-        guard nextTerminationIndex < contexts.count else {
-            contexts.forEach { $0.closeToolWindows() }
+        guard nextTerminationIndex < stoppingContexts.count else {
+            stoppingContexts.forEach { $0.closeToolWindows() }
+            // Quit does not wait for the workers to exit. A game's next version
+            // does: it must not start beside the old worker.
+            guard terminationRequested || !stoppingContexts.contains(where: { $0.workerIsStarted() }) else { return }
             let completion = terminationCompletion
             terminationCompletion = nil
+            stoppingContexts = []
             completion?()
             return
         }
-        let context = contexts[nextTerminationIndex]
+        let context = stoppingContexts[nextTerminationIndex]
         guard context.canTerminate else { return }
         finalizingContext = true
         context.prepareForTermination { [weak self] in

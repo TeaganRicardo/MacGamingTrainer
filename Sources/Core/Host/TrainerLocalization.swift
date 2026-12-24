@@ -53,13 +53,19 @@ public final class TrainerLocalizationStore: ObservableObject {
         prefix: String,
         resolver: @escaping (String, [String], TrainerPresentationLanguage) -> String
     ) -> Bool {
-        guard Self.isValidModulePrefix(prefix),
-              !Self.prefixOverlaps(prefix, "host."),
-              !moduleResolvers.keys.contains(where: { Self.prefixOverlaps(prefix, $0) }) else {
-            return false
-        }
+        guard canRegisterModulePresentation(prefix: prefix) else { return false }
         moduleResolvers[prefix] = resolver
         return true
+    }
+
+    /// Whether a module may own `prefix`, now or once the module that owns `replaced` has left.
+    func canRegisterModulePresentation(prefix: String, replacing replaced: String = "") -> Bool {
+        Self.isValidModulePrefix(prefix) && !Self.prefixOverlaps(prefix, "host.")
+            && !moduleResolvers.keys.contains { $0 != replaced && Self.prefixOverlaps(prefix, $0) }
+    }
+
+    func unregisterModulePresentation(prefix: String) {
+        moduleResolvers.removeValue(forKey: prefix)
     }
 
     private static func isValidModulePrefix(_ prefix: String) -> Bool {
