@@ -368,7 +368,9 @@ enum Equipment {
                     let fresh = try EquipmentReplay(dataDirectory: folder.appendingPathComponent(label))
                     let restarted = try WorkerRouter(adapter: fresh)
                     let refused = try BackendFiles.json(fixtureRoute(restarted, rows[0]["request"] as! Row))
-                    precondition((refused["error"] as? Row)?["code"] as? String == "restart_required")
+                    let refusal = refused["error"] as? Row
+                    precondition(refusal?["code"] as? String == error)
+                    precondition(refusal?["earlierAction"] as? Bool ?? false == (error == "outcome_unknown"))
                     precondition(fresh.sequence == 0 && fresh.sends == 0)
                     break
                 }
