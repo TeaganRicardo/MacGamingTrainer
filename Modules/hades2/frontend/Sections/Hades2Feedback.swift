@@ -126,8 +126,8 @@ extension Hades2TrainerModel {
         switch command {
         case .openSellTraits: title = presentation("hades2.spawn.purgingPool")
         case .openSpecialChoice: title = presentation("hades2.spawn.rewardChoice")
-        case .generateGathering: title = presentation("hades2.gathering.generate")
-        case .generateChaosGate: title = presentation("hades2.chaosGate.generate")
+        case .generateGathering: title = presentation("hades2.receipt.gatheringAction")
+        case .generateChaosGate: title = presentation("hades2.shortcut.generateChaosGate")
         case .generateChamberFacility: title = presentation("hades2.facility.title")
         case .matureGarden: title = presentation("hades2.garden.title")
         case .setTraitLevel: title = presentation("hades2.receipt.traitLevelAction")

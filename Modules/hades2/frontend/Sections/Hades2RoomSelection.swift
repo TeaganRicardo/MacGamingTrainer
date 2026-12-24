@@ -204,7 +204,7 @@ extension Hades2TrainerModel {
     func generateChaosGate(completion: ((Bool) -> Void)? = nil) -> Bool {
         guard canGenerateChaosGate, let token = rooms.chaosGateTarget?.scopeToken else { return false }
         send(.generateChaosGate(scopeToken: token),
-             title: "hades2.chaosGate.generate",
+             title: "hades2.shortcut.generateChaosGate",
              announceSuccess: false, completion: completion)
         return true
     }
@@ -231,7 +231,7 @@ extension Hades2TrainerModel {
         guard canGenerateGathering(family), let token = rooms.gatheringTargets[family]?.scopeToken else { return false }
         send(
             .generateGathering(family: family, scopeToken: token),
-            title: "hades2.gathering.generate",
+            title: family.shortcutAction.presentationKey,
             announceSuccess: false,
             completion: completion
         )
