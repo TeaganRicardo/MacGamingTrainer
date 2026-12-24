@@ -608,12 +608,16 @@ static int directBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t ca
         return failure(output, capacity, INSTALL_FAILURE, "Loaded mailbox library UUID does not match the package");
     int result = verifyImage((uintptr_t)args->image_base, output, capacity);
     if (result != 0) return result;
-    void *query = dlopen(args->query_library_path, RTLD_NOW | RTLD_LOCAL);
-    if (query == NULL) {
-        const char *detail = dlerror();
-        return failure(output, capacity, INSTALL_FAILURE, detail != NULL ? detail : "Cannot load native query library");
+    /* An App in another folder must not add a second copy of the library in use. */
+    void *installer = (void *)cached_query_installer;
+    if (installer == NULL) {
+        void *query = dlopen(args->query_library_path, RTLD_NOW | RTLD_LOCAL);
+        if (query == NULL) {
+            const char *detail = dlerror();
+            return failure(output, capacity, INSTALL_FAILURE, detail != NULL ? detail : "Cannot load native query library");
+        }
+        installer = dlsym(query, "MGTNativeEffectQueryInstall");
     }
-    void *installer = dlsym(query, "MGTNativeEffectQueryInstall");
     Dl_info info;
     if (installer == NULL || !dladdr(installer, &info) || info.dli_saddr != installer || info.dli_fbase == NULL)
         return failure(output, capacity, INSTALL_FAILURE, "Native query installer is unavailable");
