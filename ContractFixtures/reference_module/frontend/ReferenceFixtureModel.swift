@@ -97,7 +97,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
     var connectionDetailText: TrainerTextToken { TrainerTextToken(key: "host.gameLibrary") }
     var hostActionsEnabled: Bool { backendActionUnavailableKey == nil }
-    var canAcceptRuntimeAction: Bool { !busy && !backendStatus.requiresTargetRestart }
+    var canAcceptRuntimeAction: Bool { !backendStatus.blocksFollowingAction && !backendStatus.requiresTargetRestart }
 
     var backendActionUnavailableKey: String? {
         if !backendAvailable { return "host.backend.error.unavailable" }
@@ -111,7 +111,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     /// A control, its shortcut and its search result all read this.
     func unavailableReason(_ command: ReferenceFixtureCommand) -> TrainerTextToken? {
         backendStatus.admissionIssue(for: command, connected: connected)
-            ?? (busy ? TrainerTextToken(key: "referenceFixture.action.backendBusy") : nil)
+            ?? (backendStatus.blocksFollowingAction ? TrainerTextToken(key: "referenceFixture.action.backendBusy") : nil)
     }
 
     /// A desired edit queues behind requests in flight, so only Core's answer
@@ -159,9 +159,15 @@ final class ReferenceFixtureModel: TrainerHostModel {
 
     func backendDidStart() { refreshFromHost() }
 
-    func refreshFromHost() {
+    func hostDidBecomeActive() {
+        if connected && !busy { refreshStatus(interaction: .observation) }
+    }
+
+    func refreshFromHost() { refreshStatus(interaction: .barrier) }
+
+    private func refreshStatus(interaction: TrainerRequestInteraction) {
         let refresh = TrainerRefreshEdit<MetricEdit>()
-        send(.status, operation: "host.refreshStatus", announceSuccess: false, started: { [weak self] in
+        send(.status, operation: "host.refreshStatus", interaction: interaction, announceSuccess: false, started: { [weak self] in
             self?.metricRefresh = refresh
         }, reply: { [weak self] reply in
             guard let self, self.metricRefresh === refresh else { return }
@@ -356,6 +362,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     func send(
         _ request: ReferenceFixtureRequest,
         operation: String,
+        interaction: TrainerRequestInteraction = .barrier,
         announceSuccess: Bool = true,
         started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
@@ -366,6 +373,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
             connected: connected,
             params: request.params,
             operation: operation,
+            interaction: interaction,
             announceSuccess: announceSuccess,
             started: started,
             reply: reply,

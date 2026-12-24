@@ -80,11 +80,13 @@ final class HadesModel: TrainerHostModel {
     private(set) var backendAccess: BackendAccess
     private(set) var backendStatus: TrainerBackendStatus
     private(set) var busy: Bool
+    // Keep the workbench projection stable while the transport reads on activation.
+    private(set) var blocksFollowingAction: Bool
 
     private func projectRequests() {
         let settingsOnly = pendingSettings > 0 && pendingSettings == pendingBlockingRequests
             && canEditIntent && !backendAccess.requiresTargetRestart && !exiting && !terminationRequestedFromHost
-        settingPause.update(settingsOnly: settingsOnly, blocked: busy || pendingBlockingRequests > 0)
+        settingPause.update(settingsOnly: settingsOnly, blocked: blocksFollowingAction || pendingBlockingRequests > 0)
     }
 
     var launchActionFromHost: (@MainActor () -> Void)? { { [weak self] in self?.send(.launch, operation: "host.launchGame") } }
@@ -100,6 +102,7 @@ final class HadesModel: TrainerHostModel {
         let status = services.backendStatus
         self.backendStatus = status
         self.busy = status.busy
+        self.blocksFollowingAction = status.blocksFollowingAction
         self.backendAccess = BackendAccess(status)
         self.runLogDirectoryURL = runLogDirectoryURL
         self.runLogSettleInterval = runLogSettleInterval
@@ -209,8 +212,11 @@ final class HadesModel: TrainerHostModel {
             self.applyBackendPayload(result)
         }, operation: "host.disconnectGame")
     }
-    func refreshFromHost() {
-        send(readsWithoutRuntime ? .observeStatus() : .status, operation: "host.refreshStatus", announceSuccess: false)
+    func refreshFromHost() { refreshStatus(interaction: .barrier) }
+
+    private func refreshStatus(interaction: TrainerRequestInteraction) {
+        send(readsWithoutRuntime ? .observeStatus() : .status, operation: "host.refreshStatus",
+             interaction: interaction, announceSuccess: false)
     }
     /// Without ownership, or after an unknown outcome on this game process,
     /// the Host trusts no live request. Status and diagnostics then take the
@@ -257,7 +263,10 @@ final class HadesModel: TrainerHostModel {
         cancelPendingRunLogSettle()
         runLogWatcher.stop()
     }
-    func hostDidBecomeActive() { if connected && !busy { refreshFromHost() } }
+    func hostDidBecomeActive() {
+        guard connected, !busy, pendingBlockingRequests == 0, !exiting, !terminationRequestedFromHost else { return }
+        refreshStatus(interaction: .observation)
+    }
 
     private func cancelPendingRunLogSettle() {
         runLogSettleWorkItem?.cancel()
@@ -433,6 +442,7 @@ final class HadesModel: TrainerHostModel {
 
     func send(_ request: HadesRequest, extraParams: [String: Any] = [:],
                       reply: ((BackendReply) -> Void)? = nil, operation: String,
+                      interaction: TrainerRequestInteraction = .barrier,
                       announceSuccess: Bool = true, repeatableSpawn: Bool = false,
                       speedIntent: (requestID: UUID, value: Double)? = nil,
                       completion: ((Bool) -> Void)? = nil) {
@@ -451,12 +461,12 @@ final class HadesModel: TrainerHostModel {
         let ownerReadID = request.command == .status || connecting ? UUID() : nil
         let setting = request.command == .setFeature || request.command == .setBoonRarity
             || request.command == .setFishingChance || request.command == .setChaosGateChance
-        pendingBlockingRequests += 1
+        if interaction.blocksFollowingAction { pendingBlockingRequests += 1 }
         if setting { pendingSettings += 1 }
         if repeatableSpawn { pendingRepeatableSpawns += 1 }
         projectRequests()
         session.send(request.command, connected: connected, params: payload, operation: operation,
-                     announceSuccess: announceSuccess && !expectedPending,
+                     interaction: interaction, announceSuccess: announceSuccess && !expectedPending,
                      started: { [weak self] in
                          if let observationID { self?.balances.activeResourceStatusRequestID = observationID }
                          if let ownerReadID { self?.activeOwnerRead = (ownerReadID, connecting, true) }
@@ -464,7 +474,7 @@ final class HadesModel: TrainerHostModel {
                      reply: reply,
                      completion: { [weak self] ok in
             if let self, self.backendRestartGeneration == restartGeneration {
-                self.pendingBlockingRequests = max(0, self.pendingBlockingRequests - 1)
+                if interaction.blocksFollowingAction { self.pendingBlockingRequests = max(0, self.pendingBlockingRequests - 1) }
                 if let ownerReadID, self.activeOwnerRead?.id == ownerReadID {
                     self.activeOwnerRead = nil
                     if connecting && (!ok || !self.connected) { self.pendingRunReadySignal = false }
@@ -490,6 +500,7 @@ final class HadesModel: TrainerHostModel {
         backendStatus = status
         backendAccess = BackendAccess(status)
         busy = status.busy
+        blocksFollowingAction = status.blocksFollowingAction
         if speedWasAdmitted, !canEditIntent { hotkeys.invalidateHeldPresses() }
         projectRequests()
         // Core preserves the uncertainty error through later independent reads.

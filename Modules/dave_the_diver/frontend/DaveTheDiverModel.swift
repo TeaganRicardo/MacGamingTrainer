@@ -120,13 +120,8 @@ final class DaveTheDiverModel: TrainerHostModel {
             guard let self else { return }
             backendStatus = current
             if admission != current.admission { admission = current.admission }
-            let key = current.operation.key
-            let queuedEdit = key.hasPrefix("daveTheDiver.feature.") || key.hasPrefix("daveTheDiver.metric.")
-            let interaction: TrainerRequestInteraction = queuedEdit ? .queuedEdit :
-                (key == "host.refreshStatus" ? .observation : .barrier)
-            let blocked = !TrainerRequestInteraction.permitsFollowingAction(
-                busy: current.busy, blockingRequests: 0, active: current.busy ? interaction : nil)
-            actionPause.update(settingsOnly: current.busy && !interaction.blocksFollowingAction, blocked: blocked)
+            let blocked = current.blocksFollowingAction
+            actionPause.update(settingsOnly: current.busy && !blocked, blocked: blocked)
             if barrier != blocked { barrier = blocked }
             // Core owns restore replies. Refresh only after the receipt has settled,
             // without sending from inside the session's status notification.
@@ -237,7 +232,7 @@ final class DaveTheDiverModel: TrainerHostModel {
                       !restartRequired, !admission.requiresTargetRestart, admission.targetOwnershipIssue == nil,
                       unavailableReason(.observeScene) == nil else { continue }
                 services.session.send(
-                    DaveTheDiverCommand.observeScene, connected: true, operation: "host.refreshStatus",
+                    DaveTheDiverCommand.observeScene, connected: true, operation: "host.refreshStatus", interaction: .observation,
                     coalesceKey: DaveTheDiverCommand.observeScene.rawValue, announceSuccess: false)
             }
         }
@@ -412,7 +407,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         readingItems = true
         let generation = scene?.generation
         services.session.send(
-            DaveTheDiverCommand.observeItems, connected: true, operation: "host.refreshStatus",
+            DaveTheDiverCommand.observeItems, connected: true, operation: "host.refreshStatus", interaction: .observation,
             coalesceKey: DaveTheDiverCommand.observeItems.rawValue, announceSuccess: false,
             reply: { [weak self] reply in
                 guard let self, reply.success else { return }
@@ -433,7 +428,11 @@ final class DaveTheDiverModel: TrainerHostModel {
     private func send(_ command: DaveTheDiverCommand, operation: String, params: [String: Any] = [:],
                       reply: ((BackendReply) -> Void)? = nil, completion: (() -> Void)? = nil) {
         let observation = services.targetObservation
-        services.session.send(command, connected: connected, params: params, operation: operation,
+        let interaction: TrainerRequestInteraction = switch command {
+        case .setFeature, .setMultiplier, .setGameSpeed, .setValue, .setLock, .setItemCount: .queuedEdit
+        default: .barrier
+        }
+        services.session.send(command, connected: connected, params: params, operation: operation, interaction: interaction,
                               announceSuccess: false, reply: reply, completion: { [weak self] success in
             defer { completion?() }
             guard let self, observation == services.targetObservation else { return }
@@ -473,7 +472,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         refreshing = (id, target)
         itemsStale = true
         services.session.send(
-            DaveTheDiverCommand.status, connected: connected, operation: "host.refreshStatus",
+            DaveTheDiverCommand.status, connected: connected, operation: "host.refreshStatus", interaction: .observation,
             coalesceKey: DaveTheDiverCommand.status.rawValue, announceSuccess: false,
             completion: { [weak self] success in
                 guard let self, refreshing?.id == id else { return }

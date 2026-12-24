@@ -83,10 +83,12 @@ import Foundation
             func refresh(_ step: String, draft: Double? = nil) throws {
                 let oldGold = model.liveValue("money")
                 try step.write(to: home.appendingPathComponent("advance"), atomically: true, encoding: .ascii)
-                model.refreshFromHost()
+                model.hostDidBecomeActive()
                 wait("missing held read: \(step)") {
                     model.busy && FileManager.default.fileExists(atPath: home.appendingPathComponent("held-" + step).path)
                 }
+                precondition(model.canAcceptRuntimeAction && model.desiredUnavailableReason == nil,
+                             "a foreground read blocked unrelated controls")
                 if let draft {
                     precondition(model.canKeepLiveDraft)
                     model.commitValueEdit(.value("money", draft))

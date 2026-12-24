@@ -158,7 +158,7 @@ extension HadesModel {
         if heroOwned && captured != target {
             return reject(.init(key: "hades.error.staleHero"))
         }
-        guard available && (optionalCurrent || current != nil) && !busy else {
+        guard available && (optionalCurrent || current != nil) && !blocksFollowingAction else {
             return reject(.init(key: "hades.input.unavailable"))
         }
         if let percentField {

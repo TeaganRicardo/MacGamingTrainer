@@ -234,10 +234,10 @@ private struct KeyboardActionProbe: View {
                     return test()
                 }
             }
-            func startRefresh(_ label: String) {
+            func startRefresh(_ label: String, foreground: Bool = false) {
                 let hold = observationLog.deletingPathExtension().appendingPathExtension("hold_status")
                 try! Data().write(to: hold)
-                observed.refreshFromHost()
+                if foreground { observed.hostDidBecomeActive() } else { observed.refreshFromHost() }
                 condition(label + " reached the worker") {
                     observed.busy && !FileManager.default.fileExists(atPath: hold.path)
                 }
@@ -421,6 +421,14 @@ private struct KeyboardActionProbe: View {
             let connectedHeader = nativeAccessibilityControls(host).first { $0.identifier == "host.game.hades" }!
             let connectedSamples = [connectedHeader, sidebarButton(disconnect)!, sidebarButton(refreshKey)!]
                 .map { SettingEditPaint(host, $0) }
+            HadesSectionProbe.counts = [:]
+            HadesSectionProbe.sellStates = []
+            hostPublishes = 0
+            startRefresh("activation probe", foreground: true)
+            check(observed.canAcceptRuntimeAction && !observed.settingPause.visiblyBlocked
+                    && observed.shortcutUnavailableReason(.openSellTraits) == nil,
+                  "activation probe disabled an unrelated action")
+            finishRefresh()
             HadesSectionProbe.counts = [:]
             HadesSectionProbe.sellStates = []
             hostPublishes = 0
