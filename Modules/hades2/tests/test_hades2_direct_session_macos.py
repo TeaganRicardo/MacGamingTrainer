@@ -26,7 +26,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
-from worker_lifecycle_contract import check_worker_lifecycle  # noqa: E402
+from worker_lifecycle_contract import LifecycleScenario, check_worker_lifecycle  # noqa: E402
 from swiftpm_worker_build import build_swiftpm_worker  # noqa: E402
 from build_module_native import build_process_time_warp  # noqa: E402
 from macho_uuid import MH_DYLIB, macho_slice_uuid  # noqa: E402
@@ -439,7 +439,13 @@ class TargetAppRun:
 
 
 def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
-    check_worker_lifecycle(Path(cfg["worker"]), Path(cfg["manifest"]), "hades2", root)
+    check_worker_lifecycle(Path(cfg["worker"]), Path(cfg["manifest"]), "hades2", root,
+        LifecycleScenario(directory="Library/Application Support/Supergiant Games/Hades II", log_name="Hades II.log",
+            partial_line="App.Reset Start", remaining_lines="\nLua interface destroyed\nFinished loadScreen onExit\nLoading package: MainMenu.pkg\n",
+            signals=("runtimeReset", "runtimeReady", "mainMenu"), unfinished_scene=(), ready_lines="Finished loadScreen onExit\n",
+            ready_signals=("runtimeReady",), stale_scene=(), reset_line="App.Reset Start\n",
+            prefix_before_activation="App.Reset Start\n", suffix_after_activation="Finished loadScreen onExit\n",
+            shutdown_lines="App.Reset Start\nShutting down\nFinished loadScreen onExit\n", shutdown_completion="Finished loadScreen onExit\n"))
     home = Path(str(cfg["home"]))
     app_bundle = Path(str(cfg["app_bundle"]))
     exe_path = Path(str(cfg["exe_path"]))

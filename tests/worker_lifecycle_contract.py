@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import select
@@ -13,15 +14,32 @@ import uuid
 from macos_fixture_policy import read_fixture_line
 
 
-def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path) -> None:
+@dataclass(frozen=True)
+class LifecycleScenario:
+    directory: str
+    log_name: str
+    partial_line: str
+    remaining_lines: str
+    signals: tuple[str, ...]
+    unfinished_scene: tuple[str, ...]
+    ready_lines: str
+    ready_signals: tuple[str, ...]
+    stale_scene: tuple[str, ...]
+    reset_line: str
+    prefix_before_activation: str = ""
+    suffix_after_activation: str = ""
+    shutdown_lines: str = ""
+    shutdown_completion: str = ""
+
+
+def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path, scenario: LifecycleScenario) -> None:
     """Neither a real game process nor its log/preferences is accessed."""
     module_version = json.loads(manifest.read_bytes())["protocolVersion"]
-    name = "Hades" if game == "hades" else "Hades II"
     with tempfile.TemporaryDirectory(prefix="lifecycle-", dir=root) as temporary:
         home = Path(temporary) / "home"
-        support = home / "Library/Application Support/Supergiant Games" / name
+        support = home / scenario.directory
         support.mkdir(parents=True)
-        log = support / f"{name}.log"
+        log = support / scenario.log_name
         log.write_bytes(b"old private fixture text\n")
         ipc = Path(temporary) / "ipc"
         ipc.mkdir(mode=0o700)
@@ -66,30 +84,22 @@ def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path) 
                 greet(proc)
                 event(proc.stdout, idle, 1, "observationAvailable")
                 quiet(proc.stdout)
-                if game == "hades2":
-                    # The target began resetting before the asynchronous
-                    # observation update. The same proven file/cursor must
-                    # seed the *live* parser rather than skipping the reset.
-                    append("App.Reset Start\n")
+                if scenario.prefix_before_activation:
+                    # A stateful parser must not skip a reset that preceded
+                    # the target subscription in the same proven lifetime.
+                    append(scenario.prefix_before_activation)
                 active = target(True)
                 event(proc.stdout, active, 1, "observationAvailable")
                 quiet(proc.stdout)
                 sequence = 2
-                if game == "hades2":
-                    append("Finished loadScreen onExit\n")
+                if scenario.suffix_after_activation:
+                    append(scenario.suffix_after_activation)
                     event(proc.stdout, active, sequence, "runtimeReady")
                     sequence += 1
-                if game == "hades":
-                    append("unrelated private line\nApp.Reset Start")
-                    quiet(proc.stdout)  # Incomplete lines are not events.
-                    append("\nLua interface destroyed\nDone with boot load\nMainMenuScreen.sjson\nWorld::Begin()\nend of postLoadTask\n")
-                    signals = ["runtimeReset", "bootReady", "mainMenu", "roomTransitionStarted", "roomLoaded"]
-                else:
-                    append("unrelated private line\nApp.Reset Start")
-                    quiet(proc.stdout)
-                    append("\nLua interface destroyed\nFinished loadScreen onExit\nLoading package: MainMenu.pkg\n")
-                    signals = ["runtimeReset", "runtimeReady", "mainMenu"]
-                for seq, signal in enumerate(signals, sequence):
+                append("unrelated private line\n" + scenario.partial_line)
+                quiet(proc.stdout) # Incomplete lines are not events.
+                append(scenario.remaining_lines)
+                for seq, signal in enumerate(scenario.signals, sequence):
                     event(proc.stdout, active, seq, signal)
                 quiet(proc.stdout)
                 # Change target ownership with *no request*. This exercises
@@ -98,7 +108,7 @@ def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path) 
                 replacement = target(True)
                 event(proc.stdout, replacement, 1, "observationAvailable")
                 quiet(proc.stdout)
-                append("App.Reset Start\n")
+                append(scenario.reset_line)
                 event(proc.stdout, replacement, 2, "runtimeReset")
                 stopped = target(False)
                 event(proc.stdout, stopped, 1, "observationAvailable")
@@ -116,8 +126,8 @@ def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path) 
             try:
                 greet(proc)
                 event(proc.stdout, restarted, 1, "observationAvailable")
-                if game == "hades":
-                    event(proc.stdout, restarted, 2, "initialLoading")
+                for seq, signal in enumerate(scenario.unfinished_scene, 2):
+                    event(proc.stdout, restarted, seq, signal)
                 quiet(proc.stdout)
             finally:
                 proc.stdin.close()
@@ -126,18 +136,15 @@ def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path) 
         # A complete ready observation in a log created during this exact
         # fixture process lifetime may seed the late Worker; old resets are
         # not replayed. This preserves launch readiness even if boot beat IPC.
-        append("Done with boot load\nMainMenuScreen.sjson\n" if game == "hades" else "Finished loadScreen onExit\n")
+        append(scenario.ready_lines)
         ready = target(True)
         with subprocess.Popen([worker, manifest, "--game", game], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, env=env, bufsize=0) as proc:
             try:
                 greet(proc)
                 event(proc.stdout, ready, 1, "observationAvailable")
-                if game == "hades":
-                    event(proc.stdout, ready, 2, "initialMenu")
-                    event(proc.stdout, ready, 3, "bootReady")
-                else:
-                    event(proc.stdout, ready, 2, "runtimeReady")
+                for seq, signal in enumerate(scenario.ready_signals, 2):
+                    event(proc.stdout, ready, seq, signal)
                 quiet(proc.stdout)
             finally:
                 proc.stdin.close()
@@ -151,15 +158,15 @@ def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path) 
                 newer = target(True, proc.pid)
                 greet(proc)
                 event(proc.stdout, newer, 1, "observationAvailable")
-                if game == "hades":
-                    event(proc.stdout, newer, 2, "initialMenu") # Conservative scene, not readiness.
+                for seq, signal in enumerate(scenario.stale_scene, 2):
+                    event(proc.stdout, newer, seq, signal) # Conservative scene, not readiness.
                 quiet(proc.stdout)
             finally:
                 proc.stdin.close()
                 proc.wait(timeout=5)
             assert proc.returncode == 0, proc.stderr.read().decode(errors="replace")
-        if game == "hades2":
-            append("App.Reset Start\nShutting down\nFinished loadScreen onExit\n")
+        if scenario.shutdown_lines:
+            append(scenario.shutdown_lines)
             retired = target(True)
             with subprocess.Popen([worker, manifest, "--game", game], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, env=env, bufsize=0) as proc:
@@ -167,7 +174,7 @@ def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path) 
                     greet(proc)
                     event(proc.stdout, retired, 1, "observationAvailable")
                     quiet(proc.stdout) # Teardown completion cannot grant readiness.
-                    append("Finished loadScreen onExit\n")
+                    append(scenario.shutdown_completion)
                     quiet(proc.stdout)
                 finally:
                     proc.stdin.close()
