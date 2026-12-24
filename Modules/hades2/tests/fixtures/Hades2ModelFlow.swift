@@ -232,6 +232,34 @@ struct Main {
             fail("backend worker did not receive expected command count \(expected): \(commands(at: commandLog))")
         }
 
+        // Moving Hades II's diagnostics from a flat result into the common
+        // envelope changes its module wire contract. A previous Host must
+        // reject the new Worker at hello rather than silently losing checks.
+        for revision in [Hades2GameModule.descriptor.expectedModuleProtocolVersion - 1,
+                         Hades2GameModule.descriptor.expectedModuleProtocolVersion] {
+            let process = BackendProcess(executableURL: python, argumentsPrefix: ["-u"], forceKillDelay: 0.10)
+            let client = BackendClient(process: process)
+            var accepted: Bool?
+            var failure: BackendFailure?
+            try client.start(scriptURL: worker,
+                expectation: .init(gameID: Hades2GameModule.descriptor.id,
+                    hostProtocolVersion: Hades2GameModule.descriptor.expectedHostProtocolVersion,
+                    moduleProtocolVersion: revision),
+                onRequestStarted: { _, _ in }, onReply: { _ in },
+                onProtocolMismatch: { failure = $0 }, onStderr: { _ in }, onLog: { _ in },
+                onTermination: { _, _ in }, onClientError: { value, _ in failure = value })
+            client.sendHello { accepted = $0 }
+            let deadline = Date().addingTimeInterval(4)
+            while accepted == nil && Date() < deadline { pump(0.02) }
+            let current = revision == Hades2GameModule.descriptor.expectedModuleProtocolVersion
+            check(accepted == current, "Hades II diagnostic protocol admitted the wrong Host revision")
+            check(current ? failure == nil : failure?.code == "protocol_mismatch",
+                  "Hades II diagnostic protocol mismatch was not explicit")
+            process.stop()
+            pump(0.15)
+        }
+        check(commands(at: commandLog).isEmpty, "diagnostic compatibility probe issued a game command")
+
         func withModel(
             expectedNewCommands: Int, targetOccupied: Bool = false, _ body: (Hades2TrainerModel) -> Void
         ) throws {
@@ -734,7 +762,7 @@ struct Main {
         var target = TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 4141)
         let monitor = TrainerTargetProcessMonitor(snapshot: { target })
         let detached = makeFixtureModel(Hades2GameModule.self, session: observedSession, logSink: logSink) {
-            Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("detached-run-log"),
+            Hades2TrainerModel(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
         detached.hostTargetLifetimeChanged(observation: target)
@@ -766,7 +794,7 @@ struct Main {
         try Data("seed\n".utf8).write(to: runLog)
         let context = TrainerGameContext<Hades2GameModule>(session: observedSession,
             backendScriptURL: worker, logSink: logSink, targetMonitor: monitor) {
-            Hades2TrainerModel(services: $0, runLogDirectoryURL: runLogFolder,
+            Hades2TrainerModel(services: $0, lifecycleSource: FixtureHades2Lifecycle(directory: runLogFolder),
                 shortcutDefaults: InMemoryDefaults())
         }
         let observedModel = context.model
@@ -1296,7 +1324,7 @@ struct Main {
         let discoveryContext = TrainerGameContext<Hades2GameModule>(session: discoverySession, backendScriptURL: discoveryWorker,
             logSink: discoveryLogSink,
             targetMonitor: discoveryMonitor) {
-            Hades2TrainerModel(services: $0, runLogDirectoryURL: runLogFolder, shortcutDefaults: InMemoryDefaults())
+            Hades2TrainerModel(services: $0, lifecycleSource: FixtureHades2Lifecycle(directory: runLogFolder), shortcutDefaults: InMemoryDefaults())
         }
         let discoveryModel = discoveryContext.model
         waitFor("detached discovery fixture did not complete startup") {
@@ -1393,6 +1421,29 @@ struct Main {
         check(discoveryModel.management.diagnostics.first { $0.id == "featureSupport.gameSpeed" }?.detail.key ==
               "fixture.speed.available", "typed diagnostics displayed a cached applied speed despite an error")
         try FileManager.default.removeItem(at: speedError)
+        let canonicalSentinel = discoveryStem.appendingPathExtension("diagnostics_canonical")
+        try Data().write(to: canonicalSentinel)
+        discoveryModel.exportDiagnostics(saveHandler: captureDiagnostics)
+        waitFor("canonical nested diagnostic exported") { !discoveryModel.busy && exportedDiagnostics.count == 3 }
+        let canonicalSpeed = discoveryModel.management.diagnostics.first { $0.id == "featureSupport.gameSpeed" }
+        check(canonicalSpeed?.detail.key == "fixture.speed.available"
+              && canonicalSpeed?.detailPresentation?.key == "hades2.diagnostics.detail.speedApplied"
+              && canonicalSpeed?.detailPresentation?.arguments == [.init(kind: "factor", number: 1.75)],
+              "canonical H2 diagnostic did not retain raw evidence and typed Worker presentation")
+        let canonicalExport = exportedDiagnostics[2]
+        let canonicalIdentity = canonicalExport["workerIdentity"] as? [String: Any]
+        check(canonicalIdentity?["gameID"] as? String == "hades2"
+              && canonicalIdentity?["backendVersion"] as? String == "fixture"
+              && (canonicalExport["state"] as? [String: Any])?["pid"] as? Int == 7171,
+              "canonical H2 support export lost Worker identity or target scope")
+        try Data().write(to: speedError)
+        discoveryModel.runDiagnostics()
+        waitFor("canonical diagnostics speed error settled") { !discoveryModel.busy }
+        let canonicalError = discoveryModel.management.diagnostics.first { $0.id == "featureSupport.gameSpeed" }
+        check(canonicalError?.detail.key == "fixture.speed.available" && canonicalError?.detailPresentation == nil,
+              "canonical H2 diagnostic fabricated applied speed after Worker error")
+        try FileManager.default.removeItem(at: speedError)
+        try FileManager.default.removeItem(at: canonicalSentinel)
         let targetLogs = freshReport["logs"] as! [String: String]
         let targetManifest = try JSONSerialization.jsonObject(with: Data(targetLogs["manifest.json"]!.utf8)) as! [String: Any]
         let bufferedA = try String(contentsOf: oldBundle.appendingPathComponent("backend.log"), encoding: .utf8)
@@ -1485,7 +1536,7 @@ struct Main {
         let model = makeFixtureModel(Hades2GameModule.self, session: session,
             logSink: TrainerLogSink(url: folder.appendingPathComponent("feedback-trainer.log")),
             backendScriptURL: worker) {
-            Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("feedback-game-log"),
+            Hades2TrainerModel(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
         func waitFeedback(_ msg: String, timeout: TimeInterval = 4.0, _ cond: () -> Bool) {
@@ -1693,7 +1744,7 @@ struct Main {
         let faultModel = makeFixtureModel(Hades2GameModule.self, session: faultSession,
             logSink: TrainerLogSink(url: folder.appendingPathComponent("fault.log")),
             backendScriptURL: faultWorker) {
-            Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("fault-game-log"),
+            Hades2TrainerModel(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
         var faultEvents: [String] = []
@@ -1717,7 +1768,7 @@ struct Main {
             let ackModel = makeFixtureModel(Hades2GameModule.self, session: ackSession,
                 logSink: TrainerLogSink(url: folder.appendingPathComponent("ack-\(outcome).log")),
                 backendScriptURL: ackWorker) {
-                Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("ack-\(outcome)-game-log"),
+                Hades2TrainerModel(services: $0,
                     shortcutDefaults: InMemoryDefaults())
             }
             waitFeedback("ack model ready") { ackModel.backendAvailable && !ackModel.busy }
@@ -1759,7 +1810,7 @@ struct Main {
         let obsModel = makeFixtureModel(Hades2GameModule.self, session: obsSession,
             logSink: TrainerLogSink(url: folder.appendingPathComponent("obs-failure.log")),
             backendScriptURL: obsWorker) {
-            Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("obs-game-log"),
+            Hades2TrainerModel(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
         waitFeedback("obs model ready") { obsModel.backendAvailable && !obsModel.busy }
@@ -1805,7 +1856,7 @@ struct Main {
         let model = makeFixtureModel(Hades2GameModule.self, session: session,
             logSink: TrainerLogSink(url: folder.appendingPathComponent("edit-trainer.log")),
             backendScriptURL: worker) {
-            Hades2TrainerModel(services: $0, runLogDirectoryURL: folder.appendingPathComponent("edit-game-log"),
+            Hades2TrainerModel(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
         func waitEdit(_ msg: String, _ cond: () -> Bool) {

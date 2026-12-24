@@ -10,6 +10,10 @@ import subprocess
 import sys
 import zlib
 
+# -I -S intentionally excludes the script directory. Admit only the
+# fixture-owned sibling helper staged alongside this isolated driver.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 
 def request(request_id, command, **params):
     return {"id": request_id, "command": command, "params": params}
@@ -657,7 +661,8 @@ def check_detached_settings(exchange, home):
     assert result(repaired)["desired"] == profile, repaired
     assert result(deleted)["profiles"] == [] and result(listed)["profiles"] == [], (deleted, listed)
     # Diagnostics pass the session and profile store and warn that the game is unreachable.
-    checks = {check["id"]: check for check in result(diagnostics)["diagnostics"]["checks"]}
+    from diagnostics_report_contract import assert_diagnostic_report
+    checks = {check["id"]: check for check in assert_diagnostic_report(diagnostics)["checks"]}
     assert list(checks) == ["backend_session", "game_connection", "profile_store"], checks
     assert checks["backend_session"]["ok"] is True and checks["profile_store"]["ok"] is True, checks
     assert checks["game_connection"]["status"] == "warning", checks
@@ -758,9 +763,11 @@ def check_profile_files(exchange, home):
     assert result(reopened) == {"desired": fast, "profiles": expected_profiles, "shortcuts": shortcuts}, reopened
     assert diagnostics["targetScope"] == {"kind": "observation"}, diagnostics
     observed = result(diagnostics)
+    from diagnostics_report_contract import assert_diagnostic_report
+    report = assert_diagnostic_report(diagnostics)
     assert observed["connected"] is False and observed["desired"] == fast, diagnostics
     assert observed["diagnostics"]["state"] == {"connected": False, "desired": fast}, diagnostics
-    checks = observed["diagnostics"]["checks"]
+    checks = report["checks"]
     assert [(row["id"], row["ok"]) for row in checks] == [
         ("backend_session", True), ("game_connection", False), ("profile_store", True),
     ], checks

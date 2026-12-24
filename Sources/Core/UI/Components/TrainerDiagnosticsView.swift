@@ -34,8 +34,8 @@ package struct TrainerDiagnosticEntry: Identifiable {
                  replacesNativeDetailOnChange: Bool = false) {
         self.init(
             id: check.id,
-            name: localization.string(check.name),
-            detail: localization.string(check.detail),
+            name: check.renderedName(using: localization),
+            detail: check.renderedDetail(using: localization),
             status: check.status,
             replacesNativeDetailOnChange: replacesNativeDetailOnChange
         )

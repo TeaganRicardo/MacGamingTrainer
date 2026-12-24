@@ -297,7 +297,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
             operation: "host.diagnostics.export",
             announceSuccess: false,
             reply: { [weak self] reply in
-                self?.services.exportDiagnosticReply(reply, report: { $0["diagnostics"] as? [String: Any] },
+                self?.services.exportDiagnosticReply(reply,
                                                      saveHandler: saveHandler)
             }
         )

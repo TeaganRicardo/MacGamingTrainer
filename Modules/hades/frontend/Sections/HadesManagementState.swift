@@ -14,6 +14,23 @@ final class HadesManagementState {
     var diagnostics: [TrainerDiagnosticCheck] = []
     fileprivate(set) var profileDraftGeneration: UInt64 = 0
 
+    /// Compatibility only: old Workers emitted raw factors and an old
+    /// presentation key. Current Workers declare their own typed arguments.
+    func installDiagnostics(_ checks: [TrainerDiagnosticCheck], report: [String: Any]?) {
+        if !TrainerDiagnosticReport.isLegacy(report) { diagnostics = checks; return }
+        diagnostics = checks.map { check in
+            let keys = ["hades.diagnostics.detail.speedDesired", "hades.diagnostics.detail.speedObserved"]
+            guard check.detailPresentation == nil, keys.contains(check.detail.key) else { return check }
+            let arguments: [BackendDiagnosticPresentation.Argument] = check.detail.arguments.map { raw in
+                if let factor = Double(raw), factor.isFinite { return .init(kind: "factor", number: factor) }
+                return .init(kind: "text", text: raw)
+            }
+            return .init(id: check.id, name: check.name, ok: check.ok, detail: check.detail, status: check.status,
+                         namePresentation: check.namePresentation,
+                         detailPresentation: .init(key: check.detail.key + "Percent", arguments: arguments))
+        }
+    }
+
     init(defaults: UserDefaults) {
         shortcuts = HadesShortcutStore(defaults: defaults)
     }
@@ -58,7 +75,7 @@ extension HadesModel {
     func runDiagnostics() { send(diagnosticsRequest, operation: "host.diagnostics.title", announceSuccess: false) }
     func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
         send(diagnosticsRequest, reply: { [weak self] reply in
-            self?.services.exportDiagnosticReply(reply, report: { $0["diagnostics"] as? [String: Any] },
+            self?.services.exportDiagnosticReply(reply,
                                                   saveHandler: saveHandler)
         }, operation: "host.diagnostics.export", announceSuccess: false)
     }

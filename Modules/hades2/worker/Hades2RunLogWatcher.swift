@@ -1,5 +1,5 @@
+#if canImport(Darwin)
 import Foundation
-import TrainerCore
 
 enum Hades2RunLogEvent: Equatable, Sendable {
     case mainMenu
@@ -12,41 +12,57 @@ enum Hades2RunLogEvent: Equatable, Sendable {
 final class Hades2RunLogWatcher {
     private final class Parser {
         private var runtimeResetPending = false
+        private var shuttingDown = false
+        private(set) var ready = false
 
         func reset() {
             runtimeResetPending = false
+            shuttingDown = false
+            ready = false
         }
 
         func parse(_ line: String) -> Hades2RunLogEvent? {
+            if line.contains("Shutting down") {
+                shuttingDown = true
+                runtimeResetPending = false
+                ready = false
+                return nil
+            }
+            guard !shuttingDown else { return nil }
             if line.contains("Loading package: MainMenu.pkg") {
+                ready = false
                 return .mainMenu
             }
             if line.contains("App.Reset Start") || line.contains("Lua interface destroyed") {
                 if !runtimeResetPending {
                     runtimeResetPending = true
+                    ready = false
                     return .runtimeReset
                 }
                 return nil
             }
             if runtimeResetPending && line.contains("Finished loadScreen onExit") {
                 runtimeResetPending = false
+                ready = true
                 return .runtimeReady
             }
             return nil
         }
     }
 
-    private let watcher: TrainerFileLogWatcher<Hades2RunLogEvent>
+    private let watcher: BackendLogTail<Hades2RunLogEvent>
+    private let parser: Parser
 
     init(
         directoryURL: URL? = nil,
         deliver: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) },
         onEvent: @escaping (Hades2RunLogEvent) -> Void
     ) {
-        let support = directoryURL ?? FileManager.default.homeDirectoryForCurrentUser
+        let support = directoryURL ?? URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory(), isDirectory: true)
             .appendingPathComponent("Library/Application Support/Supergiant Games/Hades II", isDirectory: true)
         let parser = Parser()
-        self.watcher = TrainerFileLogWatcher(
+        self.parser = parser
+        self.watcher = BackendLogTail(
             queueLabel: "MacGamingTrainer.Hades2RunLogWatcher",
             directoryURL: support,
             logFileName: "Hades II.log",
@@ -72,7 +88,14 @@ final class Hades2RunLogWatcher {
 
     /// Host process replacement retires queued delivery before a new cursor is
     /// installed. Backend restarts use start(), preserving this game lifetime.
-    func targetLifetimeChanged(running: Bool) {
-        watcher.targetLifetimeChanged(running: running)
+    @discardableResult
+    func targetLifetimeChanged(running: Bool, seedPID: Int32? = nil) -> Bool {
+        let recovered = watcher.targetLifetimeChanged(running: running, seedCurrentPID: seedPID,
+            seedFinalEvents: { [parser] in parser.ready ? [.runtimeReady] : [] })
+        // Only the final state can seed readiness. The parser itself retains
+        // an unfinished reset across the historical/live cursor boundary.
+        return recovered.last == .runtimeReady
     }
 }
+
+#endif

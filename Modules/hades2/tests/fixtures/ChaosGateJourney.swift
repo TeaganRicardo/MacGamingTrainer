@@ -119,7 +119,7 @@ enum ChaosGateJourney {
         let model = makeFixtureModel(Hades2GameModule.self, session: session,
             logSink: TrainerLogSink(url: temp.appendingPathComponent("log")),
             backendScriptURL: worker) {
-            Hades2TrainerModel(services: $0, runLogDirectoryURL: temp.appendingPathComponent("no-game-log"),
+            Hades2TrainerModel(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
 

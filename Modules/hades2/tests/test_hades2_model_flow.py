@@ -138,7 +138,20 @@ for raw in sys.stdin:
                 result['featureErrorPresentations'] = {'gameSpeed': 'fixture.speed.error'}
             checks.append({'id': 'featureSupport.gameSpeed', 'name': 'fixture.speed.check',
                            'detail': 'fixture.speed.available', 'ok': True, 'status': 'passed'})
-        result = {'state': result, 'checks': checks}
+        report = {'state': result, 'checks': checks}
+        if pathlib.Path(__file__).with_suffix('.diagnostics_canonical').exists():
+            report.update(schemaVersion=1, protocolVersion=6, moduleProtocolVersion=__MGT_MODULE_PROTOCOL__,
+                          backendVersion='fixture', gameID=args.game, generatedAt='2026-01-01T00:00:00Z',
+                          supportedBuild={'steamBuildID': 'fixture'}, passed=sum(check['ok'] for check in checks),
+                          total=len(checks))
+            if connected and not result.get('featureErrorPresentations', {}).get('gameSpeed'):
+                checks[-1]['detailPresentation'] = {
+                    'key': 'hades2.diagnostics.detail.speedApplied',
+                    'arguments': [{'kind': 'factor', 'number': 1.75}],
+                }
+            result = {'diagnostics': report}
+        else:
+            result = report
     if req['command'] == 'late-observation':
         release = pathlib.Path(__file__).with_suffix('.release')
         deadline = time.monotonic() + 5
@@ -171,7 +184,7 @@ for raw in sys.stdin:
                 result.setdefault('activeFeatures', {})[feature] = value
         if observation.exists(): observation.write_text(json.dumps(result))
     scope = {'kind': 'observation'}
-    state = result.get('state', result)
+    state = result.get('diagnostics', result).get('state', result)
     if isinstance(state.get('pid'), int):
         scope = {'kind': 'process', 'pid': state['pid']}
     print(json.dumps({
@@ -363,6 +376,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-live-trait-model-flow-") as td:
         games=("hades2",),
         harness_sources=[
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
+            ROOT / "Sources/Backend/State/BackendLogTail.swift",
+            ROOT / "Modules/hades2/worker/Hades2RunLogWatcher.swift",
+            ROOT / "Modules/hades2/tests/fixtures/FixtureHades2Lifecycle.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             main_path,

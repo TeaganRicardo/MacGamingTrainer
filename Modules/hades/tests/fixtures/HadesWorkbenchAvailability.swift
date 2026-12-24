@@ -51,8 +51,7 @@ private struct KeyboardActionProbe: View {
         )
         let model = makeFixtureModel(HadesGameModule.self, session: session, logSink: TrainerLogSink(url: hostLog),
             backendScriptURL: worker) {
-            HadesModel(services: $0, defaults: InMemoryDefaults(),
-                runLogDirectoryURL: worker.deletingLastPathComponent(), hotkeyFeedback: { feedback.append($0) })
+            HadesModel(services: $0, defaults: InMemoryDefaults(), hotkeyFeedback: { feedback.append($0) })
         }
         defer { session.stop() }
         wait("worker idle") { model.backendAvailable && model.hostActionsEnabled }
@@ -70,8 +69,7 @@ private struct KeyboardActionProbe: View {
         let search = fixtureWorkbenchSearch(HadesGameModule.self, model: model, services: model.services, localization: localization)!
         let coldModel = makeFixtureModel(HadesGameModule.self, session: TrainerBackendSession(bundledFor: HadesGameModule.descriptor),
             logSink: TrainerLogSink(url: hostLog)) {
-            HadesModel(services: $0, defaults: InMemoryDefaults(),
-                runLogDirectoryURL: worker.deletingLastPathComponent())
+            HadesModel(services: $0, defaults: InMemoryDefaults())
         }
         // A retired room may not supply a Hero or last-seen values. A subsequent
         // loaded-save observation can independently restore permanent resources.
@@ -186,7 +184,6 @@ private struct KeyboardActionProbe: View {
                     .init(isRunning: false, launchGeneration: 0)
                 }), localization: observationLocalization,
                 makeModel: { HadesModel(services: $0, defaults: InMemoryDefaults(),
-                    runLogDirectoryURL: observationWorker.deletingLastPathComponent(),
                     hotkeyFeedback: { shortcutResponses.append($0) }) })
             defer { observationSession.stop() }
             let observed = context.model

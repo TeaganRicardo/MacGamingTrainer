@@ -24,6 +24,7 @@ from swift_fixture_layout import portable_runtime_core_module
 from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_legacy_settings_backup import check_legacy_settings_backup
 from hades_worker_session import check_worker_session
+from worker_lifecycle_contract import LifecycleScenario, check_worker_lifecycle
 
 
 def x86_64_uuid(path: Path) -> str:
@@ -100,6 +101,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     packaged = moved / "Contents/Resources"
     assert not (packaged / "Python").exists() and not (packaged / "Backend").exists()
     assert not list(packaged.rglob("*.py"))
+    check_worker_lifecycle(moved / "Contents/Helpers/hades-worker", packaged / "Modules/hades/module.json", "hades", root,
+        LifecycleScenario(directory="Library/Application Support/Supergiant Games/Hades", log_name="Hades.log",
+            partial_line="App.Reset Start", remaining_lines="\nLua interface destroyed\nDone with boot load\nMainMenuScreen.sjson\nWorld::Begin()\nend of postLoadTask\n",
+            signals=("runtimeReset", "bootReady", "mainMenu", "roomTransitionStarted", "roomLoaded"),
+            unfinished_scene=("initialLoading",), ready_lines="Done with boot load\nMainMenuScreen.sjson\n",
+            ready_signals=("initialMenu", "bootReady"), stale_scene=("initialMenu",), reset_line="App.Reset Start\n",
+            resumed_signals=("bootReady", "mainMenu")))
     for label, worker, module in (
         ("checkout", binary, fixture),
         ("moved-package", moved / "Contents/Helpers/hades-worker", packaged / "Modules/hades/module.json"),

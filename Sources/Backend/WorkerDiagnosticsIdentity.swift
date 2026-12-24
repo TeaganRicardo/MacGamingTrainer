@@ -1,3 +1,5 @@
+import Foundation
+
 /// Diagnostics reports are self-identifying even after the RPC envelope has
 /// been discarded by the Host exporter. Use the same generated identity and
 /// product version as the Worker hello response; keep the module's report
@@ -23,23 +25,39 @@ struct WorkerDiagnosticsIdentity {
     }
 }
 
-/// A typed, nested report keeps existing checks/state intact and adds the same
-/// metadata fields as the legacy mixed diagnostics path.
-struct IdentifiedWorkerDiagnosticReport<State: Codable>: Codable {
-    let checks: [BackendDiagnosticCheck]
-    let state: State
-    let gameID: String
-    let protocolVersion: Int
-    let moduleProtocolVersion: Int
-    let backendVersion: String
+/// The canonical report is nested in a diagnostics receipt, independently of
+/// any module-specific outer observation fields. Never synthesize worker
+/// identity or build metadata from the Host.
+struct WorkerDiagnosticsReport {
+    private let supportedBuild: [String: Any]?
 
-    init(checks: [BackendDiagnosticCheck], state: State, identity: BackendProtocolExpectation) {
-        self.checks = checks
-        self.state = state
-        let metadata = WorkerDiagnosticsIdentity(identity)
-        gameID = metadata.gameID
-        protocolVersion = metadata.protocolVersion
-        moduleProtocolVersion = metadata.moduleProtocolVersion
-        backendVersion = metadata.backendVersion
+    /// Capture the declaration when the adapter is created, before the
+    /// handshake. An on-disk pack replacement must not relabel a live Worker.
+    init(manifestURL: URL = WorkerConfiguration.manifestURL) {
+        let manifest = (try? Data(contentsOf: manifestURL)).flatMap { try? BackendFiles.json($0) }
+        supportedBuild = manifest?["supportedBuild"] as? [String: Any]
     }
+
+    func make(checks: [[String: Any]], state: [String: Any], additional: [String: Any] = [:]) -> [String: Any] {
+        var report = additional
+        WorkerDiagnosticsIdentity().add(to: &report)
+        report["schemaVersion"] = 1
+        report["checks"] = checks
+        report["state"] = state
+        report["passed"] = checks.filter { $0["ok"] as? Bool == true }.count
+        report["total"] = checks.count
+        report["generatedAt"] = Date().ISO8601Format()
+        if let supportedBuild { report["supportedBuild"] = supportedBuild }
+        else { report["supportedBuild"] = NSNull() }
+        return report
+    }
+
+    // Presentation is additive to raw diagnostic evidence: exported original
+    // values remain exact and the Host renders these typed arguments itself.
+    static func presentation(_ key: String, _ arguments: [[String: Any]]) -> [String: Any] {
+        ["key": key, "arguments": arguments]
+    }
+    static func factor(_ value: Double) -> [String: Any] { ["kind": "factor", "number": value] }
+    static func text(_ value: String) -> [String: Any] { ["kind": "text", "text": value] }
+    static func localized(_ key: String) -> [String: Any] { ["kind": "localized", "text": key] }
 }

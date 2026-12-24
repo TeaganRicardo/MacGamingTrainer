@@ -9,6 +9,7 @@ final class HadesWorker: WorkerAdapter {
     private let profiles: ProfileStore
     private let preferenceStore: VersionedDocumentStore
     private let recovery: RuntimeRecoveryJournal
+    private let diagnosticReport = WorkerDiagnosticsReport()
     private let presence: HadesPresence
     private let lockRecovery = HadesLockRecovery()
     private var session: HadesWorkerSession?
@@ -53,7 +54,7 @@ final class HadesWorker: WorkerAdapter {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
             return OfflineProfileMetadataResponse(reply: reply)
         case .loadProfile: return MixedWorkerManagementResponse(reply: reply, layout: .profileLoad)
-        case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .nestedDiagnostics)
+        case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         default: return reply.wireResponse
         }
     }
@@ -217,7 +218,7 @@ final class HadesWorker: WorkerAdapter {
         }
         guard diagnostics else { return reply }
         return current.diagnostics(reply, desiredSpeed: desiredSpeed,
-                                   supportedBuild: presence.supportedBuild, saves: saves.service,
+                                   diagnosticReport: diagnosticReport, saves: saves.service,
                                    preferences: preferenceStore, profiles: profiles,
                                    observation: passive ? nil : session?.observation)
     }

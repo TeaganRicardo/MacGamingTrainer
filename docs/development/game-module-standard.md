@@ -214,8 +214,9 @@ Rules are tagged by how they are enforced:
    - Discover processes solely via `module.json` `targetApplication` rules and verify binary ownership via [`BackendTargetProbe.swift`](../../Sources/Backend/State/BackendTargetProbe.swift).
    - Coordinate multi-module / multi-instance ownership strictly through [`TrainerTargetOwnership.swift`](../../Sources/Core/Host/TrainerTargetOwnership.swift) so modules never attach to a sibling game or wrong launch instance.
 
-2. **Asynchronous Game Log Watching (`TrainerFileLogWatcher.swift`)** `[Regression-tested]`
-   - Tail game logs exclusively through [`TrainerFileLogWatcher`](../../Sources/Core/Runtime/TrainerFileLogWatcher.swift) rather than re-implementing file polling or ad-hoc offset readers in modules.
+2. **Asynchronous Game Log Watching (`BackendLogTail.swift`)** `[Regression-tested]`
+   - Tail game logs exclusively through [`BackendLogTail`](../../Sources/Backend/State/BackendLogTail.swift) rather than re-implementing file polling or ad-hoc offset readers in modules.
+   - The selected Worker owns the game-specific parser and offers lifecycle event version 1 in its verified hello. Core updates a bounded atomic target-generation record in the existing private IPC session independently of outstanding business requests; only ordered typed lifecycle hints (never raw log text or paths) cross JSONL. These hints withdraw stale readback and schedule existing readiness/refresh gates, never grant write authority. Unsupported/absent watchers retain normal manual connection.
 
 ---
 
@@ -328,7 +329,7 @@ Before writing any of these in a module, use the Core piece:
 | Queue desired edits while requests are in flight | `TrainerDesiredIntents` | [§6.2](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
 | Decide whether a reply is current or stale | The backend reply declares the observation it describes; Core routes the exact receipt | [§6.6](#6-target-identity-connection-modes-stale-replies--unknown-outcomes) |
 | Find the game and keep a second App instance out | Declare `targetApplication` in `module.json`; Core watches the process and holds target ownership | [§7.1](#7-process-discovery-log-watching--multi-instance-target-ownership) |
-| Follow the game's log | `TrainerFileLogWatcher` | [§7.2](#7-process-discovery-log-watching--multi-instance-target-ownership) |
+| Follow the game's log | `BackendLogTail` | [§7.2](#7-process-discovery-log-watching--multi-instance-target-ownership) |
 | Declare cheats and their labels | `commands.json`, `Sources/Core/Cheats/` | [§5.2](#5-localization--declarative-cheat-catalog-contract-828-841) |
 | Global shortcuts and their storage | `GlobalHotkeys`, `TrainerShortcutStore` | [§9](#9-global-hotkeys--shortcut-persistence) |
 | Text drafts that survive background updates and retire on resets | `TrainerTextField` / `TrainerNumberField` with `TrainerObservedDrafts` and `trainerDraftGeneration`; `TrainerSheetLifetime` for sheet callbacks | [UI §8](hard-ui-specification.md#8-text-input-ime-focus-click-away-appkit-bridges--sheets) |

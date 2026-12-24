@@ -26,7 +26,7 @@ def compile_save_fixture(output, harness, *, jsonl=False, history_visits=False):
         *(runtime / f"{name}.swift" for name in ("TrainerJSON", "BackendWire", "TrainerTargetExecutable")),
         backend / "WorkerAdapter.swift", backend / "WorkerSave.swift",
         *(backend / "State" / f"{name}.swift" for name in (
-            "BackendFiles", "BackendTargetProbe", "RuntimeRecovery", "SteamBundleInstall",
+            "BackendFiles", "BackendTargetProbe", "RuntimeRecovery", "SteamBundleInstall", "WorkerLifecycle",
         )),
         ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
         *sorted((backend / "Save").glob("*.swift")),

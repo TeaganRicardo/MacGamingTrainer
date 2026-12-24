@@ -1080,6 +1080,79 @@ private func checkOutcomeRecoveryUnsupported(args: [String]) throws {
     print("backend_outcome_recovery_unsupported_ok")
 }
 
+@MainActor
+private func checkLifecycleEvents(args: [String]) throws {
+    let client = BackendClient(process: BackendProcess(executableURL: URL(fileURLWithPath: args[1]),
+        argumentsPrefix: ["-u"], forceKillDelay: 0.1))
+    let session = TrainerBackendSession(client: client)
+    let source = TrainerWorkerLifecycleSource(session: session)
+    var signals: [BackendLifecycleSignal] = []
+    var applied: [[String: Any]] = []
+    var oldSignalWhileBusy = false
+    var newSignalWhileBusy = false
+    source.onEvent = { signal in
+        signals.append(signal)
+        if signal == .roomLoaded { oldSignalWhileBusy = session.currentStatus.busy }
+        if signal == .runtimeReady { newSignalWhileBusy = session.currentStatus.busy }
+    }
+    source.targetLifetimeChanged(running: true, pid: 42)
+    try session.start(descriptor: GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6,
+        expectedModuleProtocolVersion: 5), backendScriptURL: URL(fileURLWithPath: args[2]),
+        applyPayload: { applied.append($0) }, resetGameState: {}, log: { _ in })
+    var heldDone: Bool?
+    session.send("held", operation: "held", requiresTrustedTarget: false, completion: { heldDone = $0 })
+    guard waitUntil(waitBudget, { signals == [.runtimeReset, .roomLoaded] }),
+          oldSignalWhileBusy, source.canObserveLifecycle == true, heldDone == nil else {
+        fail("initial asynchronous lifecycle did not preserve the outstanding receipt")
+    }
+    // The new private record must be written while the serial business
+    // request still owns the only reply slot, and old token events are stale.
+    source.targetLifetimeChanged(running: true, pid: 43)
+    guard waitUntil(waitBudget, { heldDone != nil }), heldDone == true,
+          signals == [.runtimeReset, .roomLoaded, .runtimeReset, .runtimeReady],
+          newSignalWhileBusy, source.canObserveLifecycle == true,
+          applied.count == 1, applied[0]["business"] as? Bool == true else {
+        fail("stale/duplicate lifecycle hint settled a receipt or crossed target ownership: \(signals)")
+    }
+    var gapDone: Bool?
+    session.send("gap", operation: "gap", requiresTrustedTarget: false, completion: { gapDone = $0 })
+    guard waitUntil(waitBudget, { gapDone != nil }), gapDone == false,
+          signals.count == 4, applied.count == 1 else { fail("discontinuous lifecycle sequence granted readiness") }
+    // That ended the Worker. The recovered one observes the same target
+    // without waiting for a business request.
+    guard waitUntil(waitBudget, { signals.count == 5 && source.canObserveLifecycle == true }), signals.last == .runtimeReset else {
+        fail("a recovered Worker did not observe the subscribed target")
+    }
+    // A request sent while that greeting is still unanswered waits as busy work.
+    session.restart()
+    guard waitUntil(waitBudget, { session.currentStatus.notice == "host.backend.notice.restarted" }) else {
+        fail("the Worker with a subscription did not restart")
+    }
+    var pingDone: Bool?
+    session.send("ping", operation: "ping", requiresTrustedTarget: false, completion: { pingDone = $0 })
+    guard session.currentStatus.busy, waitUntil(waitBudget, { pingDone != nil }), pingDone == true,
+          signals.count == 6, !session.currentStatus.busy else {
+        fail("a request behind the restarted Worker's greeting lost its admission")
+    }
+    source.stop()
+    session.stop()
+    _ = waitUntil(waitBudget, { !session.isStarted })
+
+    let unsubscribed = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+        executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"], forceKillDelay: 0.1)))
+    try unsubscribed.start(descriptor: GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6,
+        expectedModuleProtocolVersion: 5), backendScriptURL: URL(fileURLWithPath: args[2]),
+        applyPayload: { _ in }, resetGameState: {}, log: { _ in })
+    unsubscribed.send("crash", operation: "crash", requiresTrustedTarget: false)
+    guard waitUntil(waitBudget, { unsubscribed.currentStatus.notice == "host.backend.notice.recovered" }) else {
+        fail("the Worker without a subscription did not recover")
+    }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    unsubscribed.stop()
+    _ = waitUntil(waitBudget, { !unsubscribed.isStarted })
+    print("backend_lifecycle_event_admission_ok")
+}
+
 @main
 struct BackendHostLifecycle {
     @MainActor
@@ -1106,6 +1179,8 @@ struct BackendHostLifecycle {
             }
         case "reply":
             try checkReplyCallbacks(args: args)
+        case "lifecycle-events":
+            try checkLifecycleEvents(args: args)
         case "session":
             try checkSessionRecovery(args: args)
         case "outcome":

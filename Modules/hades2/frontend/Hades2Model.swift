@@ -65,7 +65,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     let services: TrainerModuleServices
     private let saveRecovery = TrainerSaveRecoveryState()
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
-    private let runLogDirectoryURL: URL?
+    @ObservationIgnored private let runLogWatcher: any TrainerLifecycleSource
     var backendSession: TrainerBackendSession { services.session }
     private var logSink: TrainerLogSink { services.logSink }
     @ObservationIgnored lazy var api = Hades2API(session: backendSession)
@@ -178,9 +178,6 @@ final class Hades2TrainerModel: TrainerHostModel {
     let profileSection = Hades2ProfileSection()
     var exiting = false { didSet { projectRequests() } }
 
-    @ObservationIgnored private lazy var runLogWatcher = Hades2RunLogWatcher(directoryURL: runLogDirectoryURL) { [weak self] event in
-        self?.handleRunLogEvent(event)
-    }
     @ObservationIgnored var pendingRunReadySignal = false
     @ObservationIgnored var launchAttachGate = Hades2LaunchAttachGate()
     var canSetFeature: Bool { connected && capabilities["setFeature"] == true && !exiting }
@@ -216,15 +213,26 @@ final class Hades2TrainerModel: TrainerHostModel {
         )
     }
     var ready: Bool { canSetFeature }
-    init(services: TrainerModuleServices, runLogDirectoryURL: URL? = nil,
+    init(services: TrainerModuleServices, lifecycleSource: (any TrainerLifecycleSource)? = nil,
          shortcutDefaults: UserDefaults = .standard) {
         self.services = services
-        self.runLogDirectoryURL = runLogDirectoryURL
+        self.runLogWatcher = lifecycleSource ?? TrainerWorkerLifecycleSource(session: services.session)
         self.notices = Hades2Feedback(center: services.feedback)
         self.management = Hades2Management(defaults: shortcutDefaults)
         self.backendStatus = services.backendStatus
         self.busy = services.backendStatus.busy
         self.backendAccess = BackendAccess(services.backendStatus)
+        self.runLogWatcher.onEvent = { [weak self] event in self?.handleRunLogEvent(event) }
+        self.runLogWatcher.onAvailability = { [weak self] available in
+            guard let self else { return }
+            if available == nil {
+                self.launchAttachGate.observeRuntimeReset()
+                self.pendingRunReadySignal = false
+            } else if available == false, self.launchAttachGate.isPending {
+                self.launchAttachGate.observeRuntimeReady()
+                self.consumeDeferredLaunchAttachIfPossible()
+            }
+        }
         projectRequests()
         services.backendStatusTransitions
             .sink { [weak self] _, current in
@@ -278,7 +286,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     private func connectAutomatically(targetJustLaunched: Bool) {
         if launchAttachGate.deferUntilReady(
             targetJustLaunched: targetJustLaunched,
-            canObserveLifecycle: runLogWatcher.canObserveLifecycle
+            canObserveLifecycle: runLogWatcher.canObserveLifecycle != false
         ) {
             runLogWatcher.start()
             status = "waiting"
@@ -302,7 +310,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         recoveryTargetPID = nil
         launchAttachGate.targetLifetimeChanged()
         pendingRunReadySignal = false
-        runLogWatcher.targetLifetimeChanged(running: observation.isRunning)
+        runLogWatcher.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
     }
 
     func refreshFromHost() {
@@ -336,6 +344,7 @@ final class Hades2TrainerModel: TrainerHostModel {
         terminationRequestedFromHost = true
         terminationTargetObservation = services.targetObservation
         launchAttachGate.cancel()
+        runLogWatcher.stop()
     }
 
     func connect(recoverLostAttach: Bool = false) {
@@ -445,7 +454,7 @@ final class Hades2TrainerModel: TrainerHostModel {
            let payload = reply.result,
            let summary = reply.decodeManagementResult(BackendDiagnosticSummary.self) {
             if reply.isForCurrentTarget {
-                installDiagnostics(summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)), report: payload)
+                installDiagnostics(summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)), report: TrainerDiagnosticReport.extract(from: payload))
             } else { applyStaleBackendPayload(payload) }
             return true
         }
@@ -506,8 +515,8 @@ final class Hades2TrainerModel: TrainerHostModel {
                                           profileShortcuts: [String: Any]? = nil) {
         let speedWasAdmitted = admitsHeldSpeedShortcut
         defer { invalidateHeldSpeedShortcuts(ifAdmissionWas: speedWasAdmitted) }
-        if let checks = payload["checks"] as? [[String: Any]] {
-            installDiagnostics(checks.compactMap(TrainerDiagnosticCheck.decode), report: payload)
+        if let report = TrainerDiagnosticReport.extract(from: payload), let checks = report["checks"] as? [[String: Any]] {
+            installDiagnostics(checks.compactMap(TrainerDiagnosticCheck.decode), report: report)
             return
         }
         let generation = (payload["catalogGeneration"] as? String).map(Hades2CatalogGeneration.init)
@@ -625,6 +634,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     func prepareForTermination(completion: @escaping () -> Void) {
         guard !exiting else { completion(); return }
         exiting = true
+        runLogWatcher.stop()
         invalidateTextEdits()
         guard backendSession.isRunning else {
             finishExit(completion: completion)
