@@ -88,6 +88,10 @@ final class LifecycleStubModel: TrainerHostModel {
     var targetLifetimeObservations: [TrainerTargetObservation] = []
     var restartBackendCount = 0
     var staleReplyCount = 0
+    var searchEnabled = false
+    var searchQuery = ""
+    var sidebarSelectCount = 0
+    var revealedSearchIDs: [String] = []
 
     func notifyChanged() {
         objectWillChange.send()
@@ -159,9 +163,24 @@ enum LifecycleStubModule: TrainerGameModule {
             TrainerWorkbenchSectionItem(
                 id: "extra",
                 titleKey: "lifecycleFixture.hello",
-                icon: .spark
+                icon: .spark,
+                onSelect: { model.sidebarSelectCount += 1 }
             )
         ]
+    }
+    static func workbenchSearch(model: LifecycleStubModel) -> TrainerWorkbenchSearchCatalog? {
+        guard model.searchEnabled else { return nil }
+        return TrainerWorkbenchSearchCatalog(
+            query: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 }),
+            placeholderKey: "lifecycleFixture.hello", emptyLabelKey: "lifecycleFixture.detail"
+        ) { query, _ in
+            guard query == "matching" else { return [] }
+            return [("available", true, true), ("reveal-only", false, true), ("blocked", false, false)].map { id, available, navigable in
+                TrainerWorkbenchSearchCatalog.Result(id: id, title: id, detail: "", icon: .spark,
+                    sectionID: "extra", isAvailable: available, canNavigate: navigable,
+                    onNavigate: { model.revealedSearchIDs.append(id) })
+            }
+        }
     }
     static var presentationKeyPrefix: String { "lifecycleFixture." }
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String {
@@ -860,6 +879,55 @@ struct Runner {
                   "didBecomeActive target discovery granted automatic attach/restart")
         }
 
+        // Shared workbench search selection routes through the same presentation
+        // and catalog callback as the displayed result buttons and Return key.
+        do {
+            let model = LifecycleStubModel()
+            model.searchEnabled = true
+            let catalog = LifecycleStubModule.workbenchSearch(model: model)!
+            let search = { query in catalog.search(query, localization) }
+            var destinations: [String] = []
+            let navigate = { (result: TrainerWorkbenchSearchCatalog.Result) in
+                catalog.reveal(result) { destinations.append($0) }
+            }
+            var presentation = TrainerWorkbenchSearchPresentation<String>()
+            func present(_ query: String) {
+                model.searchQuery = query
+                presentation.queryChanged(query, pageVisible: true, results: search(query).filter(\.canNavigate).map(\.id))
+            }
+            present("matching")
+            check(presentation.select("available", query: model.searchQuery, pageVisible: true,
+                search: search, identifier: { $0.id }, isAvailable: { $0.canNavigate }, navigate: navigate),
+                "available result refused selection")
+            check(model.searchQuery.isEmpty && model.revealedSearchIDs == ["available"] && destinations == ["extra"],
+                  "successful result did not clear query and reveal exactly once")
+            present("matching")
+            _ = presentation.moveSelection(by: 1, query: model.searchQuery, pageVisible: true, results: ["available", "reveal-only"])
+            check(presentation.submit(query: model.searchQuery, pageVisible: true, search: search,
+                identifier: { $0.id }, isAvailable: { $0.canNavigate }, navigate: navigate), "reveal-only result refused Return")
+            check(model.searchQuery.isEmpty && model.revealedSearchIDs == ["available", "reveal-only"] && destinations == ["extra", "extra"],
+                  "Return on a disabled but navigable result did not clear query and reveal exactly once")
+            present("matching")
+            check(!presentation.select("blocked", query: model.searchQuery, pageVisible: true,
+                search: search, identifier: { $0.id }, isAvailable: { $0.canNavigate }, navigate: navigate), "blocked result navigated")
+            check(model.searchQuery == "matching", "blocked result cleared query")
+            model.searchQuery = "new query"
+            check(!presentation.select("available", query: model.searchQuery, pageVisible: true,
+                search: search, identifier: { $0.id }, isAvailable: { $0.canNavigate }, navigate: navigate), "stale result navigated")
+            check(model.searchQuery == "new query", "stale result cleared current query")
+            check(!presentation.submit(query: model.searchQuery, pageVisible: true, search: search,
+                identifier: { $0.id }, isAvailable: { $0.canNavigate }, navigate: navigate), "empty search navigated")
+            check(model.searchQuery == "new query", "empty search cleared current query")
+            present("matching")
+            presentation.dismiss()
+            check(model.searchQuery == "matching", "dismissal cleared query")
+            presentation.pageVisibilityChanged(false)
+            check(!presentation.submit(query: model.searchQuery, pageVisible: false, search: search,
+                identifier: { $0.id }, isAvailable: { $0.canNavigate }, navigate: navigate), "hidden page navigated")
+            check(model.searchQuery == "matching" && model.revealedSearchIDs.count == 2 && destinations.count == 2,
+                  "rejected or hidden result changed query or reveal count")
+        }
+
         // 6. Rendered TrainerHostView + TrainerHostSidebarCard + connectionStatusCard (en & zh-CN).
         recordPhase("6.rendered-host-views")
         do {
@@ -930,6 +998,8 @@ struct Runner {
 
             var launchCount = 0
             model.launchActionFromHost = { launchCount += 1 }
+            model.searchEnabled = true
+            model.searchQuery = "matching"
             let context = makeContext(LifecycleStubModule.self, model: model)
             defer { context.session.stop() }
             check(!context.targetMonitor.isRunning, "expected absent target at sidebar setup")
@@ -956,6 +1026,8 @@ struct Runner {
             let section = nativeAccessibilityControls(sidebarHosting).first { $0.identifier == "trainer.section.extra" }
             check(section?.press() == true, "sidebar section refused activation")
             waitUntil(message: "sidebar section requests navigation") { context.navigation.request?.destination == "extra" }
+            check(model.searchQuery.isEmpty && model.sidebarSelectCount == 1 && model.revealedSearchIDs.isEmpty,
+                  "sidebar selection did not independently clear query and preserve module callback")
 
             let issuesTitle = localization.localized("host.feedback.currentIssues")
             check(namedNativeControl(sidebarHosting, role: "AXButton", name: issuesTitle) == nil,

@@ -64,6 +64,7 @@ struct TrainerHostSidebarSections<Module: TrainerGameModule>: View {
                         compact: true
                     ) {
                         section.onSelect?()
+                        Module.workbenchSearch(model: context.model)?.clearQuery()
                         navigation.navigate(to: section.id)
                     }
                     .accessibilityIdentifier("trainer.section.\(section.id)")
@@ -75,6 +76,20 @@ struct TrainerHostSidebarSections<Module: TrainerGameModule>: View {
                 }
             }
         }
+    }
+}
+
+extension TrainerWorkbenchSearchCatalog {
+    @MainActor func clearQuery() {
+        if !query.wrappedValue.isEmpty { query.wrappedValue = "" }
+    }
+
+    /// The search presentation has already resolved the current navigable result.
+    /// Keep module-specific reveal work, then clear the shared search before navigation.
+    @MainActor func reveal(_ result: Result, navigate: (String) -> Void) {
+        result.onNavigate()
+        clearQuery()
+        navigate(result.sectionID)
     }
 }
 
@@ -101,8 +116,7 @@ package struct TrainerHostWorkbenchSearch: View {
             canNavigate: { $0.canNavigate },
             unavailableReason: { $0.unavailableReason },
             onNavigate: { result in
-                result.onNavigate()
-                navigate(result.sectionID)
+                catalog.reveal(result, navigate: navigate)
             }
         )
     }
