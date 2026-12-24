@@ -220,7 +220,7 @@ package enum TrainerStatMetricUnit {
         case .count: ""
         case .capacity(let maximum): "/ \(maximum)"
         case .seconds: localization.string("host.unit.seconds")
-        case .perSecond: "/s"
+        case .perSecond: "/" + localization.string("host.unit.seconds")
         case .percent(let field): field.meaning == .addedPoints ? localization.string("host.percent.points") : "%"
         }
     }
