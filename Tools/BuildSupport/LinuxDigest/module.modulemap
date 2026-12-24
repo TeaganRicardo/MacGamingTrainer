@@ -1,0 +1,5 @@
+module MGTBuildSupportLinuxDigest [system] {
+    header "LinuxDigest.h"
+    link "crypto"
+    export *
+}

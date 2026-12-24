@@ -1,7 +1,8 @@
 import Foundation
 #if os(Linux)
 import Glibc
-import MGTLinuxWorker
+// Keep the bootstrap snapshot distinct from live Worker modulemaps on CPATH.
+import MGTBuildSupportLinuxDigest
 #else
 import Darwin
 #endif

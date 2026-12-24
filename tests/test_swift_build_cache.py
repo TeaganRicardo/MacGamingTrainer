@@ -37,7 +37,7 @@ class BuildSupportBootstrapTests(unittest.TestCase):
             for name in ("run.sh", "compile.sh"):
                 shutil.copy2(ROOT / "Tools/BuildSupport" / name, support / name)
             if sys.platform == "linux":
-                shutil.copytree(ROOT / "Native/LinuxWorker", root / "Native/LinuxWorker")
+                shutil.copytree(ROOT / "Tools/BuildSupport/LinuxDigest", support / "LinuxDigest")
             shared = root / "Tools/Shared.swift"
             shared.write_text('let value = "first"\n')
             (support / "Shared.swift").symlink_to(shared)
@@ -89,6 +89,34 @@ class BuildSupportBootstrapTests(unittest.TestCase):
                 self.assertEqual(subprocess.check_output(invocation, text=True).strip(), "first")
             self.assertNotEqual(snapshotted, first)
             self.assertEqual(shared.read_text(), 'let value = "first"\n')
+
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux bootstrap C-module isolation")
+    def test_native_tool_snapshot_does_not_duplicate_worker_include_modules(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            support = root / "Tools/BuildSupport"
+            support.mkdir(parents=True)
+            for name in ("run.sh", "compile.sh"):
+                shutil.copy2(ROOT / "Tools/BuildSupport" / name, support / name)
+            shutil.copytree(ROOT / "Tools/BuildSupport/LinuxDigest", support / "LinuxDigest")
+            shutil.copytree(ROOT / "Native/LinuxWorker", root / "Native/LinuxWorker")
+            header = support / "LinuxDigest/LinuxDigest.h"
+            original = header.read_text()
+            header.write_text(original + "#define MGT_DIGEST_PROBE 1\n")
+            (support / "main.swift").write_text(
+                "import MGTBuildSupportLinuxDigest\nprint(EVP_sha256() != nil, MGT_DIGEST_PROBE)\n"
+            )
+            # A Worker include path must not expose a second copy of its
+            # modulemap while compiling the snapshotted build-tool sources.
+            with mock.patch.dict(os.environ, CPATH=str(root / "Native")):
+                invocation = ["bash", str(support / "run.sh")]
+                self.assertEqual(subprocess.check_output(invocation, text=True).strip(), "true 1")
+                self.assertEqual(subprocess.check_output(invocation, text=True).strip(), "true 1")
+                stamp = header.stat()
+                header.write_text(original + "#define MGT_DIGEST_PROBE 2\n")
+                os.utime(header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                self.assertEqual(subprocess.check_output(invocation, text=True).strip(), "true 2")
 
 
 class NativeWorkerRouteTests(unittest.TestCase):

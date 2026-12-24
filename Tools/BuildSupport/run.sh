@@ -28,7 +28,7 @@ source_fingerprint() {
         # fingerprint as the checkout's resolved source bytes.
         checksum Tools/BuildSupport/compile.sh Tools/BuildSupport/run.sh Tools/BuildSupport/*.swift || exit
         if [[ "$platform" == Linux ]]; then
-            checksum Native/LinuxWorker/*.h Native/LinuxWorker/module.modulemap || exit
+            checksum Tools/BuildSupport/LinuxDigest/*.h Tools/BuildSupport/LinuxDigest/module.modulemap || exit
         fi
     ) | checksum | cut -d' ' -f1
 }
@@ -72,8 +72,8 @@ if [[ ! -x "$tool" ]]; then
     # executable under the original fingerprint.
     cp -L "$source_dir/compile.sh" "$source_dir/run.sh" "$source_dir"/*.swift "$snapshot_support/"
     if [[ "$platform" == Linux ]]; then
-        mkdir -p "$snapshot/Native/LinuxWorker"
-        cp -L "$root"/Native/LinuxWorker/*.h "$root/Native/LinuxWorker/module.modulemap" "$snapshot/Native/LinuxWorker/"
+        mkdir -p "$snapshot_support/LinuxDigest"
+        cp -L "$source_dir"/LinuxDigest/*.h "$source_dir/LinuxDigest/module.modulemap" "$snapshot_support/LinuxDigest/"
     fi
     if [[ "$(source_fingerprint "$snapshot")" != "$source_key" ]]; then
         echo "Native build tool inputs changed while taking the compiler snapshot." >&2

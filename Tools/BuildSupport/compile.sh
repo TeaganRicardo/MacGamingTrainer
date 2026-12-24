@@ -11,6 +11,6 @@ if [[ "$(uname -s)" == Darwin ]]; then
     export SDKROOT
     compiler=(xcrun swiftc)
 else
-    compiler=(swiftc -I "$source_dir/../../Native/LinuxWorker")
+    compiler=(swiftc -I "$source_dir/LinuxDigest")
 fi
 exec "${compiler[@]}" -module-name MGTBuildTool "$source_dir"/*.swift -o "$1"
