@@ -9,6 +9,7 @@ final class ReferenceWorker: WorkerAdapter {
 
     private var sampleScale = SelectedWorkerCommand.SampleScale.defaultValue
     private var sampleChance = SelectedWorkerCommand.SampleChance.defaultValue
+    private let diagnosticReporter = WorkerDiagnosticsReport()
     private let saves: WorkerSave<ReferenceSaveCodec>
     private let profiles: ReferenceProfiles
 
@@ -51,23 +52,6 @@ final class ReferenceWorker: WorkerAdapter {
     private var sessionObservation: SessionObservation {
         SessionObservation(connected: connected, enabled: enabled, sampleScale: sampleScale,
                            sampleChance: sampleChance, sampleOutput: 80 * sampleScale, gold: connected ? gold : nil)
-    }
-
-    private struct DiagnosticsReply: Codable {
-        let diagnostics: BackendDiagnosticReport<SessionObservation>
-
-        private enum Keys: String, CodingKey { case diagnostics }
-        init(diagnostics: BackendDiagnosticReport<SessionObservation>) { self.diagnostics = diagnostics }
-        init(from decoder: Decoder) throws {
-            diagnostics = try decoder.container(keyedBy: Keys.self).decode(
-                BackendDiagnosticReport<SessionObservation>.self, forKey: .diagnostics)
-        }
-
-        func encode(to encoder: Encoder) throws {
-            try diagnostics.state.encode(to: encoder)
-            var fields = encoder.container(keyedBy: Keys.self)
-            try fields.encode(diagnostics, forKey: .diagnostics)
-        }
     }
 
     private struct LoadedProfileReply: Codable {
@@ -117,14 +101,14 @@ final class ReferenceWorker: WorkerAdapter {
         try profiles.dispatch(command, params: params, enabled: &enabled, scale: &sampleScale, chance: &sampleChance)
     }
 
-    private func diagnosticReport() throws -> BackendDiagnosticReport<SessionObservation> {
-        func check(_ id: String, _ key: String, _ detail: String) -> BackendDiagnosticCheck {
-            BackendDiagnosticCheck(id: id, name: "referenceFixture.diagnostics.\(key).name", nameArguments: nil, ok: true,
-                                   detail: "referenceFixture.diagnostics.\(key).detail", detailArguments: [detail], status: nil)
+    private func diagnosticReport() throws -> [String: Any] {
+        func check(_ id: String, _ key: String, _ detail: String) -> [String: Any] {
+            ["id": id, "name": "referenceFixture.diagnostics.\(key).name", "ok": true,
+             "detail": "referenceFixture.diagnostics.\(key).detail", "detailArguments": [detail]]
         }
-        return BackendDiagnosticReport(checks: [check("backend_session", "session", WorkerConfiguration.displayName),
-                                                check("profile_store", "profileStore", String(try profiles.count()))],
-                                       state: sessionObservation)
+        return diagnosticReporter.make(checks: [check("backend_session", "session", WorkerConfiguration.displayName),
+                                                      check("profile_store", "profileStore", String(try profiles.count()))],
+                                            state: observation().payload)
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
@@ -137,7 +121,7 @@ final class ReferenceWorker: WorkerAdapter {
             let result = try profileResult(request.command, request.moduleParameters())
             return ProfileResponse(result: result, observation: command == .loadProfile ? sessionObservation : nil)
         case .diagnostics:
-            return TypedWorkerReply(body: DiagnosticsReply(diagnostics: try diagnosticReport()), target: .observation)
+            return MixedWorkerManagementResponse(reply: try observation(["diagnostics": diagnosticReport()]), layout: .diagnostics)
         default: break
         }
         let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
@@ -182,11 +166,7 @@ final class ReferenceWorker: WorkerAdapter {
             let result = try profileResult(command, params).fields
             return command == "load_profile" ? observation(result) : WorkerReply(result)
         case .diagnostics:
-            let report = try diagnosticReport()
-            let checks: [[String: Any]] = report.checks.map {
-                ["id": $0.id, "name": $0.name, "ok": $0.ok, "detail": $0.detail, "detailArguments": $0.detailArguments ?? []]
-            }
-            return observation(["diagnostics": ["checks": checks, "state": observation().payload]])
+            return try observation(["diagnostics": diagnosticReport()])
         case .fail:
             throw WorkerFailure("reference_failure", "referenceFixture.error.failed",
                                 diagnostic: "reference fixture diagnostic detail", arguments: ["Fixture Game", "42"])

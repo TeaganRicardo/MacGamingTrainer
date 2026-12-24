@@ -218,6 +218,11 @@ func exercise(_ executable: String, _ entry: String) throws {
         precondition(successor.messages[2]["ok"] as? Bool == true)
         let report = (successor.messages[3]["result"] as! [String: Any])["diagnostics"] as! [String: Any]
         let checks = report["checks"] as! [[String: Any]]
+        let diagnosticReceipt = successor.messages[3]
+        precondition(report["schemaVersion"] as? Int == 1 && report["gameID"] as? String == diagnosticReceipt["gameID"] as? String)
+        precondition(report["protocolVersion"] as? Int == diagnosticReceipt["protocolVersion"] as? Int && report["moduleProtocolVersion"] as? Int == diagnosticReceipt["moduleProtocolVersion"] as? Int)
+        precondition(report["backendVersion"] as? String != nil && report["generatedAt"] as? String != nil
+                     && report["supportedBuild"] is NSNull && report["total"] as? Int == checks.count && report["passed"] as? Int == checks.count)
         precondition(checks.last?["detailArguments"] as? [String] == ["1"])
         successor.stop()
         try original.start()

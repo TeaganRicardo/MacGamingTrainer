@@ -3,7 +3,7 @@ import Foundation
 /// Build the Host report from the exact observation that owns its reply.
 /// Only explicit diagnostics read the local documents again.
 extension HadesPresence.Observation {
-    func diagnostics(_ reply: WorkerReply, desiredSpeed: Double, supportedBuild: [String: Any], saves: CoreSaveService,
+    func diagnostics(_ reply: WorkerReply, desiredSpeed: Double, diagnosticReport: WorkerDiagnosticsReport, saves: CoreSaveService,
                      preferences: VersionedDocumentStore, profiles: ProfileStore,
                      observation: HadesColdConnect.Observation? = nil) -> WorkerReply {
         let identity = WorkerConfiguration.identity
@@ -79,9 +79,17 @@ extension HadesPresence.Observation {
         } else if let actual = speed?["actual"] as? Double {
             add("speed", "hades.diagnostics.detail.speedObserved", ok: true, name: "speed",
                 arguments: [String(format: "%g", desiredSpeed), String(format: "%g", actual)])
+            if desiredSpeed.isFinite, actual.isFinite {
+                checks[checks.count - 1]["detailPresentation"] = WorkerDiagnosticsReport.presentation(
+                    "hades.diagnostics.detail.speedObservedPercent", [WorkerDiagnosticsReport.factor(desiredSpeed), WorkerDiagnosticsReport.factor(actual)])
+            }
         } else {
             add("speed", "hades.diagnostics.detail.speedDesired", ok: nil, name: "speed",
                 arguments: [String(format: "%g", desiredSpeed)])
+            if desiredSpeed.isFinite {
+                checks[checks.count - 1]["detailPresentation"] = WorkerDiagnosticsReport.presentation(
+                    "hades.diagnostics.detail.speedDesiredPercent", [WorkerDiagnosticsReport.factor(desiredSpeed)])
+            }
         }
 
         let desired: HadesPreferences.Fields?
@@ -110,13 +118,8 @@ extension HadesPresence.Observation {
             add("recovery", "hades.diagnostics.detail.recoveryClean", ok: true)
         }
         var state = reply.payload
-        state["diagnostics"] = [
-            "checks": checks, "passed": checks.filter { $0["ok"] as? Bool == true }.count, "total": checks.count,
-            "protocolVersion": identity.hostProtocolVersion, "moduleProtocolVersion": identity.moduleProtocolVersion,
-            "backendVersion": WorkerConfiguration.backendVersion, "gameID": identity.gameID,
-            "generatedAt": Date().ISO8601Format(), "supportedBuild": supportedBuild,
-            "state": reply.payload, "desired": desired as Any,
-        ] as [String: Any]
+        state["diagnostics"] = diagnosticReport.make(checks: checks, state: reply.payload,
+                                                            additional: ["desired": desired as Any])
         return WorkerReply(state, target: reply.target)
     }
 }

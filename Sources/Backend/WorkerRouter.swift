@@ -5,16 +5,21 @@ import Foundation
 final class WorkerRouter {
     private let adapter: any WorkerAdapter
     private let identity = WorkerConfiguration.identity
+    let lifecycle: (any WorkerLifecycleObserver)?
     private let hello: TypedWorkerReply<BackendHello>
     private var receipts: [Data: (fingerprint: Data, reply: Data)] = [:]
     private var order: [Data] = []
 
-    init(adapter: any WorkerAdapter) throws {
+    init(adapter: any WorkerAdapter, emitLifecycle: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void = { _, _, _ in }) throws {
         self.adapter = adapter
+        self.lifecycle = adapter.makeLifecycleObserver(emit: emitLifecycle)
         let game = try JSONDecoder().decode(BackendFields.self, from: Data(WorkerConfiguration.gameJSON.utf8))
         hello = TypedWorkerReply(body: BackendHello(backendVersion: WorkerConfiguration.backendVersion,
-            hostProtocolVersion: identity.hostProtocolVersion, game: game), target: .independent)
+            hostProtocolVersion: identity.hostProtocolVersion, game: game,
+            lifecycleEventsVersion: lifecycle == nil ? nil : 1), target: .independent)
     }
+
+    func stopLifecycle() { lifecycle?.stop() }
 
     func errorReply(_ id: String?, _ failure: WorkerFailure, state: WorkerErrorObservation? = nil,
                     terminal: Bool = false) throws -> Data {

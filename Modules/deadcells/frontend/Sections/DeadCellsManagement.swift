@@ -13,27 +13,35 @@ final class DeadCellsManagement {
 
     func clearDiagnostics() { diagnostics = [] }
 
-    func apply(_ summary: BackendDiagnosticSummary, desired: [String: Any]?) {
-        install(summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)), desired: desired)
+    func apply(_ summary: BackendDiagnosticSummary, report: [String: Any]?, desired: [String: Any]?) {
+        let checks = summary.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
+        if !TrainerDiagnosticReport.isLegacy(report) { diagnostics = checks; return }
+        installLegacy(checks, desired: desired)
     }
 
     func apply(_ report: Any?, desired: [String: Any]?) {
         guard let report = report as? [String: Any], let checks = report["checks"] as? [[String: Any]] else { return }
-        install(checks.compactMap(TrainerDiagnosticCheck.decode), desired: desired)
+        let decoded = checks.compactMap(TrainerDiagnosticCheck.decode)
+        if !TrainerDiagnosticReport.isLegacy(report) { diagnostics = decoded; return }
+        installLegacy(decoded, desired: desired)
     }
 
-    private func install(_ checks: [TrainerDiagnosticCheck], desired: [String: Any]?) {
+    private func installLegacy(_ checks: [TrainerDiagnosticCheck], desired: [String: Any]?) {
         let factor = TrainerPercentField.wholeGameSpeed.receiptFactor(desired?["gameSpeed"])
         let multiplierTargets = DeadCellsWorkbenchMultiplier.allCases.compactMap { spec in
             spec.field.receiptFactor(desired?[spec.rawValue]).map(spec.field.display)
         }
         diagnostics = checks.map { check in
+            guard check.detailPresentation == nil else { return check }
             let detail: TrainerTextToken
+            var presentation: BackendDiagnosticPresentation?
             switch check.id {
             case "game_connection" where check.detail.arguments.isEmpty:
                 guard let factor else { return check }
                 detail = .init(key: "deadcells.diagnostics.connection.speedTarget",
                                arguments: [check.detail.key, TrainerPercentField.wholeGameSpeed.display(factor)])
+                presentation = .init(key: detail.key, arguments: [.init(kind: "localized", text: check.detail.key),
+                                                                  .init(kind: "factor", number: factor)])
             case "profile_store" where check.detail.key == "deadcells.diagnostics.profileStore.detail":
                 guard check.ok, check.detail.arguments.count == 1,
                       multiplierTargets.count == DeadCellsWorkbenchMultiplier.allCases.count else { return check }
@@ -42,7 +50,8 @@ final class DeadCellsManagement {
             default:
                 return check
             }
-            return .init(id: check.id, name: check.name, ok: check.ok, detail: detail, status: check.status)
+            return .init(id: check.id, name: check.name, ok: check.ok, detail: detail, status: check.status,
+                         namePresentation: check.namePresentation, detailPresentation: presentation)
         }
     }
 }
@@ -104,7 +113,7 @@ extension DeadCellsModel {
             operation: "host.diagnostics.export",
             announceSuccess: false,
             reply: { [weak self] reply in
-                self?.services.exportDiagnosticReply(reply, report: { $0["diagnostics"] as? [String: Any] },
+                self?.services.exportDiagnosticReply(reply,
                                                      saveHandler: saveHandler)
             }
         )

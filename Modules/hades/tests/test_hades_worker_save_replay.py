@@ -184,7 +184,7 @@ def main(*, workspace_only=False):
             backend / "WorkerAdapter.swift", backend / "WorkerSave.swift", backend / "WorkerMain.swift",
             backend / "WorkerRouter.swift",
             *(backend / "State" / f"{name}.swift" for name in (
-                "BackendFiles", "BackendTargetProbe", "RuntimeRecovery", "SteamBundleInstall",
+                "BackendFiles", "BackendTargetProbe", "RuntimeRecovery", "SteamBundleInstall", "WorkerLifecycle",
             )),
             *([backend / "State/LinuxSHA256.swift"] if linux else []),
             ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",

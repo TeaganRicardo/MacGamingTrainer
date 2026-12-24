@@ -109,4 +109,13 @@ assert "enabled: { model.canUseBackend && model.canAcceptRuntimeAction }" in pro
 assert "observationIssue: model.observationIssue" in profile_sheet
 assert "activity.error.map" in adapter_slice
 
+# Diagnostics percent presentation now belongs to Core, not a module-local
+# editor. The native speed-transition fixture still renders distinct raw
+# factors in both languages, including the canonical high-precision case.
+assert "TrainerDiagnosticEntry(check: $0" in mg_source
+assert "TrainerPercentField" not in mg_source and "displayCheck(" not in mg_source
+core_diagnostics = (ROOT / "Sources/Core/Host/TrainerDiagnosticsService.swift").read_text(encoding="utf-8")
+assert 'case "factor": return argument.number.flatMap' in core_diagnostics
+assert "TrainerPercentField.gameSpeed.display($0)" in core_diagnostics
+
 print("hades_module_contracts_ok")

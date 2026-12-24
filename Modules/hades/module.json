@@ -14,7 +14,6 @@
       "Views/HadesBoonAcquisitionPanel.swift": {"TrainerNumberField": 2},
       "Views/HadesCommonControlsSection.swift": {"TrainerTimeWarpRow": 2},
       "Views/HadesCurrentEffectsPanel.swift": {"TrainerNumberField": 1},
-      "Views/HadesManagementViews.swift": {"TrainerPercentField": 1},
       "Views/HadesResourcesSection.swift": {"TrainerCheatMultiplierRow": 1},
       "Views/HadesRoomsPanel.swift": {"TrainerNumberField": 1, "TrainerPercentageSettingRow": 2},
       "Views/HadesValuesSection.swift": {"TrainerAmountMetricCard": 2, "TrainerCheatMultiplierCard": 1, "TrainerCounterMetricCard": 2, "TrainerVitalMetricCard": 1}

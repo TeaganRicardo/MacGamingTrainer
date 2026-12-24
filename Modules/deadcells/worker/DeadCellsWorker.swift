@@ -4,6 +4,7 @@ typealias SelectedWorkerAdapter = DeadCellsWorker
 
 /// Shipping native Swift worker for Dead Cells over the Direct route (#1724).
 final class DeadCellsWorker: WorkerAdapter {
+    private let diagnosticReport = WorkerDiagnosticsReport()
     private let saves: WorkerSave<DeadCellsEditor>
     private let workshop: DeadCellsWorkshop
     private let profiles: ProfileStore
@@ -74,41 +75,6 @@ final class DeadCellsWorker: WorkerAdapter {
         }
     }
 
-    private struct OfflineDiagnosticReceipt: WorkerResponse {
-        struct Body: Codable {
-            let connected: Bool
-            let desired: BackendFields
-            let diagnostics: IdentifiedWorkerDiagnosticReport<DetachedStatus>
-        }
-
-        let reply: WorkerReply
-
-        func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
-            let outer = reply.payload
-            guard let report = outer["diagnostics"] as? [String: Any],
-                  let state = report["state"] as? [String: Any],
-                  let rows = report["checks"] as? [[String: Any]] else { throw CocoaError(.fileReadCorruptFile) }
-
-            func status(_ fields: [String: Any]) throws -> DetachedStatus {
-                guard let connected = fields["connected"] as? Bool,
-                      let desired = fields["desired"] as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
-                return DetachedStatus(connected: connected, desired: try desired.mapValues(BackendValue.init))
-            }
-            let checks = try rows.map { row -> BackendDiagnosticCheck in
-                guard let id = row["id"] as? String, let name = row["name"] as? String,
-                      let ok = row["ok"] as? Bool, let detail = row["detail"] as? String else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                return BackendDiagnosticCheck(id: id, name: name, nameArguments: row["nameArguments"] as? [String],
-                    ok: ok, detail: detail, detailArguments: row["detailArguments"] as? [String], status: row["status"] as? String)
-            }
-            let observation = try status(outer)
-            let body = Body(connected: observation.connected, desired: observation.desired,
-                            diagnostics: IdentifiedWorkerDiagnosticReport(checks: checks, state: try status(state), identity: identity))
-            return try TypedWorkerReply(body: body, target: BackendTargetScope(evidence: reply.target)).encode(id: id, identity: identity)
-        }
-    }
-
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
@@ -125,7 +91,7 @@ final class DeadCellsWorker: WorkerAdapter {
                 // turn a committed profile write into an ordinary refusal.
                 return OfflineProfileReceipt(reply: try profileCommand(action, params))
             case .diagnostics:
-                return OfflineDiagnosticReceipt(reply: try profileCommand(action, params))
+                return MixedWorkerManagementResponse(reply: try profileCommand(action, params), layout: .diagnostics)
             default: break
             }
         }
@@ -248,15 +214,28 @@ final class DeadCellsWorker: WorkerAdapter {
             "ok": connection.ok, "detail": connection.detail,
         ]
         if let status = connection.status { connectionCheck["status"] = status }
-        let checks: [[String: Any]] = [
+        var checks: [[String: Any]] = [
             ["id": "backend_session", "name": "deadcells.diagnostics.session.name", "ok": true,
              "detail": "deadcells.diagnostics.session.detail"],
             connectionCheck,
             ["id": "profile_store", "name": "deadcells.diagnostics.profileStore.name", "ok": true,
              "detail": "deadcells.diagnostics.profileStore.detail", "detailArguments": [String(profileCount)]],
         ]
+        // Preferences are already validated by the Worker: present these
+        // reported targets without requiring Host knowledge of the game.
+        if let speed = preferences.desired["gameSpeed"] as? Double {
+            checks[1]["detailPresentation"] = WorkerDiagnosticsReport.presentation(
+                "deadcells.diagnostics.connection.speedTarget", [WorkerDiagnosticsReport.localized(connection.detail), WorkerDiagnosticsReport.factor(speed)])
+        }
+        let targets = ["movementSpeed", "damageMultiplier", "cellsMultiplier"].compactMap {
+            (preferences.desired[$0] as? NSNumber).map { WorkerDiagnosticsReport.factor($0.doubleValue) }
+        }
+        if targets.count == 3 {
+            checks[2]["detailPresentation"] = WorkerDiagnosticsReport.presentation(
+                "deadcells.diagnostics.profileStore.multiplierTargets", [WorkerDiagnosticsReport.text(String(profileCount))] + targets)
+        }
         var payload = observation.payload
-        payload["diagnostics"] = ["checks": checks, "state": observation.payload]
+        payload["diagnostics"] = diagnosticReport.make(checks: checks, state: observation.payload)
         return WorkerReply(payload, target: observation.target)
     }
 

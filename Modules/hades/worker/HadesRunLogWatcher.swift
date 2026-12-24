@@ -1,5 +1,5 @@
+#if canImport(Darwin)
 import Foundation
-import TrainerCore
 
 enum HadesRunLogEvent: Equatable, Sendable {
     case bootReady
@@ -63,19 +63,21 @@ final class HadesRunLogWatcher {
         }
     }
 
-    private let watcher: TrainerFileLogWatcher<HadesRunLogEvent>
+    private let watcher: BackendLogTail<HadesRunLogEvent>
     private var initialLogURL: URL?
+    private let logURL: URL
 
     init(
         directoryURL: URL? = nil,
         deliver: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) },
         onEvent: @escaping (HadesRunLogEvent) -> Void
     ) {
-        let support = directoryURL ?? FileManager.default.homeDirectoryForCurrentUser
+        let support = directoryURL ?? URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory(), isDirectory: true)
             .appendingPathComponent("Library/Application Support/Supergiant Games/Hades", isDirectory: true)
-        initialLogURL = support.appendingPathComponent("Hades.log")
+        logURL = support.appendingPathComponent("Hades.log")
+        initialLogURL = logURL
         let parser = Parser()
-        self.watcher = TrainerFileLogWatcher(
+        self.watcher = BackendLogTail(
             queueLabel: "MacGamingTrainer.HadesRunLogWatcher",
             directoryURL: support,
             logFileName: "Hades.log",
@@ -85,6 +87,23 @@ final class HadesRunLogWatcher {
             parseLine: { parser.parse($0) },
             onEvent: onEvent
         )
+    }
+
+    /// After a late Worker start, recover readiness only from the verified
+    /// current process log. Earlier resets and boot signals are not replayed.
+    func currentLifetimeReady(pid: Int32?) -> Bool {
+        guard let lines = BackendLogTail<HadesRunLogEvent>.currentLifetimeLines(url: logURL, pid: pid) else { return false }
+        let parser = Parser()
+        var ready = false
+        for line in lines {
+            if line.contains("App.cpp:") && line.contains("Shutting down") { ready = false }
+            switch parser.parse(line) {
+            case .bootReady, .mainMenu, .roomLoaded: ready = true
+            case .runtimeReset, .roomTransitionStarted: ready = false
+            case nil: break
+            }
+        }
+        return ready
     }
 
     var canObserveLifecycle: Bool {
@@ -107,29 +126,32 @@ final class HadesRunLogWatcher {
         // Core primes its first cursor at EOF. Only when opening on an
         // existing game, recover the latest unfinished scene from complete
         // lines. Never replay launch signals or reuse the file on replacement.
-        guard running, let url = initialLogURL,
-              let data = try? Data(contentsOf: url, options: .mappedIfSafe),
-              var end = data.lastIndex(of: 0x0A) else { return nil }
+        guard running, let url = initialLogURL else { return nil }
         let parser = Parser()
         var pendingReset = false
-        while end > data.startIndex {
-            let start = data[..<end].lastIndex(of: 0x0A).map { $0 + 1 } ?? data.startIndex
-            let line = String(decoding: data[start..<end], as: UTF8.self)
-            if line.contains("App.cpp:") && line.contains("Shutting down") { return nil }
-            if line.contains("App.cpp:") && line.contains("App Initialize") { break }
-            // Teardown after shutdown is not the next process's reset.
-            if line.contains("Lua interface destroyed") {
-                pendingReset = true
-            } else if let event = parser.parse(line) {
-                if pendingReset { return .runtimeReset }
-                switch event {
-                case .mainMenu, .runtimeReset, .roomTransitionStarted: return event
-                case .bootReady, .roomLoaded: return nil
-                }
+        var recovered: HadesRunLogEvent?
+        BackendLogTail<HadesRunLogEvent>.newestCompleteLines(url: url) { line in
+            if line.contains("App.cpp:") && line.contains("Shutting down") {
+                pendingReset = false
+                return false
             }
-            guard start > data.startIndex else { break }
-            end = start - 1
+            if line.contains("App.cpp:") && line.contains("App Initialize") { return false }
+            // Teardown after shutdown is not the next process's reset.
+            if line.contains("Lua interface destroyed") { pendingReset = true }
+            else if let event = parser.parse(line) {
+                if pendingReset { recovered = .runtimeReset }
+                else {
+                    switch event {
+                    case .mainMenu, .runtimeReset, .roomTransitionStarted: recovered = event
+                    case .bootReady, .roomLoaded: break
+                    }
+                }
+                return false
+            }
+            return true
         }
-        return pendingReset ? .runtimeReset : nil
+        return recovered ?? (pendingReset ? .runtimeReset : nil)
     }
 }
+
+#endif

@@ -12,6 +12,7 @@ import tempfile
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from module_contract_helpers import LANGUAGES, load_strings_table
+from diagnostics_report_contract import assert_diagnostic_report
 from portable_worker_fixture import launch_worker_fixture, worker_exchange
 from reference_percent_profile import check_reference_percent_profile
 from reference_module_project import MODULE_ID, build_reference_worker, create_swift_project
@@ -138,8 +139,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     assert set(row) == {"name", "id", "updatedAt", "shortcuts"}
     assert saved["result"] == listed["result"] == {"profiles": [row]}
     profile = loaded["result"]
-    report = diagnosed["result"]["diagnostics"]
-    assert set(report) == {"checks", "state"}
+    report = assert_diagnostic_report(diagnosed)
+    assert set(report) == {"schemaVersion", "checks", "state", "gameID", "protocolVersion", "moduleProtocolVersion",
+                           "backendVersion", "generatedAt", "supportedBuild", "passed", "total"}
+    assert report["supportedBuild"] is None
     assert {key: value for key, value in diagnosed["result"].items() if key != "diagnostics"} == report["state"]
     assert {key: value for key, value in profile.items() if key not in ("profiles", "shortcuts")} == report["state"]
     assert profile["profiles"] == [row] and profile["shortcuts"] == row["shortcuts"]

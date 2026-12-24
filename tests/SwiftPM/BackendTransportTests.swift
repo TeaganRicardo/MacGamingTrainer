@@ -148,15 +148,19 @@ final class BackendTransportTests: XCTestCase {
             XCTAssertTrue(result.success)
             let summary = mode == "flat" ? result.decodeManagementResult(BackendDiagnosticSummary.self)
                 : result.decodeManagementResult(BackendDiagnosticSummary.Nested.self)?.diagnostics
-            if mode == "legacy" {
-                XCTAssertNil(summary, "a legacy row with no ID must stay on the existing dictionary path")
-            } else {
-                XCTAssertEqual(summary?.checks.count, 1)
-                XCTAssertEqual(summary?.checks.first?.id, "profile_store")
-                XCTAssertEqual(summary?.checks.first?.status, "unknown")
-                XCTAssertEqual(summary?.checks.first?.detailArguments, ["2"])
-            }
+            // Legacy rows remain typed with an empty ID; Core synthesizes
+            // presentation identity without adding an ID to the raw evidence.
+            let check = try XCTUnwrap(summary?.checks.first)
+            XCTAssertEqual(summary?.checks.count, 1)
+            XCTAssertEqual(check.id, mode == "legacy" ? "" : "profile_store")
+            XCTAssertEqual(check.name, "profile.label")
+            XCTAssertEqual(check.status, "unknown")
+            XCTAssertEqual(check.detailArguments, ["2"])
             let raw = try XCTUnwrap(mode == "flat" ? result.result : result.result?["diagnostics"] as? [String: Any])
+            let rows = try XCTUnwrap(raw["checks"] as? [[String: Any]])
+            XCTAssertEqual(rows.count, 1)
+            XCTAssertEqual(rows.first?["id"] as? String, mode == "legacy" ? nil : "profile_store")
+            XCTAssertEqual(rows.first?["detail"] as? String, "profile.detail")
             let opaque = try XCTUnwrap(raw["opaque"] as? [String: Any])
             XCTAssertEqual(raw["total"] as? Int, 1)
             XCTAssertEqual((opaque["exact"] as? NSNumber)?.stringValue, "9007199254740993")

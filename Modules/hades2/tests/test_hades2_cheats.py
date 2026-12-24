@@ -19,7 +19,7 @@ from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule  # noqa: E402
 
 MODULE = ROOT / "Modules/hades2"
 manifest = MODULE / "module.json"
-assert json.loads(manifest.read_bytes())["protocolVersion"] == 25
+assert json.loads(manifest.read_bytes())["protocolVersion"] == 26
 
 
 def definition(identifier, kind, command, parameter=None, shortcut=None, aliases=()):

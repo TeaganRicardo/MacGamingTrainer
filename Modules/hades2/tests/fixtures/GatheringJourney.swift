@@ -22,7 +22,7 @@ enum GatheringJourney {
         let model = makeFixtureModel(Hades2GameModule.self, session: session,
             logSink: TrainerLogSink(url: temporary.appendingPathComponent("log")),
             backendScriptURL: worker) {
-            Hades2TrainerModel(services: $0, runLogDirectoryURL: temporary.appendingPathComponent("no-real-game-log"),
+            Hades2TrainerModel(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
 
@@ -115,7 +115,7 @@ enum GatheringJourney {
         let context = TrainerGameContext<Hades2GameModule>(session: preferenceSession,
             backendScriptURL: preferenceWorker, logSink: TrainerLogSink(url: temporary.appendingPathComponent("offline.log")),
             targetMonitor: monitor) {
-            Hades2TrainerModel(services: $0, runLogDirectoryURL: temporary.appendingPathComponent("offline-run-log"),
+            Hades2TrainerModel(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
         defer { preferenceSession.stop() }

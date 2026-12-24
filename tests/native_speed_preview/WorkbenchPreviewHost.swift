@@ -57,7 +57,7 @@ struct WorkbenchPreviewHost {
             localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix,
                                                      resolver: HadesGameModule.presentationText)
             let model = makeFixtureModel(HadesGameModule.self, session: session, logSink: log, backendScriptURL: worker) {
-                HadesModel(services: $0, defaults: InMemoryDefaults(), runLogDirectoryURL: folder)
+                HadesModel(services: $0, defaults: InMemoryDefaults())
             }
 
             content = AnyView(HadesCommonControlsSection(model: model))
@@ -73,7 +73,7 @@ struct WorkbenchPreviewHost {
                 Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
             }
             let model = makeFixtureModel(Hades2GameModule.self, session: session, logSink: log, backendScriptURL: worker) {
-                Hades2TrainerModel(services: $0, runLogDirectoryURL: folder, shortcutDefaults: InMemoryDefaults())
+                Hades2TrainerModel(services: $0, shortcutDefaults: InMemoryDefaults())
             }
 
             model.values.numericControlsExpanded = true

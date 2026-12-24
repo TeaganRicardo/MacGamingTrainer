@@ -54,8 +54,27 @@ enum WorkerMain {
         }
         let adapter = try SelectedWorkerAdapter(dataDirectory: dataDirectory(home: home))
         defer { adapter.close() }
-        let router = try WorkerRouter(adapter: adapter)
-        try serve(channel, router)
+        // FileChannel and stdout are shared by the request loop and native
+        // event delivery. Serialize complete frames; never interleave bytes.
+        let output = NSLock()
+        func write(_ data: Data, id: String?) throws {
+            output.lock(); defer { output.unlock() }
+            guard !stopping.load(ordering: .relaxed) else { return }
+            try FileHandle.standardOutput.write(contentsOf: channel.frame(data, id: id))
+        }
+        let router = try WorkerRouter(adapter: adapter, emitLifecycle: { subscription, sequence, signal in
+            let event = BackendLifecycleEvent(identity: identity, subscription: subscription, sequence: sequence, signal: signal)
+            do { try write(JSONEncoder().encode(event), id: nil) }
+            catch { /* The pipe owner will retire the Worker on transport loss. */ }
+        })
+        #if canImport(Darwin)
+        let lifecycle = router.lifecycle.map { WorkerLifecycleMonitor(channel: channel, observer: $0) }
+        defer { lifecycle?.stop(); router.stopLifecycle() }
+        try serve(channel, router, write: write, greeted: { lifecycle?.start() })
+        #else
+        defer { router.stopLifecycle() }
+        try serve(channel, router, write: write, greeted: {})
+        #endif
     }
 
     /// The game's own data, shared by every worker for it, so a recovery
@@ -66,9 +85,11 @@ enum WorkerMain {
             .appendingPathComponent(WorkerConfiguration.identity.gameID, isDirectory: true)
     }
 
-    private static func serve(_ channel: BackendFileChannel, _ router: WorkerRouter) throws {
+    private static func serve(_ channel: BackendFileChannel, _ router: WorkerRouter, write: (Data, String?) throws -> Void,
+                              greeted: () -> Void) throws {
         func accept(_ line: Data, oversized: Bool) throws {
             var id: String?
+            var hello = false
             let response: Data
             do {
                 guard !oversized else { throw WorkerFailure.invalid("Request is too long.") }
@@ -84,13 +105,15 @@ enum WorkerMain {
                     }
                 }
                 response = try router.route(request)
+                hello = request.command == "hello" && (try? JSONDecoder().decode(BackendHello.Read.self, from: response)) != nil
             } catch let failure as WorkerFailure {
                 response = try router.errorReply(id, failure)
             } catch {
                 response = try router.errorReply(id, .invalid(BackendDiagnostic.detail(for: error)))
             }
             if stopping.load(ordering: .relaxed) { return }
-            try FileHandle.standardOutput.write(contentsOf: channel.frame(response, id: id))
+            try write(response, id)
+            if hello { greeted() }
         }
 
         // Drain an overlong control as a single error, without buffering the

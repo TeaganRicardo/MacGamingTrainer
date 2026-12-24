@@ -16,6 +16,7 @@ MODULE = Path(__file__).resolve().parents[2]
 ROOT = MODULE.parents[1]
 FIXTURES = Path(__file__).resolve().parent
 sys.path[:0] = [str(MODULE / "tests"), str(ROOT / "tests"), str(ROOT / "Tools")]
+from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
 from hades_native_lua_fixture import NATIVE  # noqa: E402
 from lua_native_prerequisites import require_lua52_native  # noqa: E402
 from macho_uuid import CPU_TYPE_X86_64, macho_slice_uuid  # noqa: E402
@@ -306,8 +307,11 @@ def journey(session, binary, report, reads):
         check_speed(status, sampled=True)
         assert status["features"]["gameSpeed"]["errorPresentation"] is None
         if command == "diagnostics":
-            speed = next(row for row in status["diagnostics"]["checks"] if row["id"] == "speed")
+            report = assert_diagnostic_report(row)
+            speed = next(check for check in report["checks"] if check["id"] == "speed")
             assert speed["ok"] and speed["detailArguments"] == ["2.5", "2.5"], speed
+            assert speed["detailPresentation"] == {"key": "hades.diagnostics.detail.speedObservedPercent",
+                "arguments": [{"kind": "factor", "number": 2.5}, {"kind": "factor", "number": 2.5}]}, speed
         assert not marker.exists()
         return status["target"]["heroId"], duration
 

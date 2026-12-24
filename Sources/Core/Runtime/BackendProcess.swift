@@ -64,6 +64,8 @@ final class BackendProcess {
 
     struct Received {
         let envelope: BackendReceiptEnvelope?
+        let lifecycle: BackendLifecycleEvent?
+        let isLifecycle: Bool
         let payload: Data
         let result: [String: Any]?
         let state: [String: Any]?
@@ -158,6 +160,13 @@ final class BackendProcess {
         await withCheckedContinuation { continuation in
             writer.async { DispatchQueue.main.async { continuation.resume() } }
         }
+    }
+
+    /// Independent of the serial request writer: a replaced target must
+    /// retire log delivery even while an old business receipt is outstanding.
+    func writeLifecycleObservation(_ observation: BackendLifecycleRequest) throws {
+        guard let worker, worker.process.isRunning else { throw BackendFileChannel.failure("Backend process is not running.") }
+        try worker.pipes.session.channel.writeLifecycleObservation(observation)
     }
 
     func flushStderr(_ onMessage: (String) -> Void) {
@@ -590,7 +599,10 @@ private final class BackendPipes: Sendable {
                 } else {
                     return
                 }
-                let typed = try? JSONDecoder().decode(BackendReceiptEnvelope.self, from: payload)
+                let isLifecycle = body.type == "lifecycle"
+                let lifecycle = isLifecycle && body.id == nil && control == nil
+                    ? BackendLifecycleEvent.parse(payload) : nil
+                let typed = isLifecycle ? nil : try? JSONDecoder().decode(BackendReceiptEnvelope.self, from: payload)
                 // The framing parser and receipt decoder must agree on the
                 // exact ID before this receipt can settle a queued write.
                 let admitted = typed.flatMap { receipt -> BackendReceiptEnvelope? in
@@ -605,7 +617,7 @@ private final class BackendPipes: Sendable {
                     typedReceiptID.withLock { $0 == Data(id.utf8) }
                 } == true
                 let project = !includeLegacyFields && !deferProjection
-                let receipt = BackendProcess.Received(envelope: admitted, payload: payload,
+                let receipt = BackendProcess.Received(envelope: admitted, lifecycle: lifecycle, isLifecycle: isLifecycle, payload: payload,
                     result: project ? body.object("result") : nil,
                     state: project ? body.object("state") : nil,
                     deferredBody: deferProjection ? body : nil,

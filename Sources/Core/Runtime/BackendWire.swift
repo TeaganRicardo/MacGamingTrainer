@@ -267,6 +267,7 @@ struct BackendHello: Codable {
     let backendVersion: String
     let hostProtocolVersion: Int
     let game: BackendFields
+    var lifecycleEventsVersion: Int? = nil
 
     func matches(gameID: String, protocolVersion: Int) -> Bool {
         !backendVersion.isEmpty && hostProtocolVersion == protocolVersion && game["id"] == .string(gameID)
@@ -662,11 +663,54 @@ final class BackendFileChannel: Sendable {
 
     deinit { close(descriptor) }
 
+    #if canImport(Darwin)
+    /// The folder this channel already holds open. Opening it by path again
+    /// could fail or find another folder. The caller closes the result.
+    func duplicateDescriptor() -> Int32 { fcntl(descriptor, F_DUPFD_CLOEXEC, 0) }
+    #endif
+
     static func failure(_ message: String) -> NSError {
         BackendDiagnostic.fixedError(message, domain: "BackendProcess", code: 1)
     }
 
     static func posixError() -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+
+    func writeLifecycleObservation(_ observation: BackendLifecycleRequest) throws {
+        guard observation.valid else { throw Self.failure("Invalid lifecycle target.") }
+        let data = try JSONEncoder().encode(observation)
+        let temporary = ".lifecycle-" + UUID().uuidString
+        let file = openat(descriptor, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard file >= 0 else { throw Self.posixError() }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        defer { try? handle.close(); _ = unlinkat(descriptor, temporary, 0) }
+        try handle.write(contentsOf: data)
+        try handle.close()
+        guard renameat(descriptor, temporary, descriptor, BackendLifecycleRequest.fileName) == 0 else {
+            throw Self.posixError()
+        }
+    }
+
+    func readLifecycleObservation() throws -> BackendLifecycleRequest? {
+        let file = openat(descriptor, BackendLifecycleRequest.fileName, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        if file < 0 && errno == ENOENT { return nil }
+        guard file >= 0 else { throw Self.posixError() }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var metadata = stat()
+        guard fstat(file, &metadata) == 0 else { throw Self.posixError() }
+        #if canImport(Glibc)
+        let regular = (metadata.st_mode & Glibc.S_IFMT) == Glibc.S_IFREG
+        #else
+        let regular = (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG)
+        #endif
+        guard regular, metadata.st_uid == getuid(), metadata.st_mode & 0o077 == 0,
+              metadata.st_size > 0, metadata.st_size <= 4096,
+              let data = try Self.readPayload(expectedBytes: Int(metadata.st_size), using: handle.read(upToCount:)),
+              let value = try? JSONDecoder().decode(BackendLifecycleRequest.self, from: data), value.valid else {
+            throw Self.failure("Invalid private lifecycle observation.")
+        }
+        return value
+    }
 
     func encode(_ object: [String: Any]) throws -> Data {
         if object.count == 3, let id = object["id"] as? String, let command = object["command"] as? String,
@@ -860,6 +904,27 @@ package struct BackendProfileLoadMetadata: Decodable {
     }
 }
 
+/// A diagnostic presentation can carry typed arguments without altering the
+/// raw evidence fields that support exports and older readers.
+package struct BackendDiagnosticPresentation: Codable, Equatable {
+    package struct Argument: Codable, Equatable {
+        package let kind: String
+        package let text: String?
+        package let number: Double?
+        package init(kind: String, text: String? = nil, number: Double? = nil) {
+            self.kind = kind
+            self.text = text
+            self.number = number
+        }
+    }
+    package let key: String
+    package let arguments: [Argument]
+    package init(key: String, arguments: [Argument]) {
+        self.key = key
+        self.arguments = arguments
+    }
+}
+
 package struct BackendDiagnosticCheck: Codable {
     package let id: String
     package let name: String
@@ -868,6 +933,25 @@ package struct BackendDiagnosticCheck: Codable {
     package let detail: String
     package let detailArguments: [String]?
     package let status: String?
+    package var namePresentation: BackendDiagnosticPresentation? = nil
+    package var detailPresentation: BackendDiagnosticPresentation? = nil
+}
+
+extension BackendDiagnosticCheck {
+    package init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.decodeIfPresent(String.self, forKey: .id) ?? ""
+        name = try fields.decode(String.self, forKey: .name)
+        nameArguments = try fields.decodeIfPresent([String].self, forKey: .nameArguments)
+        ok = try fields.decode(Bool.self, forKey: .ok)
+        detail = try fields.decode(String.self, forKey: .detail)
+        detailArguments = try fields.decodeIfPresent([String].self, forKey: .detailArguments)
+        status = try fields.decodeIfPresent(String.self, forKey: .status)
+        // Presentation is additive and advisory. An old or newer Worker
+        // with an unrecognized presentation must not erase raw check evidence.
+        namePresentation = try? fields.decode(BackendDiagnosticPresentation.self, forKey: .namePresentation)
+        detailPresentation = try? fields.decode(BackendDiagnosticPresentation.self, forKey: .detailPresentation)
+    }
 }
 
 /// Display-only part of an existing diagnostics result. The rest of the
@@ -875,12 +959,79 @@ package struct BackendDiagnosticCheck: Codable {
 package struct BackendDiagnosticSummary: Codable {
     package let checks: [BackendDiagnosticCheck]
 
+    private enum Key: String, CodingKey { case checks, diagnostics }
+    package init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Key.self)
+        if fields.contains(.diagnostics) {
+            checks = try fields.decode(Self.self, forKey: .diagnostics).checks
+        } else { checks = try fields.decode([BackendDiagnosticCheck].self, forKey: .checks) }
+    }
+    package func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: Key.self)
+        try fields.encode(checks, forKey: .checks)
+    }
+
     package struct Nested: Decodable {
         package let diagnostics: BackendDiagnosticSummary
     }
 }
 
-struct BackendDiagnosticReport<State: Codable>: Codable {
-    let checks: [BackendDiagnosticCheck]
-    let state: State
+/// Unsolicited lifecycle messages carry no game log lines, request receipts,
+/// or mutation authority. The Host chooses a fresh subscription for each
+/// target lifetime and accepts only increasing events from its current Worker.
+package enum BackendLifecycleSignal: String, Codable, Sendable {
+    case observationAvailable, observationUnavailable
+    case initialMenu, initialLoading, bootReady, mainMenu, runtimeReset
+    case roomTransitionStarted, roomLoaded, runtimeReady
+}
+
+struct BackendLifecycleRequest: Codable, Sendable, Equatable {
+    static let fileName = "lifecycle-v1.json"
+    let subscription: UUID
+    let running: Bool
+    let pid: Int32?
+
+    var valid: Bool { (running || pid == nil) && (pid.map { $0 > 0 } ?? true) }
+}
+
+struct BackendLifecycleEvent: Codable, Sendable {
+    let type: String
+    let gameID: String
+    let protocolVersion: Int
+    let moduleProtocolVersion: Int
+    let subscription: UUID
+    let sequence: UInt64
+    let signal: BackendLifecycleSignal
+
+    init(identity: BackendProtocolExpectation, subscription: UUID, sequence: UInt64, signal: BackendLifecycleSignal) {
+        type = "lifecycle"
+        gameID = identity.gameID
+        protocolVersion = identity.hostProtocolVersion
+        moduleProtocolVersion = identity.moduleProtocolVersion
+        self.subscription = subscription
+        self.sequence = sequence
+        self.signal = signal
+    }
+
+    static func parse(_ data: Data) -> Self? {
+        guard let event = try? JSONDecoder().decode(Self.self, from: data),
+              let index = try? TrainerJSON.indexEncodedNumbers(data),
+              case .object(let root) = index.root.nodes[0],
+              Set(root.keys) == Set(["type", "gameID", "protocolVersion", "moduleProtocolVersion", "subscription", "sequence", "signal"]) else { return nil }
+        let bytes = Array(data)
+        func exact(_ key: String, _ value: String) -> Bool {
+            guard let node = root[key], case .number(let ordinal) = index.root.nodes[node], index.ranges.indices.contains(ordinal) else { return false }
+            return String(decoding: bytes[index.ranges[ordinal]], as: UTF8.self) == value
+        }
+        guard exact("protocolVersion", String(event.protocolVersion)),
+              exact("moduleProtocolVersion", String(event.moduleProtocolVersion)),
+              exact("sequence", String(event.sequence)) else { return nil }
+        return event
+    }
+
+    func matches(_ expectation: BackendProtocolExpectation) -> Bool {
+        type == "lifecycle" && sequence > 0 && gameID == expectation.gameID
+            && protocolVersion == expectation.hostProtocolVersion
+            && moduleProtocolVersion == expectation.moduleProtocolVersion
+    }
 }
