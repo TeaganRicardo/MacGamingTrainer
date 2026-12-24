@@ -29,11 +29,11 @@ def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path) 
         env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), MGT_JSONL_SESSION_V1=str(ipc))
         event_fields = {"type", "gameID", "protocolVersion", "moduleProtocolVersion", "subscription", "sequence", "signal"}
 
-        def target(running: bool) -> str:
+        def target(running: bool, pid: int | None = None) -> str:
             ticket = str(uuid.uuid4()).upper()
             staging = ipc / ".target-fixture"
             staging.write_text(json.dumps({"subscription": ticket, "running": running,
-                                           "pid": os.getpid() if running else None}))
+                                           "pid": (pid if pid is not None else os.getpid()) if running else None}))
             staging.chmod(0o600)
             staging.replace(ipc / "lifecycle-v1.json")
             return ticket
@@ -138,6 +138,21 @@ def check_worker_lifecycle(worker: Path, manifest: Path, game: str, root: Path) 
                     event(proc.stdout, ready, 3, "bootReady")
                 else:
                     event(proc.stdout, ready, 2, "runtimeReady")
+                quiet(proc.stdout)
+            finally:
+                proc.stdin.close()
+                proc.wait(timeout=5)
+            assert proc.returncode == 0, proc.stderr.read().decode(errors="replace")
+        # A different fixture process's start is newer than these same log
+        # bytes. The historical menu/ready line is not a receipt for it.
+        with subprocess.Popen([worker, manifest, "--game", game], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, env=env, bufsize=0) as proc:
+            try:
+                newer = target(True, proc.pid)
+                greet(proc)
+                event(proc.stdout, newer, 1, "observationAvailable")
+                if game == "hades":
+                    event(proc.stdout, newer, 2, "initialMenu") # Conservative scene, not readiness.
                 quiet(proc.stdout)
             finally:
                 proc.stdin.close()
