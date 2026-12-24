@@ -79,6 +79,9 @@ struct LocalizationBehaviorTest {
         let aboutAction = TrainerTextToken(key: "fixture.ready")
             .about(TrainerTextToken(key: "fixture.count", arguments: ["4"]))
         precondition(missingValue.string(aboutAction) == "共 4 项：夹具就绪", "a message must name its action")
+        precondition(missingValue.string(TrainerTextToken(key: "fixture.ready")
+                        .about(TrainerTextToken(key: "host.backend.operation.earlier"))) == "之前的操作：夹具就绪",
+                     "a message about an unnamed earlier action must say so")
         precondition(aboutAction.about(nil) == aboutAction
                      && TrainerTextToken(key: "fixture.ready").about(TrainerTextToken(key: "")).action == nil,
                      "an unnamed action must leave the message as it is")

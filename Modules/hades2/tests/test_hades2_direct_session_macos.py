@@ -662,12 +662,14 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             run1.set_scene("unknown-once")
             row, _ = client.call("status")
             assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert "earlierAction" not in row["error"], row
 
             row, _ = client.call("scan")
             assert row["ok"] is True and row["result"]["status"] == "restart_required", row
 
             row, _ = client.call("status")
             assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert row["error"]["earlierAction"] is True, row
 
             row, _ = client.call("disconnect")
             assert row["ok"] is True and row["result"]["status"] == "restart_required", row
@@ -720,6 +722,12 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, _ = client.call("reset_desired")
             assert row["ok"] is True and row["result"]["status"] == "disconnected", row
             assert row["result"]["recovery"] is None, row
+
+            # The game may know of an unknown action that this worker never sent.
+            run2.set_scene("refused-by-earlier-once")
+            row, _ = client.call("connect", {"probeRuntime": True})
+            assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert row["error"]["earlierAction"] is True, row
 
         # Final restore brings the disposable executable back to exact original bytes
         row, _ = client.call("restore")

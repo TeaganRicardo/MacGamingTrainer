@@ -645,7 +645,10 @@ package final class TrainerBackendSession {
 
     private func preserveUnknownOutcome(_ failure: BackendFailure) {
         guard markUnknownTargetOutcome(failure) else { return }
-        if uncertainFailure == nil { uncertainFailure = (failure, activeRequestOperation) }
+        if uncertainFailure == nil {
+            uncertainFailure = (failure, failure.earlierAction
+                ? TrainerTextToken(key: "host.backend.operation.earlier") : activeRequestOperation)
+        }
     }
 
     private var activeRequestBelongsToCurrentTarget: Bool {

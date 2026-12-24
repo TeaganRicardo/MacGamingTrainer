@@ -38,6 +38,7 @@
 "host.search.revealInWorkbench" = "Show in workbench: {0}";
 "host.resource.noMatches" = "No matching items";
 "host.backend.operation.recover" = "Recover Backend";
+"host.backend.operation.earlier" = "Earlier Action";
 "host.backend.error.startFailed" = "Unable to start the backend. Check the log.";
 "host.backend.error.terminated" = "The backend exited. In-game changes may still be active.";
 "host.backend.error.recoveryFailed" = "Unable to recover the backend. Check the log.";

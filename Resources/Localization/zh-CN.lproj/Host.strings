@@ -38,6 +38,7 @@
 "host.search.revealInWorkbench" = "在功能面板中显示：{0}";
 "host.resource.noMatches" = "没有匹配项目";
 "host.backend.operation.recover" = "恢复后端";
+"host.backend.operation.earlier" = "之前的操作";
 "host.backend.error.startFailed" = "无法启动后端，请查看日志。";
 "host.backend.error.terminated" = "后端已退出。游戏内修改可能仍然生效。";
 "host.backend.error.recoveryFailed" = "无法恢复后端，请查看日志。";

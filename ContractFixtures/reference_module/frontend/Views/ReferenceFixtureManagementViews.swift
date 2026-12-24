@@ -53,8 +53,8 @@ struct ReferenceFixtureProfileManagerView: View {
     private func text(_ key: String) -> String { localization.string(key) }
 
     private var errorText: String {
-        let key = model.backendStatus.error
-        return key.isEmpty ? "" : localization.string(key, arguments: model.backendStatus.errorArguments)
+        let status = model.backendStatus
+        return status.error.isEmpty ? "" : localization.string(status.errorText)
     }
 
     var body: some View {
@@ -93,8 +93,8 @@ struct ReferenceFixtureDiagnosticsView: View {
     private func text(_ key: String) -> String { localization.string(key) }
 
     private var errorText: String {
-        let key = model.backendStatus.error
-        return key.isEmpty ? "" : localization.string(key, arguments: model.backendStatus.errorArguments)
+        let status = model.backendStatus
+        return status.error.isEmpty ? "" : localization.string(status.errorText)
     }
 
     var body: some View {

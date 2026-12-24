@@ -601,6 +601,23 @@ private func checkSessionRecovery(args: [String]) throws {
         }
     }
 
+    // A request refused because of an earlier unknown result locks the target
+    // as usual, but the warning must not blame the refused request.
+    do {
+        var refused: Bool?
+        session.send("refused-by-earlier", operation: "refused edit", completion: { refused = $0 })
+        if !waitUntil(waitBudget, { refused != nil }) || refused != false || !session.currentStatus.requiresTargetRestart {
+            fail("an earlier unknown result did not lock its target")
+        }
+        if session.currentStatus.errorText.action?.key != "host.backend.operation.earlier" {
+            fail("a refused request was blamed for an earlier result: \(session.currentStatus.errorText)")
+        }
+        session.targetLifetimeChanged()
+        if session.currentStatus.requiresTargetRestart || session.currentStatus.errorText.action != nil {
+            fail("a replacement target kept an earlier action's warning")
+        }
+    }
+
     // A valid module unknown-outcome reply constrains its target and cancels
     // unsent work while keeping the healthy worker available for safe disk work.
     do {
@@ -862,7 +879,8 @@ private func checkOutcomeRecovery(args: [String]) throws {
     // The worker proves the lost request: the fence lifts with no target restart.
     try Data("settle".utf8).write(to: mode)
     lose("proven", recovery: "proved")
-    if session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil {
+    if session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil
+        || session.currentStatus.errorText.action != nil {
         fail("a proven receipt did not lift its fence: \(session.currentStatus)")
     }
     let afterProven = trusted("after-proven")

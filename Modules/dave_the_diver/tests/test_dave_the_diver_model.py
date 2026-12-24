@@ -799,6 +799,7 @@ def check_cold_connect(worker, root):
                 )
                 assert blocked_status["ok"] and blocked_status["result"]["liveRestartRequired"], blocked_status
                 assert not blocked_connect["ok"] and blocked_connect["error"]["code"] == "outcome_unknown", blocked_connect
+                assert blocked_connect["error"]["earlierAction"] is True, blocked_connect
             finally:
                 proc1.terminate()
                 proc1.wait(timeout=5)

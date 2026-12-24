@@ -375,10 +375,12 @@ EXPORT int mgt_fixture_lua_pcallk(lua_State *L, int nargs, int nresults, int err
         if (nresults != 0) push_str_copy(err, strlen(err));
         return 2;
     }
-    if (strcmp(mode, "unknown-once") == 0) {
+    if (strcmp(mode, "unknown-once") == 0 || strcmp(mode, "refused-by-earlier-once") == 0) {
+        int earlier = strcmp(mode, "refused-by-earlier-once") == 0;
         append_event(had_bootstrap, mode, g_revision);
         write_scene_mode("ready");
-        const char *err = "MGT_OUTCOME_UNKNOWN: simulated ambiguous state";
+        const char *err = earlier ? "MGT_OUTCOME_UNKNOWN: Previous action outcome is unknown; do not retry"
+                                  : "MGT_OUTCOME_UNKNOWN: simulated ambiguous state";
         if (nresults != 0) push_str_copy(err, strlen(err));
         return 2;
     }
