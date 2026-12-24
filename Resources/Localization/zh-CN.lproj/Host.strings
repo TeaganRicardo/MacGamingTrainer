@@ -246,10 +246,7 @@
 
 
 "host.saveEditor.title" = "存档编辑器";
-"host.saveEditor.source" = "源存档";
-"host.saveEditor.selectSource" = "选择存档";
 "host.saveEditor.target" = "写入目标";
-"host.saveEditor.selectTarget" = "选择目标";
 "host.saveEditor.read" = "重新读取";
 "host.saveEditor.readConfirm" = "重新读取源存档将放弃当前已暂存的修改。";
 "host.saveEditor.noSources" = "未找到可编辑的存档文件。";
@@ -261,9 +258,6 @@
 "host.saveEditor.empty" = "没有匹配的字段。";
 "host.saveEditor.previous" = "上一页";
 "host.saveEditor.next" = "下一页";
-"host.saveEditor.changes" = "待应用修改";
-"host.saveEditor.discard" = "放弃全部";
-"host.saveEditor.apply" = "应用";
 "host.saveEditor.remove" = "移除";
 "host.saveEditor.unset" = "取消设置";
 "host.saveEditor.editJson" = "编辑 JSON";
