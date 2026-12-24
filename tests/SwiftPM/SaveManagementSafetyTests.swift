@@ -145,6 +145,44 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try f.rows().count, 1)
     }
 
+    func testFailedImmediateRestoreKeepsTheQueuedOne() throws {
+        let f = try Fixture(home, "failed-immediate", hot: true)
+        let first = try f.service.backup()
+        try f.value(5).write(to: f.service.live(f.key).url)
+        let second = try f.service.backup()
+        _ = try f.service.manage(.restore(id: first.id, preserveCurrent: true))
+        let service = try stopped(f)
+        let queued = try Data(contentsOf: service.staged)
+
+        // The game starts while the restore is being prepared, so it fails.
+        var calls = 0, meanwhile: Data?
+        let interrupted = try stopped(f) {
+            calls += 1
+            if calls == 2, let meanwhile { try BackendFiles.write(meanwhile, to: service.staged) }
+            return calls > 1
+        }
+        let fail = {
+            self.expect("save_target_running", "host.save.error.targetRunning") {
+                _ = try interrupted.manage(.restore(id: second.id, preserveCurrent: true))
+            }
+        }
+        fail()
+        XCTAssertEqual(try? Data(contentsOf: service.staged), queued)
+        XCTAssertEqual(try pending(service)?["snapshotId"] as? String, first.id)
+        XCTAssertEqual(try service.live(f.key).data(), f.value(5))
+
+        // A restore that another worker queued in the meantime is the later choice.
+        let later = Data(String(decoding: queued, as: UTF8.self).replacingOccurrences(of: first.id, with: second.id).utf8)
+        XCTAssertNotEqual(later, queued)
+        (calls, meanwhile) = (0, later)
+        fail()
+        XCTAssertEqual(try Data(contentsOf: service.staged), later)
+
+        // A restore that happens does replace the queued one.
+        _ = try service.manage(.restore(id: second.id, preserveCurrent: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: service.staged.path))
+    }
+
     func testQueuedRestoreAlwaysKeepsTheCurrentSave() throws {
         for legacy in [true, false] {
             let f = try Fixture(home, "keep-current-\(legacy)", hot: true)
@@ -211,6 +249,11 @@ final class SaveManagementSafetyTests: XCTestCase {
             XCTAssertThrowsError(try service.manage(.delete(id: backup.id)))
             XCTAssertEqual(try Data(contentsOf: service.staged), queued)
         }
+        // Nor is it deleted once nothing waits for it: a newer version may have written it.
+        let manifest = backup.directory.appendingPathComponent("manifest.json")
+        XCTAssertEqual(chmod(manifest.path, 0), 0)
+        expect("snapshot_unreadable", "host.save.error.unreadableSnapshot") { _ = try service.deleteSnapshot(backup.id) }
+        XCTAssertEqual(chmod(manifest.path, 0o600), 0)
         XCTAssertEqual(chmod(member.path, 0), 0)
         XCTAssertEqual(try pending(service)?["unavailable"] as? Bool, true)
         expect("snapshot_unreadable", "host.save.error.unreadableSnapshot") { _ = try service.applyStaged(expected: nil) }
@@ -266,6 +309,25 @@ final class SaveManagementSafetyTests: XCTestCase {
             XCTAssertEqual((removed["leftovers"] as? [SaveObject])?.count, 0)
             XCTAssertFalse(FileManager.default.fileExists(atPath: row["path"] as! String))
         }
+    }
+
+    func testRestoreQueuedWhileADamagedOneIsReadIsKept() throws {
+        let f = try Fixture(home, "queued-meanwhile", hot: true)
+        let backup = try f.service.backup()
+        _ = try f.service.manage(.restore(id: backup.id, preserveCurrent: true))
+        let queued = try Data(contentsOf: f.service.staged)
+        // Reading this much takes long enough for another worker to replace it.
+        try (Data("{\"snapshotId\":\"".utf8) + Data(repeating: 0x61, count: 48 << 20)).write(to: f.service.staged)
+        let service = try stopped(f), read = expectation(description: "read")
+        DispatchQueue.global().async {
+            _ = try? service.listState()
+            read.fulfill()
+        }
+        Thread.sleep(forTimeInterval: 0.01)
+        try BackendFiles.write(queued, to: service.staged)
+        wait(for: [read], timeout: 30)
+        XCTAssertEqual(try? Data(contentsOf: service.staged), queued)
+        XCTAssertEqual(try leftovers(service).count, 0)
     }
 
     func testInterruptedCapturesAreListedAndOnlyDeletedByHand() throws {
