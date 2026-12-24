@@ -496,6 +496,7 @@ package final class TrainerBackendSession {
         suppressTerminationError = true
         updateStatus {
             $0.busy = true
+            $0.interaction = .barrier
             $0.operation = TrainerTextToken(key: "host.restartBackend")
             $0.errorCode = nil
             $0.error = ""
@@ -856,6 +857,7 @@ package final class TrainerBackendSession {
                     self.updateStatus {
                         if recoveryOwned {
                             $0.busy = true
+                            $0.interaction = .barrier
                             $0.operation = TrainerTextToken(key: "host.backend.operation.recover")
                             $0.errorCode = nil
                             $0.error = ""
@@ -1083,6 +1085,7 @@ extension TrainerBackendSession {
             $0.backendProtocolVersion = nil
             $0.backendModuleProtocolVersion = nil
             $0.busy = true
+            $0.interaction = .barrier
             $0.operation = TrainerTextToken(key: "host.restartBackend")
         }
         await retireDevelopmentWorker()

@@ -69,7 +69,7 @@ final class DeadCellsModel: TrainerHostModel {
     var backendSession: TrainerBackendSession { services.session }
     var feedbackCenter: TrainerFeedbackCenter { services.feedback }
     var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }
-    var busy: Bool { backendStatus.blocksFollowingAction }
+    var busy: Bool { backendStatus.busy }
 
     private typealias LiveRefresh = TrainerRefreshEdit<ValueEdit>
 
@@ -135,7 +135,7 @@ final class DeadCellsModel: TrainerHostModel {
                        perform: launchGame)
     }
     var hostActionsEnabled: Bool { backendActionUnavailableKey == nil }
-    var canAcceptRuntimeAction: Bool { !busy && !backendStatus.requiresTargetRestart }
+    var canAcceptRuntimeAction: Bool { !backendStatus.blocksFollowingAction && !backendStatus.requiresTargetRestart }
 
     var backendActionUnavailableKey: String? {
         if !backendStatus.backendAvailable { return "host.backend.error.unavailable" }
@@ -149,7 +149,7 @@ final class DeadCellsModel: TrainerHostModel {
     /// A control, its shortcut and its search result all read this.
     func unavailableReason(_ command: DeadCellsCommand) -> TrainerTextToken? {
         admission.issue(for: command, connected: connected)
-            ?? (busy ? TrainerTextToken(key: "deadcells.status.backendBusy") : nil)
+            ?? (backendStatus.blocksFollowingAction ? TrainerTextToken(key: "deadcells.status.backendBusy") : nil)
     }
 
     init(services: TrainerModuleServices, defaults: UserDefaults = .standard) {
@@ -242,7 +242,9 @@ final class DeadCellsModel: TrainerHostModel {
              completion: { _ in completion() })
     }
 
-    func refreshFromHost() {
+    func refreshFromHost() { refreshStatus(interaction: .barrier) }
+
+    private func refreshStatus(interaction: TrainerRequestInteraction) {
         guard hostActionsEnabled else { return }
         let request: DeadCellsRequest = if !detached && sessionPID != nil {
             admission.requiresTargetRestart || recheckingPID != nil ? .liveReadOnlyState : .liveState
@@ -252,7 +254,7 @@ final class DeadCellsModel: TrainerHostModel {
         guard unavailableReason(request.command) == nil else { return }
         let refresh = request.command == .liveState ? LiveRefresh() : nil
         let profile = live?.permanentRunes?.profileGeneration
-        send(request, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false, started: { [weak self] in
+        send(request, operation: "host.refreshStatus", interaction: interaction, announceSuccess: false, started: { [weak self] in
             self?.settings.liveRefresh = refresh
         }, reply: { [weak self] reply in
             guard let self, let refresh, self.settings.liveRefresh === refresh else { return }
@@ -314,7 +316,7 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     func hostDidBecomeActive() {
-        if !detached, sessionPID != nil { refreshFromHost() }
+        if !detached, sessionPID != nil { refreshStatus(interaction: .observation) }
     }
 
     /// Keep reading a game that is outside a run until a run starts. Settings
