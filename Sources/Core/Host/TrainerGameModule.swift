@@ -222,8 +222,8 @@ package struct TrainerWorkbenchSearchCatalog {
 
     package init(
         query: Binding<String>,
-        placeholderKey: String,
-        emptyLabelKey: String,
+        placeholderKey: String = "host.workbench.search",
+        emptyLabelKey: String = "host.workbench.searchEmpty",
         search: @escaping @MainActor (String, TrainerLocalizationStore) -> [Result]
     ) {
         self.query = query
@@ -252,11 +252,9 @@ package enum TrainerHostPrimaryActionState {
 @MainActor
 package protocol TrainerHostModel: ObservableObject {
     var connected: Bool { get }
-    /// Language-neutral presentation tokens. The Host resolves them against the
-    /// selected module's presentation layer, so a module never embeds localized
-    /// copy in its observable state and a language switch re-renders without a
-    /// backend round trip.
-    var statusTitle: TrainerTextToken { get }
+    /// Standard states carry no module copy; game-specific states contribute a
+    /// language-neutral token. The Host owns the live presentation of both.
+    var connectionStatus: TrainerConnectionStatus { get }
     var connectionDetailText: TrainerTextToken { get }
     var hostActionsEnabled: Bool { get }
     var canRefreshFromHost: Bool { get }
@@ -294,6 +292,7 @@ package protocol TrainerHostModel: ObservableObject {
 }
 
 extension TrainerHostModel {
+    package var statusTitle: TrainerTextToken { connectionStatus.title }
     package func beginTerminationFromHost() {}
     package func prepareForTermination(completion: @escaping () -> Void) { completion() }
     package var hostCurrentIssues: [TrainerCurrentIssue] { [] }

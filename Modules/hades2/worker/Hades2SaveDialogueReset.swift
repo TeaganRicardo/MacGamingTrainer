@@ -31,15 +31,15 @@ struct Hades2SaveDialogueReset {
     }
     static let main = ["GameState", "TextLinesRecord"]
     static let companions = [
-        Owner(path: ["GameState", "TextLinesChoiceRecord"], choice: true, english: "Scene choice", chinese: "剧情选择"),
+        Owner(path: ["GameState", "TextLinesChoiceRecord"], choice: true, english: BackendFiles.localizedText("hades2.worker.saveDialogueReset.scene.choice", "en"), chinese: BackendFiles.localizedText("hades2.worker.saveDialogueReset.scene.choice", "zh-CN")),
         Owner(path: ["CurrentRun", "TextLinesRecord"], choice: false,
-              english: "Current run · Played scene", chinese: "当前挑战 · 已播放剧情"),
+              english: BackendFiles.localizedText("hades2.worker.saveDialogueReset.current.run.played.scene", "en"), chinese: BackendFiles.localizedText("hades2.worker.saveDialogueReset.current.run.played.scene", "zh-CN")),
         Owner(path: ["CurrentRun", "HubTextLinesRecord"], choice: false,
-              english: "Current run · Hub dialogue", chinese: "当前挑战 · 营地对话"),
+              english: BackendFiles.localizedText("hades2.worker.saveDialogueReset.current.run.hub.dialogue", "en"), chinese: BackendFiles.localizedText("hades2.worker.saveDialogueReset.current.run.hub.dialogue", "zh-CN")),
         Owner(path: ["CurrentRun", "TextLinesChoiceRecord"], choice: true,
-              english: "Current run · Scene choice", chinese: "当前挑战 · 剧情选择"),
+              english: BackendFiles.localizedText("hades2.worker.saveDialogueReset.current.run.scene.choice", "en"), chinese: BackendFiles.localizedText("hades2.worker.saveDialogueReset.current.run.scene.choice", "zh-CN")),
         Owner(path: ["CurrentRun", "CurrentRoom", "TextLinesRecord"], choice: false,
-              english: "Current room · Played scene", chinese: "当前区域 · 已播放剧情"),
+              english: BackendFiles.localizedText("hades2.worker.saveDialogueReset.current.room.played.scene", "en"), chinese: BackendFiles.localizedText("hades2.worker.saveDialogueReset.current.room.played.scene", "zh-CN")),
     ]
 
     struct Authority {
@@ -130,11 +130,11 @@ struct Hades2SaveDialogueReset {
     }
 
     static func row(_ name: String, played: Bool, editable: Bool, zh: Bool) -> SaveObject {
-        let title = (zh ? "重置剧情事件 · " : "Reset narrative event · ") + name
+        let title = (BackendFiles.localizedText("hades2.worker.saveDialogueReset.reset.narrative.event", zh ? "zh-CN" : "en")) + name
         return ["id": "dialogueReset:" + name, "rawId": name, "domain": "dialogue", "path": main + [name],
-                "name": title, "englishName": "Reset narrative event · " + name, "value": played,
+                "name": title, "englishName": BackendFiles.localizedText("hades2.worker.saveDialogueReset.reset.narrative.event", "en") + name, "value": played,
                 "valueType": "boolean", "choices": [false], "editable": editable, "reasonCode": editable ? "editable" : "notPlayed",
-                "mutationKinds": editable ? ["set"] : [], "group": zh ? "对话历史" : "Dialogue history"]
+                "mutationKinds": editable ? ["set"] : [], "group": BackendFiles.localizedText("hades2.worker.saveDialogueReset.dialogue.history", zh ? "zh-CN" : "en")]
     }
 
     static let conflict = SaveFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict",

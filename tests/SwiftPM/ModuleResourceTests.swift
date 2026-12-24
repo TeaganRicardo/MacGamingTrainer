@@ -89,6 +89,35 @@ final class ModuleResourceTests: XCTestCase {
         }
     }
 
+    func testCommonConnectionStatesUseCoreVocabulary() {
+        let cases: [(TrainerConnectionStatus, String)] = [
+            (.connected, "host.connected"), (.disconnected, "host.disconnected"),
+            (.running, "host.status.running"), (.notRunning, "host.status.notRunning"),
+            (.notInstalled, "host.status.notInstalled"), (.incompatible, "host.status.incompatible"),
+            (.restartRequired, "host.status.restartRequired"), (.backendStopped, "host.status.backendStopped"),
+            (.exiting, "host.status.exiting"), (.operable, "host.status.operable"),
+            (.awaitingScene, "host.status.awaitingScene"), (.loading, "host.status.loading"),
+            (.mainMenu, "host.status.mainMenu"), (.inRun, "host.status.run"),
+        ]
+        for (state, key) in cases { XCTAssertEqual(state.title, TrainerTextToken(key: key)) }
+        let gameText = TrainerTextToken(key: "alpha.status.specialScene", arguments: ["1"])
+        XCTAssertEqual(TrainerConnectionStatus.module(gameText).title, gameText)
+        var reads = 0
+        func pid() -> Int? { reads += 1; return 47 }
+        XCTAssertEqual(TrainerConnectionStatus.detail(.build, value: "", pid: pid()).key, "host.status.awaitingDetect")
+        XCTAssertEqual(TrainerConnectionStatus.detail(.version, value: "", pid: pid()).key, "host.status.awaitingDetect")
+        XCTAssertEqual(reads, 0)
+        XCTAssertEqual(TrainerConnectionStatus.detail(.version, value: "1.2", pid: nil),
+                       .init(key: "host.status.versionDetail", arguments: ["1.2"]))
+        XCTAssertEqual(TrainerConnectionStatus.detail(.version, value: "1.2", pid: pid()),
+                       .init(key: "host.status.versionDetailWithPID", arguments: ["1.2", "47"]))
+        XCTAssertEqual(TrainerConnectionStatus.detail(.build, value: "38284", pid: nil),
+                       .init(key: "host.status.buildDetail", arguments: ["38284"]))
+        XCTAssertEqual(TrainerConnectionStatus.detail(.build, value: "38284", pid: pid()),
+                       .init(key: "host.status.buildDetailWithPID", arguments: ["38284", "47"]))
+        XCTAssertEqual(reads, 2)
+    }
+
     func testStringTablesResolveArgumentsWithoutReinterpretingPlaceholders() throws {
         try withResources { root in
             let table = TrainerModuleStringTable(

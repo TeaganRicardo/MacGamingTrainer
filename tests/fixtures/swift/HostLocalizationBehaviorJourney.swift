@@ -18,8 +18,8 @@ struct LocalizationBehaviorTest {
         precondition(missingValue.presentation("host.connected") == "已连接", "Host key presentation must resolve")
         precondition(
             missingValue.localized("host.timeWarp.error.verifyFailed", arguments: ["2", "1.5"])
-                == "Time Warp 设置校验失败（目标 2，实际 1.5）。",
-            "zh-CN Time Warp error must resolve through Host.strings with arguments"
+                == "无法确认游戏速度是否已生效。",
+            "zh-CN game speed errors must resolve without exposing implementation details"
         )
         precondition(missingValue.presentation("module-owned copy") == "module-owned copy", "module presentation must remain opaque")
         precondition(missingValue.localized("{1} / {0}", arguments: ["literal {1}", "literal {0}"]) == "literal {0} / literal {1}",
@@ -132,8 +132,8 @@ struct LocalizationBehaviorTest {
         precondition(missingValue.presentation("host.connected") == "Connected", "Host key presentation must update live")
         precondition(
             missingValue.localized("host.timeWarp.error.verifyFailed", arguments: ["2", "1.5"])
-                == "Time Warp verification failed (target 2, actual 1.5).",
-            "English Time Warp error must update live with arguments"
+                == "The game speed could not be confirmed.",
+            "English game speed errors must update live without exposing implementation details"
         )
         precondition(
             missingValue.string(TrainerTextToken(key: "fixture.ready")) == "Fixture Ready",
@@ -169,7 +169,7 @@ struct LocalizationBehaviorTest {
         struct AlphaModule: TrainerGameModule {
             final class Model: TrainerHostModel {
                 var connected: Bool { false }
-                var statusTitle: TrainerTextToken { .init(key: "alpha.ready") }
+                var connectionStatus: TrainerConnectionStatus { .module(.init(key: "alpha.ready")) }
                 var connectionDetailText: TrainerTextToken { .init(key: "alpha.ready") }
                 var hostActionsEnabled: Bool { true }
                 func connectFromHost(reason: TrainerHostConnectReason) {}
@@ -192,7 +192,7 @@ struct LocalizationBehaviorTest {
         struct BetaModule: TrainerGameModule {
             final class Model: TrainerHostModel {
                 var connected: Bool { false }
-                var statusTitle: TrainerTextToken { .init(key: "beta.ready") }
+                var connectionStatus: TrainerConnectionStatus { .module(.init(key: "beta.ready")) }
                 var connectionDetailText: TrainerTextToken { .init(key: "beta.ready") }
                 var hostActionsEnabled: Bool { true }
                 func connectFromHost(reason: TrainerHostConnectReason) {}

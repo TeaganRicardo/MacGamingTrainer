@@ -30,7 +30,7 @@ package struct TrainerShortcutSettingsView: View {
 
     @Environment(\.trainerTheme) private var theme
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @StateObject private var capture = TrainerShortcutCaptureController()
     @State private var lifetime = TrainerSheetLifetime()
@@ -96,7 +96,7 @@ package struct TrainerShortcutSettingsView: View {
                                         ? localization.localized("host.hotkeys.pressNew") : entry.chordText
                                     )
                                     .contentTransition(.opacity)
-                                    .animation(TrainerMotion.animation(.selection, reduceMotion: reduceMotion),
+                                    .animation(TrainerMotion.animation(.selection),
                                                value: capture.capturingActionID == entry.id)
                                 }
                                 .buttonStyle(.bordered)
@@ -120,7 +120,7 @@ package struct TrainerShortcutSettingsView: View {
                     .font(.caption)
                     .fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
-                    .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: message)
+                    .animation(TrainerMotion.animation(.transientFeedback), value: message)
             }
         } footer: {
             HStack {

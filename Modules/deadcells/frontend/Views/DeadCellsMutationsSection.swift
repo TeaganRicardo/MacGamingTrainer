@@ -69,7 +69,6 @@ private struct DeadCellsMutationControls: View {
                     title: text(workbench.removeMutation.titleKey + ".action"),
                     enabled: model.mutationRemovalIssue == nil,
                     helpText: model.mutationRemovalIssue.map { localization.string($0) } ?? "",
-                    accessibilityLabel: text(workbench.removeMutation.titleKey),
                     role: .destructive
                 ) {
                     if generation == model.runGeneration, let removal { model.performLiveMutation("remove", id: removal.id) }
@@ -85,8 +84,7 @@ private struct DeadCellsMutationControls: View {
                 TrainerSecondaryActionButton(
                     title: localization.string("deadcells.feature.resetMutations.action"),
                     enabled: model.mutationResetIssue == nil,
-                    helpText: model.mutationResetIssue.map { localization.string($0) } ?? localization.string("deadcells.feature.resetMutations.help"),
-                    accessibilityLabel: localization.string(workbench.resetMutations.titleKey)
+                    helpText: model.mutationResetIssue.map { localization.string($0) } ?? localization.string("deadcells.feature.resetMutations.help")
                 ) {
                     if generation == model.runGeneration { model.resetLiveMutations() }
                 }
@@ -107,7 +105,7 @@ private struct DeadCellsMutationControls: View {
                             selected: option == group
                         )
                     },
-                    accessibilityLabel: text("deadcells.feature.acquireMutation.group"),
+                    menuTitle: text("deadcells.feature.acquireMutation.group"),
                     accessibilityIdentifier: "deadcells.acquireMutation.first"
                 ) { id in
                     guard generation == model.runGeneration else { return }
@@ -133,8 +131,7 @@ private struct DeadCellsMutationControls: View {
                 TrainerSecondaryActionButton(
                     title: text(workbench.acquireMutation.titleKey + ".action"),
                     enabled: model.mutationAdditionIssue == nil,
-                    helpText: model.mutationAdditionIssue.map { localization.string($0) } ?? "",
-                    accessibilityLabel: text(workbench.acquireMutation.titleKey)
+                    helpText: model.mutationAdditionIssue.map { localization.string($0) } ?? ""
                 ) {
                     if generation == model.runGeneration, let addition { model.performLiveMutation("add", id: addition.id) }
                 }
@@ -162,7 +159,7 @@ private struct DeadCellsMutationControls: View {
                     toolTip: model.equipment.officialItemDescription(mutation.id, language: localization.language)
                 )
             },
-            accessibilityLabel: text(labelKey),
+            menuTitle: text(labelKey),
             accessibilityIdentifier: identifier,
             onSelect: onSelect
         )

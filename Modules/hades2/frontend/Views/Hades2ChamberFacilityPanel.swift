@@ -45,7 +45,7 @@ struct Hades2ChamberFacilityPanel: View {
                           enabled: facility.scopeToken != nil, selected: facility.id == model.rooms.selectedFacilityID,
                           toolTip: Hades2Presentation.description(facility.officialDescription, using: localization))
                 },
-                accessibilityLabel: text("hades2.facility.title"),
+                menuTitle: text("hades2.facility.title"),
                 accessibilityIdentifier: "hades2.facility.selection",
                 toolTip: model.rooms.selectedFacility.flatMap {
                     Hades2Presentation.description($0.officialDescription, using: localization)
@@ -61,8 +61,7 @@ struct Hades2ChamberFacilityPanel: View {
             TrainerSecondaryActionButton(
                 title: text("hades2.facility.generate"),
                 enabled: model.canGenerateFacility(for: .presentation),
-                helpText: help,
-                accessibilityLabel: text("hades2.facility.title")
+                helpText: help
             ) { _ = model.generateChamberFacility() }
         }
         .environment(\.trainerActionPause, model.settingPause)

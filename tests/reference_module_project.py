@@ -9,6 +9,7 @@ import sys
 
 from swift_fixture_layout import ROOT
 from swiftpm_worker_build import build_swiftpm_worker, stage_worker_runtime
+from headless_worker import stage_worker_localizations
 
 
 MODULE_ID = "reference_fixture"
@@ -42,6 +43,8 @@ def build_reference_worker(
         shutil.copytree(ROOT / "Plugins/GenerateBindings", plugins)
     build_swiftpm_worker(checkout, worker_path, game_id, output, optimize=optimize,
                          scratch=checkout / ".build" / "reference-fixture")
+    module = checkout / "Modules" / game_id
+    stage_worker_localizations(module / "module.json", module)
 
 
 def swift_source(module: Path, declaration: str) -> Path:

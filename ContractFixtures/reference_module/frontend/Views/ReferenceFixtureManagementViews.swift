@@ -59,15 +59,7 @@ struct ReferenceFixtureProfileManagerView: View {
 
     var body: some View {
         TrainerProfileManagerView(
-            labels: .init(
-                title: text("referenceFixture.manage.profiles"),
-                explanation: text("referenceFixture.profile.explanation"),
-                name: text("referenceFixture.profile.name"),
-                picker: text("referenceFixture.manage.profiles"),
-                save: text("referenceFixture.profile.save"),
-                load: text("referenceFixture.profile.load"),
-                empty: text("referenceFixture.profile.empty")
-            ),
+            labels: .init(localization: localization, explanation: text("referenceFixture.profile.explanation")),
             entries: model.profiles,
             busy: model.busy,
             enabled: model.canUseBackend && model.canAcceptRuntimeAction,
@@ -99,12 +91,7 @@ struct ReferenceFixtureDiagnosticsView: View {
 
     var body: some View {
         TrainerDiagnosticsView(
-            labels: .init(
-                title: text("referenceFixture.manage.diagnostics"),
-                explanation: text("referenceFixture.diagnostics.explanation"),
-                refresh: text("referenceFixture.diagnostics.rerun"),
-                export: text("referenceFixture.diagnostics.export")
-            ),
+            labels: .init(localization: localization, explanation: text("referenceFixture.diagnostics.explanation")),
             checks: model.diagnostics.map { TrainerDiagnosticEntry(check: $0, localization: localization) },
             busy: model.busy,
             canRefresh: model.hostActionsEnabled,

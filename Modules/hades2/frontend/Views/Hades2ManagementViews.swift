@@ -17,9 +17,7 @@ struct Hades2ProfileManagerView: View {
     var body: some View {
         let activity = activity()
         TrainerProfileManagerView(
-            labels: .init(title: text("hades2.manage.profiles"), explanation: text("hades2.profile.explanation"),
-                name: text("hades2.profile.namePlaceholder"), picker: text("hades2.profile.picker"),
-                save: text("hades2.profile.saveCurrent"), load: text("hades2.profile.load"), empty: text("hades2.profile.empty")),
+            labels: .init(localization: localization, explanation: text("hades2.profile.explanation")),
             entries: section.entries,
             busy: activity.busy,
             enabled: enabled(),
@@ -47,8 +45,7 @@ struct Hades2DiagnosticsView: View {
 
     var body: some View {
         TrainerDiagnosticsView(
-            labels: .init(title: text("hades2.diagnostics.title"), explanation: text("hades2.diagnostics.explanation"),
-                refresh: text("hades2.diagnostics.rerun"), export: text("hades2.diagnostics.export")),
+            labels: .init(localization: localization, explanation: text("hades2.diagnostics.explanation")),
             checks: model.management.diagnostics.map {
                 TrainerDiagnosticEntry(check: $0, localization: localization,
                                        replacesNativeDetailOnChange: $0.id == "featureSupport.gameSpeed")
@@ -95,7 +92,7 @@ struct Hades2ManagementSection: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
-        TrainerSection(title: localization.string("hades2.section.management"), icon: Hades2WorkbenchSection.management.icon) {
+        TrainerSection(title: localization.string("host.section.management"), icon: Hades2WorkbenchSection.management.icon) {
             Hades2ManagementUtilities()
         }
         .trainerSectionTarget(Hades2WorkbenchSection.management.id)

@@ -138,7 +138,7 @@ extension Hades2TrainerModel {
     func selectedWorldExitActionUnavailable(for use: Availability) -> TrainerTextToken? {
         guard worldActionsSupported else { return presentation("hades2.error.worldActionUnavailable") }
         guard let exit = rooms.selectedWorldExit else { return presentation("hades2.worldActions.noExit") }
-        guard permitsSceneAction(use, observing: .world) else { return presentation("hades2.workbench.unavailable") }
+        guard permitsSceneAction(use, observing: .world) else { return presentation("host.workbench.unavailable") }
         if selectedWorldExitWillUndo || rooms.selectedWorldExitChoice.map(exit.isEnabled) == true { return nil }
         return presentation("hades2.worldActions.noTarget")
     }
@@ -147,7 +147,7 @@ extension Hades2TrainerModel {
     var occurrenceActionUnavailable: TrainerTextToken? { occurrenceActionUnavailable(for: .admission) }
     func occurrenceActionUnavailable(for use: Availability) -> TrainerTextToken? {
         guard worldActionsSupported else { return presentation("hades2.error.worldActionUnavailable") }
-        guard permitsSceneAction(use, observing: .world) else { return presentation("hades2.workbench.unavailable") }
+        guard permitsSceneAction(use, observing: .world) else { return presentation("host.workbench.unavailable") }
         if rooms.activeWorldOccurrenceTarget != nil || rooms.occurrenceTargets.contains(where: { $0.id == rooms.selectedNextOccurrenceTarget }) {
             return nil
         }

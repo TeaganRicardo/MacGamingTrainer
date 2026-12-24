@@ -28,11 +28,11 @@ extension Hades2SaveArcana {
         ("CardDraw", 0, .oneToThree),
     ]
     static let caches: [(key: String, en: String, zh: String)] = [
-        ("MetaUpgradeUnlockedCountCache", "Arcana unlocked count", "阿卡那牌已解锁数量"),
-        ("MetaUpgradeMaxLevelCountCache", "Arcana maximum-level count", "阿卡那牌满级数量"),
-        ("MetaUpgradeCostCache", "Arcana equipped cost", "阿卡那牌已装备消耗"),
-        ("MetaUpgradeLimitLevel", "Grasp purchased level", "悟性已购等级"),
-        ("MaxMetaUpgradeCostCache", "Grasp capacity", "悟性容量"),
-        ("MetaUpgradeCardLayout", "Arcana card layout", "阿卡那牌布局"),
+        ("MetaUpgradeUnlockedCountCache", BackendFiles.localizedText("hades2.worker.generated.arcana.MetaUpgradeUnlockedCountCache", "en"), BackendFiles.localizedText("hades2.worker.generated.arcana.MetaUpgradeUnlockedCountCache", "zh-CN")),
+        ("MetaUpgradeMaxLevelCountCache", BackendFiles.localizedText("hades2.worker.generated.arcana.MetaUpgradeMaxLevelCountCache", "en"), BackendFiles.localizedText("hades2.worker.generated.arcana.MetaUpgradeMaxLevelCountCache", "zh-CN")),
+        ("MetaUpgradeCostCache", BackendFiles.localizedText("hades2.worker.generated.arcana.MetaUpgradeCostCache", "en"), BackendFiles.localizedText("hades2.worker.generated.arcana.MetaUpgradeCostCache", "zh-CN")),
+        ("MetaUpgradeLimitLevel", BackendFiles.localizedText("hades2.worker.generated.arcana.MetaUpgradeLimitLevel", "en"), BackendFiles.localizedText("hades2.worker.generated.arcana.MetaUpgradeLimitLevel", "zh-CN")),
+        ("MaxMetaUpgradeCostCache", BackendFiles.localizedText("hades2.worker.generated.arcana.MaxMetaUpgradeCostCache", "en"), BackendFiles.localizedText("hades2.worker.generated.arcana.MaxMetaUpgradeCostCache", "zh-CN")),
+        ("MetaUpgradeCardLayout", BackendFiles.localizedText("hades2.worker.generated.arcana.MetaUpgradeCardLayout", "en"), BackendFiles.localizedText("hades2.worker.generated.arcana.MetaUpgradeCardLayout", "zh-CN")),
     ]
 }

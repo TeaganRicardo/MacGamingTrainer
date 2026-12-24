@@ -8,14 +8,14 @@ package struct TrainerPercentageSettingRow: View {
     @Environment(\.isEnabled) private var rowEnabled
     @Environment(\.trainerActionPause) private var pause
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
-    @StateObject private var pairedAction = TrainerPairedTextAction()
+    @StateObject private var pairedAction: TrainerPairedTextAction
 
     let title: String
+    let identifier: String
     let icon: TrainerSemanticIcon
     @Binding var input: String
     let hasOverride: Bool
     let enabled: Bool
-    let probabilityLabel: String
     let nativeLabel: String
     let resetLabel: String
     let probabilityHelp: String
@@ -26,7 +26,6 @@ package struct TrainerPercentageSettingRow: View {
     let actionShortcutText: String?
     let actionHelp: String
     let actionEnabled: Bool
-    let actionAccessibilityLabel: String?
     let onAction: (() -> Void)?
     // Supplying an ownership check opts the trailing action into synchronous
     // completion of this row's own focused field. Other rows keep click-away.
@@ -34,11 +33,11 @@ package struct TrainerPercentageSettingRow: View {
 
     package init(
         title: String,
+        identifier: String,
         icon: TrainerSemanticIcon,
         input: Binding<String>,
         hasOverride: Bool,
         enabled: Bool,
-        probabilityLabel: String,
         nativeLabel: String,
         resetLabel: String,
         probabilityHelp: String,
@@ -49,16 +48,16 @@ package struct TrainerPercentageSettingRow: View {
         actionShortcutText: String? = nil,
         actionHelp: String = "",
         actionEnabled: Bool = false,
-        actionAccessibilityLabel: String? = nil,
         onAction: (() -> Void)? = nil,
         actionEditIsCurrent: (() -> Bool)? = nil
     ) {
         self.title = title
+        self.identifier = identifier
+        self._pairedAction = StateObject(wrappedValue: TrainerPairedTextAction(fieldID: identifier + ".field"))
         self.icon = icon
         self._input = input
         self.hasOverride = hasOverride
         self.enabled = enabled
-        self.probabilityLabel = probabilityLabel
         self.nativeLabel = nativeLabel
         self.resetLabel = resetLabel
         self.probabilityHelp = probabilityHelp
@@ -69,7 +68,6 @@ package struct TrainerPercentageSettingRow: View {
         self.actionShortcutText = actionShortcutText
         self.actionHelp = actionHelp
         self.actionEnabled = actionEnabled
-        self.actionAccessibilityLabel = actionAccessibilityLabel
         self.onAction = onAction
         self.actionEditIsCurrent = actionEditIsCurrent
     }
@@ -87,8 +85,7 @@ package struct TrainerPercentageSettingRow: View {
                 TrainerNumberField(
                     text: $input,
                     placeholder: nativeLabel,
-                    accessibilityLabel: title + " " + probabilityLabel,
-                    accessibilityIdentifier: paired?.fieldID,
+                    accessibilityIdentifier: identifier + ".field",
                     width: theme.occurrenceFieldWidth,
                     enabled: enabled,
                     onEditingChanged: onEditingChanged,
@@ -112,8 +109,7 @@ package struct TrainerPercentageSettingRow: View {
                 TrainerSecondaryActionButton(
                     title: actionLabel,
                     enabled: actionEnabled,
-                    helpText: actionHelp,
-                    accessibilityLabel: actionAccessibilityLabel ?? (title + " " + actionLabel)
+                    helpText: actionHelp
                 ) {
                     if let paired, let actionEditIsCurrent {
                         paired.perform(whileCurrent: actionEditIsCurrent, action: onAction)
@@ -121,11 +117,12 @@ package struct TrainerPercentageSettingRow: View {
                         onAction()
                     }
                 }
+                .accessibilityIdentifier(identifier + ".action")
                 .background {
                     if let paired {
                         TrainerPairedTextActionIntent(owner: paired, enabled: rowEnabled && actionEnabled && pause?.active != true,
                                                        pageVisibility: pageVisibility)
-                            .allowsHitTesting(false).accessibilityHidden(true)
+                            .allowsHitTesting(false)
                     }
                 }
             }
@@ -137,7 +134,9 @@ package struct TrainerPercentageSettingRow: View {
 /// Nothing commits when a user presses the button then releases outside it.
 @MainActor
 private final class TrainerPairedTextAction: ObservableObject {
-    let fieldID = "trainer.pairedProbability." + UUID().uuidString
+    let fieldID: String
+
+    init(fieldID: String) { self.fieldID = fieldID }
     weak var hitRegion: NSView?
     private var completing = false
     private var completionAccepted = false
@@ -207,7 +206,7 @@ private final class TrainerPairedTextAction: ObservableObject {
         // between mouse-down and mouse-up. Neither can adopt this press.
         if let pressedEditID,
            (field?.delegate as? TrainerTextField.Coordinator)?.activeNativeEditID != pressedEditID { return }
-        if let window, let editor, field?.accessibilityIdentifier() == fieldID {
+        if let window, let editor, field?.identifier?.rawValue == fieldID {
             guard !editor.hasMarkedText(), whileCurrent() else { return }
             completing = true
             completionAccepted = false
@@ -234,8 +233,7 @@ struct TrainerPairedTextActionIntent: NSViewRepresentable {
     }
 
     static func contains(_ event: NSEvent, field: NSTextField) -> Bool {
-        let identity = field.accessibilityIdentifier()
-        guard !identity.isEmpty,
+        guard let identity = field.identifier?.rawValue, !identity.isEmpty,
               let editID = (field.delegate as? TrainerTextField.Coordinator)?.activeNativeEditID else { return false }
         return probes.allObjects.contains { probe in
             guard probe.window === event.window, probe.enabled, probe.owner?.fieldID == identity,

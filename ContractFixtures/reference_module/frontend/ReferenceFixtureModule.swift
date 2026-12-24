@@ -23,9 +23,7 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             set: { model.searchQuery = $0 }
         )
         return TrainerWorkbenchSearchCatalog(
-            query: queryBinding,
-            placeholderKey: "referenceFixture.search.placeholder",
-            emptyLabelKey: "referenceFixture.search.empty"
+            query: queryBinding
         ) { query, localization in
             let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
             let featureUnavailableReason = model.featureUnavailableReason
@@ -38,11 +36,12 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             var searchKeys: [String: [String]] = [:]
             @MainActor func entry(_ id: String, _ title: String, _ section: ReferenceFixtureWorkbenchSection,
                                   _ icon: TrainerSemanticIcon, reason: String? = nil) -> TrainerWorkbenchSearchCatalog.Result {
-                let resultID = "referenceFixture.search." + id
-                searchKeys[resultID] = [title, section.titleKey]
-                return .init(id: resultID, title: localization.string(title), detail: localization.string(section.titleKey),
+                let result = TrainerWorkbenchSearchCatalog.Result(
+                    id: "referenceFixture.search." + id, title: localization.string(title), detail: localization.string(section.titleKey),
                     icon: icon, sectionID: section.id, isAvailable: reason == nil, canNavigate: true,
                     unavailableReason: reason, onNavigate: {})
+                searchKeys[result.id] = [title, section.titleKey]
+                return result
             }
             let goldReason = model.goldUnavailableReason.map { localization.string($0) }
             let valueResults = [
@@ -55,9 +54,9 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                       reason: featureUnavailableReason.map { localization.string($0) })
             }
             let managementResults = [
-                entry("saveEditor", "referenceFixture.saveEditor.title", management, TrainerSemanticIcon.Tool.saveEditor,
+                entry("saveEditor", "host.saveEditor.title", management, TrainerSemanticIcon.Tool.saveEditor,
                       reason: model.saveEditorUnavailableKey.map { localization.string($0) }),
-                entry("diagnostics", "referenceFixture.manage.diagnostics", management, TrainerSemanticIcon.Tool.diagnostics,
+                entry("diagnostics", "host.diagnostics.title", management, TrainerSemanticIcon.Tool.diagnostics,
                       reason: diagnosticsUnavailableKey.map { localization.string($0) }),
             ]
             let preset = entry("goldPreset", "referenceFixture.feature.goldPreset", common,
@@ -96,10 +95,7 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
                 enabled: { model.unavailableReason(.disableAll) == nil },
                 action: model.disableAll
             ),
-            profiles: .init(
-                id: "profiles",
-                title: localization.string("referenceFixture.manage.profiles"),
-                icon: TrainerSemanticIcon.Tool.profiles,
+            profiles: .init(.profiles, localization: localization,
                 enabled: canStartBackendAction
             ) {
                 model.profilesPresented = true
@@ -108,20 +104,14 @@ struct ReferenceFixtureGameModule: TrainerGameModule {
             shortcuts: .init(.shortcuts, localization: localization) {
                 model.shortcutSettingsPresented = true
             },
-            diagnostics: .init(
-                id: "diagnostics",
-                title: localization.string("referenceFixture.manage.diagnostics"),
-                icon: TrainerSemanticIcon.Tool.diagnostics,
+            diagnostics: .init(.diagnostics, localization: localization,
                 enabled: { model.hostActionsEnabled },
                 action: model.openDiagnostics
             ),
-            saveEditor: .init(
-                id: "saveEditor",
-                title: localization.string("referenceFixture.saveEditor.title"),
-                icon: TrainerSemanticIcon.Tool.saveEditor,
+            saveEditor: .init(.saveEditor, localization: localization,
                 enabled: canUseBackend
             ) {
-                toolWindows.open("\(descriptor.id)-save-editor", localization.string("referenceFixture.saveEditor.title")) {
+                toolWindows.open("\(descriptor.id)-save-editor", localization.string("host.saveEditor.title")) {
                     model.makeSaveEditorWindow()
                 }
             }

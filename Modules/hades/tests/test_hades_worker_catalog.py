@@ -67,6 +67,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     print(f"mgt_hades_catalog_compile build=host wall_seconds={perf_counter() - started:.3f}", flush=True)
 
     fixture = root / "module.json"
+    for table in (manifest.source_path.parent / "frontend/Presentation/Localization").glob("*.json"):
+        shutil.copyfile(table, root / table.name)
     metadata = json.loads(manifest.source_path.read_text())
     process = "mgt" + root.name[-8:]
     suffix = f"Hades/Game.macOS.app/Contents/MacOS/{process}"

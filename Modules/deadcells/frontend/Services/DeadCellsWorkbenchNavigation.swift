@@ -14,7 +14,14 @@ enum DeadCellsWorkbenchSection: String, CaseIterable {
     case management
 
     var id: String { "\(DeadCellsGameModule.descriptor.id)-workbench-\(rawValue)" }
-    var titleKey: String { "deadcells.section.\(rawValue)" }
+    var titleKey: String {
+        switch self {
+        case .values: "host.section.values"
+        case .common: "host.section.common"
+        case .management: "host.section.management"
+        default: "deadcells.section.\(rawValue)"
+        }
+    }
 
     var icon: TrainerSemanticIcon {
         switch self {

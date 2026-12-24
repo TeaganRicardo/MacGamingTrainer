@@ -48,8 +48,8 @@ adapters, including name edits, save/load/delete, backend failure feedback,
 shortcut compatibility and dismissal. These fixtures use temporary synthetic
 backends and do not establish actual game acceptance.
 
-`TrainerDiagnosticsView` owns the diagnostic summary, result cards, status
-accessibility, empty/error feedback and refresh/export/dismiss controls. Each
+`TrainerDiagnosticsView` owns the diagnostic summary, result cards, status presentation,
+empty/error feedback and refresh/export/dismiss controls. Each
 module maps its check names, details and explicit outcome to neutral entries;
 probes, runtime safety and report/export behavior remain game-owned. Hades I
 retains warning presentation for nonpassing checks and Hades II retains failure

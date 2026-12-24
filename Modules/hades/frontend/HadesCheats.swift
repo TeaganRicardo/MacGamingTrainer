@@ -134,6 +134,7 @@ package enum HadesCheatCatalog {
                 id: "gameSpeed",
                 kind: .value,
                 label: .key("hades.gameSpeed"),
+                help: .key("hades.gameSpeed.hint"),
                 icon: .speedometer,
                 action: TrainerCheatActionSpec(command: "set_feature", valueParam: "value")
             ),

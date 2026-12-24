@@ -20,14 +20,14 @@ enum Hades2SaveArcana {
                 if !names.contains(name) { names.append(name) }
             }
             var text = names.prefix(4).joined(separator: labels.zh ? "、" : ", ")
-            if names.count > 4 { text += labels.zh ? "等" : ", …" }
+            if names.count > 4 { text += BackendFiles.localizedText("hades2.worker.saveArcana.suffix", labels.zh ? "zh-CN" : "en") }
             if text.unicodeScalars.count > 240 { text = String(text.unicodeScalars.prefix(237)) + "…" }
             return WorkerFailure("invalid_request", "hades2.saveEditor.error.arcanaChangesConflict",
                                  diagnostic: "Save Editor Arcana changes conflict.", arguments: [text])
         }
     }
 
-    static let fields = [("Unlocked", "已解锁"), ("Level", "等级"), ("Equipped", "已装备")]
+    static let fields = [(BackendFiles.localizedText("hades2.worker.saveArcana.unlocked", "en"), BackendFiles.localizedText("hades2.worker.saveArcana.unlocked", "zh-CN")), (BackendFiles.localizedText("hades2.worker.saveArcana.level", "en"), BackendFiles.localizedText("hades2.worker.saveArcana.level", "zh-CN")), (BackendFiles.localizedText("hades2.worker.saveArcana.equipped", "en"), BackendFiles.localizedText("hades2.worker.saveArcana.equipped", "zh-CN"))]
     static let empty = LuaValue.table(array: 0, entries: [])
 
     static func table(_ owner: LuaValue, _ key: String) throws -> LuaValue {
@@ -70,7 +70,7 @@ enum Hades2SaveArcana {
             zh = language == "zh-CN"
         }
         func title(_ name: String, chinese: Bool) -> String {
-            chinese ? cn[name] ?? "阿卡那牌 · " + name : en[name] ?? "Arcana · " + name
+            chinese ? cn[name] ?? BackendFiles.localizedText("hades2.worker.saveArcana.arcana", "zh-CN") + name : en[name] ?? BackendFiles.localizedText("hades2.worker.saveArcana.arcana", "en") + name
         }
     }
 
@@ -128,10 +128,10 @@ enum Hades2SaveArcana {
                     "path": ["GameState", "MetaUpgradeState", name, field],
                     "name": zh ? cn + " · " + chinese : en + " · " + field,
                     "englishName": en + " · " + field, "entityName": zh ? cn : en,
-                    "value": displayed, "valueType": kind, "group": zh ? "阿卡那牌" : "Arcana",
+                    "value": displayed, "valueType": kind, "group": BackendFiles.localizedText("hades2.worker.saveArcana.arcana.2", zh ? "zh-CN" : "en"),
                     "editable": editable, "mutationKinds": editable ? ["set"] : [],
                     "choices": kind == "boolean" ? [false, true] : [],
-                    "_search": [zh ? en + " · " + field : cn + " · " + chinese, zh ? "Arcana" : "阿卡那牌"],
+                    "_search": [zh ? en + " · " + field : cn + " · " + chinese, BackendFiles.localizedText("hades2.worker.saveArcana.arcana.2", zh ? "en" : "zh-CN")],
                 ]
                 if let reason {
                     row["ownerState"] = reason == .ambiguous ? "ambiguous" : "unsupported"
@@ -139,9 +139,7 @@ enum Hades2SaveArcana {
                 }
                 if !known {
                     row["rawTyped"] = true
-                    row["warning"] = zh
-                        ? "这是按实际 Lua 类型和路径编辑的原始数据；用途或游戏内影响可能未知。请检查修改和关联效果。"
-                        : "This edits raw data by its actual Lua type and path. Its purpose or in-game effects may be unknown; inspect the changes and linked effects."
+                    row["warning"] = BackendFiles.localizedText("hades2.worker.saveArcana.this.edits.raw.data.by.its.actual.lua.type.and.path.its.purpose", zh ? "zh-CN" : "en")
                 }
                 if kind == "integer" {
                     row["constraints"] = ["min": known ? 1 : -Hades2SaveCodec.maxInteger,

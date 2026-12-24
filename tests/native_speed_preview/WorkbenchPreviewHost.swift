@@ -50,7 +50,7 @@ struct WorkbenchPreviewHost {
         let log = TrainerLogSink(url: folder.appendingPathComponent("host.log"))
 
         let content: AnyView
-        let speedLabelKey: String
+
         let target: HostedSpeedPreviewTarget
         switch scenario {
         case "hades-preview":
@@ -59,7 +59,7 @@ struct WorkbenchPreviewHost {
             let model = makeFixtureModel(HadesGameModule.self, session: session, logSink: log, backendScriptURL: worker) {
                 HadesModel(services: $0, defaults: InMemoryDefaults(), runLogDirectoryURL: folder)
             }
-            speedLabelKey = "hades.gameSpeed"
+
             content = AnyView(HadesCommonControlsSection(model: model))
             target = .init(mapping: TrainerTimeWarpRow.defaultMapping, start: 2, away: 1,
                 ledger: folder.appendingPathComponent("commands.jsonl"),
@@ -75,7 +75,7 @@ struct WorkbenchPreviewHost {
             let model = makeFixtureModel(Hades2GameModule.self, session: session, logSink: log, backendScriptURL: worker) {
                 Hades2TrainerModel(services: $0, runLogDirectoryURL: folder, shortcutDefaults: InMemoryDefaults())
             }
-            speedLabelKey = "hades2.gameSpeed.a11y"
+
             model.values.numericControlsExpanded = true
             content = AnyView(Hades2CommonControlsSection(model: model))
             target = .init(mapping: TrainerTimeWarpRow.defaultMapping, start: 2, away: 1,
@@ -88,7 +88,7 @@ struct WorkbenchPreviewHost {
             let model = makeFixtureModel(DeadCellsGameModule.self, session: session, logSink: log, backendScriptURL: worker) {
                 DeadCellsModel(services: $0, defaults: InMemoryDefaults())
             }
-            speedLabelKey = "deadcells.feature.gameSpeed"
+
             content = AnyView(DeadCellsCommonControlsSection(model: model))
             target = .init(mapping: .wholeGameSpeed, start: 0.25, away: 0.5,
                 ledger: folder.appendingPathComponent("numeric-requests.jsonl"),
@@ -116,10 +116,9 @@ struct WorkbenchPreviewHost {
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate()
         Task { @MainActor in
-            let speedName = localization.string(speedLabelKey)
-            let label = localization.string("host.percent.accessibility", arguments: [speedName])
+            let fieldID = "gameSpeed.field"
+            let sliderID = "gameSpeed.slider"
             let output = folder.appendingPathComponent("preview-result-\(arguments[6]).json")
-            enableNativeAccessibility()
             // XCTest activates the app and clicks the fixture-only native
             // button. Do not post a pointer event before that control is gone.
             // The XCTest runner need not write into the fixture's filesystem.
@@ -137,29 +136,40 @@ struct WorkbenchPreviewHost {
             while Date() < deadline {
                 host.layoutSubtreeIfNeeded()
                 if window.isKeyWindow, NSApp.isActive, !target.busy(), target.observe() == target.start,
-                   let field = findField(in: host, matches: { $0.accessibilityLabel() == label }),
+                   let field = findField(in: host, matches: { $0.identifier?.rawValue == fieldID }),
                    field.isEnabled, field.stringValue == arguments[5],
-                   let slider = namedNativeControl(host, role: "AXSlider", name: speedName), !slider.frame.isEmpty {
+                   let slider = frame(in: host, identifier: sliderID, window: window), !slider.isEmpty {
                     _ = window.makeFirstResponder(nil)
                     HostedSpeedPreview(window: window,
-                        field: { findField(in: host, matches: { $0.accessibilityLabel() == label }) },
-                        slider: {
+                        field: { findField(in: host, matches: { $0.identifier?.rawValue == fieldID }) },
+                        sliderFrame: {
                             host.layoutSubtreeIfNeeded()
-                            return namedNativeControl(host, role: "AXSlider", name: speedName)
+                            return frame(in: host, identifier: sliderID, window: window)
                         }, target: target, output: output).run()
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            let field = findField(in: host, matches: { $0.accessibilityLabel() == label })
-            let slider = namedNativeControl(host, role: "AXSlider", name: speedName)
+            let field = findField(in: host, matches: { $0.identifier?.rawValue == fieldID })
+            let slider = frame(in: host, identifier: sliderID, window: window)
             let message = "ERROR: XCTest did not expose the ready speed control: active=\(NSApp.isActive), "
                 + "key=\(window.isKeyWindow), field=\(field?.stringValue ?? "missing"), "
                 + "enabled=\(String(describing: field?.isEnabled)), model=\(target.observe()), busy=\(target.busy()), "
-                + "sliderFrame=\(String(describing: slider?.frame))"
+                + "sliderFrame=\(String(describing: slider))"
             try? message.write(to: output, atomically: true, encoding: .utf8)
         }
         NSApplication.shared.run()
+    }
+
+    @MainActor
+    private static func frame(in view: NSView, identifier: String, window: NSWindow) -> NSRect? {
+        if view.identifier?.rawValue == identifier {
+            return window.convertToScreen(view.convert(view.bounds, to: nil))
+        }
+        for child in view.subviews {
+            if let frame = frame(in: child, identifier: identifier, window: window) { return frame }
+        }
+        return nil
     }
 
     @MainActor

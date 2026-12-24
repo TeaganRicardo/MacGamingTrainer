@@ -170,13 +170,6 @@ package struct TrainerTheme {
         }
     }
 
-    func boundaryColor(for contrast: ColorSchemeContrast) -> Color {
-        contrast == .increased ? Color.primary.opacity(0.42) : separator
-    }
-
-    func selectionMarkerWidth(for contrast: ColorSchemeContrast) -> CGFloat {
-        contrast == .increased ? 3 : 2
-    }
 }
 
 package enum TrainerPickerWidthRole {
@@ -291,7 +284,7 @@ package enum TrainerSurfaceRole {
 
 private struct TrainerSurfaceModifier: ViewModifier {
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.colorSchemeContrast) private var contrast
+
     let role: TrainerSurfaceRole
     let cornerRadius: CGFloat?
 
@@ -310,7 +303,7 @@ private struct TrainerSurfaceModifier: ViewModifier {
     private var boundary: Color {
         switch role {
         case .panel, .raised, .selected:
-            return theme.boundaryColor(for: contrast)
+            return theme.separator
         default:
             return .clear
         }
@@ -325,7 +318,6 @@ private struct TrainerSurfaceModifier: ViewModifier {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .strokeBorder(boundary, lineWidth: 1)
                         .allowsHitTesting(false)
-                        .accessibilityHidden(true)
                 }
         } else if role == .canvas || role == .sidebar {
             content.background(fill.ignoresSafeArea())

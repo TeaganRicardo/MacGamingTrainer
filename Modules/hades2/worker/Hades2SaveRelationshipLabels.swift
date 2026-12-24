@@ -21,7 +21,7 @@ struct Hades2SaveRelationshipLabels {
             let name = label(Self.actions[function]!, chinese)
             if !names.contains(name) { names.append(name) }
         }
-        return names.isEmpty ? "SpecialInteractRecord" : names.joined(separator: " / ") + (chinese ? "次数" : " count")
+        return names.isEmpty ? "SpecialInteractRecord" : names.joined(separator: " / ") + (BackendFiles.localizedText("hades2.worker.saveRelationshipLabels.count", chinese ? "zh-CN" : "en"))
     }
 
     private func identity(_ key: String) -> (id: String, name: String) {
@@ -39,8 +39,8 @@ struct Hades2SaveRelationshipLabels {
 
     private func titles(_ key: String, special: Bool, chinese: Bool) -> (name: String, owner: String, group: String) {
         let owner = Self.owners[key].map { label($0, chinese) } ?? (chinese ? cn : en)[key] ?? key
-        let verb = special ? action(key, chinese) : (chinese ? "对话次数" : "Conversations")
-        return (verb + " · " + owner, owner, chinese ? "角色互动" : "Character interactions")
+        let verb = special ? action(key, chinese) : (BackendFiles.localizedText("hades2.worker.saveRelationshipLabels.conversations", chinese ? "zh-CN" : "en"))
+        return (verb + " · " + owner, owner, BackendFiles.localizedText("hades2.worker.saveRelationshipLabels.character.interactions", chinese ? "zh-CN" : "en"))
     }
 
     func counter(_ key: String, special: Bool, entities: Bool) -> (id: String, row: [String: Any]) {

@@ -274,7 +274,8 @@ struct TrainerSaveManagerView: View {
                 TrainerSelectionControl(
                     selected: selectedIDs.contains(snapshot.id),
                     enabled: !model.busy && snapshot.newerSchemaVersion == nil,
-                    helpText: localization.localized("host.save.bulkSelectionHelp")
+                    helpText: localization.localized("host.save.bulkSelectionHelp"),
+                    identifier: "trainer.save.select." + snapshot.id
                 ) {
                     toggleSelection(snapshot.id)
                 }

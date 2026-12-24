@@ -7,12 +7,13 @@ import SwiftUI
 /// indicator communicate the same phase.
 package struct TrainerToggleControl: View {
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let title: String
     let isOn: Bool
     let enabled: Bool
     let helpText: String
     let tint: Color?
+    let identifier: String?
     private let onChange: (Bool) -> Void
 
     package init(
@@ -21,6 +22,7 @@ package struct TrainerToggleControl: View {
         enabled: Bool = true,
         helpText: String = "",
         tint: Color? = nil,
+        identifier: String? = nil,
         action: @escaping () -> Void
     ) {
         self.title = title
@@ -28,6 +30,7 @@ package struct TrainerToggleControl: View {
         self.enabled = enabled
         self.helpText = helpText
         self.tint = tint
+        self.identifier = identifier
         self.onChange = { _ in action() }
     }
 
@@ -37,6 +40,7 @@ package struct TrainerToggleControl: View {
         enabled: Bool = true,
         helpText: String = "",
         tint: Color? = nil,
+        identifier: String? = nil,
         onChange: @escaping (Bool) -> Void
     ) {
         self.title = title
@@ -44,6 +48,7 @@ package struct TrainerToggleControl: View {
         self.enabled = enabled
         self.helpText = helpText
         self.tint = tint
+        self.identifier = identifier
         self.onChange = onChange
     }
 
@@ -56,9 +61,7 @@ package struct TrainerToggleControl: View {
             .disabled(!enabled)
             .help(helpText)
             .fixedSize()
-            .transaction { transaction in
-                TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
-            }
+            .accessibilityIdentifier(identifier ?? "trainer.toggle." + title)
     }
 }
 
@@ -67,7 +70,7 @@ package struct TrainerToggleControl: View {
 /// path while preserving the native checkbox appearance.
 package struct TrainerCheckboxControl: View {
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let title: String
     let isOn: Bool
     let enabled: Bool
@@ -87,9 +90,6 @@ package struct TrainerCheckboxControl: View {
             .toggleStyle(.checkbox)
             .tint(tint ?? theme.accent)
             .disabled(!enabled)
-            .transaction { transaction in
-                TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
-            }
     }
 }
 
@@ -109,31 +109,29 @@ extension EnvironmentValues {
 struct TrainerLockButton: View {
     @Environment(\.trainerLockAwaitingEffect) private var awaitingEffect
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let title: String
     let locked: Bool
     let enabled: Bool
+    var accessibilityIdentifier: String? = nil
     let action: () -> Void
 
     var body: some View {
         let label = localization.localized(locked ? "host.unlockValue" : "host.lockValue", arguments: [title])
-        TrainerActionButton(title: label, enabled: enabled, action: action) {
+        TrainerActionButton(enabled: enabled, action: action) {
             Image(systemName: locked ? "lock.fill" : "lock.open")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(awaitingEffect ? theme.warning : (locked ? theme.accent : Color.secondary))
                 .frame(width: 26, height: 24)
                 .contentShape(Rectangle())
                 .contentTransition(.opacity)
-                .animation(TrainerMotion.animation(.selection, reduceMotion: reduceMotion), value: locked)
+                .animation(TrainerMotion.animation(.selection), value: locked)
         }
         .buttonStyle(.plain)
         .controlSize(.mini)
         .frame(width: 26, height: 24)
-        .transaction { transaction in
-            TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
-        }
-        .accessibilityLabel(label)
+        .accessibilityIdentifier(accessibilityIdentifier ?? "trainer.lock." + title)
         .help(label)
     }
 }
@@ -145,6 +143,5 @@ package struct TrainerLockSlot: View {
     package var body: some View {
         Color.clear
             .frame(width: 26, height: 24)
-            .accessibilityHidden(true)
     }
 }

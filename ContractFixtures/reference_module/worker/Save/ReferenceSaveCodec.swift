@@ -89,13 +89,13 @@ struct ReferenceSaveCodec: SaveEditorCodec {
     }
 
     func domains(_ document: Document, language: String) -> [SaveObject] {
-        [["id": "inventory", "title": language == "zh-CN" ? "物品栏" : "Inventory", "icon": "bag"]]
+        [["id": "inventory", "title": BackendFiles.localizedText("referenceFixture.worker.save.inventory", language), "icon": "bag"]]
     }
 
     func rows(_ document: Document, language: String) -> [SaveObject] {
         let zh = language == "zh-CN"
-        return [["id": "gold", "domain": "inventory", "name": zh ? "金币" : "Gold", "englishName": "Gold",
-                 "group": zh ? "货币" : "Currency", "groupId": "currency", "owner": zh ? "角色" : "Player",
+        return [["id": "gold", "domain": "inventory", "name": BackendFiles.localizedText("referenceFixture.worker.save.gold", zh ? "zh-CN" : "en"), "englishName": BackendFiles.localizedText("referenceFixture.worker.save.gold", "en"),
+                 "group": BackendFiles.localizedText("referenceFixture.worker.save.currency", zh ? "zh-CN" : "en"), "groupId": "currency", "owner": BackendFiles.localizedText("referenceFixture.worker.save.player", zh ? "zh-CN" : "en"),
                  "ownerId": "player", "valueType": "integer", "value": document.gold, "displayValue": String(document.gold),
                  "editable": true, "operations": ["set"], "choices": [SaveObject](), "constraints": NSNull(),
                  "warning": NSNull(), "hasChildren": false]]

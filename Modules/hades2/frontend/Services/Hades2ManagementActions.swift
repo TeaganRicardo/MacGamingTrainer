@@ -14,27 +14,25 @@ enum Hades2ManagementCatalog {
         let canStartBackendAction = { canUseBackend() && !model.busy }
         let canChangeSignature = { canStartBackendAction() && !model.connected && model.pid == nil }
         var catalog = TrainerManagementCatalog(
-            titles: .init(daily: text("hades2.manage.daily"), settings: text("hades2.manage.settings"),
-                          maintenance: text("hades2.manage.maintenance")),
             refresh: .init(.refreshStatus, localization: localization,
                            enabled: canStartBackendAction, action: model.refreshFromHost),
             disableAll: .init(.disableAll, localization: localization,
                               enabled: { model.canDisableAll },
                               action: { model.disableAll() }),
-            profiles: .init(id: "profiles", title: text("hades2.manage.profiles"),
-                            icon: TrainerSemanticIcon.Tool.profiles, enabled: canStartBackendAction) {
+            profiles: .init(.profiles, localization: localization,
+                            enabled: canStartBackendAction) {
                 model.profileSection.isPresented = true
                 model.listProfiles()
             },
             shortcuts: .init(.shortcuts, localization: localization,
                              enabled: { !model.exiting }) { model.management.shortcutSettingsPresented = true },
-            diagnostics: .init(id: "diagnostics", title: text("hades2.manage.diagnostics"),
-                               icon: TrainerSemanticIcon.Tool.diagnostics, enabled: canStartBackendAction) {
+            diagnostics: .init(.diagnostics, localization: localization,
+                               enabled: canStartBackendAction) {
                 model.management.diagnosticsPresented = true
                 model.runDiagnostics()
             },
             saveEditor: openSaveEditor.map { open in
-                .init(id: "saveEditor", title: text("hades2.saveEditor.title"), icon: TrainerSemanticIcon.Tool.saveEditor,
+                .init(.saveEditor, localization: localization,
                       enabled: canUseBackend, action: open)
             },
             additionalMaintenance: [

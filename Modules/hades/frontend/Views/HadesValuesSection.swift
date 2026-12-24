@@ -24,8 +24,7 @@ struct HadesValuesSection: View {
             title: text(HadesWorkbenchSection.values.titleKey),
             icon: HadesWorkbenchSection.values.icon
         ) {
-            TrainerDisclosureButton(isExpanded: Bindable(model.values).numericControlsExpanded,
-                expandTitle: text("hades.section.expand"), collapseTitle: text("hades.section.collapse"))
+            TrainerDisclosureButton(isExpanded: Bindable(model.values).numericControlsExpanded)
                 .accessibilityIdentifier("hades.numericDisclosure")
         } content: {
             let observesHero = model.connected && model.heroReady
@@ -43,7 +42,7 @@ struct HadesValuesSection: View {
                         currentObserved: isObserved(.health), maximumObserved: isObserved(.maxHealth),
                         onLock: { model.lockHealth(!model.values.healthLocked) }
                     )
-                    .trainerValueReadback(model.values.source(for: [.health, .maxHealth], ready: observesHero))
+
                     .environment(\.trainerLockAwaitingEffect, !observesHero && model.values.healthLocked)
                     TrainerAmountMetricCard(
                         title: text("hades.money"), icon: HadesCheatCatalog.definition(id: "money")!.icon, tint: .yellow,
@@ -54,7 +53,7 @@ struct HadesValuesSection: View {
                         onLock: { model.lockMoney(!model.values.moneyLocked) },
                         onCommit: model.workbenchCompletion(.value(.money), localization: localization)
                     )
-                    .trainerValueReadback(model.values.source(for: [.money], ready: observesHero))
+
                     .environment(\.trainerLockAwaitingEffect, !observesHero && model.values.moneyLocked)
                     TrainerAmountMetricCard(
                         title: text("hades.rerolls"), icon: HadesCheatCatalog.definition(id: "rerolls")!.icon, tint: theme.accent,
@@ -65,7 +64,7 @@ struct HadesValuesSection: View {
                         onLock: { model.lockRerolls(!model.values.rerollsLocked) },
                         onCommit: model.workbenchCompletion(.value(.rerolls), localization: localization)
                     )
-                    .trainerValueReadback(model.values.source(for: [.rerolls], ready: observesHero))
+
                     .environment(\.trainerLockAwaitingEffect, !observesHero && model.values.rerollsLocked)
                     let gaugeFeature = HadesFeature.fullGodGauge
                     TrainerCounterMetricCard(
@@ -82,7 +81,7 @@ struct HadesValuesSection: View {
                         onCommit: model.workbenchCompletion(.value(.godGauge), localization: localization),
                         editable: canEdit(.godGauge), observed: isObserved(.godGauge)
                     )
-                    .trainerValueReadback(model.values.source(for: [.godGauge], ready: observesHero))
+
                 }
                 .environment(\.trainerDraftGeneration, runtimeDraftGeneration)
                 .environment(\.trainerUnavailableFieldHelp, model.liveEditUnavailableReason.map { localization.string($0) })
@@ -95,7 +94,7 @@ struct HadesValuesSection: View {
                                     model.intentUnavailableReason.map { localization.string($0) })
                         }
                     }
-                    .trainerValueReadback(.setting)
+
                     .environment(\.trainerDraftGeneration, model.profileDraftGeneration)
                     .padding(.top, 12)
                 }

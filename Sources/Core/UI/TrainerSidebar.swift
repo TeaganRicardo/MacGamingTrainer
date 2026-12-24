@@ -29,7 +29,7 @@ private struct TrainerSidebarDisclosureClip: AnimatableModifier {
 struct TrainerSidebarCard<Actions: View>: View {
     @State private var measuredActionHeight: CGFloat = 0
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @Environment(\.displayScale) private var displayScale
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let descriptor: GameModuleDescriptor
@@ -81,7 +81,7 @@ struct TrainerSidebarCard<Actions: View>: View {
     }
 
     // A short setting write reserves input, not the connection. The
-    // operation still belongs in the help and the accessible card value.
+    // operation still belongs in the help.
     private var showsBusyColor: Bool { busy && !preserveStatusColor }
 
     private var statusColor: Color {
@@ -96,12 +96,10 @@ struct TrainerSidebarCard<Actions: View>: View {
             .fill(statusColor)
             .frame(width: 8, height: 8)
             .frame(width: theme.sidebarTrailingColumnWidth, height: 12)
-            .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: showsBusyColor)
-            .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: connected)
-            .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: targetRunning)
+            .animation(TrainerMotion.animation(.transientFeedback), value: showsBusyColor)
+            .animation(TrainerMotion.animation(.transientFeedback), value: connected)
+            .animation(TrainerMotion.animation(.transientFeedback), value: targetRunning)
             .help(statusHelp)
-            .accessibilityLabel(busy ? localization.string(operationToken) : localization.string(statusToken))
-            .accessibilityValue(localization.string(detailToken))
     }
 
     var body: some View {
@@ -116,7 +114,6 @@ struct TrainerSidebarCard<Actions: View>: View {
                             .scaledToFit()
                             .frame(width: TrainerGamePresentation.sidebarIconSize,
                                    height: TrainerGamePresentation.sidebarIconSize)
-                            .accessibilityHidden(true)
                     }
                     Text(descriptor.displayName)
                         .font(.headline.weight(.semibold))
@@ -131,10 +128,7 @@ struct TrainerSidebarCard<Actions: View>: View {
             .buttonStyle(.plain)
             .focusable(true, interactions: .activate)
             .focusEffectDisabled()
-            .accessibilityLabel(descriptor.displayName)
-            .accessibilityValue(busy && preserveStatusColor ? statusHelp : localization.string(statusToken))
             .accessibilityIdentifier("host.game.\(descriptor.id)")
-            .accessibilityAddTraits(selected ? .isSelected : [])
             // Keep the action tree alive. Measure its intrinsic size outside
             // the clipping modifier so closed cards still know their target
             // height. Only the numeric reveal and opacity animate; the header
@@ -154,7 +148,7 @@ struct TrainerSidebarCard<Actions: View>: View {
                     visibleHeight: selected ? measuredActionHeight : 0
                 ))
                 .opacity(selected ? 1 : 0)
-                .animation(TrainerMotion.animation(.disclosure, reduceMotion: reduceMotion), value: selected)
+                .animation(TrainerMotion.animation(.disclosure), value: selected)
                 .onPreferenceChange(TrainerSidebarActionHeightKey.self) { height in
                     guard height.isFinite, height > 0,
                           abs(height - measuredActionHeight) > 0.5 else { return }
@@ -166,12 +160,11 @@ struct TrainerSidebarCard<Actions: View>: View {
                 }
                 .allowsHitTesting(selected)
                 .disabled(!selected)
-                .accessibilityHidden(!selected)
         }
         .padding(theme.sidebarCardPadding)
         .trainerSurface(selected ? .raised : .panel, cornerRadius: theme.cardCornerRadius)
         // A collapsed module has one card-sized mouse target, including its
-        // insets. The real header Button retains keyboard/AX activation. Only
+        // insets. The real header Button retains keyboard activation. Only
         // inactive cards receive this overlay: expanded cards keep their
         // interior action controls independently clickable.
         .overlay {
@@ -179,7 +172,6 @@ struct TrainerSidebarCard<Actions: View>: View {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onSelect)
-                    .accessibilityHidden(true)
             }
         }
     }

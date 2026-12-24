@@ -221,7 +221,7 @@ private struct Hades2CatalogLabels {
         if let value = Rules.provisional[id] { return (value.zh, "provisional_zh", value.en, "provisional_en") }
         if let english { return (english, "official_en", english, "official_en") }
         if let runtime, !runtime.isEmpty && runtime != id { return (runtime, "runtime_fallback", id, "identifier") }
-        if trait { return ("未命名效果", "trainer_generic_zh", "Unnamed Effect", "trainer_generic_en") }
+        if trait { return (BackendFiles.localizedText("hades2.worker.catalogLocalization.unnamed.effect", "zh-CN"), "trainer_generic_zh", BackendFiles.localizedText("hades2.worker.catalogLocalization.unnamed.effect", "en"), "trainer_generic_en") }
         return (id, "identifier", id, "identifier")
     }
 
@@ -266,8 +266,8 @@ private struct Hades2CatalogLabels {
         let display = row.firstName("displayId") ?? id
         row["displayId"] = display
         let title = names(display)
-        row["name"] = title.zh ?? title.en ?? "未知资源 · \(id)"
-        row["englishName"] = title.en ?? title.zh ?? "Unknown Resource · \(id)"
+        row["name"] = title.zh ?? title.en ?? BackendFiles.localizedText("hades2.worker.catalogLocalization.unknown.resource.0", "zh-CN", [String(describing: id)])
+        row["englishName"] = title.en ?? title.zh ?? BackendFiles.localizedText("hades2.worker.catalogLocalization.unknown.resource.0", "en", [String(describing: id)])
         row["officialName"] = title.zh != nil || title.en != nil
         row["nameSource"] = title.zh != nil ? "official_zh" : (title.en != nil ? "official_en_fallback" : "trainer_generic_zh")
         row["englishNameSource"] = title.en != nil ? "official_en" : (title.zh != nil ? "official_zh_fallback" : "trainer_generic_en")
@@ -337,8 +337,8 @@ private struct Hades2CatalogLabels {
         let kind = row.firstName("group")
         if kind == "olympian" {
             let boon = names("Boon")
-            row["category"] = boon.zh ?? "奥林匹斯的祝福"
-            row["englishCategory"] = boon.en ?? "Boon of Olympus"
+            row["category"] = boon.zh ?? BackendFiles.localizedText("hades2.worker.catalogLocalization.boon.of.olympus", "zh-CN")
+            row["englishCategory"] = boon.en ?? BackendFiles.localizedText("hades2.worker.catalogLocalization.boon.of.olympus", "en")
             row["sectionTitle"] = terms.olympianGroup.value
             row["englishSectionTitle"] = terms.olympianGroup.englishValue
             return

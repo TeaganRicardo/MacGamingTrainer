@@ -4,7 +4,7 @@ package struct TrainerNumberField: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Binding var text: String
     let placeholder: String
-    let accessibilityLabel: String?
+
     let accessibilityIdentifier: String?
     let width: CGFloat
     let enabled: Bool
@@ -19,16 +19,16 @@ package struct TrainerNumberField: View {
 
     /// Custom module editors must declare their meaning. The existing editor
     /// owns validation, display, and conversion; this field only renders it.
-    package init(numeric _: NumericContract, text: Binding<String>, placeholder: String = "host.value", accessibilityLabel: String? = nil, accessibilityIdentifier: String? = nil, width: CGFloat = 90, enabled: Bool = true, alignment: TextAlignment = .center, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
-        self.init(text: text, placeholder: placeholder, accessibilityLabel: accessibilityLabel,
+    package init(numeric _: NumericContract, text: Binding<String>, placeholder: String = "host.value", accessibilityIdentifier: String? = nil, width: CGFloat = 90, enabled: Bool = true, alignment: TextAlignment = .center, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+        self.init(text: text, placeholder: placeholder,
                   accessibilityIdentifier: accessibilityIdentifier, width: width, enabled: enabled,
                   alignment: alignment, onEditingChanged: onEditingChanged, onCommit: onCommit)
     }
 
-    init(text: Binding<String>, placeholder: String = "host.value", accessibilityLabel: String? = nil, accessibilityIdentifier: String? = nil, width: CGFloat = 90, enabled: Bool = true, alignment: TextAlignment = .center, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    init(text: Binding<String>, placeholder: String = "host.value", accessibilityIdentifier: String? = nil, width: CGFloat = 90, enabled: Bool = true, alignment: TextAlignment = .center, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self._text = text
         self.placeholder = placeholder
-        self.accessibilityLabel = accessibilityLabel
+
         self.accessibilityIdentifier = accessibilityIdentifier
         self.width = width
         self.enabled = enabled
@@ -39,7 +39,6 @@ package struct TrainerNumberField: View {
 
     package var body: some View {
         TrainerTextField(title: localization.presentation(placeholder), text: $text,
-            accessibilityLabel: accessibilityLabel,
             accessibilityIdentifier: accessibilityIdentifier,
             onEditingChanged: onEditingChanged, onCommit: onCommit,
             alignment: alignment == .leading ? .left : (alignment == .trailing ? .right : .center))

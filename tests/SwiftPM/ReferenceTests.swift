@@ -16,6 +16,19 @@ final class ReferenceTests: XCTestCase {
         }
     }
 
+    func testWorkerLocalizationSchema() throws {
+        for encoded in [#"{"entries":{"key":"value"}}"#, #"{"schemaVersion":1,"entries":{"key":"value"}}"#,
+                        #"{"entries":{"key":"value","schemaVersion":"1"},"schemaVersion":1}"#] {
+            XCTAssertEqual(try BackendFiles.localizedEntries(Data(encoded.utf8))["key"], "value")
+        }
+        for version in ["null", "true", "\"1\"", "2", "1.0", "1e0", "1.0000000000000001"] {
+            let encoded = "{\"schemaVersion\":\(version),\"entries\":{\"key\":\"value\"}}"
+            XCTAssertThrowsError(try BackendFiles.localizedEntries(Data(encoded.utf8)), encoded)
+        }
+        let duplicate = Data(#"{"schemaVersion":1,"schemaVersion":1,"entries":{"key":"value"}}"#.utf8)
+        XCTAssertThrowsError(try BackendFiles.localizedEntries(duplicate))
+    }
+
     func testHistoricalHostProtocolFixture() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()

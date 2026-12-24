@@ -20,7 +20,7 @@ package struct TrainerGlyph: View {
     }
 
     package var body: some View {
-        Self.image(icon, size: size).accessibilityHidden(true)
+        Self.image(icon, size: size)
     }
 
     static func image(_ icon: TrainerSemanticIcon, size: Size = .compact) -> Image {

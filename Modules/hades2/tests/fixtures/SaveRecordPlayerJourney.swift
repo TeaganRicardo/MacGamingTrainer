@@ -70,7 +70,7 @@ enum SaveRecordPlayerJourney {
             owner.makeFirstResponder(nil); pump()
         }
         func search(_ query: String, _ id: String, in owner: Hades2SaveEditorModel, root content: NSView) -> Hades2SaveEditorEntry {
-            let input = fields(content).first { $0.placeholderString == text("hades2.saveEditor.workbench.search") }!
+            let input = fields(content).first { $0.placeholderString == text("host.saveEditor.searchContent") }!
             edit(input, query, submit: true)
             until("record search did not expose \(id)") { !owner.querying && owner.items.contains { $0.id == id } }
             // Backend completion publishes model state before SwiftUI mounts
@@ -81,8 +81,8 @@ enum SaveRecordPlayerJourney {
         func row(_ query: String, _ id: String) -> Hades2SaveEditorEntry { search(query, id, in: model, root: root) }
         func scalar(_ query: String, _ id: String, _ value: String) {
             let entry = row(query, id)
-            guard let input = fields(root).first(where: { $0.isEditable && $0.accessibilityLabel() == entry.displayName })
-            else { fatalError("ordinary scalar has no native control: \(id) name=\(entry.displayName) editable=\(entry.editable) kind=\(entry.valueType) mutations=\(entry.mutationKinds) fields=\(fields(root).map { ($0.accessibilityLabel() ?? "<nil>") + ":" + $0.stringValue })") }
+            guard let input = fields(root).first(where: { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + entry.id })
+            else { fatalError("ordinary scalar has no native control: \(id) name=\(entry.displayName) editable=\(entry.editable) kind=\(entry.valueType) mutations=\(entry.mutationKinds) fields=\(fields(root).map { ($0.accessibilityIdentifier() ?? "<nil>") + ":" + $0.stringValue })") }
             edit(input, value)
             until("record scalar completion did not stage \(id)") { !model.busy && model.pendingActions.contains { $0.entryID == id } }
             require(String(describing: model.pendingActions.first { $0.entryID == id }!.after!.base) == value,
@@ -90,13 +90,13 @@ enum SaveRecordPlayerJourney {
         }
         func toggle(_ query: String, _ id: String) {
             let entry = row(query, id)
-            require(namedNativeControl(root, role: "AXCheckBox", name: entry.displayName)?.press() == true,
+            require(namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + entry.displayName)?.press() == true,
                     "ordinary record has no native boolean: \(id)")
             until("record boolean did not stage \(id)") { !model.busy && model.pendingActions.contains { $0.entryID == id } }
         }
         func selectedLabel(_ entry: Hades2SaveEditorEntry, _ token: String, in content: NSView = root) {
-            let controls = nativeAccessibilityControls(content).filter { $0.role == "AXPopUpButton" && $0.label == entry.displayName }
-            require(!controls.isEmpty && controls.allSatisfy { $0.valueText == entry.choiceNames[token] },
+            let controls = nativeAccessibilityControls(content).filter { $0.identifier == "hades2.saveEditor.choice." + entry.id }
+            require(!controls.isEmpty && controls.allSatisfy { ($0.object as? NSPopUpButton)?.titleOfSelectedItem == entry.choiceNames[token] || $0.valueText == entry.choiceNames[token] },
                     "numeric/native enum selected label is missing for \(entry.id): \(controls.map { $0.valueText ?? "<nil>" })")
         }
         func choose(_ entry: Hades2SaveEditorEntry, _ token: String) {
@@ -168,14 +168,14 @@ enum SaveRecordPlayerJourney {
         until("ordinary Changes did not load") { !model.busy }
         showReview(in: root)
         let bounty = model.pendingActions.first { $0.entryID == "history:run:1:ActiveBounty" }!
-        let input = fields(root).first { $0.isEditable && $0.accessibilityLabel() == bounty.name }!
+        let input = fields(root).first { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + bounty.entryID }!
         edit(input, "  revised  ")
         until("Changes exact string revision did not acknowledge") { !model.busy && model.pendingActions.first { $0.entryID == bounty.entryID }?.after == AnyHashable("  revised  ") }
         selectedLabel(result, "3")
         require(nativeAccessibilityControls(root).contains { $0.role == "AXStaticText" && $0.text == result.choiceNames["2"] }
                 && nativeAccessibilityControls(root).contains { $0.role == "AXStaticText" && $0.text == result.choiceNames["3"] },
                 "Changes before/after numeric enum lost the bilingual choice names")
-        press("hades2.saveEditor.apply")
+        press("host.saveEditor.applyChanges")
         until("ordinary Apply did not verify and refresh") { !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil }
         require(model.lastApplyReceipt!.source == "main/Profile1.sav" && model.lastApplyReceipt!.target == "main/Profile2.sav"
                 && !model.lastApplyReceipt!.runtimeReloaded, "ordinary Apply lost fixed source/target or promised runtime reload")
@@ -195,19 +195,19 @@ enum SaveRecordPlayerJourney {
         let reopenedBounty = search("ActiveBounty", bounty.entryID, in: reopened, root: reopenedWindow.contentView!)
         require(reopenedBounty.value == AnyHashable("  revised  "), "reopening stripped ordinary text whitespace")
         let installedRoot = reopenedWindow.contentView!
-        let searchInput = fields(installedRoot).first { $0.placeholderString == text("hades2.saveEditor.workbench.search") }!
+        let searchInput = fields(installedRoot).first { $0.placeholderString == text("host.saveEditor.searchContent") }!
         edit(searchInput, "FutureNPC", submit: true)
         until("unidentified data leaked into ordinary results") { !reopened.querying && reopened.items.isEmpty }
         let gift = search("Hecate", "gift:Hecate:GiftPoints", in: reopened, root: installedRoot)
         assertNoRoutineSubtitle(gift, in: installedRoot)
-        let giftInput = fields(installedRoot).first { $0.isEditable && $0.accessibilityLabel() == gift.displayName }!
+        let giftInput = fields(installedRoot).first { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + gift.id }!
         edit(giftInput, "12")
         until("native gift quantity did not acknowledge") { !reopened.busy && reopened.pendingActions.first?.after == AnyHashable(12) }
         let claim = search("QuestUnlockMoros", "questClaim:QuestUnlockMoros", in: reopened, root: installedRoot)
         assertNoRoutineSubtitle(claim, in: installedRoot)
         require(claim.value == AnyHashable(false) && claim.editable,
                 "explicit unclaimed reward is not an editable boolean intent")
-        require(namedNativeControl(installedRoot, role: "AXCheckBox", name: claim.displayName)?.press() == true,
+        require(namedNativeControl(installedRoot, role: "AXCheckBox", name: "trainer.toggle." + claim.displayName)?.press() == true,
                 "actual native reward grant control did not dispatch")
         until("native reward intent did not acknowledge") { !reopened.busy && reopened.pendingCount == 2 }
         let beforeRewardApply = try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
@@ -219,7 +219,7 @@ enum SaveRecordPlayerJourney {
         }
         until("gift/reward Changes review did not finish") { !reopened.busy }
         showReview(in: installedRoot)
-        let giftInChanges = fields(installedRoot).last { $0.isEditable && $0.accessibilityLabel() == gift.displayName }!
+        let giftInChanges = fields(installedRoot).last { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + gift.id }!
         edit(giftInChanges, "10")
         until("gift Changes revision did not acknowledge") { !reopened.busy && reopened.pendingActions.first?.after == AnyHashable(10) }
         let giftAction = reopened.pendingActions.first { $0.entryID == gift.id }!
@@ -236,7 +236,7 @@ enum SaveRecordPlayerJourney {
         }
         let afterRewardStaging = try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
         require(afterRewardStaging == beforeRewardApply, "gift/reward staging wrote before explicit Apply")
-        installedPress("hades2.saveEditor.apply")
+        installedPress("host.saveEditor.applyChanges")
         until("native gift/reward Apply did not verify") { !reopened.busy && !reopened.querying && reopened.pendingCount == 0 && reopened.lastApplyReceipt != nil }
         require(reopened.lastApplyReceipt!.source == "main/Profile2.sav" && reopened.lastApplyReceipt!.target == "main/Profile2.sav"
                 && !reopened.lastApplyReceipt!.runtimeReloaded, "reward receipt lost the reopened fixed source/target")
@@ -250,7 +250,7 @@ enum SaveRecordPlayerJourney {
         let installedClaim = search("QuestUnlockMoros", claim.id, in: rewardReopened, root: rewardWindow.contentView!)
         require(installedClaim.value == AnyHashable(true) && !installedClaim.editable && installedClaim.mutationKinds.isEmpty,
                 "reopened claimed reward permits duplicate grant intent")
-        require(namedNativeControl(rewardWindow.contentView!, role: "AXCheckBox", name: installedClaim.displayName) == nil,
+        require(namedNativeControl(rewardWindow.contentView!, role: "AXCheckBox", name: "trainer.toggle." + installedClaim.displayName) == nil,
                 "already-claimed reward exposes an enabled native grant control")
         rewardWindow.performClose(nil); pump(); session.stop(); pump()
         print("save_record_native_player_journey_ok")

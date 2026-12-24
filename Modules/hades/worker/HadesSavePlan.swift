@@ -277,12 +277,12 @@ private struct HadesSavePlan {
                             ?? reward.policy.resource
                         let zh = language == "zh-CN"
                         try link(reward.statusPath, .string(Data("CashedOut".utf8)), "linked:questStatus:" + quest,
-                                 zh ? "命运清单进度" : "Prophecy progress", exclusive: true)
+                                 BackendFiles.localizedText("hades.worker.savePlan.prophecy.progress", zh ? "zh-CN" : "en"), exclusive: true)
                         effects += [
                             .init(id: "linked:balance:" + reward.policy.resource, name: resource,
                                   before: String(total.balance), after: String(balance)),
                             .init(id: "linked:lifetime:" + reward.policy.resource,
-                                  name: (zh ? "累计获得 · " : "Lifetime gains · ") + resource,
+                                  name: (BackendFiles.localizedText("hades.worker.savePlan.lifetime.gains", zh ? "zh-CN" : "en")) + resource,
                                   before: String(total.lifetime), after: String(lifetime)),
                         ]
                         rewards[reward.policy.resource] = (total.owner, total.reward, balance, lifetime)

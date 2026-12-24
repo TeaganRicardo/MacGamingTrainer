@@ -68,10 +68,9 @@ struct HadesSaveResources: SaveEditorCodec {
 
     private static func metadata(_ name: String, _ language: String) -> SaveObject {
         let zh = language == "zh-CN"
-        return ["owner": name, "group": zh ? "资源库存" : "Resource balances",
+        return ["owner": name, "group": BackendFiles.localizedText("hades.worker.saveRelationships.resource.balances", zh ? "zh-CN" : "en"),
                 "operations": ["set"], "hasChildren": false,
-                "warning": zh ? "直接设置库存；累计获得、消耗和赠礼事件保持为独立记录。"
-                              : "Sets the balance directly. Lifetime gains, spending and gift events are separate records."]
+                "warning": BackendFiles.localizedText("hades.worker.saveResources.sets.the.balance.directly.lifetime.gains.spending.and.gift.event", zh ? "zh-CN" : "en")]
     }
 
     func rows(_ document: Document, language: String) throws -> [SaveObject] {

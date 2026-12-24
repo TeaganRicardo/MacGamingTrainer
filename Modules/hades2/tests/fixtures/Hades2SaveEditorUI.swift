@@ -307,12 +307,11 @@ enum Hades2SaveEditorUI {
             }
         }
         func assertScope(_ id: String) {
-            let selected = scopeControls(window.contentView!).filter(\.selected)
-            let expected = localization.string("hades2.saveEditor.workbench.section." + id)
-            if selected.count != 1 || selected.first?.label != expected
-                || selected.first?.identifier != "hades2.saveEditor.scope." + id {
-                fail("Expected only \(expected) selected, got \(selected.map { $0.label ?? "-" })")
-            }
+            let selected = model.selectedDomain == .advanced ? "advanced" : model.selectedScope
+            let titleKey = id == "all" ? "host.saveEditor.allContent" : "hades2.saveEditor.workbench.section." + id
+            guard selected == id, Hades2SaveWorkbenchSection(rawValue: id)?.titleKey == titleKey,
+                  scopeControls(window.contentView!).contains(where: { $0.identifier == "hades2.saveEditor.scope." + id })
+            else { fail("Native scope did not select \(id)") }
         }
 
         // Primary Save editing must be possible directly from the first result.
@@ -327,8 +326,8 @@ enum Hades2SaveEditorUI {
         if inlineValueField() == nil {
             fail("The initial Save result requires an extra entity selection before editing")
         }
-        if inlineValueField()?.accessibilityLabel() != "Ashes" {
-            fail("The inline Save input is named only by its generic value placeholder")
+        if inlineValueField()?.accessibilityIdentifier() != "hades2.saveEditor.field.resource:MetaCurrency" {
+            fail("The inline Save input is not the Ashes row")
         }
 
         let sent = commands(at: commandLog)
@@ -434,10 +433,10 @@ enum Hades2SaveEditorUI {
         pump(0.15)
         guard let remove = nativeAccessibilityControls(window.contentView!).first(where: {
             $0.identifier == "hades2.saveEditor.remove." + action.entryID
-        }), remove.label == "Remove change for Ashes" else {
+        }), remove.help == "Remove change for Ashes" else {
             fail("Review Remove did not name the staged Ashes field")
         }
-        let applyTitle = localization.string("hades2.saveEditor.apply")
+        let applyTitle = localization.string("host.saveEditor.applyChanges")
         guard let applyControl = namedNativeControl(window.contentView!, role: "AXButton", name: applyTitle) else {
             fail("revealed review drawer has no native Apply control")
         }
@@ -472,7 +471,7 @@ enum Hades2SaveEditorUI {
             fail("review did not cross the Save Editor Host command seam")
         }
 
-        let reviewInputs = fields(window.contentView!).filter { $0.isEditable && $0.accessibilityLabel() == "Ashes" }
+        let reviewInputs = fields(window.contentView!).filter { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field.resource:MetaCurrency" }
         guard reviewInputs.count == 1, let reviewInput = reviewInputs.first, reviewInput.isEnabled else {
             fail("Review must mount one editable Ashes input, without a hidden duplicate")
         }
@@ -507,8 +506,32 @@ enum Hades2SaveEditorUI {
             || unrelatedDraftField.stringValue != "3.5" {
             fail("Unrelated invalid draft was not retained before per-item removal")
         }
-        let nectarCorrection = "Nectar: " + localization.string("hades2.saveEditor.invalidDraft")
-        if namedNativeControl(window.contentView!, role: "AXStaticText", name: nectarCorrection) == nil {
+        let nectarID = "resource:GiftPoints"
+        func correctionVisible(for entryID: String) -> Bool {
+            guard model.editFailures[entryID]?.key == "hades2.saveEditor.invalidDraft",
+                  let root = window.contentView else { return false }
+            let resourceFields = fields(root).filter {
+                $0.identifier?.rawValue.hasPrefix("hades2.saveEditor.field.resource:") == true
+            }
+            guard let owner = resourceFields.first(where: {
+                $0.identifier?.rawValue == "hades2.saveEditor.field." + entryID
+            }), owner.stringValue == "3.5" else { return false }
+            let frame = window.convertToScreen(owner.convert(owner.bounds, to: nil))
+            let nextRowTop = resourceFields.filter { $0 !== owner }
+                .map { window.convertToScreen($0.convert($0.bounds, to: nil)).maxY }
+                .filter { $0 <= frame.minY }.max()
+            let correction = localization.string("hades2.saveEditor.invalidDraft")
+            // The plain warning Text is rendered below its owner, before the
+            // next resource input. Do not depend on the retired synthesized
+            // "field name: warning" accessibility label, or accidentally accept
+            // the identical warning belonging to another resource.
+            return nativeAccessibilityControls(root).contains { node in
+                node.role == "AXStaticText" && node.text == correction && !node.frame.isEmpty
+                    && node.frame.maxY <= frame.minY + 1
+                    && (nextRowTop.map { lower in node.frame.minY >= lower - 1 } ?? true)
+            }
+        }
+        if !correctionVisible(for: nectarID) {
             let observed = nativeAccessibilityControls(window.contentView!).filter {
                 $0.text?.contains("Nectar") == true || $0.text?.contains("valid") == true
             }.map { "\($0.role ?? "nil"): \($0.text ?? "nil")" }
@@ -535,7 +558,7 @@ enum Hades2SaveEditorUI {
             commands(at: commandLog).last?["command"] as? String != "save_editor_stage" {
             fail("Direct Save result editing did not stage on blur")
         }
-        if namedNativeControl(window.contentView!, role: "AXStaticText", name: nectarCorrection) == nil {
+        if !correctionVisible(for: nectarID) {
             fail("An unrelated successful Save edit cleared the retained invalid draft's correction feedback")
         }
 
@@ -647,7 +670,7 @@ enum Hades2SaveEditorUI {
         beforeCollapseGeometry["fieldWindowIsOwner"] = retainedDraft.window === window
         beforeCollapseGeometry["busy"] = model.busy
         let affectedFields = fields(window.contentView!).filter {
-            $0.isEditable && $0.accessibilityLabel() == "Ashes"
+            $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field.resource:MetaCurrency"
         }
         guard affectedFields.count == 1 else {
             fail("Browse must mount one inline input without a hidden Review input")
@@ -706,7 +729,7 @@ enum Hades2SaveEditorUI {
         if inlineField("3.5") == nil {
             fail("Removing the last staged action discarded an unrelated invalid field draft")
         }
-        if namedNativeControl(window.contentView!, role: "AXStaticText", name: nectarCorrection) == nil {
+        if !correctionVisible(for: nectarID) {
             fail("Removing an unrelated action cleared the invalid draft's correction feedback")
         }
 
@@ -719,7 +742,7 @@ enum Hades2SaveEditorUI {
         }
         func liveStageFields() -> [NSTextField] {
             fields(window.contentView!).filter {
-                $0.window === window && $0.isEditable && $0.accessibilityLabel() == entry.displayName
+                $0.window === window && $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + entry.id
             }
         }
         guard let resultsScroll = retainedDraft.enclosingScrollView else {
@@ -788,7 +811,7 @@ enum Hades2SaveEditorUI {
             fail("could not focus an existing correction before the authority-changing Apply")
         }
         let applyFields = fields(window.contentView!).filter {
-            $0.isEditable && ["Ashes", "Nectar"].contains($0.accessibilityLabel() ?? "")
+            $0.isEditable && ["hades2.saveEditor.field.resource:MetaCurrency", "hades2.saveEditor.field.resource:GiftPoints"].contains($0.identifier?.rawValue ?? "")
         }
         let capturedDraftIDs = Set(model.textDrafts.keys)
             .union(model.typedDrafts.keys).union(model.membershipDrafts.keys)
@@ -811,9 +834,9 @@ enum Hades2SaveEditorUI {
         pumpUntil(nativeEvents: true) {
             !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil
                 && inlineField("3.5")?.window === window
-                && namedNativeControl(window.contentView!, role: "AXStaticText", name: nectarCorrection) != nil
+                && correctionVisible(for: nectarID) && correctionVisible(for: "resource:MetaCurrency")
                 && fields(window.contentView!).contains(where: {
-                    $0.isEditable && $0.isEnabled && $0.accessibilityLabel() == "Ashes" && $0.stringValue == "3.5"
+                    $0.isEditable && $0.isEnabled && $0.accessibilityIdentifier() == "hades2.saveEditor.field.resource:MetaCurrency" && $0.stringValue == "3.5"
                 })
         }
         if model.pendingCount != 0 || !model.pendingActions.isEmpty {
@@ -823,12 +846,12 @@ enum Hades2SaveEditorUI {
             fail("successful Apply did not reload the installed page")
         }
         if inlineField("3.5") == nil
-            || namedNativeControl(window.contentView!, role: "AXStaticText", name: nectarCorrection) == nil {
+            || !correctionVisible(for: nectarID) {
             fail("Applying unrelated acknowledged changes discarded an invalid Save draft or its correction feedback")
         }
-        if model.editFailures["resource:MetaCurrency"]?.key != "hades2.saveEditor.invalidDraft"
+        if !correctionVisible(for: "resource:MetaCurrency")
             || !fields(window.contentView!).contains(where: {
-                $0.isEditable && $0.accessibilityLabel() == "Ashes" && $0.stringValue == "3.5"
+                $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field.resource:MetaCurrency" && $0.stringValue == "3.5"
             }) {
             fail("Applying an acknowledged action erased a later invalid draft on the same field")
         }
@@ -993,13 +1016,13 @@ enum Hades2SaveEditorUI {
                 fail("Could not select the entity for " + entry.displayName)
             }
             pumpUntil {
-                fields(window.contentView!).contains { $0.isEditable && $0.accessibilityLabel() == entry.displayName }
+                fields(window.contentView!).contains { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + entry.id }
             }
         }
         func enterRetirementDraft(_ entry: Hades2SaveEditorEntry, text: String) {
             inspect(entry)
             guard let input = fields(window.contentView!).first(where: {
-                $0.isEditable && $0.accessibilityLabel() == entry.displayName
+                $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + entry.id
             }), window.makeFirstResponder(input), let editor = input.currentEditor() as? NSTextView else {
                 fail("retirement fixture has no native input: \(entry.displayName)")
             }
@@ -1041,17 +1064,14 @@ enum Hades2SaveEditorUI {
             fail("structural Apply silently lost copyable inline/typed/membership draft text")
         }
         window.contentView?.layoutSubtreeIfNeeded(); pump(0.10)
-        if nativeAccessibilityControls(window.contentView!).contains(where: { $0.role == "AXDisclosureTriangle" }) {
-            fail("retiredDrafts still renders an isolated AXDisclosureTriangle instead of TrainerDisclosureButton")
-        }
-        let retiredTitle = localization.string("hades2.saveEditor.retiredDrafts")
+        let retiredTitle = localization.string("host.saveEditor.retiredDrafts")
         guard namedNativeControl(window.contentView!, role: "AXStaticText", name: retiredTitle) != nil else {
             fail("Caption for retiredDrafts missing")
         }
         guard let retiredToggle = nativeAccessibilityControls(window.contentView!).first(where: {
             $0.role == "AXButton"
                 && $0.identifier == "hades2.saveEditor.retiredDraftsDisclosure"
-                && $0.label == localization.string("hades2.section.expand")
+                && $0.label == localization.string("host.disclosure.expand")
         }), retiredToggle.press() else {
             fail("Concise Expand TrainerDisclosureButton for retiredDrafts missing")
         }
@@ -1063,13 +1083,13 @@ enum Hades2SaveEditorUI {
         }
         inspect(retiredInline)
         guard let replacementInput = fields(window.contentView!).first(where: {
-                  $0.isEditable && $0.accessibilityLabel() == retiredInline.displayName
+                  $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + retiredInline.id
               }), replacementInput.stringValue == "44" else {
             fail("The replacement control inherited an obsolete draft")
         }
         inspect(unrelatedDraft)
         guard let continuedInput = fields(window.contentView!).first(where: {
-                  $0.isEditable && $0.accessibilityLabel() == unrelatedDraft.displayName
+                  $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + unrelatedDraft.id
               }), continuedInput.stringValue == "4.5",
               model.textDrafts[unrelatedDraft.id] == "4.5", model.editFailures[unrelatedDraft.id] != nil else {
             fail("Navigating to the unrelated control lost its editable correction")
@@ -1110,7 +1130,7 @@ enum Hades2SaveEditorUI {
         pump(0.10)
         guard let content = window.contentView,
               let unlocked = model.items.first(where: { $0.valueType == "boolean" }),
-              namedNativeControl(content, role: "AXCheckBox", name: unlocked.displayName) != nil else {
+              namedNativeControl(content, role: "AXCheckBox", name: "trainer.toggle." + unlocked.displayName) != nil else {
             fail("The actual inline Save switch has no owning field name")
         }
         model.selectScope("all")
@@ -1218,7 +1238,7 @@ enum Hades2SaveEditorUI {
               let negativeZeroValue = negativeZero.value?.base as? Double,
               negativeZeroValue.bitPattern == (-0.0 as Double).bitPattern,
               let negativeZeroInput = inlineField("-0"),
-              negativeZeroInput.accessibilityLabel() == negativeZero.displayName,
+              negativeZeroInput.accessibilityIdentifier() == "hades2.saveEditor.field." + negativeZero.id,
               let parsedNegativeZero = model.parsedTextDraft(for: negativeZero, text: negativeZeroInput.stringValue) as? Double,
               parsedNegativeZero.bitPattern == (-0.0 as Double).bitPattern,
               let negativeZeroOwner = negativeZeroInput.window,
@@ -1332,7 +1352,7 @@ enum Hades2SaveEditorUI {
         let chosenWeaponID = Hades2SaveEditorEntityGrouping.entities(from: model.items).first?.id
         let chineseWeaponName = model.items.first?.entityName
         pump(0.10)
-        if namedNativeControl(content, role: "AXPopUpButton", name: selector.displayName) == nil {
+        if nativeAccessibilityControls(content).first(where: { $0.identifier == "hades2.saveEditor.choice." + selector.id }) == nil {
             fail("The actual Save enum control is named only by its generic value label")
         }
         model.setLanguage(.en)
@@ -1345,7 +1365,7 @@ enum Hades2SaveEditorUI {
             fail("Selection did not survive a real model language reload")
         }
         pump(0.10)
-        if namedNativeControl(content, role: "AXPopUpButton", name: model.items[0].displayName) == nil {
+        if nativeAccessibilityControls(content).first(where: { $0.identifier == "hades2.saveEditor.choice." + model.items[0].id }) == nil {
             fail("The Save enum control kept its old native name after a language reload")
         }
 
@@ -1369,10 +1389,10 @@ enum Hades2SaveEditorUI {
             }
             pump(0.10)
             assertScope(model.selectedScope)
-            let previousName = localization.string("hades2.saveEditor.previousPage")
-            let nextName = localization.string("hades2.saveEditor.nextPage")
-            guard let next = namedNativeControl(content, role: "AXButton", name: nextName),
-                  let previous = namedNativeControl(content, role: "AXButton", name: previousName),
+            let previousName = localization.string("host.saveEditor.previous")
+            let nextName = localization.string("host.saveEditor.next")
+            guard let next = nativeAccessibilityControls(content).first(where: { $0.identifier == nextName }),
+                  let previous = nativeAccessibilityControls(content).first(where: { $0.identifier == previousName }),
                   next.enabled, !previous.enabled,
                   next.help == nextName,
                   previous.help == previousName,
@@ -1380,15 +1400,15 @@ enum Hades2SaveEditorUI {
                 fail("Save page actions have missing names/help or incorrect initial availability")
             }
             pumpUntil { !model.querying && model.offset == 100 }
-            guard let currentPrevious = namedNativeControl(content, role: "AXButton", name: previousName),
+            guard let currentPrevious = nativeAccessibilityControls(content).first(where: { $0.identifier == previousName }),
                   currentPrevious.enabled,
                   currentPrevious.press() else {
                 fail("The named previous-page action did not become available")
             }
             pumpUntil { !model.querying && model.offset == 0 }
-            let refreshRowsName = localization.string("hades2.saveEditor.refreshRows")
+            let refreshRowsName = localization.string("host.saveEditor.refreshDocument")
             let beforeRowsRefresh = pageQueries().count
-            guard let refreshRows = namedNativeControl(content, role: "AXButton", name: refreshRowsName),
+            guard let refreshRows = nativeAccessibilityControls(content).first(where: { $0.identifier == "hades2.saveEditor.refreshRows" }),
                   refreshRows.enabled,
                   refreshRows.help == refreshRowsName,
                   refreshRows.press() else {
@@ -1417,7 +1437,7 @@ enum Hades2SaveEditorUI {
         model.nextPage()
         model.previousPage()
         pump(0.05)
-        for key in ["hades2.saveEditor.previousPage", "hades2.saveEditor.nextPage"] {
+        for key in ["host.saveEditor.previous", "host.saveEditor.next"] {
             guard let action = namedNativeControl(content, role: "AXButton", name: localization.string(key)),
                   !action.enabled else { fail("native page action remained enabled during search debounce") }
         }
@@ -1435,7 +1455,7 @@ enum Hades2SaveEditorUI {
             fail("short search lost its result, paging state, or unrelated draft")
         }
         pump(0.05)
-        if namedNativeControl(content, role: "AXButton", name: localization.string("hades2.saveEditor.nextPage")) != nil {
+        if namedNativeControl(content, role: "AXButton", name: localization.string("host.saveEditor.next")) != nil {
             fail("short search retained a paging bar for the preceding result set")
         }
 
@@ -1656,7 +1676,7 @@ enum Hades2SaveEditorUI {
             || manualModel.sourceFiles.count != 2 {
             fail("No-default inventory implicitly opened or selected a source")
         }
-        let choosePrompt = localization.string("hades2.saveEditor.source.choose")
+        let choosePrompt = localization.string("host.saveEditor.chooseSource")
         pumpUntil {
             guard let content = manualWindow.contentView else { return false }
             content.layoutSubtreeIfNeeded()
@@ -1682,7 +1702,7 @@ enum Hades2SaveEditorUI {
 
         manualModel.search = "fixture-no-matching-entries"
         manualModel.submitSearch()
-        let noMatchesPrompt = localization.string("hades2.saveEditor.empty")
+        let noMatchesPrompt = localization.string("host.saveEditor.noMatchingEntries")
         pumpUntil {
             guard let content = manualWindow.contentView else { return false }
             content.layoutSubtreeIfNeeded()
@@ -1891,10 +1911,9 @@ enum Hades2SaveEditorUI {
         guard let restrictedRoot = restrictedWindow.contentView else { fail("restricted editor view missing") }
         let backupLabel = localization.localized("host.saveEditor.backupSource")
         pumpUntil { namedNativeControl(restrictedRoot, role: "AXStaticText", name: backupLabel) != nil }
-        let advancedScopeTitle = localization.string("hades2.saveEditor.workbench.section.advanced")
         guard let advanced = scopeControls(restrictedRoot).first(where: {
             $0.identifier == "hades2.saveEditor.scope.advanced"
-        }), advanced.label == advancedScopeTitle, !advanced.enabled else {
+        }), !advanced.enabled else {
             fail("Save rail did not disable unavailable Advanced domain item")
         }
         let readOnlyEntry = Hades2SaveEditorEntry(
@@ -1928,9 +1947,9 @@ enum Hades2SaveEditorUI {
         guard let keyField, let memberField, !keyField.isEnabled, !memberField.isEnabled else {
             fail("read-only membership inputs remained enabled in Hades2SaveAdvancedValueView")
         }
-        if keyField.accessibilityHelp() != "Fixture read-only table"
-            || memberField.accessibilityHelp() != "Fixture read-only table" {
-            fail("read-only membership inputs did not expose readOnlyReason via accessibilityHelp")
+        if keyField.toolTip != "Fixture read-only table"
+            || memberField.toolTip != "Fixture read-only table" {
+            fail("read-only membership inputs did not expose readOnlyReason via its tooltip")
         }
         if namedNativeControl(advancedHost, role: "AXStaticText", name: localization.string("hades2.saveEditor.advanced.keyType")) != nil {
             fail("keyType picker exposed redundant label in Hades2SaveAdvancedValueView")
@@ -1964,7 +1983,7 @@ enum Hades2SaveEditorUI {
         let retainedSource = firstDocument.sourceSHA256
         firstDocument.selectDomain(.weapons)
         pumpUntil { !firstDocument.querying && firstDocument.items.first?.valueType == "enum" }
-        let enumName = firstDocument.items[0].displayName
+        let enumName = "hades2.saveEditor.choice." + firstDocument.items[0].id
 
         let toggleWindow = expiredWorkbench(secondDocument, id: "expiry-toggle")
         pumpUntil { secondDocument.documentCurrent && !secondDocument.busy && !secondDocument.querying
@@ -1974,7 +1993,7 @@ enum Hades2SaveEditorUI {
         secondDocument.search = "Sorceress"
         secondDocument.selectScope("growth")
         pumpUntil { !secondDocument.querying && secondDocument.items.contains { $0.valueType == "boolean" } }
-        let toggleName = secondDocument.items.first { $0.valueType == "boolean" }!.displayName
+        let toggleName = "trainer.toggle." + secondDocument.items.first { $0.valueType == "boolean" }!.displayName
 
         let editWindow = expiredWorkbench(thirdDocument, id: "expiry-advanced")
         pumpUntil { thirdDocument.documentCurrent && !thirdDocument.busy && !thirdDocument.querying }
@@ -1984,11 +2003,11 @@ enum Hades2SaveEditorUI {
         thirdDocument.submitSearch()
         pumpUntil { !thirdDocument.querying && thirdDocument.items.first?.id == "advanced:expiry-fixture" }
         let advancedEntry = thirdDocument.items[0]
-        let editName = localization.string("hades2.saveEditor.advanced.editValueNamed", arguments: [advancedEntry.displayName])
+        let editName = "hades2.saveEditor.editValue." + advancedEntry.id
         func control(_ window: NSWindow, _ role: String, _ name: String) -> NativeAccessibilityControl? {
             guard let host = window.contentView else { return nil }
             host.layoutSubtreeIfNeeded()
-            return namedNativeControl(host, role: role, name: name)
+            return nativeAccessibilityControls(host).first { $0.role == role && ($0.identifier == name || $0.text == name) }
         }
         pumpUntil {
             control(enumWindow, "AXPopUpButton", enumName)?.enabled == true
@@ -2029,7 +2048,7 @@ enum Hades2SaveEditorUI {
                 && control(editWindow, "AXButton", editName)?.enabled == false
         }
         let stillLoading = nativeAccessibilityControls(expiredSheetHost).contains {
-            $0.label == localization.string("host.operation.inProgress")
+            $0.role == "AXProgressIndicator"
         }
         if stillLoading { fail("the retired advanced detail still shows progress") }
 
@@ -2208,7 +2227,7 @@ enum Hades2SaveEditorUI {
             let keep = localization.string("host.saveEditor.discardPrompt.keep")
             let discard = localization.string("host.saveEditor.discardPrompt.discard")
             let baseline = commands(at: commandLog).count
-            guard let field = fields(guardedHost).first(where: { $0.accessibilityLabel() == entry.displayName }),
+            guard let field = fields(guardedHost).first(where: { $0.accessibilityIdentifier() == "hades2.saveEditor.field." + entry.id }),
                   guardedWindow.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView
             else { fail("could not focus original Save Editor field") }
             editor.selectAll(nil)
@@ -2252,7 +2271,7 @@ enum Hades2SaveEditorUI {
             pumpUntil { guardedModel.pendingExit == .close }
             decision(keep)
             pumpUntil { guardedModel.pendingExit == nil }
-            press(localization.string("hades2.saveEditor.source.read"))
+            press(localization.string("host.saveEditor.read"))
             pumpUntil { guardedModel.pendingExit == .read(source) }
             decision(keep)
             pumpUntil { guardedModel.pendingExit == nil }
@@ -2310,13 +2329,17 @@ enum Hades2SaveEditorUI {
             guardedModel.submitSearch()
             pumpUntil { !guardedModel.querying && guardedModel.items.first?.id == "advanced:draft-advanced" }
             guard let table = guardedModel.items.first else { fail("Advanced draft fixture was missing") }
-            press(localization.string("hades2.saveEditor.advanced.editValueNamed", arguments: [table.displayName]))
-            let label = table.displayName + " · " + localization.string("hades2.saveEditor.advanced.typedValue")
+            guard let edit = nativeAccessibilityControls(guardedHost).first(where: { $0.identifier == "hades2.saveEditor.editValue." + table.id }), edit.enabled, edit.press()
+            else { fail("Could not open Advanced draft") }
             func advancedInput() -> NSTextField? {
-                app.windows.compactMap(\.contentView).flatMap(fields)
-                    .first { $0.accessibilityLabel() == label && $0.isEditable }
+                guard let sheet = guardedWindow.attachedSheet, sheet.sheetParent === guardedWindow,
+                      let root = sheet.contentView else { return nil }
+                return fields(root).first {
+                    $0.identifier?.rawValue == "hades2.saveEditor.advanced.typedValue"
+                        && $0.isEditable && $0.isEnabled && $0.window === sheet
+                }
             }
-            pumpUntil { advancedInput() != nil }
+            pumpUntil(nativeEvents: true) { advancedInput() != nil }
             guard let typedField = advancedInput(), let sheetWindow = typedField.window,
                   sheetWindow.makeFirstResponder(typedField), let typedEditor = typedField.currentEditor() as? NSTextView
             else { fail("could not focus Advanced typed draft") }
@@ -2377,8 +2400,7 @@ enum Hades2SaveEditorUI {
                     return namedNativeControl(noFilesHost, role: "AXStaticText", name: expected) != nil
                 }
             }
-            let refreshTitle = localization.string("hades2.saveEditor.source.refreshFiles")
-            guard let refresh = namedNativeControl(noFilesHost, role: "AXButton", name: refreshTitle),
+            guard let refresh = nativeAccessibilityControls(noFilesHost).first(where: { $0.identifier == "hades2.saveEditor.source.refreshFiles" }),
                   refresh.enabled, refresh.press() else {
                 fail("Refresh Files was not available with an empty inventory")
             }
@@ -2744,7 +2766,7 @@ enum Hades2SaveEditorUI {
             let (third, thirdWindow) = open("quit-4")
             firstWindow.makeKeyAndOrderFront(nil)
             guard let entry = first.items.first, let view = firstWindow.contentView,
-                  let field = fields(view).first(where: { $0.accessibilityLabel() == entry.displayName && $0.isEditable }),
+                  let field = fields(view).first(where: { $0.accessibilityIdentifier() == "hades2.saveEditor.field." + entry.id && $0.isEditable }),
                   firstWindow.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else {
                 fail("could not edit the approved window while its sibling asks for approval")
             }

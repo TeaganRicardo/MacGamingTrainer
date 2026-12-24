@@ -95,7 +95,7 @@ struct DeadCellsEquipmentSection: View {
                           enabled: true, selected: item.slot == selected?.slot,
                           toolTip: model.equipment.officialItemDescription(item.itemId, language: localization.language))
                 },
-                accessibilityLabel: title,
+                menuTitle: title,
                 accessibilityIdentifier: "deadcells.equipment.equippedSlot"
             ) { id in
                 guard generation == model.runGeneration, let slot = DeadCellsEquipmentSlot(rawValue: id),
@@ -114,14 +114,12 @@ struct DeadCellsEquipmentSection: View {
     ) -> some View {
         let generation = model.runGeneration
         let reason = model.equipmentUnavailableReason(command, item: item)
-        let title = function.label.resolve(using: localization)
         let help = reason.map { localization.string($0) } ?? function.help?.resolve(using: localization) ?? ""
         return TrainerCheatOneShotRow(definition: function, tint: reason == nil ? theme.accent : theme.inactive) {
             EmptyView()
         } actionButton: {
             TrainerSecondaryActionButton(title: text(function.label.rawKey + ".action"),
-                                         enabled: reason == nil, helpText: help,
-                                         accessibilityLabel: title) {
+                                         enabled: reason == nil, helpText: help) {
                 if generation == model.runGeneration, let item { action(item) }
             }
             .accessibilityIdentifier("deadcells.\(function.id).action")
@@ -160,7 +158,7 @@ private struct DeadCellsWardrobeRow: View {
                           enabled: availability == nil, selected: choice.id == (selected?.id ?? wardrobe?.currentID),
                           toolTip: model.equipment.officialItemDescription(choice.id, language: localization.language))
                 },
-                accessibilityLabel: title,
+                menuTitle: title,
                 accessibilityIdentifier: "deadcells.\(function.id).choice"
             ) { id in
                 guard owner == model.wardrobeOwner(kind) else { return }
@@ -169,7 +167,7 @@ private struct DeadCellsWardrobeRow: View {
             .trainerPicker(.rowAction, state: availability == nil && !choices.isEmpty ? .interactive : .unavailable)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
-                enabled: canWear, helpText: help, accessibilityLabel: title
+                enabled: canWear, helpText: help
             ) {
                 if owner == model.wardrobeOwner(kind), let selected { model.wearWardrobeChoice(selected.id, kind: kind) }
             }
@@ -206,15 +204,14 @@ private struct DeadCellsGearQualityRow: View {
                     .item(id: String(grade), label: TrainerPopupLabel(primary: equipmentQualityTitle(grade, localization: localization)),
                           enabled: true, selected: grade == selected)
                 } : [],
-                accessibilityLabel: title,
+                menuTitle: title,
                 accessibilityIdentifier: "deadcells.equipment.edit.quality"
             ) { value in draft = Int(value) }
             .trainerPicker(.rowAction, state: reason == nil ? .interactive : .unavailable)
             TrainerShortcutBadgeSlot(text: nil)
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
-                enabled: reason == nil && selected != item?.quality, helpText: help,
-                accessibilityLabel: title
+                enabled: reason == nil && selected != item?.quality, helpText: help
             ) {
                 if generation == model.runGeneration, let item, let selected { model.setLiveGearQuality(selected, item: item) }
                 draft = nil
@@ -250,7 +247,6 @@ private struct DeadCellsGearLevelRow: View {
                     set: { draft = $0 == observedLevel ? nil : $0 }
                 ),
                 placeholder: "—",
-                accessibilityLabel: localization.string(function.titleKey),
                 accessibilityIdentifier: "deadcells.equipment.edit.level",
                 width: theme.inlineFieldWidth,
                 enabled: editable,
@@ -260,7 +256,7 @@ private struct DeadCellsGearLevelRow: View {
             TrainerSecondaryActionButton(
                 title: localization.string(function.titleKey + ".action"),
                 enabled: editable && editedLevel != nil,
-                helpText: help, accessibilityLabel: localization.string(function.titleKey)
+                helpText: help
             ) {
                 guard generation == model.runGeneration, let item, let level = editedLevel else { return }
                 model.setLiveGearLevel(level, item: item)
@@ -344,7 +340,6 @@ private struct DeadCellsEquipmentSpawnPanel: View {
                         numeric: .count(basis: "new item level"),
                         text: $levelDraft,
                         placeholder: "—",
-                        accessibilityLabel: text(workbench.gearLevel.titleKey),
                         accessibilityIdentifier: "deadcells.acquireEquipment.level",
                         width: theme.inlineFieldWidth,
                         enabled: !available.isEmpty,
@@ -369,8 +364,7 @@ private struct DeadCellsEquipmentSpawnPanel: View {
                     title: text(workbench.acquireEquipment.titleKey + ".action"),
                     enabled: canSpawn,
                     widthRole: .compactRow,
-                    helpText: reason,
-                    accessibilityLabel: text(workbench.acquireEquipment.titleKey)
+                    helpText: reason
                 ) {
                     guard generation == model.runGeneration, let chosen, let level, let sceneID else { return }
                     model.spawnLiveEquipment(chosen.id, level: level, quality: quality, sceneID: sceneID)
@@ -440,7 +434,7 @@ private struct DeadCellsEquipmentSpawnPanel: View {
                       selected: choice.id == selection,
                       toolTip: model.equipment.officialItemDescription(choice.id, language: localization.language))
             },
-            accessibilityLabel: text("deadcells.feature.acquireEquipment.item"),
+            menuTitle: text("deadcells.feature.acquireEquipment.item"),
             accessibilityIdentifier: "deadcells.acquireEquipment.item",
             toolTip: chosen == nil && !reason.isEmpty ? reason : nil
         ) { selection = $0 }
@@ -456,7 +450,7 @@ private struct DeadCellsEquipmentSpawnPanel: View {
                       label: TrainerPopupLabel(primary: equipmentQualityTitle(grade, localization: localization)),
                       enabled: enabled, selected: grade == quality)
             },
-            accessibilityLabel: title,
+            menuTitle: title,
             accessibilityIdentifier: "deadcells.acquireEquipment.quality",
             toolTip: help
         ) { id in
@@ -512,7 +506,7 @@ private struct DeadCellsEquipmentModifierRow: View {
             TrainerNestedPopupButton(
                 title: selected.map(label) ?? TrainerPopupLabel(primary: item == nil ? "—" : text("selectModifier")),
                 entries: entries(current: current, additions: additions),
-                accessibilityLabel: localization.string("deadcells.feature.modifier"),
+                menuTitle: localization.string("deadcells.feature.modifier"),
                 accessibilityIdentifier: "deadcells.setModifier.choice"
             ) { id in
                 guard generation == model.runGeneration, item == model.selectedLiveEquipment else { return }
@@ -524,7 +518,6 @@ private struct DeadCellsEquipmentModifierRow: View {
                 title: selected.map { text($0.action == "add" ? "addModifier" : "removeModifier") }
                     ?? localization.string(function.titleKey + ".action"),
                 enabled: canApply, helpText: help,
-                accessibilityLabel: localization.string(function.titleKey),
                 role: selected?.action == "remove" ? .destructive : nil
             ) {
                 if generation == model.runGeneration, let item, let selected { model.performLiveAffix(selected.action, id: selected.choice.id, item: item) }

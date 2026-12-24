@@ -65,6 +65,8 @@ def check_installed(encoded):
 
 def prepare(root, manifest_path):
     shutil.copyfile(manifest_path, root / "module.json")
+    for table in (manifest_path.parent / "frontend/Presentation/Localization").glob("*.json"):
+        shutil.copyfile(table, root / table.name)
     target = json.loads(manifest_path.read_bytes())["targetApplication"]
     name = target["processName"]
     installed = root / "Library/Application Support/Steam/steamapps/common" / name / (name + ".app")

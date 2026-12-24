@@ -325,6 +325,8 @@ def _prepare(root: Path) -> dict[str, Any]:
     manifest["supportedBuild"]["uuid"] = target_uuid
     manifest_path = root / "module.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    for table in (MODULE / "frontend/Presentation/Localization").glob("*.json"):
+        shutil.copyfile(table, root / table.name)
 
     unsigned_worker = root / "hades2-worker-unsigned"
     signed_worker = root / "hades2-worker-signed"

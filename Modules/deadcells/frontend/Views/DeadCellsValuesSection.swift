@@ -43,9 +43,7 @@ struct DeadCellsValuesSection: View {
         let section = DeadCellsWorkbenchSection.values
         TrainerSection(title: text(section.titleKey), icon: section.icon) {
             TrainerDisclosureButton(
-                isExpanded: Bindable(model.settings).numericControlsExpanded,
-                expandTitle: text("deadcells.section.expand"),
-                collapseTitle: text("deadcells.section.collapse")
+                isExpanded: Bindable(model.settings).numericControlsExpanded
             )
             .accessibilityIdentifier("deadcells.numericDisclosure")
         } content: {
@@ -57,7 +55,6 @@ struct DeadCellsValuesSection: View {
                 }
             }
         }
-        .trainerValueReadback(model.numericObservationDelayed ? .previous : (model.liveReady ? .sample : .unavailable))
         .trainerSectionTarget(section.id)
         .onChange(of: observedDrafts, initial: true) { _, next in
             if let focusedField, next[focusedField] == nil || next[focusedField] == "" {
@@ -96,7 +93,6 @@ struct DeadCellsValuesSection: View {
             currentObserved: isObserved(.life),
             maximumObserved: isObserved(.maxLife)
         )
-        .trainerValueReadback(model.liveValueReadback(LiveField.life.rawValue))
         .environment(\.trainerUnavailableFieldHelp, help(.life))
     }
 
@@ -124,7 +120,8 @@ struct DeadCellsValuesSection: View {
         let generation = model.editGeneration
         let state = model.featurePresentation(feature)
         return TrainerMetricFeatureLock(title: feature.label.resolve(using: localization), state: state,
-                                          help: feature.help?.resolve(using: localization) ?? "") {
+                                          help: feature.help?.resolve(using: localization) ?? "",
+                                          accessibilityIdentifier: "deadcells.lock.\(feature.id)") {
             guard generation == model.editGeneration else { return }
             model.toggle(feature)
         }
@@ -145,7 +142,6 @@ struct DeadCellsValuesSection: View {
             observed: isObserved(field),
             onCommit: completion(field)
         )
-        .trainerValueReadback(model.liveValueReadback(field.rawValue))
         .environment(\.trainerUnavailableFieldHelp, help(field))
     }
 
@@ -164,7 +160,6 @@ struct DeadCellsValuesSection: View {
             editable: canEdit(field) || keepingDraft(.live(field)),
             observed: isObserved(field)
         )
-        .trainerValueReadback(model.liveValueReadback(field.rawValue))
         .environment(\.trainerUnavailableFieldHelp, help(field))
     }
 
@@ -193,7 +188,6 @@ struct DeadCellsValuesSection: View {
             }
         )
         .id(key)
-        .trainerValueReadback(model.liveReadback(observed: ammo != nil))
         .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
     }
 
@@ -247,8 +241,6 @@ struct DeadCellsValuesSection: View {
             }
         )
         .id(hasValue)
-        .trainerValueReadback(!hasValue ? .unavailable
-            : model.numericObservationDelayed ? .previous : (model.liveReady ? .coefficient : .setting))
         .help(clearHelp)
         .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
     }
@@ -290,8 +282,6 @@ struct DeadCellsValuesSection: View {
             }
         )
         .id(hasValue)
-        .trainerValueReadback(!hasValue ? .unavailable : model.numericObservationDelayed ? .previous
-            : (model.liveReady ? .configured(reportedCoefficient: model.liveValue(field.rawValue).map(localScale(field).display)) : .setting))
         .help(clearHelp)
         .environment(\.trainerUnavailableFieldHelp, unavailable.map { localization.string($0) })
     }

@@ -47,20 +47,19 @@ struct DaveTheDiverSaves: SaveProvider {
         let captured = Self.sources(files).filter { $0.files > 0 }
         guard !captured.isEmpty else { return nil }
         let time = createdAt.replacingOccurrences(of: "T", with: " ")
-        func label(chinese: Bool) -> (name: String, details: [String]) {
+        func label(_ language: String) -> (name: String, details: [String]) {
             let names = captured.map { source in
-                source.id == "local" ? (chinese ? "本地存档" : "Local saves") : (chinese ? "Steam 缓存" : "Steam cache")
+                BackendFiles.localizedText(source.id == "local" ? "daveTheDiver.worker.save.local" : "daveTheDiver.worker.save.steam", language)
             }
             let details = zip(names, captured).map { name, source in
-                if chinese { return "\(name) · \(source.files) 个文件 · \(source.directories) 个账号目录" }
-                let files = source.files == 1 ? "1 file" : "\(source.files) files"
-                let folders = source.directories == 1 ? "1 account folder" : "\(source.directories) account folders"
-                return "\(name) · \(files) · \(folders)"
+                let files = BackendFiles.localizedText(source.files == 1 ? "daveTheDiver.worker.save.file" : "daveTheDiver.worker.save.files", language, [String(source.files)])
+                let folders = BackendFiles.localizedText(source.directories == 1 ? "daveTheDiver.worker.save.folder" : "daveTheDiver.worker.save.folders", language, [String(source.directories)])
+                return BackendFiles.localizedText("daveTheDiver.worker.save.detail", language, [name, files, folders])
             }
             return (time + " · " + names.joined(separator: " + "), details)
         }
-        let english = label(chinese: false)
-        let chinese = label(chinese: true)
+        let english = label("en")
+        let chinese = label("zh-CN")
         let localized: [String: [String: Any]] = [
             "en": ["name": english.name, "details": english.details],
             "zh-CN": ["name": chinese.name, "details": chinese.details]

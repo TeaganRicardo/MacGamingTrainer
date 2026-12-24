@@ -14,6 +14,8 @@ ROOT = MODULE.parents[1]
 sys.path[:0] = [str(TESTS), str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from hades2_raw_corpus import _lua_table, _lua_text, container, literal_lz4
+from fixtures.hades2_journey_setup import probe_environment
+from headless_worker import stage_worker_localizations
 from macos_fixture_policy import launch_fixture
 from supported_build import supported_reference_directory
 from swiftpm_offline_fixture import build_offline_fixture
@@ -66,6 +68,7 @@ def exercise(binary):
         module.mkdir(parents=True)
         manifest = module / "module.json"
         shutil.copyfile(MODULE / "module.json", manifest)
+        stage_worker_localizations(MODULE / "module.json", module)
         resources = json.loads(manifest.read_bytes())["appResources"]
         (declaration,) = (row for row in resources if row["source"] == "@supportedBuild/" + SNAPSHOT.name)
         shutil.copyfile(SNAPSHOT, module / declaration["destination"])
@@ -104,7 +107,7 @@ def exercise(binary):
 
         launch_fixture(
             [binary, manifest, root, source["storyReset"]["files"][SOURCE]],
-            journey="hades2.installed_source_hashes", provisional=True, check=True,
+            env=probe_environment(manifest), journey="hades2.installed_source_hashes", provisional=True, check=True,
         )
 
 

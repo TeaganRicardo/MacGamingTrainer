@@ -21,7 +21,6 @@ struct HostedSpeedPreviewTarget {
 final class HostedSpeedPreview {
     private struct Snapshot: Encodable {
         let text: String
-        let accessibility: String
         let model: Double
         let writes: Int
     }
@@ -36,7 +35,7 @@ final class HostedSpeedPreview {
 
     private let window: NSWindow
     private let field: () -> NSTextField?
-    private let slider: () -> NativeAccessibilityControl?
+    private let sliderFrame: () -> NSRect?
     private let target: HostedSpeedPreviewTarget
     private let output: URL
     private var origin: Snapshot?
@@ -45,17 +44,17 @@ final class HostedSpeedPreview {
     private var statusBefore = 0
     private var eventNumber = 0
 
-    init(window: NSWindow, field: @escaping () -> NSTextField?, slider: @escaping () -> NativeAccessibilityControl?,
+    init(window: NSWindow, field: @escaping () -> NSTextField?, sliderFrame: @escaping () -> NSRect?,
          target: HostedSpeedPreviewTarget, output: URL) {
         self.window = window
         self.field = field
-        self.slider = slider
+        self.sliderFrame = sliderFrame
         self.target = target
         self.output = output
     }
 
     func run() {
-        let sliderFrame = slider()?.frame ?? .zero
+        let sliderFrame = sliderFrame() ?? .zero
         let geometry = TrainerSliderGeometry(width: Double(sliderFrame.width), thumbDiameter: 20)
         func point(_ value: Double) -> NSPoint {
             window.convertPoint(fromScreen: NSPoint(
@@ -72,8 +71,7 @@ final class HostedSpeedPreview {
         let initial = snapshot()
         origin = initial
         let expected = TrainerPercentField.gameSpeed.editable(target.start)
-        guard initial.text == expected, initial.accessibility == expected + "%",
-              initial.model == target.start else {
+        guard initial.text == expected, initial.model == target.start else {
             fail("invalid origin: expected=\(expected) snapshot=\(initial) frame=\(sliderFrame) down=\(down)")
             return
         }
@@ -98,7 +96,7 @@ final class HostedSpeedPreview {
         let expected = TrainerPercentField.gameSpeed.editable(returning ? target.start : target.away)
         let phase = returning ? "return" : "away"
         func failPhase(_ reason: String) {
-            let frame = slider()?.frame ?? .zero
+            let frame = sliderFrame() ?? .zero
             fail("\(phase) preview \(reason): expected=\(expected), observed=\(current), "
                  + "origin=\(String(describing: self.origin)), away=\(String(describing: self.away)), "
                  + "frame=\(frame), start=\(start), destination=\(destination), "
@@ -112,7 +110,7 @@ final class HostedSpeedPreview {
             failPhase("changed the model or wrote before release")
             return
         }
-        let observed = current.text == expected && current.accessibility == expected + "%"
+        let observed = current.text == expected
         if !observed {
             guard remaining > 0 else {
                 // A failed return must not be turned into a different value
@@ -166,15 +164,11 @@ final class HostedSpeedPreview {
     }
 
     private func snapshot() -> Snapshot {
-        let name = NSSelectorFromString("accessibilityValueDescription")
-        let control = slider()?.object
-        let description = control?.responds(to: name) == true
-            ? control?.perform(name)?.takeUnretainedValue() as? String : nil
         let writes = requests().filter {
             $0["command"] as? String == target.speedCommand
                 && ($0["params"] as? [String: Any])?["feature"] as? String == "gameSpeed"
         }.count
-        return Snapshot(text: field()?.stringValue ?? "", accessibility: description ?? "",
+        return Snapshot(text: field()?.stringValue ?? "",
                         model: target.observe(), writes: writes)
     }
 

@@ -17,7 +17,7 @@ extension Hades2SaveEquipment {
                 if !names.contains(label) { names.append(label) }
             }
             var text = names.prefix(4).joined(separator: labels.zh ? "、" : ", ")
-            if names.count > 4 { text += labels.zh ? "等" : ", …" }
+            if names.count > 4 { text += BackendFiles.localizedText("hades2.worker.saveArcana.suffix", labels.zh ? "zh-CN" : "en") }
             if text.unicodeScalars.count > 240 { text = String(text.unicodeScalars.prefix(237)) + "…" }
             return WorkerFailure("invalid_request", "hades2.saveEditor.error." + code,
                                  diagnostic: "Save Editor " + message + ".", arguments: [text])

@@ -33,6 +33,7 @@ package struct TrainerCheatToggleRow: View {
             state: state,
             helpText: definition.help?.resolve(using: localization) ?? "",
             shortcutText: shortcutText,
+            toggleID: definition.id,
             action: action
         )
     }
@@ -85,9 +86,7 @@ package struct TrainerCheatMultiplierRow: View {
             state: state,
             text: $text,
             valueID: valueDefinition.id,
-            valueLabel: localization.localized("host.percent.accessibility", arguments: [
-                valueDefinition.label.resolve(using: localization),
-            ]),
+            toggleID: definition.id,
             percentPreset: percentPreset,
             reset: reset,
             onCommit: onCommit,

@@ -33,7 +33,13 @@ func verifyRetainedHostPages() {
     // Metric card suffixes use the Host locale, including live language changes.
     check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/秒", "Chinese rate unit must be localized")
     check(TrainerStatMetricUnit.seconds.suffix(using: localization) == "秒", "Chinese duration unit changed")
+    check(TrainerValueReadback.configured(reportedCoefficient: "85%").label(localization) == "设定 · 系数回报：85%", "Chinese speed hover lost reported coefficient")
+    check(TrainerValueReadback.previous.label(localization) == "上次读数", "Chinese speed hover lost historical source")
     localization.language = .en
+    check(TrainerValueReadback.configured(reportedCoefficient: nil).label(localization) == "Setting · Reported: —", "Missing speed sample became a measured coefficient")
+    check(TrainerValueReadback.coefficient.label(localization) == "Reported coefficient", "English speed hover lost coefficient source")
+    check(TrainerValueReadback.unavailable.label(localization) == "No game sample", "Unavailable speed hover copy changed")
+    check(TrainerValueReadback.setting.label(localization) == "Trainer setting", "Desired speed hover lost setting source")
     check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/s", "English rate unit changed")
     check(TrainerStatMetricUnit.seconds.suffix(using: localization) == "s", "English duration unit changed")
     check(TrainerStatMetricUnit.count.suffix(using: localization).isEmpty, "Count must remain unitless")

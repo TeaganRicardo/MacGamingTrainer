@@ -92,44 +92,44 @@ extension Hades2SaveHistory {
         ("WeaponTorchSpecialCharged", "Objective_WeaponTorchSpecialCharged"),
     ]
     static let outcomes: [Int: Label] = [
-        1: ("冥界 · 通关", "Underworld · Cleared"),
-        2: ("冥界 · 未通关", "Underworld · Failed"),
-        3: ("地表 · 通关", "Surface · Cleared"),
-        4: ("地表 · 未通关", "Surface · Failed"),
-        5: ("试炼 · 完成", "Bounty · Cleared"),
-        6: ("试炼 · 未完成", "Bounty · Failed"),
-        7: ("冥界试炼 · 完成", "Underworld bounty · Cleared"),
-        8: ("地表试炼 · 完成", "Surface bounty · Cleared"),
-        9: ("梦境 · 完成", "Dream · Cleared"),
-        10: ("梦境 · 未完成", "Dream · Failed"),
+        1: (BackendFiles.localizedText("hades2.worker.generated.history.outcome.1", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.outcome.1", "en")),
+        2: (BackendFiles.localizedText("hades2.worker.generated.history.outcome.2", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.outcome.2", "en")),
+        3: (BackendFiles.localizedText("hades2.worker.generated.history.outcome.3", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.outcome.3", "en")),
+        4: (BackendFiles.localizedText("hades2.worker.generated.history.outcome.4", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.outcome.4", "en")),
+        5: (BackendFiles.localizedText("hades2.worker.generated.history.outcome.5", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.outcome.5", "en")),
+        6: (BackendFiles.localizedText("hades2.worker.generated.history.outcome.6", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.outcome.6", "en")),
+        7: (BackendFiles.localizedText("hades2.worker.generated.history.outcome.7", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.outcome.7", "en")),
+        8: (BackendFiles.localizedText("hades2.worker.generated.history.outcome.8", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.outcome.8", "en")),
+        9: (BackendFiles.localizedText("hades2.worker.generated.history.outcome.9", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.outcome.9", "en")),
+        10: (BackendFiles.localizedText("hades2.worker.generated.history.outcome.10", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.outcome.10", "en")),
     ]
     static let lifetime: [(String, Label)] = [
-        ("UseCount", ("使用次数", "Runs used")),
-        ("ClearCount", ("通关次数", "Clears")),
-        ("ClearCountUnderworld", ("冥界通关次数", "Underworld clears")),
-        ("ClearCountSurface", ("地表通关次数", "Surface clears")),
-        ("FastestTimeUnderworld", ("冥界最快时间（秒）", "Fastest Underworld time (seconds)")),
-        ("FastestTimeSurface", ("地表最快时间（秒）", "Fastest Surface time (seconds)")),
-        ("HighestShrinePointsUnderworld", ("冥界最高恐惧值", "Highest Underworld Fear")),
-        ("HighestShrinePointsSurface", ("地表最高恐惧值", "Highest Surface Fear")),
+        ("UseCount", (BackendFiles.localizedText("hades2.worker.generated.history.lifetime.UseCount", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.lifetime.UseCount", "en"))),
+        ("ClearCount", (BackendFiles.localizedText("hades2.worker.generated.history.lifetime.ClearCount", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.lifetime.ClearCount", "en"))),
+        ("ClearCountUnderworld", (BackendFiles.localizedText("hades2.worker.generated.history.lifetime.ClearCountUnderworld", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.lifetime.ClearCountUnderworld", "en"))),
+        ("ClearCountSurface", (BackendFiles.localizedText("hades2.worker.generated.history.lifetime.ClearCountSurface", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.lifetime.ClearCountSurface", "en"))),
+        ("FastestTimeUnderworld", (BackendFiles.localizedText("hades2.worker.generated.history.lifetime.FastestTimeUnderworld", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.lifetime.FastestTimeUnderworld", "en"))),
+        ("FastestTimeSurface", (BackendFiles.localizedText("hades2.worker.generated.history.lifetime.FastestTimeSurface", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.lifetime.FastestTimeSurface", "en"))),
+        ("HighestShrinePointsUnderworld", (BackendFiles.localizedText("hades2.worker.generated.history.lifetime.HighestShrinePointsUnderworld", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.lifetime.HighestShrinePointsUnderworld", "en"))),
+        ("HighestShrinePointsSurface", (BackendFiles.localizedText("hades2.worker.generated.history.lifetime.HighestShrinePointsSurface", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.lifetime.HighestShrinePointsSurface", "en"))),
     ]
     static let gathering: [(String, Label, [(String, Label)])] = [
-        ("fishing", ("垂钓记录", "Fishing history"), [
-            ("FishingSuccesses", ("成功次数", "Successes")),
-            ("FishingSuccessesManual", ("亲自成功次数", "Manual successes")),
-            ("FishingSuccessesFamiliar", ("魔宠成功次数", "Familiar successes")),
-            ("FishingFails", ("失败次数", "Failures")),
+        ("fishing", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.fishing", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.fishing", "en")), [
+            ("FishingSuccesses", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.fishing.FishingSuccesses", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.fishing.FishingSuccesses", "en"))),
+            ("FishingSuccessesManual", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.fishing.FishingSuccessesManual", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.fishing.FishingSuccessesManual", "en"))),
+            ("FishingSuccessesFamiliar", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.fishing.FishingSuccessesFamiliar", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.fishing.FishingSuccessesFamiliar", "en"))),
+            ("FishingFails", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.fishing.FishingFails", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.fishing.FishingFails", "en"))),
         ]),
-        ("exorcism", ("引魂记录", "Shade pacification history"), [
-            ("ExorcismSuccesses", ("成功次数", "Successes")),
-            ("ExorcismSuccessesManual", ("亲自成功次数", "Manual successes")),
-            ("ExorcismSuccessesFamiliar", ("魔宠成功次数", "Familiar successes")),
-            ("ExorcismFails", ("失败次数", "Failures")),
+        ("exorcism", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.exorcism", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.exorcism", "en")), [
+            ("ExorcismSuccesses", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.exorcism.ExorcismSuccesses", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.exorcism.ExorcismSuccesses", "en"))),
+            ("ExorcismSuccessesManual", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.exorcism.ExorcismSuccessesManual", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.exorcism.ExorcismSuccessesManual", "en"))),
+            ("ExorcismSuccessesFamiliar", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.exorcism.ExorcismSuccessesFamiliar", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.exorcism.ExorcismSuccessesFamiliar", "en"))),
+            ("ExorcismFails", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.exorcism.ExorcismFails", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.exorcism.ExorcismFails", "en"))),
         ]),
-        ("harvest", ("采集记录", "Harvest history"), [
-            ("HarvestSuccesses", ("成功次数", "Successes")),
-            ("HarvestSuccessesManual", ("亲自成功次数", "Manual successes")),
-            ("HarvestSuccessesFamiliar", ("魔宠成功次数", "Familiar successes")),
+        ("harvest", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.harvest", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.harvest", "en")), [
+            ("HarvestSuccesses", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.harvest.HarvestSuccesses", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.harvest.HarvestSuccesses", "en"))),
+            ("HarvestSuccessesManual", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.harvest.HarvestSuccessesManual", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.harvest.HarvestSuccessesManual", "en"))),
+            ("HarvestSuccessesFamiliar", (BackendFiles.localizedText("hades2.worker.generated.history.gathering.harvest.HarvestSuccessesFamiliar", "zh-CN"), BackendFiles.localizedText("hades2.worker.generated.history.gathering.harvest.HarvestSuccessesFamiliar", "en"))),
         ]),
     ]
 }

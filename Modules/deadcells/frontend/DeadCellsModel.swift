@@ -73,19 +73,19 @@ final class DeadCellsModel: TrainerHostModel {
 
     private typealias LiveRefresh = TrainerRefreshEdit<ValueEdit>
 
-    var statusTitle: TrainerTextToken {
+    var connectionStatus: TrainerConnectionStatus {
         if liveReady {
-            return .init(key: admission.requiresTargetRestart ? "deadcells.status.readOnly" : "host.connected")
+            return admission.requiresTargetRestart ? .module(.init(key: "deadcells.status.readOnly")) : .connected
         }
         switch disconnectCheck {
-        case .pending: return .init(key: "deadcells.status.disconnectPending")
-        case .unknown: return .init(key: "host.diagnostics.unknown")
-        case .refused: return .init(key: "host.diagnostics.failed")
+        case .pending: return .module(.init(key: "deadcells.status.disconnectPending"))
+        case .unknown: return .module(.init(key: "host.diagnostics.unknown"))
+        case .refused: return .module(.init(key: "host.diagnostics.failed"))
         case nil: break
         }
-        if launching || launchAwaitingApplication { return .init(key: "deadcells.status.launching") }
-        if live?.phase == .waiting { return .init(key: "deadcells.status.waiting") }
-        return .init(key: "host.disconnected")
+        if launching || launchAwaitingApplication { return .module(.init(key: "deadcells.status.launching")) }
+        if live?.phase == .waiting { return .module(.init(key: "deadcells.status.waiting")) }
+        return .disconnected
     }
 
     var connectionDetailText: TrainerTextToken {

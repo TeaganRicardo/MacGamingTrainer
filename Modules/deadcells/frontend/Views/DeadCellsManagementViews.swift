@@ -58,15 +58,7 @@ struct DeadCellsProfileManagerView: View {
 
     var body: some View {
         TrainerProfileManagerView(
-            labels: .init(
-                title: text("deadcells.manage.profiles"),
-                explanation: text("deadcells.profile.explanation"),
-                name: text("deadcells.profile.namePlaceholder"),
-                picker: text("deadcells.profile.picker"),
-                save: text("deadcells.profile.saveCurrent"),
-                load: text("deadcells.profile.load"),
-                empty: text("deadcells.profile.empty")
-            ),
+            labels: .init(localization: localization, explanation: text("deadcells.profile.explanation")),
             entries: section.entries,
             busy: section.activity.busy,
             enabled: enabled(),
@@ -87,12 +79,7 @@ struct DeadCellsDiagnosticsView: View {
 
     var body: some View {
         TrainerDiagnosticsView(
-            labels: .init(
-                title: text("deadcells.manage.diagnostics"),
-                explanation: text("deadcells.diagnostics.explanation"),
-                refresh: text("deadcells.diagnostics.rerun"),
-                export: text("deadcells.diagnostics.export")
-            ),
+            labels: .init(localization: localization, explanation: text("deadcells.diagnostics.explanation")),
             checks: model.management.diagnostics.map {
                 TrainerDiagnosticEntry(check: displayCheck($0), localization: localization,
                                        replacesNativeDetailOnChange: $0.id == "game_connection" || $0.id == "profile_store")

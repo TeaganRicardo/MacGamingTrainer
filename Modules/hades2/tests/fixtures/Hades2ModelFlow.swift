@@ -199,8 +199,8 @@ struct Main {
             catalog.retireLiveCatalog()
             check(catalog.exactBoonSearch == "Zeus" && catalog.acquisitionLevel == "4",
                   "Losing a catalog owner erased the browser draft")
-            check(Hades2ConnectionPresentation.title(status: "ready", scene: "run", exiting: false, startFailed: true)
-                    == TrainerTextToken(key: "hades2.status.backendStopped"),
+            check(Hades2ConnectionPresentation.state(status: "ready", scene: "run", exiting: false, startFailed: true)
+                    == .backendStopped,
                   "A startup failure must outrank an older ready scene")
             let profileSection = Hades2ProfileSection()
             profileSection.applyShortcutResult(.storageUnavailable)
@@ -1507,6 +1507,18 @@ struct Main {
         model.showFeedbackDetails(for: failed.id)
         check(!model.feedbackDetailsPresented, "stale notice opened details after collapse")
 
+        model.applyBackendPayload(["desiredLocks": ["rerolls": 20, "stats": ["manaRegen": 987.25]]])
+        let pendingRate = model.hostCurrentIssues.first { $0.id == "pendingLock.stat.manaRegen" }?.text
+        check(pendingRate == TrainerTextToken(key: "hades2.lock.pendingPerSecond", arguments: ["987.25"]),
+              "pending rate must carry an unformatted value and a language-specific unit")
+        let rateLanguage = localization.language
+        localization.language = .en
+        check(localization.string(pendingRate!) == "Saved target: 987.25/s. Waiting for game confirmation.",
+              "pending rate is missing the English unit")
+        localization.language = .zhCN
+        check(localization.string(pendingRate!) == "已保存目标：987.25/秒。等待游戏确认生效。",
+              "pending rate is missing the Chinese unit after a language change")
+        localization.language = rateLanguage
         model.applyBackendPayload(["desiredLocks": ["rerolls": 20]])
         check(model.rerollLockAwaitingEffect && !model.moneyLockAwaitingEffect,
               "a pending fixed reroll target must not recolor unrelated numeric locks")
@@ -1601,7 +1613,8 @@ struct Main {
         let issues = folder.appendingPathComponent("issues.json")
         try JSONSerialization.data(withJSONObject: [
             "warnings": ["host.backend.error.unavailable"],
-            "featureErrors": ["invincibility": "runtime refusal"],
+            "featureErrors": ["invincibility": "LLDB fixture debugger refusal",
+                              "manaCost": "hades2.error.debuggerProtocol"],
             "featureErrorPresentations": [
                 "gameSpeed": ["presentation": "host.timeWarp.error.setFailed", "arguments": [-7]],
             ],
@@ -1616,6 +1629,10 @@ struct Main {
         let speedIssue = model.currentIssues.first { $0.id == "runtime.gameSpeed" }
         check(speedIssue?.text.arguments == ["-7"] && speedIssue?.title != nil,
               "details flattened Host error arguments or lost feature title")
+        for id in ["runtime.invincibility", "runtime.manaCost"] {
+            check(model.currentIssues.first { $0.id == id }?.text.key == "hades2.error.runtimeActionFailed",
+                  "raw diagnostic or retired localization key leaked through feature-error fallback")
+        }
         check(model.currentIssues.contains { $0.id == "warning" }, "details omitted current warnings")
         model.showFeedbackDetails()
         try JSONSerialization.data(withJSONObject: [
@@ -1777,7 +1794,7 @@ struct Main {
             .environmentObject(localization).trainerTheme(.standard))
         draftWindow.contentView = values
         func hasEditableAmount(_ view: NSView, _ title: String) -> Bool {
-            if let field = view as? NSTextField, field.accessibilityLabel() == title {
+            if let field = view as? NSTextField, field.accessibilityIdentifier() == title {
                 return field.isEnabled && field.isEditable
             }
             return view.subviews.contains { hasEditableAmount($0, title) }
@@ -1790,7 +1807,7 @@ struct Main {
                 let button = localization.localized(locked ? "host.unlockValue" : "host.lockValue", arguments: [title])
                 waitEdit("Expected \(button), enabled=\(!infinite)") {
                     values.layoutSubtreeIfNeeded()
-                    return namedNativeControl(values, role: "AXButton", name: button)?.enabled == !infinite
+                    return nativeAccessibilityControls(values).first { $0.identifier == "trainer.lock." + title && $0.help == button }?.enabled == !infinite
                 }
                 waitEdit("Expected editable field: " + title) {
                     hasEditableAmount(values, title)
@@ -1987,14 +2004,13 @@ struct Main {
                 }
                 let editableHeight = effectsHost.fittingSize.height
                 model.traits.selectedManagedTraitID = pair[1].id
-                let limitedTraitName = language == .en ? "Limited Effect" : "受限效果"
                 let levelHelp = localization.string("hades2.traits.limitation.ownerSpecificLifecycle")
                 let rarityHelp = localization.string("hades2.traits.limitation.notMeaningful")
                 let removalHelp = localization.string("hades2.traits.limitation.permanentProgressionOwned")
                 waitEdit("effectsHost limited trait did not update controls") {
                     effectsHost.layoutSubtreeIfNeeded()
                     return uiPopup(in: effectsHost, "hades2.traits.targetRarity")?.isEnabled == false
-                        && uiPopup(in: effectsHost, "hades2.traits.targetRarity")?.accessibilityHelp() == rarityHelp
+                        && (uiPopup(in: effectsHost, "hades2.traits.targetRarity") as? TrainerPopupDescriptionButton)?.descriptionText == rarityHelp
                 }
                 check(abs(effectsHost.fittingSize.height - editableHeight) <= 1,
                       "Hades2CurrentRunEffectsPanel changed height under trait limitations")
@@ -2003,13 +2019,13 @@ struct Main {
                     node.role == "AXStaticText" && [levelHelp, rarityHelp, removalHelp].contains(where: { node.text?.contains($0) == true })
                 }, "Hades2CurrentRunEffectsPanel rendered an inline limitation caption")
                 let levelField = uiFields(in: effectsHost).first {
-                    $0.accessibilityLabel() == localization.string("hades2.traits.targetLevel")
+                    $0.accessibilityIdentifier() == "hades2.traits.targetLevel"
                 }
-                check(levelField?.isEnabled == false && levelField?.accessibilityHelp() == levelHelp && levelField?.toolTip == levelHelp,
+                check(levelField?.isEnabled == false && levelField?.toolTip == levelHelp,
                       "disabled level field missed trait limitation tooltip")
-                check(controls.first { $0.role == "AXButton" && $0.label == limitedTraitName + ", " + localization.string("hades2.traits.applyLevel") }.map { !$0.enabled && $0.help == levelHelp } == true,
+                check(controls.first { $0.role == "AXButton" && $0.label == localization.string("hades2.traits.applyLevel") }.map { !$0.enabled && $0.help == levelHelp } == true,
                       "disabled Set Level button missed trait limitation help")
-                check(controls.first { $0.role == "AXButton" && $0.label == limitedTraitName + ", " + localization.string("hades2.traits.applyRarity") }.map { !$0.enabled && $0.help == rarityHelp } == true,
+                check(controls.first { $0.role == "AXButton" && $0.label == localization.string("hades2.traits.applyRarity") }.map { !$0.enabled && $0.help == rarityHelp } == true,
                       "disabled Set Rarity button missed trait limitation help")
                 let removeBtn = controls.first { $0.identifier == "hades2.traits.remove" }
                 check(removeBtn?.enabled == false && removeBtn?.help == removalHelp && (removeBtn?.frame.width ?? 0) > 0,
@@ -2050,7 +2066,7 @@ struct Main {
                     let badgeText = (isWarning ? "⚠︎ " : "") + localization.string(badgeKey)
                     waitEdit("roomsHost occurrence \(reason) badge/help did not update") {
                         roomsHost.layoutSubtreeIfNeeded()
-                        return uiPopup(in: roomsHost, "hades2.occurrence.target")?.accessibilityHelp() == statusText
+                        return (uiPopup(in: roomsHost, "hades2.occurrence.target") as? TrainerPopupDescriptionButton)?.descriptionText == statusText
                     }
                     check(abs(roomsHost.fittingSize.height - idleHeight) <= 1,
                           "Hades2RoomsSection changed height for occurrence reason \(reason)")
@@ -2089,11 +2105,15 @@ struct Main {
             let acqHost = NSHostingView(rootView: Hades2BoonAcquisitionPanel(model: model)
                 .frame(width: 760).environmentObject(localization).trainerTheme(.standard))
             uiWindow.contentView = acqHost
-            waitEdit("BoonAcquisitionPanel did not render Acquire buttons") {
-                acqHost.layoutSubtreeIfNeeded()
-                return nativeAccessibilityControls(acqHost).contains {
-                    $0.role == "AXButton" && $0.label == "trait:ExactTestBoon, " + localization.string("hades2.spawn.acquire") && $0.enabled
+            func exactAcquireControl() -> NativeAccessibilityControl? {
+                nativeAccessibilityControls(acqHost).first {
+                    $0.role == "AXButton" && $0.identifier == "hades2.acquisition.exact"
                 }
+            }
+            waitEdit("BoonAcquisitionPanel did not render the exact Acquire button") {
+                acqHost.layoutSubtreeIfNeeded()
+                let button = exactAcquireControl()
+                return button?.enabled == true && button?.label == localization.string("hades2.spawn.acquire")
             }
             let preReviewHeight = acqHost.fittingSize.height
             model.boonCatalog.acquisitionLevel = "7"
@@ -2102,8 +2122,8 @@ struct Main {
             let reviewText = localization.string("hades2.acquisition.reviewChanged")
             waitEdit("Confirm button did not appear for .exact review") {
                 acqHost.layoutSubtreeIfNeeded()
-                return namedNativeControl(acqHost, role: "AXButton",
-                                        name: "trait:ExactTestBoon, " + localization.string("hades2.acquisition.confirm"))?.enabled == true
+                let button = exactAcquireControl()
+                return button?.enabled == true && button?.label == localization.string("hades2.acquisition.confirm")
             }
             check(abs(acqHost.fittingSize.height - preReviewHeight) <= 1,
                   "Hades2BoonAcquisitionPanel height shifted when entering .exact review")
@@ -2113,8 +2133,7 @@ struct Main {
             check(model.feedbackNotice?.text.key == "hades2.acquisition.reviewChanged"
                   && model.feedbackNotice?.tone == .warning,
                   "entering .exact review did not emit warning toast feedback")
-            check(namedNativeControl(acqHost, role: "AXButton",
-                                   name: "trait:ExactTestBoon, " + localization.string("hades2.acquisition.confirm"))?.help == reviewText,
+            check(exactAcquireControl()?.help == reviewText,
                   "Confirm button missing reviewChanged tooltip")
         }
 

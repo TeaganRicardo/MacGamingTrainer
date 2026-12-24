@@ -73,7 +73,7 @@ struct Hades2ElementsPanel: View {
         .environment(
             \.trainerUnavailableFieldHelp,
             model.resourceEditUnavailableReason.map { localization.string($0) }
-                ?? localization.string("hades2.workbench.unavailable")
+                ?? localization.string("host.workbench.unavailable")
         )
     }
 

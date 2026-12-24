@@ -3,7 +3,7 @@ import SwiftUI
 struct TrainerConnectionStatusCard: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.trainerActionPause) private var pause
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let connected: Bool
     let backendAvailable: Bool
@@ -120,13 +120,13 @@ struct TrainerConnectionStatusCard: View {
                 )
                 .contentTransition(.opacity)
                 .animation(
-                    TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
+                    TrainerMotion.animation(.transientFeedback),
                     value: primaryButtonTitle
                 )
                 button.help(primaryButtonHelp ?? "")
             }
             Spacer(minLength: 8)
-            TrainerActionButton(title: localization.localized("host.refreshStatus"),
+            TrainerActionButton(
                                 enabled: backendAvailable && (refreshEnabled || pause?.active == true),
                                 action: onRefresh) {
                 TrainerGlyph(TrainerSemanticIcon.Tool.refreshStatus)
@@ -134,7 +134,7 @@ struct TrainerConnectionStatusCard: View {
                     .contentShape(Rectangle())
             }
             .help(localization.localized("host.refreshStatusHelp"))
-            .accessibilityLabel(localization.localized("host.refreshStatus"))
+            .accessibilityIdentifier(localization.localized("host.refreshStatus"))
         }
     }
 }
@@ -155,7 +155,6 @@ struct TrainerPillBadge: View {
 
 /// Shared small spinner used by host sheets and save-editor toolbars during busy work.
 package struct TrainerLoadingIndicator: View {
-    @EnvironmentObject private var localization: TrainerLocalizationStore
 
     package init() {}
 
@@ -163,6 +162,5 @@ package struct TrainerLoadingIndicator: View {
         ProgressView()
             .controlSize(.small)
             .frame(width: 16, height: 16)
-            .accessibilityLabel(localization.localized("host.operation.inProgress"))
     }
 }

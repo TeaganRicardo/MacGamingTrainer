@@ -27,9 +27,7 @@ struct DeadCellsGameModule: TrainerGameModule {
             set: { model.searchQuery = $0 }
         )
         return TrainerWorkbenchSearchCatalog(
-            query: queryBinding,
-            placeholderKey: "deadcells.workbench.search",
-            emptyLabelKey: "deadcells.workbench.searchEmpty"
+            query: queryBinding
         ) { query, localization in
             let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
             let management = DeadCellsWorkbenchSection.management
@@ -67,9 +65,9 @@ struct DeadCellsGameModule: TrainerGameModule {
             let managementResults = [
                 entry(id: "deadcells.search.workshop", titleKey: "deadcells.workshop.title", detailKey: management.titleKey,
                     icon: .workshop, sectionID: management.id, isAvailable: managementUnavailableKey == nil, unavailableReason: managementReason),
-                entry(id: "deadcells.search.saveEditor", titleKey: "deadcells.saveEditor.title", detailKey: management.titleKey,
+                entry(id: "deadcells.search.saveEditor", titleKey: "host.saveEditor.title", detailKey: management.titleKey,
                     icon: TrainerSemanticIcon.Tool.saveEditor, sectionID: management.id, isAvailable: managementUnavailableKey == nil, unavailableReason: managementReason),
-                entry(id: "deadcells.search.diagnostics", titleKey: "deadcells.manage.diagnostics", detailKey: management.titleKey,
+                entry(id: "deadcells.search.diagnostics", titleKey: "host.diagnostics.title", detailKey: management.titleKey,
                     icon: TrainerSemanticIcon.Tool.diagnostics, sectionID: management.id, isAvailable: managementUnavailableKey == nil, unavailableReason: managementReason),
                 entry(id: "deadcells.search.saveManagement", titleKey: "host.saveManagement", detailKey: management.titleKey,
                     icon: TrainerSemanticIcon.Tool.saveManagement, sectionID: management.id,
@@ -105,10 +103,7 @@ struct DeadCellsGameModule: TrainerGameModule {
                 enabled: { model.disableAllUnavailableReason == nil },
                 action: model.disableAll
             ),
-            profiles: .init(
-                id: "profiles",
-                title: localization.string("deadcells.manage.profiles"),
-                icon: TrainerSemanticIcon.Tool.profiles,
+            profiles: .init(.profiles, localization: localization,
                 enabled: canStartBackendAction
             ) {
                 model.profileSection.isPresented = true
@@ -117,18 +112,14 @@ struct DeadCellsGameModule: TrainerGameModule {
             shortcuts: .init(.shortcuts, localization: localization) {
                 model.management.shortcutSettingsPresented = true
             },
-            diagnostics: .init(
-                id: "diagnostics",
-                title: localization.string("deadcells.manage.diagnostics"),
-                icon: TrainerSemanticIcon.Tool.diagnostics,
+            diagnostics: .init(.diagnostics, localization: localization,
                 enabled: canStartBackendAction,
                 action: model.openDiagnostics
             ),
-            saveEditor: .init(
-                id: "saveEditor", title: localization.string("deadcells.saveEditor.title"),
-                icon: TrainerSemanticIcon.Tool.saveEditor, enabled: canStartBackendAction
+            saveEditor: .init(.saveEditor, localization: localization,
+                enabled: canStartBackendAction
             ) {
-                toolWindows.open("deadcells-save-editor", localization.string("deadcells.saveEditor.title")) {
+                toolWindows.open("deadcells-save-editor", localization.string("host.saveEditor.title")) {
                     model.makeSettingsEditor()
                 }
             },

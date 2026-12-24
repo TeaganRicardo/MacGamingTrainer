@@ -3,7 +3,7 @@ import SwiftUI
 import Observation
 
 package struct TrainerResetButton: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let title: String
     let enabled: Bool
     let action: () -> Void
@@ -25,17 +25,14 @@ package struct TrainerResetButton: View {
         .controlSize(.mini)
         .frame(width: 26, height: 24)
         .disabled(!enabled)
-        .transaction { transaction in
-            TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
-        }
         .help(title)
-        .accessibilityLabel(title)
+        .accessibilityIdentifier(title)
     }
 }
 
 package struct TrainerSectionButton: View {
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.colorSchemeContrast) private var contrast
+
     let title: String
     let detail: String?
     let icon: TrainerSemanticIcon
@@ -72,10 +69,9 @@ package struct TrainerSectionButton: View {
                 if selected {
                     Capsule()
                         .fill(theme.accent)
-                        .frame(width: theme.selectionMarkerWidth(for: contrast), height: 20)
+                        .frame(width: 2, height: 20)
                         .offset(x: -12)
                         .allowsHitTesting(false)
-                        .accessibilityHidden(true)
                 }
             }
         }
@@ -83,7 +79,6 @@ package struct TrainerSectionButton: View {
         // Selected sections use only the narrow leading marker. Suppress
         // AppKit's focus block behind the trailing chevron.
         .focusEffectDisabled()
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -130,7 +125,6 @@ extension EnvironmentValues {
 struct TrainerActionButton<Label: View>: View {
     @Environment(\.trainerActionPause) private var pause
     @Environment(\.isEnabled) private var parentEnabled
-    let title: String
     let enabled: Bool
     var role: ButtonRole? = nil
     let action: () -> Void
@@ -143,16 +137,11 @@ struct TrainerActionButton<Label: View>: View {
 
     var body: some View {
         if let pause {
-            // The native style receives eligibility, while the control's
-            // single accessible element receives actual admission. No second
-            // button, styled label or animation is mounted for accessibility.
+            // Keep the native style and input admission independent while an
+            // operation temporarily reserves the queue.
             Button(role: role, action: perform, label: label)
                 .environment(\.isEnabled, parentEnabled && enabled)
                 .allowsHitTesting(!pause.active)
-                .accessibilityElement(children: .ignore)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel(title)
-                .accessibilityAction { perform() }
                 .disabled(!enabled || pause.active)
         } else {
             Button(role: role, action: action, label: label).disabled(!enabled)
@@ -205,7 +194,7 @@ private struct TrainerActionWidthModifier: ViewModifier {
 package struct TrainerPrimaryActionButton: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.trainerActionWidth) private var inheritedRowWidth
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let title: String
     let enabled: Bool
     let widthRole: TrainerActionWidthRole
@@ -224,14 +213,11 @@ package struct TrainerPrimaryActionButton: View {
     }
 
     package var body: some View {
-        TrainerActionButton(title: title, enabled: enabled, action: action) {
+        TrainerActionButton(enabled: enabled, action: action) {
             TrainerActionButtonLabel(title: title, fillsWidth: widthRole != .sheet && (widthRole != .automatic || inheritedRowWidth != nil))
         }
         .buttonStyle(.borderedProminent)
         .tint(theme.accent)
-        .transaction { transaction in
-            TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
-        }
         .modifier(TrainerActionWidthModifier(role: widthRole))
     }
 }
@@ -239,14 +225,14 @@ package struct TrainerPrimaryActionButton: View {
 package struct TrainerSecondaryActionButton: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.trainerActionWidth) private var inheritedRowWidth
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let title: String
     let enabled: Bool
     let latched: Bool
     let subduedLatched: Bool
     let widthRole: TrainerActionWidthRole
     let helpText: String?
-    let accessibilityLabel: String?
+
     let role: ButtonRole?
     let action: () -> Void
 
@@ -257,7 +243,7 @@ package struct TrainerSecondaryActionButton: View {
         subduedLatched: Bool = false,
         widthRole: TrainerActionWidthRole = .automatic,
         helpText: String? = nil,
-        accessibilityLabel: String? = nil,
+
         role: ButtonRole? = nil,
         action: @escaping () -> Void
     ) {
@@ -267,13 +253,12 @@ package struct TrainerSecondaryActionButton: View {
         self.subduedLatched = subduedLatched
         self.widthRole = widthRole
         self.helpText = helpText
-        self.accessibilityLabel = accessibilityLabel
         self.role = role
         self.action = action
     }
 
     private var button: some View {
-        TrainerActionButton(title: accessibilityLabel ?? title, enabled: enabled, role: role, action: action) {
+        TrainerActionButton(enabled: enabled, role: role, action: action) {
             TrainerActionButtonLabel(
                 title: title,
                 fillsWidth: widthRole != .sheet && (widthRole != .automatic || inheritedRowWidth != nil),
@@ -299,12 +284,7 @@ package struct TrainerSecondaryActionButton: View {
 
     package var body: some View {
         styledButton
-            .transaction { transaction in
-                TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
-            }
             .help(helpText ?? "")
-            .accessibilityLabel(accessibilityLabel ?? title)
-            .accessibilityAddTraits(latched ? .isSelected : [])
             .modifier(TrainerActionWidthModifier(role: widthRole))
     }
 }
@@ -328,14 +308,15 @@ struct TrainerInlineNameEditor: View {
 
 struct TrainerSelectionControl: View {
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @EnvironmentObject private var localization: TrainerLocalizationStore
+
     let selected: Bool
     let enabled: Bool
     let helpText: String
+    let identifier: String
     let action: () -> Void
 
-    init(selected: Bool, enabled: Bool = true, helpText: String = "", action: @escaping () -> Void) {
+    init(selected: Bool, enabled: Bool = true, helpText: String = "", identifier: String, action: @escaping () -> Void) {
+        self.identifier = identifier
         self.selected = selected
         self.enabled = enabled
         self.helpText = helpText
@@ -350,18 +331,14 @@ struct TrainerSelectionControl: View {
                 .frame(width: 12, height: 16)
                 .contentShape(Rectangle())
                 .contentTransition(.opacity)
-                .animation(TrainerMotion.animation(.selection, reduceMotion: reduceMotion), value: selected)
+                .animation(TrainerMotion.animation(.selection), value: selected)
         }
         .buttonStyle(.bordered)
         .controlSize(.mini)
         .frame(width: 24, height: 24)
         .disabled(!enabled)
-        .transaction { transaction in
-            TrainerMotion.nativeControlTransaction(&transaction, reduceMotion: reduceMotion)
-        }
         .help(helpText)
-        .accessibilityLabel(localization.localized(selected ? "host.selection.deselect" : "host.selection.select"))
-        .accessibilityValue(localization.localized(selected ? "host.selection.selected" : "host.selection.notSelected"))
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -389,7 +366,7 @@ package struct TrainerOverflowMenu<Content: View>: View {
         .fixedSize()
         .disabled(!enabled)
         .help(localization.localized("host.more"))
-        .accessibilityLabel(localization.localized("host.more"))
+        .accessibilityIdentifier("trainer.more")
     }
 }
 

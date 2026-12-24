@@ -26,7 +26,7 @@ struct Hades2SaveHistory {
 
     private func unavailable(_ owner: String, duplicate: Bool) -> SaveObject {
         let id = "history:unavailable:" + owner
-        let english = "History source unavailable", name = zh ? "历史来源不可用" : english
+        let english = BackendFiles.localizedText("hades2.worker.saveHistory.history.source.unavailable", "en"), name = zh ? BackendFiles.localizedText("hades2.worker.saveHistory.history.source.unavailable", "zh-CN") : english
         return ["id": id, "entityId": id, "entityName": name, "domain": "history", "rawId": owner,
                 "name": name, "englishName": english, "path": ["GameState", owner],
                 "value": NSNull(), "valueType": "string", "editable": false, "mutationKinds": [String](),
@@ -41,13 +41,13 @@ struct Hades2SaveHistory {
             "id": entity + ":" + key, "entityId": entity, "entityName": zh ? title.zh : title.en,
             "domain": "history", "rawId": key, "path": path, "name": zh ? label.zh : label.en,
             "englishName": label.en, "value": NSNull(), "valueType": kind, "editable": false,
-            "mutationKinds": [String](), "choices": [String](), "group": zh ? "历史与统计" : "History and statistics",
+            "mutationKinds": [String](), "choices": [String](), "group": BackendFiles.localizedText("hades2.worker.saveHistory.history.and.statistics", zh ? "zh-CN" : "en"),
         ]
         // The other locale supplies aliases only when that locale also has
         // a semantic row for the native ID. Advanced-only names stay out of search.
         var terms = aliases
         if localizedKey.map({ (zh ? en : cn)[$0] != nil }) ?? true {
-            terms += [zh ? title.en : title.zh, zh ? label.en : label.zh, zh ? "History and statistics" : "历史与统计"]
+            terms += [zh ? title.en : title.zh, zh ? label.en : label.zh, BackendFiles.localizedText("hades2.worker.saveHistory.history.and.statistics", zh ? "en" : "zh-CN")]
         }
         if entity.hasPrefix("history:run:"), key == "RunResult", case .number(let bits) = value {
             let number = Double(bitPattern: bits)
@@ -60,7 +60,7 @@ struct Hades2SaveHistory {
                     var order = choices.keys.sorted()
                     if choices[code] == nil {
                         order.append(code)
-                        choices[code] = (zh ? "未识别结果 · " : "Unidentified result · ") + String(number)
+                        choices[code] = (BackendFiles.localizedText("hades2.worker.saveHistory.unidentified.result", zh ? "zh-CN" : "en")) + String(number)
                     }
                     row["choices"] = order.map(String.init)
                     row["choiceNames"] = Dictionary(uniqueKeysWithValues: choices.map { (String($0.key), $0.value) })
@@ -87,8 +87,8 @@ struct Hades2SaveHistory {
         }
         if row["value"] is NSNull {
             row["reasonCode"] = duplicate ? "ambiguousHistoryPath" : "unsupportedHistoryValue"
-            row["reason"] = duplicate ? (zh ? "此 Lua 路径含重复键。" : "Duplicate Lua keys on this path.")
-                                      : (zh ? "此来源不是支持的有限 Lua 标量。" : "Unsupported stored scalar.")
+            row["reason"] = duplicate ? (BackendFiles.localizedText("hades2.worker.saveHistory.duplicate.lua.keys.on.this.path", zh ? "zh-CN" : "en"))
+                                      : (BackendFiles.localizedText("hades2.worker.saveHistory.unsupported.stored.scalar", zh ? "zh-CN" : "en"))
         } else {
             let type = row["valueType"] as! String
             row["editable"] = true
@@ -98,10 +98,8 @@ struct Hades2SaveHistory {
             }
             row["reasonCode"] = value == nil ? "editableAbsent" : "editable"
             row["reason"] = value == nil
-                ? (zh ? "尚未记录；原生缺省值为 0，设置数值会创建此统计。"
-                      : "Not recorded; its native default is zero. Setting a value creates this statistic.")
-                : (zh ? "只修改此已存储统计，不重放挑战或生成其他历史事件。"
-                      : "Edit this stored statistic only; no run or historical event is replayed.")
+                ? (BackendFiles.localizedText("hades2.worker.saveHistory.not.recorded.its.native.default.is.zero.setting.a.value.creates", zh ? "zh-CN" : "en"))
+                : (BackendFiles.localizedText("hades2.worker.saveHistory.edit.this.stored.statistic.only.no.run.or.historical.event.is.re", zh ? "zh-CN" : "en"))
             row["beforePresent"] = value != nil
             row["ownerState"] = value == nil ? "absent" : "observed"
         }
@@ -164,18 +162,18 @@ struct Hades2SaveHistory {
             func title(_ names: [String: String], _ chinese: Bool) -> String {
                 let name = names[textID ?? "Objective_" + id] ?? names[id] ?? id
                 if id == "TimeChallengeValue", name.isEmpty || name == id {
-                    return chinese ? "限时挑战倒计时" : "Timed challenge countdown"
+                    return BackendFiles.localizedText("hades2.worker.saveHistory.timed.challenge.countdown", chinese ? "zh-CN" : "en")
                 }
                 return name
             }
-            let english = "Objective completions · " + title(en, false)
-            let chinese = "目标完成次数 · " + title(cn, true)
+            let english = BackendFiles.localizedText("hades2.worker.saveHistory.objective.completions", "en") + title(en, false)
+            let chinese = BackendFiles.localizedText("hades2.worker.saveHistory.objective.completions", "zh-CN") + title(cn, true)
             var row: SaveObject = ["id": Self.objectivePrefix + id, "domain": "progression", "rawId": id,
                 "path": ["GameState", "ObjectivesCompleted", id],
                 "name": zh ? chinese : english, "englishName": english, "chineseName": chinese,
                 "value": 0, "valueType": "integer", "editable": false, "mutationKinds": [String](),
-                "choices": [String](), "group": zh ? "目标统计" : "Objective counters",
-                "_search": ["目标统计", "Objective counters"],
+                "choices": [String](), "group": BackendFiles.localizedText("hades2.worker.saveHistory.objective.counters", zh ? "zh-CN" : "en"),
+                "_search": [BackendFiles.localizedText("hades2.worker.saveHistory.objective.counters", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveHistory.objective.counters", "en")],
                 "constraints": ["min": 0, "integer": true, "max": 9_007_199_254_740_991] as SaveObject]
             var invalid = issue
             if textID == nil { Self.markRawCounter(&row, zh: zh) }
@@ -219,9 +217,7 @@ struct Hades2SaveHistory {
 
     static func markRawCounter(_ row: inout SaveObject, zh: Bool) {
         row["rawTyped"] = true
-        row["reason"] = zh
-            ? "此已保存字段用途未编目；按实际类型修改，不重放互动事件。"
-            : "This saved field is not catalogued; edit its actual type without replaying interaction events."
+        row["reason"] = BackendFiles.localizedText("hades2.worker.saveHistory.this.saved.field.is.not.catalogued.edit.its.actual.type.without", zh ? "zh-CN" : "en")
     }
 
     static func owns(_ id: String) -> Bool {
@@ -325,7 +321,7 @@ struct Hades2SaveHistory {
             }
             for (id, trait, duplicate) in named(stats) {
                 guard let localized = names(id) else { continue }
-                let title = ("累计 · " + localized.zh, "Lifetime · " + localized.en)
+                let title = (BackendFiles.localizedText("hades2.worker.saveHistory.lifetime", "zh-CN") + localized.zh, BackendFiles.localizedText("hades2.worker.saveHistory.lifetime", "en") + localized.en)
                 for (key, label) in Self.lifetime {
                     let measure: LuaValue?
                     var ambiguous = duplicate
@@ -357,7 +353,7 @@ struct Hades2SaveHistory {
                 }
             }
         }
-        for (key, title) in [("FishCaught", ("鱼类记录", "Fish caught")), ("ExorcisedNames", ("引魂对象记录", "Pacified shades"))] {
+        for (key, title) in [("FishCaught", (BackendFiles.localizedText("hades2.worker.saveHistory.fish.caught", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveHistory.fish.caught", "en"))), ("ExorcisedNames", (BackendFiles.localizedText("hades2.worker.saveHistory.pacified.shades", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveHistory.pacified.shades", "en")))] {
             guard wants("history:collection:" + key + ":") else { continue }
             try owner(key) { records in
                 named(records).compactMap { id, value, repeated -> SaveObject? in
@@ -385,15 +381,15 @@ struct Hades2SaveHistory {
         }
         for (index, run) in runs {
             let owner = "history:run:\(index)"
-            let title = ("第 \(index) 次挑战", "Run \(index)")
+            let title = (BackendFiles.localizedText("hades2.worker.saveHistory.run.0", "zh-CN", [String(describing: index)]), BackendFiles.localizedText("hades2.worker.saveHistory.run.0", "en", [String(describing: index)]))
             let path: [Any] = ["GameState", "RunHistory", index]
             let duplicate = duplicates.contains(index)
             for (key, label, kind) in [
-                ("RunResult", ("结果", "Result"), "number"),
-                ("GameplayTime", ("挑战时间（秒）", "Run time (seconds)"), "number"),
-                ("ShrinePointsCache", ("恐惧值", "Fear"), "integer"),
-                ("EndingRoomName", ("终点", "Destination"), "string"),
-                ("ActiveBounty", ("试炼", "Bounty"), "string"),
+                ("RunResult", (BackendFiles.localizedText("hades2.worker.saveHistory.result", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveHistory.result", "en")), "number"),
+                ("GameplayTime", (BackendFiles.localizedText("hades2.worker.saveHistory.run.time.seconds", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveHistory.run.time.seconds", "en")), "number"),
+                ("ShrinePointsCache", (BackendFiles.localizedText("hades2.worker.saveHistory.fear", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveHistory.fear", "en")), "integer"),
+                ("EndingRoomName", (BackendFiles.localizedText("hades2.worker.saveHistory.destination", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveHistory.destination", "en")), "string"),
+                ("ActiveBounty", (BackendFiles.localizedText("hades2.worker.saveHistory.bounty", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveHistory.bounty", "en")), "string"),
             ] {
                 do {
                     guard let value = try run.child(key), !value.isNil else { continue }
@@ -415,7 +411,7 @@ struct Hades2SaveHistory {
                 guard let cache = try run.child("TraitCache") else { continue }
                 for (id, count, repeated) in named(cache) {
                     guard !count.isNil, let label = names(id) else { continue }
-                    result.append(field(owner, title, "trait:" + id, ("祝福 · " + label.zh, "Trait · " + label.en),
+                    result.append(field(owner, title, "trait:" + id, (BackendFiles.localizedText("hades2.worker.saveHistory.trait", "zh-CN") + label.zh, BackendFiles.localizedText("hades2.worker.saveHistory.trait", "en") + label.en),
                         at: path + ["TraitCache", id], value: count, duplicate: duplicate || repeated,
                         aliases: [id, zh ? label.zh : label.en, label.en], localizedKey: id))
                 }

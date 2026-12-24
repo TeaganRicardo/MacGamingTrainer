@@ -178,7 +178,7 @@ enum SaveEditorPlayerJourney {
         let originalBytes = try Data(contentsOf: base.appendingPathComponent("saves/Profile1.sav"))
         pump()
         require(root.bounds.size == NSSize(width: 980, height: 700), "unexpected content size: \(root.bounds)")
-        choose("Profile2.sav", pickerLabel: text("hades2.saveEditor.target.label"), in: window, openWithClick: true)
+        choose("Profile2.sav", pickerLabel: "hades2.saveEditor.target", in: window, openWithClick: true)
         until("explicit physical write target was not selected") { !model.busy && model.selectedTargetID == "main/Profile2.sav" }
         require(model.sourceRelativePath == "Profile1.sav" && model.sourceSHA256 == originalSHA,
                 "choosing a write target replaced the originally read source")
@@ -193,7 +193,7 @@ enum SaveEditorPlayerJourney {
             pump()
         }
         func search(_ query: String) {
-            guard let field = fields(root).first(where: { $0.placeholderString == text("hades2.saveEditor.workbench.search") })
+            guard let field = fields(root).first(where: { $0.placeholderString == text("host.saveEditor.searchContent") })
             else { fatalError("native Save search input missing") }
             edit(field, query, submit: true)
             until("native search did not complete: \(query)") { model.search == query && !model.querying && !model.items.isEmpty }
@@ -204,7 +204,7 @@ enum SaveEditorPlayerJourney {
         }
         func numericInput(_ id: String, basket: Bool = false) -> NSTextField {
             let name = basket ? model.pendingActions.first(where: { $0.entryID == id })!.name : entry(id).displayName
-            guard let field = fields(root).first(where: { $0.isEditable && $0.accessibilityLabel() == name }) else {
+            guard let field = fields(root).first(where: { $0.isEditable && $0.accessibilityIdentifier() == "hades2.saveEditor.field." + id }) else {
                 fatalError("native numeric Save control missing: \(name)")
             }
             return field
@@ -237,8 +237,8 @@ enum SaveEditorPlayerJourney {
             }
         }
         func applyFrame() -> NSRect {
-            guard let apply = namedNativeControl(root, role: "AXButton", name: text("hades2.saveEditor.apply")),
-                  let picker = namedNativeControl(root, role: "AXPopUpButton", name: text("hades2.saveEditor.target.label")) else {
+            guard let apply = namedNativeControl(root, role: "AXButton", name: text("host.saveEditor.applyChanges")),
+                  let picker = namedNativeControl(root, role: "AXPopUpButton", name: "hades2.saveEditor.target") else {
                 fatalError("missing sticky Apply or picker")
             }
             let visible = window.convertToScreen(root.convert(root.bounds, to: nil))
@@ -252,7 +252,7 @@ enum SaveEditorPlayerJourney {
             nativeAccessibilityControls(root).first { $0.identifier == identifier }!
         }
         func searchNativeInput() -> NSTextField {
-            fields(root).first { $0.placeholderString == text("hades2.saveEditor.workbench.search") }!
+            fields(root).first { $0.placeholderString == text("host.saveEditor.searchContent") }!
         }
         func hold(_ command: String, inspect: () -> Void) throws {
             let gate = base.appendingPathComponent(".hold-" + command)
@@ -280,15 +280,17 @@ enum SaveEditorPlayerJourney {
 
         // Typeahead must complete while the native field editor keeps focus.
         // A combined owner/action query also works across the other locale.
-        let searchInput = fields(root).first { $0.placeholderString == text("hades2.saveEditor.workbench.search") }!
+        let searchInput = fields(root).first { $0.placeholderString == text("host.saveEditor.searchContent") }!
         edit(searchInput, "Hecate Salute", finish: false)
         until("owner/action typeahead did not find Hecate") {
             !model.querying && model.search == "Hecate Salute" && model.entityResults.contains { $0.id == "person:Hecate" }
         }
         require(searchInput.currentEditor() != nil, "typeahead stole the active search draft")
         pump()
-        require(namedNativeControl(root, role: "AXHeading", name: text("hades2.saveEditor.group.characters")) != nil,
-                "results have no visible character section heading")
+        require(nativeAccessibilityControls(root).contains {
+            $0.role == "AXStaticText" && $0.text == text("hades2.saveEditor.group.characters")
+                && !$0.frame.isEmpty
+        }, "results have no visible character section heading")
         let controls = nativeAccessibilityControls(root)
         for scope in ["all", "story", "growth", "resources", "records", "advanced"] {
             require(controls.contains { $0.identifier == "hades2.saveEditor.scope." + scope && $0.enabled },
@@ -357,7 +359,7 @@ enum SaveEditorPlayerJourney {
         require(applyFrame() == initialApplyFrame, "review displaced Apply")
         toggleChanges(review: false)
         require(model.search == "Ashes" && model.pendingCount == 1, "returning from review lost editor context")
-        press("hades2.saveEditor.apply")
+        press("host.saveEditor.applyChanges")
         until("simple real Save Apply did not complete") { !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil }
         let firstReceipt = model.lastApplyReceipt!
         require(firstReceipt.source == "main/Profile1.sav" && firstReceipt.target == "main/Profile2.sav" && !firstReceipt.runtimeReloaded,
@@ -369,7 +371,7 @@ enum SaveEditorPlayerJourney {
         search("QuestHelpDora")
         let selector = entry("quest:QuestHelpDora")
         choose(selector.choiceNames["Complete"] ?? text("hades2.saveEditor.quest.complete"),
-               pickerLabel: selector.displayName, in: window)
+               pickerLabel: "hades2.saveEditor.choice." + selector.id, in: window)
         until("enum selection did not stage") { !model.busy && model.pendingActions.first?.entryID == selector.id }
         require(model.pendingActions.first?.after == AnyHashable("Complete"), "enum choice lost its semantic value")
         toggleChanges(review: true); remove(selector.id, remaining: 0)
@@ -379,7 +381,7 @@ enum SaveEditorPlayerJourney {
         search("Sorceress")
         let unlock = entry("card:ChanneledCast:Unlocked")
         try hold("save_editor_stage") {
-            require(namedNativeControl(root, role: "AXCheckBox", name: unlock.displayName)?.press() == true,
+            require(namedNativeControl(root, role: "AXCheckBox", name: "trainer.toggle." + unlock.displayName)?.press() == true,
                     "native inline boolean did not dispatch")
             pump()
             navigationDuringStage()
@@ -432,7 +434,7 @@ enum SaveEditorPlayerJourney {
         let closedApplyFrame = applyFrame()
         require(!exposesFullLayout() && disclosures[0].press(), "structured layout not initially collapsed")
         until("structured layout did not expand") {
-            control(disclosureID).label == text("hades2.section.collapse")
+            control(disclosureID).label == text("host.disclosure.collapse")
         }
         until("expanded layout did not expose the complete text") { exposesFullLayout() }
         until("expanded layout did not mount a native selectable text view") { selectableLayout(in: root) != nil }
@@ -453,7 +455,7 @@ enum SaveEditorPlayerJourney {
         print("native structured layout copied: \(fullLayout.utf16.count) UTF-16 code units")
         require(control(disclosureID).press(), "could not collapse the layout")
         until("collapsed layout still exposed the entire value") {
-            control(disclosureID).label == text("hades2.section.expand") && !exposesFullLayout()
+            control(disclosureID).label == text("host.disclosure.expand") && !exposesFullLayout()
                 && selectableLayout(in: root) == nil
         }
         until("collapse did not restore the previous review geometry") {
@@ -468,7 +470,7 @@ enum SaveEditorPlayerJourney {
         try active.write(to: base.appendingPathComponent("saves/activeProfile"))
         require(model.sourceSHA256 == originalSHA && model.sourceRelativePath == "Profile1.sav"
                 && model.selectedTargetID == "main/Profile2.sav", "external target changes rebased source/target intent")
-        press("hades2.saveEditor.apply")
+        press("host.saveEditor.applyChanges")
         until("multi-owner Save Apply did not finish") { !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil }
         require(model.selectedTargetID == "main/Profile2.sav" && model.sourceSHA256 == originalSHA,
                 "cross-slot Apply changed the source or destination selection")

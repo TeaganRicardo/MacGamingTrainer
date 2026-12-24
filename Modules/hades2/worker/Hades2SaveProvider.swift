@@ -57,9 +57,9 @@ struct Hades2SaveProvider: SaveProvider {
             let fallback = header.mapName.isEmpty ? header.location : header.mapName
             let location = official.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
             let en = language == "en"
-            let night = en ? "Night \(header.completedRuns)" : "第\(header.completedRuns)夜"
-            let grasp = en ? "Grasp \(header.grasp)" : "悟性 \(header.grasp)"
-            let fear = en ? "Fear \(header.shrinePoints)" : "恐惧 \(header.shrinePoints)"
+            let night = BackendFiles.localizedText("hades2.worker.saveProvider.night.0", en ? "en" : "zh-CN", [String(describing: header.completedRuns)])
+            let grasp = BackendFiles.localizedText("hades2.worker.saveProvider.grasp.0", en ? "en" : "zh-CN", [String(describing: header.grasp)])
+            let fear = BackendFiles.localizedText("hades2.worker.saveProvider.fear.0", en ? "en" : "zh-CN", [String(describing: header.shrinePoints)])
             return ["name": "\(time) · \(night) · \(location)", "details": [night, location, grasp, fear]]
         }
         let primary = label("en")

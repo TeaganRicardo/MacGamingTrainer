@@ -21,8 +21,7 @@ struct NativeAccessibilityControl {
 
     var role: String? { value("accessibilityRole") as? String }
     var label: String? { value("accessibilityLabel") as? String }
-    // AppKit exposes static text through AXValue, including its authored
-    // accessibility label. Interactive controls retain their separate label.
+    // AppKit exposes native static text through AXValue; controls have a native label.
     var text: String? { label ?? value("accessibilityValue") as? String }
     var valueText: String? { value("accessibilityValue") as? String }
     var help: String? { value("accessibilityHelp") as? String }
@@ -52,13 +51,12 @@ func nativeAccessibilityControls(_ root: Any) -> [NativeAccessibilityControl] {
 
 func namedNativeControl(_ root: Any, role: String, name: String) -> NativeAccessibilityControl? {
     nativeAccessibilityControls(root).first {
-        $0.role == role && (role == "AXStaticText" ? $0.text : $0.label) == name
+        $0.role == role && ((role == "AXStaticText" ? $0.text : $0.label) == name || $0.identifier == name)
     }
 }
 
 func enableNativeAccessibility() {
-    // Activate lazy SwiftUI AX nodes in this fixture process only. This neither
-    // enables VoiceOver nor changes a user preference or another application.
+    // Activate native control inspection within this fixture process only.
     NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
 }
 

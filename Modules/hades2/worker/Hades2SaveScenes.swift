@@ -221,7 +221,7 @@ struct Hades2SaveScenes {
         } else {
             candidates = Hades2SaveNarrative.storyIDs.union(recorded.keys).union(extras.keys).union(scenes.keys)
         }
-        let other = language == "en" ? "Other dialogue" : "其他对话"
+        let other = BackendFiles.localizedText("hades2.worker.saveScenes.other.dialogue", language == "en" ? "en" : "zh-CN")
         var matches = [(key: Data, status: String, group: String, order: Data)]()
         for key in candidates {
             let status: String
@@ -330,7 +330,7 @@ struct Hades2SaveScenes {
                               text: [String], zh: Bool) {
         let playback = (row["id"] as! String).hasPrefix("dialogue:")
         let reset = (row["id"] as! String).hasPrefix("dialogueReset:")
-        let title = playback ? ("已播放", "Played") : reset ? ("重置剧情", "Reset scene") : ("选择记录", "Choice record")
+        let title = playback ? (BackendFiles.localizedText("hades2.worker.saveScenes.played", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveScenes.played", "en")) : reset ? (BackendFiles.localizedText("hades2.worker.saveScenes.reset.scene", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveScenes.reset.scene", "en")) : (BackendFiles.localizedText("hades2.worker.saveNarrative.choice.record", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveNarrative.choice.record", "en"))
         row["entityId"] = entity
         row["entityName"] = name
         row["name"] = zh ? title.0 : title.1
@@ -411,12 +411,12 @@ struct Hades2SaveScenes {
                 let id = Data(cue.utf8)
                 guard spoken[Data(person.utf8), default: []].insert(id).inserted,
                       var field = try narrative.speech("/VO/" + cue, state: try state.get()) else { continue }
-                let title = lines[language]?[id]?.first ?? (zh ? "未翻译台词" : "Untranslated line")
-                let english = lines["en"]?[id]?.first ?? "Untranslated line"
+                let title = lines[language]?[id]?.first ?? (BackendFiles.localizedText("hades2.worker.saveScenes.untranslated.line", zh ? "zh-CN" : "en"))
+                let english = lines["en"]?[id]?.first ?? BackendFiles.localizedText("hades2.worker.saveScenes.untranslated.line", "en")
                 field["entityId"] = entity
                 field["entityName"] = name
-                field["name"] = (zh ? "语音记录 · " : "Speech history · ") + String(title.unicodeScalars.prefix(100))
-                field["englishName"] = "Speech history · " + String(english.unicodeScalars.prefix(100))
+                field["name"] = (BackendFiles.localizedText("hades2.worker.saveScenes.speech.history", zh ? "zh-CN" : "en")) + String(title.unicodeScalars.prefix(100))
+                field["englishName"] = BackendFiles.localizedText("hades2.worker.saveScenes.speech.history", "en") + String(english.unicodeScalars.prefix(100))
                 field["_search"] = [field["rawId"] as! String, title, english]
                 result.append(field)
             }

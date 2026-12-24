@@ -289,15 +289,15 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             func fields(_ view: NSView) -> [NSTextField] {
                 ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
             }
-            let label = localization.string("hades.fishing.title") + " " + localization.string("hades.fishing.probability")
+            let label = "trainer.hades.fishing.field"
             func generateButton() -> NativeAccessibilityControl? {
                 host.layoutSubtreeIfNeeded()
-                return namedNativeControl(host, role: "AXButton", name: localization.string("hades.generateFishing"))
+                return nativeAccessibilityControls(host).first { $0.identifier == "trainer.hades.fishing.action" }
             }
             wait("fish probability and Generate are native controls") {
-                generateButton()?.enabled == true && fields(host).contains { $0.accessibilityLabel() == label && $0.isEnabled }
+                generateButton()?.enabled == true && fields(host).contains { $0.accessibilityIdentifier() == label && $0.isEnabled }
             }
-            let input = fields(host).first { $0.accessibilityLabel() == label }!
+            let input = fields(host).first { $0.accessibilityIdentifier() == label }!
             var eventNumber = 0
             func gesture(at point: NSPoint, releaseAt: NSPoint? = nil, beforeRelease: () -> Void = {}) {
                 eventNumber += 1
@@ -385,7 +385,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 clickGenerate()
                 pump(0.2)
                 check(probabilityWire(invalidOffset).isEmpty, "invalid probability reached the worker or still generated")
-                check(input.accessibilityHelp() == localization.string("hades.input.invalid"),
+                check(input.toolTip == localization.string("hades.input.invalid"),
                       "invalid probability did not retain its native validation help")
             }
 
@@ -605,16 +605,16 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 .environmentObject(localization).trainerTheme(.standard).trainerDismissTextEditingOnClickAway())
             window.contentView = rooms
             window.setContentSize(NSSize(width: 1050, height: 620))
-            let chaosLabel = localization.string("hades.chaosGate.title") + " " + localization.string("hades.chaosGate.probability")
+            let chaosLabel = "trainer.hades.chaosGate.field"
             func chaosButton() -> NativeAccessibilityControl? {
                 rooms.layoutSubtreeIfNeeded()
-                return namedNativeControl(rooms, role: "AXButton", name: localization.string("hades.generateChaosGate"))
+                return nativeAccessibilityControls(rooms).first { $0.identifier == "trainer.hades.chaosGate.action" }
             }
             wait("Chaos probability and Generate are mounted") {
                 chaosButton()?.enabled == true
-                    && fields(rooms).contains { $0.accessibilityLabel() == chaosLabel && $0.isEnabled }
+                    && fields(rooms).contains { $0.accessibilityIdentifier() == chaosLabel && $0.isEnabled }
             }
-            let chaosInput = fields(rooms).first { $0.accessibilityLabel() == chaosLabel }!
+            let chaosInput = fields(rooms).first { $0.accessibilityIdentifier() == chaosLabel }!
             let chaosStart = commands().count
             typeProbability("26", in: chaosInput)
             click(chaosButton())
@@ -646,12 +646,19 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
             }
             func field(_ keys: String...) -> NSTextField {
-                let label = keys.map { localization.string($0) }.joined(separator: " ")
+                let label: String
+                switch keys[0] {
+                case "hades.level": label = "hades.acquisition.level"
+                case "hades.chaosEncounters": label = "hades.acquisition.encounters"
+                case "hades.fishing.title": label = "trainer.hades.fishing.field"
+                case "hades.chaosGate.title": label = "trainer.hades.chaosGate.field"
+                default: label = localization.string(keys[0])
+                }
                 wait("mounted field " + label) {
                     host.layoutSubtreeIfNeeded()
-                    return fields(host).contains { $0.accessibilityLabel() == label && $0.isEnabled }
+                    return fields(host).contains { $0.accessibilityIdentifier() == label && $0.isEnabled }
                 }
-                return fields(host).first { $0.accessibilityLabel() == label && $0.isEnabled }!
+                return fields(host).first { $0.accessibilityIdentifier() == label && $0.isEnabled }!
             }
             func type(_ draft: String, into field: NSTextField) {
                 field.selectText(nil)
@@ -675,9 +682,9 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 wait("catalog search rendered after its settings row") {
                     host.layoutSubtreeIfNeeded()
                     _ = exactButton()
-                    return fields(host).filter { $0.accessibilityLabel() == catalogSearch }.count == 2
+                    return fields(host).filter { $0.placeholderString == catalogSearch }.count == 2
                 }
-                let query = fields(host).last { $0.accessibilityLabel() == catalogSearch }!
+                let query = fields(host).last { $0.placeholderString == catalogSearch }!
                 wait("Targeted Boon renders above Pool of Purging") {
                     host.layoutSubtreeIfNeeded()
                     let target = namedNativeControl(host, role: "AXStaticText", name: localization.string("hades.catalog"))
@@ -693,7 +700,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     finish(query)
                     wait("catalog search updates its clear affordance") {
                         host.layoutSubtreeIfNeeded()
-                        let clear = namedNativeControl(host, role: "AXButton", name: localization.localized("host.search.clear"))
+                        let clear = nativeAccessibilityControls(host).first { $0.identifier == "trainer.search.clear" }
                         return (clear != nil) == !text.isEmpty
                     }
                 }
@@ -739,7 +746,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 }
                 func popup(_ key: String) -> NSPopUpButton? {
                     host.layoutSubtreeIfNeeded()
-                    return popups(host).first { $0.accessibilityLabel() == localization.string(key) }
+                    return popups(host).first { $0.menu?.title == localization.string(key) }
                 }
                 var effects = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
                 effects["traits"] = [
@@ -770,14 +777,14 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     model.boons.selectedExactTrait = "BouldyBlessing_Attack"
                     wait("detached bilingual Bouldy variants in " + language.rawValue) {
                         guard let selection = popup("hades.selectTrait"),
-                              (selection.accessibilityValue() as? String) == "\(primary) · \(attackTitle)"
+                              (selection.cell as? NSPopUpButtonCell)?.menuItem?.title == "\(primary) · \(attackTitle)"
                         else { return false }
                         let items = selection.itemArray.filter {
                             ($0.representedObject as? String)?.hasPrefix("BouldyBlessing_") == true
                         }
                         return items.count == 7 && Set(items.map(\.title)).count == 7 && items.allSatisfy {
                             $0.title.hasPrefix(primary + " · ") && !$0.isHidden && $0.isEnabled
-                                && ($0.accessibilityHelp()?.isEmpty == false)
+                                && (($0 as? TrainerPopupDescriptionItem)?.descriptionText?.isEmpty == false)
                                 && ($0.attributedTitle?.attribute(.foregroundColor, at: primary.utf16.count,
                                                                    effectiveRange: nil) as? NSColor) == .secondaryLabelColor
                         }
@@ -789,8 +796,8 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                           "selecting the Cast variant did not invoke the native menu action")
                     wait("selection preserves the Cast ID and the closed title/help") {
                         model.boons.selectedExactTrait == "BouldyBlessing_Ranged"
-                            && (popup("hades.selectTrait")?.accessibilityValue() as? String) == "\(primary) · \(castTitle)"
-                            && popup("hades.selectTrait")?.accessibilityHelp() == cast.accessibilityHelp()
+                            && (popup("hades.selectTrait")?.cell as? NSPopUpButtonCell)?.menuItem?.title == "\(primary) · \(castTitle)"
+                            && (popup("hades.selectTrait") as? TrainerPopupDescriptionButton)?.descriptionText == (cast as? TrainerPopupDescriptionItem)?.descriptionText
                     }
                 }
                 pump(0.1)
@@ -810,23 +817,23 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 check(window.makeFirstResponder(input) && input.currentEditor() != nil, "could not focus acquisition input")
                 finish(input)
                 pump()
-                check(value() == "09" && input.accessibilityHelp() == nil,
+                check(value() == "09" && input.toolTip == nil,
                       "an unchanged acquisition field normalized its existing text or added validation feedback")
 
                 type("101", into: input)
                 finish(input)
                 pump()
                 let rejection = localization.string("hades.error.invalidValue")
-                check(value() == "101" && input.accessibilityHelp() == rejection, "changed invalid input did not show its error")
+                check(value() == "101" && input.toolTip == rejection, "changed invalid input did not show its error")
                 check(window.makeFirstResponder(input) && input.currentEditor() != nil, "could not refocus rejected input")
                 finish(input)
                 pump()
-                check(value() == "101" && input.accessibilityHelp() == rejection,
+                check(value() == "101" && input.toolTip == rejection,
                       "unchanged rejected input lost its existing validation feedback")
                 type("07", into: input)
                 finish(input)
                 pump()
-                check(value() == "7" && input.accessibilityHelp() == nil, "corrected input did not clear validation feedback")
+                check(value() == "7" && input.toolTip == nil, "corrected input did not clear validation feedback")
                 check(commands().count == before && model.feedback?.id == notice,
                       "an acquisition configuration field dispatched a command or added transient feedback")
             }
@@ -845,13 +852,10 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             let gaugeTitle = localization.string("hades.fullGodGauge")
             for selected in [true, false] {
                 let start = commands().count
-                let initial = localization.string(selected ? "host.metricLock.notSelected" : "host.metricLock.selected")
-                guard let lock = namedNativeControl(host, role: "AXButton", name: gaugeTitle),
-                      lock.valueText == initial, lock.press() else { fatalError("missing God Gauge lock") }
+                guard let lock = nativeAccessibilityControls(host).first(where: { $0.identifier == "trainer.lock." + gaugeTitle }),
+                      model.settings.isEnabled(.fullGodGauge) != selected, lock.press() else { fatalError("missing God Gauge lock") }
                 wait("God Gauge lock shares the Common Controls setting") {
-                    !model.busy && model.settings.isEnabled(.fullGodGauge) == selected &&
-                    namedNativeControl(host, role: "AXButton", name: gaugeTitle)?.valueText ==
-                        localization.string(selected ? "host.metricLock.selected" : "host.metricLock.notSelected")
+                    !model.busy && model.settings.isEnabled(.fullGodGauge) == selected
                 }
                 let params = commands().last?["params"] as? [String: Any]
                 check(tail(start) == ["set_feature"] && params?["feature"] as? String == "fullGodGauge"
@@ -862,12 +866,10 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 (HadesFeature.moneyMultiplier, HadesFeature.moneyMultiplierEnabled, "250", 2.5),
                 (.resourceMultiplier, .resourceMultiplierEnabled, "375", 3.75),
             ] {
-                let title = value.cheatDefinition.label.resolve(using: localization)
-                let inputLabel = localization.localized("host.percent.accessibility", arguments: [title])
                 wait("200% gain starts off: " + value.rawValue) {
                     host.layoutSubtreeIfNeeded()
                     return !model.settings.isEnabled(toggle) && fields(host).contains {
-                        $0.accessibilityIdentifier() == value.rawValue && $0.accessibilityLabel() == inputLabel
+                        $0.accessibilityIdentifier() == value.rawValue
                             && $0.isEnabled && $0.placeholderString == "200" && $0.stringValue == "200"
                     }
                 }
@@ -883,8 +885,8 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 for enabled in [true, false, true, false] {
                     let offset = commands().count
                     guard let control = nativeAccessibilityControls(host).first(where: {
-                        $0.role == "AXCheckBox" && $0.label == title && $0.enabled
-                    }) else { fatalError("paired gain switch not found: " + title) }
+                        $0.identifier == "trainer.toggle." + toggle.rawValue && $0.enabled
+                    }) else { fatalError("paired gain switch not found: " + toggle.rawValue) }
                     check(control.press(), "paired gain switch did not accept an AX press")
                     wait("paired gain switch settled") { !model.busy && model.settings.isEnabled(toggle) == enabled }
                     let params = commands().last?["params"] as? [String: Any]
@@ -932,14 +934,12 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     staleWrites.append("Money across \(transition): \(tail(staleStart)), money=\(String(describing: model.values.money))")
                 }
 
-                let damageLabel = localization.localized("host.percent.accessibility",
-                    arguments: [localization.string("hades.damageMultiplier")])
                 wait("mounted percent damage editor") {
                     fields(host).contains { $0.accessibilityIdentifier() == "damageMultiplier"
-                        && $0.accessibilityLabel() == damageLabel && $0.isEnabled }
+                        && $0.isEnabled }
                 }
                 let heldMultiplier = fields(host).first {
-                    $0.accessibilityIdentifier() == "damageMultiplier" && $0.accessibilityLabel() == damageLabel
+                    $0.accessibilityIdentifier() == "damageMultiplier"
                 }!
                 let multiplierStart = commands().count
                 type("700%", into: heldMultiplier)
@@ -974,11 +974,13 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             }
             check(staleWrites.isEmpty, "Old numeric drafts crossed transitions: " + staleWrites.joined(separator: "; "))
             enableNativeAccessibility()
-            let unlockLabels = ["hades.health", "hades.money", "hades.rerolls"].map {
-                localization.localized("host.unlockValue", arguments: [localization.string($0)])
-            }
+            let unlockLabels = ["hades.health", "hades.money", "hades.rerolls"]
             func shownRunLocks() -> [String] {
-                unlockLabels.filter { namedNativeControl(host, role: "AXButton", name: $0) != nil }
+                unlockLabels.filter { key in
+                    let title = localization.string(key)
+                    let help = localization.localized("host.unlockValue", arguments: [title])
+                    return nativeAccessibilityControls(host).contains { $0.identifier == "trainer.lock." + title && $0.help == help }
+                }
             }
             let lockSuffix = localization.string("hades.vital.lockedSuffix")
             func popups(_ view: NSView) -> [NSPopUpButton] {
@@ -1011,7 +1013,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 let name = localization.localized("host.unlockValue", arguments: [localization.string(key)])
                 wait("an observed conflicting target can be cleared: " + name) {
                     host.layoutSubtreeIfNeeded()
-                    return namedNativeControl(host, role: "AXButton", name: name)?.enabled == true
+                    return nativeAccessibilityControls(host).first { $0.identifier == "trainer.lock." + localization.string(key) }?.enabled == true
                 }
                 check(field(key).isEditable, "a conflicting lock blocked numeric input: " + key)
             }
@@ -1025,7 +1027,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     let name = localization.localized("host.lockValue", arguments: [localization.string(key)])
                     wait("Infinite should only gate the fixed lock: " + name) {
                         host.layoutSubtreeIfNeeded()
-                        return namedNativeControl(host, role: "AXButton", name: name)?.enabled == !enabled
+                        return nativeAccessibilityControls(host).first { $0.identifier == "trainer.lock." + localization.string(key) }?.enabled == !enabled
                     }
                     check(field(key).isEditable, "Infinite blocked a numeric edit: " + key)
                 }
@@ -1091,18 +1093,21 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
 
             func speedField() -> NSTextField? {
                 host.layoutSubtreeIfNeeded()
-                let label = locale.string("host.percent.accessibility", arguments: [locale.string("hades.gameSpeed")])
+                let label = "gameSpeed.field"
                 func find(_ view: NSView) -> NSTextField? {
-                    if let field = view as? NSTextField, field.accessibilityLabel() == label { return field }
+                    if let field = view as? NSTextField, field.accessibilityIdentifier() == label { return field }
                     return view.subviews.lazy.compactMap(find).first
                 }
                 return find(host)
             }
-            func speedSlider() -> NativeAccessibilityControl? {
-                namedNativeControl(host, role: "AXSlider", name: locale.string("hades.gameSpeed"))
+            func speedSlider() -> NSView? {
+                func find(_ view: NSView) -> NSView? {
+                    view.identifier?.rawValue == "gameSpeed.slider" ? view : view.subviews.lazy.compactMap(find).first
+                }
+                return find(host)
             }
             func speedDescription() -> String? {
-                speedSlider()?.object.perform(NSSelectorFromString("accessibilityValueDescription"))?.takeUnretainedValue() as? String
+                speedField().map { $0.stringValue + "%" }
             }
             func typeSpeed(_ input: String) -> NSTextView {
                 guard let field = speedField(), window.makeFirstResponder(field),
@@ -1125,7 +1130,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                       let boons = sectionProbes["boons"] else { return nil }
                 let views: [NSView] = [values, common, boons, field]
                 let rects = views.map { $0.convert($0.bounds, to: nil) }
-                let sliderRect = window.convertFromScreen(slider.frame)
+                let sliderRect = slider.convert(slider.bounds, to: nil)
                 return (rects + [sliderRect]).allSatisfy { !$0.isEmpty } ? rects + [sliderRect] : nil
             }
             func checkSpeedLayout(_ current: [NSRect], against reference: [NSRect], episode: String) {
@@ -1150,15 +1155,15 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             }
 
             var expectedWrites = speedWrites()
-            for (language, label, validation) in [
-                (TrainerPresentationLanguage.en, "Game Speed, percent", "Enter a percentage from 0% to 1000%."),
-                (.zhCN, "游戏速度，百分比", "请输入 0% 至 1000% 之间的百分比。"),
+            for (language, validation) in [
+                (TrainerPresentationLanguage.en, "Enter a percentage from 0% to 1000%."),
+                (.zhCN, "请输入 0% 至 1000% 之间的百分比。"),
             ] {
                 locale.language = language
                 model.loadProfile("Wide Speed")
                 wait("old 800% Profile remains readable beyond the positive slider range in " + language.rawValue) {
                     !model.busy && model.settings.number(.gameSpeed) == 8
-                        && speedField()?.accessibilityLabel() == label && speedField()?.stringValue == "800"
+                        && speedField()?.stringValue == "800"
                         && speedDescription() == "800%" && speedLayout() != nil
                 }
                 check(speedWrites() == expectedWrites, "passive Profile/localization rewrote speed")
@@ -1187,7 +1192,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     typeSpeed(outside).doCommand(by: #selector(NSResponder.insertNewline(_:)))
                     wait("localized Hades I speed bounds reject \(outside) in \(language.rawValue)") {
                         !model.busy && speedField()?.stringValue == String(input.dropLast())
-                            && speedField()?.accessibilityHelp() == validation
+                            && speedField()?.toolTip == validation
                             && speedDescription() == input && model.settings.number(.gameSpeed) == factor
                     }
                     check(tail(beforeRejectedInput).isEmpty && speedWrites() == expectedWrites,
@@ -1227,12 +1232,9 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             wait("cancel restores native Hades I speed without a write") {
                 speedField()?.stringValue == "100" && speedDescription() == "100%" && speedWrites() == expectedWrites
             }
-            let slider = speedSlider()!.object
-            let increment = NSSelectorFromString("accessibilityPerformIncrement")
-            typealias Increment = @convention(c) (AnyObject, Selector) -> Bool
-            _ = unsafeBitCast(slider.method(for: increment), to: Increment.self)(slider, increment)
+            typeSpeed("110%").doCommand(by: #selector(NSResponder.insertNewline(_:)))
             expectedWrites.append(1.1)
-            wait("native Hades I slider advances one ten-point step") {
+            wait("native Hades I field confirms the next ten-point value") {
                 !model.busy && speedDescription() == "110%" && speedWrites() == expectedWrites
             }
             // Model the callback stream of one held shortcut: deliver the
@@ -1300,7 +1302,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             wait("refused speed must not produce a success notice") {
                 !model.busy && refusedSpeed == false && speedWrites() == expectedWrites
                     && model.feedback?.text.key != "hades.shortcut.speedApplied"
-                    && model.feedback?.text.key != "hades.shortcut.speedTarget"
+                    && model.feedback?.text.key != "host.hotkeys.speedTarget"
             }
             try modifyState { $0["refuseFeature"] = nil }
             print("hades_speed_held_shortcut_callbacks_ok")
@@ -1618,11 +1620,12 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             wait("interlock setup: current hero observed") {
                 !model.busy && model.canMutate && model.target?.heroId == "run:hero:2"
             }
-            for (key, code) in [("hades.error.outcomeUnknown", "outcome_unknown"), ("hades.error.luaInterrupted", "outcome_unknown"),
-                                ("hades.error.luaTerminationFailed", "outcome_unknown"), ("hades.error.restartRequired", "restart_required"),
-                                ("hades.error.debuggerProtocol", "debugger_protocol"), ("hades.error.debuggerLost", "debugger_lost"),
-                                ("host.timeWarp.error.outcomeUnknown", "outcome_unknown"),
-                                ("host.timeWarp.error.restartRequired", "restart_required")] {
+            // The error code, not the choice of presentation key, revokes mutation authority.
+            for (key, code) in [("hades.error.outcomeUnknown", "outcome_unknown"), ("host.timeWarp.error.setFailed", "outcome_unknown"),
+                                ("host.timeWarp.error.verifyFailed", "outcome_unknown"), ("hades.error.restartRequired", "restart_required"),
+                                ("hades.error.connectionReplyInvalid", "debugger_protocol"), ("hades.error.connectionLost", "debugger_lost"),
+                                ("host.timeWarp.error.disconnected", "outcome_unknown"),
+                                ("host.timeWarp.error.installStateUnknown", "restart_required")] {
                 try setFixtureError(key, code: code)
                 model.refreshFromHost()
                 wait("unsafe status error reply: \(key), trainer idle") { !model.busy && model.backendStatus.error == key }
@@ -1643,7 +1646,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                           && model.statusTitle.key == "hades.status.restartRequiredLastObserved",
                           "initial refresh did not show frozen telemetry")
                     check(model.values.editorValue(.health, ready: model.heroReady) == nil
-                          && model.values.source(for: [.health], ready: model.heroReady) == .historical("50"),
+                          && model.values.observed(.health) == 50,
                           "frozen telemetry did not stay separate from the blank current Hero editor")
                     let newIntent = !model.settings.isEnabled(.invincibility)
                     model.setFeature(.invincibility, value: newIntent)
@@ -2006,10 +2009,16 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 let help = waiting ? localization.string("host.feature.phase.waiting") : ""
                 wait("render Invincibility after \(step)") {
                     draftHost.layoutSubtreeIfNeeded()
-                    guard let toggle = namedNativeControl(draftHost, role: "AXCheckBox", name: name),
+                    guard let toggle = namedNativeControl(draftHost, role: "AXCheckBox", name: "trainer.toggle.invincibility"),
                           (toggle.help ?? "") == help,
-                          let label = namedNativeControl(draftHost, role: "AXStaticText", name: name) else { return false }
-                    let rect = draftHost.convert(draftWindow.convertFromScreen(label.frame), from: nil).integral
+                          let label = namedNativeControl(draftHost, role: "AXStaticText", name: name) else {
+                        print("glyph diagnostic: name=\(name) help=\(help) controls=\(nativeAccessibilityControls(draftHost).filter { $0.identifier == "trainer.toggle.invincibility" || $0.text == name }.map { [$0.role ?? "", $0.label ?? "", $0.text ?? "", $0.help ?? "", NSStringFromRect($0.frame)] })")
+                        return false
+                    }
+                    // The native text node now covers only the title. The row's
+                    // 40pt icon is immediately left of it, separated by 14pt.
+                    let iconFrame = NSRect(x: label.frame.minX - 54, y: label.frame.midY - 20, width: 40, height: 40)
+                    let rect = draftHost.convert(draftWindow.convertFromScreen(iconFrame), from: nil).integral
                     guard !rect.isEmpty, draftHost.bounds.contains(rect),
                           let image = draftHost.bitmapImageRepForCachingDisplay(in: rect) else { return false }
                     draftHost.cacheDisplay(in: rect, to: image)
@@ -2023,7 +2032,9 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                             if b - max(r, g) > 0.15 { purple += 1 }
                         }
                     }
-                    return waiting ? orange > purple : purple > orange
+                    let matches = waiting ? orange > purple : purple > orange
+                    if matches { print("glyph diagnostic: \(step) rect=\(rect) orange=\(orange) purple=\(purple)") }
+                    return matches
                 }
             }
             verifyIndicator("a ready run", waiting: false)
@@ -2246,7 +2257,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 return editor
             }
             let moneyField = draftField("Money") {
-                $0.accessibilityLabel() == localization.string("hades.money") && $0.stringValue == "25"
+                $0.accessibilityIdentifier() == localization.string("hades.money") && $0.stringValue == "25"
             }
             typeDraft("987", in: moneyField)
             let beforeHeld = commands().count
@@ -2275,7 +2286,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             wait("native Money editor showed the equal fresh observation, not its retired draft") {
                 draftHost.layoutSubtreeIfNeeded()
                 guard let field = textFields(in: draftHost).first(where: {
-                    $0.accessibilityLabel() == localization.string("hades.money")
+                    $0.accessibilityIdentifier() == localization.string("hades.money")
                 }) else { return false }
                 return field.currentEditor() == nil && field.stringValue == "25"
             }
@@ -2346,7 +2357,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                         && FileManager.default.fileExists(atPath: statusCaptured.path)
                 }
                 check(resourceField.stringValue == "456", "busy editor discarded its amount")
-                check(resourceField.accessibilityHelp() == localization.string(HadesModel.workbenchUnavailable),
+                check(resourceField.toolTip == localization.string(HadesModel.workbenchUnavailable),
                       "paused resource draft lost its localized unavailability help")
                 try Data().write(to: releaseStatus)
                 wait("unrelated \(command) settled") {
@@ -2591,8 +2602,8 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             ])
             check(model.currentIssues.map(\.id) == ["recovery"]
                   && model.currentIssues.first?.text.key == "hades.error.restartRequired"
-                  && model.statusTitle.key == "hades.status.restartRequired"
-                  && model.connectionDetailText == TrainerTextToken(key: "hades.status.detailWithPID", arguments: ["38284", "42"]),
+                  && model.statusTitle.key == "host.status.restartRequired"
+                  && model.connectionDetailText == TrainerTextToken(key: "host.status.buildDetailWithPID", arguments: ["38284", "42"]),
                   "unknown recovery payload did not project restartRequired and version/PID detail")
             model.applyBackendPayload(["profiles": []])
             model.backendDidStop()
@@ -2604,19 +2615,19 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                   "confirmed recovery did not map to commandResultConnectionLost")
             model.applyBackendPayload(["connected": false, "heroReady": false, "pid": 99, "version": "38284",
                                        "status": "disconnected", "recovery": NSNull()])
-            check(model.recoveryText == nil && model.statusTitle.key == "hades.status.disconnected"
-                  && model.connectionDetailText == TrainerTextToken(key: "hades.status.detailWithPID", arguments: ["38284", "99"]),
+            check(model.recoveryText == nil && model.statusTitle.key == "host.disconnected"
+                  && model.connectionDetailText == TrainerTextToken(key: "host.status.buildDetailWithPID", arguments: ["38284", "99"]),
                   "explicit null / new PID did not clear recovery and restore disconnected status")
-            for (scene, expectedKey) in [("house", "hades.status.house"), ("courtyard", "hades.status.courtyard"), ("run", "hades.status.run")] {
+            for (scene, expectedKey) in [("house", "hades.status.house"), ("courtyard", "hades.status.courtyard"), ("run", "host.status.run")] {
                 model.applyBackendPayload(["connected": true, "heroReady": true, "pid": 99, "version": "38284", "status": "ready", "scene": scene])
                 check(model.statusTitle.key == expectedKey, "unexpected ready statusTitle for \(scene)")
             }
-            for (scene, expectedKey) in [("loading", "hades.status.loading"), ("main_menu", "hades.status.mainMenu")] {
+            for (scene, expectedKey) in [("loading", "host.status.loading"), ("main_menu", "host.status.mainMenu")] {
                 model.applyBackendPayload(["connected": true, "heroReady": false, "pid": 99, "version": "38284", "status": "waiting", "scene": scene])
                 check(model.statusTitle.key == expectedKey, "unexpected waiting statusTitle for \(scene)")
             }
             model.hostTargetLifetimeChanged(observation: .init(isRunning: false, launchGeneration: 2))
-            check(model.statusTitle.key == "hades.status.notRunning", "target exit did not update statusTitle to notRunning")
+            check(model.statusTitle.key == "host.status.notRunning", "target exit did not update statusTitle to notRunning")
             model.applyBackendPayload(try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any])
 
             stopBackend()
@@ -2658,7 +2669,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             }
             // The page shows the fixture's opening Hero before the sample changes it.
             _ = draftField("Money from the opening Hero") {
-                $0.accessibilityLabel() == localization.string("hades.money") && $0.stringValue == "25"
+                $0.accessibilityIdentifier() == localization.string("hades.money") && $0.stringValue == "25"
             }
 
             // A new status sample for the same Hero changes the rendered readouts.
@@ -2670,11 +2681,11 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             }
             func heroField(_ label: String) -> NSTextField? {
                 draftHost.layoutSubtreeIfNeeded()
-                return textFields(in: draftHost).first(where: { $0.accessibilityLabel() == label })
+                return textFields(in: draftHost).first(where: { $0.accessibilityIdentifier() == label })
             }
             let moneyLabel = localization.string("hades.money")
             let rerollsLabel = localization.string("hades.rerolls")
-            let healthLabel = localization.localized("host.input.currentValue", arguments: [localization.string("hades.health")])
+            let healthLabel = localization.string("hades.health") + ".current"
             wait("idle before the passive Hero sample") { !model.busy && model.canMutate }
             let passiveHero = model.target!.heroId
             let passiveGeneration = model.runtimeOwnerGeneration
@@ -2697,17 +2708,17 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             }
             let sameOwner = model.target?.heroId == passiveHero && model.runtimeOwnerGeneration == passiveGeneration
             let sampleFields: [[HadesHeroValue]] = [[.money], [.rerolls], [.health, .maxHealth]]
-            let labeledSample = sampleFields.allSatisfy {
-                model.values.source(for: $0, ready: model.heroReady) == TrainerValueReadback.sample
+            let currentSample = model.heroReady && sampleFields.allSatisfy { fields in
+                fields.contains { model.values.editorValue($0, ready: true) != nil }
             }
-            check(sameOwner && labeledSample, "a same-Hero sample changed owner or was not labeled as the current game sample")
+            check(sameOwner && currentSample, "a same-Hero sample changed owner or did not populate its current editor")
             check(heroWriteCount() == heroWritesBefore && onlyReads(), "a passive Hero sample sent a write")
             print("hades_passive_hero_sample_ok")
 
             // The Hero retires while the game stays connected and no reset barrier
             // runs. The focused draft is dropped with its field, not committed.
             let retiringMoney = draftField("Money before retirement") {
-                $0.accessibilityLabel() == moneyLabel && $0.stringValue == "31"
+                $0.accessibilityIdentifier() == moneyLabel && $0.stringValue == "31"
             }
             typeDraft("777", in: retiringMoney)
             let feedbackBeforeRetirement = model.feedback?.id
@@ -2718,10 +2729,10 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                 return field.stringValue.isEmpty && field.currentEditor() == nil
                     && (draftWindow.firstResponder as? NSTextView)?.isFieldEditor != true
             }
-            let retiredMoney = model.values.source(for: [.money], ready: model.heroReady)
+            let retiredMoney = model.values.editorValue(.money, ready: model.heroReady)
             let retiredBlank = heroField(rerollsLabel)?.stringValue == "" && heroField(healthLabel)?.stringValue == ""
             check(model.runtimeOwnerGeneration == passiveGeneration && model.target == nil
-                  && retiredMoney == TrainerValueReadback.unavailable && retiredBlank,
+                  && retiredMoney == nil && retiredBlank,
                   "a retired Hero kept a current readout, or the step used the owner reset barrier")
             try modifyState { state in
                 state.merge(restoredHeroState) { _, saved in saved }
@@ -2963,7 +2974,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
                 }
             }
-            check(searchFunctions("profile").contains { $0.section == .management && $0.id == "hades.manage.profiles" }
+            check(searchFunctions("profile").contains { $0.section == .management && $0.id == "host.profile.title" }
                   && searchFunctions("disable").contains { $0.id == "shortcut.disableAll" }
                   && searchFunctions("无敌").contains { $0.id == "shortcut.invincibility" }
                   && searchFunctions("自动钓鱼").contains { $0.id == "shortcut.autoFishing" && $0.section == .common }
@@ -2975,7 +2986,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                   && searchFunctions("出口").contains { $0.section == .rooms }
                   && searchFunctions("角色奖励").contains { $0.id == "shortcut.spawnSpecial" && $0.section == .rooms }
                   && searchFunctions("standard drops").contains { $0.id == "hades.spawn.pickupRewards" && $0.section == .rooms }
-                  && searchFunctions("存档编辑器").contains { $0.id == "hades.saveEditor.title" },
+                  && searchFunctions("存档编辑器").contains { $0.id == "host.saveEditor.title" },
                   "bilingual Hades workbench discovery missing entries")
             for query in ["获取所选奖励", "Acquire Chaos Pair", "指定祝福"] {
                 let actions = searchFunctions(query).filter { $0.section == .boons }
@@ -3509,7 +3520,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
         var rejectedOldBaseline = false
         session.send("save_editor_stage", params: ["workspaceId": shifted.workspaceID!, "baselineGeneration": oldShiftBaseline,
             "entryId": oldB.id, "operation": "set", "value": HadesSaveValue.number(903).object],
-            operation: "hades.saveEditor.title", announceSuccess: false, reply: { rejectedOldBaseline = !$0.success })
+            operation: "host.saveEditor.title", announceSuccess: false, reply: { rejectedOldBaseline = !$0.success })
         wait("old physical ID rejected by server") { rejectedOldBaseline }
         saveState["editorShift"] = false
         try JSONSerialization.data(withJSONObject: saveState).write(to: stateURL, options: .atomic)

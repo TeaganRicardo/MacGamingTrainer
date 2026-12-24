@@ -61,7 +61,6 @@ package struct TrainerShortcutBadgeSlot: View {
                 ForEach(siblingShortcuts.indices, id: \.self) { index in
                     badge(siblingShortcuts[index])
                         .hidden()
-                        .accessibilityHidden(true)
                 }
                 badge(text)
             }

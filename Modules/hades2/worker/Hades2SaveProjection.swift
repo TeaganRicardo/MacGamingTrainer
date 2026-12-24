@@ -203,17 +203,15 @@ extension Hades2SaveCodec {
         }.count ?? 0
         let flags = try state.child("Flags")?.entries.count ?? 0
         let measures = [
-            ("resources", "已记录资源种类", "Recorded resource types", resources, ["GameState", "Resources"]),
-            ("dialogue", "已记录对话", "Recorded dialogue entries", dialogue, ["GameState", "TextLinesRecord"]),
-            ("flags", "已存储标志", "Stored flags", flags, ["GameState", "Flags"]),
-            ("pending", "待提交修改", "Staged changes", pending, []),
+            ("resources", BackendFiles.localizedText("hades2.worker.saveProjection.recorded.resource.types", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveProjection.recorded.resource.types", "en"), resources, ["GameState", "Resources"]),
+            ("dialogue", BackendFiles.localizedText("hades2.worker.saveProjection.recorded.dialogue.entries", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveProjection.recorded.dialogue.entries", "en"), dialogue, ["GameState", "TextLinesRecord"]),
+            ("flags", BackendFiles.localizedText("hades2.worker.saveProjection.stored.flags", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveProjection.stored.flags", "en"), flags, ["GameState", "Flags"]),
+            ("pending", BackendFiles.localizedText("hades2.worker.saveProjection.staged.changes", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveProjection.staged.changes", "en"), pending, []),
         ]
         return measures.map { key, chinese, english, count, path in
             ["id": "overview:" + key, "domain": "overview", "rawId": key, "path": path,
              "name": zh ? chinese : english, "englishName": english, "value": count, "valueType": "integer",
-             "editable": false, "mutationKinds": [String](), "readOnlyReason": zh
-                ? "这是根据下层记录计算的汇总；请修改对应记录。"
-                : "This summary is calculated from underlying records; edit those records directly."]
+             "editable": false, "mutationKinds": [String](), "readOnlyReason": BackendFiles.localizedText("hades2.worker.saveProjection.this.summary.is.calculated.from.underlying.records.edit.those.re", zh ? "zh-CN" : "en")]
         }
     }
 
@@ -252,14 +250,14 @@ extension Hades2SaveCodec {
         let state = try document.gameState()
         let rank = ["observed": 0, "absent": 1, "ambiguous": 2, "unknown": 3]
         let messages = [
-            "readOnly": ("当前可识别，但尚无经过验证的独立写入所有权。",
-                "Recognized state is read-only because independent write ownership is not verified."),
-            "editable": ("已记录，并且原生所有权已验证，可安全编辑。", "Observed with verified native ownership; supported for editing."),
-            "editableAbsent": ("原生已知项目当前未记录；其所有权已验证，可通过受支持操作写入。",
-                "Native-known state is absent; its verified owner supports the advertised edit."),
-            "ambiguousOwner": ("存档中存在重复或歧义所有权；仅允许只读检查。", "Duplicate or ambiguous save ownership is read-only."),
-            "unsupportedOwner": ("原生身份已知，但当前存档中的所有者或值不符合受支持结构；仅允许只读检查。",
-                "The native identity is known, but its saved owner or value is outside the supported structure; it remains read-only."),
+            "readOnly": (BackendFiles.localizedText("hades2.worker.saveProjection.recognized.state.is.read.only.because.independent.write.ownershi", "zh-CN"),
+                BackendFiles.localizedText("hades2.worker.saveProjection.recognized.state.is.read.only.because.independent.write.ownershi", "en")),
+            "editable": (BackendFiles.localizedText("hades2.worker.saveProjection.observed.with.verified.native.ownership.supported.for.editing", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveProjection.observed.with.verified.native.ownership.supported.for.editing", "en")),
+            "editableAbsent": (BackendFiles.localizedText("hades2.worker.saveProjection.native.known.state.is.absent.its.verified.owner.supports.the.adv", "zh-CN"),
+                BackendFiles.localizedText("hades2.worker.saveProjection.native.known.state.is.absent.its.verified.owner.supports.the.adv", "en")),
+            "ambiguousOwner": (BackendFiles.localizedText("hades2.worker.saveProjection.duplicate.or.ambiguous.save.ownership.is.read.only", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveProjection.duplicate.or.ambiguous.save.ownership.is.read.only", "en")),
+            "unsupportedOwner": (BackendFiles.localizedText("hades2.worker.saveProjection.the.native.identity.is.known.but.its.saved.owner.or.value.is.out", "zh-CN"),
+                BackendFiles.localizedText("hades2.worker.saveProjection.the.native.identity.is.known.but.its.saved.owner.or.value.is.out", "en")),
         ]
         let browser = Hades2SaveAdvanced(zh: zh)
         let balances = Self.balanceEntries(in: state)

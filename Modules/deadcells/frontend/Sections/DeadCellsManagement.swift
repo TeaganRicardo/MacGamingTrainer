@@ -50,7 +50,7 @@ final class DeadCellsManagement {
 extension DeadCellsModel {
     func makeSettingsEditor(snapshotID: String? = nil) -> TrainerToolWindowContent {
         TrainerSaveEditorModel.makeWindow(
-            session: backendSession, snapshotID: snapshotID, repairState: management.saveRecovery, titleKey: "deadcells.saveEditor.title",
+            session: backendSession, snapshotID: snapshotID, repairState: management.saveRecovery, titleKey: "host.saveEditor.title",
             domainIcons: [
                 "progression": .unlock, "checkpoint": .flag,
                 "assist": .medicalShield, "assistCurrent": .heart,
@@ -62,14 +62,14 @@ extension DeadCellsModel {
     // MARK: Profiles and diagnostics
 
     func listProfiles() {
-        send(.listProfiles, operation: "deadcells.manage.profiles", announceSuccess: false)
+        send(.listProfiles, operation: "host.profile.title", announceSuccess: false)
     }
 
     func saveProfile(_ name: String, completion: ((Bool) -> Void)? = nil) {
         profileSection.clearWarning()
         send(
             .saveProfile(name: name, shortcuts: shortcuts.payload()),
-            operation: "deadcells.profile.saveCurrent",
+            operation: "host.profile.save",
             completion: completion
         )
     }
@@ -77,7 +77,7 @@ extension DeadCellsModel {
     func loadProfile(_ name: String) {
         guard unavailableReason(.loadProfile) == nil else { return }
         profileSection.clearWarning()
-        send(.loadProfile(name: name), operation: "deadcells.profile.load", completion: { [weak self] success in
+        send(.loadProfile(name: name), operation: "host.profile.load", completion: { [weak self] success in
             guard success, let self else { return }
             self.profileGeneration &+= 1
             if self.liveReady { self.refreshFromHost() }
@@ -89,7 +89,7 @@ extension DeadCellsModel {
     }
 
     func runDiagnostics() {
-        send(.diagnostics, operation: "deadcells.manage.diagnostics", announceSuccess: false)
+        send(.diagnostics, operation: "host.diagnostics.title", announceSuccess: false)
     }
 
     func openDiagnostics() {
@@ -101,7 +101,7 @@ extension DeadCellsModel {
     func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
         send(
             .diagnostics,
-            operation: "deadcells.diagnostics.export",
+            operation: "host.diagnostics.export",
             announceSuccess: false,
             reply: { [weak self] reply in
                 self?.services.exportDiagnosticReply(reply, report: { $0["diagnostics"] as? [String: Any] },
@@ -202,7 +202,7 @@ extension DeadCellsModel {
                 guard let self, receipt.success, self.backendSession.acceptsCurrentReply(receipt),
                       let desired = receipt.result?["desired"] as? [String: Any],
                       let speed = TrainerPercentField.wholeGameSpeed.receiptFactor(desired["gameSpeed"]) else { return }
-                self.feedbackCenter.present("deadcells.shortcut.speedTarget",
+                self.feedbackCenter.present("host.hotkeys.speedTarget",
                     arguments: [TrainerPercentField.wholeGameSpeed.display(speed)], tone: .success)
             }, completion: { success in
                 feedback(success)

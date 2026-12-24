@@ -367,9 +367,9 @@ let localizationContractPassed = MainActor.assumeIsolated {
         "reference_fixture-workbench-common",
         "reference_fixture-workbench-management",
     ],
-          localization.string("referenceFixture.section.values") == "Values",
-          localization.string("referenceFixture.section.common") == "Common Controls",
-          localization.string("referenceFixture.section.management") == "Game Management" else {
+          localization.string("host.section.values") == "Values",
+          localization.string("host.section.common") == "Common Controls",
+          localization.string("host.section.management") == "Game Management" else {
         return false
     }
     guard model.connectionMode == .attachable, model.primaryConnectionAction == nil else {
@@ -478,7 +478,7 @@ do {
         waitUntil(3) { host.layoutSubtreeIfNeeded(); return predicate() }
     }
     func findGold(_ view: NSView) -> NSTextField? {
-        if let field = view as? NSTextField, field.accessibilityLabel() == "Lost Observation Gold" { return field }
+        if let field = view as? NSTextField, field.identifier?.rawValue == "Lost Observation Gold" { return field }
         return view.subviews.lazy.compactMap(findGold).first
     }
     guard ready({ probe.drafts["gold"] == "12" && probe.drafts["other"] == "5" }) else { fail("draft-loss fixture did not observe initial readings") }
@@ -542,8 +542,8 @@ do {
         host.layoutSubtreeIfNeeded()
         return views(host)
     }
-    func field(_ label: String) -> NSTextField? {
-        controls().compactMap { $0 as? NSTextField }.first { $0.accessibilityLabel() == label }
+    func field(_ identifier: String) -> NSTextField? {
+        controls().compactMap { $0 as? NSTextField }.first { $0.identifier?.rawValue == identifier }
     }
     func picker() -> NSPopUpButton? {
         controls().compactMap { $0 as? NSPopUpButton }.first { $0.identifier?.rawValue == "referenceFixture.goldPreset" }
@@ -554,7 +554,7 @@ do {
     guard let catalog = ReferenceFixtureGameModule.workbenchSearch(model: model) else { fail("missing search") }
     for (language, caption, preset) in [(TrainerPresentationLanguage.zhCN, "金币", "设置金币"), (.en, "Gold", "Set Gold")] {
         localization.language = language
-        guard waitUntil(3, { field(caption)?.stringValue == "0" && picker()?.accessibilityLabel() == preset }) else {
+        guard waitUntil(3, { field(caption)?.stringValue == "0" && picker()?.menu?.title == preset }) else {
             fail("the field and preset did not render in \(language)")
         }
         let items = catalog.search("", localization).filter { $0.title == caption || $0.title == preset }
@@ -570,9 +570,12 @@ do {
     // Exercise the same visible controls in both languages, not just their transport values.
     for (language, scale, chance) in [(TrainerPresentationLanguage.zhCN, "示例缩放", "示例概率"), (.en, "Sample scaling", "Sample probability")] {
         localization.language = language
-        let scaleLabel = localization.string("host.percent.accessibility", arguments: [scale])
-        let chanceLabel = localization.string("host.percent.accessibility", arguments: [chance])
-        guard waitUntil(3, { field(scaleLabel) != nil && field(chanceLabel) != nil }) else { fail("percent fields missing") }
+        let scaleLabel = ReferenceFixtureCommand.SampleScale.id
+        let chanceLabel = ReferenceFixtureCommand.SampleChance.id
+        let visibleTitles = Set(catalog.search("", localization).map(\.title))
+        guard visibleTitles.contains(scale), visibleTitles.contains(chance),
+              waitUntil(3, { field(scaleLabel) != nil && field(chanceLabel) != nil })
+        else { fail("percent fields missing in \(language)") }
         func editPercent(_ label: String, _ draft: String) {
             guard let input = field(label) else { fail("missing percent control: " + label) }
             input.selectText(nil)
@@ -600,7 +603,7 @@ do {
     }
     edit("10000")
     guard !model.busy, model.gold == 0, field("Gold")?.stringValue == "0",
-          field("Gold")?.accessibilityHelp() == localization.string("referenceFixture.error.goldRange", arguments: ["0", "9999"])
+          field("Gold")?.toolTip == localization.string("referenceFixture.error.goldRange", arguments: ["0", "9999"])
     else { fail("invalid Gold was dispatched or not explained") }
     edit("100")
     guard waitUntil(3, { model.gold == 100 && !model.busy && option("100")?.isEnabled == false
@@ -620,7 +623,7 @@ do {
     }
     let scaleWrites = Array(repeating: "set_sample_scale", count: 4)
     guard percentWrites() == scaleWrites else { fail("invalid or duplicate percent write") }
-    let scaleLabel = localization.string("host.percent.accessibility", arguments: ["Sample scaling"])
+    let scaleLabel = ReferenceFixtureCommand.SampleScale.id
     guard let scaleInput = field(scaleLabel) else { fail("missing scale field") }
     for composition in [false, true] {
         scaleInput.selectText(nil)
@@ -952,7 +955,7 @@ let disconnectedSearchPassed = MainActor.assumeIsolated { () -> Bool in
         searchLocalization.language = language
         let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
         let key = ReferenceFixtureCheats.gold.label.rawKey
-        let query = searchLocalization.string(key, language: alternate) + " " + searchLocalization.string("referenceFixture.section.values")
+        let query = searchLocalization.string(key, language: alternate) + " " + searchLocalization.string("host.section.values")
         guard let gold = catalog.search(query, searchLocalization).first(where: { $0.id == "referenceFixture.search.gold" }),
               gold.title == searchLocalization.string(key), !gold.isAvailable, gold.canNavigate,
               gold.unavailableReason == model.goldUnavailableReason.map({ searchLocalization.string($0) }),

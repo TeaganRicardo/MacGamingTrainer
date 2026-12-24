@@ -161,7 +161,7 @@ enum PrepareWorkbench {
             targets.append(".target(name: \(String(reflecting: name)), dependencies: \(quoted(dependencies)), path: \(String(reflecting: name)), swiftSettings: [.unsafeFlags(\(quoted(flags + ["-enable-testing"])))])")
         }
         let support = root.appendingPathComponent("tests/fixtures/swift")
-        let harness = ["TrainerBackendFixture.swift", "InMemoryDefaults.swift", "NativeAccessibility.swift"].map { support.appendingPathComponent($0) }
+        let harness = ["TrainerBackendFixture.swift", "InMemoryDefaults.swift"].map { support.appendingPathComponent($0) }
             + ["HostedSpeedPreview.swift", "WorkbenchPreviewHost.swift"].map { scripts.appendingPathComponent($0) }
         let runner = "WorkbenchPreview"
         try stage(harness, in: package.appendingPathComponent(runner), imports: names)

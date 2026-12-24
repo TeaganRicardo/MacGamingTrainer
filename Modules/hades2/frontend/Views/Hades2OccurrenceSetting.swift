@@ -12,11 +12,11 @@ struct Hades2OccurrenceSetting: View {
 
     @State private var editingOwner: ActionOwner?
     let title: String
+    let identifier: String
     let icon: TrainerSemanticIcon
     @Binding var input: String
     let hasOverride: Bool
     let enabled: Bool
-    let probabilityLabel: String
     let nativeLabel: String
     let resetLabel: String
     let probabilityHelp: String
@@ -33,11 +33,11 @@ struct Hades2OccurrenceSetting: View {
     var body: some View {
         TrainerPercentageSettingRow(
             title: title,
+            identifier: identifier,
             icon: icon,
             input: $input,
             hasOverride: hasOverride,
             enabled: enabled,
-            probabilityLabel: probabilityLabel,
             nativeLabel: nativeLabel,
             resetLabel: resetLabel,
             probabilityHelp: probabilityHelp,

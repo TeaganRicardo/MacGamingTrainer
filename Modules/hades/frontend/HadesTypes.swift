@@ -460,8 +460,8 @@ enum HadesShortcutAction: String, CaseIterable, Identifiable {
     var key: String {
         switch self {
         case .disableAll: "host.disableAll"
-        case .decreaseGameSpeed: "hades.shortcut.decreaseGameSpeed"
-        case .increaseGameSpeed: "hades.shortcut.increaseGameSpeed"
+        case .decreaseGameSpeed: "host.hotkeys.decreaseGameSpeed"
+        case .increaseGameSpeed: "host.hotkeys.increaseGameSpeed"
         case .openSellTraits: "hades.shortcut.openPurgingPool"
         case .applyWorldExit: "hades.worldActions.modifyExit"
         case .applyWorldOccurrence: "hades.occurrence.title"

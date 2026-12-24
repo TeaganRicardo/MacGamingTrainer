@@ -109,7 +109,7 @@ struct Hades2SaveAdvancedValueView: View {
                 if loaded {
                     TrainerTextField(
                         title: text("hades2.saveEditor.advanced.typedValue"), text: typedDraft(for: presentationID),
-                        accessibilityLabel: entry.displayName + " · " + text("hades2.saveEditor.advanced.typedValue"),
+                        accessibilityIdentifier: "hades2.saveEditor.advanced.typedValue",
                         helpText: typedFieldHelp,
                         onCommit: { edit in
                             completingTypedField = true
@@ -210,7 +210,7 @@ struct Hades2SaveAdvancedValueView: View {
                     action: cancelSheet
                 )
                 .background(AdvancedValueFooterRegion(location: nativeSheet, role: .cancel)
-                    .allowsHitTesting(false).accessibilityHidden(true))
+                    .allowsHitTesting(false))
                 Spacer()
                 TrainerPrimaryActionButton(
                     title: localization.localized("host.done"),
@@ -222,7 +222,7 @@ struct Hades2SaveAdvancedValueView: View {
                 .keyboardShortcut(.defaultAction)
                 .help(typedFieldHelp)
                 .background(AdvancedValueFooterRegion(location: nativeSheet, role: .done)
-                    .allowsHitTesting(false).accessibilityHidden(true))
+                    .allowsHitTesting(false))
             }
         }
         .interactiveDismissDisabled(model.busy)
@@ -267,7 +267,7 @@ struct Hades2SaveAdvancedValueView: View {
             return
         }
         // Pointer and keyboard gestures normally resign the editor first;
-        // a footer accessibility action can invoke Done directly.
+        // the footer action can invoke Done directly.
         if let window = nativeSheet.cancel?.window, let editor = window.firstResponder as? NSTextView, editor.isFieldEditor {
             guard !editor.hasMarkedText(), window.makeFirstResponder(nil) else { return }
         }

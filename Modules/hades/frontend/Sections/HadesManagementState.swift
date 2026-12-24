@@ -39,14 +39,14 @@ extension HadesModel {
     func makeSaveEditorModel(snapshotID: String? = nil) -> HadesSaveEditorModel {
         HadesSaveEditorModel(session: session, snapshotID: snapshotID, repairState: management.saveRecovery)
     }
-    func listProfiles() { send(.listProfiles, operation: "hades.manage.profiles", announceSuccess: false) }
+    func listProfiles() { send(.listProfiles, operation: "host.profile.title", announceSuccess: false) }
     func saveProfile(_ name: String, completion: ((Bool) -> Void)? = nil) {
-        send(.saveProfile(name: name, shortcuts: management.shortcuts.payload()), operation: "hades.profile.save", completion: completion)
+        send(.saveProfile(name: name, shortcuts: management.shortcuts.payload()), operation: "host.profile.save", completion: completion)
     }
     func loadProfile(_ name: String) {
         profileSection.clearWarning()
         management.profileDraftGeneration &+= 1
-        send(.loadProfile(name: name), operation: "hades.profile.load")
+        send(.loadProfile(name: name), operation: "host.profile.load")
     }
     func deleteProfile(_ name: String) { send(.deleteProfile(name: name), operation: "host.delete") }
     func manageNewerProfile(_ action: TrainerNewerProfileAction, _ id: String, _ name: String?,
@@ -55,12 +55,12 @@ extension HadesModel {
         session.manageNewerProfile(action, id: id, name: name, command: command.rawValue,
                                    timeout: command.timeout, completion: completion)
     }
-    func runDiagnostics() { send(diagnosticsRequest, operation: "hades.manage.diagnostics", announceSuccess: false) }
+    func runDiagnostics() { send(diagnosticsRequest, operation: "host.diagnostics.title", announceSuccess: false) }
     func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
         send(diagnosticsRequest, reply: { [weak self] reply in
             self?.services.exportDiagnosticReply(reply, report: { $0["diagnostics"] as? [String: Any] },
                                                   saveHandler: saveHandler)
-        }, operation: "hades.diagnostics.export", announceSuccess: false)
+        }, operation: "host.diagnostics.export", announceSuccess: false)
     }
 
     /// The originating field shows the same rejection inline; this is only the

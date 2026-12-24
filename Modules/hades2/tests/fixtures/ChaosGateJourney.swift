@@ -34,12 +34,12 @@ func verifyPairedOccurrence<Panel: View>(
     enableNativeAccessibility()
 
     func inputField(_ view: NSView) -> NSTextField? {
-        if let field = view as? NSTextField, field.accessibilityLabel() == fieldLabel { return field }
+        if let field = view as? NSTextField, field.accessibilityIdentifier() == fieldLabel { return field }
         return view.subviews.lazy.compactMap(inputField).first
     }
     func generateButton() -> NativeAccessibilityControl? {
         host.layoutSubtreeIfNeeded()
-        return namedNativeControl(host, role: "AXButton", name: generateLabel)
+        return nativeAccessibilityControls(host).first { $0.identifier == generateLabel }
     }
     wait { generateButton()?.enabled == true && inputField(host)?.isEnabled == true }
     let input = inputField(host)!
@@ -83,7 +83,7 @@ func verifyPairedOccurrence<Panel: View>(
     let before = wire().count
     enter("101")
     click()
-    check(input.accessibilityHelp() == localization.string("hades2.input.invalid"),
+    check(input.toolTip == localization.string("hades2.input.invalid"),
           "invalid paired edit did not report validation")
     check(wire().count == before && idle(), "invalid probability still generated")
 
@@ -168,8 +168,8 @@ enum ChaosGateJourney {
             check(Hades2StatePatch(["chaosGateProbability": invalid]).chaosGateProbability.value == nil, "invalid probability decoded")
         }
         verifyPairedOccurrence(Hades2ChaosGatePanel(model: model), worker: worker, localization: localization,
-            fieldLabel: localization.string("hades2.chaosGate.probability") + " " + localization.string("hades2.gathering.percent"),
-            generateLabel: localization.string("hades2.chaosGate.probability") + " " + localization.string("hades2.chaosGate.generate"),
+            fieldLabel: "trainer.hades2.chaosGate.field",
+            generateLabel: "trainer.hades2.chaosGate.action",
             editCommand: "set_chaos_gate_desired", generateCommand: "generate_chaos_gate",
             idle: { !model.busy && model.canAcceptRuntimeAction })
         session.stop(suppressTerminationError: true)

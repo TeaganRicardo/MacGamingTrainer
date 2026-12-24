@@ -63,10 +63,10 @@ extension Hades2SaveArcana {
                let old = try bonus.child("CustomMultiplier"), !old.isNil,
                try record.child("AdjacencyBonuses")?.child("CustomMultiplier") == nil {
                 let key = "AdjacencyBonuses:" + name
-                let title = labels.zh ? (labels.cn[name] ?? name) + " · 相邻效果倍率"
-                                      : (labels.en[name] ?? name) + " · Adjacency multiplier"
+                let title = labels.zh ? (labels.cn[name] ?? name) + BackendFiles.localizedText("hades2.worker.saveArcanaEffects.adjacency.multiplier", "zh-CN")
+                                      : (labels.en[name] ?? name) + BackendFiles.localizedText("hades2.worker.saveArcanaEffects.adjacency.multiplier", "en")
                 let data = try old.arcanaReceipt()
-                emit("arcanaCache:" + key, key, name + " · Adjacency multiplier", title,
+                emit("arcanaCache:" + key, key, name + BackendFiles.localizedText("hades2.worker.saveArcanaEffects.adjacency.multiplier", "en"), title,
                      data.value, NSNull(), from: data.display)
             }
         }

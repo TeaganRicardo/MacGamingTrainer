@@ -1,10 +1,5 @@
 # mgt-test: macos hades.workbench_availability hades_native_numeric_coverage_ok
-"""Hades I discovery, ownership affordances and navigation-only search.
-
-Pass --compare-edit-timing to benchmark the three historical presentation
-variants instead of running the functional workbench cases. This comparison
-prints timings; it does not gate AppKit behavior or test a latency threshold.
-"""
+"""Hades I discovery, ownership affordances and navigation-only search."""
 
 
 import json
@@ -24,11 +19,6 @@ from hades_journey_budgets import JOURNEY_BUDGETS
 
 NATIVE_NUMERIC_COVERAGE = native_numeric_contract(__file__)
 
-
-arguments = sys.argv[1:]
-if arguments not in ([], ["--compare-edit-timing"]):
-    raise SystemExit(f"Usage: {Path(__file__).name} [--compare-edit-timing]")
-compare_edit_timing = bool(arguments)
 
 MODULE_VERSION = json.loads((ROOT / "Modules/hades/module.json").read_text())["protocolVersion"]
 
@@ -53,11 +43,9 @@ for raw in sys.stdin:
         release = log.with_suffix(".release_" + command)
         deadline = time.monotonic() + 20
         while not release.exists() and time.monotonic() < deadline:
-            time.sleep(.001 if log.parent.name.startswith("timing-") else .01)
+            time.sleep(.01)
         assert release.exists(), "fixture never released " + command
         release.unlink()
-        if log.parent.name.startswith("timing-"):
-            time.sleep(.020)  # Identical simulated ACK delay for every variant.
     result = {
         "type": "result", "id": req["id"], "protocolVersion": HOST_VERSION,
         "moduleProtocolVersion": MODULE_VERSION, "gameID": "hades", "ok": True, "result": {},
@@ -130,38 +118,6 @@ def instrument_observation(root):
     patched[sidebar].write_text(text.replace(
         call, "        let _ = HadesSidebarProbe.recordBusy(pause?.active == true)\n" + call
     ), encoding="utf-8")
-    # Exercise the system preference path without changing the runner's settings.
-    buttons = ROOT / "Sources/Core/UI/Components/TrainerListControls.swift"
-    patched[buttons] = root / buttons.name
-    sidebar_card = ROOT / "Sources/Core/UI/TrainerSidebar.swift"
-    patched[sidebar_card] = root / sidebar_card.name
-    for path in (sidebar_card, buttons):
-        content = path.read_text(encoding="utf-8")
-        if path == buttons:
-            # One mounted workbench, same eligibility projection. Compare
-            # native disable, a separate text-only AX button, and the leaf.
-            start = content.index(marker, content.index("struct TrainerActionButton<")) + len(marker)
-            end = content.index("\n    }\n}", start)
-            content = content[:start] + """        let admitted = enabled && pause?.active != true
-        let mode = HadesSidebarProbe.buttonStyle(title, admitted: admitted, scoped: pause != nil)
-        if mode == "plain" {
-            Button(role: role, action: action, label: label).disabled(!admitted)
-        } else if mode == "mirror" {
-            Button(role: role, action: perform, label: label)
-                .disabled(!enabled)
-                .allowsHitTesting(admitted)
-                .accessibilityRepresentation {
-                    Button(role: role, action: perform) { Text(verbatim: title) }
-                        .buttonStyle(.plain).disabled(!admitted)
-                }
-        } else {
-""" + content[start:end] + '\n        }' + content[end:]
-        setting = r"@Environment(\.accessibilityReduceMotion) private var reduceMotion"
-        assert setting in content
-        patched[path].write_text(content.replace(
-            setting, setting.replace("var reduceMotion", "var systemReduceMotion")
-            + '\n    private var reduceMotion: Bool { CommandLine.arguments.last?.hasPrefix("reduced-") == true || systemReduceMotion }'
-        ), encoding="utf-8")
     sidebar_probe = root / "HadesSidebarProbe.swift"
     sidebar_probe.write_text((Path(__file__).parent / "fixtures/HadesSidebarProbe.swift").read_text(encoding="utf-8"), encoding="utf-8")
     return patched, {"Hades": [probe], "TrainerCore": [sidebar_probe]}
@@ -188,14 +144,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-") as directory:
     failures = []
     # Native paints in either connection state can take substantially longer
     # on CI. Keep each held edit through its reply in the same window, but
-    # give each connection state its own watchdog, even with Reduce Motion.
-    cases = (
-        ("timing-invincibility", "timing-damageMultiplier", "timing-gameSpeed")
-        if compare_edit_timing else
-        ("owner", "nonowner", "observation-offline", "observation-toggle",
-         "observation-rarity", "observation-values", "reduced-offline", "reduced-toggle",
-         "reduced-rarity", "reduced-values")
-    )
+    # give each connection state its own watchdog.
+    cases = ("owner", "nonowner", "observation-offline", "observation-toggle",
+             "observation-rarity", "observation-values")
     for case in cases:
         folder = root / case
         folder.mkdir()

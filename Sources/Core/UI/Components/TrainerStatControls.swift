@@ -6,29 +6,27 @@ package struct TrainerMetricFeatureLock: View {
     let title: String
     let state: TrainerFeaturePresentation
     let help: String
+    let accessibilityIdentifier: String?
     let action: () -> Void
 
-    package init(title: String, state: TrainerFeaturePresentation, help: String, action: @escaping () -> Void) {
+    package init(title: String, state: TrainerFeaturePresentation, help: String, accessibilityIdentifier: String? = nil, action: @escaping () -> Void) {
         self.title = title
         self.state = state
         self.help = help
+        self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
 
     package var body: some View {
         let selected = state.supported && state.enabled
         let hint = [title, help, state.helpText(using: localization)].filter { !$0.isEmpty }.joined(separator: "\n")
-        TrainerLockButton(title: title, locked: selected, enabled: state.isInteractive, action: action)
+        TrainerLockButton(title: title, locked: selected, enabled: state.isInteractive, accessibilityIdentifier: accessibilityIdentifier, action: action)
             .environment(\.trainerLockAwaitingEffect, selected && state.phase != .active)
-            .accessibilityLabel(Text(verbatim: title))
-            .accessibilityValue(Text(verbatim: localization.string(selected ? "host.metricLock.selected" : "host.metricLock.notSelected")))
-            .accessibilityHint(Text(verbatim: hint))
             .help(hint)
     }
 }
 
 package struct TrainerVitalMetricCard<Field: Hashable>: View {
-    @EnvironmentObject private var localization: TrainerLocalizationStore
     let title: String
     let icon: TrainerSemanticIcon
     let tint: Color
@@ -82,13 +80,13 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
             }
         } content: {
             HStack(spacing: 2) {
-                TrainerTextField(title: "—", text: currentObserved == false ? .constant("") : $current, accessibilityLabel: localization.localized("host.input.currentValue", arguments: [title]), onEditingChanged: TrainerTextField.editingTracker(focus, equals: currentField), onCommit: onCurrentCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
+                TrainerTextField(title: "—", text: currentObserved == false ? .constant("") : $current, accessibilityIdentifier: title + ".current", onEditingChanged: TrainerTextField.editingTracker(focus, equals: currentField), onCommit: onCurrentCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
                     .frame(width: 54)
                     .disabled(!editable)
                     .id(currentObserved)
                 Text("/").foregroundStyle(.secondary)
                 if maximumEditable {
-                    TrainerTextField(title: "—", text: maximumObserved == false ? .constant("") : $maximum, accessibilityLabel: localization.localized("host.input.maximumValue", arguments: [title]), onEditingChanged: TrainerTextField.editingTracker(focus, equals: maximumField), onCommit: onMaximumCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
+                    TrainerTextField(title: "—", text: maximumObserved == false ? .constant("") : $maximum, accessibilityIdentifier: title + ".maximum", onEditingChanged: TrainerTextField.editingTracker(focus, equals: maximumField), onCommit: onMaximumCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
                         .frame(width: 54)
                         .disabled(!maximumFieldEnabled)
                         .id(maximumObserved)
@@ -97,7 +95,6 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                         .font(.system(size: 19, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .frame(width: 54)
-                        .accessibilityLabel(localization.localized("host.input.maximumValue", arguments: [title]))
                 }
             }
         }
@@ -154,7 +151,7 @@ package struct TrainerAmountMetricCard<Field: Hashable>: View {
         TrainerMetricCard(title: title, icon: icon, tint: tint) {
             TrainerLockButton(title: title, locked: locked, enabled: lockEnabled, action: onLock)
         } content: {
-            TrainerTextField(title: placeholder, text: observed == false ? .constant("") : $text, accessibilityLabel: title, onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue), onCommit: onCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 20))
+            TrainerTextField(title: placeholder, text: observed == false ? .constant("") : $text, accessibilityIdentifier: title, onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue), onCommit: onCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 20))
                 .frame(maxWidth: .infinity, alignment: .center)
                 .disabled(!editable)
                 .id(observed)
@@ -203,7 +200,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
                 }
             }
         } content: {
-            TrainerTextField(title: "—", text: observed == false ? .constant("") : $text, accessibilityLabel: title, onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue), onCommit: onCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 20))
+            TrainerTextField(title: "—", text: observed == false ? .constant("") : $text, accessibilityIdentifier: title, onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue), onCommit: onCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 20))
                 .frame(maxWidth: .infinity, alignment: .center)
                 .disabled(!editable)
                 .id(observed)
@@ -238,7 +235,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     let observedReading: String?
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let accessibilityIdentifier: String?
-    let accessibilityLabel: String?
+
     let locked: Bool
     let supported: Bool
     let available: Bool
@@ -252,7 +249,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     package init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>,
                  focus: Binding<Field?>, focusValue: Field, unit: TrainerStatMetricUnit,
                  observedReading: String? = nil, accessibilityIdentifier: String? = nil,
-                 accessibilityLabel: String? = nil, locked: Bool = false, supported: Bool, available: Bool,
+                 locked: Bool = false, supported: Bool, available: Bool,
                  editable: Bool, lockEnabled: Bool = true, feature: TrainerMetricFeatureLock? = nil,
                  observed: Bool? = nil, onLock: (() -> Void)? = nil,
                  onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
@@ -265,7 +262,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
         self.unit = unit
         self.observedReading = observedReading
         self.accessibilityIdentifier = accessibilityIdentifier
-        self.accessibilityLabel = accessibilityLabel
+
         self.locked = locked
         self.supported = supported
         self.available = available
@@ -297,7 +294,6 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
                 focusValue: focusValue,
                 suffix: observedReading.map { suffix + " → " + $0 } ?? suffix,
                 accessibilityIdentifier: accessibilityIdentifier,
-                accessibilityLabel: accessibilityLabel,
                 enabled: isEditable,
                 onCommit: onCommit
             )
@@ -367,8 +363,6 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
                 focusValue: focusValue,
                 suffix: suffix,
                 accessibilityIdentifier: accessibilityIdentifier,
-                accessibilityLabel: suffix == "%"
-                    ? localization.localized("host.percent.accessibility", arguments: [title]) : nil,
                 enabled: editable,
                 placeholder: placeholder,
                 fieldHelp: fieldHelp,
@@ -387,7 +381,7 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
     let focusValue: Field
     let suffix: String
     let accessibilityIdentifier: String?
-    let accessibilityLabel: String?
+
     let enabled: Bool
     var placeholder = "—"
     var fieldHelp: String? = nil
@@ -398,8 +392,7 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
             TrainerTextField(
                 title: placeholder,
                 text: $text,
-                accessibilityLabel: accessibilityLabel ?? title,
-                accessibilityIdentifier: accessibilityIdentifier,
+                accessibilityIdentifier: accessibilityIdentifier ?? title,
                 helpText: fieldHelp,
                 onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue),
                 onCommit: onCommit,
@@ -410,7 +403,7 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
             .frame(width: suffix == "%" ? theme.resourceFieldWidth : theme.compactFieldWidth)
             .disabled(!enabled)
             if !suffix.isEmpty {
-                Text(suffix).font(.caption).foregroundStyle(.secondary).accessibilityHidden(suffix == "%")
+                Text(suffix).font(.caption).foregroundStyle(.secondary)
             }
         }
     }

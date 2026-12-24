@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 
@@ -188,6 +189,11 @@ def main():
     protocol = str(json.loads((ROOT / "Modules/deadcells/module.json").read_bytes())["protocolVersion"])
     with tempfile.TemporaryDirectory(prefix="mgt-deadcells-save-refresh-") as temporary:
         home = Path(temporary).resolve()
+        for language in ("en", "zh-CN"):
+            destination = home / f"{language}.lproj"
+            destination.mkdir()
+            shutil.copy2(ROOT / "Resources/Localization" / f"{language}.lproj" / "Host.strings",
+                         destination / "Host.strings")
         worker = home / "worker.py"
         worker.write_text(WORKER.replace("__MODULE_PROTOCOL__", protocol))
         swift = home / "Probe.swift"

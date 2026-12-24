@@ -7,7 +7,7 @@ extension HadesPresence.Observation {
                      preferences: VersionedDocumentStore, profiles: ProfileStore,
                      observation: HadesColdConnect.Observation? = nil) -> WorkerReply {
         let identity = WorkerConfiguration.identity
-        let unavailable = "hades.diagnostics.detail.notAvailable"
+        let unavailable = "host.diagnostics.detail.unavailable"
         let display = [WorkerConfiguration.displayName]
         var checks = [[String: Any]]()
         func add(_ id: String, _ detail: String, ok: Bool?, name: String? = nil,
@@ -59,7 +59,7 @@ extension HadesPresence.Observation {
             add("process", "hades.diagnostics.detail.processRunning", ok: true,
                 labels: display, arguments: [String(lifetime.pid), executable.path])
         } else {
-            add("process", "hades.diagnostics.detail.notRunning", ok: nil, labels: display)
+            add("process", "host.diagnostics.detail.notRunning", ok: nil, labels: display)
         }
         if let observation {
             add("connection", "hades.diagnostics.detail.connectedPid", ok: true, name: "connection",
@@ -67,8 +67,8 @@ extension HadesPresence.Observation {
             add("luaRevision", unavailable, ok: nil)
             checks.append(contentsOf: observation.sceneChecks)
         } else {
-            add("connection", "hades.diagnostics.detail.disconnected", ok: nil, name: "connection")
-            add("luaRevision", "hades.diagnostics.detail.disconnected", ok: nil)
+            add("connection", "host.disconnected", ok: nil, name: "connection")
+            add("luaRevision", "host.disconnected", ok: nil)
             add("currentScene", "hades.scene.unknown", ok: nil)
             add("hero", unavailable, ok: nil, name: "hero")
         }

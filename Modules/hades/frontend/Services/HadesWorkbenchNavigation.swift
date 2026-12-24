@@ -27,12 +27,12 @@ enum HadesWorkbenchSection: String, CaseIterable, Identifiable {
     var id: String { "hades-workbench-\(rawValue)" }
     var titleKey: String {
         switch self {
-        case .values: "hades.section.runData"
-        case .common: "hades.section.common"
+        case .values: "host.section.values"
+        case .common: "host.section.common"
         case .boons: "hades.section.boonsAndEffects"
         case .resources: "hades.section.resourcesAndGathering"
         case .rooms: "hades.section.roomsAndRewards"
-        case .management: "hades.management"
+        case .management: "host.section.management"
         }
     }
     var icon: TrainerSemanticIcon {
@@ -106,9 +106,9 @@ struct HadesWorkbenchEntry: Identifiable {
             return model.shortcutUnavailableReason(.generateFishing)
         case "world.trove", "world.well", "world.purge":
             return model.chamberObjectUnavailableReason(String(id.dropFirst("world.".count)))
-        case "host.refreshStatus", "hades.manage.profiles", "hades.manage.diagnostics":
+        case "host.refreshStatus", "host.profile.title", "host.diagnostics.title":
             return model.hostActionsEnabled ? nil : HadesModel.workbenchUnavailable
-        case "hades.saveEditor.title", "host.saveManagement":
+        case "host.saveEditor.title", "host.saveManagement":
             return model.canUseBackend ? nil : HadesModel.workbenchUnavailable
         default:
             // Catalog pickers, locally scoped selections and other read-only
@@ -221,11 +221,11 @@ enum HadesWorkbenchCatalog {
             ]),
             (.management, [
                 ("host.refreshStatus", TrainerSemanticIcon.Tool.refreshStatus),
-                ("hades.saveEditor.title", TrainerSemanticIcon.Tool.saveEditor),
+                ("host.saveEditor.title", TrainerSemanticIcon.Tool.saveEditor),
                 ("host.saveManagement", TrainerSemanticIcon.Tool.saveManagement),
                 ("host.shortcutSettings", TrainerSemanticIcon.Tool.shortcuts),
-                ("hades.manage.profiles", TrainerSemanticIcon.Tool.profiles),
-                ("hades.manage.diagnostics", TrainerSemanticIcon.Tool.diagnostics),
+                ("host.profile.title", TrainerSemanticIcon.Tool.profiles),
+                ("host.diagnostics.title", TrainerSemanticIcon.Tool.diagnostics),
                 ("host.viewLog", TrainerSemanticIcon.Tool.log),
                 ("host.viewLogHistory", TrainerSemanticIcon.Tool.logHistory),
                 ("host.clearCompletedLogs", TrainerSemanticIcon.Tool.clearLogs),

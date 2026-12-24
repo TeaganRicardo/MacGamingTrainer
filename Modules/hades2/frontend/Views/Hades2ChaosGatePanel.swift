@@ -20,11 +20,11 @@ struct Hades2ChaosGatePanel: View {
         let generation = model.editGeneration
         return Hades2OccurrenceSetting(
             title: text("hades2.chaosGate.probability"),
+            identifier: "trainer.hades2.chaosGate",
             icon: .percent,
             input: $percentage,
             hasOverride: model.rooms.chaosGateProbability != nil,
             enabled: model.canEditDesired,
-            probabilityLabel: text("hades2.gathering.percent"),
             nativeLabel: text("hades2.gathering.native"),
             resetLabel: text("hades2.gathering.restoreNative"),
             probabilityHelp: text("hades2.chaosGate.explanation") + "\n"

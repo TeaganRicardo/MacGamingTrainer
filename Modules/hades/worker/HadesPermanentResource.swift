@@ -36,7 +36,7 @@ extension HadesColdConnect {
             throw WorkerFailure("runtime_not_ready", "hades.error.resourcesNotReady")
         }
         guard before.hasValidLocks, let previous = try? HadesPreferences.resourceLocks(before.fields["resourceLocks"]) else {
-            throw WorkerFailure("debugger_protocol", "hades.error.debuggerProtocol")
+            throw WorkerFailure("debugger_protocol", "hades.error.connectionReplyInvalid")
         }
         var desired = try HadesPreferences.load(from: preferences)
         var locks = try HadesPreferences.resourceLocks(desired["resourceLocks"])
@@ -93,7 +93,7 @@ extension HadesColdConnect {
               let counts = before.fields["resources"] as? HadesPreferences.Fields,
               let count = try? HadesPreferences.number(counts[resource], 0...Double.greatestFiniteMagnitude),
               locks[resource].map({ Double($0) == count }) ?? true else {
-            throw WorkerFailure("debugger_protocol", "hades.error.debuggerProtocol")
+            throw WorkerFailure("debugger_protocol", "hades.error.connectionReplyInvalid")
         }
         let method = SelectedWorkerCommand.setResource.rawValue
         let arguments: HadesPreferences.Fields = ["resource": resource, "value": Int(value), "requestId": requestID]

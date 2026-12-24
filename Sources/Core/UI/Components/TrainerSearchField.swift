@@ -5,7 +5,7 @@ import SwiftUI
 package struct TrainerSearchField: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @FocusState private var localFocus: Bool
     @State private var hovered = false
     @State private var nativeInput = TrainerSearchNativeInput()
@@ -48,12 +48,10 @@ package struct TrainerSearchField: View {
             }
             .onKeyPress(.upArrow) { moveSelection(by: -1) }
             .onKeyPress(.downArrow) { moveSelection(by: 1) }
-            .accessibilityLabel(placeholder)
             .background {
                 if onMoveSelection != nil {
                     TrainerSearchInputObserver(input: nativeInput, enabled: enabled)
                         .allowsHitTesting(false)
-                        .accessibilityHidden(true)
                 }
             }
     }
@@ -73,7 +71,6 @@ package struct TrainerSearchField: View {
         HStack(spacing: theme.compactControlSpacing) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
             textField.focused(focus ?? $localFocus)
             if showsClearAction, let clearLabel {
                 Button(action: clearSearch) {
@@ -82,7 +79,6 @@ package struct TrainerSearchField: View {
                 }
                 .buttonStyle(.plain)
                 .help(clearLabel)
-                .accessibilityLabel(clearLabel)
                 .accessibilityIdentifier("trainer.search.clear")
             }
         }
@@ -92,10 +88,9 @@ package struct TrainerSearchField: View {
             RoundedRectangle(cornerRadius: theme.controlCornerRadius)
                 .strokeBorder(focused ? theme.accent : Color.secondary.opacity(0.5), lineWidth: focused ? 1.5 : 1)
                 .opacity(enabled && (focused || hovered) ? 1 : 0)
-                .animation(TrainerMotion.animation(.selection, reduceMotion: reduceMotion), value: focused)
-                .animation(TrainerMotion.animation(.selection, reduceMotion: reduceMotion), value: hovered)
+                .animation(TrainerMotion.animation(.selection), value: focused)
+                .animation(TrainerMotion.animation(.selection), value: hovered)
                 .allowsHitTesting(false)
-                .accessibilityHidden(true)
         }
         .onHover { hovered = $0 }
     }

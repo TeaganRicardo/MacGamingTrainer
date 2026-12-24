@@ -53,5 +53,6 @@ if __name__ == "__main__":
         launch_fixture(
             [binary, base, hashlib.sha256(valid).hexdigest(), hashlib.sha256(files["Profile2.sav"]).hexdigest()],
             journey="hades2.save_source_classification", provisional=True,
-            env=dict(os.environ, HOME=str(base)), check=True,
+            env=dict(os.environ, HOME=str(base), MGT_WORKER_LOCALIZATION_FILES=json.dumps(
+                [str(p) for p in (MODULE / "frontend/Presentation/Localization").glob("*.json")])), check=True,
         )

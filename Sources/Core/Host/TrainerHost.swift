@@ -154,7 +154,7 @@ struct TrainerHostSidebarCard<Module: TrainerGameModule>: View {
             descriptor: Module.descriptor, presentation: Module.presentation,
             connected: model.connected, busy: context.backendStatus.busy, preserveStatusColor: pause?.preservesStatusColor == true,
             targetRunning: context.services.targetObservation.isRunning,
-            operationToken: context.backendStatus.operation, statusToken: model.statusTitle,
+            operationToken: context.backendStatus.operation, statusToken: model.connectionStatus.title,
             detailToken: model.connectionDetailText, selected: selected, onSelect: onSelect
         ) {
             context.connectionStatusCard(onLaunch: launchAction)

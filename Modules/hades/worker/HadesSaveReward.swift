@@ -60,22 +60,20 @@ struct HadesSaveReward {
     }
 
     func row(_ catalog: HadesSaveCatalog, resources: HadesCatalog, language: String) -> SaveObject {
-        let zh = language == "zh-CN", english = "Grant reward and mark claimed"
+        let zh = language == "zh-CN", english = BackendFiles.localizedText("hades.worker.saveReward.grant.reward.and.mark.claimed", "en")
         let owner = catalog.names[quest]?[language] ?? quest
         let title = resources.resourceNames[Data(policy.resource.utf8)]?[language] ?? policy.resource
-        let group = zh ? "命运清单奖励" : "Fated List rewards"
+        let group = BackendFiles.localizedText("hades.worker.saveReward.fated.list.rewards", zh ? "zh-CN" : "en")
         let available = !claimed && max(balance, lifetime) <= Self.maximum - policy.amount
         let warning: String
         if claimed {
-            warning = zh ? "奖励已领取。" : "Reward already claimed."
+            warning = BackendFiles.localizedText("hades.worker.saveReward.reward.already.claimed", zh ? "zh-CN" : "en")
         } else if available {
-            warning = zh
-                ? "准备发放 \(title) × \(policy.amount)，并记录累计获得量。此操作不重新判定游戏内领取条件。"
-                : "Stages \(title) × \(policy.amount) and records lifetime gains. Does not reevaluate in-game eligibility."
+            warning = BackendFiles.localizedText("hades.worker.saveReward.stages.0.1.and.records.lifetime.gains.does.not.reevaluate.in.gam", zh ? "zh-CN" : "en", [String(describing: title), String(describing: policy.amount)])
         } else {
-            warning = zh ? "发放奖励会超出存档的整数精度。" : "Granting this reward would exceed the save’s integer precision."
+            warning = BackendFiles.localizedText("hades.worker.saveReward.granting.this.reward.would.exceed.the.save.s.integer.precision", zh ? "zh-CN" : "en")
         }
-        return ["id": id, "domain": "narrative", "name": zh ? "发放奖励并标记已领取" : english,
+        return ["id": id, "domain": "narrative", "name": zh ? BackendFiles.localizedText("hades.worker.saveReward.grant.reward.and.mark.claimed", "zh-CN") : english,
                 "englishName": english, "owner": owner, "ownerId": id, "group": group, "groupId": id,
                 "valueType": "boolean", "displayValue": String(claimed), "value": HadesLuaValue.boolean(claimed).typed,
                 "operations": available ? ["set"] : [], "editable": available, "hasChildren": false, "warning": warning]

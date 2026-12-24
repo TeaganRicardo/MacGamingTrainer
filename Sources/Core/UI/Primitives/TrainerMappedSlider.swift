@@ -1,18 +1,18 @@
+import AppKit
 import SwiftUI
 
 package struct TrainerMappedSlider: View {
     @Binding var value: Double
     let mapping: TrainerSliderMapping
-    let accessibilityLabel: String
-    let accessibilityHint: String
-    let accessibilityValueText: (Double) -> String
+    let identifier: String
+
     var enabled = true
     /// Nil ends the preview, including an unchanged edit or cancellation.
     var onPreviewValue: ((Double?) -> Void)? = nil
 
     @Environment(\.trainerTheme) private var theme
     @Environment(\.isEnabled) private var environmentEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @State private var displayPosition: Double?
     @State private var drag = TrainerSliderDrag()
     @State private var lastPreviewValue: Double?
@@ -21,12 +21,10 @@ package struct TrainerMappedSlider: View {
 
     private let thumbDiameter: CGFloat = 20
 
-    package init(value: Binding<Double>, mapping: TrainerSliderMapping, accessibilityLabel: String, accessibilityHint: String, accessibilityValueText: @escaping (Double) -> String = { String(format: "%.1f", $0) }, enabled: Bool = true, onPreviewValue: ((Double?) -> Void)? = nil) {
+    package init(value: Binding<Double>, mapping: TrainerSliderMapping, identifier: String, enabled: Bool = true, onPreviewValue: ((Double?) -> Void)? = nil) {
         self._value = value
         self.mapping = mapping
-        self.accessibilityLabel = accessibilityLabel
-        self.accessibilityHint = accessibilityHint
-        self.accessibilityValueText = accessibilityValueText
+        self.identifier = identifier
         self.enabled = enabled
         self.onPreviewValue = onPreviewValue
     }
@@ -140,23 +138,8 @@ package struct TrainerMappedSlider: View {
             if !active { cancelPointer(); drag.reset() }
         }
         .onDisappear { cancelPointer(); drag.reset() }
-        .accessibilityRepresentation {
-            Slider(
-                value: Binding(
-                    get: { value },
-                    set: { commit($0) }
-                ),
-                in: mapping.range,
-                step: mapping.step
-            )
-            .disabled(!interactive)
-            .accessibilityLabel(Text(accessibilityLabel))
-            .accessibilityHint(Text(accessibilityHint))
-            .accessibilityValue(Text(accessibilityValueText(lastPreviewValue ?? value)))
-        }
-        .accessibilityLabel(Text(accessibilityLabel))
-        .accessibilityHint(Text(accessibilityHint))
-        .accessibilityValue(Text(accessibilityValueText(lastPreviewValue ?? value)))
+        .background(TrainerSliderFrameMarker(identifier: identifier).allowsHitTesting(false))
+        .accessibilityIdentifier(identifier)
     }
 
     private func preview(_ position: Double) {
@@ -188,7 +171,7 @@ package struct TrainerMappedSlider: View {
     }
 
     private func show(_ position: Double, animated: Bool) {
-        let animation: Animation? = animated && !reduceMotion
+        let animation: Animation? = animated
             ? .interactiveSpring(response: 0.18, dampingFraction: 0.82, blendDuration: 0.04) : nil
         var transaction = Transaction(animation: animation)
         transaction.disablesAnimations = animation == nil
@@ -209,5 +192,27 @@ package struct TrainerMappedSlider: View {
         show(mapping.position(for: newValue), animated: true)
         guard abs(value - newValue) >= 0.000001 else { return }
         value = newValue
+    }
+}
+
+/// The normal AppKit view identifier lets functional pointer fixtures locate the
+/// same rendered slider bounds without synthesizing a different control.
+private struct TrainerSliderFrameMarker: NSViewRepresentable {
+    let identifier: String
+
+    final class Marker: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Marker {
+        let view = Marker()
+        view.identifier = NSUserInterfaceItemIdentifier(identifier)
+        return view
+    }
+
+    func updateNSView(_ view: Marker, context: Context) {
+        if view.identifier?.rawValue != identifier {
+            view.identifier = NSUserInterfaceItemIdentifier(identifier)
+        }
     }
 }

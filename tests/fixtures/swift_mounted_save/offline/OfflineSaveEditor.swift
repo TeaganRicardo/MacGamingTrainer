@@ -92,7 +92,7 @@ import SwiftUI
             fatalError("\(message); failures: \(model.failures)")
         }
         func field(_ view: NSView) -> NSTextField? {
-            if let input = view as? NSTextField, input.accessibilityLabel() == "Amount" { return input }
+            if let input = view as? NSTextField, input.identifier?.rawValue == "Amount" { return input }
             return view.subviews.lazy.compactMap(field).first
         }
         func button() -> NativeAccessibilityControl? {

@@ -43,10 +43,9 @@ struct HadesSaveMirror {
 
     static func metadata(_ language: String) -> SaveObject {
         let zh = language == "zh-CN"
-        return ["group": zh ? "夜之圣镜 · 成对天赋解锁" : "Mirror · paired talent unlocks",
-                "owner": zh ? "夜之圣镜" : "Mirror of Night", "hasChildren": false, "operations": ["set"],
-                "warning": zh ? "直接设置成对解锁状态；资源消耗与剧情资格保持为独立记录。"
-                              : "Sets the paired unlock state. Resource spending and story eligibility are separate records."]
+        return ["group": BackendFiles.localizedText("hades.worker.saveMirror.mirror.paired.talent.unlocks", zh ? "zh-CN" : "en"),
+                "owner": BackendFiles.localizedText("hades.worker.saveMirror.mirror.of.night", zh ? "zh-CN" : "en"), "hasChildren": false, "operations": ["set"],
+                "warning": BackendFiles.localizedText("hades.worker.saveMirror.sets.the.paired.unlock.state.resource.spending.and.story.eligibi", zh ? "zh-CN" : "en")]
     }
 
     var keys: [HadesLuaValue] { fields.map { .string(Data($0.talent.key.utf8)) } }
@@ -76,7 +75,7 @@ extension HadesLuaBrowser {
     ]
 
     static func mirrorSlot(_ index: Int) -> (zh: String, en: String) {
-        ("圣镜天赋行 #\(index)", "Mirror talent row #\(index)")
+        (BackendFiles.localizedText("hades.worker.saveMirror.mirror.talent.row.0", "zh-CN", [String(describing: index)]), BackendFiles.localizedText("hades.worker.saveMirror.mirror.talent.row.0", "en", [String(describing: index)]))
     }
 
     func progression(_ item: HadesLuaValue, path: [String], keys: [HadesLuaValue], full: Bool) throws -> SaveObject? {

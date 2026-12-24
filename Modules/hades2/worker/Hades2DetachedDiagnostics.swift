@@ -9,15 +9,17 @@ extension Hades2DetachedScan {
         liveRefresh: (() throws -> [String: Any])? = nil
     ) -> WorkerReply {
         let identity = WorkerConfiguration.identity
-        let unavailable = "hades2.diagnostics.detail.unavailable"
+        let unavailable = "host.diagnostics.detail.unavailable"
         var checks = [[String: Any]]()
         func add(_ id: String, _ detail: String, ok: Bool = false, status: String? = nil,
-                 name: String? = nil, labels: [String] = [], arguments: [String] = []) {
+                 name: String? = nil, labels: [String] = [], arguments: [String] = [], diagnostic: String? = nil) {
             var row: [String: Any] = ["id": id, "name": "hades2.diagnostics.check." + (name ?? id),
                                       "ok": status.map { $0 == "passed" } ?? ok, "detail": detail]
             row["status"] = status
             if !labels.isEmpty { row["nameArguments"] = labels }
             if !arguments.isEmpty { row["detailArguments"] = arguments }
+            // The exported report keeps native error detail separately from player copy.
+            row["diagnostic"] = diagnostic
             checks.append(row)
         }
 
@@ -29,9 +31,11 @@ extension Hades2DetachedScan {
                 liveAvailable = true
                 add("runtimeRefresh", "hades2.diagnostics.detail.liveRuntime", ok: true)
             } catch let failure as WorkerFailure {
-                add("runtimeRefresh", failure.diagnostic ?? failure.presentation, ok: false)
+                add("runtimeRefresh", "hades2.diagnostics.detail.runtimeRefreshFailed", ok: false,
+                    diagnostic: failure.diagnostic ?? failure.presentation)
             } catch {
-                add("runtimeRefresh", BackendDiagnostic.detail(for: error), ok: false)
+                add("runtimeRefresh", "hades2.diagnostics.detail.runtimeRefreshFailed", ok: false,
+                    diagnostic: BackendDiagnostic.detail(for: error))
             }
         } else {
             add("runtimeRefresh", "hades2.diagnostics.detail.residentDisconnected", status: "unknown")
@@ -80,8 +84,6 @@ extension Hades2DetachedScan {
         } else {
             for id in ["gameBuild", "officialText"] { add(id, unavailable, status: "unknown") }
         }
-        add("lldb", unavailable, status: "unknown")
-        add("nativeDebugger", unavailable, status: "unknown")
 
         let connected = liveAvailable && (liveState["connected"] as? NSNumber) === kCFBooleanTrue
         let livePID = connected ? BackendFiles.integer(liveState["pid"]) : nil

@@ -70,7 +70,7 @@ package struct TrainerSaveEditorWindowHeader: View {
                 .buttonStyle(.borderless)
                 .disabled(!refreshEnabled)
                 .help(refreshTitle)
-                .accessibilityLabel(refreshTitle)
+                .accessibilityIdentifier(refreshTitle)
                 .trainerTextEditingCancelRegion(protectsDrafts)
             }
             Button(doneTitle, action: onDone)
@@ -136,7 +136,7 @@ package struct TrainerSaveEditorDocumentBar: View {
             .buttonStyle(.borderless)
             .disabled(!sourceEnabled)
             .help(sourceRefreshTitle)
-            .accessibilityLabel(sourceRefreshTitle)
+            .accessibilityIdentifier(sourceRefreshTitle)
 
             Divider().frame(height: 20)
 
@@ -214,7 +214,7 @@ package struct TrainerSaveEditorWorkbenchBar<Scope: View, Trailing: View>: View 
 }
 
 package struct TrainerSaveEditorWorkspace<Results: View, Paging: View, Review: View>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @Environment(\.trainerTheme) private var theme
 
     let identity: AnyHashable?
@@ -267,9 +267,8 @@ package struct TrainerSaveEditorWorkspace<Results: View, Paging: View, Review: V
             .frame(height: hasReview ? 241 : 0, alignment: .top)
             .clipped()
             .allowsHitTesting(hasReview && !busy)
-            .accessibilityHidden(!hasReview)
         }
-        .animation(TrainerMotion.animation(.disclosure, reduceMotion: reduceMotion), value: hasReview)
+        .animation(TrainerMotion.animation(.disclosure), value: hasReview)
     }
 }
 
@@ -305,13 +304,13 @@ package struct TrainerSaveEditorPagingBar: View {
             }
             .disabled(!canPrevious)
             .help(previousTitle)
-            .accessibilityLabel(previousTitle)
+            .accessibilityIdentifier(previousTitle)
             Button(action: onNext) {
                 Image(systemName: "chevron.right")
             }
             .disabled(!canNext)
             .help(nextTitle)
-            .accessibilityLabel(nextTitle)
+            .accessibilityIdentifier(nextTitle)
         }
         .buttonStyle(.borderless)
     }
@@ -337,20 +336,6 @@ extension View {
 
 }
 
-package enum TrainerSaveEditorAccessibility {
-    @MainActor
-    package static func announce(_ message: String) {
-        NSAccessibility.post(
-            element: NSApplication.shared,
-            notification: .announcementRequested,
-            userInfo: [
-                .announcement: message,
-                .priority: NSAccessibilityPriorityLevel.medium.rawValue,
-            ]
-        )
-    }
-}
-
 package enum TrainerSaveEditorResultPhase: Equatable {
     case source
     case loading
@@ -361,7 +346,6 @@ package enum TrainerSaveEditorResultPhase: Equatable {
 package struct TrainerSaveEditorFailureBanner: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let failures: [TrainerTextToken]
     let topPadding: CGFloat?
@@ -387,7 +371,7 @@ package struct TrainerSaveEditorFailureBanner: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .contentTransition(.opacity)
                             .animation(
-                                TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
+                                TrainerMotion.animation(.transientFeedback),
                                 value: token
                             )
                     }
@@ -441,7 +425,6 @@ package struct TrainerSaveEditorRecoveryBanner: View {
 }
 
 package struct TrainerSaveEditorResultContainer<Content: View>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let phase: TrainerSaveEditorResultPhase
     let sourcePrompt: String
@@ -481,7 +464,7 @@ package struct TrainerSaveEditorResultContainer<Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion), value: phase)
+        .animation(TrainerMotion.animation(.transientFeedback), value: phase)
     }
 }
 

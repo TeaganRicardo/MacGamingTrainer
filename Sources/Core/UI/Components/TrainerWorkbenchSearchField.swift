@@ -4,9 +4,8 @@ import SwiftUI
 /// semantics stay with the module; this view does not receive a backend session.
 package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     @State private var pageVisible = true
-    @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @Binding var text: String
     let placeholder: String
     let clearLabel: String
@@ -82,19 +81,10 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
         return base.isEmpty ? reason : "\(base) · \(reason)"
     }
 
-    @ViewBuilder
-    private func resultButton(_ entry: Entry, revealsUnavailableAction: Bool) -> some View {
-        let button = TrainerSectionButton(
+    private func resultButton(_ entry: Entry) -> some View {
+        TrainerSectionButton(
             title: title(entry), detail: rowDetail(entry), icon: icon(entry)
         ) { locate(entry) }
-        if revealsUnavailableAction {
-            button
-                .accessibilityLabel(Text(verbatim: localization.string("host.search.revealInWorkbench",
-                    arguments: [title(entry)])))
-                .accessibilityHint(Text(verbatim: rowDetail(entry)))
-        } else {
-            button
-        }
     }
 
     private func moveSelection(by offset: Int) -> Bool {
@@ -126,9 +116,9 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
                             ForEach(entries) { entry in
                                 let available = isAvailable(entry)
                                 let navigable = canNavigate(entry)
-                                resultButton(entry, revealsUnavailableAction: navigable && !available)
+                                resultButton(entry)
                                 // The query owns Arrow/Return selection. A
-                                // result remains a native mouse/AX action,
+                                // result remains a native mouse action,
                                 // without taking the active text editor's focus.
                                 .focusable(false)
                                 .disabled(!navigable)
@@ -137,10 +127,9 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
                                 .background {
                                     RoundedRectangle(cornerRadius: theme.compactCornerRadius)
                                         .fill(theme.accent.opacity(presentation.selectedID == entry.id ? theme.selectionHighlightOpacity : 0))
-                                        .animation(TrainerMotion.animation(.selection, reduceMotion: reduceMotion),
+                                        .animation(TrainerMotion.animation(.selection),
                                                    value: presentation.selectedID)
                                 }
-                                .accessibilityAddTraits(presentation.selectedID == entry.id ? .isSelected : [])
                                 .accessibilityIdentifier("trainer.workbench.result.\(entry.id)")
                                 .id(entry.id)
                             }
@@ -148,16 +137,14 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
                     }
                     .opacity(entries.isEmpty ? 0 : 1)
                     .allowsHitTesting(!entries.isEmpty)
-                    .accessibilityHidden(entries.isEmpty)
                     TrainerEmptyState(text: emptyLabel)
                         .opacity(entries.isEmpty ? 1 : 0)
                         .allowsHitTesting(false)
-                        .accessibilityHidden(!entries.isEmpty)
                 }
                 // Keep the same native popover and scroll viewport while the
                 // query changes. Only selection/empty feedback animates.
                 .frame(height: 312)
-                .animation(TrainerMotion.animation(.transientFeedback, reduceMotion: reduceMotion),
+                .animation(TrainerMotion.animation(.transientFeedback),
                            value: entries.isEmpty)
                 .onChange(of: presentation.selectedID) { _, id in
                     if let id { scroll.scrollTo(id) }

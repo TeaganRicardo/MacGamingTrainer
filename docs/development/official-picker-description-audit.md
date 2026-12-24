@@ -92,7 +92,7 @@ The app keeps the native menu, uses AppKit's hit-test for the active menu
 reads, game calls or translation run while hovering. The passive, non-activating
 hint clears on departure or dismissal. The panel uses the same text layout for
 measurement and drawing, and strips trailing whitespace without collapsing
-paragraphs. Core tests check dwell cancellation, native accessibility help,
+paragraphs. Core tests check dwell cancellation, native hover-description content,
 selection neutrality and layout measurement. The macOS Core UI fixture uses the shared TrainerNestedPopupButton and
 compares a 512-row baseline popup with the same popup carrying per-leaf
 descriptions. It opens both through the real NSPopUpButton tracking path,

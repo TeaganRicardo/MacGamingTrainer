@@ -466,7 +466,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             changes.append(effect)
             let resource = total.owner.resource
             let title = codec.text?.index(language: language).displayNames[resource] ?? resource
-            effect["name"] = (language == "zh-CN" ? "赠礼资源累计 · " : "Gift resource total · ") + title
+            effect["name"] = (BackendFiles.localizedText("hades2.worker.saveEditor.gift.resource.total", language)) + title
             let index = actions.firstIndex { ($0["id"] as! String).utf8.elementsEqual(total.owner.id.utf8) }!
             actions[index]["effects"] = (actions[index]["effects"] as! [SaveObject]) + [effect]
         }
@@ -480,11 +480,11 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                $0["domain"] as? String == "advanced" && $0["rawId"] as? String == "game_version"
            }) {
             var effect: SaveObject = ["id": "linked:save-container:cosmetics_points", "domain": "advanced",
-                "rawId": "cosmetics_points", "operation": "set", "name": "Cosmetics points",
+                "rawId": "cosmetics_points", "operation": "set", "name": BackendFiles.localizedText("hades2.worker.saveAdvanced.cosmetics.points", "en"),
                 "before": header.cosmetics.map { $0 as Any } ?? NSNull(),
                 "after": header.cosmetics == nil ? 0 : NSNull() as Any]
             changes.append(effect)
-            effect["name"] = language == "zh-CN" ? "装饰点数 · 格式字段" : "Cosmetics points · format field"
+            effect["name"] = BackendFiles.localizedText("hades2.worker.saveEditor.cosmetics.points.format.field", language)
             actions[index]["effects"] = [effect]
         }
         return ["baselineGeneration": baseline, "count": changes.count, "changes": changes,

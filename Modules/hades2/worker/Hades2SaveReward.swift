@@ -88,11 +88,11 @@ struct Hades2SaveReward {
     }
 
     private static func descriptor(_ name: String, labels: [String: String], zh: Bool) -> SaveObject {
-        let english = "Grant reward and mark claimed"
+        let english = BackendFiles.localizedText("hades2.worker.saveReward.grant.reward.and.mark.claimed", "en")
         return ["id": "questClaim:" + name, "domain": "questRewards", "rawId": name,
                 "path": ["GameState", "QuestStatus", name], "entityId": "quest:" + name,
-                "entityName": labels[name] ?? name, "group": zh ? "命运清单奖励" : "Fated List rewards",
-                "name": zh ? "发放奖励并标记已领取" : english, "englishName": english,
+                "entityName": labels[name] ?? name, "group": BackendFiles.localizedText("hades2.worker.saveReward.fated.list.rewards", zh ? "zh-CN" : "en"),
+                "name": zh ? BackendFiles.localizedText("hades2.worker.saveReward.grant.reward.and.mark.claimed", "zh-CN") : english, "englishName": english,
                 "valueType": "boolean", "choices": [false, true]]
     }
 
@@ -112,9 +112,9 @@ struct Hades2SaveReward {
         typealias Key = Hades2SaveAdvanced.Key
         let browser = Hades2SaveAdvanced(zh: zh)
         let owners: [(path: [String], field: String?, en: String, cn: String)] = [
-            (["GameState", "LifetimeResourcesGained"], nil, "Lifetime gains", "累计获得"),
-            (["CurrentRun", "ResourcesGained"], nil, "Current-run gains", "本轮获得"),
-            (Array(last.dropLast()), last.last, "Last unviewed resource reward", "待查看的最近资源奖励"),
+            (["GameState", "LifetimeResourcesGained"], nil, BackendFiles.localizedText("hades2.worker.saveReward.lifetime.gains", "en"), BackendFiles.localizedText("hades2.worker.saveReward.lifetime.gains", "zh-CN")),
+            (["CurrentRun", "ResourcesGained"], nil, BackendFiles.localizedText("hades2.worker.saveReward.current.run.gains", "en"), BackendFiles.localizedText("hades2.worker.saveReward.current.run.gains", "zh-CN")),
+            (Array(last.dropLast()), last.last, BackendFiles.localizedText("hades2.worker.saveReward.last.unviewed.resource.reward", "en"), BackendFiles.localizedText("hades2.worker.saveReward.last.unviewed.resource.reward", "zh-CN")),
         ]
         let known = Set(Hades2SaveCodec.resourceIDs)
         let en = text?.index(language: "en").displayNames ?? [:]
@@ -138,8 +138,8 @@ struct Hades2SaveReward {
                 let english = title(owner.en, en), chinese = title(owner.cn, cn)
                 row["name"] = zh ? chinese : english
                 row["englishName"] = owner.field == nil ? owner.en + " · " + raw : owner.en
-                row["group"] = zh ? "奖励记录" : "Reward records"
-                row["_search"] = [zh ? english : chinese, zh ? "Reward records" : "奖励记录"]
+                row["group"] = BackendFiles.localizedText("hades2.worker.saveReward.reward.records", zh ? "zh-CN" : "en")
+                row["_search"] = [zh ? english : chinese, BackendFiles.localizedText("hades2.worker.saveReward.reward.records", zh ? "en" : "zh-CN")]
                 rows.append(row)
             }
         }
@@ -162,12 +162,12 @@ struct Hades2SaveReward {
                 row["rewardResource"] = claim.resource
                 row["rewardAmount"] = claim.policy.amount
                 if claim.before {
-                    row["reason"] = zh ? "已领取；不会再次发放奖励。" : "Already claimed; no duplicate reward is granted."
+                    row["reason"] = BackendFiles.localizedText("hades2.worker.saveReward.already.claimed.no.duplicate.reward.is.granted", zh ? "zh-CN" : "en")
                 } else {
                     let grant = (labels[claim.resource] ?? claim.resource) + " × " + String(claim.policy.amount)
                     row["reason"] = zh
-                        ? "离线发放 " + grant + "，记录资源、累计与当前挑战获得量，并标记已领取；保留活动目标提示，不运行游戏表现或判断未来条件。"
-                        : "Offline grant: " + grant + "; records inventory, lifetime and CurrentRun gains and marks claimed. Active objective prompts are preserved; no game presentation or future eligibility evaluation."
+                        ? BackendFiles.localizedText("hades2.worker.saveReward.offline.grant", "zh-CN") + grant + BackendFiles.localizedText("hades2.worker.saveReward.records.inventory.lifetime.and.currentrun.gains.and.marks.claime", "zh-CN")
+                        : BackendFiles.localizedText("hades2.worker.saveReward.offline.grant", "en") + grant + BackendFiles.localizedText("hades2.worker.saveReward.records.inventory.lifetime.and.currentrun.gains.and.marks.claime", "en")
                     row["warning"] = row["reason"]
                 }
             } catch let error as SaveFailure {
@@ -176,8 +176,8 @@ struct Hades2SaveReward {
                 row["mutationKinds"] = [String]()
                 row["reasonDiagnostic"] = error.description
                 row["reason"] = zh
-                    ? "此离线发放动作无法完整确定：" + error.description + "；普通任务与资源字段仍可直接编辑。"
-                    : "This offline grant cannot be resolved: " + error.description + ". Ordinary quest and resource fields remain editable."
+                    ? BackendFiles.localizedText("hades2.worker.saveReward.this.offline.grant.cannot.be.resolved", "zh-CN") + error.description + BackendFiles.localizedText("hades2.worker.saveReward.ordinary.quest.and.resource.fields.remain.editable", "zh-CN")
+                    : BackendFiles.localizedText("hades2.worker.saveReward.this.offline.grant.cannot.be.resolved", "en") + error.description + BackendFiles.localizedText("hades2.worker.saveReward.ordinary.quest.and.resource.fields.remain.editable", "en")
             }
             return row
         }
@@ -190,11 +190,11 @@ struct Hades2SaveReward {
         func localized(_ text: Hades2InstalledText?, _ language: String) -> SaveObject {
             var row = effect
             let path = row["path"] as! [String]
-            let labels = ["Resources": ("资源库存", "Resource balance"),
-                          "LifetimeResourcesGained": ("累计获得资源", "Lifetime resource gains"),
-                          "ResourcesGained": ("当前挑战获得资源", "CurrentRun resource gains"),
-                          "QuestsCompleted": ("任务完成记录", "Quest completion history"),
-                          "UnviewedLastResourceGained": ("最近获得资源提示", "Last gained resource indicator")]
+            let labels = ["Resources": (BackendFiles.localizedText("hades2.worker.saveReward.resource.balance", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveReward.resource.balance", "en")),
+                          "LifetimeResourcesGained": (BackendFiles.localizedText("hades2.worker.saveReward.lifetime.resource.gains", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveReward.lifetime.resource.gains", "en")),
+                          "ResourcesGained": (BackendFiles.localizedText("hades2.worker.saveReward.currentrun.resource.gains", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveReward.currentrun.resource.gains", "en")),
+                          "QuestsCompleted": (BackendFiles.localizedText("hades2.worker.saveReward.quest.completion.history", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveReward.quest.completion.history", "en")),
+                          "UnviewedLastResourceGained": (BackendFiles.localizedText("hades2.worker.saveReward.last.gained.resource.indicator", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveReward.last.gained.resource.indicator", "en"))]
             let pair = labels[path[1]]!
             var name = language == "zh-CN" ? pair.0 : pair.1
             if path.count == 3 { name += " · " + (text?.index(language: language).displayNames[path[2]] ?? path[2]) }

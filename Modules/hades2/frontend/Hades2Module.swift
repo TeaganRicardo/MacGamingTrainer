@@ -46,8 +46,6 @@ struct Hades2GameModule: TrainerGameModule {
                 get: { model.workbenchSearch },
                 set: { model.workbenchSearch = $0 }
             ),
-            placeholderKey: "hades2.workbench.search",
-            emptyLabelKey: "hades2.workbench.searchEmpty",
             search: { query, localization in
                 Hades2WorkbenchCatalog.matches(query) { key in
                     TrainerPresentationLanguage.allCases.map {
@@ -81,7 +79,7 @@ struct Hades2GameModule: TrainerGameModule {
             model: model,
             localization: localization,
             openSaveEditor: {
-                toolWindows.open("hades2-save-editor", localization.string("hades2.saveEditor.title")) {
+                toolWindows.open("hades2-save-editor", localization.string("host.saveEditor.title")) {
                     makeSaveEditorWindow(model: model)
                 }
             }
@@ -102,7 +100,7 @@ struct Hades2GameModule: TrainerGameModule {
 private extension Hades2WorkbenchEntry {
     @MainActor
     func unavailableReason(model: Hades2TrainerModel, localization: TrainerLocalizationStore) -> String? {
-        let genericReason = "hades2.workbench.unavailable"
+        let genericReason = "host.workbench.unavailable"
         func unavailable(_ available: Bool, reason key: String? = nil, admissionIssue: TrainerTextToken? = nil) -> String? {
             guard !available else { return nil }
             if let admissionIssue { return localization.string(admissionIssue) }
@@ -223,11 +221,11 @@ private extension Hades2WorkbenchEntry {
         case "hades2.traits.remove":
             return unavailable(model.canMutateTraits && model.traits.selectedManagedTrait?.canRemove == true,
                 reason: "hades2.error.traitRemovalUnavailable")
-        case "hades2.saveEditor.title", "host.saveManagement", "hades2.manage.profiles", "hades2.manage.diagnostics",
+        case "host.saveEditor.title", "host.saveManagement", "host.profile.title", "host.diagnostics.title",
              "host.refreshStatus", "hades2.manage.prepareSigning", "hades2.manage.restoreSigning":
             let canUseBackend = model.backendAvailable && model.protocolCompatible && model.canAcceptManagementActionsFromHost
             switch titleKey {
-            case "hades2.saveEditor.title", "host.saveManagement": return unavailable(canUseBackend)
+            case "host.saveEditor.title", "host.saveManagement": return unavailable(canUseBackend)
             case "hades2.manage.prepareSigning", "hades2.manage.restoreSigning":
                 return unavailable(canUseBackend && !model.busy && !model.connected && model.pid == nil,
                     reason: "hades2.manage.signatureExplanation")

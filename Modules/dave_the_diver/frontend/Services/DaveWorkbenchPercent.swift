@@ -7,13 +7,6 @@ enum DaveValue: String, CaseIterable {
     case carryCapacity, gold, bei, chefFlame, followers, wasabi, stamina, lootPrice, cargoPrice
     case research, trust, serving, likes, charm, tips, otherSales, battery, damageMultiplier, itemCount
 
-    var isCoefficient: Bool {
-        switch self {
-        case .gameSpeed, .swimSpeed, .breathTime, .lootPrice, .cargoPrice: true
-        default: false
-        }
-    }
-
     var usesIntegers: Bool {
         switch self {
         case .oxygenLevel, .oxygenCapacity, .rounds, .magazine, .drones, .traps, .itemCount,

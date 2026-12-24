@@ -107,7 +107,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                               toolTip: itemDescription?(item))
                     }
                 },
-                accessibilityLabel: title
+                menuTitle: title
             ) { selection = $0 }
             .trainerPicker(.expanding, state: (popupItemLabel != nil || enabled) && hasOptions ? .interactive : .unavailable)
         } else {
@@ -252,7 +252,7 @@ package struct TrainerGroupedOptionPicker<Item: Identifiable>: View where Item.I
                               enabled: true, selected: item.id == selection, toolTip: itemDescription(item))
                     }
                 },
-                accessibilityLabel: pickerLabel
+                menuTitle: pickerLabel
             ) { selection = $0 }
             .trainerPicker(inline ? .rowAction : .expanding, state: enabled && !allItems.isEmpty ? .interactive : .unavailable)
         } else {

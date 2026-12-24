@@ -41,6 +41,42 @@ assert {"host", "referenceFixture"} <= set(TABLES), sorted(TABLES)
 # 1. Both languages have the same keys, no blank value and the same {0} arguments.
 verify_language_pair_parity(TABLES)
 
+# Shared chrome has one owner in both languages. Game-specific domain,
+# diagnostics and profile descriptions stay in their respective module tables.
+shared_glossary = {
+    "host.section.values": ("Values", "数值调整"),
+    "host.section.common": ("Common Controls", "常用功能"),
+    "host.section.management": ("Game Management", "游戏管理"),
+    "host.disclosure.expand": ("Expand", "展开"),
+    "host.disclosure.collapse": ("Collapse", "收起"),
+    "host.workbench.search": ("Search functions…", "搜索功能…"),
+    "host.workbench.searchEmpty": ("No matching functions.", "未找到匹配的功能。"),
+    "host.diagnostics.title": ("Run Diagnostics", "运行自检"),
+    "host.profile.title": ("Custom Profiles", "自定义配置"),
+    "host.hotkeys.decreaseGameSpeed": ("Decrease Game Speed", "降低游戏速度"),
+    "host.hotkeys.increaseGameSpeed": ("Increase Game Speed", "提高游戏速度"),
+    "host.saveEditor.title": ("Save Editor", "存档编辑器"),
+    "host.saveEditor.readSourcePicker": ("Read Source", "读取来源"),
+    "host.saveEditor.read": ("Read Source", "重新读取"),
+    "host.status.buildDetail": ("Build {0}", "构建 {0}"),
+    "host.status.buildDetailWithPID": ("Build {0} · PID {1}", "构建 {0} · PID {1}"),
+    "host.status.versionDetail": ("Version {0}", "版本 {0}"),
+    "host.status.versionDetailWithPID": ("Version {0} · PID {1}", "版本 {0} · PID {1}"),
+    "host.showInFinder": ("Show in Finder", "在 Finder 中显示"),
+}
+for key, (english, chinese) in shared_glossary.items():
+    assert TABLES["host"]["en"][key] == english and TABLES["host"]["zh-CN"][key] == chinese, key
+for english_path in sorted(ROOT.glob("Modules/*/frontend/Presentation/Localization/*.en.json")):
+    namespace, pair = load_json_localization_table(english_path)
+    verify_language_pair_parity({namespace: pair})
+    # These are standard Core labels, not game concepts or arbitrary repeated verbs.
+    for suffix in ("section.values", "section.runData", "section.common", "section.management", "section.expand",
+                   "section.collapse", "workbench.search", "workbench.searchEmpty", "search.placeholder", "search.empty",
+                   "manage.profiles", "manage.diagnostics", "diagnostics.title", "diagnostics.rerun", "diagnostics.export",
+                   "saveEditor.title", "manage.daily", "manage.settings", "manage.maintenance",
+                   "shortcut.decreaseGameSpeed", "shortcut.increaseGameSpeed"):
+        assert f"{namespace}.{suffix}" not in pair["en"], (namespace, suffix)
+
 # 2. {term:} placeholders belong strictly outside shared Core and reference tables.
 for namespace, tables in TABLES.items():
     for language, entries in tables.items():
@@ -119,6 +155,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-localization-roots-") as temporary:
         scan()
         require_missing(module / "frontend/Probe.swift", "referenceFixture.frontendMissing", 'let label = "{key}"')
         require_missing(module / "worker/Probe.swift", "referenceFixture.workerMissing", 'let label = "{key}"')
+        probe = module / "worker/Probe.swift"
+        for text in ("未经本地化的文案", "卡戎之井"):
+            probe.write_text(f'let label = "{text}"', encoding="utf-8")
+            try:
+                scan()
+            except AssertionError as error:
+                assert "hard-codes player text" in str(error), str(error)
+            else:
+                raise AssertionError("Worker CJK copy bypassed the localization guard")
+            finally:
+                probe.unlink()
         require_missing(declared, "referenceFixture.luaMissing", 'return "{key}"')
         (module / "legacy").mkdir()
         (module / "legacy/adapter.py").write_text('KEY = "referenceFixture.retiredAdapter"', encoding="utf-8")

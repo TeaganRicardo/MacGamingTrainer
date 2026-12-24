@@ -87,10 +87,9 @@ enum GatheringJourney {
         check(!Hades2StatePatch([:]).gatheringTargets.isPresent, "sparse envelope cleared observation")
         check(Hades2StatePatch(["gatheringTargets": ["flora": ["available": true, "scopeToken": ""]]]).gatheringTargets.value?[.flora] == nil, "invalid scope became actionable")
         check(Hades2StatePatch(["gatheringProbabilities": ["flora": 101]]).gatheringProbabilities.value == nil, "invalid probability decoded")
-        let title = localization.string(Hades2GatheringFamily.mining.titleKey)
         verifyPairedOccurrence(Hades2GatheringPanel(model: model), worker: worker, localization: localization,
-            fieldLabel: title + " " + localization.string("hades2.gathering.percent"),
-            generateLabel: title + " " + localization.string("hades2.gathering.generate"),
+            fieldLabel: "trainer.hades2.gathering.mining.field",
+            generateLabel: "trainer.hades2.gathering.mining.action",
             editCommand: "set_gathering_desired", generateCommand: "generate_gathering",
             idle: { !model.busy && model.canAcceptRuntimeAction })
         model.refreshFromHost()

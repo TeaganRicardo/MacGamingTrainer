@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import select
 import stat
 import subprocess
@@ -23,6 +24,28 @@ SESSION_ENVIRONMENT = "MGT_JSONL_SESSION_V1"
 INLINE_BYTES = 4096
 PROFILE_SCHEMA = 2
 PAYLOAD_NAME = re.compile(r"payload-[0-9a-f]{32}\.json")
+
+
+def worker_fixture_localization_files(root: Path, game_id: str | None = None) -> str:
+    """Declared source locale tables for disposable source-only Worker fixtures."""
+    manifests = [*root.glob("Modules/*/module.json"), *root.glob("ContractFixtures/*/module.json")]
+    files = []
+    for manifest in sorted(manifests):
+        raw = json.loads(manifest.read_text(encoding="utf-8"))
+        if game_id is not None and raw["id"] != game_id:
+            continue
+        for resource in raw["appResources"]:
+            if resource["destination"].endswith((".en.json", ".zh-CN.json")):
+                files.append(str((manifest.parent / resource["source"]).resolve()))
+    return json.dumps(files)
+
+
+def stage_worker_localizations(source_manifest: Path, fixture_directory: Path) -> None:
+    """Stage locale resources in a disposable synthetic module, never in the archive oracle."""
+    raw = json.loads(source_manifest.read_text(encoding="utf-8"))
+    for resource in raw["appResources"]:
+        if resource["destination"].endswith((".en.json", ".zh-CN.json")):
+            shutil.copyfile(source_manifest.parent / resource["source"], fixture_directory / resource["destination"])
 
 
 def decode_json(raw):

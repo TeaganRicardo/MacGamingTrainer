@@ -60,7 +60,7 @@ struct HadesDescriptionPopup: View {
         TrainerNestedPopupButton(
             title: selected?.label ?? TrainerPopupLabel(primary: placeholder),
             entries: entries,
-            accessibilityLabel: label,
+            menuTitle: label,
             accessibilityIdentifier: accessibilityIdentifier,
             toolTip: selected?.description ?? fallbackHelp
         ) { selection = $0 }

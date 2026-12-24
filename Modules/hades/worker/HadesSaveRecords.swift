@@ -18,13 +18,13 @@ struct HadesSaveRecords {
         var field: Key { self == .run ? "CaughtFish" : .text(Data(rawValue.utf8)) }
         var label: (zh: String, en: String) {
             switch self {
-            case .held: ("持有数量", "Held")
-            case .lifetime: ("累计钓获", "Lifetime catches")
-            case .run: ("本局钓获", "Caught this run")
-            case .completed: ("完成次数", "Completions")
-            case .failed: ("失败次数", "Failures")
-            case .lastCompleted: ("最近完成局次", "Last completed run")
-            case .lastFailed: ("最近失败局次", "Last failed run")
+            case .held: (BackendFiles.localizedText("hades.worker.saveRecords.held", "zh-CN"), BackendFiles.localizedText("hades.worker.saveRecords.held", "en"))
+            case .lifetime: (BackendFiles.localizedText("hades.worker.saveRecords.lifetime.catches", "zh-CN"), BackendFiles.localizedText("hades.worker.saveRecords.lifetime.catches", "en"))
+            case .run: (BackendFiles.localizedText("hades.worker.saveRecords.caught.this.run", "zh-CN"), BackendFiles.localizedText("hades.worker.saveRecords.caught.this.run", "en"))
+            case .completed: (BackendFiles.localizedText("hades.worker.saveRecords.completions", "zh-CN"), BackendFiles.localizedText("hades.worker.saveRecords.completions", "en"))
+            case .failed: (BackendFiles.localizedText("hades.worker.saveRecords.failures", "zh-CN"), BackendFiles.localizedText("hades.worker.saveRecords.failures", "en"))
+            case .lastCompleted: (BackendFiles.localizedText("hades.worker.saveRecords.last.completed.run", "zh-CN"), BackendFiles.localizedText("hades.worker.saveRecords.last.completed.run", "en"))
+            case .lastFailed: (BackendFiles.localizedText("hades.worker.saveRecords.last.failed.run", "zh-CN"), BackendFiles.localizedText("hades.worker.saveRecords.last.failed.run", "en"))
             }
         }
     }
@@ -84,7 +84,7 @@ struct HadesSaveRecords {
     func row(_ language: String) -> SaveObject {
         let zh = language == "zh-CN"
         let owner = (column.fish ? "fish:" : "objective:") + key
-        let group = column.fish ? (zh ? "垂钓记录" : "Fishing records") : (zh ? "目标记录" : "Objective records")
+        let group = column.fish ? (BackendFiles.localizedText("hades.worker.saveRecords.fishing.records", zh ? "zh-CN" : "en")) : (BackendFiles.localizedText("hades.worker.saveRecords.objective.records", zh ? "zh-CN" : "en"))
         return ["id": id, "domain": column == .held ? "resources" : "statistics",
                 "name": zh ? column.label.zh : column.label.en, "englishName": column.label.en,
                 "owner": titles[language]!, "ownerId": owner, "group": group, "groupId": owner,
@@ -95,7 +95,7 @@ struct HadesSaveRecords {
 
     var searchKeys: [HadesLuaValue] {
         [key, titles["zh-CN"]!, titles["en"]!, column.label.zh, column.label.en,
-         column.fish ? "垂钓记录 Fishing records" : "目标记录 Objective records"].map { .string(Data($0.utf8)) }
+         column.fish ? BackendFiles.localizedText("hades.worker.saveRecords.fishing.records", "zh-CN") + " " + BackendFiles.localizedText("hades.worker.saveRecords.fishing.records", "en") : BackendFiles.localizedText("hades.worker.saveRecords.objective.records", "zh-CN") + " " + BackendFiles.localizedText("hades.worker.saveRecords.objective.records", "en")].map { .string(Data($0.utf8)) }
     }
 
     static func change(_ id: String, _ value: HadesLuaValue) throws -> (path: [HadesCatalogKey], remove: Bool) {

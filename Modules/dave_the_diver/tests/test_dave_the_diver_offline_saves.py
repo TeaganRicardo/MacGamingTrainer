@@ -2,6 +2,7 @@
 """Run the synthetic Dave Save XCTest under the same process watchdog."""
 
 import os
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -43,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="dave-offline-") as scratch:
     # the fixture, not a SwiftPM parent that starts it later.
     result = launch_fixture(
         command, journey="dave_the_diver.offline_snapshot", budgets={"dave_the_diver.offline_snapshot": 20.0},
-        env=dict(os.environ, TMPDIR=str(folder)), capture_output=True, text=True,
+        env=dict(os.environ, TMPDIR=str(folder), MGT_WORKER_LOCALIZATION_FILES=json.dumps([str(p) for p in (MODULE / "frontend/Presentation/Localization").glob("*.json")])), capture_output=True, text=True,
     )
     print(result.stdout, end="")
     print(result.stderr, file=sys.stderr, end="")
