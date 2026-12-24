@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 extension BuildAssets {
@@ -54,3 +55,4 @@ extension BuildAssets {
         try PropertyListSerialization.data(fromPropertyList: data, format: .xml, options: 0).write(to: path)
     }
 }
+#endif

@@ -31,10 +31,10 @@ Rules are tagged by how they are enforced:
 
 ## 2. Architecture, Module Boundaries & Core Purity
 
-1. **Strict Module Import Graph (`Tools/product_support.py`)** `[CI-enforced]`
+1. **Strict Module Import Graph (`Tools/BuildSupport/Manifest.swift`)** `[CI-enforced]`
    - Game nouns, offsets, memory/Lua hooks, save codecs, and UI copy stay in the module (`Modules/<id>/frontend/`, `worker/`, `native/` and module-owned resources).
    - Core (`Sources/Core/**`, `Sources/Backend/**`) extracts shared mechanisms once two modules require them, and **Core never imports or names game-specific mechanics**.
-   - Core MUST NOT import any game Swift module, and game modules MUST NOT import each other (`Tools/product_support.py` validates the Swift dependency graph at build time).
+   - Core MUST NOT import any game Swift module, and game modules MUST NOT import each other (`Tools/BuildSupport/Manifest.swift` validates the Swift dependency graph at build time).
    - [`Sources/App.swift`](../../Sources/App.swift) sees only generated game bindings — adding a normal game module requires zero edits to Core or `Sources/App.swift`.
 
 2. **Typed Command Contract & Generated Swift Bindings (`commands.json`, `Tools/generate_module_commands.sh`)** `[CI-enforced]`
@@ -59,7 +59,7 @@ Rules are tagged by how they are enforced:
      - Manifest validation rejects an `id` outside `^[a-z][a-z0-9_]{0,63}$`.
      - [`Tools/module_inventory.py`](../../Tools/module_inventory.py) discovers each buildable `module.json` directly under `Modules/<id>/`, with a folder name matching the manifest `id`.
      - [`Tools/module_support.py`](../../Tools/module_support.py) validates `frontend.sourceDirectory` inside `Modules/<id>/` and requires an explicit `frontend.swiftModule`. Resource and entitlements source paths are module-relative. The Swift module name must be a valid, nonreserved Swift identifier distinct from `frontend.moduleType`.
-     - [`Tools/package_app.py`](../../Tools/package_app.py) stages each module manifest, declared data and resources. Compiled workers ship as App helpers, not as source files.
+     - [Native BuildSupport](../../Tools/BuildSupport/Staging.swift) stages each module manifest, declared data and resources. Compiled workers ship as App helpers, not as source files.
      - Each shipping module’s contract entry ([Hades](../../Modules/hades/tests/test_hades_module_contracts.py), [Hades II](../../Modules/hades2/tests/test_hades2_module_contracts.py), [Dead Cells](../../Modules/deadcells/tests/test_deadcells_module_contracts.py)) calls [the shared localization checks](../../tests/module_contract_helpers.py). Its English and Chinese tables must have the declared namespace, matching keys and matching placeholders. [The repository localization entry](../../tests/test_localization_completeness.py) covers Core and the Reference fixture.
      - [`tests/test_cross_game_isolation.py`](../../tests/test_cross_game_isolation.py) requires every `TrainerShortcutStorage` to take the manifest `id` (or `<ModuleType>.descriptor.id`) and bans `@AppStorage` in module frontends.
      - At runtime, `TrainerLocalizationStore.registerModulePresentation` refuses a `presentationKeyPrefix` that does not end in `.` or that overlaps `host.` or another module's prefix.
@@ -108,7 +108,7 @@ Rules are tagged by how they are enforced:
    - Follow §13. Declare `buildRequirements.swiftWorker: true` and the module’s `commands.json`. A shipping manifest has no Python adapter, backend source directory or Python Save provider. The Swift worker owns its Save provider.
    - Map every packaged file with `appResources.source` and `appResources.destination`. Sources are relative to the module, except that `@supportedBuild/` resolves within `supportedBuild.referenceDirectory`. Entitlements and native-library sources are module-relative as well. Each `buildRequirements.luaScripts` entry must match a declared **destination**, not a checkout path. For example, Hades maps `runtime/hades.lua` to `backend/runtime.lua`; Hades II maps the same module-relative source name to `backend/runtime/hades.lua`. Neither destination implies a Python package.
    - The App stages each manifest at `Contents/Resources/Modules/<id>/module.json` and the resources at their declared destinations. The packager reads each declared source from the checkout. The worker receives its staged manifest and resolves the packaged destination. No Python layout marker is needed.
-   - Use `python3 Tools/product_support.py <id>` to inspect the selection. `Tools/package_app.py stage-runtime` stages its manifest and declared resource destinations. In Git checkouts stage added and removed inputs before a local build.
+   - Use `bash Tools/BuildSupport/run.sh product-selection <id>` to inspect the selection. Native BuildSupport `stage-runtime` stages its manifest and declared resource destinations. In Git checkouts stage added and removed inputs before a local build.
 
 ---
 

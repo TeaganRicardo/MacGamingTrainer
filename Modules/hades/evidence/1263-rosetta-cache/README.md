@@ -1,12 +1,14 @@
 # Hades I fast Rosetta attach (#1263)
 
+> **Historical record:** This describes the retired Python/LLDB build at [the recorded checkout](https://github.com/TeaganRicardo/MacGamingTrainer/tree/01d781bf589d1fc9a7b8df81bb32231f38a47cf1), not the current Direct Swift Worker. The provisioning commands below refer to that checkout; the LLDB toolchain and sidecar are no longer part of the product build.
+
 Any build that includes a module with `lldbPython` bundles the local Apple Silicon debugger when installed. Hades I and Hades II both select it in the standard Connect button; the Hades II measurements are in [its evidence](../../../hades2/evidence/1238-bundled-lldb/README.md). No launcher, environment variable, or checkout path is used at runtime. The build reports whether it bundled LLDB 23.1.7 or used Xcode LLDB. The existing `MGT_HADES_LLDB_PYTHON` override remains available for debugger development.
 
 The debugger uses the normal LLDB attach API with Apple's installed Rosetta debugserver. The local cache patch indexes only a matching cache UUID; the attach-latency patch tries the known libdispatch symbol in its owning image before ordinary symbol resolution. The Hades I bundled worker also disables debugger script discovery. The transport, image loader, and game bootstrap are unchanged.
 
 ## Provision once on Apple Silicon
 
-The original local build targeted the owner's Mac. For a new build, target the product minimum instead. Use the upstream LLVM source archive and check its SHA-256 against the [release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.7) and [native input lock](../../../../Tools/native_lldb_sources.json). Prepare arm64 dependency prefixes under `$DEPS` named `llvm` (23.1.7), `lldb` (upstream license), `zstd` (1.6.0), `z3` (5.5.0), and `xz` (5.8.5). Use a compatible Python 3.15, CMake, Ninja, and SWIG 4.5.1 with its library path available. `$MGT_REPO`, `$LLVM_SOURCE`, and `$LLDB_BUILD` are absolute paths to the checkout, extracted source root, and a separate build directory.
+The original local build targeted the owner's Mac. For a new build, target the product minimum instead. Use the upstream LLVM source archive and check its SHA-256 against the [release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.7) and [native input lock](native_lldb_sources.json). Prepare arm64 dependency prefixes under `$DEPS` named `llvm` (23.1.7), `lldb` (upstream license), `zstd` (1.6.0), `z3` (5.5.0), and `xz` (5.8.5). Use a compatible Python 3.15, CMake, Ninja, and SWIG 4.5.1 with its library path available. `$MGT_REPO`, `$LLVM_SOURCE`, and `$LLDB_BUILD` are absolute paths to the checkout, extracted source root, and a separate build directory.
 
 Before building **any** dependency, open a dedicated Apple Silicon shell with CMake 3.21 or later. Set the following for this shell only:
 

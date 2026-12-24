@@ -1,5 +1,7 @@
 # Hades II on the bundled LLDB (#1238)
 
+> **Historical record:** This evidence describes the retired bundled LLDB worker. The current Hades II product uses the Swift Direct Worker; the measurements below are retained as recorded.
+
 When a build bundles the locally provisioned LLDB 23.1.7 ([provisioning](../../../hades/evidence/1263-rosetta-cache/README.md)), the Hades II worker runs on the App's Python with that binding and the active Xcode's debugserver. Builds without it keep the Xcode Python worker. The LLDB settings and the speculative prewarm are the same on both routes.
 
 ## Fixture measurements (2026-12-10)

@@ -26,7 +26,7 @@ Native chance forcing is scoped to the requested operation. The UI lists eligibl
 
 ## One-shot ownership and recovery
 
-World Actions commands are explicit one-shots. The adapter and debugger worker validate the Hero target separately from a runtime room token, exact physical exit token and request ID. The resident owns acknowledged per-door leases and one run-scoped named-occurrence lease. No world-action intent enters preferences, profiles or connect-time replay.
+World Actions commands are explicit one-shots. The Swift Worker and resident validate the Hero target separately from a runtime room token, exact physical exit token and request ID. The resident owns acknowledged per-door leases and one run-scoped named-occurrence lease. No world-action intent enters preferences, profiles or connect-time replay.
 
 The two ordinary Hades I rows use the same Core-owned picker/action presentation as Hades II: Modify Exit selects a concrete offered exit and an eligible reward/category; Named Encounter selects an available NPC/special strategy. Both controls use an Apply button whose pressed appearance is reconciled from authoritative resident observation. Selecting another exit does not transfer an existing lease; offline controls remain visible but unavailable.
 

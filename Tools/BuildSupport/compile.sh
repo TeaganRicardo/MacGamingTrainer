@@ -6,6 +6,11 @@ if [[ $# -ne 1 ]]; then
     exit 2
 fi
 source_dir="$(cd "$(dirname "$0")" && pwd)"
-SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-export SDKROOT
-exec xcrun swiftc -module-name MGTBuildTool "$source_dir"/*.swift -o "$1"
+if [[ "$(uname -s)" == Darwin ]]; then
+    SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+    export SDKROOT
+    compiler=(xcrun swiftc)
+else
+    compiler=(swiftc -I "$source_dir/LinuxDigest")
+fi
+exec "${compiler[@]}" -module-name MGTBuildTool "$source_dir"/*.swift -o "$1"

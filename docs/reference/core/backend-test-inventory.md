@@ -1,9 +1,14 @@
 # Backend test dependencies before the Hades switch
 
-Inventory for #1526 under #1525, at `f0d98b09573ea218ac5c67546fc6c29582ff373d`.
-A Swift test can still require the old Python implementation before its first
-assertion. Start with Hades and its shared helpers, not a rewrite of the Python
-test drivers. No test or product selection changes here.
+**Historical inventory.** This records #1526 under #1525 at
+`f0d98b09573ea218ac5c67546fc6c29582ff373d` and subsequent pinned migration
+checkpoints. The old Python product backend was physically removed by
+[#1944](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1944).
+The counts, old dependencies, issue states and acceptance instructions below
+describe their recorded revisions, not current work or current test discovery.
+Current gaps for the three predecessor modules belong to their module trackers
+(#2078, #2079, #2080);
+CI occupancy remains tracked under #1770.
 
 ## Phase 5.3 closeout (#1729)
 
@@ -65,11 +70,10 @@ Swift Save-only worker with a separately authored SGB1 input and reader.
 
 [#1727](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1727) closed
 the shipping layout. [#1728](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1728)
-tracks remaining callers and physical source deletion.
+tracked remaining callers and physical source deletion and is now closed.
 [#1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) closed for
 its historical measurement. The [December checkpoint](../../development/worker-loop.md#december-19-checkpoint-before-source-deletion)
-is a pre-deletion comparator; final timings and representative post-cleanup
-shard weights still follow #1728.
+is a pre-deletion comparator, not a current build or CI timing baseline.
 
 ### Predecessor trackers
 
@@ -89,9 +93,12 @@ recorded reclosure of #1503; #1513's closing event has no linked commit;
 These dispositions do not certify product release coverage.
 [#1238](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1238)
 and [#1647](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1647) are
-separate open scopes, not #1729 predecessor checkboxes.
+separate scopes (now closed), not #1729 predecessor checkboxes.
 
-### Remaining acceptance for the three open trackers
+### Remaining acceptance at the December 19 checkpoint
+
+The three trackers listed here have since closed. Their recorded gaps remain
+historical evidence, not proof that every outstanding real-game check ran.
 
 - **Hades I (#1499):** [relocated Save reads, offline co-load and versioned rollback](../../../Modules/hades/evidence/direct-runtime.md#after-the-hades-i-cutover-1499)
   and the [24-pair offline Worker timing](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1499#issuecomment-7727803315)
@@ -105,16 +112,16 @@ separate open scopes, not #1729 predecessor checkboxes.
   and [packaged historical rollback](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1669)
   are distinct from matched release journeys and optimized before/after measurements.
   The [reopened release gate](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1509#issuecomment-7735090867)
-  still requires signed-selection qualification on a separate Mac without full
-  Xcode and does not inherit the Hades I waiver.
+  required signed-selection qualification on a separate Mac without full
+  Xcode at that checkpoint and did not inherit the Hades I waiver.
 - **Dead Cells (#1530):** [Post-deletion disposition](#dead-cells-post-deletion-disposition-1530)
   maps the remaining lifecycle comparisons to their independent test cases.
   The earlier file counts below describe their pinned revisions, not current imports.
 
-Keep [#1729](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729) and
-[#1718](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1718) open until
-physical deletion, final measurement and the relevant acceptance are reconciled.
-The rest of this inventory describes its named historical revisions.
+At that checkpoint, [#1729](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1729)
+and [#1718](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1718) remained
+open for physical deletion, final measurement and acceptance. Both have since
+closed. The rest of this inventory describes its named historical revisions.
 
 ## Snapshot
 

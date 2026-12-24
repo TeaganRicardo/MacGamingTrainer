@@ -35,9 +35,9 @@ final class DevelopmentWorker {
         let checkout = URL(fileURLWithPath: path, isDirectory: true)
         let candidate = try DevelopmentWorker()
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.currentDirectoryURL = checkout
-        process.arguments = ["python3", "-B", "Tools/build_swift_worker.py", gameID,
+        process.arguments = [checkout.appendingPathComponent("Tools/build_swift_worker.sh").path, gameID,
                              "--development", "--snapshot-runtime", "--output", candidate.executable.path]
         let status: Int32 = try await withCheckedThrowingContinuation { continuation in
             process.terminationHandler = { task in continuation.resume(returning: task.terminationStatus) }

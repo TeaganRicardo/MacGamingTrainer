@@ -13,7 +13,7 @@ Build the Swift Reference worker in a disposable project and run the CLI against
 ```sh
 scratch=$(mktemp -d)
 PYTHONPATH=tests python3 -B -c 'from reference_module_project import create_swift_project; from pathlib import Path; import sys; create_swift_project(Path(sys.argv[1]))' "$scratch/project"
-python3 "$scratch/project/Tools/build_swift_worker.py" reference_fixture --output "$scratch/reference-worker"
+bash "$scratch/project/Tools/build_swift_worker.sh" reference_fixture --output "$scratch/reference-worker"
 python3 Tools/run_backend.py --implementation swift --worker "$scratch/reference-worker" --scenario reference-smoke
 python3 Tools/run_backend.py --implementation swift --worker "$scratch/reference-worker" --scenario reference-save
 python3 tests/headless_backend_fixture.py "$scratch/reference-worker"
@@ -28,14 +28,14 @@ Installed offline replay cases select their own worker: use `--scenario NAME` al
 
 ## A module example (macOS)
 
-In a full checkout, the standard worker command builds its SwiftPM product and
+In a full checkout, the native standalone worker command builds its SwiftPM product and
 reuses the SwiftPM build directory. Module-only exports like the Reference
 project above still compile directly; `--direct` selects that compiler path in
 a full checkout too. `--development` remains the per-checkout incremental workflow.
 
 ```sh
 scratch=$(mktemp -d)
-python3 Tools/build_swift_worker.py deadcells --output "$scratch/worker"
+bash Tools/build_swift_worker.sh deadcells --output "$scratch/worker"
 python3 Tools/run_backend.py --module deadcells --implementation swift --worker "$scratch/worker" \
   --request '{"command":"set_desired","params":{"feature":"gameSpeed","value":1.5}}'
 ```
@@ -101,12 +101,8 @@ expected and observed values. Expected refusals count as a match, not a CLI erro
   The [Linux Core recovery test](../../tests/test_reference_recovery_replay.py)
   added in [#1870](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1870)
   runs the same replay and checks the persisted journal and target file bytes.
-- The Hades II replay still uses the retained Python router and adapter
-  against the shipped resident in a local Lua pipe. It is a test-only
-  [migration holdout](../reference/core/backend-test-inventory.md#phase-53-closeout-1729),
-  not a second product worker. Synthetic engine changes drive the Crossroads, first room,
-  boon picker, Trait Tray, death, slot change and exit. The fixture records
-  the tray close and the single edit in order. No runtime discovery, game,
-  installed text, existing saves or captured Host replies are used.
+The former Hades II Python replay was retired with the legacy backend. Its
+[migration history](../reference/core/backend-test-inventory.md#phase-53-closeout-1729)
+is separate from the current Reference recovery scenario.
 
-Neither scenario exercises the native transport, App rendering or a real game.
+This scenario does not exercise the native transport, App rendering or a real game.

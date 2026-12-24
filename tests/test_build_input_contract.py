@@ -618,7 +618,232 @@ def test_command_codegen_without_legacy_backend() -> None:
         assert missing.returncode == 2 and "commands.json" in missing.stderr, missing
 
 
+def test_native_direct_inputs_and_worker_routes():
+    """Exercise the production portable planning and direct Worker handlers.
+
+    Retain the independent Python planning/command renderer as the oracle. This
+    needs one small native compiler bootstrap, not a macOS application build.
+    """
+    with TemporaryDirectory(prefix="mgt-native-direct-") as temporary:
+        work = Path(temporary).resolve()
+        native = work / "native-direct"
+        subprocess.run(["bash", ROOT / "Tools/BuildSupport/compile.sh", native], check=True, timeout=180)
+        # Catch interpreter routing through PATH on Linux. The opt-in macOS
+        # acceptance script additionally denies absolute interpreter execution.
+        deny = work / "deny-python"
+        deny.mkdir()
+        for name in ("python", "python3", f"python{sys.version_info.major}.{sys.version_info.minor}"):
+            tool_path = deny / name
+            tool_path.write_text('#!/bin/sh\nprintf denied > "$PYTHON_DENIAL_RECEIPT"\nexit 97\n')
+            tool_path.chmod(0o755)
+        denial = work / "python-denied"
+        native_env = dict(os.environ, PATH=str(deny) + os.pathsep + os.environ["PATH"],
+                          PYTHON_DENIAL_RECEIPT=str(denial))
+        control = subprocess.run(["python3", "-c", "print('unexpected')"], env=native_env, capture_output=True)
+        assert control.returncode == 97 and denial.read_text() == "denied"
+        denial.unlink()
+
+        def call(root, *args, success=True, extra_env=None):
+            result = subprocess.run([native, *args], cwd=root, capture_output=True, text=True,
+                                    env={**native_env, "MGT_BUILD_ROOT": str(root), **(extra_env or {})}, timeout=120)
+            assert not denial.exists(), "native entry point attempted to execute Python"
+            assert (result.returncode == 0) == success, result.stderr + result.stdout
+            return result.stdout
+
+        def oracle(root, tool_name, *args):
+            return subprocess.check_output([sys.executable, "-B", root / "Tools" / tool_name, *args],
+                                           cwd=root, text=True, timeout=90)
+
+        def plan(root, selection, path, *options):
+            actual = call(root, "product-selection", selection, *options)
+            expected = oracle(root, "product_support.py", selection, *options)
+            actual_json, expected_json = json.loads(actual), json.loads(expected)
+            assert actual_json == expected_json, (selection, actual_json, expected_json)
+            path.write_text(actual)
+            return actual_json
+
+        def files(folder):
+            return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*.swift")}
+
+        def lists(folder, generated):
+            return {p.name: [str(Path(line).relative_to(generated)) if Path(line).is_relative_to(generated) else line
+                            for line in p.read_text().splitlines()] for p in folder.glob("*.txt")}
+
+        exported = work / "module-only export"
+        reference = create_swift_project(exported)
+        assert not (exported / "Package.swift").exists() and not (exported / "app.json").exists()
+        games = json.loads((ROOT / "app.json").read_text())["modules"]
+        cases = [(ROOT, selection, ()) for selection in ("all", *games, ":core", ",".join(reversed(games)))]
+        cases += [(ROOT, "all", ("--swift-worker", games[0])), (exported, MODULE_ID, ())]
+        for index, (root, selection, options) in enumerate(cases):
+            case = work / str(index)
+            case.mkdir()
+            manifest = case / "plan.json"
+            selected = plan(root, selection, manifest, *options)
+            old_gen, old_lists = case / "old-generated", case / "old-lists"
+            generated, source_lists = case / "generated", case / "source-lists"
+            oracle(root, "generate_game_binding.py", ",".join(selected["moduleIDs"]), "--module-sources", old_gen)
+            expected = oracle(root, "package_app.py", "prepare-swift-inputs", manifest, root, old_gen, old_lists)
+            actual = call(root, "prepare-swift-inputs", manifest, root, generated, source_lists)
+            assert actual == expected, (selection, actual, expected)
+            assert files(generated) == files(old_gen), selection
+            assert lists(source_lists, generated) == lists(old_lists, old_gen), selection
+            if selection == ":core":
+                assert set(files(generated)) == {Path("TrainerApp/TrainerGameCatalog.generated.swift")}
+                assert set(source_lists.iterdir()) == {source_lists / "TrainerApp.txt", source_lists / "TrainerCore.txt"}
+            if options:
+                assert selected["swiftWorkerIDs"] == games
+
+        for selection in (":core", games[0]):
+            call(ROOT, "product-selection", selection, "--swift-worker", games[1], success=False)
+        # Index discovery is real, even on an exported module later put under Git.
+        frontend = reference / "frontend"
+        indexed = frontend / "IndexedFixture.swift"
+        indexed.write_text("let indexedFixture = 1\n")
+        index_project(exported)
+        indexed.write_text("let indexedFixture = 2\n")
+        untracked = frontend / "UntrackedFixture.swift"
+        untracked.write_text("this must never be a compiler input\n")
+        manifest = work / "indexed-plan.json"
+        selected = plan(exported, MODULE_ID, manifest)
+
+        def indexed_plan(name, *, success=True):
+            case = work / name
+            return call(exported, "prepare-swift-inputs", manifest, exported, case / "generated", case / "lists", success=success)
+
+        indexed_plan("indexed")
+        game_list = (work / "indexed/lists/ReferenceFixture.txt").read_text().splitlines()
+        assert str(indexed) in game_list and str(untracked) not in game_list
+        indexed.unlink()
+        indexed.mkdir()
+        indexed_plan("missing-indexed-file", success=False)
+        indexed.rmdir()
+        indexed.write_text("let indexedFixture = 2\n")
+        outside = work / "Outside.swift"
+        outside.write_text("outside\n")
+        escape = frontend / "Escape.swift"
+        escape.symlink_to(outside)
+        subprocess.run(["git", "-C", exported, "add", str(escape.relative_to(exported))], check=True)
+        indexed_plan("escaping-file", success=False)
+        subprocess.run(["git", "-C", exported, "rm", "--cached", str(escape.relative_to(exported))], check=True, stdout=subprocess.DEVNULL)
+        escape.unlink()
+        layout = selected["frontend"]["swift"]["modules"]
+        layout[-1]["dependencies"].append("NotYetBuilt")
+        manifest.write_text(json.dumps(selected))
+        indexed_plan("incorrect-order", success=False)
+
+        # A real direct-worker CLI invocation uses an isolated fake compiler to
+        # preserve flags/override rules without compiling unrelated game workers.
+        compiler = work / "explicit-swiftc"
+        capture = work / "capture"
+        capture.mkdir()
+        compiler.write_text('''#!/bin/sh
+printf '%s\\n' "$@" > "$CAPTURE/args"
+for arg do
+    case "$arg" in
+        */WorkerBinding.swift) cp "$arg" "$CAPTURE/binding.swift";;
+        */OverrideProbe.swift) cp "$arg" "$CAPTURE/override.swift";;
+    esac
+done
+if [ "${COMPILER_RESULT:-0}" != 0 ]; then exit "$COMPILER_RESULT"; fi
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = -o ]; then shift; printf compiled > "$1"; fi
+    shift
+done
+''')
+        compiler.chmod(0o755)
+        probe = reference / "worker/OverrideProbe.swift"
+        probe.write_text("let overrideProbe = 1\n")
+        subprocess.run(["git", "-C", exported, "add", str(probe.relative_to(exported))], check=True)
+        replacement = work / "replacement.swift"
+        replacement.write_text("let overrideProbe = 2\n")
+        output = work / "worker"
+
+        def worker(*args, success=True, fail=False):
+            (capture / "args").unlink(missing_ok=True)
+            call(exported, "build-swift-worker", exported, MODULE_ID, output, "--compiler", compiler, *args,
+                 success=success, extra_env={"CAPTURE": str(capture), "COMPILER_RESULT": "23" if fail else "0"})
+            return (capture / "args").read_text().splitlines() if (capture / "args").exists() else []
+
+        release = worker()
+        for flag in ("-O", "-whole-module-optimization", "-package-name", "MacGamingTrainer", "-parse-as-library", "-module-name", "MGTWorker"):
+            assert flag in release, release
+        assert output.read_bytes() == b"compiled"
+        # Old direct route is an independent source-list and binding oracle.
+        receipt = subprocess.check_output([sys.executable, "-B", "-c", '''import json
+from pathlib import Path
+import sys
+sys.path.insert(0, 'Tools')
+from swift_worker_sources import shared_worker_sources, worker_binding
+from build_inputs import runtime_source_files
+from module_support import ROOT, load_manifest
+from generate_module_commands import render_commands
+m=load_manifest('reference_fixture')
+files=shared_worker_sources()+[p for p in runtime_source_files(ROOT, ROOT/m.module_directory/'worker') if p.suffix=='.swift']
+print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.runtime, m.command_contract.enum_name, render_commands(m.id, worker=True))}))
+'''], cwd=exported, text=True)
+        expected_worker = json.loads(receipt)
+        assert [arg for arg in release if arg.endswith(".swift") and not arg.endswith("/WorkerBinding.swift")] == expected_worker["sources"]
+        # Public metadata JSON may be serialized in a different key order; the
+        # command declarations and remaining WorkerConfiguration are exact.
+        def split_binding(text):
+            prefix, _, tail = text.partition("    static let gameJSON = ")
+            metadata, _, suffix = tail.partition("\n")
+            return prefix, json.loads(json.loads(metadata)), suffix
+
+        assert split_binding((capture / "binding.swift").read_text()) == split_binding(expected_worker["binding"])
+        debug = worker("--debug")
+        assert "-O" not in debug and debug[debug.index("-num-threads") + 1] == "4"
+        checked = worker("--target", "arm64-apple-macosx26.0", "--typecheck", "--source-override", probe.name, replacement)
+        assert "-typecheck" in checked and "-o" not in checked and "-target" in checked and "arm64-apple-macosx26.0" in checked
+        assert (capture / "override.swift").read_bytes() == replacement.read_bytes()
+        assert probe.read_text() == "let overrideProbe = 1\n" and output.read_bytes() == b"compiled"
+        assert not worker("--source-override", "Absent.swift", replacement, success=False)
+        duplicate = probe.parent / "Nested" / probe.name
+        duplicate.parent.mkdir()
+        duplicate.write_text("let anotherProbe = 3\n")
+        subprocess.run(["git", "-C", exported, "add", str(duplicate.relative_to(exported))], check=True)
+        assert not worker("--source-override", probe.name, replacement, success=False)
+        worker(success=False, fail=True)
+        assert output.read_bytes() == b"compiled"
+
+        # The product route must assemble selected Worker helpers, but a
+        # typecheck invocation must neither link nor stage any helper.
+        product_plan = work / "reference-plan.json"
+        plan(exported, MODULE_ID, product_plan)
+        contents = work / "Reference.app/Contents"
+        env = {"CAPTURE": str(capture)}
+        call(exported, "build-swift-workers", product_plan, contents, compiler, "--typecheck", extra_env=env)
+        assert not contents.exists() and "-typecheck" in (capture / "args").read_text().splitlines()
+        call(exported, "build-swift-workers", product_plan, contents, compiler, extra_env=env)
+        helper = contents / "Helpers" / f"{MODULE_ID}-worker"
+        assert helper.read_bytes() == b"compiled" and os.access(helper, os.X_OK)
+        assert set(helper.parent.iterdir()) == {helper}
+        core_plan = work / "core-plan.json"
+        plan(ROOT, ":core", core_plan)
+        (capture / "args").unlink()
+        call(ROOT, "build-swift-workers", core_plan, work / "core-contents", compiler, extra_env=env)
+        assert not (capture / "args").exists() and not (work / "core-contents").exists()
+
+        # Build the real Reference worker through the same native direct route,
+        # with no app.json or SwiftPM package. The fixture never targets a game.
+        subprocess.run(["git", "-C", exported, "rm", "-f", str(probe.relative_to(exported)),
+                        str(duplicate.relative_to(exported))], check=True, stdout=subprocess.DEVNULL)
+        real = work / "reference-direct-worker"
+        call(exported, "build-swift-worker", exported, MODULE_ID, real, "--debug")
+        from portable_worker_fixture import worker_exchange
+        hello, connected, updated, status = worker_exchange(real, reference / "module.json", work / "home", [
+            {"id": "hello", "command": "hello"}, {"id": "connect", "command": "connect"},
+            {"id": "edit", "command": "set_gold", "params": {"value": 47}}, {"id": "status", "command": "status"},
+        ])
+        assert all(reply["ok"] is True for reply in (hello, connected, updated, status))
+        assert hello["gameID"] == MODULE_ID and hello["protocolVersion"] == 6 and hello["moduleProtocolVersion"] == 1
+        assert updated["result"]["gold"] == status["result"]["gold"] == 47
+        print("native_direct_mode_acceptance_ok")
+
+
 if __name__ == "__main__":
+    test_native_direct_inputs_and_worker_routes()
     test_swiftpm_selected_products()
     test_mounted_core_save_group_is_private_and_complete()
     test_linked_host_modules()

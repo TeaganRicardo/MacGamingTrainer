@@ -2,7 +2,31 @@
 
 [Tracking issue #1393](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1393) · [migration #1360](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1360)
 
-**Historical #1393 result:** the Reference module fit the local edit and offline case targets at the measured revision. The hosted Core job took longer with the extra coverage. This is not a post-cleanup baseline or a CI deadline. See the [cleanup status and hosted receipts](../reference/core/backend-test-inventory.md#phase-53-closeout-1729) for the current layout.
+**Historical #1393 result:** the Reference module fit the local edit and offline case targets at the measured revision. The hosted Core job took longer with the extra coverage. This is not a post-cleanup baseline or a CI deadline. See the [migration inventory and hosted receipts](../reference/core/backend-test-inventory.md#phase-53-closeout-1729) for the historical cleanup evidence and [the repository guide](../../README.md#repository-guide) for the current layout.
+
+## Current native build entries (#2132)
+
+From a source checkout:
+
+```sh
+bash Tools/build_swift_worker.sh <id> --output /tmp/worker
+bash Tools/build_swift_worker.sh <id> --direct --output /tmp/direct-worker
+bash Tools/build_swift_worker.sh <id> --typecheck --output /tmp/unused
+bash Tools/build_swift_worker.sh <id> --development --output /tmp/dev-worker
+```
+
+The standalone command selects SwiftPM by default in a full checkout, the direct compiler for module-only exports or explicit direct/typecheck/compiler flags, and the incremental compiler for `--development`. These are separate compilation routes over shared native manifests and binding generation. Development builds publish per-module objects under `.build/swift-worker/<id>`; a stable output can skip both compilation and linking. `--clean` resets Worker objects, while the shared BuildSupport executable is content- and toolchain-keyed under `.build/build-support-tool`. Its cached bootstrap also serves `build.sh`.
+
+On macOS, build the opt-in Host with `./build.sh --development-worker <id>`. Start its executable with `MGT_DEVELOPMENT_CHECKOUT` pointing to the absolute checkout. **Rebuild Selected Worker** uses the same standalone native command with `--snapshot-runtime`, generating a private executable and manifest/resources for each candidate rather than overwriting the current or rollback artifact. The menu is absent from the ordinary Host.
+
+No App or Worker build invokes Python. The legacy incremental builder was removed. The remaining Python tools are intentionally outside the supported build entry points:
+
+- Independent direct source/manifest/binding and archive oracles (`build_inputs.py`, `product_support.py`, `generate_game_binding.py`, `package_app.py`, `verify_module_build.py`, and their helper modules).
+- Test-specific compiler instrumentation and parity (`build_swift_worker.py`, `swift_worker_sources.py`); `swiftpm_worker_build.py` is a thin adapter to the native FixtureWorkerCLI.
+- Offline scenario/measurement drivers, supported-build metadata maintenance, and the CI/contract test suite.
+
+Run the opt-in restart/rollback fixture with `python3 tests/dev/check_development_worker_restart.py`. It starts the actual DevelopmentWorker/Host session against disposable Reference workers, including the independent peer and runtime snapshot; the Worker build subprocesses run with Python command execution denied. This is not an additional routine CI entry.
+
 
 ## December 19 checkpoint (before source deletion)
 
@@ -48,10 +72,10 @@ superseded #1770’s local Mac routing: routine CI is GitHub-hosted only.
 See the [December 20 occupancy ledger](ci-occupancy-ledger-2026-12-20.md) for
 assigned runner time, matched full routes and queue time.
 
-The final #1729 baseline needs the same clean, no-change, module-edit,
-shared-edit and ready-worker workloads on one post-#1728 revision. Compare
-successful equivalent shards separately; queue time, skipped jobs and
-cancelled attempts are not successful test durations.
+The December 19 measurement plan called for the same clean, no-change,
+module-edit, shared-edit and ready-worker workloads on one post-#1728 revision.
+#1729 and #1728 have since closed. Keep successful equivalent shards separate;
+queue time, skipped jobs and cancelled attempts are not successful test durations.
 
 ## Product archive comparison (#1744)
 
@@ -131,8 +155,9 @@ requires the SwiftPM build phase and strictly verifies fresh extractions with a
 Worker hello/exit check for the unified App and every planned diagnostic. A
 `build.sh` pull request plans all four diagnostics with the unified App.
 [Issue #1744](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1744)
-remains open for remaining custom compiler/test paths. This comparison does
-not establish CI time savings.
+has closed. The remaining duplicate development-build paths are tracked in
+[#2132](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2132).
+This comparison does not establish CI time savings.
 
 ## Reproduce the offline run
 

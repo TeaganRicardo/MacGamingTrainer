@@ -1,33 +1,6 @@
 import CoreFoundation
 import Foundation
 
-let percentMeanings: Set<String> = ["relativeScale", "cappedScale", "coefficientOverride", "absoluteProbability", "addedPoints"]
-
-func hostNumericLines(_ control: [String: Any]) throws -> [String] {
-    guard let numeric = control["numeric"] as? [String: Any], let meaning = numeric["meaning"] as? String,
-          percentMeanings.contains(meaning), let bounds = control["bounds"] as? [Any] else { return [] }
-    let unit = try text(numeric["unit"], "unit")
-    let basis = try text(numeric["basis"], "basis")
-    func decimal(_ raw: Any?) throws -> ExactNumericDecimal {
-        try ExactNumericDecimal(literal(number(raw, "numeric display value")))
-    }
-    func endpoint(_ raw: Any?) throws -> String {
-        let value = try decimal(raw)
-        return (unit == "factor" ? value.scaledFactor : value).swiftLiteral
-    }
-    let lower = try endpoint(bounds[0])
-    let upper = try endpoint(bounds[1])
-    let step = try numeric["step"] is NSNull ? "" : ", step: " + decimal(numeric["step"]).swiftLiteral
-    let reset = try numeric["clear"] as? String == "neutral" ? ", reset: " + decimal(numeric["neutral"]).swiftLiteral : ""
-    let toggle = (numeric["toggleId"] as? String).map { ", toggleID: \(quote($0))" } ?? ""
-    return [
-        "        static let percentField = TrainerPercentField(",
-        "            .\(meaning), encodedAs: .\(unit), basis: \(quote(basis)),",
-        "            percent: \(lower) ... \(upper)\(step)\(reset),",
-        "            binding: .init(valueID: id\(toggle)))",
-    ]
-}
-
 enum NumericGate {
     private static let components: Set<String> = [
         "TrainerPercentField", "TrainerNumberField", "TrainerTimeWarpRow", "TrainerMappedSlider",

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,132 @@ WORKER = Path("Modules") / GAME / "worker"
 PRODUCT = f"{GAME}-worker"
 PACKAGE = (ROOT / "tests/fixtures/worker_cache/Package.swift").read_text(encoding="utf-8")
 HARNESS = (ROOT / "tests/fixtures/worker_cache/main.swift").read_text(encoding="utf-8")
+
+
+class BuildSupportBootstrapTests(unittest.TestCase):
+    def test_native_tool_reuses_content_keyed_bootstrap(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            support = root / "Tools/BuildSupport"
+            support.mkdir(parents=True)
+            for name in ("run.sh", "compile.sh"):
+                shutil.copy2(ROOT / "Tools/BuildSupport" / name, support / name)
+            if sys.platform == "linux":
+                shutil.copytree(ROOT / "Tools/BuildSupport/LinuxDigest", support / "LinuxDigest")
+            shared = root / "Tools/Shared.swift"
+            shared.write_text('let value = "first"\n')
+            (support / "Shared.swift").symlink_to(shared)
+            (support / "main.swift").write_text("print(value)\n")
+            invocation = ["bash", str(support / "run.sh")]
+
+            def tool_path():
+                return Path(subprocess.check_output([*invocation, "--tool-path"], text=True).strip())
+
+            first = tool_path()
+            first_stat = first.stat()
+            self.assertEqual(subprocess.check_output(invocation, text=True).strip(), "first")
+            self.assertEqual(tool_path(), first)
+            self.assertEqual(first.stat().st_ino, first_stat.st_ino)
+            self.assertEqual(first.stat().st_mtime_ns, first_stat.st_mtime_ns)
+
+            shared_stat = shared.stat()
+            shared.write_text('let value = "other"\n')
+            os.utime(shared, ns=(shared_stat.st_atime_ns, shared_stat.st_mtime_ns))
+            other = tool_path()
+            self.assertNotEqual(other, first)
+            self.assertEqual(subprocess.check_output(invocation, text=True).strip(), "other")
+
+            shared.write_text("#error(\"bootstrap compile failed\")\n")
+            failed = subprocess.run(invocation, text=True, capture_output=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("bootstrap compile failed", failed.stderr)
+            self.assertEqual(failed.stdout, "")
+            self.assertEqual(subprocess.check_output([first], text=True).strip(), "first")
+            self.assertEqual(subprocess.check_output([other], text=True).strip(), "other")
+
+            shared.write_text('let value = "first"\n')
+            self.assertEqual(tool_path(), first)
+            self.assertEqual(first.stat().st_ino, first_stat.st_ino)
+
+            # A real compiler sees the snapshot even if the original source
+            # briefly changes and is restored before the final fingerprint.
+            compile_script = support / "compile.sh"
+            compile_script.write_text(
+                compile_script.read_text().replace(
+                    "exec ",
+                    'cp "$MGT_LIVE_SOURCE" "$MGT_LIVE_SOURCE.saved"\n'
+                    'trap \'mv "$MGT_LIVE_SOURCE.saved" "$MGT_LIVE_SOURCE"\' EXIT\n'
+                    'printf \'let value = "transient"\\n\' > "$MGT_LIVE_SOURCE"\n',
+                )
+            )
+            with mock.patch.dict(os.environ, {"MGT_LIVE_SOURCE": str(shared)}):
+                snapshotted = tool_path()
+                self.assertEqual(subprocess.check_output(invocation, text=True).strip(), "first")
+            self.assertNotEqual(snapshotted, first)
+            self.assertEqual(shared.read_text(), 'let value = "first"\n')
+
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux bootstrap C-module isolation")
+    def test_native_tool_snapshot_does_not_duplicate_worker_include_modules(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            support = root / "Tools/BuildSupport"
+            support.mkdir(parents=True)
+            for name in ("run.sh", "compile.sh"):
+                shutil.copy2(ROOT / "Tools/BuildSupport" / name, support / name)
+            shutil.copytree(ROOT / "Tools/BuildSupport/LinuxDigest", support / "LinuxDigest")
+            shutil.copytree(ROOT / "Native/LinuxWorker", root / "Native/LinuxWorker")
+            header = support / "LinuxDigest/LinuxDigest.h"
+            original = header.read_text()
+            header.write_text(original + "#define MGT_DIGEST_PROBE 1\n")
+            (support / "main.swift").write_text(
+                "import MGTBuildSupportLinuxDigest\nprint(EVP_sha256() != nil, MGT_DIGEST_PROBE)\n"
+            )
+            # A Worker include path must not expose a second copy of its
+            # modulemap while compiling the snapshotted build-tool sources.
+            with mock.patch.dict(os.environ, CPATH=str(root / "Native")):
+                invocation = ["bash", str(support / "run.sh")]
+                self.assertEqual(subprocess.check_output(invocation, text=True).strip(), "true 1")
+                self.assertEqual(subprocess.check_output(invocation, text=True).strip(), "true 1")
+                stamp = header.stat()
+                header.write_text(original + "#define MGT_DIGEST_PROBE 2\n")
+                os.utime(header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                self.assertEqual(subprocess.check_output(invocation, text=True).strip(), "true 2")
+
+
+class NativeWorkerRouteTests(unittest.TestCase):
+    def test_standalone_dispatcher_preserves_distinct_routes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            tools = root / "Tools"
+            support = tools / "BuildSupport"
+            support.mkdir(parents=True)
+            shutil.copy2(ROOT / "Tools/build_swift_worker.sh", tools)
+            for path in (support / "run.sh", tools / "fixture_worker.sh"):
+                path.write_text('printf "%s\\n" "$@"\n')
+            (root / "Package.swift").touch()
+            (root / "app.json").touch()
+            output = str(root / "worker with spaces")
+
+            def route(*options):
+                result = subprocess.run(["bash", str(tools / "build_swift_worker.sh"), "fixture",
+                                         "--output", output, *options], text=True, capture_output=True, check=True)
+                return result.stdout.splitlines()
+
+            self.assertEqual(route(), ["build", str(root), "--declared", "fixture", output, "release"])
+            self.assertEqual(route("--debug"), ["build", str(root), "--declared", "fixture", output, "debug"])
+            self.assertEqual(route("--development", "--clean", "--snapshot-runtime"),
+                             ["build-development-worker", str(root), "fixture", output, "--clean", "--snapshot-runtime"])
+            self.assertEqual(route("--target", "x86_64-apple-macosx26.0", "--typecheck", "--compiler", "explicit-swiftc"),
+                             ["build-swift-worker", str(root), "fixture", output,
+                              "--compiler", "explicit-swiftc", "--target", "x86_64-apple-macosx26.0", "--typecheck"])
+            for options in (("--clean",), ("--snapshot-runtime",), ("--development", "--typecheck"),
+                            ("--development", "--compiler", "different-swiftc")):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    route(*options)
+            (root / "Package.swift").unlink()
+            (root / "app.json").unlink()
+            self.assertEqual(route(), ["build-swift-worker", str(root), "fixture", output, "--compiler", "swiftc"])
 
 
 class SwiftPMWorkerBuildTests(unittest.TestCase):

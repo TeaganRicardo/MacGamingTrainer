@@ -139,26 +139,3 @@ def macho_slice_uuid(
             require_filetype=require_filetype,
             dashed=dashed,
         )
-
-
-def macho_uuid_or_none(
-    path: Union[Path, str],
-    *,
-    target_cputype: Optional[int] = None,
-    architecture: Optional[str] = None,
-    require_filetype: Optional[int] = None,
-    allow_fat: bool = True,
-    dashed: bool = True,
-) -> Optional[str]:
-    """Return formatted `LC_UUID`, or `None` when the image is missing or malformed."""
-    try:
-        return macho_slice_uuid(
-            path,
-            target_cputype=target_cputype,
-            architecture=architecture,
-            require_filetype=require_filetype,
-            allow_fat=allow_fat,
-            dashed=dashed,
-        )
-    except (OSError, ValueError):
-        return None

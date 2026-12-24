@@ -1,4 +1,7 @@
-"""Build one isolated Swift worker from the same manifest and commands as its Host."""
+"""Retained test compiler oracle and source-instrumentation helper.
+
+Development and product builds use Tools/build_swift_worker.sh.
+"""
 
 from __future__ import annotations
 
@@ -78,22 +81,6 @@ if __name__ == "__main__":
     parser.add_argument("--compiler", default="swiftc")
     parser.add_argument("--typecheck", action="store_true")
     parser.add_argument("--direct", action="store_true", help="Compile directly with swiftc")
-    parser.add_argument("--development", action="store_true", help="Reuse per-file objects and print a JSON build report")
-    parser.add_argument("--clean", action="store_true", help="Rebuild this development worker from scratch")
-    parser.add_argument("--snapshot-runtime", action="store_true",
-                        help="Stage private development worker data in a fresh runtime/ beside the output")
     args = parser.parse_args()
-    if args.snapshot_runtime and not args.development:
-        parser.error("--snapshot-runtime requires --development")
-    if args.development:
-        if args.target or args.typecheck or args.direct or args.compiler != "swiftc":
-            parser.error("packaged compiler options cannot be combined with --development")
-        from swift_worker_development import build_incrementally
-
-        build_incrementally(args.game_id, args.output, args.clean, worker_inputs, FLAGS, NATIVE_ROOT,
-                            snapshot_runtime=args.snapshot_runtime)
-    elif args.clean:
-        parser.error("--clean requires --development")
-    else:
-        build_worker(args.game_id, args.output, target=args.target, typecheck=args.typecheck,
-                     compiler=args.compiler, direct=args.direct)
+    build_worker(args.game_id, args.output, target=args.target, typecheck=args.typecheck,
+                 compiler=args.compiler, direct=args.direct)

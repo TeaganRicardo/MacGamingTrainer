@@ -90,7 +90,7 @@ for selection in ("hades", "all"):
         assert (backend / "runtime.lua").read_bytes() == (ROOT / "Modules/hades/runtime/hades.lua").read_bytes()
         data = backend.parent / "data"
         assert {path.name for path in data.iterdir()} == {
-            "catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json",
+            "catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json", "SAVE_FORMAT_NOTICE.md",
         }
         for asset in data.iterdir():
             assert asset.read_bytes() == (ROOT / "Modules/hades/data" / asset.name).read_bytes()

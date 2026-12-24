@@ -3,15 +3,6 @@
 import json
 
 
-def catalog_contract(backend, prefix: str, search_prefix: str, auxiliary: list[str]) -> str:
-    """Include this function in the Swift journey and call it on unfiltered search IDs."""
-    rows = [
-        [entry.id, entry.kind, entry.action.command, entry.action.value_param or "", entry.shortcut_id or ""]
-        for entry in backend.definitions
-    ]
-    return catalog_rows_contract(rows, prefix, search_prefix, auxiliary)
-
-
 def catalog_rows_contract(rows: list[list[str]], prefix: str, search_prefix: str, auxiliary: list[str]) -> str:
     return f"""
 @MainActor
