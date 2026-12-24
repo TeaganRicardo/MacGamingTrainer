@@ -13,6 +13,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Any
 from uuid import UUID
@@ -329,12 +330,20 @@ class WorkerClient:
         return self
 
     def call(
-        self, command: str, params: dict[str, Any] | None = None, *, timeout: float = 20.0
+        self,
+        command: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float = 20.0,
+        host_seconds: float | None = None,
     ) -> tuple[dict[str, Any], float]:
         assert self.proc is not None and self.proc.stdin is not None and self.proc.stdout is not None
         self._seq += 1
         req_id = f"req-{self._seq}"
-        payload = json.dumps({"id": req_id, "command": command, "params": params or {}}).encode("utf-8") + b"\n"
+        request: dict[str, Any] = {"id": req_id, "command": command, "params": params or {}}
+        if host_seconds is not None:  # When the Host stops waiting, on BackendRequestDeadline's clock.
+            request["deadline"] = time.clock_gettime_ns(time.CLOCK_UPTIME_RAW) + int(host_seconds * 1e9)
+        payload = json.dumps(request).encode("utf-8") + b"\n"
         started = time.monotonic()
         self.proc.stdin.write(payload)
         self.proc.stdin.flush()
@@ -741,6 +750,74 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             assert row["error"]["code"] == "outcome_unknown" and row["error"]["earlierAction"] is True, row
             row, _ = client.call("disconnect")
             assert row["ok"] is True, row
+
+        # A refused setting stays saved and shows its error. One whose result is lost
+        # fails, because only a failure makes the Host stop further writes.
+        with TargetAppRun(exe_path, root / "run-4", initial_scene="ready") as run4:
+            row, _ = client.call("connect", {"probeRuntime": True})
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            run4.set_scene("lua-fail-once")
+            row, _ = client.call("set_desired", {"feature": "invincibility", "value": True})
+            assert row["ok"] is True and row["result"]["preferenceApplyError"], row
+            assert row["result"].get("status", "ready") == "ready", row
+            run4.set_scene("unknown-once")
+            row, _ = client.call("set_desired", {"feature": "invincibility", "value": False})
+            assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert "earlierAction" not in row["error"] and row["state"]["status"] == "restart_required", row
+            assert row["state"]["recovery"]["method"] == "set_feature", row
+            sent = run4.eval_lines()
+            row, _ = client.call("set_desired", {"feature": "invincibility", "value": True})
+            assert row["error"]["code"] == "outcome_unknown" and row["error"]["earlierAction"] is True, row
+            assert run4.eval_lines() == sent
+            row, _ = client.call("disconnect")
+            assert row["ok"] is True and row["result"]["status"] == "restart_required", row
+
+        # The journal cannot be written after the game has changed its speed.
+        with TargetAppRun(exe_path, root / "run-5", initial_scene="ready") as run5:
+            row, _ = client.call("connect", {"probeRuntime": True})
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            (lock,) = home.rglob("runtime-recovery.json.lock")
+            journal = lock.with_suffix("")
+
+            def block_journal() -> None:
+                limit = time.monotonic() + 2.5
+                while time.monotonic() < limit and not (journal.exists() and b"set_speed" in journal.read_bytes()):
+                    time.sleep(0.005)
+                journal.parent.chmod(0o500)
+                os.kill(run5.pid, signal.SIGCONT)
+
+            os.kill(run5.pid, signal.SIGSTOP)  # The request waits in the game until the journal is blocked.
+            blocker = threading.Thread(target=block_journal)
+            blocker.start()
+            try:
+                row, _ = client.call("set_desired", {"feature": "gameSpeed", "value": 2.0})
+            finally:
+                blocker.join()
+                journal.parent.chmod(0o700)
+            assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert "earlierAction" not in row["error"] and row["state"]["status"] == "restart_required", row
+            assert row["state"]["recovery"]["method"] == "time_warp.set_speed", row
+            before = journal.read_bytes()
+            row, _ = client.call("set_desired", {"feature": "gameSpeed", "value": 1.0})
+            assert row["error"]["code"] == "outcome_unknown" and row["error"]["earlierAction"] is True, row
+            row, _ = client.call("disconnect")
+            assert row["ok"] is True and row["result"]["status"] == "restart_required", row
+            row, _ = client.call("connect", {"probeRuntime": True})
+            assert row["ok"] is False and row["error"]["code"] == "restart_required", row
+            assert journal.read_bytes() == before
+
+        # Connect answers before the Host stops waiting for it.
+        with TargetAppRun(exe_path, root / "run-6", initial_scene="ready") as run6:
+            row, _ = client.call("connect", {"probeRuntime": True}, host_seconds=3.5)
+            assert row["ok"] is False and row["error"]["code"] == "disconnected", row
+            assert run6.eval_lines() == [] and not journal.exists(), row
+            os.kill(run6.pid, signal.SIGSTOP)  # The bootstrap cannot finish.
+            try:
+                row, _ = client.call("connect", {"probeRuntime": True}, host_seconds=6.0, timeout=6.0)
+            finally:
+                os.kill(run6.pid, signal.SIGCONT)
+            assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert "earlierAction" not in row["error"], row
 
         # Final restore brings the disposable executable back to exact original bytes
         row, _ = client.call("restore")

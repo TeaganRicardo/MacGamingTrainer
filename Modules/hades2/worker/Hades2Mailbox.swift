@@ -496,8 +496,16 @@ extension Hades2Mailbox {
         needsSpeedReset = abs(reply.number - 1.0) > 1e-6
         if let pending {
             let receipt: [String: Any] = ["actionOutcome": "completed", "gameSpeed": reply.number]
-            guard try journal.finish(pending, outcome: .confirmed, receipt: receipt),
-                  try journal.finish(pending) else { throw RecoveryFailure.lifetime }
+            do {
+                guard try journal.finish(pending, outcome: .confirmed, receipt: receipt),
+                      try journal.finish(pending) else { throw RecoveryFailure.lifetime }
+            } catch {
+                // The game already runs at the new speed, so this is not a definite failure.
+                stickyTainted = true
+                activeMailbox.poison()
+                throw WorkerFailure("outcome_unknown", "hades2.error.outcomeUnknownGeneric",
+                                    diagnostic: BackendDiagnostic.detail(for: error))
+            }
         }
         return reply.number
     }
