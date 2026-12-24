@@ -11,7 +11,7 @@ from build_inputs import source_tree_entries
 from generate_game_binding import generate_module_sources
 from module_inventory import ModuleInventoryError
 from module_support import (
-    ROOT, AppBuildSpec, ManifestError, load_manifest, load_product_declaration,
+    ROOT, app_executable, AppBuildSpec, ManifestError, load_manifest, load_product_declaration,
     normalized_manifest, product_app_spec, validate_swift_module_names,
 )
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE, SWIFT_PACKAGE_NAME
@@ -211,14 +211,14 @@ def load_selection(selection='all', *, swift_worker=None):
 
 
 def _load_selection(selection):
-    product = selection in ('all', '--all') or ',' in selection
+    product = selection in ('all', '--all', ':core') or ',' in selection
     if not product:
         return diagnostic_selection(load_manifest(selection))
     raw = load_product_declaration()
-    ids = selection.split(',') if ',' in selection else raw.get('modules')
-    if (not isinstance(ids, list) or not ids or any(not isinstance(item, str) for item in ids)
+    ids = [] if selection == ':core' else selection.split(',') if ',' in selection else raw.get('modules')
+    if (not isinstance(ids, list) or any(not isinstance(item, str) for item in ids)
             or len(set(ids)) != len(ids)):
-        raise ManifestError('app.json modules must be a non-empty array of unique game IDs.')
+        raise ManifestError('app.json modules must be an array of unique game IDs.')
     modules = tuple(load_manifest(game_id) for game_id in ids)
     arches = raw.get('architectures')
     if (not isinstance(arches, list) or not arches or len(set(arches)) != len(arches)
@@ -229,7 +229,7 @@ def _load_selection(selection):
         raise ManifestError('app.json minimumMacOS must be a macOS version.')
     minimum = max((minimum, *(module.frontend.minimum_macos for module in modules)),
                   key=lambda value: tuple(map(int, value.split('.'))))
-    app = product_app_spec(raw, modules[0].app.executable)
+    app = product_app_spec(raw, app_executable())
     types = [module.frontend.module_type for module in modules]
     directories = [module.frontend.source_directory for module in modules]
     if len(set(types)) != len(types) or len(set(directories)) != len(directories):

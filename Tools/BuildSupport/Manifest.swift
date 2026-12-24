@@ -191,6 +191,13 @@ enum MGTBuildManifest {
         try check(!ids.isEmpty, "No game module manifests found.")
         return ids.sorted()
     }
+    static func appExecutable(_ root: URL) throws -> String {
+        let plist = try object(PropertyListSerialization.propertyList(from: Data(contentsOf: root.appendingPathComponent("Info.plist")), format: nil), "Info.plist")
+        try check(Set(plist.keys).isDisjoint(with: ["CFBundleDisplayName", "CFBundleName", "CFBundleIdentifier", "LSMinimumSystemVersion"]), "Info.plist declares build-owned keys.")
+        let executable = try string(plist["CFBundleExecutable"], "CFBundleExecutable")
+        try safeFilename(executable, "CFBundleExecutable")
+        return executable
+    }
     static func loadModule(root input: URL, id: String) throws -> Object {
         let root = input.resolvingSymlinksInPath().standardizedFileURL
         try check(matches(id, idPattern), "Invalid game module id: \(id)")
@@ -200,10 +207,7 @@ enum MGTBuildManifest {
         let raw = try json(path)
         var result = try publicMetadata(raw: raw)
         try check(result["id"] as? String == id, "Module id must match its directory.")
-        let plist = try object(PropertyListSerialization.propertyList(from: Data(contentsOf: root.appendingPathComponent("Info.plist")), format: nil), "Info.plist")
-        try check(Set(plist.keys).isDisjoint(with: ["CFBundleDisplayName", "CFBundleName", "CFBundleIdentifier", "LSMinimumSystemVersion"]), "Info.plist declares build-owned keys.")
-        let executable = try string(plist["CFBundleExecutable"], "CFBundleExecutable")
-        try safeFilename(executable, "CFBundleExecutable")
+        let executable = try appExecutable(root)
         let f = try object(raw["frontend"], "frontend")
         let source = try resolved(module, f["sourceDirectory"], "frontend.sourceDirectory", directory: true)
         let swift = try string(f["swiftModule"], "frontend.swiftModule"), type = try string(f["moduleType"], "frontend.moduleType")
@@ -281,14 +285,15 @@ enum MGTBuildManifest {
     }
     static func normalizedSelection(root input: URL, selection: String = "all", swiftWorker: String? = nil) throws -> Object {
         let root = input.resolvingSymlinksInPath().standardizedFileURL
-        let product = ["all", "--all"].contains(selection) || selection.contains(",")
+        let product = ["all", "--all", ":core"].contains(selection) || selection.contains(",")
         let raw = product ? try json(root.appendingPathComponent("app.json")) : Object()
         if product { try validateProductSchema(raw) }
         let ids: [String]
-        if selection.contains(",") { ids = selection.components(separatedBy: ",") }
-        else if product { guard let v = raw["modules"] as? [String] else { throw MGTManifestError("app.json modules must be a non-empty array of unique game IDs.") }; ids = v }
+        if selection == ":core" { ids = [] }
+        else if selection.contains(",") { ids = selection.components(separatedBy: ",") }
+        else if product { guard let v = raw["modules"] as? [String] else { throw MGTManifestError("app.json modules must be an array of unique game IDs.") }; ids = v }
         else { ids = [selection] }
-        try check(!ids.isEmpty && Set(ids).count == ids.count, "Selection modules must be unique and non-empty.")
+        try check(Set(ids).count == ids.count, "Selection modules must be unique.")
         let modules = try ids.map { try loadModule(root: root, id: $0) }
         if let swiftWorker { try check(ids.contains(swiftWorker), "Swift worker is not in the selected App: \(swiftWorker)") }
         let fronts = modules.map { $0["frontend"] as! Object }
@@ -307,8 +312,7 @@ enum MGTBuildManifest {
                 paths.append((m["name"] as! String, path))
             }
         }
-        let firstApp = modules[0]["app"] as! Object
-        let application = product ? try app(raw, id: "product", displayName: "Product", executable: firstApp["executable"] as! String) : firstApp
+        let application = product ? try app(raw, id: "product", displayName: "Product", executable: appExecutable(root)) : modules[0]["app"] as! Object
         var minimum = product ? try version(raw["minimumMacOS"], "app.json minimumMacOS") : fronts[0]["minimumMacOS"] as! String
         for f in fronts {
             let candidate = f["minimumMacOS"] as! String
