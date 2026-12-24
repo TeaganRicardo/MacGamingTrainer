@@ -511,10 +511,10 @@ enum Hades2SaveEditorUI {
             guard model.editFailures[entryID]?.key == "hades2.saveEditor.invalidDraft",
                   let root = window.contentView else { return false }
             let resourceFields = fields(root).filter {
-                $0.accessibilityIdentifier()?.hasPrefix("hades2.saveEditor.field.resource:") == true
+                $0.identifier?.rawValue.hasPrefix("hades2.saveEditor.field.resource:") == true
             }
             guard let owner = resourceFields.first(where: {
-                $0.accessibilityIdentifier() == "hades2.saveEditor.field." + entryID
+                $0.identifier?.rawValue == "hades2.saveEditor.field." + entryID
             }), owner.stringValue == "3.5" else { return false }
             let frame = window.convertToScreen(owner.convert(owner.bounds, to: nil))
             let nextRowTop = resourceFields.filter { $0 !== owner }
@@ -811,7 +811,7 @@ enum Hades2SaveEditorUI {
             fail("could not focus an existing correction before the authority-changing Apply")
         }
         let applyFields = fields(window.contentView!).filter {
-            $0.isEditable && ["hades2.saveEditor.field.resource:MetaCurrency", "hades2.saveEditor.field.resource:GiftPoints"].contains($0.accessibilityIdentifier() ?? "")
+            $0.isEditable && ["hades2.saveEditor.field.resource:MetaCurrency", "hades2.saveEditor.field.resource:GiftPoints"].contains($0.identifier?.rawValue ?? "")
         }
         let capturedDraftIDs = Set(model.textDrafts.keys)
             .union(model.typedDrafts.keys).union(model.membershipDrafts.keys)
@@ -2332,10 +2332,14 @@ enum Hades2SaveEditorUI {
             guard let edit = nativeAccessibilityControls(guardedHost).first(where: { $0.identifier == "hades2.saveEditor.editValue." + table.id }), edit.enabled, edit.press()
             else { fail("Could not open Advanced draft") }
             func advancedInput() -> NSTextField? {
-                app.windows.compactMap(\.contentView).flatMap(fields)
-                    .first { $0.accessibilityIdentifier() == "hades2.saveEditor.advanced.typedValue" && $0.isEditable }
+                guard let sheet = guardedWindow.attachedSheet, sheet.sheetParent === guardedWindow,
+                      let root = sheet.contentView else { return nil }
+                return fields(root).first {
+                    $0.identifier?.rawValue == "hades2.saveEditor.advanced.typedValue"
+                        && $0.isEditable && $0.isEnabled && $0.window === sheet
+                }
             }
-            pumpUntil { advancedInput() != nil }
+            pumpUntil(nativeEvents: true) { advancedInput() != nil }
             guard let typedField = advancedInput(), let sheetWindow = typedField.window,
                   sheetWindow.makeFirstResponder(typedField), let typedEditor = typedField.currentEditor() as? NSTextView
             else { fail("could not focus Advanced typed draft") }

@@ -2011,8 +2011,14 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     draftHost.layoutSubtreeIfNeeded()
                     guard let toggle = namedNativeControl(draftHost, role: "AXCheckBox", name: "trainer.toggle.invincibility"),
                           (toggle.help ?? "") == help,
-                          let label = namedNativeControl(draftHost, role: "AXStaticText", name: name) else { return false }
-                    let rect = draftHost.convert(draftWindow.convertFromScreen(label.frame), from: nil).integral
+                          let label = namedNativeControl(draftHost, role: "AXStaticText", name: name) else {
+                        print("glyph diagnostic: name=\(name) help=\(help) controls=\(nativeAccessibilityControls(draftHost).filter { $0.identifier == "trainer.toggle.invincibility" || $0.text == name }.map { [$0.role ?? "", $0.label ?? "", $0.text ?? "", $0.help ?? "", NSStringFromRect($0.frame)] })")
+                        return false
+                    }
+                    // The native text node now covers only the title. The row's
+                    // 40pt icon is immediately left of it, separated by 14pt.
+                    let iconFrame = NSRect(x: label.frame.minX - 54, y: label.frame.midY - 20, width: 40, height: 40)
+                    let rect = draftHost.convert(draftWindow.convertFromScreen(iconFrame), from: nil).integral
                     guard !rect.isEmpty, draftHost.bounds.contains(rect),
                           let image = draftHost.bitmapImageRepForCachingDisplay(in: rect) else { return false }
                     draftHost.cacheDisplay(in: rect, to: image)
@@ -2026,7 +2032,9 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                             if b - max(r, g) > 0.15 { purple += 1 }
                         }
                     }
-                    return waiting ? orange > purple : purple > orange
+                    let matches = waiting ? orange > purple : purple > orange
+                    if matches { print("glyph diagnostic: \(step) rect=\(rect) orange=\(orange) purple=\(purple)") }
+                    return matches
                 }
             }
             verifyIndicator("a ready run", waiting: false)

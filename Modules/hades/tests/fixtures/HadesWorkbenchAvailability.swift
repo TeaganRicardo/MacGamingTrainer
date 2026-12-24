@@ -263,6 +263,11 @@ private struct KeyboardActionProbe: View {
             func sidebarButton(_ key: String) -> NativeAccessibilityControl? {
                 namedNativeControl(host, role: "AXButton", name: observationLocalization.string(key))
             }
+            func observationCommands() -> [String] {
+                (try! String(contentsOf: observationLog, encoding: .utf8)).split(separator: "\n").map {
+                    (try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any])["command"] as! String
+                }
+            }
             if caseName.hasSuffix("-offline") {
                 try! JSONSerialization.data(withJSONObject: detached).write(to: snapshot)
                 settle()
@@ -300,6 +305,7 @@ private struct KeyboardActionProbe: View {
                 // header's only changing pixels during Refresh are the status dot.
                 let offlineHold = observationLog.deletingPathExtension().appendingPathExtension("hold_set_feature")
                 let offlineRelease = observationLog.deletingPathExtension().appendingPathExtension("release_set_feature")
+                let commandsBefore = observationCommands().count
                 try! Data().write(to: offlineHold)
                 observed.setFeature(.invincibility, value: true)
                 condition("offline toggle reached the worker") {
@@ -310,13 +316,22 @@ private struct KeyboardActionProbe: View {
                     let edits = samples.map { $0.delta() }
                     check(zip(edits, busyPaint).allSatisfy { $0 * 3 < $1 },
                           "offline toggle changed sidebar pixels: \(edits) vs Refresh \(busyPaint)")
-                    check(offlineKeys.allSatisfy { sidebarButton($0)?.enabled == false },
+                    check(observed.settingPause.active && !observed.hostActionsEnabled
+                          && offlineKeys.allSatisfy { sidebarButton($0) != nil },
+                          "offline toggle did not reserve the mounted sidebar")
+                    // Refresh is a safe native action on this synthetic Worker.
+                    // Never launch a real game to probe the other control.
+                    _ = sidebarButton("host.refreshStatus")?.press()
+                    check(Array(observationCommands().dropFirst(commandsBefore)) == ["set_feature"],
                           "offline toggle admitted a conflicting sidebar action")
                 }
                 try! Data().write(to: offlineRelease)
                 condition("offline sidebar did not recover") {
                     !observed.busy && offlineKeys.allSatisfy { sidebarButton($0)?.enabled == true }
                 }
+                settle()
+                check(Array(observationCommands().dropFirst(commandsBefore)) == ["set_feature"],
+                      "offline sidebar action replayed after the toggle")
                 return
             }
 
@@ -446,13 +461,28 @@ private struct KeyboardActionProbe: View {
             condition("Sell enabled after eligibility restored") { sellButton()?.enabled == true }
             settle()
             checkPaint("baseline")
+            func assertSellRefused(_ label: String) {
+                let before = observationCommands()
+                check(observed.busy && !observed.canAcceptRuntimeAction && !observed.openSellTraits(),
+                      "Sell admitted a competing action during " + label)
+                guard let control = sellButton() else { fatalError("Sell was not mounted during " + label) }
+                _ = control.press()
+                let click = NSPoint(x: sell.rect.midX, y: sell.rect.midY)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = NSEvent.mouseEvent(with: type, location: host.convert(click, to: nil),
+                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                        clickCount: 1, pressure: 1)!
+                    window.sendEvent(event)
+                }
+                check(observationCommands() == before, "native Sell dispatched during " + label)
+            }
             func checkHeld(_ label: String, since start: TimeInterval) {
                 for duration in [0.09, 0.38] {
                     let remaining = duration - (ProcessInfo.processInfo.systemUptime - start)
                     if remaining > 0 { RunLoop.current.run(until: Date().addingTimeInterval(remaining)) }
                     checkPaint("\(label) \(duration)s")
-                    check(observed.busy && !observed.canAcceptRuntimeAction && sellButton()?.enabled == false,
-                          "Sell must block immediately and throughout \(label)")
+                    assertSellRefused(label)
                 }
             }
             let untouched = ["HadesBoonsSection", "HadesResourcesSection", "HadesRoomsPanel"]
@@ -497,6 +527,7 @@ private struct KeyboardActionProbe: View {
                         }
                         try! JSONSerialization.data(withJSONObject: current).write(to: snapshot)
                     }
+                    let commandsBefore = observationCommands().count
                     try! Data().write(to: holdEdit)
                     var success: Bool?
                     HadesSectionProbe.counts = [:]
@@ -531,11 +562,13 @@ private struct KeyboardActionProbe: View {
                         observed.applyBackendPayload(current)
                         settle()
                         checkPaint("eligibility recovered during pending edit")
-                        check(sellButton()?.enabled == false, "restoring eligibility bypassed the pending edit")
+                        assertSellRefused("eligibility restored during pending edit")
                     }
                     try! Data().write(to: releaseEdit)
                     condition(edit + " settled") { success == !reject && !observed.busy && sellButton()?.enabled == true }
                     settle()
+                    check(Array(observationCommands().dropFirst(commandsBefore)) == [command],
+                          "native Sell replayed after " + edit)
                     if !reject { try! FileManager.default.removeItem(at: snapshot) }
                     checkPaint(edit + " settled")
                     if !reject {
@@ -617,14 +650,14 @@ private struct KeyboardActionProbe: View {
                   && !observed.canAcceptRuntimeAction && !observed.openSellTraits()
                   && observed.resourceEditorUnavailableReason != nil && observed.preservesResourceDraft,
                   "pending toggle admitted a competing action, lost intent or discarded the paused draft")
-            check(observed.settingPause.active && sellButton()?.enabled == false,
-                  "toggle must preserve appearance, not accessibility or admission")
-            check(HadesSidebarProbe.deferred && sidebarButton(disconnect)?.enabled == false
-                  && sidebarButton(refreshKey)?.enabled == false, "sidebar deferred input instead of visual dimming")
+            check(observed.settingPause.active && !observed.canAcceptRuntimeAction && sellButton() != nil,
+                  "toggle must preserve appearance but reject conflicting input")
+            check(HadesSidebarProbe.deferred && !observed.hostActionsEnabled && sidebarButton(disconnect) != nil
+                  && sidebarButton(refreshKey) != nil, "sidebar deferred input instead of visual dimming")
             let operation = observationLocalization.string(observed.operation)
             check(!operation.isEmpty && operation != observed.operation.key && observed.connected,
                   "a stable connection indicator lost the localized operation during a held edit")
-            check(keyButton()?.enabled == false, "keyboard control exposed an enabled AX action")
+            check(keyButton() != nil, "keyboard control disappeared during pause")
             sendReturn()
             _ = keyButton()?.press()
             _ = sidebarButton(disconnect)?.press()
