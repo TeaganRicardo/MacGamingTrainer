@@ -129,7 +129,7 @@ enum Arm64MachBootstrap {
 
     private static func install(_ plan: Arm64MachPlan, _ request: Request, until end: ContinuousClock.Instant) throws {
         let helper = plan.helper.resolvingSymlinksInPath()
-        let helperPath = helper.path
+        var helperPath = helper.path
         guard helperPath.utf8.count < Block.pathCapacity,
               !plan.entrySymbol.isEmpty, plan.entrySymbol.utf8.count < Block.symbolCapacity,
               let helperUUID = packagedDylibUUID(at: helper)
@@ -164,12 +164,15 @@ enum Arm64MachBootstrap {
         }
 
         // An App updated while the target runs finds its old library there. Loading
-        // the new one as well would collide with the already-installed hook.
+        // a second one would collide with the already-installed hook, so use the
+        // loaded copy, which may come from an App in another folder.
         let helperSuffix = "/" + helper.lastPathComponent
         for image in images where image.path.hasSuffix(helperSuffix) {
-            guard try uuid(in: task, of: image, type: MH_DYLIB) == helperUUID else {
+            guard try uuid(in: task, of: image, type: MH_DYLIB) == helperUUID,
+                  image.path.utf8.count < Block.pathCapacity else {
                 throw Refusal.incompatible("Target already has a different helper library; restart the target")
             }
+            helperPath = image.path
         }
 
         // The library gives up first, so that its answer still arrives. It gets a
