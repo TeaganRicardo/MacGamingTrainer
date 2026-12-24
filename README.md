@@ -8,10 +8,10 @@ Download the App ZIP and its SHA-256 file from [GitHub Releases](https://github.
 
 | Package | Mac requirements | Included games |
 | --- | --- | --- |
-| Published [v0.5.1 (build 10)](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.5.1) | Apple silicon, macOS 14.0 or later | Hades, Hades II |
+| Published [v0.6.0 (build 11)](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.6.0) | Apple silicon, macOS 26.0 or later | Hades, Hades II, Dead Cells, DAVE THE DIVER |
 | Builds from current source | Apple silicon, macOS 26.0 or later ([build manifest](app.json)) | Hades, Hades II, Dead Cells, DAVE THE DIVER |
 
-The module notes below describe the current source build, not the published v0.5.1 ZIP. CI artifacts are test builds, not Releases, even if they display the same version and build number. Xcode and Lua in the build instructions are for building from source, not for opening an extracted App. Rosetta is needed for Intel game builds, not to open the arm64 App.
+The module notes below describe the current source build, which can be newer than the published ZIP. CI artifacts are test builds, not Releases, even if they display the same version and build number. Xcode and Lua in the build instructions are for building from source, not for opening an extracted App. Rosetta is needed for Intel game builds, not to open the arm64 App.
 
 ## Hades II
 
