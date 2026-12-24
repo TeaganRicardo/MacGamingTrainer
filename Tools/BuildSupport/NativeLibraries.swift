@@ -46,11 +46,13 @@ enum BuildNative {
             includes.append("-I" + generated.path)
         }
         let destinationRoot = values["--output-dir"].map { URL(fileURLWithPath: $0) } ?? module.appendingPathComponent("native")
+        if libraries.isEmpty { return true }
         // A Worker refuses a running game whose library UUID differs from its own.
         // The UUID covers the install name, which defaults to the temporary output
         // path. Name the sources instead: unchanged code keeps its UUID, and a
         // change to any of a game's libraries changes all of them.
-        let identity = try sourceIdentity(timeWarp ? module : module.appendingPathComponent("native"))
+        let identity = try sourceIdentity(timeWarp ? module : module.appendingPathComponent("native"),
+                                          list: staging.appendingPathComponent(module.lastPathComponent + "-native-sources"))
         for library in libraries {
             guard let source = library["source"] as? String, let name = library["filename"] as? String else { throw BuildToolError("Invalid native library declaration") }
             let sources = ([source] + (library["extraSources"] as? [String] ?? [])).map { module.appendingPathComponent($0) }
@@ -80,14 +82,12 @@ enum BuildNative {
         }
         return true
     }
-    static func sourceIdentity(_ directory: URL) throws -> String {
-        var contents = Data()
-        for path in try FileManager.default.subpathsOfDirectory(atPath: directory.path).sorted()
-        where path.hasSuffix(".c") || path.hasSuffix(".h") {
-            let bytes = try Data(contentsOf: directory.appendingPathComponent(path))
-            contents.append(Data("\(path)\0\(bytes.count)\0".utf8) + bytes)
-        }
-        return BuildAssets.sha(contents)
+    static func sourceIdentity(_ directory: URL, list: URL) throws -> String {
+        let sources = try FileManager.default.subpathsOfDirectory(atPath: directory.path).sorted()
+            .filter { $0.hasSuffix(".c") || $0.hasSuffix(".h") }
+            .map { "\(try BuildDevelopmentWorkers.hash(directory.appendingPathComponent($0)))  \($0)\n" }
+        try Data(sources.joined().utf8).write(to: list)
+        return try BuildDevelopmentWorkers.hash(list)
     }
     static func nativeUUID(_ url: URL, arch: String) throws -> [UInt8] {
         let bytes = [UInt8](try Data(contentsOf: url))
