@@ -124,9 +124,10 @@ enum PrepareWorkbench {
             try copy(root.appendingPathComponent(try string(resource["source"])),
                      to: resources.appendingPathComponent(try string(resource["destination"])))
         }
+        // Match the staged SwiftPM executable's declared deployment target.
         let plist = ["CFBundleExecutable": executable, "CFBundleIdentifier": "org.mgt.fixture.WorkbenchPreview",
                      "CFBundleName": "Workbench Speed Preview", "CFBundlePackageType": "APPL",
-                     "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "LSMinimumSystemVersion": "27.0",
+                     "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "LSMinimumSystemVersion": platform,
                      "NSPrincipalClass": "NSApplication"]
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
             .write(to: contents.appendingPathComponent("Info.plist"))
