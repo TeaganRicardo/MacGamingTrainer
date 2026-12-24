@@ -26,11 +26,10 @@ final class PreviewUITests: XCTestCase {
             for locale in ["en", "zh-CN"] {
                 try XCTContext.runActivity(named: "Native preview: \(scenario) · \(locale)") { activity in
                     let folder = work.appendingPathComponent("peers/\(scenario)")
-                    // XCTest grants this launch a start signal only after the
-                    // app is foregrounded; the fixture owns its pointer events and witness.
+                    // XCTest grants this launch a start signal through the
+                    // app's native fixture-only button after foregrounding it.
                     let nonce = UUID().uuidString
                     let result = folder.appendingPathComponent("preview-result-\(nonce).json")
-                    let start = folder.appendingPathComponent("preview-start-\(nonce)")
                     app.launchArguments = [work.path, scenario, locale, FixturePaths.python, startText, nonce]
                     app.launch()
                     defer { app.terminate() }
@@ -47,7 +46,12 @@ final class PreviewUITests: XCTestCase {
                         XCTFail("XCTest did not foreground the preview app")
                         return
                     }
-                    try Data().write(to: start, options: .atomic)
+                    let start = app.buttons["fixture.preview.start"]
+                    guard start.waitForExistence(timeout: 5), start.isHittable else {
+                        XCTFail("XCTest did not expose the foreground preview start control")
+                        return
+                    }
+                    start.click()
                     // Allow the fixture to report its bounded readiness, drag
                     // and refresh failures as well as successful evidence.
                     let deadline = Date().addingTimeInterval(24)

@@ -2,6 +2,33 @@ import AppKit
 import Foundation
 import SwiftUI
 
+/// A per-launch, in-process start gate. XCTest's native click is the only
+/// event that grants it; the overlay must disappear before the drag starts.
+@MainActor
+private final class PreviewStartGate: ObservableObject {
+    @Published var requested = false
+    private(set) var removed = false
+
+    var ready: Bool { requested && removed }
+
+    func controlDisappeared() {
+        if requested { removed = true }
+    }
+}
+
+private struct PreviewStartControl: View {
+    @ObservedObject var gate: PreviewStartGate
+
+    var body: some View {
+        if !gate.requested {
+            Button("Start Pointer Preview") { gate.requested = true }
+                .accessibilityIdentifier("fixture.preview.start")
+                .padding(8)
+                .onDisappear { gate.controlDisappeared() }
+        }
+    }
+}
+
 @main
 struct WorkbenchPreviewHost {
     @MainActor
@@ -73,9 +100,11 @@ struct WorkbenchPreviewHost {
         let width = theme.contentMinWidth - 2 * theme.pagePadding
         // Speed sits at the bottom of the full Common Controls section.
         // Keep the real 704-point content width without clipping that row.
+        let start = PreviewStartGate()
         let view = ScrollView { content.frame(width: width) }
             .defaultScrollAnchor(.bottom)
             .environmentObject(localization).trainerTheme(theme)
+            .overlay(alignment: .topTrailing) { PreviewStartControl(gate: start) }
         let viewportHeight = min(704, (NSScreen.main?.visibleFrame.height ?? 784) - 80)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: viewportHeight),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -90,17 +119,18 @@ struct WorkbenchPreviewHost {
             let speedName = localization.string(speedLabelKey)
             let label = localization.string("host.percent.accessibility", arguments: [speedName])
             let output = folder.appendingPathComponent("preview-result-\(arguments[6]).json")
-            let start = folder.appendingPathComponent("preview-start-\(arguments[6])")
             enableNativeAccessibility()
-            // XCTest completes its launch/activation before any local pointer
-            // event is posted. Re-activating during a drag can reset the gesture.
-            let startDeadline = Date().addingTimeInterval(20)
-            while !FileManager.default.fileExists(atPath: start.path) && Date() < startDeadline {
+            // XCTest activates the app and clicks the fixture-only native
+            // button. Do not post a pointer event before that control is gone.
+            // The XCTest runner need not write into the fixture's filesystem.
+            let startDeadline = Date().addingTimeInterval(30)
+            while !start.ready && Date() < startDeadline {
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            guard FileManager.default.fileExists(atPath: start.path) else {
-                try? "ERROR: XCTest did not signal the foreground fixture to start".write(to: output,
-                    atomically: true, encoding: .utf8)
+            guard start.ready else {
+                let message = "ERROR: XCTest start control did not finish: requested=\(start.requested), "
+                    + "removed=\(start.removed), active=\(NSApp.isActive), key=\(window.isKeyWindow)"
+                try? message.write(to: output, atomically: true, encoding: .utf8)
                 return
             }
             let deadline = Date().addingTimeInterval(12)
