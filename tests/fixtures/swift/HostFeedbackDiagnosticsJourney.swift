@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 final class StubModuleModel: TrainerHostModel, ObservableObject {
     var connected = false
-    var statusTitle: TrainerTextToken { TrainerTextToken(key: "stub.status") }
+    var connectionStatus: TrainerConnectionStatus { .module(.init(key: "stub.status")) }
     var connectionDetailText: TrainerTextToken { TrainerTextToken(key: "stub.detail") }
     var hostActionsEnabled: Bool { true }
     @Published var hostIssues: [TrainerCurrentIssue] = []

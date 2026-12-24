@@ -1300,7 +1300,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             wait("refused speed must not produce a success notice") {
                 !model.busy && refusedSpeed == false && speedWrites() == expectedWrites
                     && model.feedback?.text.key != "hades.shortcut.speedApplied"
-                    && model.feedback?.text.key != "hades.shortcut.speedTarget"
+                    && model.feedback?.text.key != "host.hotkeys.speedTarget"
             }
             try modifyState { $0["refuseFeature"] = nil }
             print("hades_speed_held_shortcut_callbacks_ok")
@@ -1618,11 +1618,12 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             wait("interlock setup: current hero observed") {
                 !model.busy && model.canMutate && model.target?.heroId == "run:hero:2"
             }
-            for (key, code) in [("hades.error.outcomeUnknown", "outcome_unknown"), ("hades.error.luaInterrupted", "outcome_unknown"),
-                                ("hades.error.luaTerminationFailed", "outcome_unknown"), ("hades.error.restartRequired", "restart_required"),
-                                ("hades.error.debuggerProtocol", "debugger_protocol"), ("hades.error.debuggerLost", "debugger_lost"),
-                                ("host.timeWarp.error.outcomeUnknown", "outcome_unknown"),
-                                ("host.timeWarp.error.restartRequired", "restart_required")] {
+            // The error code, not the choice of presentation key, revokes mutation authority.
+            for (key, code) in [("hades.error.outcomeUnknown", "outcome_unknown"), ("host.timeWarp.error.setFailed", "outcome_unknown"),
+                                ("host.timeWarp.error.verifyFailed", "outcome_unknown"), ("hades.error.restartRequired", "restart_required"),
+                                ("hades.error.connectionReplyInvalid", "debugger_protocol"), ("hades.error.connectionLost", "debugger_lost"),
+                                ("host.timeWarp.error.disconnected", "outcome_unknown"),
+                                ("host.timeWarp.error.installStateUnknown", "restart_required")] {
                 try setFixtureError(key, code: code)
                 model.refreshFromHost()
                 wait("unsafe status error reply: \(key), trainer idle") { !model.busy && model.backendStatus.error == key }
@@ -2591,8 +2592,8 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
             ])
             check(model.currentIssues.map(\.id) == ["recovery"]
                   && model.currentIssues.first?.text.key == "hades.error.restartRequired"
-                  && model.statusTitle.key == "hades.status.restartRequired"
-                  && model.connectionDetailText == TrainerTextToken(key: "hades.status.detailWithPID", arguments: ["38284", "42"]),
+                  && model.statusTitle.key == "host.status.restartRequired"
+                  && model.connectionDetailText == TrainerTextToken(key: "host.status.buildDetailWithPID", arguments: ["38284", "42"]),
                   "unknown recovery payload did not project restartRequired and version/PID detail")
             model.applyBackendPayload(["profiles": []])
             model.backendDidStop()
@@ -2604,19 +2605,19 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                   "confirmed recovery did not map to commandResultConnectionLost")
             model.applyBackendPayload(["connected": false, "heroReady": false, "pid": 99, "version": "38284",
                                        "status": "disconnected", "recovery": NSNull()])
-            check(model.recoveryText == nil && model.statusTitle.key == "hades.status.disconnected"
-                  && model.connectionDetailText == TrainerTextToken(key: "hades.status.detailWithPID", arguments: ["38284", "99"]),
+            check(model.recoveryText == nil && model.statusTitle.key == "host.disconnected"
+                  && model.connectionDetailText == TrainerTextToken(key: "host.status.buildDetailWithPID", arguments: ["38284", "99"]),
                   "explicit null / new PID did not clear recovery and restore disconnected status")
-            for (scene, expectedKey) in [("house", "hades.status.house"), ("courtyard", "hades.status.courtyard"), ("run", "hades.status.run")] {
+            for (scene, expectedKey) in [("house", "hades.status.house"), ("courtyard", "hades.status.courtyard"), ("run", "host.status.run")] {
                 model.applyBackendPayload(["connected": true, "heroReady": true, "pid": 99, "version": "38284", "status": "ready", "scene": scene])
                 check(model.statusTitle.key == expectedKey, "unexpected ready statusTitle for \(scene)")
             }
-            for (scene, expectedKey) in [("loading", "hades.status.loading"), ("main_menu", "hades.status.mainMenu")] {
+            for (scene, expectedKey) in [("loading", "host.status.loading"), ("main_menu", "host.status.mainMenu")] {
                 model.applyBackendPayload(["connected": true, "heroReady": false, "pid": 99, "version": "38284", "status": "waiting", "scene": scene])
                 check(model.statusTitle.key == expectedKey, "unexpected waiting statusTitle for \(scene)")
             }
             model.hostTargetLifetimeChanged(observation: .init(isRunning: false, launchGeneration: 2))
-            check(model.statusTitle.key == "hades.status.notRunning", "target exit did not update statusTitle to notRunning")
+            check(model.statusTitle.key == "host.status.notRunning", "target exit did not update statusTitle to notRunning")
             model.applyBackendPayload(try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any])
 
             stopBackend()
@@ -2963,7 +2964,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                     TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
                 }
             }
-            check(searchFunctions("profile").contains { $0.section == .management && $0.id == "hades.manage.profiles" }
+            check(searchFunctions("profile").contains { $0.section == .management && $0.id == "host.profile.title" }
                   && searchFunctions("disable").contains { $0.id == "shortcut.disableAll" }
                   && searchFunctions("无敌").contains { $0.id == "shortcut.invincibility" }
                   && searchFunctions("自动钓鱼").contains { $0.id == "shortcut.autoFishing" && $0.section == .common }
@@ -2975,7 +2976,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
                   && searchFunctions("出口").contains { $0.section == .rooms }
                   && searchFunctions("角色奖励").contains { $0.id == "shortcut.spawnSpecial" && $0.section == .rooms }
                   && searchFunctions("standard drops").contains { $0.id == "hades.spawn.pickupRewards" && $0.section == .rooms }
-                  && searchFunctions("存档编辑器").contains { $0.id == "hades.saveEditor.title" },
+                  && searchFunctions("存档编辑器").contains { $0.id == "host.saveEditor.title" },
                   "bilingual Hades workbench discovery missing entries")
             for query in ["获取所选奖励", "Acquire Chaos Pair", "指定祝福"] {
                 let actions = searchFunctions(query).filter { $0.section == .boons }
@@ -3509,7 +3510,7 @@ private struct HadesSpeedLayoutProbe: NSViewRepresentable {
         var rejectedOldBaseline = false
         session.send("save_editor_stage", params: ["workspaceId": shifted.workspaceID!, "baselineGeneration": oldShiftBaseline,
             "entryId": oldB.id, "operation": "set", "value": HadesSaveValue.number(903).object],
-            operation: "hades.saveEditor.title", announceSuccess: false, reply: { rejectedOldBaseline = !$0.success })
+            operation: "host.saveEditor.title", announceSuccess: false, reply: { rejectedOldBaseline = !$0.success })
         wait("old physical ID rejected by server") { rejectedOldBaseline }
         saveState["editorShift"] = false
         try JSONSerialization.data(withJSONObject: saveState).write(to: stateURL, options: .atomic)

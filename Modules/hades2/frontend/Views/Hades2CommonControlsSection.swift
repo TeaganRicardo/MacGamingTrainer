@@ -8,7 +8,7 @@ struct Hades2CommonControlsSection: View {
 
     var body: some View {
         let toggles = Hades2CheatCatalog.commonToggleDefinitions
-        return TrainerSection(title: text("hades2.section.common"), icon: Hades2WorkbenchSection.common.icon) {
+        return TrainerSection(title: text("host.section.common"), icon: Hades2WorkbenchSection.common.icon) {
             VStack(spacing: 1) {
                 ForEach(toggles) { definition in
                     if let key = Hades2FeatureKey(rawValue: definition.id) {

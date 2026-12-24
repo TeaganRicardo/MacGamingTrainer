@@ -26,10 +26,10 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     }
 
     static let values = TrainerWorkbenchSectionItem(
-        id: "\(descriptor.id)-workbench-values", titleKey: "daveTheDiver.section.values", icon: TrainerSemanticIcon.Section.metrics
+        id: "\(descriptor.id)-workbench-values", titleKey: "host.section.values", icon: TrainerSemanticIcon.Section.metrics
     )
     static let common = TrainerWorkbenchSectionItem(
-        id: "\(descriptor.id)-workbench-common", titleKey: "daveTheDiver.section.common", icon: TrainerSemanticIcon.Section.general
+        id: "\(descriptor.id)-workbench-common", titleKey: "host.section.common", icon: TrainerSemanticIcon.Section.general
     )
     static let fishing = TrainerWorkbenchSectionItem(
         id: "\(descriptor.id)-workbench-fishing", titleKey: "daveTheDiver.section.fishing", icon: .fish
@@ -44,7 +44,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
         id: "\(descriptor.id)-workbench-items", titleKey: "daveTheDiver.section.items", icon: .chest
     )
     static let management = TrainerWorkbenchSectionItem(
-        id: "\(descriptor.id)-workbench-management", titleKey: "daveTheDiver.section.management",
+        id: "\(descriptor.id)-workbench-management", titleKey: "host.section.management",
         icon: TrainerSemanticIcon.Section.settings, separatedFromPrevious: true
     )
 
@@ -54,8 +54,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
 
     static func workbenchSearch(model: DaveTheDiverModel) -> TrainerWorkbenchSearchCatalog? {
         TrainerWorkbenchSearchCatalog(
-            query: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 }),
-            placeholderKey: "daveTheDiver.search.placeholder", emptyLabelKey: "daveTheDiver.search.empty"
+            query: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 })
         ) { query, localization in
             var searchKeys: [String: [String]] = [:]
             @MainActor func entry(_ key: String, _ section: TrainerWorkbenchSectionItem, _ icon: TrainerSemanticIcon,
@@ -101,7 +100,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
                 entry("daveTheDiver.manage.restore", management, .undo, reason: model.setupReason(.restore)),
                 entry("host.disableAll", management, TrainerSemanticIcon.Tool.disableAll, reason: model.disableAllReason),
                 entry("host.shortcutSettings", management, TrainerSemanticIcon.Tool.shortcuts),
-                entry("daveTheDiver.diagnostics.title", management, TrainerSemanticIcon.Tool.diagnostics,
+                entry("host.diagnostics.title", management, TrainerSemanticIcon.Tool.diagnostics,
                       reason: model.unavailableReason(.diagnostics))
             ]
             guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return entries }
@@ -114,7 +113,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
     }
 
     private static func searchAliases(_ id: String) -> [String] {
-        if id == "daveTheDiver.diagnostics.title" { return ["daveTheDiver.diagnostics.export"] }
+        if id == "host.diagnostics.title" { return ["host.diagnostics.export"] }
         if id == "host.saveManagement" {
             return ["host.save.createBackup", "host.restore", "daveTheDiver.saves.steam", "daveTheDiver.saves.local"]
         }
@@ -159,8 +158,7 @@ struct DaveTheDiverGameModule: TrainerGameModule {
             disableAll: .init(.disableAll, localization: localization,
                               enabled: { model.disableAllReason == nil }, action: model.disableAll),
             shortcuts: .init(.shortcuts, localization: localization) { model.showShortcuts = true },
-            diagnostics: .init(id: "diagnostics", title: localization.string("daveTheDiver.diagnostics.title"),
-                               icon: TrainerSemanticIcon.Tool.diagnostics,
+            diagnostics: .init(.diagnostics, localization: localization,
                                enabled: { model.unavailableReason(.diagnostics) == nil }, action: model.openDiagnostics),
             additionalMaintenance: [
                 .init(id: "prepare", title: localization.string("daveTheDiver.manage.prepare"), icon: .hammer,

@@ -442,7 +442,7 @@ import SwiftUI
         guard actions.contains(where: { $0.id == "saveManagement" && $0.isEnabled }) else {
             fail("Host Save Management action is missing")
         }
-        let saveEditorTitle = localization.string("deadcells.saveEditor.title")
+        let saveEditorTitle = localization.string("host.saveEditor.title")
         let saveEditorEntry = search.search(saveEditorTitle, localization).first { $0.id == "deadcells.search.saveEditor" }
         if saveEditorEntry?.isAvailable != true || saveEditorEntry?.sectionID != DeadCellsWorkbenchSection.management.id {
             fail("Game Settings Editor is not discoverable from the workbench")

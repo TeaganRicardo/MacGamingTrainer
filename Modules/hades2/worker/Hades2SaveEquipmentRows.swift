@@ -121,25 +121,25 @@ extension Hades2SaveEquipment {
 
         func label(_ field: Field, _ chinese: Bool) -> (name: String, group: String) {
             let label = name(field.key, chinese)
-            let aspect = chinese ? "武器形态" : "Weapon aspects"
-            let tool = chinese ? "采集工具" : "Gathering tools"
-            let pet = chinese ? "魔宠" : "Familiars"
+            let aspect = BackendFiles.localizedText("hades2.worker.saveEquipmentRows.weapon.aspects", chinese ? "zh-CN" : "en")
+            let tool = BackendFiles.localizedText("hades2.worker.saveEquipmentRows.gathering.tools", chinese ? "zh-CN" : "en")
+            let pet = BackendFiles.localizedText("hades2.worker.saveEquipmentRows.familiars", chinese ? "zh-CN" : "en")
             switch field.kind {
-            case .weapon: return (label, chinese ? "武器解锁" : "Weapon unlocks")
-            case .aspect: return (name(field.parent, chinese) + " · " + label + (chinese ? " · 等级" : " · Rank"), aspect)
-            case .aspectSelection: return (label + (chinese ? " · 装备形态" : " · Selected aspect"), aspect)
-            case .tool: return (label + (chinese ? " · 等级" : " · Level"), tool)
-            case .toolSelection: return (label + (chinese ? " · 可使用" : " · Available"), tool)
-            case .familiar: return (label + (chinese ? " · 已解锁" : " · Unlocked"), pet)
-            case .familiarSelected: return (label + (chinese ? " · 携带" : " · Selected"), pet)
-            case .familiarUpgrade: return (label + (chinese ? " · 已购等级" : " · Purchased rank"), pet)
-            case .familiarSelection: return (chinese ? "当前魔宠" : "Equipped Familiar", pet)
+            case .weapon: return (label, BackendFiles.localizedText("hades2.worker.saveEquipmentRows.weapon.unlocks", chinese ? "zh-CN" : "en"))
+            case .aspect: return (name(field.parent, chinese) + " · " + label + (BackendFiles.localizedText("hades2.worker.saveEquipmentRows.rank", chinese ? "zh-CN" : "en")), aspect)
+            case .aspectSelection: return (label + (BackendFiles.localizedText("hades2.worker.saveEquipmentRows.selected.aspect", chinese ? "zh-CN" : "en")), aspect)
+            case .tool: return (label + (BackendFiles.localizedText("hades2.worker.saveEquipmentRows.level", chinese ? "zh-CN" : "en")), tool)
+            case .toolSelection: return (label + (BackendFiles.localizedText("hades2.worker.saveEquipmentRows.available", chinese ? "zh-CN" : "en")), tool)
+            case .familiar: return (label + (BackendFiles.localizedText("hades2.worker.saveEquipmentRows.unlocked", chinese ? "zh-CN" : "en")), pet)
+            case .familiarSelected: return (label + (BackendFiles.localizedText("hades2.worker.saveEquipmentRows.selected", chinese ? "zh-CN" : "en")), pet)
+            case .familiarUpgrade: return (label + (BackendFiles.localizedText("hades2.worker.saveEquipmentRows.purchased.rank", chinese ? "zh-CN" : "en")), pet)
+            case .familiarSelection: return (BackendFiles.localizedText("hades2.worker.saveEquipmentRows.equipped.familiar", chinese ? "zh-CN" : "en"), pet)
             }
         }
 
         func choices(_ field: Field) -> [String: String] {
             let pet = field.kind == .familiarSelection
-            var names = ["": pet ? (zh ? "不携带" : "None") : (zh ? "默认形态" : "Default aspect")]
+            var names = ["": pet ? (BackendFiles.localizedText("hades2.worker.saveEquipmentRows.none", zh ? "zh-CN" : "en")) : (BackendFiles.localizedText("hades2.worker.saveEquipmentRows.default.aspect", zh ? "zh-CN" : "en"))]
             for key in pet ? familiars.map(\.name) : aspects[field.key]! { names[key] = name(key, zh) }
             return names
         }
@@ -206,9 +206,7 @@ extension Hades2SaveEquipment {
             }
             if field.kind == .toolSelection {
                 row["blockReasonCode"] = "noIndependentToolSelection"
-                row["blockReasonDiagnostic"] = zh
-                    ? "已解锁的工具均可使用，携带的魔宠也可能提供工具；此版本没有独立的工具装备选择。"
-                    : "Unlocked tools are available together; the selected Familiar may also provide access. This version has no independent tool equipment selection."
+                row["blockReasonDiagnostic"] = BackendFiles.localizedText("hades2.worker.saveEquipmentRows.unlocked.tools.are.available.together.the.selected.familiar.may", zh ? "zh-CN" : "en")
             }
             if let issue {
                 row["ownerState"] = issue == .ambiguous ? "ambiguous" : "unsupported"

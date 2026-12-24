@@ -199,8 +199,8 @@ struct Main {
             catalog.retireLiveCatalog()
             check(catalog.exactBoonSearch == "Zeus" && catalog.acquisitionLevel == "4",
                   "Losing a catalog owner erased the browser draft")
-            check(Hades2ConnectionPresentation.title(status: "ready", scene: "run", exiting: false, startFailed: true)
-                    == TrainerTextToken(key: "hades2.status.backendStopped"),
+            check(Hades2ConnectionPresentation.state(status: "ready", scene: "run", exiting: false, startFailed: true)
+                    == .backendStopped,
                   "A startup failure must outrank an older ready scene")
             let profileSection = Hades2ProfileSection()
             profileSection.applyShortcutResult(.storageUnavailable)
@@ -1507,6 +1507,18 @@ struct Main {
         model.showFeedbackDetails(for: failed.id)
         check(!model.feedbackDetailsPresented, "stale notice opened details after collapse")
 
+        model.applyBackendPayload(["desiredLocks": ["rerolls": 20, "stats": ["manaRegen": 987.25]]])
+        let pendingRate = model.hostCurrentIssues.first { $0.id == "pendingLock.stat.manaRegen" }?.text
+        check(pendingRate == TrainerTextToken(key: "hades2.lock.pendingPerSecond", arguments: ["987.25"]),
+              "pending rate must carry an unformatted value and a language-specific unit")
+        let rateLanguage = localization.language
+        localization.language = .en
+        check(localization.string(pendingRate!) == "Saved target: 987.25/s. Waiting for game confirmation.",
+              "pending rate is missing the English unit")
+        localization.language = .zhCN
+        check(localization.string(pendingRate!) == "已保存目标：987.25/秒。等待游戏确认生效。",
+              "pending rate is missing the Chinese unit after a language change")
+        localization.language = rateLanguage
         model.applyBackendPayload(["desiredLocks": ["rerolls": 20]])
         check(model.rerollLockAwaitingEffect && !model.moneyLockAwaitingEffect,
               "a pending fixed reroll target must not recolor unrelated numeric locks")
@@ -1601,7 +1613,8 @@ struct Main {
         let issues = folder.appendingPathComponent("issues.json")
         try JSONSerialization.data(withJSONObject: [
             "warnings": ["host.backend.error.unavailable"],
-            "featureErrors": ["invincibility": "runtime refusal"],
+            "featureErrors": ["invincibility": "LLDB fixture debugger refusal",
+                              "manaCost": "hades2.error.debuggerProtocol"],
             "featureErrorPresentations": [
                 "gameSpeed": ["presentation": "host.timeWarp.error.setFailed", "arguments": [-7]],
             ],
@@ -1616,6 +1629,10 @@ struct Main {
         let speedIssue = model.currentIssues.first { $0.id == "runtime.gameSpeed" }
         check(speedIssue?.text.arguments == ["-7"] && speedIssue?.title != nil,
               "details flattened Host error arguments or lost feature title")
+        for id in ["runtime.invincibility", "runtime.manaCost"] {
+            check(model.currentIssues.first { $0.id == id }?.text.key == "hades2.error.runtimeActionFailed",
+                  "raw diagnostic or retired localization key leaked through feature-error fallback")
+        }
         check(model.currentIssues.contains { $0.id == "warning" }, "details omitted current warnings")
         model.showFeedbackDetails()
         try JSONSerialization.data(withJSONObject: [

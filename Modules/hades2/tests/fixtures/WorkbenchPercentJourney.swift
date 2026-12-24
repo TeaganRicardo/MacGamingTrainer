@@ -753,7 +753,7 @@ import SwiftUI
                 let key = model.feedbackNotice?.text.key
                 return !model.busy && outcome == false && reportedSpeeds == [["510%"], ["520%"], ["530%"]]
                     && speedWrites().count == writesBeforeFailure + 1
-                    && key != "hades2.shortcut.speedApplied" && key != "hades2.shortcut.speedTarget"
+                    && key != "hades2.shortcut.speedApplied" && key != "host.hotkeys.speedTarget"
                     && model.feedbackNotice?.tone != .success
             }
             try FileManager.default.removeItem(at: folder.appendingPathComponent(flag))

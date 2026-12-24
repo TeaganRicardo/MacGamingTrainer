@@ -258,6 +258,8 @@ def _compile_fixture(root: Path) -> dict[str, Any]:
     manifest["supportedBuild"]["uuid"] = target_uuid
     manifest_path = module_dir / "module.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    for table in (MODULE / "frontend/Presentation/Localization").glob("*.json"):
+        shutil.copyfile(table, module_dir / table.name)
 
     no_app_id_manifest = dict(manifest)
     no_app_id_manifest["steamAppId"] = ""
@@ -580,9 +582,20 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, _ = client.call("diagnostics")
             assert row["ok"] is True and row["targetScope"] == {"kind": "process", "pid": run1.pid}, row
             diag_checks = {c["id"]: c for c in row["result"]["checks"]}
+            assert not {"lldb", "lldbPython", "nativeDebugger"} & diag_checks.keys(), diag_checks
             assert diag_checks["runtimeRefresh"]["ok"] is True, diag_checks["runtimeRefresh"]
             assert diag_checks["process"]["detail"] == str(run1.pid), diag_checks["process"]
             assert diag_checks["luaConnection"]["ok"] is True, diag_checks["luaConnection"]
+
+            # A read-only refresh failure retains the native reason in the
+            # exported report, but the diagnostics row shows localized copy.
+            run1.set_scene("lua-fail-once")
+            row, _ = client.call("diagnostics")
+            assert row["ok"] is True, row
+            refresh_check = next(c for c in row["result"]["checks"] if c["id"] == "runtimeRefresh")
+            assert refresh_check["ok"] is False
+            assert refresh_check["detail"] == "hades2.diagnostics.detail.runtimeRefreshFailed", refresh_check
+            assert "fixture connect error" in refresh_check["diagnostic"], refresh_check
 
             # Prepare refused while connected
             row, _ = client.call("prepare")

@@ -1,6 +1,7 @@
 """Preserve exact bytes, hot rollback and the staged snapshot through the real Swift worker."""
 
 from hashlib import sha256
+import json
 from pathlib import Path
 import tempfile
 import sys
@@ -42,6 +43,88 @@ def main():
         slot.parent.mkdir(parents=True)
         slot.write_bytes(ORIGINAL)
         failure_gate = home / "reject-install"
+
+        def translated_name(language, expected):
+            with WorkerSession([worker, manifest, "--game", MODULE_ID], home=home, manifest=manifest) as session:
+                opened = request(session, "label-open", "save_editor_open", language=language)
+                scope = {key: opened[key] for key in ("workspaceId", "baselineGeneration")}
+                row, = request(session, "label-query", "save_editor_query", **scope,
+                               domain="inventory", language=language)["rows"]
+                assert row["name"] == expected and row["englishName"] == "Gold", row
+                assert slot.read_bytes() == ORIGINAL
+
+        translated_name("en", "Gold")
+        translated_name("zh-CN", "金币")
+        chinese_table = manifest.parent / "reference_fixture.zh-CN.json"
+        original_table = chinese_table.read_bytes()
+        binary_hash = sha256(worker.read_bytes()).hexdigest()
+        changed = json.loads(original_table)
+        changed["entries"]["referenceFixture.worker.save.gold"] = "资源表标签"
+        chinese_table.write_text(json.dumps(changed, ensure_ascii=False))
+        try:
+            translated_name("zh-CN", "资源表标签")
+            assert sha256(worker.read_bytes()).hexdigest() == binary_hash
+        finally:
+            chinese_table.write_bytes(original_table)
+        # A malformed package must never be repaired by source checkout text,
+        # even if an explicit source-only fixture environment leaks into a launch.
+        fixture_files = json.dumps([str(p) for p in (module / "frontend/Presentation/Localization").glob("*.json")])
+        launcher = [sys.executable, "-I", "-S", "-c",
+                    "import os,sys;os.environ['MGT_WORKER_LOCALIZATION_FILES']=sys.argv[1];os.execv(sys.argv[2],sys.argv[2:])",
+                    fixture_files, str(worker), str(manifest), "--game", MODULE_ID]
+
+        def reject_pack(expected, *, after_hello=None):
+            witnessed = False
+            try:
+                with WorkerSession(launcher, home=home, manifest=manifest) as session:
+                    # The module is initially accepted by WorkerMain. The locale
+                    # resource loader still owns authority if its file vanishes.
+                    if after_hello is not None:
+                        request(session, "hello", "hello")
+                        after_hello()
+                    try:
+                        opened = request(session, "missing-label-open", "save_editor_open", language="zh-CN")
+                        scope = {key: opened[key] for key in ("workspaceId", "baselineGeneration")}
+                        request(session, "missing-label-query", "save_editor_query", **scope,
+                                domain="inventory", language="zh-CN")
+                    except RuntimeError as error:
+                        assert "worker closed stdout" in str(error), error
+                        assert expected in session.diagnostics.read()
+                        witnessed = True
+                        raise
+                    else:
+                        raise AssertionError("Damaged packaged localization was repaired from fixture data")
+            except RuntimeError as error:
+                assert witnessed and "worker closed stdout" in str(error), error
+            assert witnessed, expected
+
+        missing = json.loads(original_table)
+        del missing["entries"]["referenceFixture.worker.save.gold"]
+        chinese_table.write_text(json.dumps(missing, ensure_ascii=False))
+        try:
+            reject_pack(b"Missing Worker localization: referenceFixture.worker.save.gold")
+        finally:
+            chinese_table.write_bytes(original_table)
+        original_manifest = manifest.read_bytes()
+        manifest_error = b"Missing or malformed Worker localization manifest/appResources"
+        for resources in (None, "malformed"):
+            invalid = json.loads(original_manifest)
+            if resources is None:
+                del invalid["appResources"]
+            else:
+                invalid["appResources"] = resources
+            manifest.write_text(json.dumps(invalid))
+            try:
+                reject_pack(manifest_error)
+            finally:
+                manifest.write_bytes(original_manifest)
+        try:
+            reject_pack(manifest_error, after_hello=manifest.unlink)
+        finally:
+            manifest.write_bytes(original_manifest)
+        assert slot.read_bytes() == ORIGINAL and sha256(worker.read_bytes()).hexdigest() == binary_hash
+        print("reference_worker_pack_authority_negative_ok")
+        print("reference_worker_pack_localization_ok")
 
         with WorkerSession([worker, manifest, "--game", MODULE_ID], home=home, manifest=manifest) as session:
             for name, raw in (

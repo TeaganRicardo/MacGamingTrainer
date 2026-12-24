@@ -24,8 +24,7 @@ struct HadesValuesSection: View {
             title: text(HadesWorkbenchSection.values.titleKey),
             icon: HadesWorkbenchSection.values.icon
         ) {
-            TrainerDisclosureButton(isExpanded: Bindable(model.values).numericControlsExpanded,
-                expandTitle: text("hades.section.expand"), collapseTitle: text("hades.section.collapse"))
+            TrainerDisclosureButton(isExpanded: Bindable(model.values).numericControlsExpanded)
                 .accessibilityIdentifier("hades.numericDisclosure")
         } content: {
             let observesHero = model.connected && model.heroReady

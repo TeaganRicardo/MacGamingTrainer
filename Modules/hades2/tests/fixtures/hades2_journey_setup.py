@@ -3,6 +3,7 @@ import hashlib
 import json
 import struct
 from manifest_contract import GameModuleManifest, HOST_PROTOCOL_VERSION
+from headless_worker import stage_worker_localizations
 
 from fixtures.hades2_save import document
 
@@ -16,6 +17,7 @@ def stage(base, kind, module):
     manifest = json.loads((module / "module.json").read_bytes())
     manifest["saveManagement"]["roots"][0]["path"] = str(base / "saves")
     (base / "module.json").write_text(json.dumps(manifest))
+    stage_worker_localizations(module / "module.json", base)
     saves = base / "saves"
     saves.mkdir()
     variants = dict(records=kind == "record", container=kind == "container")

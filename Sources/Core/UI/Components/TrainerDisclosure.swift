@@ -57,10 +57,10 @@ package struct TrainerDisclosureButton: View {
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Binding var isExpanded: Bool
-    let expandTitle: String
-    let collapseTitle: String
+    let expandTitle: String?
+    let collapseTitle: String?
 
-    package init(isExpanded: Binding<Bool>, expandTitle: String, collapseTitle: String) {
+    package init(isExpanded: Binding<Bool>, expandTitle: String? = nil, collapseTitle: String? = nil) {
         self._isExpanded = isExpanded
         self.expandTitle = expandTitle
         self.collapseTitle = collapseTitle
@@ -69,7 +69,8 @@ package struct TrainerDisclosureButton: View {
     package var body: some View {
         Button { isExpanded.toggle() } label: {
             HStack(spacing: 5) {
-                Text(isExpanded ? collapseTitle : expandTitle)
+                Text(isExpanded ? collapseTitle ?? localization.localized("host.disclosure.collapse")
+                    : expandTitle ?? localization.localized("host.disclosure.expand"))
                 Image(systemName: "chevron.down")
                     .rotationEffect(.degrees(isExpanded ? 180 : 0))
                     .animation(TrainerMotion.animation(.disclosure, reduceMotion: reduceMotion), value: isExpanded)

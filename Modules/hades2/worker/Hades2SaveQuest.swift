@@ -12,10 +12,10 @@ struct Hades2SaveQuest {
     }
 
     private static let companions = [
-        ("QuestsCompleted", "完成记录", "Completion record"),
-        ("QuestsViewed", "已查看", "Viewed"),
-        ("QuestsUpdated", "更新提示", "Update marker"),
-        ("PlayedQuestInterstitials", "已播放任务过场", "Quest interstitial played"),
+        ("QuestsCompleted", BackendFiles.localizedText("hades2.worker.saveQuest.completion.record", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveQuest.completion.record", "en")),
+        ("QuestsViewed", BackendFiles.localizedText("hades2.worker.saveQuest.viewed", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveQuest.viewed", "en")),
+        ("QuestsUpdated", BackendFiles.localizedText("hades2.worker.saveQuest.update.marker", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveQuest.update.marker", "en")),
+        ("PlayedQuestInterstitials", BackendFiles.localizedText("hades2.worker.saveQuest.quest.interstitial.played", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveQuest.quest.interstitial.played", "en")),
     ]
     private static let choices = ["Unrecorded", "Unlocked", "Complete", "CashedOut"]
     private let companion: (String, String, String)?
@@ -129,7 +129,7 @@ struct Hades2SaveQuest {
             "name": "Quest completion history · " + name, "operation": marker == nil ? "unset" : "set",
             "before": completed as Any? ?? NSNull(), "after": marker as Any? ?? NSNull()]
         var localized = raw
-        if stored { localized["name"] = title + (zh ? " · 完成记录" : " · Completion history") }
+        if stored { localized["name"] = title + (BackendFiles.localizedText("hades2.worker.saveQuest.completion.history", zh ? "zh-CN" : "en")) }
         return (raw, localized)
     }
 
@@ -146,26 +146,24 @@ struct Hades2SaveQuest {
 
     func row(_ labels: Titles, staging: Bool = false) -> SaveObject {
         let zh = labels.zh
-        let en = labels.en[name] ?? "Quest · " + name
-        let cn = labels.cn[name] ?? "任务 · " + name
+        let en = labels.en[name] ?? BackendFiles.localizedText("hades2.worker.saveQuest.quest", "en") + name
+        let cn = labels.cn[name] ?? BackendFiles.localizedText("hades2.worker.saveQuest.quest", "zh-CN") + name
         let operations = error == nil ? [status ? "setEnum" : "set"] : []
         var row: SaveObject = ["id": id, "domain": status ? "progression" : "questObservation", "rawId": name,
             "path": path, "name": zh ? (companion?.1 ?? cn) : (companion?.2 ?? en),
             "englishName": companion?.2 ?? en, "entityName": zh ? cn : en, "entityId": "quest:" + name,
             "value": error == nil ? value : NSNull(), "valueType": status ? "enum" : "boolean",
             "editable": error == nil, "mutationKinds": operations, "constraints": SaveObject(),
-            "group": zh ? "命运清单" : "Fated List quests", "reasonCode": "editable"]
+            "group": BackendFiles.localizedText("hades2.worker.saveQuest.fated.list.quests", zh ? "zh-CN" : "en"), "reasonCode": "editable"]
         if status {
             row["choices"] = error == nil ? Self.choices : []
-            let names = zh ? ["状态未记录", "已解锁", "已完成", "已领取奖励"]
-                           : ["Status unrecorded", "Unlocked", "Complete", "Reward claimed"]
+            let names = zh ? [BackendFiles.localizedText("hades2.worker.saveQuest.status.unrecorded", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveArcana.unlocked", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveQuest.complete", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveQuest.reward.claimed", "zh-CN")]
+                           : [BackendFiles.localizedText("hades2.worker.saveQuest.status.unrecorded", "en"), BackendFiles.localizedText("hades2.worker.saveArcana.unlocked", "en"), BackendFiles.localizedText("hades2.worker.saveQuest.complete", "en"), BackendFiles.localizedText("hades2.worker.saveQuest.reward.claimed", "en")]
             row["choiceNames"] = Dictionary(uniqueKeysWithValues: zip(Self.choices, names))
-            row["reason"] = zh ? "直接修改任务状态和完成记录；不发放或收回奖励资源。"
-                : "Edits the status and completion record; does not grant or reclaim reward resources."
+            row["reason"] = BackendFiles.localizedText("hades2.worker.saveQuest.edits.the.status.and.completion.record.does.not.grant.or.reclaim", zh ? "zh-CN" : "en")
         } else {
             row["choices"] = [false, true]
-            row["reason"] = zh ? "此项展示原生条件和调查结果；保存字段在同一任务下单独编辑。"
-                : "Shows authored conditions and investigation results; edit saved fields on this quest."
+            row["reason"] = BackendFiles.localizedText("hades2.worker.saveQuest.shows.authored.conditions.and.investigation.results.edit.saved.f", zh ? "zh-CN" : "en")
         }
         if let error {
             let code = error.ambiguous ? "ambiguousOwner" : "unsupportedOwner"
@@ -175,9 +173,8 @@ struct Hades2SaveQuest {
             row["ownerState"] = error.ambiguous ? "ambiguous" : "unsupported"
             row["blockReasonDiagnostic"] = error.detail
             row["reason"] = error.ambiguous
-                ? (zh ? "目标路径重复，无法确定唯一记录。" : "The target path has duplicate physical records.")
-                : (zh ? "此路径的实际类型与字段类型不符；可在高级编辑中按实际类型修改。"
-                      : "The saved type differs from this field type; edit its actual type in Advanced.")
+                ? (BackendFiles.localizedText("hades2.worker.saveNarrative.the.target.path.has.duplicate.physical.records", zh ? "zh-CN" : "en"))
+                : (BackendFiles.localizedText("hades2.worker.saveNarrative.the.saved.type.differs.from.this.field.type.edit.its.actual.type", zh ? "zh-CN" : "en"))
         }
         if staging {
             row["operations"] = error == nil ? ["set"] : []
@@ -189,7 +186,7 @@ struct Hades2SaveQuest {
                 row["reviewUsesInput"] = true
             }
         } else {
-            row["_search"] = [cn, en, companion?.1, companion?.2, "命运清单", "Fated List quests"].compactMap { $0 }
+            row["_search"] = [cn, en, companion?.1, companion?.2, BackendFiles.localizedText("hades2.worker.saveQuest.fated.list.quests", "zh-CN"), BackendFiles.localizedText("hades2.worker.saveQuest.fated.list.quests", "en")].compactMap { $0 }
         }
         return row
     }

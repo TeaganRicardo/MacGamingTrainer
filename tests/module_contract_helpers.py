@@ -43,12 +43,14 @@ def load_strings_table(path: Path) -> dict[str, str]:
 
 
 def load_json_localization_table(english_path: Path) -> tuple[str, dict[str, dict[str, str]]]:
-    tables = {
-        language: json.loads(
-            english_path.with_name(english_path.name.replace(".en.", f".{language}.")).read_text(encoding="utf-8")
-        )["entries"]
-        for language in LANGUAGES
-    }
+    tables = {}
+    for language in LANGUAGES:
+        path = english_path.with_name(english_path.name.replace(".en.", f".{language}."))
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        assert set(payload) == {"schemaVersion", "entries"} and type(payload["schemaVersion"]) is int and payload["schemaVersion"] == 1, (
+            f"{path}: unsupported localization table schema"
+        )
+        tables[language] = payload["entries"]
     namespaces = {key.split(".", 1)[0] for key in tables["en"]}
     assert len(namespaces) == 1, (english_path, namespaces)
     return namespaces.pop(), tables
@@ -112,12 +114,22 @@ def verify_source_keys(paths: list[Path], tables: dict[str, dict[str, dict[str, 
     return len(prefixes)
 
 
-def check_swift_no_cjk(swift_dir: Path, *, root: Path = ROOT, excluded_subdirs: tuple[Path, ...] = ()) -> None:
+# The resident returns this native display alias as a lookup identity, not authored copy.
+WORKER_GAME_IDENTIFIERS = {"Modules/hades2/worker/Hades2CatalogRules.swift": {"卡戎之井"}}
+
+
+def check_swift_no_cjk(swift_dir: Path, *, root: Path = ROOT, excluded_subdirs: tuple[Path, ...] = (), worker: bool = False) -> None:
     for path in sorted(swift_dir.rglob("*.swift")):
         if any(path.is_relative_to(excluded) for excluded in excluded_subdirs):
             continue
-        for token in extract_code_literals(path):
-            assert not CJK_RE.search(token), f"{path.relative_to(root)} hard-codes player text: {token!r}"
+        # Unlike localization-key checking, Worker text checking also inspects
+        # literals in identifier contexts; only the exact native identity below is exempt.
+        literals = (m.group().strip('"') for m in SWIFT_TOKENS.finditer(path.read_text(encoding="utf-8"))
+                    if not m.group().startswith(("//", "/*"))) if worker else extract_code_literals(path)
+        for token in literals:
+            assert not CJK_RE.search(token) or (worker and token in WORKER_GAME_IDENTIFIERS.get(path.relative_to(root).as_posix(), ())), (
+                f"{path.relative_to(root)} hard-codes player text: {token!r}"
+            )
 
 
 def check_module_localization(
@@ -160,6 +172,8 @@ def check_module_localization(
     verify_source_keys(sorted(path for path in paths if path.is_file()), tables, root=root)
     if check_swift_cjk:
         check_swift_no_cjk(root / manifest.frontend.source_directory, root=root)
+    if manifest.requirements.swift_worker:
+        check_swift_no_cjk(module / "worker", root=root, worker=True)
     return namespace, tables
 
 

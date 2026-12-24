@@ -553,7 +553,7 @@ struct Hades2RoomsSection: View {
                 selection: Bindable(model.boonCatalog).selectedOlympianReward,
                 shortcut: .spawnOlympian,
                 actionEnabled: olympianEnabled,
-                actionHelp: olympianEnabled ? nil : text("hades2.workbench.unavailable"),
+                actionHelp: olympianEnabled ? nil : text("host.workbench.unavailable"),
                 onAction: model.spawnBoon
             )
             spawnRow(
@@ -563,7 +563,7 @@ struct Hades2RoomsSection: View {
                 selection: Bindable(model.boonCatalog).selectedPickupReward,
                 shortcut: .spawnPickup,
                 actionEnabled: pickupEnabled,
-                actionHelp: pickupEnabled ? nil : text("hades2.workbench.unavailable"),
+                actionHelp: pickupEnabled ? nil : text("host.workbench.unavailable"),
                 onAction: model.spawnBoon
             )
             spawnRow(
@@ -574,7 +574,7 @@ struct Hades2RoomsSection: View {
                 shortcut: .spawnSpecial,
                 actionEnabled: specialEnabled,
                 actionTitleKey: opensChoice ? "hades2.spawn.open" : "hades2.spawn.generate",
-                actionHelp: specialEnabled ? nil : text(rewards.isEmpty ? "hades2.spawn.noItems" : "hades2.workbench.unavailable"),
+                actionHelp: specialEnabled ? nil : text(rewards.isEmpty ? "hades2.spawn.noItems" : "host.workbench.unavailable"),
                 onAction: model.performSpecialReward
             )
         }

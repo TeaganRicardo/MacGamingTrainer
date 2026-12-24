@@ -19,11 +19,10 @@ struct Hades2ValuesSection: View {
 
     var body: some View {
         TrainerSection(
-            title: text("hades2.section.runData"),
+            title: text("host.section.values"),
             icon: Hades2WorkbenchSection.values.icon
         ) {
-            TrainerDisclosureButton(isExpanded: Bindable(model.values).numericControlsExpanded,
-                expandTitle: text("hades2.section.expand"), collapseTitle: text("hades2.section.collapse"))
+            TrainerDisclosureButton(isExpanded: Bindable(model.values).numericControlsExpanded)
                 .accessibilityIdentifier("hades2.numericDisclosure")
         } content: {
             sessionStatsPanel
@@ -189,7 +188,7 @@ struct Hades2ValuesSection: View {
         .environment(
             \.trainerUnavailableFieldHelp,
             model.resourceEditUnavailableReason.map { localization.string($0) }
-                ?? text("hades2.workbench.unavailable")
+                ?? text("host.workbench.unavailable")
         )
     }
 
@@ -281,7 +280,7 @@ struct Hades2ValuesSection: View {
         .environment(
             \.trainerUnavailableFieldHelp,
             model.desiredEditUnavailableReason.map { localization.string($0) }
-                ?? text("hades2.workbench.unavailable")
+                ?? text("host.workbench.unavailable")
         )
     }
 
@@ -309,7 +308,7 @@ struct Hades2ValuesSection: View {
         .trainerValueReadback(model.sampleReadback(observed: model.vitalValue(vital, field: "current") != nil
             || model.vitalValue(vital, field: "max") != nil))
         .environment(\.trainerLockAwaitingEffect, model.vitalLockAwaitingEffect(vital))
-        .environment(\.trainerUnavailableFieldHelp, text("hades2.workbench.unavailable"))
+        .environment(\.trainerUnavailableFieldHelp, text("host.workbench.unavailable"))
     }
 
     private func editableAmountMetric(_ title: String, icon: TrainerSemanticIcon, text: Binding<String>, focus: EditField, color: Color,
@@ -331,7 +330,7 @@ struct Hades2ValuesSection: View {
             onCommit: model.textCompletion(edit, localization: localization)
         )
         .trainerValueReadback(model.sampleReadback(observed: observed))
-        .environment(\.trainerUnavailableFieldHelp, self.text("hades2.workbench.unavailable"))
+        .environment(\.trainerUnavailableFieldHelp, self.text("host.workbench.unavailable"))
     }
 
     private func editableCounterMetric(_ title: String, icon: TrainerSemanticIcon, text: Binding<String>, focus: EditField,
@@ -349,7 +348,7 @@ struct Hades2ValuesSection: View {
             observed: model.values.spellCharge != nil
         )
         .trainerValueReadback(model.sampleReadback(observed: model.values.spellCharge != nil))
-        .environment(\.trainerUnavailableFieldHelp, self.text("hades2.workbench.unavailable"))
+        .environment(\.trainerUnavailableFieldHelp, self.text("host.workbench.unavailable"))
     }
 
     private func statUnavailableHelp(_ stat: String) -> String {
@@ -359,7 +358,7 @@ struct Hades2ValuesSection: View {
         if let boonStat = Hades2BoonStat(rawValue: stat), !model.canEditStat(stat) {
             return text(boonStat.unavailableKey)
         }
-        return text("hades2.workbench.unavailable")
+        return text("host.workbench.unavailable")
     }
 
     @ViewBuilder

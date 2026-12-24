@@ -73,7 +73,7 @@ final class FakeRunningApp: NSRunningApplication, @unchecked Sendable {
 
 final class LifecycleStubModel: TrainerHostModel {
     var connected: Bool = false
-    var statusTitle = TrainerTextToken(key: "host.disconnected")
+    var connectionStatus: TrainerConnectionStatus = .disconnected
     var connectionDetailText = TrainerTextToken(key: "lifecycleFixture.detail")
     var hostActionsEnabled: Bool = true
     var launchActionFromHost: (@MainActor () -> Void)? = nil
@@ -116,7 +116,7 @@ final class LifecycleStubModel: TrainerHostModel {
 
 final class DefaultBehaviorStubModel: TrainerHostModel {
     var connected: Bool = false
-    var statusTitle = TrainerTextToken(key: "host.disconnected")
+    var connectionStatus: TrainerConnectionStatus = .disconnected
     var connectionDetailText = TrainerTextToken(key: "")
     var hostActionsEnabled: Bool = true
 
@@ -1168,7 +1168,7 @@ struct Runner {
                 )
                 let prepare = TrainerManagementAction(
                     id: "prepareSigning",
-                    title: language == .en ? "Prepare Debug Signature" : "准备调试签名",
+                    title: language == .en ? "Prepare Connection Signature" : "准备连接签名",
                     icon: .signature,
                     action: {}
                 )
@@ -1210,6 +1210,25 @@ struct Runner {
                       ]
                       && sparseCatalog.groups.flatMap(\.actions).map(\.id) == ["refreshStatus", "profiles"],
                       "optional TrainerManagementCatalog retained empty groups/rows or wrong default titles")
+
+                let labels = TrainerProfileManagerLabels(localization: localization, explanation: "Module Explanation")
+                check(labels.title == localization.localized("host.profile.title")
+                      && labels.name == localization.localized("host.profile.name")
+                      && labels.picker == localization.localized("host.profile.picker")
+                      && labels.save == localization.localized("host.profile.save")
+                      && labels.load == localization.localized("host.profile.load")
+                      && labels.empty == localization.localized("host.profile.empty")
+                      && labels.explanation == "Module Explanation", "Profile sheet chrome did not use Core defaults")
+                let diagnosticLabels = TrainerDiagnosticsLabels(localization: localization, explanation: "Module Explanation")
+                check(diagnosticLabels.title == localization.localized("host.diagnostics.title")
+                      && diagnosticLabels.refresh == localization.localized("host.diagnostics.rerun")
+                      && diagnosticLabels.export == localization.localized("host.diagnostics.export")
+                      && diagnosticLabels.explanation == "Module Explanation", "Diagnostics sheet chrome did not use Core defaults")
+                let standardActions = [makeCommon(.profiles), makeCommon(.diagnostics), makeCommon(.saveEditor)]
+                check(standardActions.map(\.id) == ["profiles", "diagnostics", "saveEditor"]
+                      && standardActions.map(\.title) == [localization.localized("host.profile.title"),
+                          localization.localized("host.diagnostics.title"), localization.localized("host.saveEditor.title")],
+                      "standard management action labels did not use Core")
 
                 let contextForMenu = makeContext(LifecycleStubModule.self, model: LifecycleStubModel())
                 defer { contextForMenu.session.stop() }

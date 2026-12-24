@@ -261,7 +261,7 @@ struct DeadCellsWorkshopExportView: View {
                 HStack {
                     Text(receipt.folder.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     Spacer()
-                    TrainerSecondaryActionButton(title: text("deadcells.workshop.showExport"), widthRole: .sheet) {
+                    TrainerSecondaryActionButton(title: text("host.showInFinder"), widthRole: .sheet) {
                         NSWorkspace.shared.activateFileViewerSelecting([receipt.folder])
                     }
                 }

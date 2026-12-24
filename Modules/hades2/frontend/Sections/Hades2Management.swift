@@ -239,7 +239,7 @@ extension Hades2TrainerModel {
                     self.presentFeedback(.init(key: "hades2.shortcut.speedApplied",
                         arguments: [TrainerPercentField.gameSpeed.display(desired)]), tone: .success)
                 } else {
-                    self.presentFeedback(.init(key: "hades2.shortcut.speedTarget",
+                    self.presentFeedback(.init(key: "host.hotkeys.speedTarget",
                         arguments: [TrainerPercentField.gameSpeed.display(desired)]), tone: .success)
                 }
                 reportedReceipt = true

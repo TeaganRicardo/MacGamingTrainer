@@ -35,7 +35,7 @@ enum DeadCellsShortcutAction: String, CaseIterable {
     var labelKey: String {
         switch self {
         case .disableAll: "host.disableAll"
-        case .decreaseGameSpeed, .increaseGameSpeed: "deadcells.shortcut.\(rawValue)"
+        case .decreaseGameSpeed, .increaseGameSpeed: "host.hotkeys.\(rawValue)"
         default: DeadCellsCheats.catalog.definition(id: rawValue)!.label.rawKey
         }
     }

@@ -73,12 +73,10 @@ final class DaveTheDiverModel: TrainerHostModel {
         return .unavailable(title: .init(key: "host.connectGame"), reason: connectionDetailText)
     }
     private(set) var gameRunning: Bool
-    var statusTitle: TrainerTextToken {
-        TrainerTextToken(key: gameRunning ? "daveTheDiver.status.running" : "daveTheDiver.status.stopped")
-    }
+    var connectionStatus: TrainerConnectionStatus { gameRunning ? .running : .notRunning }
     var connectionDetailText: TrainerTextToken {
         if restartRequired || admission.requiresTargetRestart { return .init(key: "daveTheDiver.status.restart") }
-        if connected { return .init(key: "daveTheDiver.status.connected") }
+        if connected { return .init(key: "host.connected") }
         if liveAvailable { return .init(key: "daveTheDiver.status.ready") }
         if !gameRunning {
             switch preparation {
@@ -525,7 +523,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         let target = services.targetObservation
         services.session.send(
             DaveTheDiverCommand.diagnostics, connected: connected,
-            operation: export ? "daveTheDiver.diagnostics.export" : "daveTheDiver.diagnostics.title",
+            operation: export ? "host.diagnostics.export" : "host.diagnostics.title",
             announceSuccess: false, reply: { [weak self] reply in
                 guard export, let self else { return }
                 services.exportDiagnosticReply(reply, report: { payload in

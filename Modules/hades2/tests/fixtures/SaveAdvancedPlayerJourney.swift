@@ -117,7 +117,7 @@ enum SaveAdvancedPlayerJourney {
             }
         }
         func search(_ value: String) -> Hades2SaveEditorEntry {
-            guard let input = fields(root).first(where: { $0.placeholderString == text("hades2.saveEditor.workbench.search") })
+            guard let input = fields(root).first(where: { $0.placeholderString == text("host.saveEditor.searchContent") })
             else { fatalError("native search field missing") }
             edit(input, value)
             until("Advanced search did not complete") { !model.querying && model.items.contains { $0.rawID == value } }
@@ -282,7 +282,7 @@ enum SaveAdvancedPlayerJourney {
         }
         func apply(_ expected: Int) {
             require(model.pendingCount == expected, "unexpected independently removable Advanced action count")
-            press(root, "hades2.saveEditor.apply")
+            press(root, "host.saveEditor.applyChanges")
             until("Advanced Apply did not verify and refresh") { !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil }
             require(model.lastApplyReceipt!.source == "main/Profile1.sav" && model.lastApplyReceipt!.target == "main/Profile2.sav"
                     && !model.lastApplyReceipt!.runtimeReloaded, "Advanced receipt lost source/target or promised runtime reload")

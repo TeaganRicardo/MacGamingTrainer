@@ -346,7 +346,7 @@ import SwiftUI
         defer { feedbackView.window.close() }
         var reportedSpeeds: [[String]] = []
         let feedbackTap = model.feedbackCenter.$notice.compactMap { $0 }.sink {
-            if $0.text.key == "deadcells.shortcut.speedTarget" { reportedSpeeds.append($0.text.arguments) }
+            if $0.text.key == "host.hotkeys.speedTarget" { reportedSpeeds.append($0.text.arguments) }
         }
         defer { feedbackTap.cancel() }
         let holdSpeed = worker.deletingLastPathComponent().appendingPathComponent("hold-speed")

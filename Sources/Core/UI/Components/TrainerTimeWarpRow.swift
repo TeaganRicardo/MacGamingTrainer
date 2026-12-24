@@ -84,8 +84,8 @@ package struct TrainerTimeWarpRow: View {
         let current = text()
         let title = definition.label.resolve(using: localization)
         let reason = issue().map { localization.string($0) }
-        let hint = definition.help?.resolve(using: localization) ?? localization.localized("host.timeWarp.hint")
-        let help = reason ?? [hint, readback.label(localization)].joined(separator: " · ")
+        let hint = definition.help?.resolve(using: localization)
+        let help = reason ?? [hint, readback.label(localization)].compactMap { $0 }.joined(separator: " · ")
         TrainerLabeledControlRow(
             title: title, icon: definition.icon,
             tint: reason == nil ? theme.accent : theme.inactive,

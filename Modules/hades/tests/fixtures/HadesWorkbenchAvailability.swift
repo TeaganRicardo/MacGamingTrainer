@@ -1078,7 +1078,7 @@ private struct KeyboardActionProbe: View {
                     check(!row.isAvailable && row.unavailableReason == reason,
                           "\(id) did not explain blocked destination in \(language.rawValue)")
                 }
-                check(result("hades.catalog").isAvailable && result("hades.manage.diagnostics").isAvailable,
+                check(result("hades.catalog").isAvailable && result("host.diagnostics.title").isAvailable,
                       "lost browse/diagnostics access without ownership")
             }
             checkNativeReasons(occupied: true)

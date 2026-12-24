@@ -30,7 +30,7 @@ enum ReferenceFixtureWorkbenchSection: String, CaseIterable {
     case management
 
     var id: String { "\(ReferenceFixtureGameModule.descriptor.id)-workbench-\(rawValue)" }
-    var titleKey: String { "referenceFixture.section.\(rawValue)" }
+    var titleKey: String { "host.section.\(rawValue)" }
 
     var item: TrainerWorkbenchSectionItem {
         switch self {

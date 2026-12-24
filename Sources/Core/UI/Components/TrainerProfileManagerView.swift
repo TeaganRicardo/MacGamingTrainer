@@ -30,6 +30,18 @@ package struct TrainerProfileManagerLabels {
     let load: String
     let empty: String
 
+    @MainActor
+    package init(localization: TrainerLocalizationStore, explanation: String,
+                 title: String? = nil, name: String? = nil, picker: String? = nil,
+                 save: String? = nil, load: String? = nil, empty: String? = nil) {
+        self.init(title: title ?? localization.localized("host.profile.title"), explanation: explanation,
+                  name: name ?? localization.localized("host.profile.name"),
+                  picker: picker ?? localization.localized("host.profile.picker"),
+                  save: save ?? localization.localized("host.profile.save"),
+                  load: load ?? localization.localized("host.profile.load"),
+                  empty: empty ?? localization.localized("host.profile.empty"))
+    }
+
     package init(title: String, explanation: String, name: String, picker: String, save: String, load: String, empty: String) {
         self.title = title
         self.explanation = explanation

@@ -48,6 +48,15 @@ package struct TrainerDiagnosticsLabels {
     let refresh: String
     let export: String
 
+    @MainActor
+    package init(localization: TrainerLocalizationStore, explanation: String,
+                 title: String? = nil, refresh: String? = nil, export: String? = nil) {
+        self.init(title: title ?? localization.localized("host.diagnostics.title"),
+                  explanation: explanation,
+                  refresh: refresh ?? localization.localized("host.diagnostics.rerun"),
+                  export: export ?? localization.localized("host.diagnostics.export"))
+    }
+
     package init(title: String, explanation: String, refresh: String, export: String) {
         self.title = title
         self.explanation = explanation

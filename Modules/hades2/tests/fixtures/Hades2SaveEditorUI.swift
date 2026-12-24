@@ -308,7 +308,7 @@ enum Hades2SaveEditorUI {
         }
         func assertScope(_ id: String) {
             let selected = scopeControls(window.contentView!).filter(\.selected)
-            let expected = localization.string("hades2.saveEditor.workbench.section." + id)
+            let expected = localization.string(id == "all" ? "host.saveEditor.allContent" : "hades2.saveEditor.workbench.section." + id)
             if selected.count != 1 || selected.first?.label != expected
                 || selected.first?.identifier != "hades2.saveEditor.scope." + id {
                 fail("Expected only \(expected) selected, got \(selected.map { $0.label ?? "-" })")
@@ -437,7 +437,7 @@ enum Hades2SaveEditorUI {
         }), remove.label == "Remove change for Ashes" else {
             fail("Review Remove did not name the staged Ashes field")
         }
-        let applyTitle = localization.string("hades2.saveEditor.apply")
+        let applyTitle = localization.string("host.saveEditor.applyChanges")
         guard let applyControl = namedNativeControl(window.contentView!, role: "AXButton", name: applyTitle) else {
             fail("revealed review drawer has no native Apply control")
         }
@@ -1044,14 +1044,14 @@ enum Hades2SaveEditorUI {
         if nativeAccessibilityControls(window.contentView!).contains(where: { $0.role == "AXDisclosureTriangle" }) {
             fail("retiredDrafts still renders an isolated AXDisclosureTriangle instead of TrainerDisclosureButton")
         }
-        let retiredTitle = localization.string("hades2.saveEditor.retiredDrafts")
+        let retiredTitle = localization.string("host.saveEditor.retiredDrafts")
         guard namedNativeControl(window.contentView!, role: "AXStaticText", name: retiredTitle) != nil else {
             fail("Caption for retiredDrafts missing")
         }
         guard let retiredToggle = nativeAccessibilityControls(window.contentView!).first(where: {
             $0.role == "AXButton"
                 && $0.identifier == "hades2.saveEditor.retiredDraftsDisclosure"
-                && $0.label == localization.string("hades2.section.expand")
+                && $0.label == localization.string("host.disclosure.expand")
         }), retiredToggle.press() else {
             fail("Concise Expand TrainerDisclosureButton for retiredDrafts missing")
         }
@@ -1369,8 +1369,8 @@ enum Hades2SaveEditorUI {
             }
             pump(0.10)
             assertScope(model.selectedScope)
-            let previousName = localization.string("hades2.saveEditor.previousPage")
-            let nextName = localization.string("hades2.saveEditor.nextPage")
+            let previousName = localization.string("host.saveEditor.previous")
+            let nextName = localization.string("host.saveEditor.next")
             guard let next = namedNativeControl(content, role: "AXButton", name: nextName),
                   let previous = namedNativeControl(content, role: "AXButton", name: previousName),
                   next.enabled, !previous.enabled,
@@ -1386,7 +1386,7 @@ enum Hades2SaveEditorUI {
                 fail("The named previous-page action did not become available")
             }
             pumpUntil { !model.querying && model.offset == 0 }
-            let refreshRowsName = localization.string("hades2.saveEditor.refreshRows")
+            let refreshRowsName = localization.string("host.saveEditor.refreshDocument")
             let beforeRowsRefresh = pageQueries().count
             guard let refreshRows = namedNativeControl(content, role: "AXButton", name: refreshRowsName),
                   refreshRows.enabled,
@@ -1417,7 +1417,7 @@ enum Hades2SaveEditorUI {
         model.nextPage()
         model.previousPage()
         pump(0.05)
-        for key in ["hades2.saveEditor.previousPage", "hades2.saveEditor.nextPage"] {
+        for key in ["host.saveEditor.previous", "host.saveEditor.next"] {
             guard let action = namedNativeControl(content, role: "AXButton", name: localization.string(key)),
                   !action.enabled else { fail("native page action remained enabled during search debounce") }
         }
@@ -1435,7 +1435,7 @@ enum Hades2SaveEditorUI {
             fail("short search lost its result, paging state, or unrelated draft")
         }
         pump(0.05)
-        if namedNativeControl(content, role: "AXButton", name: localization.string("hades2.saveEditor.nextPage")) != nil {
+        if namedNativeControl(content, role: "AXButton", name: localization.string("host.saveEditor.next")) != nil {
             fail("short search retained a paging bar for the preceding result set")
         }
 
@@ -1656,7 +1656,7 @@ enum Hades2SaveEditorUI {
             || manualModel.sourceFiles.count != 2 {
             fail("No-default inventory implicitly opened or selected a source")
         }
-        let choosePrompt = localization.string("hades2.saveEditor.source.choose")
+        let choosePrompt = localization.string("host.saveEditor.chooseSource")
         pumpUntil {
             guard let content = manualWindow.contentView else { return false }
             content.layoutSubtreeIfNeeded()
@@ -1682,7 +1682,7 @@ enum Hades2SaveEditorUI {
 
         manualModel.search = "fixture-no-matching-entries"
         manualModel.submitSearch()
-        let noMatchesPrompt = localization.string("hades2.saveEditor.empty")
+        let noMatchesPrompt = localization.string("host.saveEditor.noMatchingEntries")
         pumpUntil {
             guard let content = manualWindow.contentView else { return false }
             content.layoutSubtreeIfNeeded()
@@ -2252,7 +2252,7 @@ enum Hades2SaveEditorUI {
             pumpUntil { guardedModel.pendingExit == .close }
             decision(keep)
             pumpUntil { guardedModel.pendingExit == nil }
-            press(localization.string("hades2.saveEditor.source.read"))
+            press(localization.string("host.saveEditor.read"))
             pumpUntil { guardedModel.pendingExit == .read(source) }
             decision(keep)
             pumpUntil { guardedModel.pendingExit == nil }
@@ -2377,7 +2377,7 @@ enum Hades2SaveEditorUI {
                     return namedNativeControl(noFilesHost, role: "AXStaticText", name: expected) != nil
                 }
             }
-            let refreshTitle = localization.string("hades2.saveEditor.source.refreshFiles")
+            let refreshTitle = localization.string("host.saveEditor.refreshFiles")
             guard let refresh = namedNativeControl(noFilesHost, role: "AXButton", name: refreshTitle),
                   refresh.enabled, refresh.press() else {
                 fail("Refresh Files was not available with an empty inventory")

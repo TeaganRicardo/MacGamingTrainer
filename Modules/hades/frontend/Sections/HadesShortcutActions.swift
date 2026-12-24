@@ -201,7 +201,7 @@ extension HadesModel {
                     self.presentFeedback(.init(key: "hades.shortcut.speedApplied",
                         arguments: [TrainerPercentField.gameSpeed.display(desired)]), tone: .success)
                 } else {
-                    self.presentFeedback(.init(key: "hades.shortcut.speedTarget",
+                    self.presentFeedback(.init(key: "host.hotkeys.speedTarget",
                         arguments: [TrainerPercentField.gameSpeed.display(desired)]), tone: .success)
                 }
                 reportedReceipt = true

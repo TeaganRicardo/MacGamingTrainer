@@ -149,7 +149,7 @@ Use the shared component that matches the player's task. Its layout and tokens f
 
 2. **Unified Cross-Game Player Glossary** `[Hard review rule]`
    - Reuse Core `host.*` keys wherever Core already owns the wording (`host.refreshStatus`, `host.disableAll`, `host.shortcutSettings`, `host.saveManagement`, `host.viewLog`, `host.value`, `host.amount`, etc.).
-   - For shared trainer concepts owned in module tables, use these exact cross-game terms:
+   - Core owns shared workbench titles, standard action labels and common connection state. Module tables add only game-specific wording. Use these exact cross-game terms:
 
    | Concept | Required `zh-CN` | Required `en` | Forbidden Drift |
    | --- | --- | --- | --- |

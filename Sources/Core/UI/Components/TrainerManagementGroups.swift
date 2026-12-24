@@ -5,12 +5,15 @@ import SwiftUI
 /// captured before a busy or shutdown transition cannot rely on stale state.
 package struct TrainerManagementAction: Identifiable {
     package enum Common: String {
-        case refreshStatus, disableAll, shortcuts, log, logHistory, clearLogs, saveManagement
+        case refreshStatus, disableAll, profiles, shortcuts, log, diagnostics, logHistory, clearLogs, saveEditor, saveManagement
 
         var titleKey: String {
             switch self {
             case .refreshStatus: "host.refreshStatus"
             case .disableAll: "host.disableAll"
+            case .profiles: "host.profile.title"
+            case .diagnostics: "host.diagnostics.title"
+            case .saveEditor: "host.saveEditor.title"
             case .shortcuts: "host.shortcutSettings"
             case .log: "host.viewLog"
             case .logHistory: "host.viewLogHistory"
@@ -23,6 +26,9 @@ package struct TrainerManagementAction: Identifiable {
             switch self {
             case .refreshStatus: TrainerSemanticIcon.Tool.refreshStatus
             case .disableAll: TrainerSemanticIcon.Tool.disableAll
+            case .profiles: TrainerSemanticIcon.Tool.profiles
+            case .diagnostics: TrainerSemanticIcon.Tool.diagnostics
+            case .saveEditor: TrainerSemanticIcon.Tool.saveEditor
             case .shortcuts: TrainerSemanticIcon.Tool.shortcuts
             case .log: TrainerSemanticIcon.Tool.log
             case .logHistory: TrainerSemanticIcon.Tool.logHistory

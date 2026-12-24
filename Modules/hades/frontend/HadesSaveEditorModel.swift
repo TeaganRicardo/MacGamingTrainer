@@ -132,7 +132,7 @@ indirect enum HadesSaveValue: Decodable, Equatable {
 enum HadesSaveEditorDomain: String, CaseIterable, Identifiable, Decodable {
     case all, resources, progression, equipment, relationships, narrative, statistics, history, advanced
     var id: String { rawValue }
-    var titleKey: String { "hades.saveEditor.domain." + rawValue }
+    var titleKey: String { self == .all ? "host.saveEditor.allContent" : "hades.saveEditor.domain." + rawValue }
 
     var sectionIcon: TrainerSemanticIcon {
         switch self {
@@ -879,7 +879,7 @@ final class HadesSaveEditorModel: TrainerRecoverableSaveDocument {
         client.send(
             command.rawValue,
             params: params,
-            operation: "hades.saveEditor.title",
+            operation: "host.saveEditor.title",
             announceSuccess: false,
             timeout: command.timeout,
             requiresTrustedTarget: command.requiresTrustedTarget(connected: false),

@@ -43,9 +43,7 @@ struct DeadCellsValuesSection: View {
         let section = DeadCellsWorkbenchSection.values
         TrainerSection(title: text(section.titleKey), icon: section.icon) {
             TrainerDisclosureButton(
-                isExpanded: Bindable(model.settings).numericControlsExpanded,
-                expandTitle: text("deadcells.section.expand"),
-                collapseTitle: text("deadcells.section.collapse")
+                isExpanded: Bindable(model.settings).numericControlsExpanded
             )
             .accessibilityIdentifier("deadcells.numericDisclosure")
         } content: {

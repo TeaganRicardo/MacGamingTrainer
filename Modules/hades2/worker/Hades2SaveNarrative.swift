@@ -61,8 +61,8 @@ struct Hades2SaveNarrative {
     func speech(_ cue: String, state: @autoclosure () throws -> LuaValue) throws -> SaveObject? {
         var row: SaveObject = [
             "id": "speech:" + cue, "rawId": cue, "domain": "speechHistory", "path": ["GameState", "SpeechRecord", cue],
-            "value": NSNull(), "valueType": "integer", "choices": [], "group": zh ? "语音历史" : "Speech history",
-            "name": (zh ? "语音历史" : "Speech history") + " · " + cue, "englishName": "Speech history · " + cue,
+            "value": NSNull(), "valueType": "integer", "choices": [], "group": BackendFiles.localizedText("hades2.worker.saveNarrative.speech.history", zh ? "zh-CN" : "en"),
+            "name": (BackendFiles.localizedText("hades2.worker.saveNarrative.speech.history", zh ? "zh-CN" : "en")) + " · " + cue, "englishName": BackendFiles.localizedText("hades2.worker.saveNarrative.speech.history", "en") + " · " + cue,
             "editable": true, "mutationKinds": ["set"], "reasonCode": "editable",
         ]
         var lookup = "GameState"
@@ -187,22 +187,22 @@ struct Hades2SaveNarrative {
         ]
         if prefix == "flag" {
             let labels = Self.flagNames[Data(name.utf8)]
-            let cn = labels?.cn ?? "布尔记录 · " + name, en = labels?.en ?? "Boolean record · " + name
-            let groupCN = labels?.groupCN ?? "剧情记录", groupEN = labels?.groupEN ?? "Story records"
+            let cn = labels?.cn ?? BackendFiles.localizedText("hades2.worker.saveNarrative.boolean.record", "zh-CN") + name, en = labels?.en ?? BackendFiles.localizedText("hades2.worker.saveNarrative.boolean.record", "en") + name
+            let groupCN = labels?.groupCN ?? BackendFiles.localizedText("hades2.worker.saveNarrative.story.records", "zh-CN"), groupEN = labels?.groupEN ?? BackendFiles.localizedText("hades2.worker.saveNarrative.story.records", "en")
             row["name"] = zh ? cn : en
             row["englishName"] = en
             row["group"] = zh ? groupCN : groupEN
             row["_search"] = zh ? [en, groupEN] : [cn, groupCN]
             if labels == nil { row["rawTyped"] = true }
         } else {
-            let cn = (prefix == "dialogue" ? "已播放记录" : "选择记录") + " · " + name
-            let en = (prefix == "dialogue" ? "Playback record" : "Choice record") + " · " + name
+            let cn = (prefix == "dialogue" ? BackendFiles.localizedText("hades2.worker.saveNarrative.playback.record", "zh-CN") : BackendFiles.localizedText("hades2.worker.saveNarrative.choice.record", "zh-CN")) + " · " + name
+            let en = (prefix == "dialogue" ? BackendFiles.localizedText("hades2.worker.saveNarrative.playback.record", "en") : BackendFiles.localizedText("hades2.worker.saveNarrative.choice.record", "en")) + " · " + name
             row["name"] = zh ? cn : en
             row["englishName"] = en
-            row["group"] = zh ? "对话历史" : "Dialogue history"
+            row["group"] = BackendFiles.localizedText("hades2.worker.saveDialogueReset.dialogue.history", zh ? "zh-CN" : "en")
             row["entityId"] = "scene:" + name
             row["entityName"] = name
-            row["_search"] = zh ? [en, "Dialogue history"] : [cn, "对话历史"]
+            row["_search"] = zh ? [en, BackendFiles.localizedText("hades2.worker.saveDialogueReset.dialogue.history", "en")] : [cn, BackendFiles.localizedText("hades2.worker.saveDialogueReset.dialogue.history", "zh-CN")]
         }
         if name.isEmpty && issue == nil {
             row["reasonCode"] = "readOnly"
@@ -243,9 +243,8 @@ struct Hades2SaveNarrative {
         row["blockReasonDiagnostic"] = diagnostic
         row["ownerState"] = ambiguous ? "ambiguous" : "unsupported"
         row["reason"] = ambiguous
-            ? (zh ? "目标路径重复，无法确定唯一记录。" : "The target path has duplicate physical records.")
-            : (zh ? "此路径的实际类型与字段类型不符；可在高级编辑中按实际类型修改。"
-                  : "The saved type differs from this field type; edit its actual type in Advanced.")
+            ? (BackendFiles.localizedText("hades2.worker.saveNarrative.the.target.path.has.duplicate.physical.records", zh ? "zh-CN" : "en"))
+            : (BackendFiles.localizedText("hades2.worker.saveNarrative.the.saved.type.differs.from.this.field.type.edit.its.actual.type", zh ? "zh-CN" : "en"))
     }
 }
 

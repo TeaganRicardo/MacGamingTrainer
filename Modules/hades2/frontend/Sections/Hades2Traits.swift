@@ -44,9 +44,9 @@ extension Hades2TrainerModel {
     }
     var openSellTraitsUnavailable: TrainerTextToken? { openSellTraitsUnavailable(for: .admission) }
     func openSellTraitsUnavailable(for use: Availability) -> TrainerTextToken? {
-        guard connected, !exiting else { return presentation("hades2.workbench.unavailable") }
+        guard connected, !exiting else { return presentation("host.workbench.unavailable") }
         guard capabilities["sellTraits"] == true else { return presentation("hades2.error.sellNeedsTraitOwner") }
-        return permitsSceneAction(use, observing: .traits) ? nil : presentation("hades2.workbench.unavailable")
+        return permitsSceneAction(use, observing: .traits) ? nil : presentation("host.workbench.unavailable")
     }
     var canOpenSellTraits: Bool { openSellTraitsUnavailable == nil }
     @discardableResult

@@ -35,7 +35,7 @@ extension HadesColdConnect {
             throw WorkerFailure("not_connected", "hades.error.notConnected")
         }
         guard configured.hasResidentPreferences else {
-            throw WorkerFailure("debugger_protocol", "hades.error.debuggerProtocol")
+            throw WorkerFailure("debugger_protocol", "hades.error.connectionReplyInvalid")
         }
         var state = try restoreLocks(values, deadline: deadline, current: current,
                                      validate: { $0.hasResidentPreferences }) { id, params in

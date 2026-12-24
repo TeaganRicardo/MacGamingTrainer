@@ -153,7 +153,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         func actionBounds() -> (apply: NSRect, target: NSRect) {
             root.layoutSubtreeIfNeeded()
             let bounds = window.convertToScreen(root.convert(root.bounds, to: nil))
-            guard let apply = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.apply")),
+            guard let apply = namedNativeControl(root, role: "AXButton", name: text("host.saveEditor.applyChanges")),
                   let target = identified("hades.saveEditor.target") else { fail("write controls missing") }
             check(bounds.contains(apply.frame) && bounds.contains(target.frame)
                   && target.frame.maxX <= apply.frame.minX && abs(target.frame.midY - apply.frame.midY) < 8,
@@ -217,15 +217,15 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
             !editor.queryLoading && editor.domain == .resources && editor.rows.count == 2
         }
 
-        let prevTitle = text("hades.saveEditor.previous")
-        let nextTitle = text("hades.saveEditor.next")
-        let pageSummary = localization.string("hades.saveEditor.pageSummary", arguments: ["1", "40", "85"])
+        let prevTitle = text("host.saveEditor.previous")
+        let nextTitle = text("host.saveEditor.next")
+        let pageSummary = localization.string("host.saveEditor.pageSummary", arguments: ["1", "40", "85"])
         check(namedNativeControl(root, role: "AXStaticText", name: pageSummary) != nil,
               "localized pagination summary missing: expected \(pageSummary)")
-        check(namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.source.refreshFiles")) != nil,
+        check(namedNativeControl(root, role: "AXButton", name: text("host.saveEditor.refreshFiles")) != nil,
               "Refresh Files button copy did not match Hades II parity")
-        check(HadesPresentation.text("hades.saveEditor.domain.all", language: .zhCN) == "全部内容"
-              && HadesPresentation.text("hades.saveEditor.domain.all", language: .en) == "All Content"
+        check(localization.string("host.saveEditor.allContent", language: .zhCN) == "全部内容"
+              && localization.string("host.saveEditor.allContent", language: .en) == "All Content"
               && text("host.saveEditor.discardPrompt.title") == "Discard unsaved changes?",
               "All category or source-switch confirmation copy missing")
         guard let prevBtn = namedNativeControl(root, role: "AXButton", name: prevTitle),
@@ -291,7 +291,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         }
 
         let beforeRefresh = commands(at: commandLog).filter { $0["command"] as? String == "save_editor_query" }.count
-        guard let refreshRowsBtn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.refreshRows")),
+        guard let refreshRowsBtn = namedNativeControl(root, role: "AXButton", name: text("host.saveEditor.refreshDocument")),
               refreshRowsBtn.enabled, refreshRowsBtn.press() else {
             fail("workbench refresh button missing or disabled")
         }
@@ -306,7 +306,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         }
         wait("boolean switch staged into review") { !editor.busy && !editor.queryLoading && editor.review.count == 1 }
         let beforeRead = commands(at: commandLog).count
-        press(text("hades.saveEditor.read"), in: root)
+        press(text("host.saveEditor.read"), in: root)
         wait("staged edit did not request re-read approval") { editor.pendingExit == .read("main/Profile1.sav") }
         decide("keep", in: window, model: editor)
         check(editor.review.count == 1 && commands(at: commandLog).count == beforeRead,
@@ -319,7 +319,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         }, "TrainerOverflowMenu affordance missing on row with unset operation")
 
         // Browse child & return via borderless breadcrumb button.
-        guard let browseBtn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.browse") + " Container Row"),
+        guard let browseBtn = namedNativeControl(root, role: "AXButton", name: text("host.saveEditor.browse") + " Container Row"),
               browseBtn.enabled, browseBtn.press() else {
             fail("browse child button missing")
         }
@@ -570,7 +570,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
               switchAgain.press() else { fail("switch missing before Apply") }
         wait("second stage ready") { !editor.busy && editor.canApply }
         root.layoutSubtreeIfNeeded(); pump()
-        let basketSummary = localization.string("hades.saveEditor.basket.summary", arguments: ["1", "1"])
+        let basketSummary = localization.string("host.saveEditor.basket.summary", arguments: ["1", "1"])
         check(identified("hades.saveEditor.reviewToggle")?.valueText == basketSummary,
               "Review button omitted the live requested/linked counts")
         assertActionBounds("Staging")
@@ -594,7 +594,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
               "returning to Browse lost the staged action or selected owner")
 
         editor.updateTextDraft("999", for: "row:retired")
-        guard let applyBtn = namedNativeControl(root, role: "AXButton", name: text("hades.saveEditor.apply")),
+        guard let applyBtn = namedNativeControl(root, role: "AXButton", name: text("host.saveEditor.applyChanges")),
               applyBtn.enabled, applyBtn.press() else { fail("Apply Changes button missing") }
         wait("Apply completed receipt") { !editor.busy && editor.receipt != nil }
         root.layoutSubtreeIfNeeded(); pump()
@@ -602,12 +602,12 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
               "discontinued draft did not retire cleanly after Apply")
         check(namedNativeControl(root, role: "AXStaticText", name: text("hades.saveEditor.applied")) != nil,
               "verified receipt headline missing")
-        let expectedSourceTarget = localization.string("hades.saveEditor.applyOutcome.sourceTarget", arguments: ["Profile1.sav", "Profile1.sav"])
-        let expectedDisk = localization.string("hades.saveEditor.applyOutcome.disk", arguments: [
+        let expectedSourceTarget = localization.string("host.saveEditor.applyOutcome.sourceTarget", arguments: ["Profile1.sav", "Profile1.sav"])
+        let expectedDisk = localization.string("host.saveEditor.applyOutcome.disk", arguments: [
             text("hades.saveEditor.applyOutcome.mode.cold"),
-            text("hades.saveEditor.applyOutcome.memory.notReloaded"),
+            text("host.saveEditor.applyOutcome.memory.notReloaded"),
         ])
-        let expectedRecovery = localization.string("hades.saveEditor.applyOutcome.recovery", arguments: ["snap-1"])
+        let expectedRecovery = localization.string("host.saveEditor.applyOutcome.recovery", arguments: ["snap-1"])
         check(namedNativeControl(root, role: "AXStaticText", name: expectedSourceTarget) != nil
               && namedNativeControl(root, role: "AXStaticText", name: expectedDisk) != nil
               && namedNativeControl(root, role: "AXStaticText", name: expectedRecovery) != nil,
@@ -906,7 +906,7 @@ func runHadesSaveEditorUI(_ journey: HadesSaveEditorJourney, folder: URL, python
         click(red.convert(NSPoint(x: red.bounds.midX, y: red.bounds.midY), to: nil), in: manualWindow)
         wait("clicking native close did not guard uncommitted text") { manualEditor.pendingExit == .close }
         decide("keep", in: manualWindow, model: manualEditor)
-        clickButton(text("hades.saveEditor.read"), in: manualWindow)
+        clickButton(text("host.saveEditor.read"), in: manualWindow)
         wait("clicking re-read did not guard uncommitted text") {
             manualEditor.pendingExit == .read("main/Profile2_Archive.sav")
         }

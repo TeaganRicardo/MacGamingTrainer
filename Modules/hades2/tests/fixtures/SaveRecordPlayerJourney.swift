@@ -70,7 +70,7 @@ enum SaveRecordPlayerJourney {
             owner.makeFirstResponder(nil); pump()
         }
         func search(_ query: String, _ id: String, in owner: Hades2SaveEditorModel, root content: NSView) -> Hades2SaveEditorEntry {
-            let input = fields(content).first { $0.placeholderString == text("hades2.saveEditor.workbench.search") }!
+            let input = fields(content).first { $0.placeholderString == text("host.saveEditor.searchContent") }!
             edit(input, query, submit: true)
             until("record search did not expose \(id)") { !owner.querying && owner.items.contains { $0.id == id } }
             // Backend completion publishes model state before SwiftUI mounts
@@ -175,7 +175,7 @@ enum SaveRecordPlayerJourney {
         require(nativeAccessibilityControls(root).contains { $0.role == "AXStaticText" && $0.text == result.choiceNames["2"] }
                 && nativeAccessibilityControls(root).contains { $0.role == "AXStaticText" && $0.text == result.choiceNames["3"] },
                 "Changes before/after numeric enum lost the bilingual choice names")
-        press("hades2.saveEditor.apply")
+        press("host.saveEditor.applyChanges")
         until("ordinary Apply did not verify and refresh") { !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil }
         require(model.lastApplyReceipt!.source == "main/Profile1.sav" && model.lastApplyReceipt!.target == "main/Profile2.sav"
                 && !model.lastApplyReceipt!.runtimeReloaded, "ordinary Apply lost fixed source/target or promised runtime reload")
@@ -195,7 +195,7 @@ enum SaveRecordPlayerJourney {
         let reopenedBounty = search("ActiveBounty", bounty.entryID, in: reopened, root: reopenedWindow.contentView!)
         require(reopenedBounty.value == AnyHashable("  revised  "), "reopening stripped ordinary text whitespace")
         let installedRoot = reopenedWindow.contentView!
-        let searchInput = fields(installedRoot).first { $0.placeholderString == text("hades2.saveEditor.workbench.search") }!
+        let searchInput = fields(installedRoot).first { $0.placeholderString == text("host.saveEditor.searchContent") }!
         edit(searchInput, "FutureNPC", submit: true)
         until("unidentified data leaked into ordinary results") { !reopened.querying && reopened.items.isEmpty }
         let gift = search("Hecate", "gift:Hecate:GiftPoints", in: reopened, root: installedRoot)
@@ -236,7 +236,7 @@ enum SaveRecordPlayerJourney {
         }
         let afterRewardStaging = try Data(contentsOf: base.appendingPathComponent("saves/Profile2.sav"))
         require(afterRewardStaging == beforeRewardApply, "gift/reward staging wrote before explicit Apply")
-        installedPress("hades2.saveEditor.apply")
+        installedPress("host.saveEditor.applyChanges")
         until("native gift/reward Apply did not verify") { !reopened.busy && !reopened.querying && reopened.pendingCount == 0 && reopened.lastApplyReceipt != nil }
         require(reopened.lastApplyReceipt!.source == "main/Profile2.sav" && reopened.lastApplyReceipt!.target == "main/Profile2.sav"
                 && !reopened.lastApplyReceipt!.runtimeReloaded, "reward receipt lost the reopened fixed source/target")

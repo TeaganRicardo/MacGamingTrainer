@@ -267,13 +267,13 @@ struct Hades2CurrentRunEffectsPanel: View {
 
     private func traitControlHelp(_ trait: CurrentRunTrait?, supported: Bool, reason: String) -> String? {
         guard trait != nil else {
-            return text(model.canMutateTraits(for: .presentation) ? "hades2.traits.empty" : "hades2.workbench.unavailable")
+            return text(model.canMutateTraits(for: .presentation) ? "hades2.traits.empty" : "host.workbench.unavailable")
         }
         if !supported {
             return Hades2Presentation.traitLimitation(reason, using: localization)
-                ?? text("hades2.workbench.unavailable")
+                ?? text("host.workbench.unavailable")
         }
-        return model.canMutateTraits(for: .presentation) ? nil : text("hades2.workbench.unavailable")
+        return model.canMutateTraits(for: .presentation) ? nil : text("host.workbench.unavailable")
     }
 
     @ViewBuilder

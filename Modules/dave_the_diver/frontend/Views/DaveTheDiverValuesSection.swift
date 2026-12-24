@@ -12,9 +12,7 @@ struct DaveTheDiverValuesSection: View {
         let section = DaveTheDiverGameModule.values
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
             TrainerDisclosureButton(
-                isExpanded: Bindable(model).numericControlsExpanded,
-                expandTitle: localization.string("daveTheDiver.section.expand"),
-                collapseTitle: localization.string("daveTheDiver.section.collapse"))
+                isExpanded: Bindable(model).numericControlsExpanded)
                 .accessibilityIdentifier("daveTheDiver.numericDisclosure")
         } content: {
             VStack(spacing: 0) {

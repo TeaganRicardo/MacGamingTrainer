@@ -178,7 +178,7 @@ enum SaveEditorPlayerJourney {
         let originalBytes = try Data(contentsOf: base.appendingPathComponent("saves/Profile1.sav"))
         pump()
         require(root.bounds.size == NSSize(width: 980, height: 700), "unexpected content size: \(root.bounds)")
-        choose("Profile2.sav", pickerLabel: text("hades2.saveEditor.target.label"), in: window, openWithClick: true)
+        choose("Profile2.sav", pickerLabel: text("host.saveEditor.target"), in: window, openWithClick: true)
         until("explicit physical write target was not selected") { !model.busy && model.selectedTargetID == "main/Profile2.sav" }
         require(model.sourceRelativePath == "Profile1.sav" && model.sourceSHA256 == originalSHA,
                 "choosing a write target replaced the originally read source")
@@ -193,7 +193,7 @@ enum SaveEditorPlayerJourney {
             pump()
         }
         func search(_ query: String) {
-            guard let field = fields(root).first(where: { $0.placeholderString == text("hades2.saveEditor.workbench.search") })
+            guard let field = fields(root).first(where: { $0.placeholderString == text("host.saveEditor.searchContent") })
             else { fatalError("native Save search input missing") }
             edit(field, query, submit: true)
             until("native search did not complete: \(query)") { model.search == query && !model.querying && !model.items.isEmpty }
@@ -237,8 +237,8 @@ enum SaveEditorPlayerJourney {
             }
         }
         func applyFrame() -> NSRect {
-            guard let apply = namedNativeControl(root, role: "AXButton", name: text("hades2.saveEditor.apply")),
-                  let picker = namedNativeControl(root, role: "AXPopUpButton", name: text("hades2.saveEditor.target.label")) else {
+            guard let apply = namedNativeControl(root, role: "AXButton", name: text("host.saveEditor.applyChanges")),
+                  let picker = namedNativeControl(root, role: "AXPopUpButton", name: text("host.saveEditor.target")) else {
                 fatalError("missing sticky Apply or picker")
             }
             let visible = window.convertToScreen(root.convert(root.bounds, to: nil))
@@ -252,7 +252,7 @@ enum SaveEditorPlayerJourney {
             nativeAccessibilityControls(root).first { $0.identifier == identifier }!
         }
         func searchNativeInput() -> NSTextField {
-            fields(root).first { $0.placeholderString == text("hades2.saveEditor.workbench.search") }!
+            fields(root).first { $0.placeholderString == text("host.saveEditor.searchContent") }!
         }
         func hold(_ command: String, inspect: () -> Void) throws {
             let gate = base.appendingPathComponent(".hold-" + command)
@@ -280,7 +280,7 @@ enum SaveEditorPlayerJourney {
 
         // Typeahead must complete while the native field editor keeps focus.
         // A combined owner/action query also works across the other locale.
-        let searchInput = fields(root).first { $0.placeholderString == text("hades2.saveEditor.workbench.search") }!
+        let searchInput = fields(root).first { $0.placeholderString == text("host.saveEditor.searchContent") }!
         edit(searchInput, "Hecate Salute", finish: false)
         until("owner/action typeahead did not find Hecate") {
             !model.querying && model.search == "Hecate Salute" && model.entityResults.contains { $0.id == "person:Hecate" }
@@ -357,7 +357,7 @@ enum SaveEditorPlayerJourney {
         require(applyFrame() == initialApplyFrame, "review displaced Apply")
         toggleChanges(review: false)
         require(model.search == "Ashes" && model.pendingCount == 1, "returning from review lost editor context")
-        press("hades2.saveEditor.apply")
+        press("host.saveEditor.applyChanges")
         until("simple real Save Apply did not complete") { !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil }
         let firstReceipt = model.lastApplyReceipt!
         require(firstReceipt.source == "main/Profile1.sav" && firstReceipt.target == "main/Profile2.sav" && !firstReceipt.runtimeReloaded,
@@ -432,7 +432,7 @@ enum SaveEditorPlayerJourney {
         let closedApplyFrame = applyFrame()
         require(!exposesFullLayout() && disclosures[0].press(), "structured layout not initially collapsed")
         until("structured layout did not expand") {
-            control(disclosureID).label == text("hades2.section.collapse")
+            control(disclosureID).label == text("host.disclosure.collapse")
         }
         until("expanded layout did not expose the complete text") { exposesFullLayout() }
         until("expanded layout did not mount a native selectable text view") { selectableLayout(in: root) != nil }
@@ -453,7 +453,7 @@ enum SaveEditorPlayerJourney {
         print("native structured layout copied: \(fullLayout.utf16.count) UTF-16 code units")
         require(control(disclosureID).press(), "could not collapse the layout")
         until("collapsed layout still exposed the entire value") {
-            control(disclosureID).label == text("hades2.section.expand") && !exposesFullLayout()
+            control(disclosureID).label == text("host.disclosure.expand") && !exposesFullLayout()
                 && selectableLayout(in: root) == nil
         }
         until("collapse did not restore the previous review geometry") {
@@ -468,7 +468,7 @@ enum SaveEditorPlayerJourney {
         try active.write(to: base.appendingPathComponent("saves/activeProfile"))
         require(model.sourceSHA256 == originalSHA && model.sourceRelativePath == "Profile1.sav"
                 && model.selectedTargetID == "main/Profile2.sav", "external target changes rebased source/target intent")
-        press("hades2.saveEditor.apply")
+        press("host.saveEditor.applyChanges")
         until("multi-owner Save Apply did not finish") { !model.busy && !model.querying && model.pendingCount == 0 && model.lastApplyReceipt != nil }
         require(model.selectedTargetID == "main/Profile2.sav" && model.sourceSHA256 == originalSHA,
                 "cross-slot Apply changed the source or destination selection")

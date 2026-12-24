@@ -73,9 +73,9 @@ struct DaveWorkbenchFixture {
         let search = DaveTheDiverGameModule.workbenchSearch(model: model)!
         for language in TrainerPresentationLanguage.allCases {
             strings.language = language
-            let diagnostic = strings.string("daveTheDiver.diagnostics.title")
+            let diagnostic = strings.string("host.diagnostics.title")
             precondition(diagnostic == (language == .en ? "Run Diagnostics" : "运行自检"))
-            let results = search.search(strings.string("daveTheDiver.diagnostics.export"), strings)
+            let results = search.search(strings.string("host.diagnostics.export"), strings)
             precondition(results.count == 1 && results[0].title == diagnostic)
             results[0].onNavigate()
             precondition(!model.showDiagnostics && !model.numericControlsExpanded)

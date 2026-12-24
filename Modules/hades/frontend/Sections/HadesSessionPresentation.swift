@@ -51,7 +51,7 @@ extension HadesModel {
             )
         )
     }
-    static let workbenchUnavailable = TrainerTextToken(key: "hades.workbench.unavailable")
+    static let workbenchUnavailable = TrainerTextToken(key: "host.workbench.unavailable")
 
     /// Durable edits are allowed without a running game, but not from a
     /// second Host instance. Core still enforces that lease on transport.
@@ -94,44 +94,38 @@ extension HadesModel {
                        help: .init(key: "hades.error.restartRequired"))
     }
 
-    var statusTitle: TrainerTextToken {
-        if exiting { return TrainerTextToken(key: "hades.manage.exiting") }
+    var connectionStatus: TrainerConnectionStatus {
+        if exiting { return .exiting }
         if backendAccess.isStartFailure || !backendAvailable {
-            return TrainerTextToken(key: "hades.status.backendStopped")
+            return .backendStopped
         }
         if needsGameRestart {
-            return TrainerTextToken(key: showsLastRuntimeObservation
-                ? "hades.status.restartRequiredLastObserved" : "hades.status.restartRequired")
+            return showsLastRuntimeObservation
+                ? .module(.init(key: "hades.status.restartRequiredLastObserved")) : .restartRequired
         }
         switch status {
         case "ready":
             switch scene {
-            case "house": return TrainerTextToken(key: "hades.status.house")
-            case "courtyard": return TrainerTextToken(key: "hades.status.courtyard")
-            case "run": return TrainerTextToken(key: "hades.status.run")
-            default: return TrainerTextToken(key: "hades.status.operable")
+            case "house": return .module(.init(key: "hades.status.house"))
+            case "courtyard": return .module(.init(key: "hades.status.courtyard"))
+            case "run": return .inRun
+            default: return .operable
             }
         case "waiting":
             switch scene {
-            case "loading": return TrainerTextToken(key: "hades.status.loading")
-            case "main_menu": return TrainerTextToken(key: "hades.status.mainMenu")
-            default: return TrainerTextToken(key: "hades.status.awaitingScene")
+            case "loading": return .loading
+            case "main_menu": return .mainMenu
+            default: return .awaitingScene
             }
-        case "not_running": return TrainerTextToken(key: "hades.status.notRunning")
-        case "not_installed": return TrainerTextToken(key: "hades.status.notInstalled")
-        case "incompatible": return TrainerTextToken(key: "hades.status.incompatible")
-        case "backend_stopped": return TrainerTextToken(key: "hades.status.backendStopped")
-        case "disconnected": return TrainerTextToken(key: "hades.status.disconnected")
-        default: return TrainerTextToken(key: status)
+        case "not_running": return .notRunning
+        case "not_installed": return .notInstalled
+        case "incompatible": return .incompatible
+        case "backend_stopped": return .backendStopped
+        case "disconnected": return .disconnected
+        default: return .module(.init(key: status))
         }
     }
     var connectionDetailText: TrainerTextToken {
-        guard !version.isEmpty else {
-            return TrainerTextToken(key: "hades.status.awaitingDetect")
-        }
-        guard let pid else {
-            return TrainerTextToken(key: "hades.status.versionDetail", arguments: [version])
-        }
-        return TrainerTextToken(key: "hades.status.detailWithPID", arguments: [version, String(pid)])
+        TrainerConnectionStatus.detail(.build, value: version, pid: pid)
     }
 }

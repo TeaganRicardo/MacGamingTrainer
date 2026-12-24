@@ -61,6 +61,12 @@
           "plugin": "OfflineSaveProviderSources",
           "stagedInputs": [
             {
+              "path": "Sources/Core/Runtime/TrainerJSON.swift"
+            },
+            {
+              "path": "Sources/Backend/State/BackendFiles.swift"
+            },
+            {
               "path": "Sources/Backend/Save/SaveFiles.swift"
             },
             {

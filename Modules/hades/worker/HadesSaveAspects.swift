@@ -46,10 +46,9 @@ struct HadesSaveAspects {
     }
 
     private static func metadata(_ group: String, _ zh: Bool) -> SaveObject {
-        ["group": group, "owner": zh ? "兵器形态选择" : "Selected weapon aspects",
+        ["group": group, "owner": BackendFiles.localizedText("hades.worker.saveAspects.selected.weapon.aspects", zh ? "zh-CN" : "en"),
          "operations": ["set"], "hasChildren": false,
-         "warning": zh ? "修改下次装备使用的形态记录；当前挑战角色的兵器和效果可在下方单独编辑。"
-                       : "Edits the aspect used on next equip. Current-run weapons and traits are separately editable below."]
+         "warning": BackendFiles.localizedText("hades.worker.saveAspects.edits.the.aspect.used.on.next.equip.current.run.weapons.and.trai", zh ? "zh-CN" : "en")]
     }
 
     func rows(_ language: String, ids: Set<String>? = nil) throws -> [SaveObject] {
@@ -81,8 +80,8 @@ struct HadesSaveAspects {
                 return item
             }
             if ids?.contains(selector) != false {
-                let english = data.names[weapon]!["en"]! + " · next-equip aspect"
-                var item = row(selector, zh ? group + " · 下次装备形态" : english, english, selected)
+                let english = data.names[weapon]!["en"]! + BackendFiles.localizedText("hades.worker.saveAspects.next.equip.aspect", "en")
+                var item = row(selector, zh ? group + BackendFiles.localizedText("hades.worker.saveAspects.next.equip.aspect", "zh-CN") : english, english, selected)
                 item["choices"] = aspects.map { aspect -> SaveObject in
                     ["name": data.names[aspect.trait]![language]!,
                      "value": HadesLuaValue.number(bits: Double(aspect.index).bitPattern).typed,
@@ -146,13 +145,13 @@ struct HadesSaveAspects {
             let edits: [([HadesCatalogKey], String, String, HadesLuaValue)] = [
                 (["GameState", "LastWeaponUpgradeData", key, "Index"],
                  "('GameState', 'LastWeaponUpgradeData', '\(weapon)', 'Index')",
-                 zh ? "兵器形态选择" : "Selected weapon aspects", number),
+                 BackendFiles.localizedText("hades.worker.saveAspects.selected.weapon.aspects", zh ? "zh-CN" : "en"), number),
                 (["GameState", "LastInteractedWeaponUpgrade", "WeaponName"],
                  "('GameState', 'LastInteractedWeaponUpgrade', 'WeaponName')",
-                 zh ? "最近选择的形态" : "Last selected aspect", .string(Data(weapon.utf8))),
+                 BackendFiles.localizedText("hades.worker.saveAspects.last.selected.aspect", zh ? "zh-CN" : "en"), .string(Data(weapon.utf8))),
                 (["GameState", "LastInteractedWeaponUpgrade", "ItemIndex"],
                  "('GameState', 'LastInteractedWeaponUpgrade', 'ItemIndex')",
-                 zh ? "形态序号" : "Aspect index", number)
+                 BackendFiles.localizedText("hades.worker.saveAspects.aspect.index", zh ? "zh-CN" : "en"), number)
             ]
             return edits.map { path, id, name, after in
                 Link(path: path, id: "linked:" + id, name: name, after: after)

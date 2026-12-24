@@ -89,7 +89,7 @@ import AppKit
         try mark("module-options")
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.language = .en
-        let titleKey = "deadcells.saveEditor.title"
+        let titleKey = "host.saveEditor.title"
         let moduleTitle = DeadCellsGameModule.presentationText(key: titleKey, arguments: [], language: .en)
         precondition(moduleTitle != titleKey)
         let expectedTitle = "Fixture " + moduleTitle

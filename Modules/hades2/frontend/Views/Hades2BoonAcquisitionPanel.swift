@@ -25,10 +25,10 @@ struct Hades2BoonAcquisitionPanel: View {
             : (chaosEnabled ? nil : text("hades2.error.chaosExactUnavailable"))
         let exactHelp = review == .exact
             ? text("hades2.acquisition.reviewChanged")
-            : (exactEnabled ? nil : text(exactOption == nil ? "hades2.acquisition.chooseReward" : "hades2.workbench.unavailable"))
+            : (exactEnabled ? nil : text(exactOption == nil ? "hades2.acquisition.chooseReward" : "host.workbench.unavailable"))
         let forceHelp = review == .forceExact
             ? text("hades2.acquisition.reviewChanged")
-            : (exactEnabled ? nil : text("hades2.workbench.unavailable"))
+            : (exactEnabled ? nil : text("host.workbench.unavailable"))
         return TrainerAcquisitionPanel(
             title: text("hades2.spawn.exactBoons"),
             icon: Hades2CheatCatalog.definition(id: "acquireExactBoon")!.icon,

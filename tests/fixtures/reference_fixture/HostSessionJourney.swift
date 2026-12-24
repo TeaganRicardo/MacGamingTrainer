@@ -367,9 +367,9 @@ let localizationContractPassed = MainActor.assumeIsolated {
         "reference_fixture-workbench-common",
         "reference_fixture-workbench-management",
     ],
-          localization.string("referenceFixture.section.values") == "Values",
-          localization.string("referenceFixture.section.common") == "Common Controls",
-          localization.string("referenceFixture.section.management") == "Game Management" else {
+          localization.string("host.section.values") == "Values",
+          localization.string("host.section.common") == "Common Controls",
+          localization.string("host.section.management") == "Game Management" else {
         return false
     }
     guard model.connectionMode == .attachable, model.primaryConnectionAction == nil else {
