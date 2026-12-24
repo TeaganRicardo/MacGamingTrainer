@@ -368,3 +368,21 @@ Phase 2 Route C (`#1721` → `#1722` → `#1723` → `#1724`) is unblocked; `Mod
   - Pre-cutover offline data compatibility & Python → Swift → Python rollback (31 requests single-module and 25 Swift + 9 Python requests unified three-module isolation): [offline-worker-rollback.md](offline-worker-rollback.md) and [offline-unified-rollback.md](offline-unified-rollback.md).
   - Post-cutover owner-run real-game qualification on the unified signed App (`d26893a5`): `#1725` section above (landed via PR `#1793`).
 - **Not re-run / remaining scope:** Offline Python → Swift → Python rollback against the retired pre-cutover Python CI package was verified prior to cutover in `offline-worker-rollback.md` and `offline-unified-rollback.md` and was not re-executed against `f0429348`. An independent clean runtime Mac without Xcode/CLT, Game Mode On, destructive Save Editor write/reload, and live Workshop export apply remain unverified.
+
+### Worker crash during a command, real game · 2026-12-23 — **PASS**
+
+- **App:** unified App built from `304d2b66` (`main`, 0.5.1 build 10), started with `open`; the games were launched from its sidebar.
+- **Host:** Apple Silicon, macOS 27.3 (`26C62`).
+- **Method:** a script outside the trainer waited for the named command's recovery record, let the game finish the command, then killed that game's worker with `SIGKILL` before it read the result. To do so it paused the game for about 55 ms. It did not touch the game's data. What the game showed was read from screenshots. "Proven" means that the Host logged `Outcome recovery proved request …`, the recovery record was cleared and no command was sent again.
+
+| Check | Result |
+| --- | --- |
+| Launch from the App; automatic connect before the main menu; values shown against the game | Pass |
+| Worker killed during `live_add_scroll` (trainer in the background) | Pass. Proven within 1 s. One upgrade picker appeared and the stats went from 2/1/1 to 3/1/1. It reconnected and applied the settings again once the trainer came to the front. |
+| Worker killed during `live_refill_flasks` (trainer in front) | Pass. Recovered, reconnected and applied the settings again in about 2 s. The run had no flask capacity, so the game probably refused the refill itself. |
+| Worker killed during a setting change (`live_set`) | Pass, as designed: this outcome cannot be proven. The trainer reported it as unknown, did not show the setting as on, sent nothing again and kept Connect disabled until the game restarted. |
+| Game restarted | The block lifted and the trainer reconnected. The one command sent afterwards got a definite `blocked` from the game, so no successful write after the restart was shown. |
+
+Invincibility stayed on after recovery; its effect in play was not checked.
+
+Not covered: a crash before the game finishes the command, and recoverable commands other than the two above.
