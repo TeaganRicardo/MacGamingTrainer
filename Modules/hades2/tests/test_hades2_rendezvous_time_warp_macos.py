@@ -420,9 +420,28 @@ def build_standins(tmp):
     consumer = native / "CommandMailbox.c"
     source = consumer.read_text(encoding="utf-8")
     installer = source.index("static int mgtMailboxRendezvousInstallSlot(")
-    bind = source.index("result = bindGeneration(&candidate);", installer)
+    call = "return installLuaSlot(slot_fd, wake_fd, hi, lo, producer_pid, output, capacity);"
+    bind = source.index(call, installer)
     assert bind < source.index('#include "MailboxRendezvous.h"', installer)
-    source = source[:bind] + source[bind:].replace("result = bindGeneration(&candidate);", "result = 0;", 1)
+    stubbed = (
+        "{\n"
+        "        (void)&installLuaSlot;\n"
+        "        lua_State *current = NULL;\n"
+        "        MGTMailboxSlot *slot = NULL;\n"
+        "        if (!readSelf(image_base + LUA_INTERFACE_RVA, &current, sizeof(current)) || current == NULL) {\n"
+        "            close(slot_fd);\n"
+        "            result = failure(output, capacity, MGT_RDV_WAITING, \"LuaInterface is not yet initialized\");\n"
+        "        } else result = mgtMailboxMapSlotFd(slot_fd, hi, lo, producer_pid, &slot, output, capacity);\n"
+        "        if (result != 0) {\n"
+        "            if (wake_fd >= 0) close(wake_fd);\n"
+        "            return result;\n"
+        "        }\n"
+        "        MailboxLease candidate = { slot, current, hi, lo };\n"
+        "        installing = 1;\n"
+        "        return mgtMailboxFinishRendezvousInstall(&candidate, wake_fd, 0, producer_pid);\n"
+        "    }"
+    )
+    source = source[:bind] + source[bind:].replace(call, stubbed, 1)
     consumer.write_text(source, encoding="utf-8")
     consumer = native / "TimeWarpControl.h"
     source = consumer.read_text(encoding="utf-8")
