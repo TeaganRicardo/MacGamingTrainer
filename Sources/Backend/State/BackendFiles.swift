@@ -82,6 +82,20 @@ package enum BackendFiles {
         return document
     }
 
+    /// The canonical pack filename is authoritative even if its schema is
+    /// missing. Source module declarations retain their existing JSON dialect.
+    package static func moduleManifestData(at url: URL) throws -> Data {
+        let data = try Data(contentsOf: url)
+        if url.lastPathComponent == "pack.json" || RuntimePackJSON.hasSchemaMarker(data) {
+            try RuntimePackJSON.validate(data)
+        }
+        return data
+    }
+
+    package static func moduleManifest(at url: URL) throws -> [String: Any] {
+        try json(moduleManifestData(at: url))
+    }
+
     package static func isFloat(_ number: NSNumber) -> Bool {
         #if canImport(Darwin)
         return CFNumberIsFloatType(number)
@@ -142,7 +156,7 @@ extension BackendFiles {
             // Worker mode is authoritative even if the declaration disappears
             // after startup. A corrupt pack must never select fixture authority.
             let manifestURL = URL(fileURLWithPath: args[1])
-            guard let bytes = try? Data(contentsOf: manifestURL), let manifest = try? BackendFiles.json(bytes) else {
+            guard let manifest = try? BackendFiles.moduleManifest(at: manifestURL) else {
                 // No decoded schema is available when the declaration vanished.
                 // Preserve the legacy module diagnostic and the same fail-closed
                 // authority; the runtime pack has its distinct resource field.

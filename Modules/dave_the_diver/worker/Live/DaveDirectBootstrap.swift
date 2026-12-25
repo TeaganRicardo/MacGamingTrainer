@@ -38,7 +38,7 @@ enum DaveDirectBootstrap {
     private static func plan() throws -> Arm64MachPlan {
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
         let helper = module.appendingPathComponent("native/libMGTCommandMailbox.dylib")
-        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: WorkerConfiguration.manifestURL))
+        let manifest = try JSONDecoder().decode(Manifest.self, from: BackendFiles.moduleManifestData(at: WorkerConfiguration.manifestURL))
         return Arm64MachPlan(
             executableUUID: manifest.supportedBuild.uuid,
             code: [],

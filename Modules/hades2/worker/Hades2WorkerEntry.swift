@@ -5,7 +5,7 @@ import Foundation
 // The replay build supplies a recorded reader instead of this initializer.
 extension Hades2Worker {
     convenience init(dataDirectory: URL) throws {
-        let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
+        let manifest = try BackendFiles.moduleManifest(at: WorkerConfiguration.manifestURL)
         let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!, isDirectory: true)
         guard let target = manifest["targetApplication"] as? Object else { throw BackendTargetError.invalidManifest }
         let probe = try BackendTargetProbe(targetApplication: target)

@@ -44,8 +44,7 @@ extension CoreSaveService {
 
     convenience init(dataDirectory: URL, provider: any SaveProvider = DefaultSaveProvider(),
                      running: (() throws -> Bool)? = nil) throws {
-        let selection = try Data(contentsOf: WorkerConfiguration.manifestURL)
-        let manifest = try BackendFiles.json(selection)
+        let manifest = try BackendFiles.moduleManifest(at: WorkerConfiguration.manifestURL)
         guard let config = manifest["saveManagement"] as? SaveObject,
               let target = manifest["targetApplication"] as? SaveObject,
               let home = ProcessInfo.processInfo.environment["HOME"] else {
