@@ -32,7 +32,6 @@ def check_mocked_expiry():
         "HEAD_SHA": "0123456789abcdef",
         "GITHUB_JOB": "tests",
         "MGT_MACOS_TEST_SCOPE": "fixture-module",
-        "MGT_MACOS_TEST_SHARD": "1/2",
         "MGT_MACOS_TEST_PATH": "tests/test_fixture.py",
     }
 
@@ -63,7 +62,7 @@ def check_mocked_expiry():
                     raise AssertionError("second timeout hid original deadline expiry")
             report = output.getvalue()
             assert "budget=1s elapsed=1.0s source=0123456789ab" in report
-            assert "job=tests scope=fixture-module shard=1/2 test=tests/test_fixture.py" in report
+            assert "job=tests scope=fixture-module test=tests/test_fixture.py" in report
             assert f"macos_fixture_watchdog_last_phase={marker}" in report
             assert "macos_fixture_watchdog_stdout_tail:\nbefore\nlate" in report
             assert "macos_fixture_watchdog_stderr_tail:\nlast warning\ufffd" in report
@@ -270,15 +269,11 @@ def check_owned_fixture_worker():
         for mode in ("graceful", "signal-dispositions", "timeout", "held-pipe"):
             completed = mode in {"graceful", "signal-dispositions"}
             ready = root / (mode + ".ready")
-            witness = root / (mode + ".receipt")
-            witness.touch()
             step = "audit-" + mode
             seconds = 5.0 if completed else 2.0
             transcript = io.StringIO()
-            # Record into our private witness without publishing fixture-of-the-fixture
-            # lines into the parent lane's independently cross-checked log.
-            with patch.dict(os.environ, {"MGT_TEST_WATCHDOG_RECEIPT": str(witness)}), \
-                    redirect_stdout(transcript), redirect_stderr(transcript), patch.object(sys, "__stdout__", transcript):
+            # Keep fixture-of-the-fixture lines out of the parent lane's log.
+            with redirect_stdout(transcript), redirect_stderr(transcript):
                 try:
                     result = policy.launch_fixture(
                         [str(host), "host", policy.FixtureWorker(str(host)), mode, str(ready)],
@@ -298,7 +293,8 @@ def check_owned_fixture_worker():
             assert pid == group, (pid, group)
             assert_fixture_retired(pid, f"owned {mode} worker")
 
-            rows = witness.read_text().splitlines()
+            rows = [line for line in transcript.getvalue().splitlines()
+                    if line.startswith(("macos_fixture_watchdog_start ", "macos_fixture_watchdog_done "))]
             assert rows[0] == (f"macos_fixture_watchdog_start journey={journey} profile=xcode-27 "
                                f"budget={seconds:g}s wrapper_step={step}"), rows
             if completed:

@@ -20,17 +20,10 @@ LANE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/mgt-lane-XXXXXX")" || exit 2
 trap 'rm -rf -- "$LANE_TMP"' EXIT
 export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
 mkdir -p "$HOME" || exit 2
-binding_tool="${MGT_BINDING_TOOL:-$LANE_TMP/binding-tool}"
-unset MGT_BINDING_TOOL
+# The gates below share one binding tool; the first of them compiles it.
+binding_tool="$LANE_TMP/binding-tool"
 
 failures=()
-receipt_checkout=
-receipt_destination="${MGT_TEST_RECEIPT_DIR:-}"
-unset MGT_TEST_RECEIPT_DIR
-if [ -n "$receipt_destination" ]; then
-  source Tools/ci_test_receipt.sh
-  receipt_begin
-fi
 run() {
   echo "==> $1"
   if "${@:2}"; then
@@ -83,10 +76,7 @@ if [ -n "$tests" ]; then
     printf '%s\n' "$test" >> "$LANE_TMP/scheduled-tests"
   done <<< "$tests"
   while IFS= read -r test; do
-    if [ -n "$receipt_checkout" ]; then
-      receipt_started "$test"
-      if run "$test" receipt_capture "$test" python3 "$test"; then status=pass; else status=fail; fi
-    elif run "$test" python3 "$test"; then status=pass; else status=fail; fi
+    if run "$test" python3 "$test"; then status=pass; else status=fail; fi
     printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/test-results"
   done <<< "$tests"
 fi
@@ -100,4 +90,3 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
 fi
 if ((${#failures[@]})); then printf 'FAILED: %s\n' "${failures[@]}" >&2; exit 1; fi
 echo "linux_checks_ok"
-if [ -n "$receipt_checkout" ]; then receipt_finish linux 1/1; fi

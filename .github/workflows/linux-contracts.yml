@@ -23,11 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      run: ${{ steps.scope.outputs.run }}
       scopes: ${{ steps.scope.outputs.scopes }}
-      lanes: ${{ steps.scope.outputs.lanes }}
-      receipt_base: ${{ steps.scope.outputs.receipt_base }}
-      receipt_full: ${{ steps.scope.outputs.receipt_full }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -35,49 +31,29 @@ jobs:
 
       - name: Decide scopes
         id: scope
+        env:
+          # A pull_request checkout is the merge commit, so HEAD^1 is the base.
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'HEAD' }}
         run: |
-          base=HEAD
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            # A pull_request checkout is the merge commit, so HEAD^1 is the base.
-            base=HEAD^1
-          fi
-          plan="$(bash Tools/ci_scope.sh --base "$base" --plan)"
-          run="$(jq -r '.run' <<< "$plan")"
-          scopes="$(jq -c '.scopes' <<< "$plan")"
-          lanes="$(jq -c '
-            [
-              (if index("core") == null then empty else {name: "core", key: "core", scopes: ["core"]} end),
-              (map(select(. != "core")) |
-                range(0; length; 3) as $start | .[$start:$start + 3] |
-                if length == 3 then
-                  {name: ("modules: " + join("+")), key: ("group+" + join("+")), scopes: .}
-                else .[] | {name: ., key: ., scopes: [.]}
-                end)
-            ]
-          ' <<< "$scopes")"
-          reason="$(jq -r '.reason' <<< "$plan")"
-          echo "Portable checks: run=$run scopes=$scopes ($reason)." >> "$GITHUB_STEP_SUMMARY"
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "scopes=$scopes" >> "$GITHUB_OUTPUT"
-          echo "lanes=$lanes" >> "$GITHUB_OUTPUT"
-          echo "receipt_base=$(git rev-parse --verify --end-of-options "$base^{commit}")" >> "$GITHUB_OUTPUT"
-          echo "receipt_full=${MGT_CI_FULL:-0}" >> "$GITHUB_OUTPUT"
+          plan="$(bash Tools/ci_scope.sh --base "$BASE")"
+          jq -r '"Portable checks: \(.scopes) (\(.reason))."' <<< "$plan" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '"scopes=\(.scopes)"' <<< "$plan" >> "$GITHUB_OUTPUT"
 
   checks:
-    name: checks (${{ matrix.lane.name }})
+    name: checks (${{ matrix.scope }})
     needs: scope
-    if: needs.scope.outputs.run == 'true'
+    if: needs.scope.outputs.scopes != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(needs.scope.outputs.lanes) }}
+        scope: ${{ fromJSON(needs.scope.outputs.scopes) }}
     env:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
       LANGUAGE: en
-      LANE_SCOPES: ${{ toJSON(matrix.lane.scopes) }}
+      SCOPE: ${{ matrix.scope }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -86,7 +62,6 @@ jobs:
         run: jq -er '"version=" + .version' Tools/python_runtime.json >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        id: test-python
         with:
           python-version: ${{ steps.python-runtime.outputs.version }}
           cache: pip
@@ -95,178 +70,45 @@ jobs:
       - name: Lint and type-check host Python
         run: |
           python3 -m pip install --disable-pip-version-check -r Tools/python_static_requirements.txt
-          selected="$(jq -er '.[]' <<< "$LANE_SCOPES")"
-          grouped="$(jq -r 'length > 1' <<< "$LANE_SCOPES")"
-          plan="$RUNNER_TEMP/linux-scope-lint.tsv"
-          : > "$plan"
-          passing=0
-          if [ "$grouped" = true ]; then revision="$(git rev-parse HEAD)"; fi
-          while IFS= read -r scope; do
-            checkout="$PWD"
-            if [ "$grouped" = true ]; then
-              # Each former matrix row still gets its own clean source checkout.
-              checkout="$RUNNER_TEMP/linux-scope-$scope"
-              if ! git clone --quiet --shared --no-checkout -- "$PWD" "$checkout" ||
-                 ! git -C "$checkout" checkout --quiet --detach "$revision"; then
-                printf '%s\t%s\n' "$scope" checkout-failed >> "$plan"
-                continue
-              fi
-            fi
-            echo "::group::Lint and type-check ($scope)"
-            if (cd "$checkout" && GITHUB_WORKSPACE="$checkout" python3 Tools/python_static_checks.py --scope "$scope"); then
-              lint=success
-              passing=$((passing + 1))
-            else
-              lint=failure
-            fi
-            echo "::endgroup::"
-            printf '%s\t%s\n' "$scope" "$lint" >> "$plan"
-          done <<< "$selected"
-          [ "$passing" -gt 0 ]
+          python3 Tools/python_static_checks.py --scope "$SCOPE"
 
       - name: Install Lua 5.2
         run: bash Tools/ci_prerequisites/lua52.sh
 
-      - name: Configure Linux Swift test cache
-        id: linux-swift-cache
+      - name: Configure Swift test cache
+        id: swift-cache
         run: |
           echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache" >> "$GITHUB_ENV"
-          evidence="$RUNNER_TEMP/mgt-ci-evidence"
-          bash Tools/CIEvidence/compile.sh "$evidence"
-          echo "MGT_CI_EVIDENCE=$evidence" >> "$GITHUB_ENV"
-          snapshot="$("$evidence" toolchain)"
-          version="$(jq -r '.identity.swiftc_version' <<< "$snapshot")"
+          # One probe serves every test process in this job.
+          snapshot="$(PYTHONPATH=tests python3 -B -c 'import json, swift_test_toolchain as t; print(json.dumps(t.job_toolchain_snapshot()))')"
           echo "MGT_SWIFT_TEST_JOB_TOOLCHAIN=$snapshot" >> "$GITHUB_ENV"
-          toolchain="$(printf '%s\n' "$version" | sha256sum | cut -c1-16)"
-          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
-          "$evidence" cache linux "$LANE_SCOPES" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$(jq -r '.identity.swiftc_version' <<< "$snapshot" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore compiled Linux Swift test cache
-        id: linux-swift-cache-restore
+      - name: Restore compiled Swift test cache
+        id: swift-restore
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        env:
+          PREFIX: mgt-linux-swift-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-cache.outputs.toolchain }}
+          SHARED: ${{ hashFiles('Package.swift', 'Sources/Core/**', 'Tools/BindingGenerator/**', 'Tools/BuildSupport/**', 'tests/swift*.py', 'tests/swift*.swift') }}
+          OWN: ${{ matrix.scope == 'core' && hashFiles('ContractFixtures/reference_module/**', 'tests/*.py', 'tests/fixtures/**') || hashFiles(format('Modules/{0}/**', matrix.scope)) }}
         with:
           path: ${{ runner.temp }}/swift-test-cache
-          key: mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-${{ matrix.lane.key }}-${{ steps.linux-swift-cache.outputs.inputs }}-${{ steps.linux-swift-cache.outputs.recipes }}
+          key: ${{ env.PREFIX }}-${{ matrix.scope }}-${{ env.SHARED }}-${{ env.OWN }}
           restore-keys: |
-            mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-${{ matrix.lane.key }}-${{ steps.linux-swift-cache.outputs.inputs }}-
-            mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-${{ matrix.lane.key }}-
-            mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-
+            ${{ env.PREFIX }}-${{ matrix.scope }}-${{ env.SHARED }}-
+            ${{ env.PREFIX }}-${{ matrix.scope }}-
+            ${{ env.PREFIX }}-
+            mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-cache.outputs.toolchain }}-${{ matrix.scope }}-
 
       - name: Run portable tests
-        env:
-          MGT_TEST_RECEIPT_DIR: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('{0}/mgt-test-receipt-scopes', runner.temp) || '' }}
-        run: |
-          set -o pipefail
-          plan="$RUNNER_TEMP/linux-scope-lint.tsv"
-          selected="$(jq -er '.[]' <<< "$LANE_SCOPES")"
-          mapfile -t scopes <<< "$selected"
-          # A missing or incomplete lint ledger must never pass the required gate.
-          if ! mapfile -t receipts < "$plan" || [ "${#receipts[@]}" -ne "${#scopes[@]}" ]; then
-            echo "::error::Missing or incomplete portable lint results for $LANE_SCOPES"
-            exit 1
-          fi
-          has_passing_scope=false
-          for row in "${!scopes[@]}"; do
-            prefix="${scopes[row]}"$'\t'
-            case "${receipts[row]}" in
-              "$prefix"success) has_passing_scope=true ;;
-              "$prefix"failure|"$prefix"checkout-failed) ;;
-              *) echo "::error::Invalid portable lint result for ${scopes[row]}"; exit 1 ;;
-            esac
-          done
+        run: bash Tools/run_linux_checks.sh --scope "$SCOPE"
 
-          bindings=
-          binding_failed=0
-          if [ "$has_passing_scope" = true ]; then
-            # Grouped checkouts are the same revision, compiler and environment.
-            bindings="$(mktemp "$RUNNER_TEMP/mgt-binding-tool.XXXXXXXX")"
-            trap '[ -z "$bindings" ] || rm -f "$bindings"' EXIT
-            if ! bash Tools/compile_binding_tool.sh --compile "$bindings" MGTCommandContract; then
-              echo "::error::Shared BindingGenerator compilation failed; running each scope for its own results."
-              binding_failed=1
-              rm -f "$bindings"
-              bindings=
-            fi
-          fi
-
-          workers=1
-          # Dedicated Core and one/two-module plans still use their own runners.
-          if [ "${#scopes[@]}" -eq 3 ]; then workers=2; fi
-
-          run_lane() {
-            local lane="$1" row result=0 scope checkout lint started outcome
-            for row in "${!scopes[@]}"; do
-              if ((row % workers != lane)); then continue; fi
-              scope="${scopes[row]}"
-              lint="${receipts[row]#*$'\t'}"
-              checkout="$PWD"
-              if [ "$workers" -eq 2 ]; then checkout="$RUNNER_TEMP/linux-scope-$scope"; fi
-              if [ "$lint" != success ]; then
-                echo "Portable lane ($scope): skipped ($lint)." >> "$GITHUB_STEP_SUMMARY"
-                result=1
-                continue
-              fi
-              started=$SECONDS
-              if (cd "$checkout" && MGT_BINDING_TOOL="$bindings" GITHUB_WORKSPACE="$checkout" bash Tools/run_linux_checks.sh --scope "$scope") 2>&1 |
-                sed -u "s/^/[$scope] /"; then
-                outcome=success
-              else
-                outcome=failure
-                result=1
-              fi
-              echo "Portable lane ($scope) duration: $((SECONDS-started))s ($outcome)." >> "$GITHUB_STEP_SUMMARY"
-            done
-            return "$result"
-          }
-
-          result="$binding_failed"
-          if [ "$workers" -eq 1 ]; then
-            run_lane 0 || result=1
-          else
-            run_lane 0 & first=$!
-            run_lane 1 & second=$!
-            wait "$first" || result=1
-            wait "$second" || result=1
-          fi
-          exit "$result"
-
-      - name: Assemble test evidence (report only)
-        id: test-receipt
-        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        continue-on-error: true
-        env:
-          MGT_RECEIPT_MATRIX: ${{ needs.scope.outputs.lanes }}
-          MGT_RECEIPT_PLAN_BASE: ${{ needs.scope.outputs.receipt_base }}
-          MGT_RECEIPT_PLAN_FULL: ${{ needs.scope.outputs.receipt_full }}
-          MGT_RECEIPT_LANE_NAME: ${{ matrix.lane.name }}
-          MGT_RECEIPT_CHECK_RUN_ID: ${{ job.check_run_id }}
-          MGT_RECEIPT_PYTHON: ${{ steps.test-python.outputs.python-version }}
-        run: |
-          "$MGT_CI_EVIDENCE" job linux "$RUNNER_TEMP/mgt-test-receipt-scopes" "$RUNNER_TEMP/mgt-test-receipt.json"
-
-      - name: Upload test evidence (report only)
-        if: success() && steps.test-receipt.outcome == 'success'
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: mgt-test-receipt-linux-${{ github.run_id }}-${{ github.run_attempt }}-${{ job.check_run_id }}
-          path: ${{ runner.temp }}/mgt-test-receipt.json
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Save compiled Linux Swift test cache
-        if: github.ref == 'refs/heads/main' && steps.linux-swift-cache-restore.outputs.cache-hit != 'true'
+      - name: Save compiled Swift test cache
+        if: github.ref == 'refs/heads/main' && steps.swift-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/swift-test-cache
-          key: mgt-linux-swift-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.linux-swift-cache.outputs.toolchain }}-${{ matrix.lane.key }}-${{ steps.linux-swift-cache.outputs.inputs }}-${{ steps.linux-swift-cache.outputs.recipes }}
-
-      - name: Report Linux Swift test cache restore
-        if: always()
-        env:
-          SWIFT_HIT: ${{ steps.linux-swift-cache-restore.outputs.cache-hit }}
-        run: |
-          echo "Linux Swift exact cache hit (${{ matrix.lane.name }}): ${SWIFT_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
+          key: ${{ steps.swift-restore.outputs.cache-primary-key }}
 
   # Required check. Only known non-build documentation changes skip the work.
   backend-contracts:
@@ -278,12 +120,11 @@ jobs:
       - name: Require planned checks
         env:
           SCOPE: ${{ needs.scope.result }}
-          RUN: ${{ needs.scope.outputs.run }}
+          SCOPES: ${{ needs.scope.outputs.scopes }}
           CHECKS: ${{ needs.checks.result }}
         run: |
-          echo "scope=$SCOPE run=$RUN checks=$CHECKS"
-          [ "$SCOPE" = success ] || exit 1
-          case "$RUN:$CHECKS" in
-            true:success|false:skipped) ;;
-            *) exit 1 ;;
-          esac
+          echo "scope=$SCOPE scopes=$SCOPES checks=$CHECKS"
+          [ "$SCOPE" = success ]
+          jq -e 'type == "array"' <<< "$SCOPES" > /dev/null
+          if [ "$SCOPES" = '[]' ]; then expected=skipped; else expected=success; fi
+          [ "$CHECKS" = "$expected" ]

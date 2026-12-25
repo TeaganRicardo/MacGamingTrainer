@@ -1,8 +1,8 @@
 name: Build 2 macOS
 
-# The App build and each macOS test shard run on separate hosted runners at the
-# same time. AppKit journeys stay serial in each shard; its named headless
-# fixtures may use one additional slot on the same runner.
+# At most four Mac jobs run at once: the App builds, two test lanes and the
+# foreground preview. AppKit journeys stay serial in each lane; its named
+# headless fixtures may use one additional slot on the same runner.
 on:
   push:
     branches: [main]
@@ -20,8 +20,8 @@ permissions:
   contents: read
 
 concurrency:
-  # A main push replaces only a waiting push. Its scope is its own before..head,
-  # not a receipt for skipped SHAs; nightly and manual runs check every scope.
+  # A main push replaces only a waiting push. Its scope is its own before..head
+  # and vouches for no skipped SHA; nightly and manual runs check every scope.
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && (github.run_attempt > 1 && format('rerun-{0}', github.run_id) || 'push') || github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -31,12 +31,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      run: ${{ steps.scope.outputs.run }}
-      app: ${{ steps.scope.outputs.app }}
-      diagnostics: ${{ steps.scope.outputs.diagnostics }}
-      macos_jobs: ${{ steps.scope.outputs.macos_jobs }}
-      receipt_base: ${{ steps.scope.outputs.receipt_base }}
-      receipt_full: ${{ steps.scope.outputs.receipt_full }}
+      apps: ${{ steps.scope.outputs.apps }}
+      lanes: ${{ steps.scope.outputs.lanes }}
+      preview: ${{ steps.scope.outputs.preview }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -68,38 +65,26 @@ jobs:
               export MGT_CI_FULL=1
             fi
           fi
-          plan="$(bash Tools/ci_scope.sh --base "$base" --macos-plan)"
-          run="$(jq -r '.run' <<< "$plan")"
-          app="$(jq -r '.app' <<< "$plan")"
-          diagnostics="$(jq -c '.diagnostics' <<< "$plan")"
-          macos_jobs="$(jq -c '.macos_jobs' <<< "$plan")"
+          plan="$(bash Tools/ci_scope.sh --base "$base")"
           # This public repository's Bitrise pool is trusted, not a fork sandbox.
           # Never silently skip planned macOS work: the required build check fails
           # until an authorized maintainer reviews the change on a same-repo branch.
-          if [[ "$MACOS_TRUSTED_HEAD" != true ]] && \
-             [[ "$app" == true || "$diagnostics" != '[]' || "$macos_jobs" != '[]' ]]; then
+          if [ "$MACOS_TRUSTED_HEAD" != true ] &&
+             ! jq -e '.apps == [] and .lanes == [] and .preview == false' <<< "$plan" > /dev/null; then
             echo "::error::This fork PR requires macOS checks on the trusted Bitrise pool. A maintainer must review and test it on a branch in this repository."
             exit 1
           fi
-          reason="$(jq -r '.reason' <<< "$plan")"
-          echo "macOS CI plan: run=$run app=$app diagnostics=$diagnostics macos_jobs=$macos_jobs ($reason)." >> "$GITHUB_STEP_SUMMARY"
-          {
-            echo "run=$run"
-            echo "app=$app"
-            echo "diagnostics=$diagnostics"
-            echo "macos_jobs=$macos_jobs"
-            echo "receipt_base=$(git rev-parse --verify --end-of-options "$base^{commit}")"
-            echo "receipt_full=${MGT_CI_FULL:-0}"
-          } >> "$GITHUB_OUTPUT"
+          jq -r '"macOS CI plan: apps=\(.apps) lanes=\(.lanes) preview=\(.preview) (\(.reason))."' <<< "$plan" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '"apps=\(.apps)", "lanes=\(.lanes)", "preview=\(.preview)"' <<< "$plan" >> "$GITHUB_OUTPUT"
 
   app:
     needs: scope
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true' && needs.scope.outputs.app == 'true'
+    if: needs.scope.outputs.apps != '[]'
     runs-on: mgt-bitrise-mac
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: &packaging_developer_dir /Applications/Xcode-27.2.0.app/Contents/Developer
-      DIAGNOSTICS_JSON: ${{ needs.scope.outputs.diagnostics }}
+      DEVELOPER_DIR: &developer_dir /Applications/Xcode-27.2.0.app/Contents/Developer
+      APPS: ${{ needs.scope.outputs.apps }}
     steps:
       - &checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -117,8 +102,7 @@ jobs:
         name: Install Lua 5.2
         run: bash Tools/ci_prerequisites/lua52.sh
 
-      - &configure_app_assets
-        name: Identify App asset compiler and SDK
+      - name: Identify App asset compiler and SDK
         id: app-asset-toolchain
         shell: bash
         run: |
@@ -131,15 +115,14 @@ jobs:
           echo "MGT_BUILD_APP_ASSET_TOOLCHAIN=$key" >> "$GITHUB_ENV"
           echo "MGT_BUILD_APP_ASSET_CACHE_DIR=$RUNNER_TEMP/app-asset-cache" >> "$GITHUB_ENV"
 
-      - &restore_app_assets
-        name: Restore compiled App assets
+      - name: Restore compiled App assets
         id: app-assets
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/app-asset-cache
-          key: &app_asset_key mgt-app-assets-v2-${{ runner.arch }}-${{ steps.app-asset-toolchain.outputs.id }}-${{ hashFiles('Resources/Assets.xcassets/**', 'Tools/BuildSupport/AssetCatalog.swift', 'app.json', 'Modules/*/module.json', 'build.sh') }}
+          key: mgt-app-assets-v2-${{ runner.arch }}-${{ steps.app-asset-toolchain.outputs.id }}-${{ hashFiles('Resources/Assets.xcassets/**', 'Tools/BuildSupport/AssetCatalog.swift', 'app.json', 'Modules/*/module.json', 'build.sh') }}
 
-      - name: Build unified and planned diagnostic Apps
+      - name: Build and verify planned Apps
         shell: bash
         run: |
           started=$SECONDS
@@ -160,10 +143,14 @@ jobs:
             MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build "$selection" --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --verify-host-selection --probe-local-swift-workers --require-python-free --require-lldb-free
             shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
           }
-          build_and_verify all "$RUNNER_TEMP/MacGamingTrainer.zip"
-          for game in $(jq -r '.[]' <<< "$DIAGNOSTICS_JSON"); do
-            echo "==> Diagnostic App ($game)"
-            build_and_verify "$game" "$RUNNER_TEMP/MacGamingTrainer-$game.zip"
+          planned="$(jq -er '.[]' <<< "$APPS")"
+          for selection in $planned; do
+            echo "==> App ($selection)"
+            case "$selection" in
+              all) archive="$RUNNER_TEMP/MacGamingTrainer.zip" ;;
+              *) archive="$RUNNER_TEMP/MacGamingTrainer-$selection.zip" ;;
+            esac
+            build_and_verify "$selection" "$archive"
           done
 
       - name: Save compiled App assets
@@ -171,51 +158,19 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/app-asset-cache
-          key: *app_asset_key
+          key: ${{ steps.app-assets.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: github.event_name == 'push' || env.MGT_CI_FULL == '1'
+        if: contains(fromJSON(needs.scope.outputs.apps), 'all') && (github.event_name == 'push' || env.MGT_CI_FULL == '1')
         with:
           name: MacGamingTrainer-${{ github.sha }}
           path: ${{ runner.temp }}/MacGamingTrainer.zip
           retention-days: 14
 
-  diagnostics:
-    needs: scope
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true' && needs.scope.outputs.app != 'true' && needs.scope.outputs.diagnostics != '[]'
-    runs-on: mgt-bitrise-mac
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        game: ${{ fromJSON(needs.scope.outputs.diagnostics) }}
-    env:
-      DEVELOPER_DIR: *packaging_developer_dir
-      MGT_DIAGNOSTIC_GAME: ${{ matrix.game }}
-    steps:
-      - *checkout
-      - *restore_lua
-      - *install_lua
-      - *configure_app_assets
-      - *restore_app_assets
-      - name: Build and verify diagnostic App
-        shell: bash
-        run: |
-          # shellcheck disable=SC2034 # read by the trap
-          started=$SECONDS
-          verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
-          trap 'rm -f "$verifier"; echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
-          bash Tools/BuildSupport/compile.sh "$verifier"
-          MGT_BUILD_TOOL="$verifier" ./build.sh "$MGT_DIAGNOSTIC_GAME" | tee "$RUNNER_TEMP/app-build.log"
-          grep -F "MGT_BUILD_TIMING mode=swiftpm selection=$MGT_DIAGNOSTIC_GAME phase=swift-optimized-frontend " "$RUNNER_TEMP/app-build.log"
-          diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$MGT_DIAGNOSTIC_GAME.zip"
-          MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
-          shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
-
   tests:
-    name: tests (${{ matrix.job.name }})
+    name: tests (${{ matrix.lane.name }})
     needs: scope
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true' && needs.scope.outputs.macos_jobs != '[]'
+    if: needs.scope.outputs.lanes != '[]'
     runs-on: mgt-bitrise-mac
     timeout-minutes: 45
     strategy:
@@ -223,23 +178,24 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        job: ${{ fromJSON(needs.scope.outputs.macos_jobs) }}
+        lane: ${{ fromJSON(needs.scope.outputs.lanes) }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode-27.2.0.app/Contents/Developer
+      DEVELOPER_DIR: *developer_dir
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
       LANGUAGE: en
-      LANE_SCOPES: ${{ toJSON(matrix.job.scopes) }}
-      LANE_SHARD: ${{ matrix.job.shard }}
+      LANE_SCOPES: ${{ toJSON(matrix.lane.scopes) }}
       # tests/macos_fixture_policy.py checks this against its hosted profile.
       MGT_MACOS_RUNNER_LABEL: mgt-bitrise-mac
     steps:
       - *checkout
       - uses: ./.github/actions/macos-python
+      - *restore_lua
+      - *install_lua
 
-      # The Bitrise profile uses disposable VMs; never change a developer account.
-      - name: Set Foundation's language for the hosted test job
-        if: runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac'
+      # The Mac runners are disposable VMs, so their account settings are ours.
+      - &set_language
+        name: Set Foundation's language
         run: |
           defaults write NSGlobalDomain AppleLanguages -array en
           defaults write NSGlobalDomain AppleLocale -string en_US
@@ -255,138 +211,123 @@ jobs:
         id: swift-cache
         env:
           CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'Sources/Backend/**', 'Native/CommandMailbox/**', 'Native/ProcessTimeWarp/**', 'tests/fixtures/**', 'Tools/build_inputs.py', 'Tools/build_swift_worker.py', 'Tools/command_metadata.py', 'Tools/generate_game_binding.py', 'Tools/generate_module_commands.py', 'Tools/product_support.py', 'Package.swift', 'Plugins/GenerateBindings/**', 'tests/SwiftPMPlugins/**', 'Tools/BindingGenerator/**', 'Tools/BuildSupport/**', 'Tools/swiftpm_bindings.py', 'Tools/swiftpm_worker_build.py', 'Tools/swift_worker_sources.py', 'Tools/swift_module_layout.py', 'tests/swift_fixture_layout.py', 'tests/swiftpm_offline_fixture.py', 'tests/swiftpm_fixture_builder.swift', 'tests/swift_test_toolchain.py') }}
+        shell: bash
         run: |
           echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache/modules" >> "$GITHUB_ENV"
           echo "MGT_SWIFTPM_WORKER_SCRATCH_DIR=$RUNNER_TEMP/swift-test-cache/worker-swiftpm" >> "$GITHUB_ENV"
           echo "core=$CORE_INPUTS" >> "$GITHUB_OUTPUT"
-          evidence="$RUNNER_TEMP/mgt-ci-evidence"
-          bash Tools/CIEvidence/compile.sh "$evidence"
-          echo "MGT_CI_EVIDENCE=$evidence" >> "$GITHUB_ENV"
-          snapshot="$("$evidence" toolchain)"
+          # One probe serves every test process in this job.
+          snapshot="$(PYTHONPATH=tests python3 -B -c 'import json, swift_test_toolchain as t; print(json.dumps(t.job_toolchain_snapshot()))')"
           version="$(jq -r '.identity.swiftc_version' <<< "$snapshot")"
           sdk="$(jq -er '.identity.sdk_path | select(length > 0)' <<< "$snapshot")"
           sdk_build="$(xcrun --sdk macosx --show-sdk-build-version)"
           {
             echo "MGT_SWIFT_TEST_JOB_TOOLCHAIN=$snapshot"
             echo "MGT_SWIFT_TEST_WORKER_SDK=$sdk"
-            echo "MGT_RECEIPT_SDK_BUILD=$sdk_build"
           } >> "$GITHUB_ENV"
           toolchain="$(printf '%s\n%s\n' "$version" "$sdk_build" | shasum -a 256 | cut -c1-16)"
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
           graph_location="$(printf '%s\n%s\n%s\n%s\n' "$(pwd -P)" "${DEVELOPER_DIR:-}" "$sdk" "${ImageVersion:-}" | shasum -a 256 | cut -c1-20)"
           echo "graph-location=$graph_location" >> "$GITHUB_OUTPUT"
-          "$evidence" cache macos "$LANE_SCOPES" >> "$GITHUB_OUTPUT"
+          own="$(jq -r '.[] | if . == "core" then "HEAD:ContractFixtures/reference_module" else "HEAD:Modules/\(.)" end' <<< "$LANE_SCOPES" |
+            xargs git rev-parse | shasum -a 256 | cut -c1-16)"
+          echo "scopes=$own" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiled Swift test modules and workers
         id: swift-restore
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/swift-test-cache
-          key: mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
+          key: mgt-swift-tests-v7-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.lane.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
           restore-keys: |
-            mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-
-            mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-
-            mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-
+            mgt-swift-tests-v7-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.lane.name }}-${{ steps.swift-cache.outputs.core }}-
+            mgt-swift-tests-v7-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.lane.name }}-
+            mgt-swift-tests-v7-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-
+            mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.lane.name }}-
 
       # The staged SwiftPM graph is workspace-bound, unlike the Worker cache.
-      # Reuse only the exact recipe on the Core-bearing shard; SwiftPM still
+      # Reuse only the exact recipe on the Core-bearing lane; SwiftPM still
       # evaluates and builds each requested fixture before its normal test runs.
       # Cache bare 20-hex executable graphs, not the separate xctest-* graphs.
-      # The two standalone receipt-report self-tests are not compiler inputs.
-      - name: Restore Core-shard SwiftPM fixture graphs
-        if: contains(matrix.job.scopes, 'core')
+      - name: Restore Core-lane SwiftPM fixture graphs
+        if: contains(matrix.lane.scopes, 'core')
         id: fixture-graph-restore
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: &fixture_graph_path ${{ github.workspace }}/.build/offline-fixtures/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
-          key: &fixture_graph_key mgt-mac-swiftpm-fixture-graphs-v2-${{ runner.arch }}-${{ steps.swift-cache.outputs.toolchain }}-${{ steps.swift-cache.outputs.graph-location }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}-${{ hashFiles('app.json', 'tests/**/*.py', '!tests/dev/test_ci_test_reuse_report.py', '!tests/dev/test_ci_structured_receipt_report.py') }}
+          key: mgt-mac-swiftpm-fixture-graphs-v3-${{ runner.arch }}-${{ steps.swift-cache.outputs.toolchain }}-${{ steps.swift-cache.outputs.graph-location }}-${{ matrix.lane.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}-${{ hashFiles('app.json', 'tests/**/*.py') }}
 
-      - name: Restore Lua 5.2
-        if: toJSON(matrix.job.scopes) != '["core"]'
-        id: lua-restore
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/ci-prerequisites
-          key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
-
-      - name: Install Lua 5.2
-        if: toJSON(matrix.job.scopes) != '["core"]'
-        run: bash Tools/ci_prerequisites/lua52.sh
-
-      - name: Record actual macOS lane toolchain (report only)
-        if: (runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac') && matrix.job.name == 'core+dave_the_diver+hades2'
-        continue-on-error: true
-        timeout-minutes: 1
-        run: bash Tools/ci_macos_toolchain_witness.sh
-
-      - name: Run macOS tests (${{ matrix.job.name }})
-        env:
-          MGT_TEST_RECEIPT_DIR: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('{0}/mgt-test-receipt-scopes', runner.temp) || '' }}
+      - name: Run macOS tests (${{ matrix.lane.name }})
         run: |
           result=0
-          while IFS= read -r scope; do
+          scopes="$(jq -er '.[]' <<< "$LANE_SCOPES")"
+          for scope in $scopes; do
             started=$SECONDS
-            if bash Tools/run_macos_checks.sh --scope "$scope" --shard "$LANE_SHARD" --overlap-offline; then
+            if bash Tools/run_macos_checks.sh --scope "$scope" --overlap-offline; then
               outcome=success
             else
               outcome=failure
               result=1
             fi
-            echo "macOS test ($scope $LANE_SHARD) duration: $((SECONDS-started))s ($outcome)." | tee -a "$GITHUB_STEP_SUMMARY"
-          done < <(jq -er '.[]' <<< "$LANE_SCOPES")
+            echo "macOS test ($scope) duration: $((SECONDS-started))s ($outcome)." | tee -a "$GITHUB_STEP_SUMMARY"
+          done
           exit "$result"
-
-      - name: Assemble test evidence (report only)
-        id: test-receipt
-        if: success() && (runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        continue-on-error: true
-        env:
-          MGT_RECEIPT_MATRIX: ${{ needs.scope.outputs.macos_jobs }}
-          MGT_RECEIPT_PLAN_BASE: ${{ needs.scope.outputs.receipt_base }}
-          MGT_RECEIPT_PLAN_FULL: ${{ needs.scope.outputs.receipt_full }}
-          MGT_RECEIPT_LANE_NAME: ${{ matrix.job.name }}
-          MGT_RECEIPT_CHECK_RUN_ID: ${{ job.check_run_id }}
-        run: |
-          export MGT_RECEIPT_XCODE="$(xcodebuild -version)"
-          "$MGT_CI_EVIDENCE" job macos "$RUNNER_TEMP/mgt-test-receipt-scopes" "$RUNNER_TEMP/mgt-test-receipt.json"
-
-      - name: Upload test evidence (report only)
-        if: success() && steps.test-receipt.outcome == 'success'
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: mgt-test-receipt-macos-${{ github.run_id }}-${{ github.run_attempt }}-${{ job.check_run_id }}
-          path: ${{ runner.temp }}/mgt-test-receipt.json
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Save compiled Swift test modules and workers
         if: github.ref == 'refs/heads/main' && steps.swift-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/swift-test-cache
-          key: mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
+          key: ${{ steps.swift-restore.outputs.cache-primary-key }}
 
-      - name: Save Core-shard SwiftPM fixture graphs
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(matrix.job.scopes, 'core') && steps.fixture-graph-restore.outputs.cache-hit != 'true'
+      - name: Save Core-lane SwiftPM fixture graphs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(matrix.lane.scopes, 'core') && steps.fixture-graph-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: *fixture_graph_path
-          key: *fixture_graph_key
+          key: ${{ steps.fixture-graph-restore.outputs.cache-primary-key }}
 
-      - name: Report test cache restores
-        if: always()
-        env:
-          SWIFT_HIT: ${{ steps.swift-restore.outputs.cache-hit }}
-          LUA_HIT: ${{ steps.lua-restore.outputs.cache-hit }}
+  # The foreground XCTest is deliberately outside the required build gate.
+  preview:
+    needs: scope
+    if: needs.scope.outputs.preview != 'false'
+    runs-on: mgt-bitrise-mac
+    # Preserve the full 28-minute XCTest budget after Python setup.
+    timeout-minutes: 32
+    env:
+      DEVELOPER_DIR: *developer_dir
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      LANGUAGE: en
+    steps:
+      - *checkout
+      - uses: ./.github/actions/macos-python
+      - *set_language
+
+      - name: Check bilingual AppKit drag previews
+        timeout-minutes: 28
+        shell: bash
         run: |
-          echo "Swift exact cache hit: ${SWIFT_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Lua exact cache hit: ${LUA_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
+          sw_vers
+          xcodebuild -version
+          started=$SECONDS
+          trap 'echo "Native speed preview duration: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          bash tests/native_speed_preview/run.sh \
+            "$RUNNER_TEMP/mgt-native-preview" "$RUNNER_TEMP/mgt-native-preview-derived" \
+            "$RUNNER_TEMP/mgt-native-preview.xcresult"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: native-speed-preview-xcresult
+          path: ${{ runner.temp }}/mgt-native-preview.xcresult
+          if-no-files-found: ignore
+          retention-days: 14
 
   # The required check. It passes only when every planned test and App build passes,
   # or when the plan needs no macOS work.
   build:
-    needs: [scope, app, diagnostics, tests]
+    needs: [scope, app, tests]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -394,27 +335,16 @@ jobs:
       - name: Require every macOS job
         env:
           SCOPE: ${{ needs.scope.result }}
-          RUN: ${{ needs.scope.outputs.run }}
-          APP_PLANNED: ${{ needs.scope.outputs.app }}
-          DIAGNOSTICS_PLANNED: ${{ needs.scope.outputs.diagnostics }}
-          MACOS_JOBS_PLANNED: ${{ needs.scope.outputs.macos_jobs }}
+          APPS: ${{ needs.scope.outputs.apps }}
+          LANES: ${{ needs.scope.outputs.lanes }}
           APP: ${{ needs.app.result }}
           TESTS: ${{ needs.tests.result }}
-          DIAGNOSTICS: ${{ needs.diagnostics.result }}
         run: |
-          echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS"
+          echo "scope=$SCOPE apps=$APPS app=$APP lanes=$LANES tests=$TESTS"
+          require() {
+            jq -e 'type == "array"' <<< "$1" > /dev/null || exit 1
+            if [ "$1" = '[]' ]; then [ "$2" = skipped ]; else [ "$2" = success ]; fi || exit 1
+          }
           [ "$SCOPE" = success ] || exit 1
-          if [ "$RUN" != true ]; then
-            [ "$RUN" = false ] && [ "$APP_PLANNED" = false ] || exit 1
-            [ "$MACOS_JOBS_PLANNED" = '[]' ] && [ "$DIAGNOSTICS_PLANNED" = '[]' ] || exit 1
-          fi
-          [ "$APP_PLANNED" = true ] || [ "$APP_PLANNED" = false ] || exit 1
-          jq -e 'type == "array"' <<< "$MACOS_JOBS_PLANNED" >/dev/null
-          jq -e 'type == "array"' <<< "$DIAGNOSTICS_PLANNED" >/dev/null
-          if [ "$MACOS_JOBS_PLANNED" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
-          if [ "$APP_PLANNED" = true ]; then
-            [ "$APP" = success ] && [ "$DIAGNOSTICS" = skipped ]
-          else
-            [ "$APP" = skipped ] || exit 1
-            if [ "$DIAGNOSTICS_PLANNED" != '[]' ]; then [ "$DIAGNOSTICS" = success ]; else [ "$DIAGNOSTICS" = skipped ]; fi
-          fi
+          require "$APPS" "$APP"
+          require "$LANES" "$TESTS"
