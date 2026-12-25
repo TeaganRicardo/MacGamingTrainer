@@ -46,7 +46,7 @@ struct DaveTheDiverSaves: SaveProvider {
     func describeSnapshot(files: [SaveFile], createdAt: String) -> [String: Any]? {
         let captured = Self.sources(files).filter { $0.files > 0 }
         guard !captured.isEmpty else { return nil }
-        let time = createdAt.replacingOccurrences(of: "T", with: " ")
+        let time = saveDisplayTimestamp(createdAt)
         func label(_ language: String) -> (name: String, details: [String]) {
             let names = captured.map { source in
                 BackendFiles.localizedText(source.id == "local" ? "daveTheDiver.worker.save.local" : "daveTheDiver.worker.save.steam", language)
