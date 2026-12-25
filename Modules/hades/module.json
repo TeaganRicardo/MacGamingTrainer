@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "hades",
   "displayName": "Hades",
+  "packVersion": "1.0.0",
   "protocolVersion": 10,
   "commandContract": {
     "metadata": "commands.json",

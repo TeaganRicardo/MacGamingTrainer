@@ -296,13 +296,12 @@ def test_packaged_module_runtime_staging() -> None:
         checkout = root / "project"
         create_swift_project(checkout)
         package = root / "Relocated.app/Contents/Resources"
+        declaration = checkout / "Modules" / MODULE_ID / "module.json"
+        declaration.write_text(json.dumps({**json.loads(declaration.read_bytes()), "packVersion": "7.8.9"}))
         assert not stage_project(checkout, package).exists()
         binary = root / "Relocated.app/Contents/Helpers/reference_fixture-worker"
         binary.parent.mkdir()
         build_reference_worker(checkout, binary)
-        version_plist = checkout / "Info.plist"
-        import plistlib
-        version = plistlib.loads(version_plist.read_bytes())["CFBundleShortVersionString"]
         shutil.rmtree(checkout)
         manifest = package / "Modules" / MODULE_ID / "module.json"
 
@@ -314,7 +313,7 @@ def test_packaged_module_runtime_staging() -> None:
             assert hello["ok"] is True
             assert hello["gameID"] == "reference_fixture"
             assert hello["protocolVersion"] == 6 and hello["moduleProtocolVersion"] == 1
-            assert hello["result"]["backendVersion"] == version
+            assert hello["result"]["backendVersion"] == "7.8.9"
             assert hello["result"]["game"]["displayName"] == "Reference Fixture"
             assert "saveManagement" in hello["result"]["game"]
 

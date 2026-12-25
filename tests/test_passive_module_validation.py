@@ -50,6 +50,7 @@ provider = "games.example.save_provider:ExampleProvider"
 base = {
     "id": "example",
     "displayName": "Example Game",
+    "packVersion": "1.0.0",
     "protocolVersion": 1,
     "buildRequirements": {"swiftWorker": True},
     "targetApplication": {"processName": "Example Game", "bundleIdentifier": "com.example.game"},
@@ -75,6 +76,7 @@ defaults = load(dict(base, saveManagement={"roots": [root], "stagedRestore": Tru
 assert defaults.public_metadata()["saveManagement"] == public
 manifest = load(base)
 assert manifest.save_management is None and "saveManagement" not in manifest.public_metadata()
+assert manifest.pack_version == "1.0.0" and "packVersion" not in manifest.public_metadata()
 
 for label, overrides, reason in (
     ("invalid root ID", {"roots": [dict(root, id="Bad-ID")]}, "root id must be a lowercase safe identifier"),
@@ -155,13 +157,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
         ROOT / "tests/fixtures/swift/ModuleManifestContractProbe.swift", "-o", core,
     ], check=True, timeout=60)
     projected = json.loads(subprocess.check_output([core, *declarations.values()]))
-    fields = {"id", "displayName", "protocolVersion", "hostProtocolVersion", "targetApplication", "saveManagement"}
+    fields = {"id", "displayName", "packVersion", "protocolVersion", "hostProtocolVersion", "targetApplication", "saveManagement"}
     assert sorted(projected, key=lambda row: row["id"]) == [
         {key: value for key, value in row.items() if key in fields} for row in manifest
     ]
     negative = checkout / "invalid-core.json"
     valid = json.loads(next(iter(declarations.values())).read_bytes())
+    pack_versions = (None, 1, "", "1.0", "1.0.0.0", "01.0.0", "1.0.0-beta", " 1.0.0", "1.0.0\n")
     for patch, reason in (
+        *(({"packVersion": value}, "packVersion") for value in pack_versions),
         ({"protocolVersion": True}, "protocolVersion"),
         ({"targetApplication": {"processName": "Target", "executablePathSuffix": "../escape"}}, "executablePathSuffix"),
         ({"saveManagement": {"roots": []}}, "saveManagement.roots"),
@@ -262,7 +266,17 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     finally:
         command_file.write_bytes(command_bytes)
 
-    invalid = json.loads(path.read_bytes())
+    declared = path.read_bytes()
+    for value in pack_versions:
+        path.write_text(json.dumps({**json.loads(declared), "packVersion": value}))
+        for rejected in (validate(checkout, module_id), native_validate(module_id)):
+            assert rejected.returncode == 2 and "packVersion" in rejected.stderr, (value, rejected)
+    invalid = json.loads(declared)
+    del invalid["packVersion"]
+    path.write_text(json.dumps(invalid))
+    for rejected in (validate(checkout, module_id), native_validate(module_id)):
+        assert rejected.returncode == 2 and "packVersion" in rejected.stderr, rejected
+    invalid = json.loads(declared)
     invalid["protocolVersion"] = True
     path.write_text(json.dumps(invalid))
     result = validate(checkout, module_id)
