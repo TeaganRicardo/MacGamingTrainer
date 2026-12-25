@@ -199,7 +199,7 @@ __attribute__((unused)) static int resolveLua(uintptr_t base, LuaAPI *candidate,
 }
 
 static int mgtMailboxIsReady(void) {
-    if (atomic_load_explicit(&hook_installed, memory_order_acquire) == 0) return 0;
+    if (atomic_load_explicit(&hook_installed, memory_order_acquire) == 0 || image_base == 0) return 0;
     lua_State *current = NULL;
     return readSelf(image_base + LUA_INTERFACE_RVA, &current, sizeof(current)) && current != NULL;
 }

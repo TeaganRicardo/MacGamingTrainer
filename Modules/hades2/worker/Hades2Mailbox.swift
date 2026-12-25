@@ -283,13 +283,17 @@ final class Hades2Mailbox: Hades2ConnectingSource {
                 if detail.contains("MGT_RESIDENT_RESTART_REQUIRED:") {
                     return .refusal(WorkerFailure("restart_required", "hades2.error.residentCleanupFailed", diagnostic: detail))
                 }
-                if status == -1000 || detail == "Hades II generation changed"
+                if Int(status) == MGT_LUA_GENERATION_CHANGED || detail == "Hades II generation changed"
                     || (detail.contains("__MacGamingTrainerV1") && detail.contains("nil value"))
                 {
-                    if status == -1000 { slotClosed = true }
+                    if Int(status) == MGT_LUA_GENERATION_CHANGED { slotClosed = true }
                     return .refusal(WorkerFailure("resident_generation_missing",
                                                   "Lua runtime generation changed before command execution",
                                                   diagnostic: detail))
+                }
+                if Int(status) == MGT_LUA_STACK_UNAVAILABLE {
+                    return .refusal(WorkerFailure("lua_error", detail.isEmpty ? "hades2.error.luaFailed" : detail,
+                                                  diagnostic: detail.isEmpty ? nil : detail))
                 }
                 return .refusal(WorkerFailure("lua_error", detail.isEmpty ? "hades2.error.luaFailed" : detail,
                                               diagnostic: detail.isEmpty ? nil : detail))
