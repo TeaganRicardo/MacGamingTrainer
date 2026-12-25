@@ -5,14 +5,14 @@ import Foundation
 /// Resolving Worker executables, manifests, and declared pack resources from a
 /// `GamePackLocation` decouples Host runtime loading from `Bundle.main`.
 package struct GamePackLocation: Hashable, Sendable {
-    package enum Layout: Hashable, Sendable {
+    private enum Layout: Hashable, Sendable {
         case standalonePack(root: URL, manifest: GamePackManifest)
         case bundled(moduleID: String, workerExecutable: URL, manifestURL: URL, resourceRoot: URL)
     }
 
-    package let layout: Layout
+    private let layout: Layout
 
-    package init(layout: Layout) {
+    private init(layout: Layout) {
         self.layout = layout
     }
 
