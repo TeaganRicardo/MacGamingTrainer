@@ -13,8 +13,7 @@ independent expected data. CI discovers them by path with
 `bash Tools/test_platform.sh`; a `# mgt-test:` header declares a non-default
 platform and any required native journey, without executing Python. The Swift
 CI router (`Tools/ci_scope.sh`) and discovery tool are the sole planning
-implementations; the historical Python algorithms live under `tests/oracles/`
-for independent parity checks. The Swift
+implementations. The Swift
 assertions run in a SwiftPM `.testTarget` under `swift test --filter`. The
 fixture driver checks that
 each requested XCTest case actually ran, not just the process exit status.
