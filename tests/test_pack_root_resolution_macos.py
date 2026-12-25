@@ -64,7 +64,8 @@ struct CoreOnlyStandalonePackHarness {
         let location = try GamePackLocation.loadStandalonePack(at: validPackURL)
         let descriptor = try location.makeDescriptor()
         let admissionTable = try location.makeCommandAdmissionTable()
-        guard descriptor.id == "reference_fixture", descriptor.swiftWorker else {
+        guard descriptor.id == "reference_fixture", descriptor.swiftWorker,
+              admissionTable.rule(for: "set_gold")?.requiresTrustedTarget == true else {
             fail("Unexpected descriptor from standalone pack: \(descriptor)")
         }
 
@@ -80,8 +81,39 @@ struct CoreOnlyStandalonePackHarness {
         }
 
         // 3. Start TrainerBackendSession directly from packLocation with no .app bundle.
-        let session = TrainerBackendSession(packLocation: location)
+        let session = try TrainerBackendSession(packLocation: location)
+        guard session.hasTargetOwnership else {
+            fail("Standalone session did not acquire its manifest target")
+        }
+        let nonOwner = try TrainerBackendSession(packLocation: location)
+        guard !nonOwner.hasTargetOwnership else {
+            fail("Second standalone session acquired the same manifest target")
+        }
+        var occupiedFailure: BackendFailure?
+        var occupiedDone: Bool?
+        nonOwner.send("set_enabled", params: ["value": true], connected: false,
+                      operation: "occupied", requiresTrustedTarget: false, requiresTargetOwnership: false,
+                      failed: { occupiedFailure = $0 }, completion: { occupiedDone = $0 })
+        guard occupiedDone == false, occupiedFailure?.code == "target_ownership_unavailable" else {
+            fail("Raw shared API bypassed manifest target ownership")
+        }
+
         var logs: [String] = []
+        let staleDescriptor = GameModuleDescriptor(
+            id: descriptor.id, displayName: descriptor.displayName,
+            targetProcessName: "Wrong Target", targetBundleIdentifier: "com.example.wrong-target",
+            expectedHostProtocolRange: descriptor.expectedHostProtocolRange,
+            expectedModuleProtocolVersion: descriptor.requiredModuleProtocolVersion,
+            swiftWorker: true, supportsSaveManagement: true
+        )
+        do {
+            try session.start(descriptor: staleDescriptor, applyPayload: { _ in }, resetGameState: {}, log: { _ in })
+            fail("Wrong target descriptor for the same game ID was accepted")
+        } catch let error as GamePackValidationError {
+            guard case .invalidField = error, !session.isStarted else {
+                fail("Unexpected mismatched descriptor failure: \(error)")
+            }
+        }
         try session.start(
             descriptor: descriptor,
             applyPayload: { _ in },
@@ -92,7 +124,6 @@ struct CoreOnlyStandalonePackHarness {
         var statusDone: Bool?
         session.send(
             commandName: "status",
-            using: admissionTable,
             connected: false,
             operation: "status",
             completion: { statusDone = $0 }
@@ -107,7 +138,6 @@ struct CoreOnlyStandalonePackHarness {
         var undeclaredDone: Bool?
         session.send(
             commandName: "undeclared_pack_command",
-            using: admissionTable,
             connected: true,
             operation: "undeclared",
             started: { undeclaredStarted = true },
@@ -118,10 +148,26 @@ struct CoreOnlyStandalonePackHarness {
             fail("Undeclared command was not refused fail-closed")
         }
 
+        // A caller may not replace the active pack's admission table with stale
+        // or weaker rules for the same command name.
+        let staleTable = try TrainerCommandAdmissionTable(packCommands: [
+            TrainerCommandRule(name: "set_gold", timeoutSeconds: 6, requiresTrustedTarget: false,
+                               requiresTargetOwnership: false, supportsOfflineIntent: false)
+        ])
+        var staleStarted = false
+        var staleFailure: BackendFailure?
+        var staleDone: Bool?
+        session.send(commandName: "set_gold", using: staleTable, connected: true,
+                     params: ["value": 55], operation: "stale admission",
+                     started: { staleStarted = true }, failed: { staleFailure = $0 },
+                     completion: { staleDone = $0 })
+        guard staleDone == false, !staleStarted, staleFailure?.code == "invalid_request" else {
+            fail("Stale external admission table replaced the manifest's rules")
+        }
+
         var connectDone: Bool?
         session.send(
             commandName: "connect",
-            using: admissionTable,
             connected: true,
             operation: "connect",
             completion: { connectDone = $0 }
@@ -134,7 +180,6 @@ struct CoreOnlyStandalonePackHarness {
         var goldDone: Bool?
         session.send(
             commandName: "set_gold",
-            using: admissionTable,
             connected: true,
             params: ["value": 99],
             operation: "set_gold",
@@ -153,7 +198,6 @@ struct CoreOnlyStandalonePackHarness {
         var editorDone: Bool?
         session.send(
             commandName: "save_editor_open",
-            using: admissionTable,
             connected: true,
             params: ["source": ["rootId": "main", "relativePath": "Slot1.json"], "language": "zh-CN"],
             operation: "save_editor_open",
@@ -169,6 +213,16 @@ struct CoreOnlyStandalonePackHarness {
             fail("Worker did not resolve pack localization for save_editor_open: \(String(describing: editorReply?.result))")
         }
 
+        // A trusted command can't bypass the restart fence by using the raw
+        // shared Host API's weaker legacy flags. Pack admission stays bound.
+        session.requireTargetRestart()
+        var fencedFailure: BackendFailure?
+        var fencedDone: Bool?
+        session.send("set_enabled", params: ["value": true], operation: "fenced", requiresTrustedTarget: false,
+                     failed: { fencedFailure = $0 }, completion: { fencedDone = $0 })
+        guard fencedDone == false, fencedFailure?.code == "backend_cancelled" else {
+            fail("Raw shared API bypassed the manifest's target trust")
+        }
         session.stop()
         _ = waitUntil(2.0) { !session.isStarted }
         print("core_only_standalone_pack_resolution_ok")

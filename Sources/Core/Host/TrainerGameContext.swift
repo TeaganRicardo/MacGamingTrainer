@@ -112,43 +112,14 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     private var backendStartAttempted = false
     private let registeredStores = NSHashTable<TrainerLocalizationStore>.weakObjects()
 
-    private static func acquireOwnershipForModule() throws -> TrainerTargetOwnership.Acquisition {
-        let target = Module.descriptor
-        let support = try FileManager.default.url(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        )
-        return try TrainerTargetOwnership.acquire(
-            directory: support.appendingPathComponent("MacGamingTrainer/TargetOwners", isDirectory: true),
-            processName: target.targetProcessName,
-            bundleIdentifier: target.targetBundleIdentifier,
-            executablePathSuffix: target.targetExecutablePathSuffix
-        )
-    }
-
     package convenience init() {
-        self.init(packLocation: .bundled(moduleID: Module.descriptor.id))
+        self.init(session: TrainerBackendSession(bundledFor: Module.descriptor, acquireTargetOwnership: {
+            try TrainerTargetOwnership.acquire(for: Module.descriptor)
+        }), startsBackendOnDemand: true)
     }
 
     package convenience init(localization: TrainerLocalizationStore) {
         self.init()
-        registerPresentation(localization)
-    }
-
-    package convenience init(packLocation: GamePackLocation) {
-        self.init(
-            session: TrainerBackendSession(
-                packLocation: packLocation,
-                acquireTargetOwnership: { try Self.acquireOwnershipForModule() }
-            ),
-            startsBackendOnDemand: true
-        )
-    }
-
-    package convenience init(packLocation: GamePackLocation, localization: TrainerLocalizationStore) {
-        self.init(packLocation: packLocation)
         registerPresentation(localization)
     }
 

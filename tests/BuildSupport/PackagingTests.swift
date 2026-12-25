@@ -2,6 +2,13 @@ import XCTest
 
 extension FixtureContracts {
     func testArchiveAcceptance() throws { try BuildVerifyChecks.run() }
+    func testPackPublicationRollback() throws {
+        let checkoutPath = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_REPOSITORY_ROOT"])
+        let checkout = URL(fileURLWithPath: checkoutPath, isDirectory: true)
+        let root = try BuildVerify.temp("mgt-pack-publication-checks-")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try BuildVerifyChecks.checkPackPublication(root: root, checkout: checkout)
+    }
     func testAssetCacheAndMetadata() throws { try BuildAssetsChecks.run() }
 }
 

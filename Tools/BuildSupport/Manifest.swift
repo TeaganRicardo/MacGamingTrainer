@@ -169,18 +169,8 @@ extension MGTModuleManifestContract {
             lua.append(rel)
         }
         if !lua.isEmpty { buildReq["luaScripts"] = lua }
-        var natives: [Object] = [], nativeNames = Set<String>()
-        for item in try array(raw["nativeLibraries"], "nativeLibraries") {
-            let lib = try object(item, "nativeLibrary")
-            try check(Set(lib.keys).isSuperset(of: ["source", "filename"]) && Set(lib.keys).isSubset(of: ["source", "filename", "architectures"]), "Invalid nativeLibrary fields.")
-            let src = try relative(lib["source"], "native source"), name = try string(lib["filename"], "native filename")
-            let file = try resolved(module, src, "native source")
-            try check(file.pathExtension == "c" && matches(name, "lib[A-Za-z0-9_]+\\.dylib") && nativeNames.insert(name).inserted, "Invalid native library source or filename.")
-            let arch = try arches(lib["architectures"], "native architectures")
-            var out: Object = ["source": try string(lib["source"], "native source"), "filename": name]
-            if !arch.isEmpty { out["architectures"] = arch }
-            natives.append(out); destinations.append("native/" + name)
-        }
+        let natives = try normalizedNativeLibraries(raw, module: module)
+        destinations += natives.map { "native/" + ($0["filename"] as! String) }
         try validateDestinations(destinations)
         if let c = raw["commandContract"] {
             let c = try object(c, "commandContract")
@@ -204,6 +194,33 @@ extension MGTModuleManifestContract {
         result["appResources"] = resources; result["nativeLibraries"] = natives; result["buildRequirements"] = buildReq
         return result
     }
+    // Both standalone pack and bundled product builds accept the same source
+    // declarations. BuildNative's extra internal helper inputs are not a
+    // supported module manifest surface.
+    static func normalizedNativeLibraries(_ raw: Object, module: URL) throws -> [Object] {
+        var natives: [Object] = [], nativeNames = Set<String>()
+        for item in try array(raw["nativeLibraries"], "nativeLibraries") {
+            let lib = try object(item, "nativeLibrary")
+            try check(Set(lib.keys).isSuperset(of: ["source", "filename"]) && Set(lib.keys).isSubset(of: ["source", "filename", "architectures"]), "Invalid nativeLibrary fields.")
+            let src = try relative(lib["source"], "native source"), name = try string(lib["filename"], "native filename")
+            let file = try resolved(module, src, "native source")
+            try check(file.pathExtension == "c" && matches(name, "lib[A-Za-z0-9_]+\\.dylib") && nativeNames.insert(name).inserted, "Invalid native library source or filename.")
+            let arch = try arches(lib["architectures"], "native architectures")
+            var out: Object = ["source": try string(lib["source"], "native source"), "filename": name]
+            if !arch.isEmpty { out["architectures"] = arch }
+            natives.append(out)
+        }
+        return natives
+    }
+    /// Runtime paths produced by the module native build, shared by the
+    /// standalone builder and manifest emitter. They remain ordinary hashed
+    /// resources; Core does not need to know any module's library names.
+    static func nativeResourceDestinations(_ libraries: [Object], processTimeWarp: Bool) -> [String] {
+        var paths = libraries.map { "native/" + ($0["filename"] as! String) }
+        if processTimeWarp { paths += ["native/libMGTTimeWarp.dylib", "native/LICENSE.fishhook"] }
+        return paths
+    }
+
     static func tracked(root: URL, path: String) throws -> Bool {
         if !fm.fileExists(atPath: root.appendingPathComponent(".git").path) { return true }
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/env"); p.arguments = ["git", "-C", root.path, "ls-files", "--error-unmatch", "--", path]

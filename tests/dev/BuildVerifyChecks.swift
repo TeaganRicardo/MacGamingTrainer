@@ -105,6 +105,53 @@ enum BuildVerifyChecks {
         }
         try BuildVerify.check(try Data(contentsOf: zip) == oldZip, "Rejected core-only manifest or artifact replaced prior archive")
     }
+    /// Exercise the real publication filesystem transaction, including the
+    /// final verifier failing after the staged directory has been installed.
+    static func checkPackPublication(root: URL, checkout: URL) throws {
+        let source = checkout.appendingPathComponent("ContractFixtures/reference_module")
+        let declaration = source.appendingPathComponent("module.json")
+        let raw = try MGTBuildManifest.json(declaration)
+        let fm = FileManager.default
+        let prior = root.appendingPathComponent("prior-reference.pack")
+        let workerPath = "worker/reference_fixture-worker"
+        let worker = prior.appendingPathComponent(workerPath)
+        try fm.createDirectory(at: worker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let original = Data("#!/bin/sh\nexit 0\n".utf8)
+        try original.write(to: worker)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: worker.path)
+        for value in try MGTModuleManifestContract.array(raw["appResources"], "appResources") {
+            let resource = try MGTModuleManifestContract.object(value, "appResource")
+            let from = source.appendingPathComponent(try MGTModuleManifestContract.string(resource["source"], "source"))
+            let to = prior.appendingPathComponent(try MGTModuleManifestContract.string(resource["destination"], "destination"))
+            try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: from, to: to)
+        }
+        _ = try BuildPackManifest.emit(manifestURL: declaration, packDirectory: prior,
+                                       workerRelativePath: workerPath, architectures: [])
+        let manifest = try Data(contentsOf: prior.appendingPathComponent(GamePackManifest.fileName))
+        let temporary = root.appendingPathComponent("publication-staging")
+        try fm.createDirectory(at: temporary, withIntermediateDirectories: true)
+        let staged = temporary.appendingPathComponent("pack")
+        try fm.copyItem(at: prior, to: staged)
+        let tampered = Data("invalid replacement".utf8)
+        try tampered.write(to: staged.appendingPathComponent(workerPath))
+        do {
+            _ = try BuildPackBuilder.installPackDirectory(from: staged, to: prior, tempRoot: temporary, id: "reference_fixture")
+            throw BuildVerify.Failure(description: "Published a damaged pack")
+        } catch GamePackValidationError.fileSizeMismatch(let path, _, _) {
+            try BuildVerify.check(path == workerPath, "Final validation rejected the wrong file.")
+        }
+        try BuildVerify.check(try Data(contentsOf: prior.appendingPathComponent(GamePackManifest.fileName)) == manifest,
+                              "Final validation failure changed the previous pack manifest.")
+        try BuildVerify.check(try Data(contentsOf: worker) == original, "Final validation failure changed the previous worker bytes.")
+        try BuildVerify.check(try Data(contentsOf: staged.appendingPathComponent(workerPath)) == tampered,
+                              "Rejected staged pack was lost instead of being rolled back.")
+        try BuildVerify.check(!fm.fileExists(atPath: root.appendingPathComponent(temporary.lastPathComponent + "-previous-pack").path),
+                              "Successful rollback left the only old package in temporary staging.")
+        _ = try GamePackValidator.validatePack(at: prior)
+        print("PASS invalid installed pack restores the previous verified pack")
+    }
+
     static func run() throws {
         try BuildVerify.check(try BuildVerify.entitlements(Data(" \n\t".utf8)) == NSDictionary(), "Blank codesign output is not empty entitlements")
         passed += 1; print("PASS blank codesign entitlement output")

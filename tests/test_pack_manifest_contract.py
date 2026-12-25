@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,13 @@ FORBIDDEN_TOP_LEVEL_KEYS = {
     "schemaVersion",
     "protocolVersion",
 }
+
+
+def native_resource_paths(raw: dict) -> list[str]:
+    paths = ["native/" + lib["filename"] for lib in raw.get("nativeLibraries", [])]
+    if raw.get("buildRequirements", {}).get("processTimeWarp"):
+        paths += ["native/libMGTTimeWarp.dylib", "native/LICENSE.fishhook"]
+    return paths
 
 
 class PackManifestContractTests(unittest.TestCase):
@@ -88,6 +96,16 @@ class PackManifestContractTests(unittest.TestCase):
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
 
+        # The portable integrity fixture does not execute native code. Still
+        # stage every library/license the real pack must carry, so its emitted
+        # manifest proves their presence regardless of the Host architecture.
+        for relative in native_resource_paths(raw):
+            path = pack_dir / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if relative == "native/LICENSE.fishhook":
+                shutil.copy2(ROOT / "Native/ProcessTimeWarp/vendor/fishhook/LICENSE", path)
+            else:
+                path.write_bytes(("inert native fixture: " + relative).encode())
         self.run_tool(
             "emit-pack-manifest",
             "--manifest",
@@ -133,8 +151,127 @@ class PackManifestContractTests(unittest.TestCase):
                         },
                         game_id,
                     )
+                native = set(native_resource_paths(json.loads((module_dir / "module.json").read_bytes())))
+                self.assertTrue(native.issubset(set(pack["resources"])), (game_id, native))
+                self.assertTrue(native.issubset({entry["path"] for entry in pack["files"]}), game_id)
                 raw_commands = json.loads((module_dir / "commands.json").read_text(encoding="utf-8"))
                 self.assertEqual(len(pack["commands"]), len(raw_commands), game_id)
+
+    def test_required_native_resources_cannot_disappear_from_pack(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-required-native-") as td:
+            root = Path(td)
+            for game_id, module in MODULE_DIRS.items():
+                declaration = module / "module.json"
+                required = native_resource_paths(json.loads(declaration.read_bytes()))
+                if not required:
+                    continue
+                pack = root / game_id
+                pack_json = self.stage_pack_tree(game_id, module, pack)
+                original = pack_json.read_bytes()
+                for relative in required:
+                    with self.subTest(game=game_id, mandatory=relative):
+                        path = pack / relative
+                        data = path.read_bytes()
+                        path.unlink()
+                        refused = self.run_tool("verify-pack", pack, check=False)
+                        self.assertNotEqual(refused.returncode, 0)
+                        self.assertIn(relative, refused.stderr)
+                        refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                                                "--worker", f"worker/{game_id}-worker", check=False)
+                        self.assertNotEqual(refused.returncode, 0)
+                        self.assertIn(relative, refused.stderr)
+                        self.assertEqual(pack_json.read_bytes(), original)
+                        path.write_bytes(data)
+                        self.run_tool("verify-pack", pack)
+
+    def test_build_pack_never_replaces_source_or_unrelated_content(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-pack-publication-") as td:
+            root = Path(td)
+            module = root / "source-parent/reference_fixture"
+            shutil.copytree(MODULE_DIRS["reference_fixture"], module)
+            manifest = module / "module.json"
+            original_manifest = manifest.read_bytes()
+            marker = root / "compiler-invoked"
+            compiler = root / "compiler"
+            compiler.write_text(
+                "#!/bin/sh\n"
+                f"printf called > {shlex.quote(str(marker))}\n"
+                'while [ "$#" -gt 0 ]; do\n'
+                '  if [ "$1" = "-o" ]; then shift; printf "#!/bin/sh\\nexit 0\\n# replacement\\n" > "$1"; chmod +x "$1"; exit 0; fi\n'
+                "  shift\ndone\nexit 1\n"
+            )
+            compiler.chmod(0o755)
+
+            def files(directory: Path) -> dict[str, bytes]:
+                return {p.relative_to(directory).as_posix(): p.read_bytes()
+                        for p in directory.rglob("*") if p.is_file()}
+
+            def build(output: Path, *args: str, check: bool = True, invokes_compiler: bool = False):
+                marker.unlink(missing_ok=True)
+                result = self.run_tool("build-pack", "--module-dir", module, "--output", output,
+                                       "--compiler", compiler, "--skip-sign", *args, check=check)
+                if not check:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertEqual(marker.exists(), invokes_compiler, result.stderr)
+                return result
+
+            unrelated = root / "unrelated"
+            unrelated.mkdir()
+            (unrelated / "keep.txt").write_text("this is not a pack")
+            (module.parent / "keep.txt").write_text("source sibling")
+            source_before, unrelated_before = files(module.parent), files(unrelated)
+            alias = root / "source-parent-alias"
+            alias.symlink_to(module.parent, target_is_directory=True)
+            for destination in (module, module.parent, alias / module.name, unrelated):
+                build(destination, check=False)
+                self.assertEqual(files(module.parent), source_before)
+                self.assertEqual(files(unrelated), unrelated_before)
+
+            output = root / "reference.pack"
+            self.stage_pack_tree("reference_fixture", module, output)
+            prior = files(output)
+            other_id, other_module = next((id_, path) for id_, path in MODULE_DIRS.items() if id_ != "reference_fixture")
+            wrong_pack = root / "other.pack"
+            self.stage_pack_tree(other_id, other_module, wrong_pack)
+            wrong_before = files(wrong_pack)
+            build(wrong_pack, check=False)
+            self.assertEqual(files(wrong_pack), wrong_before)
+
+            # External module declarations must follow the normal native source
+            # and output rules *before* invoking either compiler.
+            (module / "fixture.c").write_text("int fixture(void) { return 0; }\n")
+            (module.parent / "outside.c").write_text("int outside(void) { return 1; }\n")
+            for bad in (
+                {"source": "fixture.c", "filename": "../outside.dylib"},
+                {"source": "../outside.c", "filename": "libFixture.dylib"},
+                {"source": "fixture.c", "filename": "libFixture.dylib", "extraSources": ["../outside.c"]},
+            ):
+                raw = json.loads(original_manifest)
+                raw["nativeLibraries"] = [bad]
+                manifest.write_text(json.dumps(raw))
+                result = build(output, check=False)
+                self.assertRegex(result.stderr, r"Invalid native|native source")
+                self.assertEqual(files(output), prior)
+            manifest.write_bytes(original_manifest)
+
+            if sys.platform == "linux":
+                host = os.uname().machine.replace("aarch64", "arm64")
+                wrong_arch = "arm64" if host == "x86_64" else "x86_64"
+                result = build(output, "--arch", wrong_arch, check=False)
+                self.assertIn("current host architecture", result.stderr)
+                self.assertEqual(files(output), prior)
+
+            # A genuine same-ID verified pack can be replaced. Failure during
+            # a subsequent compiler invocation must keep every previous byte.
+            build(output)
+            self.assertTrue(marker.exists())
+            replacement = files(output)
+            self.assertNotEqual(replacement["worker/reference_fixture-worker"], prior["worker/reference_fixture-worker"])
+            self.run_tool("verify-pack", output)
+            compiler.write_text(f"#!/bin/sh\nprintf called > {shlex.quote(str(marker))}\nexit 23\n")
+            build(output, check=False, invokes_compiler=True)
+            self.assertEqual(files(output), replacement)
+            self.run_tool("verify-pack", output)
 
     def test_verify_pack_refusals(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-verify-refuse-") as td:

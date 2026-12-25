@@ -9,6 +9,7 @@
   "Modules/deadcells/tests/test_deadcells_live_lifecycle_macos.py": 76,
   "tests/test_development_worker_macos.py": 63,
   "tests/test_mailbox_rendezvous_macos.py": 28,
+  "tests/test_pack_root_resolution_macos.py": 27,
   "Modules/hades2/tests/test_hades2_worker_save_selection.py": 25,
   "tests/test_core_host_lifecycle_macos.py": 25,
   "tests/test_reference_fixture_session_integration.py": 25,

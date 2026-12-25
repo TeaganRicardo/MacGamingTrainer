@@ -96,6 +96,12 @@ enum BuildPackManifest {
             let destination = try MGTModuleManifestContract.relative(entry["destination"], "appResources.destination")
             resourceDestinations.insert(destination)
         }
+        let requirements = try MGTModuleManifestContract.object(raw["buildRequirements"] ?? [:], "buildRequirements")
+        let timeWarp = try MGTModuleManifestContract.bool(requirements["processTimeWarp"], false, "processTimeWarp")
+        let nativeLibraries = try MGTBuildManifest.normalizedNativeLibraries(raw, module: manifestURL.deletingLastPathComponent())
+        let nativeDestinations = MGTBuildManifest.nativeResourceDestinations(nativeLibraries, processTimeWarp: timeWarp)
+        try MGTBuildManifest.validateDestinations(Array(resourceDestinations) + nativeDestinations)
+        resourceDestinations.formUnion(nativeDestinations)
         let resources = resourceDestinations.sorted()
 
         let saveManagement: GamePackManifest.SaveManagement?
