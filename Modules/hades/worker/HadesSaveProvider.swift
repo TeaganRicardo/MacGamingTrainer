@@ -53,7 +53,7 @@ struct HadesSaveProvider: SaveProvider {
               let slot = try? activeSlot(active) else {
             return ["defaultName": NSNull(), "nameDetails": [String]()]
         }
-        let timestamp = createdAt.prefix(16).replacingOccurrences(of: "T", with: " ")
+        let timestamp = saveDisplayTimestamp(createdAt)
         func label(_ name: String) -> [String: Any] {
             ["name": "\(timestamp) · \(name)", "details": [name]]
         }

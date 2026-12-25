@@ -151,7 +151,7 @@ extension CoreSaveService {
         let now = Date()
         let created = saveTime(now)
         let id = "snap-" + saveTime(now, format: "yyyyMMdd-HHmmss") + "-" + String(saveNonce().prefix(8))
-        let stamp = created.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: ":", with: "-")
+        let stamp = SaveSnapshot.displayTimestamp(for: created)
         var label = stamp, warning = "", details = [String](), localized = SaveObject()
         do {
             if let names = try provider.describeSnapshot(files: current, createdAt: created) {

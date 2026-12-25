@@ -51,7 +51,7 @@ struct Hades2SaveProvider: SaveProvider {
         guard let slot = Self.activeFile(files), let header = try? Hades2SaveHeader(slot.data()) else {
             return ["defaultName": NSNull(), "nameDetails": [String]()]
         }
-        let time = createdAt.prefix(16).replacingOccurrences(of: "T", with: " ")
+        let time = saveDisplayTimestamp(createdAt)
         func label(_ language: String) -> [String: Any] {
             let official = locationName(header.location, language)
             let fallback = header.mapName.isEmpty ? header.location : header.mapName

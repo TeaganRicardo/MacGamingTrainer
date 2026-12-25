@@ -46,6 +46,10 @@ struct SaveSnapshot {
         return try? count(root)
     }
 
+    static func displayTimestamp(for createdAt: String) -> String {
+        saveDisplayTimestamp(createdAt)
+    }
+
     static func displayName(_ value: Any?) throws -> String {
         guard let clean = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               (1...96).contains(clean.unicodeScalars.count), !clean.contains("/"), !clean.contains("\\"),
