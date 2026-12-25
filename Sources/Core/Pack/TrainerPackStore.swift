@@ -39,6 +39,7 @@ package struct TrainerPackStore: Sendable {
         let item: String
         let directory: URL
         var name: String { manifest.packVersion + "-" + fingerprint }
+        var holdsGameCode: Bool { !manifest.capabilities.residentResources.isEmpty }
     }
 
     package struct Item: Sendable {
@@ -92,8 +93,12 @@ package struct TrainerPackStore: Sendable {
         let incoming = directory.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
         defer { try? files.removeItem(at: incoming) }
         try copyVerified(offered, to: incoming)
-        let previous = items().filter { (try? $0.result.get())?.manifest.id == offered.manifest.id }.map(\.name)
-        let name = previous.first ?? offered.manifest.id + "." + Self.itemExtension
+        // The player may have renamed items, so a name does not say which game it holds.
+        let owners = Dictionary(uniqueKeysWithValues: items().map { ($0.name, (try? $0.result.get())?.manifest.id) })
+        let id = offered.manifest.id
+        let name = owners.filter { $0.value == id }.keys.min() ?? (1...).lazy
+            .map { ($0 == 1 ? id : "\(id)-\($0)") + "." + Self.itemExtension }
+            .first { owners[$0].flatMap { $0 } == nil }!
         let destination = directory.appendingPathComponent(name, isDirectory: true)
         // The player dropped the installed item onto its own App.
         guard destination.resolvingSymlinksInPath() != source.resolvingSymlinksInPath() else { return }

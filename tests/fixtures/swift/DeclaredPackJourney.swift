@@ -39,7 +39,7 @@ struct DeclaredPackJourney {
         // Damaged files, the same game twice, and a different game that claims the same text keys.
         guard log.contains(where: { $0.hasPrefix("Game pack damaged refused:") && $0.contains("workbench.json") }),
               library.rows.contains(where: { $0.id == "second-copy" && $0.status == .refused(.init(key: "host.modules.refused.otherCopy")) }),
-              log.contains("Game pack same-keys refused: other_pack 1.0.0, presentationPrefix.") else {
+              log.contains("Game pack same-keys refused: second_pack 1.0.0, presentationPrefix.") else {
             fail("Unusable packs were not explained: \(log)")
         }
         guard let context = application.context(id: "reference_pack")?.typed(as: TrainerPackGame.self) else { fail("No pack context") }

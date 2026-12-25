@@ -41,7 +41,8 @@ package final class TrainerPackLibrary: ObservableObject {
     private var active: [String: TrainerPackStore.Version] = [:]
     /// Versions that did not start, by fingerprint. The same content is not tried again.
     private var failed: [String: TrainerTextToken] = [:]
-    private var trial: (id: String, previous: TrainerPackStore.Version, deadline: Date)?
+    /// New versions that have not greeted the Host yet, with the version to return to.
+    private var trials: [String: (previous: TrainerPackStore.Version, deadline: Date)] = [:]
     private var changing = false
     private var scanning = false
     private var scanAgain = false
@@ -65,7 +66,7 @@ package final class TrainerPackLibrary: ObservableObject {
         openAtLaunch()
         reconcile()
         changes = application.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
-            guard let self, self.trial != nil || self.rows.contains(where: { $0.status.isPending }) else { return }
+            guard let self, !self.trials.isEmpty || self.rows.contains(where: { $0.status.isPending }) else { return }
             self.reconcile()
         }
         try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
@@ -92,7 +93,11 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     package func remove(_ row: Row) {
-        let names = items.filter { $0.name == row.id || row.gameID != nil && $0.candidate?.manifest.id == row.gameID }.map(\.name)
+        let names = items.filter { item in
+            guard let id = row.gameID else { return item.name == row.id }
+            // A damaged item of a running game no longer says which game it is.
+            return item.candidate?.manifest.id == id || item.name == active[id]?.item
+        }.map(\.name)
         do {
             for name in names { try store.removeItem(name) }
             notice = nil
@@ -127,24 +132,26 @@ package final class TrainerPackLibrary: ObservableObject {
             offered.max { first, second in
                 let order = first.manifest.packVersion.compare(second.manifest.packVersion, options: .numeric)
                 if order != .orderedSame { return order == .orderedAscending }
-                return second.fingerprint == active[second.manifest.id]?.fingerprint
+                let current = active[first.manifest.id]
+                func rank(_ offer: TrainerPackStore.Candidate) -> Int {
+                    offer.fingerprint != current?.fingerprint ? 0 : offer.item != current?.item ? 1 : 2
+                }
+                return rank(first) < rank(second)
             }
         }
     }
 
     // MARK: Changes
 
-    /// Before any game is open. A game that was left running can still hold the
-    /// code of the version that was in use, and an item can be half copied.
+    /// Open the version that worked last, then let `reconcile` update it like at
+    /// any other time: a new version has not proved itself yet, a game left
+    /// running can still hold the old code, and an item can be half copied.
     private func openAtLaunch() {
         let candidates = candidates
         for id in store.lastActiveIDs() where application.context(id: id) == nil {
             guard let last = store.lastActive(id: id) else { continue }
-            if let next = candidates[id] {
-                guard next.fingerprint != last.fingerprint, last.manifest.changesResidentCode(to: next.manifest),
-                      TrainerTargetProcessMonitor(last.manifest).isRunning else { continue }
-                open(last)
-            } else if items.contains(where: { $0.name == last.item }) {
+            if candidates[id] != nil || items.contains(where: { $0.name == last.item })
+                || last.holdsGameCode && TrainerTargetProcessMonitor(last.manifest).isRunning {
                 open(last)
             } else {
                 store.discardCopies(id: id)
@@ -153,16 +160,17 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     private func reconcile() {
-        settleTrial()
-        guard !changing, trial == nil, !application.terminationRequested else { publish(); return }
+        settleTrials()
+        guard !changing, !application.terminationRequested else { publish(); return }
         let candidates = candidates
-        for id in Set(active.keys).union(candidates.keys).sorted() {
+        for id in Set(active.keys).union(candidates.keys).sorted() where trials[id] == nil {
             guard let current = active[id] else {
                 if let next = candidates[id], failed[next.fingerprint] == nil { install(next) }
                 continue
             }
             if let next = candidates[id] {
-                guard next.fingerprint != current.fingerprint, failed[next.fingerprint] == nil,
+                if next.fingerprint == current.fingerprint { follow(next, renamedFrom: current); continue }
+                guard failed[next.fingerprint] == nil,
                       hold(id, current, next) == nil else { continue }
                 replace(id, current, with: next)
             } else if !items.contains(where: { $0.name == current.item }) {
@@ -177,8 +185,27 @@ package final class TrainerPackLibrary: ObservableObject {
     /// Why this game cannot change now. Another game never appears here.
     private func hold(_ id: String, _ current: TrainerPackStore.Version, _ next: TrainerPackStore.Candidate?) -> TrainerGameHold? {
         if let hold = application.hold(on: id) { return hold }
-        if let next, current.manifest.changesResidentCode(to: next.manifest), application.targetIsRunning(id) { return .gameRunning }
-        return nil
+        // Removing counts too: the next version would meet the same game process.
+        let changesGameCode = next.map { current.manifest.changesResidentCode(to: $0.manifest) } ?? current.holdsGameCode
+        return changesGameCode && application.targetIsRunning(id) ? .gameRunning : nil
+    }
+
+    /// The player renamed the item. Its content is already in use.
+    private func follow(_ item: TrainerPackStore.Candidate, renamedFrom current: TrainerPackStore.Version) {
+        guard item.item != current.item else { return }
+        let renamed = TrainerPackStore.Version(manifest: current.manifest, fingerprint: current.fingerprint,
+                                               item: item.item, directory: current.directory)
+        active[current.manifest.id] = renamed
+        do { try store.recordActive(renamed) } catch { log("Game pack \(item.item): \(error)") }
+    }
+
+    private func recheckSoon() {
+        guard !recheck else { return }
+        recheck = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.recheck = false
+            self?.reconcile()
+        }
     }
 
     private func install(_ candidate: TrainerPackStore.Candidate) {
@@ -191,6 +218,8 @@ package final class TrainerPackLibrary: ObservableObject {
         do {
             let pack = try TrainerGamePack(verifying: version.directory, name: version.name)
             if let refusal = application.addGame(TrainerModuleVersion(pack)) {
+                // The player may still cancel a quit; that says nothing about the pack.
+                if refusal == .quitting || refusal == .anotherChangeRunning { recheckSoon(); return }
                 failed[version.fingerprint] = refusal.token
                 log("Game pack \(version.item) refused: \(id) \(version.manifest.packVersion), \(refusal).")
                 return
@@ -210,13 +239,14 @@ package final class TrainerPackLibrary: ObservableObject {
             application.replaceGame(with: TrainerModuleVersion(pack)) { [self] refusal in
                 changing = false
                 guard refusal == nil else {
+                    if refusal == .presentationPrefix { failed[candidate.fingerprint] = refusal!.token }
                     log("Game pack \(id) update waits: \(refusal!).")
                     return
                 }
                 active[id] = next
                 log("Game pack \(id) updated from \(current.name) to \(next.name).")
                 // The previous copy stays until the new Worker has greeted the Host.
-                trial = (id, current, Date().addingTimeInterval(trialSeconds))
+                trials[id] = (current, Date().addingTimeInterval(trialSeconds))
                 application.context(id: id)?.startBackendIfNeeded()
                 DispatchQueue.main.asyncAfter(deadline: .now() + trialSeconds + 0.1) { [weak self] in self?.reconcile() }
                 DispatchQueue.main.async { [weak self] in self?.reconcile() }
@@ -224,27 +254,31 @@ package final class TrainerPackLibrary: ObservableObject {
         } catch { fail(candidate.fingerprint, candidate.item, error) }
     }
 
-    private func settleTrial() {
-        guard !changing, let trial, let next = active[trial.id], let context = application.context(id: trial.id) else { return }
-        let status = context.backendStatus
-        if status.backendProtocolVersion != nil, status.protocolCompatible {
-            self.trial = nil
-            do { try store.recordActive(next) } catch { log("Game pack \(trial.id): \(error)") }
-            store.discardCopies(id: trial.id, keeping: next)
-        } else if status.isStartFailure || !status.protocolCompatible || Date() >= trial.deadline {
-            guard application.hold(on: trial.id) == nil,
-                  let pack = try? TrainerGamePack(verifying: trial.previous.directory, name: trial.previous.name) else { return }
-            self.trial = nil
-            failed[next.fingerprint] = TrainerTextToken(key: "host.modules.refused.notStarted", arguments: [next.manifest.packVersion])
-            log("Game pack \(trial.id) \(next.name) did not start: \(status.errorCode ?? "no greeting"). Returning to \(trial.previous.name).")
-            changing = true
-            application.replaceGame(with: TrainerModuleVersion(pack)) { [self] refusal in
-                changing = false
-                if refusal == nil {
-                    active[trial.id] = trial.previous
-                    store.discardCopies(id: trial.id, keeping: trial.previous)
+    private func settleTrials() {
+        for (id, trial) in trials.sorted(by: { $0.key < $1.key }) where !changing {
+            guard let next = active[id], let status = application.context(id: id)?.backendStatus else { trials[id] = nil; continue }
+            if status.backendProtocolVersion != nil, status.protocolCompatible {
+                trials[id] = nil
+                do { try store.recordActive(next) } catch { log("Game pack \(id): \(error)") }
+                store.discardCopies(id: id, keeping: next)
+            } else if status.isStartFailure || !status.protocolCompatible || Date() >= trial.deadline {
+                guard application.hold(on: id) == nil else { continue }
+                trials[id] = nil
+                failed[next.fingerprint] = TrainerTextToken(key: "host.modules.refused.notStarted", arguments: [next.manifest.packVersion])
+                guard let pack = try? TrainerGamePack(verifying: trial.previous.directory, name: trial.previous.name) else {
+                    log("Game pack \(id) \(next.name) did not start, and \(trial.previous.name) is no longer intact.")
+                    continue
                 }
-                DispatchQueue.main.async { [weak self] in self?.reconcile() }
+                log("Game pack \(id) \(next.name) did not start: \(status.errorCode ?? "no greeting"). Returning to \(trial.previous.name).")
+                changing = true
+                application.replaceGame(with: TrainerModuleVersion(pack)) { [self] refusal in
+                    changing = false
+                    if refusal == nil {
+                        active[id] = trial.previous
+                        store.discardCopies(id: id, keeping: trial.previous)
+                    }
+                    DispatchQueue.main.async { [weak self] in self?.reconcile() }
+                }
             }
         }
     }
@@ -309,13 +343,7 @@ package final class TrainerPackLibrary: ObservableObject {
         }
         if rows != next { rows = next }
         // Nothing announces the end of an edit.
-        if next.contains(where: { $0.status.hold == .editing }), !recheck {
-            recheck = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                self?.recheck = false
-                self?.reconcile()
-            }
-        }
+        if next.contains(where: { $0.status.hold == .editing }) { recheckSoon() }
     }
 }
 

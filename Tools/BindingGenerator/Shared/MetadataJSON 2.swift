@@ -1,1 +1,0 @@
-../../BuildSupport/MetadataJSON.swift

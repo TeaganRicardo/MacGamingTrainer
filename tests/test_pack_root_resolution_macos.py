@@ -320,11 +320,11 @@ class PackRootResolutionTests(unittest.TestCase):
 
             source = ROOT / "ContractFixtures/reference_pack"
             build(source, pack)
-            other = tmp / "other_pack"
+            other = tmp / "second_pack"
             shutil.copytree(source, other)
             for file in [path for path in other.rglob("*") if path.is_file()]:
-                file.write_text(file.read_text(encoding="utf-8").replace("reference_pack", "other_pack"), encoding="utf-8")
-                file.rename(file.with_name(file.name.replace("reference_pack", "other_pack")))
+                file.write_text(file.read_text(encoding="utf-8").replace("reference_pack", "second_pack"), encoding="utf-8")
+                file.rename(file.with_name(file.name.replace("reference_pack", "second_pack")))
             build(other, modules / "same-keys")
             shutil.copytree(pack, modules / "second-copy")
             shutil.copytree(pack, modules / "damaged")

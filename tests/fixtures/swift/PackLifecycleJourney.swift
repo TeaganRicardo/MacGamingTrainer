@@ -99,6 +99,22 @@ struct PackLifecycleJourney {
                 && gifts() == .integer(0)
         }
 
+        // The same broken item is still in the folder after a restart. The version that worked opens first.
+        func restart() {
+            var approved: Bool?
+            application.prepareForTermination { approved = $0 }
+            wait("quit") { approved == true }
+            (application, library) = open()
+        }
+        let before = log.count
+        restart()
+        guard log[before...].first(where: { $0.contains(" reference_pack ") })?.hasSuffix("opened: reference_pack 2.0.0.") == true else {
+            fail("A version that never started replaced the working one: \(log[before...])")
+        }
+        wait("the second rollback", seconds: 25) {
+            version() == "2.0.0" && status() == .refused(TrainerTextToken(key: "host.modules.refused.notStarted", arguments: ["3.0.0"]))
+        }
+
         // Changed in-game code waits for the game to exit, also across a restart of the App.
         let process = Process()
         process.executableURL = URL(fileURLWithPath: game)
@@ -110,10 +126,12 @@ struct PackLifecycleJourney {
         wait("the game") { application.targetIsRunning("reference_pack") }
         library.install([pack("resident")])
         wait("the game holds the update") { status() == .updating(version: "4.0.0", hold: .gameRunning) }
-        var approved: Bool?
-        application.prepareForTermination { approved = $0 }
-        wait("quit") { approved == true }
-        (application, library) = open()
+        // Removing the pack first is no way around that.
+        library.remove(library.rows.first { $0.id == "reference_pack" }!)
+        wait("the held removal") { status() == .removing(hold: .gameRunning) && version() == "2.0.0" }
+        library.install([pack("resident")])
+        wait("the update after the removal") { status() == .updating(version: "4.0.0", hold: .gameRunning) }
+        restart()
         wait("the pinned version after a restart") { version() == "2.0.0" && status() == .updating(version: "4.0.0", hold: .gameRunning) }
         process.terminate()
         process.waitUntilExit()
@@ -131,7 +149,7 @@ struct PackLifecycleJourney {
         library.install([pack("v1")])
         wait("the reinstalled pack") { version() == "1.0.0" && status() == .installed }
 
-        approved = nil
+        var approved: Bool?
         application.prepareForTermination { approved = $0 }
         wait("the last quit") { approved == true }
         print("pack_lifecycle_journey_ok")
