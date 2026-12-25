@@ -83,6 +83,8 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     private var connectionPolicy = TrainerConnectionPolicy()
     private var subscriptions: Set<AnyCancellable> = []
     private var lastKnownTargetProcessIdentifier: pid_t?
+    /// The restart lock began before any game process was seen, so it names none.
+    private var lockedBeforeTarget = false
     private var previousBackendAvailable: Bool
     private var previousConnected: Bool
     private var terminationRequested = false
@@ -148,6 +150,9 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         }.store(in: &subscriptions)
         if model is any Observation.Observable { trackHostState() }
         let statusObserver = session.observeStatus { [weak self] previous, current in
+            if let self, current.requiresTargetRestart, !previous.requiresTargetRestart {
+                self.lockedBeforeTarget = self.lastKnownTargetProcessIdentifier == nil
+            }
             if previous.backendProtocolVersion == nil, current.backendProtocolVersion != nil,
                current.backendAvailable, current.protocolCompatible {
                 self?.connectionPolicy.backendBecameReady()
@@ -535,6 +540,11 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         let pidChanged = previous.processIdentifier != observed.processIdentifier
         let replacement = lastKnownTargetProcessIdentifier != nil && observed.processIdentifier != nil &&
             lastKnownTargetProcessIdentifier != observed.processIdentifier
+        // macOS can list a game seconds before it reports the launch. That late report is about
+        // the process already known here, so it proves no restart, unless the lock is older.
+        let alreadyKnown = observed.processIdentifier != nil &&
+            lastKnownTargetProcessIdentifier == observed.processIdentifier &&
+            !(lockedBeforeTarget && backendStatus.requiresTargetRestart)
         if let pid = observed.processIdentifier { lastKnownTargetProcessIdentifier = pid }
         if previous.isRunning && observed.isRunning && pidChanged && !launched {
             connectionPolicy.targetStateChanged(running: false, allowAutomaticConnect: false)
@@ -545,7 +555,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         )
         if model.connected { connectionPolicy.retainTargetExitRefresh() }
         notifyTargetLifetime(observed)
-        if launched || replacement {
+        if replacement || (launched && !alreadyKnown) {
             session.targetLifetimeChanged()
         } else {
             session.invalidateTargetObservation()
@@ -614,10 +624,9 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     }
 
     private var hasSettingsToResetOnQuit: Bool {
-        let dataDirectory = TrainerLogSink.moduleLogDirectory(gameID: services.descriptor.id)
-            .deletingLastPathComponent()
+        let root = BackendDataLayout.root()
         return Module.quitResetSettingsPaths.contains {
-            FileManager.default.fileExists(atPath: dataDirectory.appendingPathComponent($0).path)
+            FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path)
         }
     }
 

@@ -6,6 +6,33 @@ import Darwin
 import Glibc
 #endif
 
+/// Where a game's data is, and the one file in it that the Host looks for before a
+/// worker runs. The Host and every worker compile this, so it belongs to the Host
+/// protocol: changing it needs a new `hostProtocolVersion`.
+enum BackendDataLayout {
+    /// The worker inherits the Host's HOME, so both find the same folder.
+    static var home: URL {
+        ProcessInfo.processInfo.environment["HOME"]
+            .flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
+            ?? FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    static func root(home: URL = home) -> URL {
+        home.appendingPathComponent("Library/Application Support/MacGamingTrainer", isDirectory: true)
+    }
+
+    static func directory(gameID: String, home: URL = home) -> URL {
+        root(home: home).appendingPathComponent(gameID, isDirectory: true)
+    }
+
+    static func saves(in dataDirectory: URL) -> URL { dataDirectory.appendingPathComponent("saves", isDirectory: true) }
+
+    /// A restore that waits until the game has exited.
+    static func stagedRestore(in dataDirectory: URL) -> URL {
+        saves(in: dataDirectory).appendingPathComponent("staged-restore.json")
+    }
+}
+
 struct BackendProtocolExpectation {
     let gameID: String
     let hostProtocolVersion: Int
