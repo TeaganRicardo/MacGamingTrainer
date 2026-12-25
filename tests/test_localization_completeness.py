@@ -92,27 +92,6 @@ def player_source_paths(project: Path):
                 yield path
 
 
-# Verify the helper excludes module tests while scanning shipped worker code.
-def module_source_paths(project: Path):
-    for root_name in ("Sources", "Modules", "ContractFixtures"):
-        for path in sorted((project / root_name).rglob("*")):
-            if path.suffix not in (".swift", ".py", ".lua") or not path.is_file():
-                continue
-            if root_name == "Modules" and path.relative_to(project / root_name).parts[1:2] == ("tests",):
-                continue
-            yield path
-
-
-with tempfile.TemporaryDirectory(prefix="mgt-localization-scan-") as temporary:
-    project = Path(temporary)
-    direct = project / "Modules/shared.py"
-    module_code = project / "Modules/example/worker/ExampleWorker.swift"
-    module_test = project / "Modules/example/tests/test_adapter.py"
-    for fixture in (direct, module_code, module_test):
-        fixture.parent.mkdir(parents=True, exist_ok=True)
-        fixture.write_text("# fixture\n", encoding="utf-8")
-    assert set(module_source_paths(project)) == {direct, module_code}
-
 # An absent backend maps to the module root for packaging, but must not make
 # test strings and undeclared data part of the localization contract.
 with tempfile.TemporaryDirectory(prefix="mgt-localization-roots-") as temporary:
@@ -167,9 +146,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-localization-roots-") as temporary:
             finally:
                 probe.unlink()
         require_missing(declared, "referenceFixture.luaMissing", 'return "{key}"')
-        (module / "legacy").mkdir()
-        (module / "legacy/adapter.py").write_text('KEY = "referenceFixture.retiredAdapter"', encoding="utf-8")
-        scan()
 
 
 # 3. Every localization key used by the Swift Host, workers and Reference resolves.

@@ -202,7 +202,7 @@ def check_scenarios(root: Path) -> None:
 
     # Each kind of module-owned test resource stays isolated to that single module.
     for owner, lanes, reason in (("alpha", "", ALPHA_TESTS), ("beta", "beta", BETA_TESTS)):
-        for resource in ("fixtures/sample.json", "sample_helper.py", "sample_journey_budgets.py", "swiftpm-test-contracts.json"):
+        for resource in ("fixtures/sample.json", "sample_helper.py", "sample_journey_budgets.py", "SwiftPM/Package.swift"):
             write(f"Modules/{owner}/tests/{resource}", "{}\n")
             current = commit()
             expect(previous, owner, lanes, "", reason)
@@ -559,6 +559,42 @@ def check_linux_only_test_scoping(root: Path) -> None:
     write(ALPHA, "assert 6 == 6\n")
     commit()
     expect(pkg_base, "alpha", "alpha", "alpha", "isolated scopes (alpha); build inputs only in alpha")
+
+
+def check_declared_module_scopes(root: Path) -> None:
+    """Scope both configured and independently declared modules, including new ones."""
+    _, write, commit = fixture_repository(root)
+    for name in ("test_platform.sh", "test_platform.swift", "test_platform_weights.json"):
+        write(f"Tools/{name}", (REPO / "Tools" / name).read_text())
+    discovery = root / "Tools/test_platform.sh"
+
+    def expect(base, scope):
+        for mode in ("--plan", "--macos-plan"):
+            plan = planned(root, base, mode, event="pull_request", discovery=discovery)
+            assert plan["run"] and plan["scopes"] == [scope], plan
+            assert plan["macos_jobs"] == [{"name": scope, "scopes": [scope]}], plan
+
+    write("app.json", '{"modules":["product"]}')
+    write("Modules/product/module.json", '{"id":"product","appResources":[]}')
+    write("Modules/product/tests/test_product_model.py", MAC)
+    write("tests/test_core_model.py", MAC)
+    before = commit()
+    write("Modules/product/frontend/Layout.swift", "let layoutScale = 1.25")
+    current = commit()
+    expect(before, "product")
+
+    write("Modules/unbundled/module.json", '{"id":"unbundled","appResources":[]}')
+    write("Modules/unbundled/commands.json", "[]")
+    write("Modules/unbundled/tests/test_unbundled_model.py", MAC)
+    commit()
+    expect(current, "unbundled")
+    write("Modules/unbundled/commands.json", "[{}]")
+    fixed = commit()
+    expect(current, "unbundled")
+
+    write("tests/test_core_model.py", MAC + "# changed Core fixture")
+    commit()
+    expect(fixed, "core")
 
 
 def check_shared_inputs(root: Path) -> None:
@@ -978,6 +1014,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-ci-portable-") as temporary:
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-scope-") as temporary:
     check_scenarios(Path(temporary))
+
+with tempfile.TemporaryDirectory(prefix="mgt-ci-declared-module-") as temporary:
+    check_declared_module_scopes(Path(temporary))
 
 with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
     check_discovery(Path(temporary))

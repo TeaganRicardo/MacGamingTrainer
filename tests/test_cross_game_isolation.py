@@ -18,7 +18,6 @@ from module_contract_helpers import (  # noqa: E402
     check_module_fixture_preference_isolation,
     check_module_test_isolation,
     check_single_module_production_isolation,
-    check_single_module_python_imports,
     check_single_module_storage_keys,
     discover_isolation_specs,
     git_tracked_paths,
@@ -45,22 +44,17 @@ def _non_comment_python_text(path: Path) -> str:
 
 
 def check_python_import_boundaries(root: Path) -> list[str]:
-    """Verify Core imports no `games.*` and each game imports no other game (derived from manifests)."""
+    """Verify shared host tools do not import game-specific code."""
     tracked = git_tracked_paths(root)
     specs = discover_isolation_specs(root, verify_app_modules=True)
     all_ids = {spec[0] for spec in specs}
-    backend_root = root / "Backend"
     errors: list[str] = []
 
-    shared_py = (
-        iter_isolated_python_files(backend_root / "core", root, tracked)
-        + iter_isolated_python_files(backend_root / "debugger", root, tracked)
-        + iter_isolated_python_files(root / "Tools", root, tracked)
-    )
+    shared_py = iter_isolated_python_files(root / "Tools", root, tracked)
 
     for path in shared_py:
         rel = path.relative_to(root).as_posix()
-        imports = resolved_python_imports(path, backend_root)
+        imports = resolved_python_imports(path, None)
         for target in sorted(imports):
             pkg = target_matches_any_games_pkg(target)
             if pkg is not None or any(target_matches_game(target, gid) for gid in all_ids):
@@ -70,18 +64,6 @@ def check_python_import_boundaries(root: Path) -> list[str]:
             if lit_gid in all_ids:
                 errors.append(f"{rel}: shared Python references game module string {literal!r}")
 
-    for spec in specs:
-        errors.extend(check_single_module_python_imports(root, spec[0], specs=specs, tracked=tracked))
-    return errors
-
-
-def check_module_storage_keys(root: Path) -> list[str]:
-    """Enforce TrainerShortcutStorage moduleID ownership and Python context.data_dir isolation."""
-    tracked = git_tracked_paths(root)
-    specs = discover_isolation_specs(root, verify_app_modules=True)
-    errors: list[str] = []
-    for spec in specs:
-        errors.extend(check_single_module_storage_keys(root, spec[0], specs=specs, tracked=tracked))
     return errors
 
 
@@ -131,13 +113,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-swift-sources-") as tmp_gen:
         for src in compiled[SWIFT_APP_MODULE]
     )
 
-# 2. Python imports and storage keys stay inside their own game.
+# 2. Shared tools and the non-shipping fixture stay isolated. Each real
+# module's scoped contract independently checks its imports, data and tests.
 assert not check_python_import_boundaries(ROOT), check_python_import_boundaries(ROOT)
-assert not check_module_storage_keys(ROOT), check_module_storage_keys(ROOT)
+assert not check_single_module_production_isolation(ROOT, "reference_fixture")
 
 
 def check_test_isolation(root: Path) -> list[str]:
-    """Verify Core tests in `tests/` reference no real module and module tests reference no sibling module."""
+    """Verify Core tests in `tests/` reference no real module."""
     tracked = git_tracked_paths(root)
     manifests = discover_module_manifests(root)
     errors: list[str] = []
@@ -165,8 +148,6 @@ def check_test_isolation(root: Path) -> list[str]:
             if re.search(rf"\b{re.escape(game_id)}\b", non_comment, flags=re.IGNORECASE):
                 errors.append(f"{rel}: Core test references game identifier {game_id}")
 
-    for game_id, _ in module_tokens:
-        errors.extend(check_module_test_isolation(root, game_id))
     return errors
 
 
@@ -193,15 +174,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-storage-syntax-") as temporary:
         "// @AppStorage is mentioned in a comment",
     ):
         swift.write_text(source)
-        assert check_module_storage_keys(fixture) == [], source
+        assert check_single_module_storage_keys(fixture, "alpha") == [], source
         assert check_single_module_production_isolation(fixture, "alpha") == [], source
     swift.write_text('@AppStorage("alpha.fixture") var fixture = false')
-    errors = check_module_storage_keys(fixture)
+    errors = check_single_module_storage_keys(fixture, "alpha")
     single_errors = check_single_module_production_isolation(fixture, "alpha")
     assert len(errors) == 1 and "must not use @AppStorage directly" in errors[0], errors
     assert single_errors == errors, (single_errors, errors)
 
-assert not (ROOT / "Backend/games/reference_fixture").exists()
 assert not (ROOT / "Modules/reference_fixture").exists()
 
 with tempfile.TemporaryDirectory(prefix="mgt-single-module-isolation-") as temporary:
@@ -265,19 +245,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-preferences-") as temporary
         "let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())\n"
     )
 
-    def check_preferences(**arguments):
+    def check_preferences():
         check_module_fixture_preference_isolation(
             "alpha", model_file=driver.name, model_ctor="FixtureModel", defaults_label="defaults",
-            root=fixture, **arguments,
+            root=fixture, harness_file=harness.name,
         )
 
-    # Preserve the original embedded-source contract and enforce both halves
-    # after Swift moves into its own file.
-    driver.write_text(isolated_home + repr(isolated_preferences))
-    check_preferences()
     driver.write_text(isolated_home)
     harness.write_text(isolated_preferences)
-    check_preferences(harness_file=harness.name)
+    check_preferences()
     for source, home, message in (
         (isolated_preferences.replace("FixtureModel(defaults: InMemoryDefaults())", "FixtureModel(defaults: .standard)"),
          isolated_home, "must use in-memory defaults"),
@@ -289,7 +265,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-fixture-preferences-") as temporary
         harness.write_text(source)
         driver.write_text(home)
         try:
-            check_preferences(harness_file=harness.name)
+            check_preferences()
         except AssertionError as error:
             assert message in str(error), str(error)
         else:
