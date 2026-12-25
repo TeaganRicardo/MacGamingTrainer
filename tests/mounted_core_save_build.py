@@ -3,19 +3,14 @@
 from __future__ import annotations
 
 import fcntl
-import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 from collections.abc import Mapping
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Tools"))
-from build_inputs import source_tree_entries  # noqa: E402
-
 
 MOUNTED_SAVE_PRODUCTS = {
     "tests/test_core_generic_save_editor_macos.py": "MountedGenericSaveEditor",
@@ -25,17 +20,13 @@ MOUNTED_SAVE_PRODUCTS = {
 
 
 def _build_products(outputs: Mapping[str, Path]) -> None:
-    core = ROOT / "Sources/Core"
-    sources = [path.relative_to(core).as_posix() for path in source_tree_entries(ROOT, core) if path.suffix == ".swift"]
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
-    env = dict(os.environ, SDKROOT=sdk, MGT_SWIFTPM_MODULES=":test-mounted-core-save",
-               MGT_SWIFTPM_SOURCES=json.dumps({"Sources/Core": sources}))
-    # Keep the original indexed graph and SDK. Publishing is serialized with
-    # other mounted probes using this same checkout-wide build directory.
+    env = dict(os.environ, SDKROOT=sdk)
+    package = ROOT / "tests/fixtures/swift_mounted_save"
     scratch = ROOT / ".build" / "mounted-core-save"
     scratch.mkdir(parents=True, exist_ok=True)
-    options = ["xcrun", "swift", "build", "--package-path", str(ROOT), "--scratch-path", str(scratch),
-               "--manifest-cache", "none", "--configuration", "debug", "--sdk", sdk]
+    options = ["xcrun", "swift", "build", "--package-path", str(package), "--scratch-path", str(scratch),
+               "--configuration", "debug", "--sdk", sdk]
     selection = ["--product", next(iter(outputs))] if len(outputs) == 1 else []
     with (scratch / ".fixture-build.lock").open("a") as lease:
         fcntl.flock(lease, fcntl.LOCK_EX)

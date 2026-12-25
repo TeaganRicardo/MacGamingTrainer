@@ -104,7 +104,7 @@ MODULE="$APP/Contents/Resources/Modules/deadcells/module.json"
 ls -l "$MODULE" "$(dirname "$MODULE")/native/libMGTDeadCellsCommandMailbox.dylib"
 mkdir -p "$HOME/mgt-direct-test"
 WORKER="$HOME/mgt-direct-test/deadcells-worker"
-python3 Tools/build_swift_worker.py deadcells --output "$WORKER"
+bash Tools/build_swift_worker.sh deadcells --output "$WORKER"
 ```
 
 The worker finds the consumer library beside the manifest you pass it, in

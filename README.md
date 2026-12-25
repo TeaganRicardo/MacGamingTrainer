@@ -63,16 +63,14 @@ The packaged app is written under `dist/`; the exact path is printed by the buil
 
 ### Swift Package Manager
 
-Open `Package.swift` in Xcode or run `swift build` with Swift 6.1 or newer. macOS builds the Host, game frontends and separate workers. Linux builds the portable runtime and workers with the OpenSSL and zlib development headers. The build plugin uses a native Swift generator. All App and standalone Worker build modes, including development Host rebuilds, need no Python interpreter. Python is needed for the separate test and maintenance tools.
+Open the static `Package.swift` in Xcode, or use `swift build` with Swift 6.1 or newer on macOS to build the default Host and game targets for development. The signed product is built by `build.sh`; both unified and diagnostic builds use one compiler path and include only indexed sources from the selected modules. Use `--typecheck` for a check without linking or publishing. No shipping build mode needs Python.
 
 ```bash
-swift test --filter ReferenceTests
-MGT_SWIFTPM_MODULES=reference_fixture swift test --filter ReferenceTests
-./build.sh
-./build.sh hades
+./build.sh                       # unified signed App
+./build.sh hades                 # isolated single-game App
+./build.sh --core-only           # no game targets
+python3 tests/test_reference_template.py  # independent, offline Linux/macOS Reference XCTest suite
 ```
-
-The second command limits the graph to the portable Host, storage and Reference worker. After changing `app.json` or a module’s `module.json`, use `swift build --manifest-cache none` or `swift test --manifest-cache none` to read the new declarations. This still reuses compiled objects. The standard packaging commands compile the selected Host and Workers with SwiftPM from indexed Swift sources, then use Swift host tools for native artifact compilation, resource staging, signing, verification and publication with the same artifact contracts. `--swiftpm` remains an explicit alias. Use `--direct` for an explicit comparison with the direct compiler path, or `--typecheck` to check the sources without linking or publishing an App. Both use the same native declarations and bindings; a SwiftPM failure never switches builders automatically.
 
 For a standalone Worker, use the same native builders without building the Host:
 
@@ -81,7 +79,7 @@ bash Tools/build_swift_worker.sh hades --output /tmp/hades-worker
 bash Tools/build_swift_worker.sh hades --development --output /tmp/hades-dev-worker
 ```
 
-The ordinary command uses the cached SwiftPM product; `--direct` explicitly uses the direct compiler, and a module-only export uses direct automatically. The development command keeps per-file incremental objects in the checkout. `./build.sh --development-worker <game-id>` builds the opt-in development Host, which uses the native incremental command and private runtime snapshots. See the [development loop](docs/development/worker-loop.md) and [Reference example](ContractFixtures/reference_module/README.md#rebuild-one-development-worker).
+The ordinary command uses the same native compiler as the packaged Worker, including in a module-only export. The development command keeps per-file incremental objects in the checkout. `./build.sh --development-worker <game-id>` builds the opt-in development Host, which uses the native incremental command and private runtime snapshots. See the [development loop](docs/development/worker-loop.md) and [Reference example](ContractFixtures/reference_module/README.md#rebuild-one-development-worker).
 
 
 ## Repository guide

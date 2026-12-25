@@ -238,10 +238,10 @@ def main():
             # Build preparation still uses the repository's shared build tooling.
             # The oracle can run from only the prebuilt Worker, its manifest and the test helper.
             sys.path[:0] = [str(ROOT / "Tools")]
-            from swiftpm_worker_build import build_swiftpm_worker
+            from fixture_worker_build import build_fixture_worker
 
             worker = root / "worker"
-            build_swiftpm_worker(ROOT, None, "hades2", worker, optimize=False)
+            build_fixture_worker(ROOT, "hades2", worker, optimize=False)
         manifest = args.manifest.resolve()
         check_namespace(root / "namespace", worker.resolve(), manifest)
         check_schema(root / "schema", worker.resolve(), manifest)

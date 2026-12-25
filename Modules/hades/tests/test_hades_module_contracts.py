@@ -23,7 +23,7 @@ from module_contract_helpers import (  # noqa: E402
     check_supported_build_contract,
     verify_command_swift_flags,
 )
-from swiftpm_worker_build import stage_worker_runtime  # noqa: E402
+from fixture_worker_build import stage_worker_runtime  # noqa: E402
 from product_support import load_selection  # noqa: E402
 
 # 1. Single-folder module layout and declared resources.

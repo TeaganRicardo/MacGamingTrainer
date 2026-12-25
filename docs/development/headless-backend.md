@@ -28,10 +28,7 @@ Installed offline replay cases select their own worker: use `--scenario NAME` al
 
 ## A module example (macOS)
 
-In a full checkout, the native standalone worker command builds its SwiftPM product and
-reuses the SwiftPM build directory. Module-only exports like the Reference
-project above still compile directly; `--direct` selects that compiler path in
-a full checkout too. `--development` remains the per-checkout incremental workflow.
+The standalone Worker command uses the same compiler as the selected App and module-only exports. `--development` keeps the per-checkout incremental workflow.
 
 ```sh
 scratch=$(mktemp -d)

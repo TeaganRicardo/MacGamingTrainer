@@ -1,10 +1,9 @@
 # SwiftPM test entry points (#1744)
 
-The default unified and diagnostic packaging paths use SwiftPM; the explicit
-direct/development product CLI remains independently supported. #2043 and #2044
-retired the two custom compiler/artifact-cache modules. Switching a standalone
-integration fixture from direct compilation to `swift build` did not turn it
-into a native unit test.
+Release, unified and diagnostic packaging use the same build.sh / BuildSupport
+path. The static root Swift package is the macOS development project; environment
+variables do not select different products or test graphs. An integration
+executable built with SwiftPM is still an integration test, not a unit test.
 
 ## Native contracts in this batch
 
@@ -69,31 +68,24 @@ the resources alongside the resulting executable.
 
 ## Standard fixture Workers
 
+Disposable Workers use `Tools/BuildSupport/run.sh build-fixture-worker ROOT ID OUTPUT debug|release SCRATCH`.
+The native compiler reads the caller's checkout and declarations, uses its
+existing incremental object cache with separate debug/release products, and
+publishes only after verifying its inputs and link. No root SwiftPM package
+or build plugin is needed. Runtime staging uses the same native manifest and
+resource rules as packaging.
 
-`bash Tools/fixture_worker.sh build ROOT WORKER|--declared ID OUTPUT debug|release [SCRATCH]`
-uses the selected Swift toolchain and native SwiftPM Worker graph. The declared
-mode validates the module with the native manifest reader. It uses the same
-indexed source inventory and native/declared input fingerprints, and publishes
-the Worker only after a successful link and unchanged external inputs.
-`bash Tools/fixture_worker.sh stage ROOT SELECTION RESOURCES [PLAN]` uses the
-same native manifest and resource staging implementation as normal packaging.
-Existing synthetic Worker launchers and developer-only direct, development,
-typecheck and snapshot options are unchanged.
+## Standalone offline fixture packages
 
-## Preference fixture staging
-
-The Hades I, Hades II and Dead Cells preference suites stage their unchanged
-production source slices with the shared `PreferenceSources` SwiftPM plugin. Their
-module-owned `tests/swiftpm-test-contracts.json` declares each offline selection,
-its targets, source slices and staging inputs. The root package reads a
-fragment only for an explicit owner-qualified offline selection
-(`MGT_SWIFTPM_MODULES=:test:<module-id>:<local-graph>`). Shipping, diagnostic,
-and a different module's test builds never read its test declaration. Save
-provider probes select their own module's graph through `OfflineSaveProviderSources`.
-The plugin reuses the native command generator; running any of those three
-`swift test` selections no longer invokes Python. Their existing CI adapters
-still check independent inventory expectations or run additional macOS legs
-where applicable.
+The four game XCTests live in each module's `tests/SwiftPM` package. The Hades I,
+Hades II and Dead Cells Save provider probes have separate `tests/SwiftPMOfflineSave`
+packages so a preference test never builds the Save executable or vice versa.
+Their manifests describe fixed targets. Relative source links point at the real
+production files, not copies; SwiftPM tracks them as build inputs. Preference
+tests use the shared native BindingGenerator plugin for the Worker command enum.
+The existing CI adapters still own the Linux or macOS assignment, independent
+expected data, extra mounted journeys and process watchdogs. The three mounted
+Core Save probes share their own macOS-only package and use the real TrainerCore.
 
 ## Different test boundaries
 

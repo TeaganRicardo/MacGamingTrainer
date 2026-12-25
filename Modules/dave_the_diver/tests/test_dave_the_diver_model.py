@@ -19,7 +19,7 @@ MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
-from swiftpm_worker_build import build_swiftpm_worker
+from fixture_worker_build import build_fixture_worker
 from build_swift_worker import build_worker
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from macho_uuid import macho_slice_uuid
@@ -1004,7 +1004,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     declaration = json.loads((MODULE / "module.json").read_text())
     stage_worker_localizations(MODULE / "module.json", directory)
     worker = directory / "DaveOffline"
-    build_swiftpm_worker(ROOT, None, MODULE.name, worker, optimize=False)
+    build_fixture_worker(ROOT, MODULE.name, worker, optimize=False)
     check_plugin(worker, directory)
     check_cold_connect(worker, directory)
     # Use the fixture worker itself as a running target, then a missing sibling.

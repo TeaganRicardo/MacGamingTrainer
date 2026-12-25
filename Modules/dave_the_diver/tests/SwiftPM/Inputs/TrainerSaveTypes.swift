@@ -1,0 +1,1 @@
+../../../../../Sources/Core/Save/TrainerSaveTypes.swift

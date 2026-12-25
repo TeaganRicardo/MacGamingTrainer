@@ -2,7 +2,6 @@
 # mgt-test: both
 """Run the Hades I offline preference and workbench XCTest in the module CI lane."""
 
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -26,6 +25,6 @@ if __name__ == "__main__":
                               resources=factors | {"resource[id]"})
     with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-percent-") as scratch:
         subprocess.run([
-            "swift", "test", "--package-path", str(ROOT), "--scratch-path", scratch,
-            "--manifest-cache", "none", "--filter", "HadesPreferenceTests",
-        ], env=dict(os.environ, MGT_SWIFTPM_MODULES=":test:hades:preferences"), check=True)
+            "swift", "test", "--package-path", str(Path(__file__).with_name("SwiftPM")), "--scratch-path", scratch,
+            "--filter", "HadesPreferenceTests",
+        ], check=True)

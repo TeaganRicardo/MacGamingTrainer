@@ -1,15 +1,24 @@
-
 import CacheNative
 
-#if DEBUG
-let configuration = "debug"
-#else
-let configuration = "release"
-#endif
-#if ALTERNATE
-let variant = "alternate"
-#else
-let variant = "ordinary"
-#endif
+struct BackendHostProtocolRange {
+    let minimum: Int
+    let maximum: Int
+}
 
-print(configuration, variant, swiftValue, CACHE_NATIVE_VALUE)
+struct BackendProtocolExpectation {
+    let gameID: String
+    let hostProtocolVersion: Int
+    let moduleProtocolVersion: Int
+    let hostProtocolRange: BackendHostProtocolRange
+}
+
+@main enum CacheFixture {
+    static func main() {
+        #if DEBUG
+        let configuration = "debug"
+        #else
+        let configuration = "release"
+        #endif
+        print(configuration, WorkerConfiguration.displayName, swiftValue, CACHE_NATIVE_VALUE)
+    }
+}
