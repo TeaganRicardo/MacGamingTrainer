@@ -49,7 +49,6 @@ final class DaveTheDiverModel: TrainerHostModel {
     @ObservationIgnored private var runtimeLog = DaveRuntimeLog()
     private(set) var editGeneration: UInt64 = 0
     @ObservationIgnored private var scene: DaveScene?
-    @ObservationIgnored private var sceneProbe: Task<Void, Never>?
     var shortcuts = DaveTheDiverShortcutStore.make()
     var registrationFailure: TrainerHotkeyRegistrationFailure?
     @ObservationIgnored lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] failure in
@@ -69,7 +68,6 @@ final class DaveTheDiverModel: TrainerHostModel {
     private(set) var preparation = "missing"
     private var canLaunch = false
     private var launching: Bool { services.launch.isPending }
-    @ObservationIgnored private var startupProbe: Task<Void, Never>?
 
     var connectionMode: TrainerHostConnectionMode {
         if liveAvailable { return .attachable }
@@ -152,13 +150,10 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     isolated deinit {
-        sceneProbe?.cancel()
-        startupProbe?.cancel()
         if let statusObserver { services.session.removeStatusObserver(statusObserver) }
     }
 
     private func clearLive() {
-        stopSceneProbe()
         connected = false
         liveAvailable = false
         directState = "absent"
@@ -195,54 +190,6 @@ final class DaveTheDiverModel: TrainerHostModel {
         }
     }
 
-    // Steam can announce the process before Unity loads its plug-ins.
-    // This initial discovery window is separate from connected scene reads.
-    private func observeStartup() {
-        guard startupProbe == nil else { return }
-        let target = services.targetObservation
-        startupProbe = Task { @MainActor [weak self] in
-            for _ in 0..<65 {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                guard let self, services.targetObservation == target, directState == "verified",
-                      terminationTarget == nil, !liveAvailable else { return }
-                if canRefreshFromHost { refreshFromHost() }
-            }
-        }
-    }
-
-    // The game stays foreground during travel. Use the existing request
-    // queue for read-only snapshots, briefly speeding up after a transition.
-    // A slow response or a user action never builds up a backlog of polls.
-    private func observeScenes(changed: Bool) {
-        guard connected, !restartRequired, !admission.requiresTargetRestart, terminationTarget == nil else {
-            stopSceneProbe()
-            return
-        }
-        guard changed || sceneProbe == nil else { return }
-        stopSceneProbe()
-        let target = services.targetObservation
-        let quickUntil = ContinuousClock.now.advanced(by: .seconds(5))
-        sceneProbe = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                let interval: Duration = ContinuousClock.now < quickUntil ? .milliseconds(400) : .milliseconds(1500)
-                do { try await Task.sleep(for: interval) } catch { return }
-                guard !Task.isCancelled, let self, target == services.targetObservation,
-                      connected, gameRunning, terminationTarget == nil else { return }
-                guard !backendStatus.busy, backendStatus.error.isEmpty, refreshing == nil,
-                      !restartRequired, !admission.requiresTargetRestart, admission.targetOwnershipIssue == nil,
-                      unavailableReason(.observeScene) == nil else { continue }
-                services.session.send(
-                    DaveTheDiverCommand.observeScene, connected: true, operation: "host.refreshStatus", interaction: .observation,
-                    coalesceKey: DaveTheDiverCommand.observeScene.rawValue, announceSuccess: false)
-            }
-        }
-    }
-
-    private func stopSceneProbe() {
-        sceneProbe?.cancel()
-        sceneProbe = nil
-    }
-
     func connectFromHost(reason: TrainerHostConnectReason) {
         guard gameRunning, liveAvailable, !connected, unavailableReason(.connect) == nil else { return }
         send(.connect, operation: "host.connectGame")
@@ -250,14 +197,11 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     func disconnectFromHost() {
         guard connected, unavailableReason(.disconnect) == nil else { return }
-        stopSceneProbe()
         send(.disconnect, operation: "host.disconnectGame")
     }
 
     func beginTerminationFromHost() {
         terminationTarget = services.targetObservation
-        stopSceneProbe()
-        stopWaiting()
     }
 
     func prepareForTermination(completion: @escaping () -> Void) {
@@ -275,13 +219,7 @@ final class DaveTheDiverModel: TrainerHostModel {
             })
     }
 
-    private func stopWaiting() {
-        startupProbe?.cancel()
-        startupProbe = nil
-    }
-
     func backendDidStop() {
-        stopWaiting()
         refreshing = nil
         management.setChecks([])
         canLaunch = false
@@ -290,7 +228,6 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
-        stopWaiting()
         confirmSetup = nil
         preparation = "missing"
         canLaunch = false
@@ -571,8 +508,6 @@ final class DaveTheDiverModel: TrainerHostModel {
             if let setup = payload["preparation"] as? String, preparation != setup { preparation = setup }
             if canLaunch != launchable { canLaunch = launchable }
             if liveAvailable != present { liveAvailable = present }
-            if !present && gameRunning && directState == "verified" && preparation == "prepared" { observeStartup() }
-            if present && startupProbe != nil { stopWaiting() }
             if connected != (present && attached) { connected = present && attached }
             let nextScene = connected ? DaveScene(payload) : nil
             let changed = scene != nextScene
@@ -581,7 +516,7 @@ final class DaveTheDiverModel: TrainerHostModel {
                 editGeneration &+= 1
             }
             let ready = nextScene?.ready == true
-            let controlsChanged = features.applyObservation(payload, connected: connected, ready: ready)
+            _ = features.applyObservation(payload, connected: connected, ready: ready)
             if inventory.applyObservation(payload, connected: connected, sceneChanged: changed) {
                 Task { @MainActor [weak self] in self?.readItems() }
             }
@@ -591,7 +526,6 @@ final class DaveTheDiverModel: TrainerHostModel {
                 services.logSink.append(line, source: "RUNTIME")
             }
             metrics.applyObservation(payload, ready: ready)
-            observeScenes(changed: changed || controlsChanged)
         }
         features.observeSwitches(payload)
         let diagnostics = payload["diagnostics"] as? [String: Any]

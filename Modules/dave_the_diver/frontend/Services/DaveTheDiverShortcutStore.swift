@@ -76,7 +76,12 @@ extension DaveTheDiverModel {
                 TrainerHotkeyFeedbackPlayer.play(.completed)
             }
         } else if let feature = DaveTheDiverCheats.catalog.definition(id: id) {
-            toggle(feature, completion: services.shortcutCompletion(connected && available.contains(id) ? .completed : .deferred))
+            let owner = services.targetObservation
+            toggle(feature) { [weak self] success in
+                guard let self, owner == services.targetObservation else { return }
+                let accepted: TrainerHotkeyFeedback = connected && available.contains(id) ? .completed : .deferred
+                TrainerHotkeyFeedbackPlayer.play(success ? accepted : .rejected)
+            }
         }
     }
 

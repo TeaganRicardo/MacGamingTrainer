@@ -101,6 +101,16 @@ for line in sys.stdin:
         assert not (root / "hold").exists()
         if (root / "scene").exists():
             result = json.loads((root / "scene").read_text())
+    elif command == "status":
+        assert args == {}
+        with (root / "status_reads").open("a") as log:
+            print("status", file=log)
+        deadline = time.monotonic() + 3
+        while (root / "hold").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not (root / "hold").exists()
+        if (root / "scene").exists():
+            result = json.loads((root / "scene").read_text())
     elif command == "disconnect":
         result = {"liveAvailable": True, "connected": False, "pid": 901}
     elif command == "diagnostics":

@@ -92,10 +92,16 @@ final class DaveLive {
     /// Keep save inventory available even on Linux, on an unsupported build,
     /// or while the native runtime is unavailable. A scan never opens a new connection.
     func status() -> WorkerReply {
-        guard let target = try? direct.locate() else {
-            let hadSession = session.binding != nil
-            close()
-            return reply(issue: hadSession ? .discovery : nil)
+        let target: BackendTarget
+        if let owner = session.binding, let active = direct.activeBoundTarget(matching: owner.lifetime) {
+            target = active
+        } else {
+            guard let located = try? direct.locate() else {
+                let hadSession = session.binding != nil
+                close()
+                return reply(issue: hadSession ? .discovery : nil)
+            }
+            target = located
         }
         if direct.state == .restart {
             close()

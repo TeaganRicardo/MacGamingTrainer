@@ -44,6 +44,7 @@ final class DaveDirect {
     private(set) var targetIssue: WorkerFailure?
     private(set) var isWarmReady = false
     #if canImport(Darwin)
+    private var activeTarget: BackendTarget?
     private var endpoint: MailboxEndpoint?
     private var mailbox: CommandMailbox?
     #endif
@@ -213,6 +214,19 @@ final class DaveDirect {
         #endif
     }
 
+    /// Verify that the already-connected mailbox still belongs to the same live
+    /// target process without re-hashing files or opening a rendezvous ping.
+    func activeBoundTarget(matching lifetime: ProcessLifetime) -> BackendTarget? {
+        #if canImport(Darwin)
+        guard state == .ready, mailbox != nil, let target = activeTarget,
+              target.lifetime.same(lifetime),
+              currentTarget(target)?.same(lifetime) == true else { return nil }
+        return target
+        #else
+        nil
+        #endif
+    }
+
     #if canImport(Darwin)
     func ping() throws -> MailboxReply? {
         try endpoint?.ping()
@@ -239,6 +253,7 @@ final class DaveDirect {
         state = .absent
         targetIssue = nil
         #if canImport(Darwin)
+        activeTarget = nil
         let located: BackendTarget?
         do { located = try probe.locate(verifyBuild: verify) }
         catch let error as BackendTargetError {
@@ -257,6 +272,7 @@ final class DaveDirect {
             guard !ping.tainted, !ping.receiptPending else { state = .restart; return target }
             guard ping.ready else { return nil }
             self.endpoint = endpoint
+            activeTarget = target
             isWarmReady = true
             state = .ready
             return target
@@ -264,6 +280,7 @@ final class DaveDirect {
         #if arch(arm64)
         if Self.canColdBootstrap(lifetime.pid) {
             self.endpoint = endpoint
+            activeTarget = target
             isWarmReady = false
             state = .ready
             return target
@@ -297,6 +314,7 @@ final class DaveDirect {
         #if canImport(Darwin)
         try? mailbox?.close()
         mailbox = nil
+        activeTarget = nil
         #endif
     }
 
