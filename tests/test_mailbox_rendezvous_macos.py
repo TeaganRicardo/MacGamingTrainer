@@ -9,6 +9,7 @@ A local byte encoder checks the fixed rendezvous wire records directly.
 
 from __future__ import annotations
 
+from array import array
 from contextlib import contextmanager
 import json
 import os
@@ -65,6 +66,9 @@ RDV_MISMATCH = _native_int("MGT_RDV_MISMATCH")
 RDV_UNSUPPORTED = _native_int("MGT_RDV_UNSUPPORTED")
 RDV_UNAUTHORIZED = _native_int("MGT_RDV_UNAUTHORIZED")
 RDV_RETAINED = _native_int("MGT_RDV_RETAINED_RECEIPT")
+RDV_RETAINED_READ = _native_int("MGT_RDV_RETAINED_READ")
+RDV_RETAINED_MAGIC = _native_int("MGT_RDV_RETAINED_MAGIC")
+RDV_RETAINED_VERSION = _native_int("MGT_RDV_RETAINED_VERSION")
 RDV_RETAINED_ACCEPT = _native_int("MGT_RDV_RETAINED_ACCEPT")
 RDV_READY = _native_flag("MGT_RDV_RESP_READY")
 RDV_TAINTED = _native_flag("MGT_RDV_RESP_TAINTED")
@@ -72,8 +76,11 @@ RDV_PENDING = _native_flag("MGT_RDV_RESP_RECEIPT_PENDING")
 # MGTMailboxRdvRequest / MGTMailboxRdvResponse, little-endian with no padding.
 RDV_REQUEST = struct.Struct("<6I2Q16s16s")
 RDV_RESPONSE = struct.Struct("<2Ii3Id16s16s")
+RDV_RETAINED_KEY = struct.Struct("<3Q")
+RDV_RETAINED_HEADER = struct.Struct("<2I3QIi2I")
 assert (RDV_MAGIC, RDV_VERSION, RDV_PING, RDV_FAILURE) == (0x4D475452, 1, 1, -1)
 assert (RDV_REQUEST.size, RDV_RESPONSE.size) == (72, 64)
+assert (RDV_RETAINED_KEY.size, RDV_RETAINED_HEADER.size) == (24, 48)
 assert re.search(r"sizeof\(MGTMailboxRdvRequest\) == 72", _PROTOCOL)
 assert re.search(r"sizeof\(MGTMailboxRdvResponse\) == 64", _PROTOCOL)
 
@@ -295,12 +302,13 @@ def _recv_exact(sock: socket.socket, count: int) -> bytes:
 
 
 def rendezvous(path: Path, helper: bytes, game: bytes, *, opcode: int = RDV_PING, subop: int = 0,
-               magic: int = RDV_MAGIC, payload: bytes = b"", generation: tuple = (0, 0)) -> dict:
+               magic: int = RDV_MAGIC, request_version: int = RDV_VERSION,
+               payload: bytes = b"", generation: tuple = (0, 0)) -> dict:
     """Send one fixed 72-byte request and decode the fixed 64-byte reply."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(2.5)
         sock.connect(os.fsencode(path))
-        sock.sendall(RDV_REQUEST.pack(magic, RDV_VERSION, opcode, subop, len(payload), 0, *generation,
+        sock.sendall(RDV_REQUEST.pack(magic, request_version, opcode, subop, len(payload), 0, *generation,
                                       helper, game) + payload)
         fields = RDV_RESPONSE.unpack(_recv_exact(sock, RDV_RESPONSE.size))
         magic_out, version, status, flags, value, length, number, dylib_out, game_out = fields
@@ -329,9 +337,11 @@ def check_wire(dylib: Path, host: Path, arch: str):
                 refused = rendezvous(path, wrong_helper, wrong_game)
                 assert refused["status"] == RDV_MISMATCH and refused["diagnostic"], refused
                 assert (refused["helper"], refused["game"], refused["tainted"]) == (helper, GAME_UUID_RAW, False)
-            for request in (dict(magic=RDV_MAGIC ^ 1), dict(subop=1)):
+            for request in (dict(magic=RDV_MAGIC ^ 1), dict(subop=1),
+                            dict(request_version=RDV_VERSION - 1), dict(request_version=RDV_VERSION + 1)):
                 malformed = rendezvous(path, helper, GAME_UUID_RAW, **request)
                 assert malformed["status"] == RDV_FAILURE and malformed["diagnostic"], (request, malformed)
+                assert not malformed["tainted"] and not malformed["pending"], malformed
             unsupported = rendezvous(path, helper, GAME_UUID_RAW, opcode=9)
             assert unsupported["status"] == RDV_UNSUPPORTED, unsupported
             # A retained receipt request needs its 24-byte key, and only the lease's producer may send it.
@@ -368,6 +378,115 @@ def owned_host(dylib, host, arch, directory, name):
             if proc.poll() is None:
                 proc.terminate()
                 proc.wait(timeout=3)
+
+
+@contextmanager
+def receive_version_request(connection, size: int):
+    """Receive exactly the owned request and close any transferred descriptors."""
+    packet = bytearray()
+    descriptors = []
+    try:
+        while len(packet) < size:
+            chunk, ancillary, flags, _ = connection.recvmsg(
+                size - len(packet), socket.CMSG_SPACE(2 * array("i").itemsize))
+            # Collect rights before validating flags so all received FDs are
+            # closed even if an unexpected extra descriptor was truncated.
+            for level, kind, data in ancillary:
+                assert level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS, (level, kind)
+                rights = array("i")
+                rights.frombytes(data[:len(data) - (len(data) % rights.itemsize)])
+                descriptors.extend(rights)
+                assert len(data) % rights.itemsize == 0, data
+            assert chunk and not flags & socket.MSG_CTRUNC, (chunk, flags)
+            packet.extend(chunk)
+        yield bytes(packet), descriptors
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+
+
+def check_swift_peer_versions(worker, dylib, arch):
+    """The real Swift endpoint sees this process as its authenticated peer.
+
+    Replies differ only in their outer or retained-file version; valid
+    positive twins prove identity, request framing and descriptor transfer.
+    The peer is a fixture-owned private socket, never an installed game.
+    """
+    helper = helper_uuid(dylib, arch)
+    key = (7, 9, 3)
+    generation = (11, 12)
+    receipt_bytes = b"version proof"
+    pid = os.getpid()
+    for mode, current in (("peer_ping_version", RDV_VERSION),
+                          ("peer_retained_version", RDV_RETAINED_VERSION)):
+        retained = mode == "peer_retained_version"
+        for version in (current - 1, current, current + 1):
+            with tempfile.TemporaryDirectory(dir="/tmp", prefix="mgt-wire-version-") as temp:
+                directory = Path(temp)
+                session = directory / "session"
+                session.mkdir(mode=0o700)
+                (session / "session.json").write_text(json.dumps(
+                    dict(version=1, inlineBytes=1048576, hostPID=pid)))
+                home = directory / "home"
+                home.mkdir(mode=0o700)
+                env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(directory),
+                           MGT_MAILBOX_RENDEZVOUS_DIR=str(directory), MGT_JSONL_SESSION_V1=str(session))
+                path = directory / f"mgt-r-test-{pid}.sock"
+                request = dict(id=mode, command=mode, params=dict(
+                    pid=pid, helper=str(dylib), uuid=str(uuid.UUID(bytes=GAME_UUID_RAW)), arch=arch,
+                    compatible=(version == current)))
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                    listener.bind(os.fsencode(path))
+                    listener.listen(2)
+                    listener.settimeout(4.0)
+                    process = subprocess.Popen(worker, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                               stderr=subprocess.PIPE, env=env, text=True)
+                    try:
+                        process.stdin.write(json.dumps(request) + "\n")
+                        process.stdin.close()
+                        process.stdin = None
+                        connection, _ = listener.accept()
+                        with connection:
+                            connection.settimeout(3.0)
+                            payload_size = RDV_RETAINED_KEY.size if retained else 0
+                            with receive_version_request(connection, RDV_REQUEST.size + payload_size) as (packet, fds):
+                                fields = RDV_REQUEST.unpack_from(packet)
+                                expected = (RDV_MAGIC, RDV_VERSION, RDV_RETAINED if retained else RDV_PING,
+                                            RDV_RETAINED_READ if retained else 0, payload_size, 0,
+                                            *(generation if retained else (0, 0)), helper, GAME_UUID_RAW)
+                                assert fields == expected, fields
+                                if retained:
+                                    assert RDV_RETAINED_KEY.unpack_from(packet, RDV_REQUEST.size) == key
+                                    assert len(fds) == 1, fds
+                                    record = RDV_RETAINED_HEADER.pack(
+                                        RDV_RETAINED_MAGIC, version, *key, 0, 0, len(receipt_bytes), 0) + receipt_bytes
+                                    assert os.pwrite(fds[0], record, 0) == len(record)
+                                else:
+                                    assert not fds
+                            response = RDV_RESPONSE.pack(
+                                RDV_MAGIC, RDV_VERSION if retained else version, RDV_OK, RDV_READY,
+                                len(receipt_bytes) if retained else pid, 0, 0, helper, GAME_UUID_RAW)
+                            connection.sendall(response)
+                            output, errors = process.communicate(timeout=8)
+                            assert process.returncode == 0, (mode, version, output, errors)
+                            replies = [json.loads(line) for line in output.splitlines()]
+                            assert len(replies) == 1 and replies[0]["ok"], (mode, version, replies, errors)
+                            assert connection.recv(1) == b"", "unexpected additional request on this socket"
+                        # Accepting/rejecting a retained receipt, retrying Ping,
+                        # or installing a slot would be a separate exchange.
+                        listener.setblocking(False)
+                        try:
+                            extra, _ = listener.accept()
+                        except BlockingIOError:
+                            pass
+                        else:
+                            extra.close()
+                            raise AssertionError(f"{mode} {version} issued an unexpected follow-up request")
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+                            process.communicate(timeout=3)
+    print(f"mailbox_peer_versions_ok arch={arch}", flush=True)
 
 
 def report_samples(arch, language, data):
@@ -533,6 +652,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-rdv-build-") as temp:
     worker = [swift, module / "module.json", "--game", MODULE_ID]
     for arch, host in hosts.items():
         check_wire(universal_lib, host, arch)
+        check_swift_peer_versions(worker, universal_lib, arch)
         check_swift_client(universal_lib, host, worker, arch)
         check_retained_receipt(universal_lib, host, worker, arch)
         check_recovered_outcome(universal_lib, host, worker, arch)
