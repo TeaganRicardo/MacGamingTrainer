@@ -1676,6 +1676,29 @@ struct Runner {
                       && context.backendStatus.errorCode == nil,
                   "proven outcome did not refresh the module once: \(context.backendStatus)")
         }
+        do {
+            let context = makeContext(LifecycleStubModule.self, model: LifecycleStubModel())
+            defer { context.session.stop() }
+            func loseReply() -> () -> Bool {
+                var done: Bool?
+                context.session.send("unknown-reply", operation: "unknown", announceSuccess: false, completion: { done = $0 })
+                return { done != nil }
+            }
+            // A lock from before any game was seen ends when a game launches, even if macOS lists it first.
+            waitUntil(message: "reply lost before the game", loseReply())
+            check(context.backendStatus.requiresTargetRestart, "a reply lost before the game did not lock")
+            let started = try spawnTargetProcess(at: targetURL)
+            defer { terminateTarget(started) }
+            context.targetMonitor.refresh()
+            check(context.targetMonitor.isRunning && context.backendStatus.requiresTargetRestart, "discovery released trust gate")
+            postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: started.processIdentifier)
+            check(!context.backendStatus.requiresTargetRestart, "a game that started after the lock stayed locked")
+            // The report can also arrive while a request to the listed process is still running.
+            let settled = loseReply()
+            postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: started.processIdentifier)
+            waitUntil(message: "reply lost across the late launch report", settled)
+            check(context.backendStatus.requiresTargetRestart, "a late launch report hid a lost reply of the running process")
+        }
 
         recordPhase("complete")
         print("core_host_lifecycle_macos_ok")

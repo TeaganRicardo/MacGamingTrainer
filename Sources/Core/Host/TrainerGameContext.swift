@@ -83,6 +83,8 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     private var connectionPolicy = TrainerConnectionPolicy()
     private var subscriptions: Set<AnyCancellable> = []
     private var lastKnownTargetProcessIdentifier: pid_t?
+    /// The restart lock began before any game process was seen, so it names none.
+    private var lockedBeforeTarget = false
     private var previousBackendAvailable: Bool
     private var previousConnected: Bool
     private var terminationRequested = false
@@ -148,6 +150,9 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         }.store(in: &subscriptions)
         if model is any Observation.Observable { trackHostState() }
         let statusObserver = session.observeStatus { [weak self] previous, current in
+            if let self, current.requiresTargetRestart, !previous.requiresTargetRestart {
+                self.lockedBeforeTarget = self.lastKnownTargetProcessIdentifier == nil
+            }
             if previous.backendProtocolVersion == nil, current.backendProtocolVersion != nil,
                current.backendAvailable, current.protocolCompatible {
                 self?.connectionPolicy.backendBecameReady()
@@ -536,9 +541,10 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         let replacement = lastKnownTargetProcessIdentifier != nil && observed.processIdentifier != nil &&
             lastKnownTargetProcessIdentifier != observed.processIdentifier
         // macOS can list a game seconds before it reports the launch. That late report is about
-        // the process already known here, so it proves no restart.
+        // the process already known here, so it proves no restart, unless the lock is older.
         let alreadyKnown = observed.processIdentifier != nil &&
-            lastKnownTargetProcessIdentifier == observed.processIdentifier
+            lastKnownTargetProcessIdentifier == observed.processIdentifier &&
+            !(lockedBeforeTarget && backendStatus.requiresTargetRestart)
         if let pid = observed.processIdentifier { lastKnownTargetProcessIdentifier = pid }
         if previous.isRunning && observed.isRunning && pidChanged && !launched {
             connectionPolicy.targetStateChanged(running: false, allowAutomaticConnect: false)
