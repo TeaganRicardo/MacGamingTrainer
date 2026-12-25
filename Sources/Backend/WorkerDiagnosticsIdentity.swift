@@ -2,7 +2,7 @@ import Foundation
 
 /// Diagnostics reports are self-identifying even after the RPC envelope has
 /// been discarded by the Host exporter. Use the same generated identity and
-/// product version as the Worker hello response; keep the module's report
+/// pack version as the Worker hello response; keep the module's report
 /// structure and observation fields unchanged.
 struct WorkerDiagnosticsIdentity {
     let gameID: String

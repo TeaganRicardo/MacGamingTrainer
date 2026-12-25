@@ -1,6 +1,13 @@
 import Foundation
 
 enum BuildSigning {
+    /// The game owns this identity, so one Worker has the same one in every App that carries it.
+    static func workerIdentifier(_ module: [String: Any]) throws -> String {
+        guard let id = module["id"] as? String, let app = module["app"] as? [String: Any],
+              let bundle = app["bundleIdentifier"] as? String else { throw BuildToolError("Missing Worker signing identity") }
+        return "\(bundle).\(id)-worker"
+    }
+
     static func run(_ command: String, _ arguments: [String]) throws -> Bool {
         if command == "merge-entitlements" {
             guard arguments.count == 3 else { throw BuildToolError("merge-entitlements MANIFEST ROOT DESTINATION") }
@@ -21,13 +28,13 @@ enum BuildSigning {
         if command == "sign-swift-workers" {
             guard arguments.count == 2 else { throw BuildToolError("sign-swift-workers MANIFEST CONTENTS") }
             let manifest = try BuildIO.json(arguments[0])
-            guard let modules = manifest["modules"] as? [[String: Any]], let app = manifest["app"] as? [String: Any], let identifier = app["bundleIdentifier"] as? String else { throw BuildToolError("Invalid build selection") }
+            guard let modules = manifest["modules"] as? [[String: Any]] else { throw BuildToolError("Invalid build selection") }
             for id in try BuildIO.strings(manifest["swiftWorkerIDs"]) {
                 guard let module = modules.first(where: { $0["id"] as? String == id }), let requirements = module["buildRequirements"] as? [String: Any] else { throw BuildToolError("Missing selected worker: \(id)") }
                 let worker = URL(fileURLWithPath: arguments[1]).appendingPathComponent("Helpers/" + id + "-worker")
                 var flags: [String] = []
                 if let entitlements = requirements["entitlements"] as? String, !entitlements.isEmpty { flags = ["--entitlements", BuildIO.root.appendingPathComponent(entitlements).path] }
-                try BuildIO.run(["codesign", "--force", "--sign", "-", "--timestamp=none", "--identifier", identifier + "." + worker.lastPathComponent] + flags + [worker.path])
+                try BuildIO.run(["codesign", "--force", "--sign", "-", "--timestamp=none", "--identifier", workerIdentifier(module)] + flags + [worker.path])
             }
             return true
         }

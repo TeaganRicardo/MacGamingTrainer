@@ -12,6 +12,8 @@ enum MGTModuleManifestContract {
     // Host JSONL envelope version; module protocols are independent.
     static let hostProtocolVersion = 6
     static let idPattern = "[a-z][a-z0-9_]{0,63}"
+    /// The game's own release number, independent of the App's product version.
+    static let packVersionPattern = "(?:0|[1-9][0-9]{0,8})(?:\\.(?:0|[1-9][0-9]{0,8})){2}"
 
     static func check(_ valid: Bool, _ message: String) throws {
         if !valid { throw MGTManifestError(message) }
@@ -52,6 +54,8 @@ enum MGTModuleManifestContract {
         try check(matches(id, idPattern), "id must be a lowercase safe identifier.")
         let display = try string(raw["displayName"], "displayName")
         try check(!trimmed(display).isEmpty && display.unicodeScalars.count <= 120, "displayName must be a non-empty string.")
+        let pack = try string(raw["packVersion"], "packVersion")
+        try check(matches(pack, packVersionPattern), "packVersion must be MAJOR.MINOR.PATCH.")
         guard let proto = raw["protocolVersion"] as? NSNumber, CFGetTypeID(proto) != CFBooleanGetTypeID(), !["d", "f"].contains(String(cString: proto.objCType)), proto.doubleValue.rounded() == proto.doubleValue, (1...1_000_000).contains(proto.intValue) else { throw MGTManifestError("protocolVersion must be a positive integer.") }
         let t = try object(raw["targetApplication"], "targetApplication")
         let process = try string(t["processName"], "targetApplication.processName")
@@ -63,7 +67,7 @@ enum MGTModuleManifestContract {
         if let steam = raw["steamAppId"] { try check(matches(try string(steam, "steamAppId"), "[1-9][0-9]*"), "steamAppId must be a positive decimal string.") }
         var target: Object = ["processName": trimmed(process), "bundleIdentifier": trimmed(bundle)]
         if !trimmed(suffix).isEmpty { target["executablePathSuffix"] = trimmed(suffix) }
-        var result: Object = ["id": id, "displayName": trimmed(display), "protocolVersion": proto.intValue, "targetApplication": target]
+        var result: Object = ["id": id, "displayName": trimmed(display), "packVersion": pack, "protocolVersion": proto.intValue, "targetApplication": target]
         if let save = raw["saveManagement"], !(save is NSNull) {
             let s = try object(save, "saveManagement")
             try check(s["provider"] == nil, "saveManagement.provider is retired.")

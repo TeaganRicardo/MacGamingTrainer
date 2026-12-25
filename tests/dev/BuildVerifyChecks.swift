@@ -69,15 +69,19 @@ enum BuildVerifyChecks {
                 try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: moduleDir.path)
                 let helper = c.appendingPathComponent("Helpers/\(id)-worker")
                 try FileManager.default.copyItem(at: worker, to: helper)
-                _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--identifier","test.fixture.\(id)-worker","--timestamp=none",helper.path])
                 var normalized = metadata
                 normalized["hostProtocolVersion"] = MGTModuleManifestContract.hostProtocolVersion; normalized["manifestPath"] = "Modules/\(id)/module.json"; normalized["moduleDirectory"] = "Modules/\(id)"
                 normalized["buildRequirements"] = ["entitlements": ""]
+                normalized["app"] = ["bundleIdentifier": "test.game.\(id)"]
                 modules.append(normalized)
             }
-            _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--timestamp=none",app.path])
             let selection: [String:Any] = ["id":selectionID,"moduleIDs":ids,"swiftWorkerIDs":ids,"pythonModuleIDs":[],"modules":modules,"app":["displayName":"Fixture","bundleIdentifier":"test.fixture","executable":"Fixture"],"frontend":["architectures":arches,"minimumMacOS":"26.0"]]
             let selectionPath = root.appendingPathComponent("\(selectionID).json"); try writeJSON(selection, selectionPath)
+            // The unified and the single-game App must give one game's Worker the same identity.
+            _ = try BuildSigning.run("sign-swift-workers", [selectionPath.path, c.path])
+            let signed = try BuildVerify.runTool(["codesign","--display","--verbose=2",c.appendingPathComponent("Helpers/reference-worker").path]).1
+            try BuildVerify.check(String(decoding: signed, as: UTF8.self).split(separator: "\n").contains("Identifier=test.game.reference.reference-worker"), "Worker identity depends on its App")
+            _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--timestamp=none",app.path])
             let previous = getenv("MGT_BUILD_ROOT").map { String(cString: $0) }; setenv("MGT_BUILD_ROOT",root.path,1)
             defer { if let previous { setenv("MGT_BUILD_ROOT",previous,1) } else { unsetenv("MGT_BUILD_ROOT") } }
             let zip = root.appendingPathComponent("\(selectionID).zip")
@@ -97,8 +101,8 @@ enum BuildVerifyChecks {
             try expectFailure("wrong module file mode") { try BuildVerify.verify(app:app,selection:selection,root:root,sdk:nil,python:true,lldb:true) }
             try FileManager.default.setAttributes([.posixPermissions:0o644],ofItemAtPath:moduleManifest.path)
             let helper = c.appendingPathComponent("Helpers/\(ids[0])-worker")
-            _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--identifier","test.wrong","--timestamp=none",helper.path])
-            try expectFailure("wrong Worker signing identity") { try BuildVerify.verify(app:app,selection:selection,root:root,sdk:nil,python:true,lldb:true) }
+            _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--identifier","test.fixture.\(ids[0])-worker","--timestamp=none",helper.path])
+            try expectFailure("Worker signing identity taken from the App") { try BuildVerify.verify(app:app,selection:selection,root:root,sdk:nil,python:true,lldb:true) }
         }
         let shape = root.appendingPathComponent("bad-macho")
         try Data([0xca,0xfe,0xba,0xbe,0,0,0,1]).write(to:shape)
