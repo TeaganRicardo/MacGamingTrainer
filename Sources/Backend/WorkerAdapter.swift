@@ -11,6 +11,7 @@ protocol WorkerLifecycleObserver: AnyObject {
 /// The worker is built with one module. Game payloads do not enter the Host ABI.
 protocol WorkerAdapter: AnyObject {
     init(dataDirectory: URL) throws
+    func configureSessionIdentity(_ identity: BackendProtocolExpectation)
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse
     func stateForError() -> WorkerErrorObservation?
     func replyReplayed()
@@ -25,6 +26,7 @@ protocol WorkerAdapter: AnyObject {
 }
 
 extension WorkerAdapter {
+    func configureSessionIdentity(_ identity: BackendProtocolExpectation) {}
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? { nil }
     func stateForError() -> WorkerErrorObservation? { nil }
     func replyReplayed() {}

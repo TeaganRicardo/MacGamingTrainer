@@ -28,19 +28,28 @@ struct WorkerDiagnosticsIdentity {
 /// The canonical report is nested in a diagnostics receipt, independently of
 /// any module-specific outer observation fields. Never synthesize worker
 /// identity or build metadata from the Host.
-struct WorkerDiagnosticsReport {
+final class WorkerDiagnosticsReport {
     private let supportedBuild: [String: Any]?
+    private(set) var identity: BackendProtocolExpectation
 
     /// Capture the declaration when the adapter is created, before the
     /// handshake. An on-disk pack replacement must not relabel a live Worker.
-    init(manifestURL: URL = WorkerConfiguration.manifestURL) {
+    init(
+        manifestURL: URL = WorkerConfiguration.manifestURL,
+        identity: BackendProtocolExpectation = WorkerConfiguration.identity
+    ) {
         let manifest = (try? Data(contentsOf: manifestURL)).flatMap { try? BackendFiles.json($0) }
         supportedBuild = manifest?["supportedBuild"] as? [String: Any]
+        self.identity = identity
+    }
+
+    func configure(identity: BackendProtocolExpectation) {
+        self.identity = identity
     }
 
     func make(checks: [[String: Any]], state: [String: Any], additional: [String: Any] = [:]) -> [String: Any] {
         var report = additional
-        WorkerDiagnosticsIdentity().add(to: &report)
+        WorkerDiagnosticsIdentity(identity).add(to: &report)
         report["schemaVersion"] = 1
         report["checks"] = checks
         report["state"] = state

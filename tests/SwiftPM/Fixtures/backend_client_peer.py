@@ -39,6 +39,8 @@ for raw in sys.stdin:
         elif game == 'range-null':
             greeting['hostProtocolRange'] = None
         elif game == 'range-fraction-min':
+            host_version = 7
+            greeting['hostProtocolVersion'] = 7
             greeting['hostProtocolRange'] = {'minimum': 6, 'maximum': 7}
         elif game == 'range-exponent-max':
             host_version = 7

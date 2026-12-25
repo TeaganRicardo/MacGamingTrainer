@@ -230,7 +230,7 @@ with patch.object(product, 'load_manifest', side_effect=frontends), patch.object
         text = binding.read_text()
         assert "import TrainerCore\n" in text
         assert "package enum ReferenceFixtureGameModuleBinding" in text
-        assert "expectedHostProtocolVersion: 6" in text
+        assert "expectedHostProtocolRange: BackendHostProtocolRange(minimum: 6, maximum: 6)" in text
         assert "expectedModuleProtocolVersion: 1" in text
         assert "supportsSaveManagement: true" in text
         assert "import ReferenceFixture\n" in catalog.read_text()

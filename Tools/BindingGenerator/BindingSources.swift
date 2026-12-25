@@ -95,7 +95,7 @@ func binding(_ raw: [String: Any], swiftWorker: Bool = true) throws -> String {
             targetProcessName: \(quote(t["processName"] as! String)),
             targetBundleIdentifier: \(quote(t["bundleIdentifier"] as! String)),
             targetExecutablePathSuffix: \(quote(t["executablePathSuffix"] as? String ?? "")),
-            expectedHostProtocolVersion: \(MGTBuildManifest.hostProtocolVersion),
+            expectedHostProtocolRange: BackendHostProtocolRange(minimum: \(MGTBuildManifest.minimumHostProtocolVersion), maximum: \(MGTBuildManifest.hostProtocolVersion)),
             expectedModuleProtocolVersion: \(try number(m["protocolVersion"], "protocolVersion")),
             swiftWorker: \(swiftWorker),
             supportsSaveManagement: \(m["saveManagement"] is [String: Any])

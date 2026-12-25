@@ -17,6 +17,7 @@ final class WorkerRouter {
     ) throws {
         self.adapter = adapter
         self.identity = identity
+        adapter.configureSessionIdentity(identity)
         self.lifecycle = adapter.makeLifecycleObserver(emit: emitLifecycle)
         let game = try JSONDecoder().decode(BackendFields.self, from: Data(WorkerConfiguration.gameJSON.utf8))
         var capabilities = [BackendProtocolCapability.fileChannelV1]
