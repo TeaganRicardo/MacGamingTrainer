@@ -1,5 +1,6 @@
 // Exercise the production Unity adapter with in-memory game objects. This
 // executable never starts a worker, opens a mailbox or loads Unity.
+#define _DEFAULT_SOURCE
 #include <assert.h>
 #include "../../native/DaveControls.h"
 #include "../../native/DaveManaged.h"
@@ -95,6 +96,9 @@ static float limit = 185, weightOffset = 5, threshold, energy;
 static int tips = 700, sales = 210, portions = 9, refreshes;
 static bool hidden, rejectSignal, skipRefresh;
 static Method getLimit, setMaximum, getGold, setGold, setEnergy, identify;
+static Method getLoaded, getSave;
+static uint8_t loadedState;
+static unsigned saveReads;
 static Method guestByID, guestEnabled;
 static int hiddenGuest;
 
@@ -108,6 +112,8 @@ static Object *dispatch(const Method *m, void *instance, void **args, Exception 
     }
     if (m == &guestEnabled) return number(&boolean, o->number != hiddenGuest);
     (void)error;
+    if (m == &getLoaded) return number(&boolean, loadedState);
+    if (m == &getSave) { ++saveReads; return &selected; }
     if (m == a->focusedTool) return &selected;
     if (m == a->duration) return decimal(48);
     if (m == a->usesBattery) return number(&boolean, 1);
@@ -344,8 +350,29 @@ static void catches(Scene *scene) {
 #include "DaveClock.h"
 #include "DaveStores.h"
 
+static void saveIdentity(void) {
+    Activity prior = gameAPI;
+    Scene scene = {0};
+    DaveFrame frame = {0};
+    gameAPI.save = &getSave;
+    gameAPI.saveSystem = NULL;
+    assert(!readSaveIdentity(&scene, &frame) && !frame.saveUnloaded && !frame.profile && !saveReads);
+    gameAPI.saveSystem = &manager;
+    gameAPI.gameLoaded = NULL;
+    assert(!readSaveIdentity(&scene, &frame) && !frame.saveUnloaded && !frame.profile && !saveReads);
+    gameAPI.gameLoaded = &getLoaded;
+    loadedState = 0;
+    assert(!readSaveIdentity(&scene, &frame) && frame.saveUnloaded && !frame.profile && !saveReads);
+    frame = (DaveFrame){0};
+    loadedState = 1;
+    assert(readSaveIdentity(&scene, &frame) && hasSave(frame) && frame.profile == 92);
+    assert(scene.save == &selected && frame.saveObject == (uintptr_t)&selected && saveReads == 1);
+    gameAPI = prior;
+}
+
 int main(void) {
     prepare();
+    saveIdentity();
     Scene scene = {.loot = allocate(NULL), .save = allocate(NULL), .signal = &signalManager, .player = &player,
                    .movement = allocate(NULL), .grater = allocate(NULL), .staminaMax = 73};
     scene.owner[GOLD] = allocate(NULL);

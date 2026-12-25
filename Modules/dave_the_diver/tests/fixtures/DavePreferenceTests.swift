@@ -21,7 +21,7 @@ final class FixtureContracts: XCTestCase {
             let url = URL(fileURLWithPath: path)
             let legacy = VersionedDocumentStore(path: url, versions: 1...1)
             let previous = VersionedDocumentStore(path: url, versions: 1...2)
-            let store = VersionedDocumentStore(path: url, versions: 1...4)
+            let store = VersionedDocumentStore(path: url, versions: 1...5)
             let empty = DavePreferences()
             let oldNames = ["ammo", "autoHarpoon", "damage", "freezeFish", "infiniteBattery", "infiniteDrones",
                             "infiniteItems", "infiniteTraps", "oxygen", "perfectCatch", "stealth", "weightless"]
@@ -83,37 +83,56 @@ final class FixtureContracts: XCTestCase {
             let afterQuit = try DavePreferences.load(store, trainer: "first")
             XCTAssertTrue(afterQuit == empty)
 
-            // Version 4 persists numeric locks, validates bounds/integer fields, and clears on Disable All.
-            let withLocks = try speed.withLock("gold", value: 4305).withLock("swimSpeed", value: 2.5)
-            let editedLock = try XCTUnwrap(withLocks.updatingLockedValue("gold", value: 9000))
+            // V4 had no save-owner proof. Keep its ordinary settings, never its locks.
+            let oldPath = url.appendingPathExtension("v4")
+            let v4 = VersionedDocumentStore(path: oldPath, versions: 1...4)
+            var legacyLocks = speed.payload
+            legacyLocks["trainer"] = "first"
+            legacyLocks["desiredLocks"] = ["gold": 333]
+            try v4.save(legacyLocks)
+            XCTAssertEqual(try DavePreferences.load(VersionedDocumentStore(path: oldPath, versions: 1...5), trainer: "first"), speed)
+            let owner: UInt64 = 0xabcdefff_12345678
+            let withLocks = try speed.withLock("gold", value: 4305, owner: owner).withLock("swimSpeed", value: 2.5, owner: owner)
+            let editedLock = try XCTUnwrap(withLocks.updatingLockedValue("gold", value: 9000, owner: owner))
             XCTAssertTrue(editedLock.locks == ["gold": 9000, "swimSpeed": 2.5])
             try editedLock.save(store, trainer: "first")
             let loadedLocks = try DavePreferences.load(store, trainer: "first")
             XCTAssertTrue(loadedLocks == editedLock)
-            let unlocked = try editedLock.withLock("swimSpeed", value: nil)
+            XCTAssertEqual(loadedLocks.forSave(owner), editedLock)
+            XCTAssertEqual(loadedLocks.forSave(owner + 1), speed)
+            XCTAssertEqual(loadedLocks.forSave(0), editedLock) // A loading frame proves neither identity nor replacement.
+            XCTAssertNil(loadedLocks.updatingLockedValue("gold", value: 999, owner: 0))
+            XCTAssertNil(loadedLocks.updatingLockedValue("gold", value: 999, owner: owner + 1))
+            XCTAssertThrowsError(try speed.withLock("gold", value: 333, owner: 0))
+            let unlocked = try editedLock.withLock("swimSpeed", value: nil, owner: owner)
             XCTAssertTrue(unlocked.locks == ["gold": 9000])
             XCTAssertTrue((try unlocked.setting(.disableAll, [:])?.locks ?? ["bad": 1]).isEmpty)
-            let v4Doc = try XCTUnwrap(store.load()).document
+            let ownedDoc = try XCTUnwrap(store.load()).document
             for badLocks: Any in [
                 ["oxygenLevel": 40], ["gold": 1.5], ["gold": 10_000_000], ["swimSpeed": 0.05],
                 ["gold": true], ["gold": "5"], 42,
             ] {
-                var damaged = v4Doc
+                var damaged = ownedDoc
                 damaged["desiredLocks"] = badLocks
                 try store.save(damaged)
                 XCTAssertTrue((try? DavePreferences.load(store, trainer: "first")) == nil)
             }
+            var unowned = ownedDoc
+            unowned.removeValue(forKey: "lockOwner")
+            try store.save(unowned)
+            XCTAssertThrowsError(try DavePreferences.load(store, trainer: "first"))
             let lockPacket = DaveLive.settingsPacket(editedLock)
-            XCTAssertTrue(lockPacket.frame.count == 20 + 4 + 2 * 4)
+            XCTAssertTrue(lockPacket.frame.count == 20 + 12 + 2 * 4)
             XCTAssertTrue(lockPacket.extra.first == ((1 << 6) | (1 << 12)))
 
-            let future = VersionedDocumentStore(path: url, versions: 1...5)
+            XCTAssertEqual(Array(lockPacket.extra[1...2]), [0x12345678, 0xabcdefff])
+            let future = VersionedDocumentStore(path: url, versions: 1...6)
             try future.save(["desired": oldNames, "desiredSpeed": Float(2)])
             let before = try Data(contentsOf: url)
             do { _ = try DavePreferences.load(store, trainer: "first"); XCTFail("accepted future version") }
-            catch BackendStorageError.unsupportedVersion(5) {}
+            catch BackendStorageError.unsupportedVersion(6) {}
             do { try empty.save(store, trainer: "second"); XCTFail("overwrote future version") }
-            catch BackendStorageError.unsupportedVersion(5) {}
+            catch BackendStorageError.unsupportedVersion(6) {}
             let after = try Data(contentsOf: url)
             XCTAssertTrue(after == before)
 
@@ -122,20 +141,31 @@ final class FixtureContracts: XCTestCase {
             let read = DaveLive.Packet()
             let mask = DaveLive.features["perfectCatch"]! | DaveLive.features["freezeFish"]!
             var observation: [UInt32] = read.echo + [1, mask, mask, 0, 4099, 0, 1, 1, 0, 0, 0, 0, mask, 2, 6]
-            observation += [Float(1).bitPattern, Float(1).bitPattern, 0, 0]
+            observation += [Float(1).bitPattern, Float(1).bitPattern, 0, 0, 0x12345678, 0xabcdefff]
             let metrics = observation.count, gold = metrics + 12, gameSpeed = metrics + 10
-            XCTAssertTrue(metrics == 25)
+            XCTAssertTrue(metrics == 27)
             observation += Array(repeating: 0, count: 30)
             observation[metrics] = Float(54).bitPattern
             observation[metrics + 1] = Float(120).bitPattern
             observation[gold] = Float(4305).bitPattern
             let snap = try DaveLive.Snapshot(observation, request: read)
+            XCTAssertEqual(snap.saveToken, owner)
             XCTAssertTrue(snap.frozenFish == 2 && snap.removedStops == 6)
             XCTAssertTrue(snap.values["gold"] == 4305 && snap.values["oxygenLevel"] == 54)
             let current = try DaveLive.packet(.setValue, ["field": "gold", "value": 538, "generation": 1], observed: snap)
             XCTAssertTrue(current.value == 538)
             let currentLock = try DaveLive.packet(.setLock, ["field": "gold", "locked": true, "generation": 1], observed: snap)
             XCTAssertTrue(currentLock.enabled)
+            var ownerUnknown = observation
+            ownerUnknown[25] = 0
+            ownerUnknown[26] = 0
+            let noSave = try DaveLive.Snapshot(ownerUnknown, request: read)
+            XCTAssertThrowsError(try DaveLive.packet(.setLock, ["field": "gold", "locked": true, "generation": 1], observed: noSave))
+            var restored = lockPacket.echo + observation.dropFirst(lockPacket.echo.count)
+            restored[15] = 1 << 12
+            XCTAssertEqual(try DaveLive.Snapshot(restored, request: lockPacket).locked, ["gold"])
+            restored[25] ^= 1
+            XCTAssertThrowsError(try DaveLive.Snapshot(restored, request: lockPacket))
             for generation: Any in [0, 2, -1, 1.25, true, "1", NSNull(), UInt64(UInt32.max) + 1] {
                 for command in [SelectedWorkerCommand.setValue, .setLock] {
                     var params: [String: Any] = ["field": "gold", "generation": generation]
@@ -186,7 +216,7 @@ final class FixtureContracts: XCTestCase {
             let scaled = DaveLive.features["itemMultiplier"]!
             let storage = DaveLive.actions["storage"]!
             var loading: [UInt32] = rates.echo + [1, scaled | storage, scaled, 0, 0, 0, 3, 0, 0, 0, 0, 0, mask | scaled, 0, 0]
-            loading += [Float(1).bitPattern, Float(2.5).bitPattern, 0, 0]
+            loading += [Float(1).bitPattern, Float(2.5).bitPattern, 0, 0, 0, 0]
             loading += Array(repeating: 0, count: 30)
             let gains = try DaveLive.Snapshot(loading, request: rates)
             XCTAssertTrue(gains.rates == ["itemMultiplier": 2.5] && gains.values.isEmpty)
@@ -206,14 +236,18 @@ final class FixtureContracts: XCTestCase {
                 bad[key] = invalid
                 XCTAssertTrue((try? DaveLive.packet(.setItemCount, bad, observed: snap)) == nil)
             }
+            let disable = try DaveLive.packet(.disableAll, [:], observed: snap)
+            let disconnect = try DaveLive.packet(.disconnect, [:], observed: snap)
+            XCTAssertTrue(disable.enabled && disable.carries(.disableAll) && !disable.carries(.disconnect))
+            XCTAssertTrue(!disconnect.enabled && disconnect.carries(.disconnect) && !disconnect.carries(.disableAll))
             let jobs = try [SelectedWorkerCommand.waterCrops, .ripenCrops, .breedFish].map { try DaveLive.packet($0, [:], observed: snap).action }
             XCTAssertTrue(jobs == [0x1000_0001, 0x1000_0002, 0x1000_0003])
-            let owned = try DaveLive.ItemCounts([0xda, 0x0400_0000, 0b10011, 2, 0, 1023001, 12, 1, 1015001, 99])
+            let owned = try DaveLive.ItemCounts([0xdb, 0x0400_0000, 0b10011, 2, 0, 1023001, 12, 1, 1015001, 99])
             XCTAssertTrue(owned.stores == ["ingredients": ["1023001": 12], "inventory": ["1015001": 99], "jungleItems": [:]])
             let brokenCounts: [[UInt32]] = [
-                [0xda, 0x0400_0000, 1, 2, 0, 1023001, 12], [0xda, 0x0400_0000, 1, 1, 1, 1015001, 9],
-                [0xda, 0x0400_0000, 1, 1, 0, 1023001, 0], [0xda, 0x0400_0000, 32, 0], [0xda, 0, 1, 0],
-                [0xda, 0x0400_0000, 1, 2, 0, 1023001, 12, 0, 1023001, 3], [0xda, 0x0400_0000, 1, 1, 0, 0, 3]
+                [0xdb, 0x0400_0000, 1, 2, 0, 1023001, 12], [0xdb, 0x0400_0000, 1, 1, 1, 1015001, 9],
+                [0xdb, 0x0400_0000, 1, 1, 0, 1023001, 0], [0xdb, 0x0400_0000, 32, 0], [0xdb, 0, 1, 0],
+                [0xdb, 0x0400_0000, 1, 2, 0, 1023001, 12, 0, 1023001, 3], [0xdb, 0x0400_0000, 1, 1, 0, 0, 3]
             ]
             for bad in brokenCounts { XCTAssertTrue((try? DaveLive.ItemCounts(bad)) == nil) }
 
@@ -249,7 +283,7 @@ final class FixtureContracts: XCTestCase {
                 }
                 let kind: Set<SelectedWorkerCommand>
                 switch request.action {
-                case 16: kind = [.disableAll, .disconnect]
+                case 16: kind = request.enabled ? [.disableAll] : [.disconnect]
                 case 0x1000_0001: kind = [.waterCrops]
                 case 0x1000_0002: kind = [.ripenCrops]
                 case 0x1000_0003: kind = [.breedFish]
@@ -271,7 +305,7 @@ final class FixtureContracts: XCTestCase {
                 for command in kind { let record = try prove(command); XCTAssertTrue(record == nil) }
             }
             XCTAssertTrue(kinds.isSuperset(of: [settings, [.setValue], [.setLock], [.setItemCount], [.ripenCrops], [.breedFish],
-                                                [.disableAll, .disconnect]]))
+                                                [.disableAll], [.disconnect]]))
             XCTAssertTrue(Set(frames.map(\.region)) == [0, 1, 2, 3])
             let counted = try replies.filter(isCount).map { try DaveLive.ItemCounts($0).stores }
             XCTAssertTrue(counted == [["ingredients": ["1023001": 12], "inventory": ["1015001": 99], "jungleItems": [:]]])
@@ -280,8 +314,9 @@ final class FixtureContracts: XCTestCase {
             XCTAssertTrue(stock.prefix(4).map(\.accepted) == [true, true, false, false])
             XCTAssertTrue(stock.prefix(3).map(\.results) == [[4, 40], [40, 99], [99, 99]])
             // Each replacement save refuses one edit without touching its items.
-            XCTAssertTrue(stock.dropFirst(4).map(\.accepted) == [false, true, true, false, true])
-            XCTAssertTrue(stock.dropFirst(4).map(\.results) == [[0, 0], [99, 21], [21, 22], [0, 0], [22, 24]])
+            XCTAssertTrue(stock.dropFirst(4).map(\.accepted) == [false, true, true, false, true, false, true, false, true])
+            XCTAssertTrue(stock.dropFirst(4).map(\.results) == [[0, 0], [99, 21], [21, 22], [0, 0], [22, 24],
+                                                                   [0, 0], [24, 26], [0, 0], [26, 28]])
             let farm = receipts.filter { $0.request.action >> 28 == 1 }.map(\.frame)
             XCTAssertTrue(farm.map(\.accepted) == [true, false] && farm[0].results[0] == 6)
             let noConsume = try XCTUnwrap(DaveLive.features["noMaterialConsume"])

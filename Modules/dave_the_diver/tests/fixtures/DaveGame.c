@@ -6,7 +6,7 @@
 #include <unistd.h>
 
 static DaveFrame frame = {
-    .region = DIVING, .actor = 1, .weapon = 1, .accessory = 101, .profile = 7, .base_rounds = 6,
+    .region = DIVING, .actor = 1, .weapon = 1, .accessory = 101, .profile = 7, .saveObject = 1, .base_rounds = 6,
     .buffs = 22, .supported = DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_HARPOON | DAVE_FREEZE,
     .metrics = ((1u << METRIC_COUNT) - 1) & ~((1u << STAMINA) | (1u << WASABI) | (1u << SERVING) | (1u << LIKES) |
         (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES) | (1u << ITEMS)),
@@ -14,6 +14,7 @@ static DaveFrame frame = {
               [SWIM] = 1, [HIT_GRACE] = 2, [BREATH_TIME] = 1, [LOAD_LIMIT] = 185, [LOOT_PRICE] = 1,
               [CARGO_PRICE] = 1, [GOLD] = 100, [BEI] = 7, [BATTERY] = 75, [POWER] = 1}
 };
+static DaveFrame unloadedFrame;
 static int delay_scale;
 static bool loading;
 static const DaveFlags sharable = DAVE_MONEY_MULT | DAVE_ITEM_MULT | DAVE_NO_CONSUME | DAVE_DENSITY;
@@ -30,6 +31,9 @@ static DaveFrame readFrame(DaveFlags locks) {
     f.itemRate = itemsNow;
     f.actions = DAVE_STORAGE | DAVE_CROPS;
     return f;
+}
+static DaveFrame readSave(void) {
+    return (DaveFrame){.profile = frame.profile, .saveObject = frame.saveObject, .saveUnloaded = frame.saveUnloaded};
 }
 static int switches;
 static bool refuseProtection;
@@ -117,7 +121,7 @@ static uint32_t counts(DaveStock *out, unsigned capacity, unsigned *count) {
 }
 
 int fixtureStart(const char *path, char *diagnostic, size_t capacity) {
-    DaveRuntime api = {readFrame, protect, edit, scale, effects, share, farm, stock, counts};
+    DaveRuntime api = {readFrame, protect, edit, scale, effects, share, farm, stock, counts, readSave};
     return MGTDaveStart(path, api, diagnostic, capacity);
 }
 
@@ -175,7 +179,7 @@ int fixtureStep(int step) {
         case 13: return running;
         case 14:
             dive = frame;
-            frame = (DaveFrame){.actor = 5, .region = BOAT, .profile = 7,
+            frame = (DaveFrame){.actor = 5, .region = BOAT, .profile = 7, .saveObject = 1,
                 .metrics = (1u << GOLD) | (1u << BEI) | (1u << FLAME) | (1u << RESEARCH) |
                            (1u << TRUST) | (1u << FOLLOWERS) | (1u << SPEED),
                 .value = {[GOLD] = 111, [BEI] = 100, [SPEED] = 1}};
@@ -211,7 +215,10 @@ int fixtureStep(int step) {
         case 32: loading = false; break;
         case 33: ore = 9; break;
         // Another save opens, with its own items.
-        case 34: frame.profile++; ore = 9; break;
+        case 34: frame.saveObject++; ore = 9; break;
+        // Unloading a save can precede reusing its object with other data.
+        case 35: unloadedFrame = frame; frame = (DaveFrame){.saveUnloaded = true}; break;
+        case 36: frame = unloadedFrame; frame.value[GOLD] = 200; break;
         case 12: return (int)(frame.value[DRONES] * 100 + frame.value[TRAPS]);
     }
     if (!loading) MGTDaveUpdate();

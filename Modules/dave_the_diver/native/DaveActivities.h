@@ -219,16 +219,30 @@ static void readGold(Scene *scene, DaveFrame *f, Object *player) {
     daveRecord(f, GOLD, amount);
 }
 
-static void readBalances(Scene *scene, DaveFrame *f) {
+// GetGameSave can return an object on the title screen. Require affirmative
+// loading evidence before using its identity to authorize stored values.
+static bool readSaveIdentity(Scene *scene, DaveFrame *f) {
     const Activity *a = &gameAPI;
     Object *system = existing(a->saveSystem);
-    if (system && a->gameLoaded && !flag(system, a->gameLoaded, true)) return;
+    uint8_t loaded;
+    if (!system || !readValue(a->gameLoaded, system, &loaded, sizeof(loaded))) return false;
+    if (loaded != 1) {
+        f->saveUnloaded = loaded == 0;
+        return false;
+    }
     Object *save = call(a->save, NULL, NULL);
-    if (!save || !a->fromInt || !a->toInt) return;
+    if (!save) return false;
     Object *hash = call(a->hash, NULL, (void *[]){save});
-    if (!unpack(hash, a->integer, &f->profile, sizeof(f->profile)) || !f->profile) return;
+    if (!unpack(hash, a->integer, &f->profile, sizeof(f->profile)) || !f->profile) return false;
+    f->saveObject = (uintptr_t)save;
     scene->save = save;
-    if (scene->locks) return;
+    return true;
+}
+
+static void readBalances(Scene *scene, DaveFrame *f) {
+    const Activity *a = &gameAPI;
+    if (!readSaveIdentity(scene, f) || !a->fromInt || !a->toInt || scene->locks) return;
+    Object *save = scene->save;
     Object *player = call(a->playerInfo, save, NULL);
     Object *sns = call(a->sns, save, NULL);
     Object *sushi = f->region == RESTAURANT && f->actor ? call(a->sushi, save, NULL) : NULL;

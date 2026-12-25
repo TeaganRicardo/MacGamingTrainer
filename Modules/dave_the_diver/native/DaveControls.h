@@ -3,6 +3,7 @@
 #include "DaveRuntime.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Per-session control policy. The callbacks can also be supplied by an
@@ -34,6 +35,7 @@ static bool hasSettings(void) { return active || requested || locked || requeste
 static uint64_t actor, weapon, accessory;
 static DaveRegion region;
 static uint32_t ownerProfile, buffs;
+static uintptr_t ownerSaveObject;
 static bool extraUse;
 // Only the first activation in a service may refill an empty grater. If a
 // script subsequently clears it, wait for a refill or an explicit off/on.
@@ -47,8 +49,41 @@ static const struct { DaveFlags bit; DaveMetric field; } supplies[] = {
 #define SUPPLY_COUNT (sizeof(supplies) / sizeof(supplies[0]))
 static DaveFrame observed;
 // The save the last command saw. Releasing a scene clears `observed`, not this.
-static uint32_t observedProfile;
+static uint64_t observedSaveToken;
 static uint32_t generation;
+
+// A receipt for this loaded save instance, not a slot ID. Lease resets and
+// scene changes preserve it; another save or a new runtime cannot reuse it.
+static uint64_t saveToken;
+// A reset releases locks but can leave a durable plan with the worker. Watch
+// its owner until the worker actually returns or the save instance ends.
+static bool lockRestoreAuthorized;
+static uint32_t saveProfile;
+static uintptr_t saveObject;
+static bool hasSave(DaveFrame f) { return f.profile && f.saveObject && !f.saveUnloaded; }
+
+static void observeSave(DaveFrame f) {
+    if (f.saveUnloaded) {
+        saveProfile = 0;
+        saveObject = 0;
+        saveToken = 0;
+        lockRestoreAuthorized = false;
+        if (requestedLocks) releases |= LOST_OWNER;
+        locked = requestedLocks = pausedLocks = 0;
+        return;
+    }
+    if (!hasSave(f)) {
+        locked = 0;
+        return; // No numeric writes until the original owner can be confirmed.
+    }
+    if (f.profile == saveProfile && f.saveObject == saveObject) return;
+    saveProfile = f.profile;
+    saveObject = f.saveObject;
+    do { arc4random_buf(&saveToken, sizeof(saveToken)); } while (!saveToken);
+    lockRestoreAuthorized = false;
+    if (requestedLocks) releases |= LOST_OWNER;
+    locked = requestedLocks = pausedLocks = 0;
+}
 
 static bool ready(DaveFrame f) {
     if (!f.actor || f.region == NONE) return false;
@@ -90,13 +125,15 @@ static DaveFlags available(DaveFrame f) {
 }
 
 static bool sameScene(DaveFrame f, DaveFrame previous) {
-    return f.region == previous.region && f.actor == previous.actor && f.profile == previous.profile;
+    return f.region == previous.region && f.actor == previous.actor && f.profile == previous.profile &&
+           f.saveObject == previous.saveObject;
 }
 
 static void own(DaveFrame f) {
     actor = f.actor;
     region = f.region;
     ownerProfile = f.profile;
+    ownerSaveObject = f.saveObject;
 }
 
 // The last consumable would otherwise be removed from its slot immediately.
@@ -121,7 +158,7 @@ static bool releaseCurrent(void) {
         if (active & EFFECTS) ok &= runtime.effects(frame, 0);
         if (active & DAVE_OXYGEN) ok &= runtime.protect(actor, DAVE_OXYGEN, false);
         if (active & DAVE_DAMAGE) ok &= runtime.protect(actor, DAVE_DAMAGE, false);
-        if (frame.actor == actor && frame.region == region && frame.profile == ownerProfile) {
+        if (frame.actor == actor && frame.region == region && frame.profile == ownerProfile && frame.saveObject == ownerSaveObject) {
             if ((active & DAVE_POWER) && frame.buffs == buffs) ok &= runtime.edit(frame, POWER, 1);
             if (active & DAVE_ITEMS) ok &= releaseExtraUse(frame);
         }
@@ -210,7 +247,8 @@ static bool toggle(DaveFlags bit, bool enable, DaveFrame f) {
 
 static bool canEdit(DaveFrame f, DaveMetric key, float value) {
     if (!(metrics(f) & observed.metrics & (1u << key)) || !isfinite(value) || !sameScene(f, observed)) return false;
-    if (!sameSource(key, f, observed) || ((f.readOnly | observed.readOnly) & (1u << key))) return false;
+    if ((hasSave(f) && saveToken != observedSaveToken) || !sameSource(key, f, observed) ||
+        ((f.readOnly | observed.readOnly) & (1u << key))) return false;
     bool whole = truncf(value) == value;
     switch (key) {
         case AIR: return whole && value >= 1 && value <= f.value[CAPACITY];
@@ -266,7 +304,7 @@ static bool edit(DaveFrame f, DaveMetric key, float value) {
 }
 
 // Supply and vital cards share their gameplay toggle. Other numeric locks
-// follow the same saved-plan contract as switches and game speed.
+// restore only for the same confirmed save instance.
 static bool canLock(DaveMetric key) {
     if (key == WASABI || key == SPEED || key == AIR || key == CAPACITY || key == MAGAZINE) return false;
     for (size_t i = 0; i < SUPPLY_COUNT; ++i)
@@ -295,7 +333,7 @@ static bool validLockValue(DaveMetric key, float value) {
 
 static bool canApplyLock(DaveFrame f, DaveMetric key, float value) {
     uint32_t bit = 1u << key;
-    if (!validLockValue(key, value) || !(metrics(f) & bit) || (f.readOnly & bit)) return false;
+    if (!hasSave(f) || !validLockValue(key, value) || !(metrics(f) & bit) || (f.readOnly & bit)) return false;
     if (key == LOAD_LIMIT && (active & DAVE_WEIGHT)) return false;
     if (key == POWER && !f.buffs) return false;
     if ((key == TIPS || key == OTHER_SALES) && !f.report) return false;
@@ -315,10 +353,12 @@ static bool pendingLockReady(DaveFrame f) {
 
 static bool lockField(DaveFrame f, DaveMetric key, bool enable) {
     uint32_t bit = 1u << key;
-    if (!canLock(key) || !sameScene(f, observed) || !sameSource(key, f, observed)) return false;
+    if (!hasSave(f) || saveToken != observedSaveToken || !canLock(key) ||
+        !sameScene(f, observed) || !sameSource(key, f, observed)) return false;
     if (!enable) {
         locked &= ~bit;
         requestedLocks &= ~bit;
+        if (!requestedLocks) lockRestoreAuthorized = false;
         pausedLocks &= ~bit;
         return true;
     }
@@ -329,6 +369,7 @@ static bool lockField(DaveFrame f, DaveMetric key, bool enable) {
     targetValue[key] = f.value[key];
     requestedLockValue[key] = f.value[key];
     requestedLocks |= bit;
+    lockRestoreAuthorized = true;
     pausedLocks &= ~bit;
     locked |= bit;
     return true;
@@ -363,6 +404,7 @@ static bool keepValues(DaveFrame f) {
 
 // Switches, Time Warp and saved numeric locks reapply whenever their owner is ready.
 static bool applyPlan(DaveFrame f) {
+    observeSave(f);
     if (!ready(f)) return true;
     DaveFlags changes = (active & SCENE_TOGGLES) ^ (requested & sceneControls(f));
     if (changes & requested & DAVE_WEIGHT) {
@@ -407,9 +449,13 @@ static bool applyPlan(DaveFrame f) {
 }
 
 static bool maintain(void) {
-    if (!active && !locked && !(requested & SCENE_TOGGLES) && !requestedLocks && requestedRate == 1 && !deferredSpeedRelease) return true;
+    if (!active && !locked && !(requested & SCENE_TOGGLES) && !requestedLocks && requestedRate == 1 && !deferredSpeedRelease) {
+        if (lockRestoreAuthorized) observeSave(runtime.readSave());
+        return true;
+    }
     DaveFlags watch = active | (requested & SCENE_TOGGLES) | (requestedRate != 1 || deferredSpeedRelease ? DAVE_SPEED : 0);
     DaveFrame f = runtime.read((locked || requestedLocks) ? 0 : watch);
+    observeSave(f);
     // A story lock can outlast the session. Only release a controller that
     // is still ours, and never retry a removal with an unknown result.
     if (deferredSpeedRelease && !f.speedBlocked) {
@@ -418,7 +464,8 @@ static bool maintain(void) {
         if (!hasSettings()) return true;
         f = runtime.read((locked || requestedLocks) ? 0 : watch);
     }
-    if ((active || locked) && (f.region != region || f.actor != actor || !ready(f) || f.profile != ownerProfile)) {
+    if ((active || locked) && (f.region != region || f.actor != actor || !ready(f) || f.profile != ownerProfile ||
+                              f.saveObject != ownerSaveObject)) {
         releases |= !ready(f) || f.region != region ? LOST_SCENE : LOST_OWNER;
         if (!releaseCurrent()) return false;
         // Two valid owners can follow each other without an empty frame.
@@ -499,12 +546,14 @@ static DaveFlags runAvailability(DaveRun action) { return action == BREED_FISH ?
 
 // Little-endian Dave payload. Keep this private format in sync with DavePacket.swift.
 // tag, enable, 0, 0, action, value, first, second.
-//   plan:  value = game speed, first and second = money and item rates
+//   plan:  value = game speed, first and second = money and item rates;
+//          optional lock mask, save receipt (low/high), then values in metric order
 //   edit:  value = the new number        lock: enable
+//   reset: enable discards the saved-lock receipt; disconnect/lease reset retains it
 //   stock: action holds the store, first = item, second = count
 // Each unsigned 32-bit reply field needs at most ten digits and a separator.
 enum {
-    DAVE_PACKET_TAG = 0xda, DAVE_PACKET_BYTES = 20, DAVE_REPLY_HEADER = 25,
+    DAVE_PACKET_TAG = 0xdb, DAVE_PACKET_BYTES = 20, DAVE_REPLY_HEADER = 27,
     DAVE_REPLY_BYTES = 12 * (DAVE_REPLY_HEADER + 1 + METRIC_COUNT)
 };
 
@@ -529,15 +578,18 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
     DaveRun job = (DaveRun)(action & ~DAVE_RUN);
     DaveStock wanted = {action & ~DAVE_STOCK, (int32_t)first, (int32_t)second};
     if (!plan && !stocking && (first || second)) return INVALID_PACKET;
-    if (enable && !locking) return INVALID_PACKET;
+    if (enable && !locking && action != DAVE_RESET) return INVALID_PACKET;
     uint32_t planLocks = 0;
+    uint64_t planToken = 0;
     float planLockValues[METRIC_COUNT] = {0};
     if (plan) {
         if ((action & ~(DAVE_PLAN | TOGGLES)) || !(value >= 0.1f && value <= 5) ||
             !validRate(fromBits(first)) || !validRate(fromBits(second))) return INVALID_PACKET;
         if (size != DAVE_PACKET_BYTES) {
-            if (size < DAVE_PACKET_BYTES + 4) return INVALID_PACKET;
+            if (size < DAVE_PACKET_BYTES + 12) return INVALID_PACKET;
             planLocks = word(packet, 5);
+            planToken = word(packet, 6) | ((uint64_t)word(packet, 7) << 32);
+            if (!planLocks || !planToken) return INVALID_PACKET;
             uint32_t remaining = planLocks;
             size_t count = 0;
             for (DaveMetric lockKey = 0; lockKey < METRIC_COUNT; ++lockKey) {
@@ -547,11 +599,11 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
                 remaining &= ~bit;
                 ++count;
             }
-            if (remaining != 0 || size != DAVE_PACKET_BYTES + 4 + 4 * count) return INVALID_PACKET;
+            if (remaining != 0 || size != DAVE_PACKET_BYTES + 12 + 4 * count) return INVALID_PACKET;
             size_t index = 0;
             for (DaveMetric lockKey = 0; lockKey < METRIC_COUNT; ++lockKey) {
                 if (!(planLocks & (1u << lockKey))) continue;
-                float lockValue = fromBits(word(packet, 6 + (unsigned)index));
+                float lockValue = fromBits(word(packet, 8 + (unsigned)index));
                 if (!validLockValue(lockKey, lockValue)) return INVALID_PACKET;
                 planLockValues[lockKey] = lockValue;
                 ++index;
@@ -570,6 +622,7 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
     } else if (action && action != DAVE_RESET) return INVALID_PACKET;
 
     DaveFrame frame = runtime.read(0);
+    observeSave(frame);
     bool accepted = true, ok = true;
     uint32_t results[2] = {0};
     if (numeric) {
@@ -590,13 +643,15 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
     } else if (stocking) {
         int32_t before = 0, after = 0;
         // The count was chosen from one save's items. Never write it to another save.
-        bool allowed = (frame.actions & DAVE_STORAGE) && frame.profile == observedProfile;
+        bool allowed = (frame.actions & DAVE_STORAGE) && hasSave(frame) &&
+                       saveToken == observedSaveToken;
         int outcome = runtime.stock && allowed ? runtime.stock(wanted, &before, &after) : 1;
         accepted = outcome == 0;
         ok = outcome >= 0;
         results[0] = (uint32_t)before;
         results[1] = (uint32_t)after;
     } else if (action == DAVE_RESET) {
+        if (enable) lockRestoreAuthorized = false;
         moneyRate = itemRate = 1;
         ok = reset();
     } else if (plan) {
@@ -605,7 +660,9 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         requestedRate = value;
         moneyRate = fromBits(first);
         itemRate = fromBits(second);
+        if (!lockRestoreAuthorized || planToken != saveToken) planLocks = 0;
         requestedLocks = planLocks;
+        lockRestoreAuthorized = planLocks != 0;
         pausedLocks = 0;
         for (DaveMetric lockKey = 0; lockKey < METRIC_COUNT; ++lockKey) {
             uint32_t bit = 1u << lockKey;
@@ -634,10 +691,13 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
             }
         }
     }
+    observeSave(next);
+    uint64_t nextSaveToken = hasSave(next) ? saveToken : 0;
     if (!sameScene(next, observed) || next.weapon != observed.weapon ||
-        next.accessory != observed.accessory || next.report != observed.report || next.buffs != observed.buffs) ++generation;
+        next.accessory != observed.accessory || next.report != observed.report || next.buffs != observed.buffs ||
+        nextSaveToken != observedSaveToken) ++generation;
     observed = next;
-    observedProfile = next.profile;
+    observedSaveToken = nextSaveToken;
     DaveFlags mask = available(observed), shared = observed.shared & SHARED;
     uint32_t fields = metrics(observed);
     if (!ok || (active & ~mask) || (active & PROTECTION & ~observed.protected) ||
@@ -669,7 +729,7 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         (active & DAVE_FREEZE) ? observed.frozenFish : 0,
         fields && observed.region == DIVING ? observed.removedStops : 0,
         bits((shared & DAVE_MONEY_MULT) ? observed.moneyRate : 1), bits((shared & DAVE_ITEM_MULT) ? observed.itemRate : 1),
-        results[0], results[1],
+        results[0], results[1], (uint32_t)observedSaveToken, (uint32_t)(observedSaveToken >> 32),
     };
     _Static_assert(sizeof(header) / sizeof(*header) == DAVE_REPLY_HEADER, "Dave reply header changed");
     int length = 0;

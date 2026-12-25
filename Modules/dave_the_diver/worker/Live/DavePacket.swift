@@ -79,7 +79,7 @@ extension DaveLive {
                     values.append(value.bitPattern)
                 }
             }
-            if lockMask != 0 { extra = [lockMask] + values }
+            if lockMask != 0 { extra = [lockMask, UInt32(truncatingIfNeeded: settings.lockOwner), UInt32(settings.lockOwner >> 32)] + values }
         }
         return Packet(action: mask, value: settings.speed, first: settings.rates["moneyMultiplier"]!.bitPattern,
                       second: settings.rates["itemMultiplier"]!.bitPattern, extra: extra)
@@ -94,7 +94,7 @@ extension DaveLive {
         var extra: [UInt32] = []
 
         static let counts = Packet(action: DaveLive.counts)
-        static let tag: UInt8 = 0xda
+        static let tag: UInt8 = 0xdb
         var frame: [UInt8] {
             var data: [UInt8] = [Self.tag, enabled ? 1 : 0, 0, 0]
             for word in [action, value.bitPattern, first, second] + extra {
@@ -111,7 +111,8 @@ extension DaveLive {
                 action >= base && action - base < UInt32(names.count)
             }
             switch command {
-            case .disableAll, .disconnect: return action == DaveLive.reset
+            case .disableAll: return action == DaveLive.reset && enabled
+            case .disconnect: return action == DaveLive.reset && !enabled
             case .setFeature, .setGameSpeed, .setMultiplier: return action & ~DaveLive.featureMask == DaveLive.plan
             case .setLock: return isOne(of: DaveLive.fields, from: DaveLive.lock)
             case .setValue: return isOne(of: DaveLive.fields, from: DaveLive.edit)
@@ -132,6 +133,7 @@ extension DaveLive {
         let active: UInt32
         let accepted: Bool
         let baseRounds, generation, maxWasabi: UInt32
+        let saveToken: UInt64
         let region, releases, requested: UInt32
         let frozenFish, removedStops: UInt32
         var locked = [String]()
@@ -156,7 +158,7 @@ extension DaveLive {
 
         init(_ reply: [UInt32], request: Packet) throws {
             let names = DaveLive.fields
-            let headerCount = 25, actions = DaveLive.actionMask
+            let headerCount = 27, actions = DaveLive.actionMask
             guard reply.count == headerCount + names.count, reply.starts(with: request.echo), reply[6] <= 1,
                   reply[7] & ~(DaveLive.featureMask | actions) == 0, reply[8] & ~(reply[7] & ~actions) == 0,
                   reply[9] & ~33 == 0, reply[9] & reply[7] == reply[8] & 33 else {
@@ -174,6 +176,8 @@ extension DaveLive {
             frozenFish = reply[19]
             removedStops = reply[20]
             results = [reply[23], reply[24]]
+            saveToken = UInt64(reply[25]) | UInt64(reply[26]) << 32
+            guard reply[15] == 0 || saveToken != 0 else { throw DaveLive.unavailable }
             guard frozenFish <= 2048, frozenFish == 0 || active & DaveLive.features["freezeFish"]! != 0,
                   removedStops == 0 || region == 1
             else { throw DaveLive.unavailable }
@@ -250,6 +254,10 @@ extension DaveLive {
                 else { throw DaveLive.unavailable }
             } else if bit & DaveLive.plan != 0 {
                 let allowedLocks = request.extra.first ?? 0
+                if !locked.isEmpty && !request.extra.isEmpty {
+                    guard request.extra.count >= 3, saveToken == (UInt64(request.extra[1]) | UInt64(request.extra[2]) << 32)
+                    else { throw DaveLive.unavailable }
+                }
                 guard accepted, bit == DaveLive.plan | requested,
                       request.extra.isEmpty || (reply[15] & ~allowedLocks == 0),
                       values["gameSpeed"].map({ $0 == request.value }) ?? true,
@@ -308,13 +316,13 @@ extension DaveLive {
             guard let raw = params.removeValue(forKey: "generation") as? NSNumber,
                   CFGetTypeID(raw) != CFBooleanGetTypeID(), let generation = UInt32(exactly: raw.doubleValue)
             else { throw WorkerFailure.invalid("Invalid Dave scene generation.") }
-            guard generation == observed.generation, observed.region != 0 else {
+            guard generation == observed.generation, observed.region != 0, command != .setLock || observed.saveToken != 0 else {
                 throw WorkerFailure("not_ready", "daveTheDiver.status.waiting")
             }
         }
         switch command {
         case .disableAll, .disconnect:
-            if params.isEmpty { return Packet(action: Self.reset) }
+            if params.isEmpty { return Packet(action: Self.reset, enabled: command == .disableAll) }
         case .setLock:
             if params.count == 2, let key = params["field"] as? String, Self.lockable.contains(key),
                let index = Self.fields.firstIndex(of: key), let locked = params["locked"] as? NSNumber,

@@ -11,6 +11,8 @@ struct DavePreferences: Equatable {
     private(set) var rates = Self.defaultRates
     private(set) var locks: [String: Float] = [:]
 
+    private(set) var lockOwner: UInt64 = 0
+
     var payload: [String: Any] {
         ["desired": switches.sorted(), "desiredSpeed": speed, "desiredRates": rates, "desiredLocks": locks]
     }
@@ -38,17 +40,26 @@ struct DavePreferences: Equatable {
                 locks[field] = parsed
             }
         }
+        var owner: UInt64 = 0
+        if saved.version < 5 {
+            locks.removeAll() // Older plans did not say which save authorized their values.
+        } else if !locks.isEmpty {
+            guard let text = saved.document["lockOwner"] as? String, let token = UInt64(text, radix: 16), token != 0
+            else { throw BackendStorageError.malformed }
+            owner = token
+        }
         // Version 1 had no trainer owner. Do not run those settings on first
         // launch after the upgrade. Leave the old file untouched until an edit.
         if saved.version == 1 { return Self() }
         guard let previous = saved.document["trainer"] as? String, !previous.isEmpty
         else { throw BackendStorageError.malformed }
         guard previous == trainer else { return Self() }
-        return Self(switches: Set(names), speed: speed, rates: rates, locks: locks)
+        return Self(switches: Set(names), speed: speed, rates: rates, locks: locks, lockOwner: owner)
     }
 
     func save(_ store: VersionedDocumentStore, trainer: String) throws {
         var document = payload
+        if !locks.isEmpty { document["lockOwner"] = String(lockOwner, radix: 16) }
         document["trainer"] = trainer
         try store.save(document, requireSupportedVersion: true)
     }
@@ -73,20 +84,30 @@ struct DavePreferences: Equatable {
         return value
     }
 
-    func withLock(_ field: String, value: Float?) throws -> Self {
-        guard DaveLive.lockable.contains(field) else { throw WorkerFailure.invalid("Invalid Dave lock field.") }
+    func forSave(_ token: UInt64) -> Self {
+        guard token != 0, !locks.isEmpty, lockOwner != token else { return self }
         var next = self
+        next.locks.removeAll()
+        next.lockOwner = 0
+        return next
+    }
+
+    func withLock(_ field: String, value: Float?, owner: UInt64) throws -> Self {
+        guard DaveLive.lockable.contains(field) else { throw WorkerFailure.invalid("Invalid Dave lock field.") }
+        var next = forSave(owner)
         if let value {
-            guard DaveLive.validLockValue(field, value) else { throw WorkerFailure.invalid("Invalid Dave lock value.") }
+            guard owner != 0, DaveLive.validLockValue(field, value) else { throw WorkerFailure.invalid("Invalid Dave lock value.") }
             next.locks[field] = value
+            next.lockOwner = owner
         } else {
             next.locks.removeValue(forKey: field)
+            if next.locks.isEmpty { next.lockOwner = 0 }
         }
         return next
     }
 
-    func updatingLockedValue(_ field: String, value: Float) -> Self? {
-        guard locks[field] != nil, DaveLive.validLockValue(field, value) else { return nil }
+    func updatingLockedValue(_ field: String, value: Float, owner: UInt64) -> Self? {
+        guard owner != 0, owner == lockOwner, locks[field] != nil, DaveLive.validLockValue(field, value) else { return nil }
         var next = self
         next.locks[field] = value
         return next
