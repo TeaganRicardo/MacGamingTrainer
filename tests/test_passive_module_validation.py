@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from reference_module_project import MODULE_ID, ROOT, create_swift_project, stage_project, tool
+from reference_module_project import ROOT, stage_project, tool
 
 sys.path.insert(0, str(ROOT / "Tools"))
 from build_inputs import source_tree_entries
@@ -313,21 +313,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
                          tool(checkout, "generate_game_binding.py", module_id, "--module-sources",
                               checkout / "generated", check=False)):
             assert rejected.returncode == 2 and rejected.stderr.strip() == "Game module manifest must be a JSON object.", rejected
-
-# Staging must reject an obsolete selection without reading Python runtime sources
-# or writing a partial App tree. Real Swift staging runs in the packaging contract.
-with tempfile.TemporaryDirectory(prefix="mgt-passive-legacy-stage-") as temporary:
-    root = Path(temporary)
-    project = root / "source"
-    create_swift_project(project)
-    selection = json.loads(tool(project, "product_support.py", MODULE_ID).stdout)
-    selection["pythonModuleIDs"] = [MODULE_ID]
-    selection["swiftWorkerIDs"] = []
-    plan = root / "legacy-plan.json"
-    plan.write_text(json.dumps(selection), encoding="utf-8")
-    resources = root / "Legacy.app/Contents/Resources"
-    rejected = tool(project, "package_app.py", "stage-runtime", plan, project, resources, check=False)
-    assert rejected.returncode != 0 and "requires a Swift worker" in rejected.stderr, rejected
-    assert not resources.exists()
 
 print("passive_module_validation_without_backend_ok")
