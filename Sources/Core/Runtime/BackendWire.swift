@@ -83,14 +83,8 @@ struct BackendRequest<Parameters: Codable>: Codable {
 /// Unknown members still count toward the request's replay identity.
 struct BackendInboundRequest {
     let fields: BackendFields
-    let saveIntegerWitness: BackendSaveIntegerWitness?
 
     private enum Key: String { case id, command, params, deadline }
-
-    init(fields: BackendFields, saveIntegerWitness: BackendSaveIntegerWitness? = nil) {
-        self.fields = fields
-        self.saveIntegerWitness = saveIntegerWitness
-    }
 
     var id: String? { name(.id) }
     var command: String? { name(.command) }
@@ -118,12 +112,8 @@ struct BackendInboundRequest {
     }
 
     static func parse(_ data: Data) throws -> BackendInboundRequest? {
-        // JSONDecoder alone would accept 1.0 as Int. Keep token kinds and the
-        // narrow Save Editor witness in the same authoritative parse.
+        // JSONDecoder alone would accept 1.0 as Int. Keep the token kinds.
         let index = try TrainerJSON.indexRequest(data)
-        guard case .object(let object) = index.nodes[0] else { return nil }
-        let witness = BackendSaveIntegerWitness(nodes: index.nodes, numbers: index.numbers,
-                                               command: object[Key.command.rawValue], params: object[Key.params.rawValue])
         var values = [BackendValue](repeating: .null, count: index.nodes.count)
         for slot in index.nodes.indices.reversed() {
             switch index.nodes[slot] {
@@ -137,86 +127,12 @@ struct BackendInboundRequest {
                 case .integer(let value): values[slot] = .integer(value)
                 case .unsigned(let value): values[slot] = .unsigned(value)
                 case .real(let value): values[slot] = .real(value)
-                case .wide(let literal): values[slot] = .real(literal.rounded)
+                case .wide(let digits): values[slot] = .wide(digits)
                 }
             }
         }
         guard case .object(let fields) = values[0] else { return nil }
-        return BackendInboundRequest(fields: fields, saveIntegerWitness: witness)
-    }
-}
-
-/// Advanced Save Editor commands still hand an IEEE value to the Lua codec.
-/// Track exact integer spellings at the request boundary so an inexact value
-/// cannot become a different writable key, nor share a rounded replay stamp.
-struct BackendSaveIntegerWitness {
-    let replayKey: String
-    let exact: Bool
-    let query: Bool
-
-    fileprivate init?(nodes: [TrainerJSON.NumberIndex.Node], numbers: [TrainerJSON.RequestNumber],
-                      command: Int?, params: Int?) {
-        func node(_ slot: Int?) -> TrainerJSON.NumberIndex.Node? { slot.map { nodes[$0] } }
-        guard case .string(let commandName) = node(command), case .object(let params) = node(params) else { return nil }
-        if commandName == "save_editor_query", case .string("advanced") = node(params["domain"]) {
-            query = true
-        } else if commandName == "save_editor_stage" { query = false }
-        else { return nil }
-
-        var position = 0
-        var integers = [String]()
-        var valid = true
-        func number(_ slot: Int?) -> Bool {
-            switch node(slot) {
-            case .number(let index):
-                if case .wide(let literal) = numbers[index] {
-                    integers.append("\(position):\(literal.text)")
-                    if TrainerJSON.exactIntegerDecimal(literal.rounded) != literal.text { valid = false }
-                }
-            case .bool: break   // The legacy witness counted NSNumber booleans.
-            default: return false
-            }
-            position += 1
-            return true
-        }
-
-        if query, case .array(let path) = node(params["path"]) {
-            for item in path {
-                if !number(item), case .object(let fields) = nodes[item] { _ = number(fields["value"]) }
-            }
-        } else if !query, let value = params["value"] {
-            var pending = [value]
-            while let item = pending.popLast() {
-                if case .object(let fields) = nodes[item] {
-                    _ = number(fields["value"])
-                    if case .array(let entries) = node(fields["entries"]),
-                       entries.allSatisfy({ if case .object = nodes[$0] { return true }; return false }) {
-                        for entry in entries.reversed() {
-                            guard case .object(let pair) = nodes[entry] else { continue }
-                            if let value = pair["value"] { pending.append(value) }
-                            if let key = pair["key"] { pending.append(key) }
-                        }
-                    }
-                } else { _ = number(item) }
-            }
-        }
-        guard !integers.isEmpty else { return nil }
-        replayKey = integers.joined(separator: ",")
-        exact = valid
-    }
-
-    // Keep the legacy codec's local error code and atomicity for rejected
-    // paths/tables. The sentinel is intentionally not a numeric value.
-    func restoreIfInexact(in params: inout [String: Any]) {
-        guard !exact else { return }
-        if query {
-            params["path"] = self
-        } else if var typed = params["value"] as? [String: Any], typed["entries"] == nil {
-            typed["value"] = self
-            params["value"] = typed
-        } else {
-            params["value"] = self
-        }
+        return BackendInboundRequest(fields: fields)
     }
 }
 
@@ -302,6 +218,8 @@ typealias BackendFields = [String: BackendValue]
 enum BackendValue: Codable, Equatable {
     case null, bool(Bool), integer(Int64), unsigned(UInt64), real(Double)
     case decimal(Decimal)
+    /// The digits of a request integer beyond 64 bits.
+    case wide(String)
     case string(String), object(BackendFields), array([Self])
 
     init(from decoder: Decoder) throws {
@@ -325,6 +243,7 @@ enum BackendValue: Codable, Equatable {
         case .unsigned(let number): try field.encode(number)
         case .real(let number): try field.encode(number)
         case .decimal(let number): try field.encode(number)
+        case .wide(let digits): try field.encode(Double(digits)!)
         case .string(let text): try field.encode(text)
         case .array(let items): try field.encode(items)
         case .object(let fields): try field.encode(fields)
@@ -358,7 +277,11 @@ enum BackendValue: Codable, Equatable {
         }
     }
 
-    var foundation: Any {
+    var foundation: Any { foundation(exactIntegers: false) }
+
+    /// With `exactIntegers`, an integer that neither 64 bits nor a Double can
+    /// hold stays a BackendValue, so no module can read it as a rounded number.
+    func foundation(exactIntegers: Bool) -> Any {
         switch self {
         case .null: return NSNull()
         case .bool(let flag): return NSNumber(value: flag)
@@ -366,9 +289,12 @@ enum BackendValue: Codable, Equatable {
         case .unsigned(let value): return NSNumber(value: value)
         case .real(let value): return NSNumber(value: value)
         case .decimal(let value): return NSDecimalNumber(decimal: value)
+        case .wide(let digits):
+            let rounded = Double(digits)!
+            return exactIntegers && TrainerJSON.exactIntegerDecimal(rounded) != digits ? self : NSNumber(value: rounded)
         case .string(let text): return text
-        case .array(let array): return array.map(\.foundation)
-        case .object(let fields): return fields.mapValues(\.foundation)
+        case .array(let array): return array.map { $0.foundation(exactIntegers: exactIntegers) }
+        case .object(let fields): return fields.mapValues { $0.foundation(exactIntegers: exactIntegers) }
         }
     }
 }

@@ -174,14 +174,6 @@ package enum TrainerJSON {
         }
     }
 
-    /// Request-only witness for integer spellings that cannot use Int64 or
-    /// UInt64. The save codec still owns whether its Lua Double may represent
-    /// that integer; unrelated commands see the original finite Double.
-    package struct WideIntegerLiteral {
-        package let text: String
-        package let rounded: Double
-    }
-
     package static func object(with data: Data, rejectTrailingCommas: Bool = false,
                        uniqueKeys: Bool = false, number: (String) -> NSNumber?) throws -> Any {
         try materialize(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: uniqueKeys) { number($0) }
@@ -345,7 +337,9 @@ package enum TrainerJSON {
     }
 
     package enum RequestNumber {
-        case integer(Int64), unsigned(UInt64), real(Double), wide(WideIntegerLiteral)
+        case integer(Int64), unsigned(UInt64), real(Double)
+        /// The digits of an integer beyond 64 bits. They still fit a finite Double.
+        case wide(String)
 
         fileprivate init?(_ token: String) {
             if token == "-0" { self = .integer(0) }
@@ -354,7 +348,7 @@ package enum TrainerJSON {
             else {
                 guard let rounded = Double(token), rounded.isFinite else { return nil }
                 if token.contains(where: { ".eE".contains($0) }) { self = .real(rounded) }
-                else { self = .wide(WideIntegerLiteral(text: token, rounded: rounded)) }
+                else { self = .wide(token) }
             }
         }
     }
