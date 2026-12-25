@@ -202,4 +202,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
         ["set_item_count", {"store": "inventory", "item": 1015001, "count": 5000, "generation": 4}],
         ["set_multiplier", {"feature": "itemMultiplier", "value": 2.5}],
         ["ripen_crops", {}],
+        # Exact receipt journeys: offline release, confirmed enable/release,
+        # eligible-but-unconfirmed, missing readback, scene-ineligible and
+        # held retired-epoch enable. Every key press dispatches only once.
+        ["set_feature", {"feature": "oxygen", "enabled": False}],
+        ["set_feature", {"feature": "oxygen", "enabled": True}],
+        ["set_feature", {"feature": "oxygen", "enabled": False}],
+        ["set_feature", {"feature": "oxygen", "enabled": True}],
+        ["set_feature", {"feature": "oxygen", "enabled": True}],
+        ["set_feature", {"feature": "oxygen", "enabled": True}],
+        ["set_feature", {"feature": "oxygen", "enabled": True}],
     ], edits

@@ -776,6 +776,25 @@ def check_cold_connect(worker, root):
                             assert observed["result"]["pid"] == proc1.pid, observed
                         finally:
                             forbid.unlink()
+
+                    # An additional matching game cannot be hidden by a valid
+                    # hot lease. A status read itself must retire availability,
+                    # not wait for the next attempted write to discover it.
+                    second = subprocess.Popen([str(executable)])
+                    try:
+                        ambiguous = ask("status")
+                        assert ambiguous["ok"] and ambiguous["result"]["directState"] == "absent", ambiguous
+                        assert not ambiguous["result"]["liveAvailable"] and not ambiguous["result"]["connected"], ambiguous
+                        assert ambiguous["result"]["targetIssue"] == {
+                            "key": "host.backend.error.multipleGameProcesses", "arguments": ["DAVE THE DIVER"]}, ambiguous
+                        refused = ask("connect")
+                        assert not refused["ok"] and refused["error"]["code"] == "ambiguous_target", refused
+                    finally:
+                        second.terminate()
+                        second.wait(timeout=5)
+                    restored = ask("connect")
+                    assert restored["ok"] and restored["result"]["connected"], restored
+                    assert restored["result"]["pid"] == proc1.pid, restored
                     assert ask("disconnect")["ok"]
                 with connected_worker(signed_worker, manifest, home) as (_, ask):
                     gen = ask("status")["result"]["generation"]

@@ -214,12 +214,16 @@ final class DaveDirect {
         #endif
     }
 
-    /// Verify that the already-connected mailbox still belongs to the same live
-    /// target process without re-hashing files or opening a rendezvous ping.
+    /// Verify the already-connected mailbox still belongs to the sole matching
+    /// live process without re-hashing files or opening a rendezvous ping.
+    /// Identity alone cannot distinguish a second matching game that launched
+    /// since the lease was installed. The ordinary discovery path reports any
+    /// ambiguity (or other unavailable target) before further commands.
     func activeBoundTarget(matching lifetime: ProcessLifetime) -> BackendTarget? {
         #if canImport(Darwin)
         guard state == .ready, let mailbox, !mailbox.tainted, !mailbox.receiptPending,
               let target = activeTarget, target.lifetime.same(lifetime),
+              let observed = try? probe.observedApplication(), observed.lifetime.same(lifetime),
               currentTarget(target)?.same(lifetime) == true else { return nil }
         return target
         #else
