@@ -29,6 +29,9 @@ final class DeadCellsModel: TrainerHostModel {
     private(set) var runtimeIssue: TrainerTextToken?
     @ObservationIgnored private let lifecycleSource: any TrainerLifecycleSource
     @ObservationIgnored private var presenceWatch: Task<Void, Never>?
+    @ObservationIgnored private var pendingRuntimeReadyTarget: TrainerTargetObservation?
+    @ObservationIgnored private var pendingOwnedPresenceTarget: TrainerTargetObservation?
+    @ObservationIgnored private var waitingRefreshScheduled = false
 
     private(set) var runGeneration: UInt64 = 0 {
         didSet { settings.retireRun() }
@@ -141,7 +144,7 @@ final class DeadCellsModel: TrainerHostModel {
         lifecycleSource: (any TrainerLifecycleSource)? = nil
     ) {
         self.services = services
-        self.lifecycleSource = lifecycleSource ?? TrainerWorkerLifecycleSource(session: services.session)
+        self.lifecycleSource = lifecycleSource ?? TrainerWorkerLifecycleSource(session: services.session, preserveTargetPID: true)
         self.shortcuts = DeadCellsShortcutStore(defaults: defaults)
         target = services.targetObservation
         let status = services.backendStatus
@@ -151,6 +154,10 @@ final class DeadCellsModel: TrainerHostModel {
         self.lifecycleSource.onEvent = { [weak self] event in
             self?.handleLifecycleEvent(event)
         }
+        self.lifecycleSource.onAvailability = { [weak self] available in
+            // A new Worker/target subscription cannot reuse a former hint.
+            if available != true { self?.pendingRuntimeReadyTarget = nil }
+        }
         statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
             let speedWasAdmitted = self.admitsHeldSpeedShortcut
@@ -158,6 +165,11 @@ final class DeadCellsModel: TrainerHostModel {
             if self.admission != current.admission { self.admission = current.admission }
             if speedWasAdmitted, !self.admitsHeldSpeedShortcut { self.hotkeys.invalidateHeldPresses() }
             self.profileSection.observeStatus(current)
+            if !current.backendAvailable || current.requiresTargetRestart {
+                self.clearWaitingRunHints()
+            } else if !current.busy {
+                self.scheduleWaitingRunRefresh()
+            }
             if !self.wardrobeOwnershipConfirmed { self.clearWardrobeChoices() }
             // Automatic replacement starts a client without calling backendDidStart.
             // Seed its offline settings before any refresh can return fresh defaults.
@@ -218,6 +230,7 @@ final class DeadCellsModel: TrainerHostModel {
 
     func beginTerminationFromHost() {
         terminationTarget = services.targetObservation
+        clearWaitingRunHints()
         stopPresenceWatch()
         lifecycleSource.stop()
     }
@@ -294,9 +307,47 @@ final class DeadCellsModel: TrainerHostModel {
 
     private func handleLifecycleEvent(_ event: BackendLifecycleSignal) {
         guard event == .runtimeReady, terminationTarget == nil, !detached,
-              live?.phase == .waiting, let pid = live?.pid else { return }
-        if target.processIdentifier != pid { services.refreshTargetPresence() }
-        guard live?.pid == pid, target.processIdentifier == pid, !admission.requiresTargetRestart else { return }
+              target.isRunning, !admission.requiresTargetRestart else { return }
+        // A ready wake may precede the waiting reply that armed it, or arrive
+        // during an unrelated command. Keep one hint for this exact lifetime;
+        // only a later accepted snapshot may establish a ready run.
+        pendingRuntimeReadyTarget = target
+        scheduleWaitingRunRefresh()
+    }
+
+    private func clearWaitingRunHints() {
+        pendingRuntimeReadyTarget = nil
+        pendingOwnedPresenceTarget = nil
+    }
+
+    private func scheduleWaitingRunRefresh() {
+        guard (pendingRuntimeReadyTarget != nil || pendingOwnedPresenceTarget != nil),
+              !waitingRefreshScheduled else { return }
+        waitingRefreshScheduled = true
+        // Status becomes idle before its reply payload and trust outcome are
+        // applied. Consume on the next actor turn, never inside that callback.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.waitingRefreshScheduled = false
+            self.consumeWaitingRunRefresh()
+        }
+    }
+
+    private func consumeWaitingRunRefresh() {
+        guard let owner = pendingOwnedPresenceTarget ?? pendingRuntimeReadyTarget else { return }
+        guard owner == target, terminationTarget == nil, !detached,
+              target.isRunning, !admission.requiresTargetRestart else {
+            clearWaitingRunHints()
+            return
+        }
+        if live?.phase == .ready, !busy {
+            clearWaitingRunHints()
+            return
+        }
+        guard live?.phase == .waiting, let pid = live?.pid,
+              target.processIdentifier == pid, !busy,
+              unavailableReason(.liveState) == nil else { return }
+        clearWaitingRunHints()
         refreshWaitingRun()
     }
 
@@ -328,7 +379,7 @@ final class DeadCellsModel: TrainerHostModel {
                 guard self.live?.phase == .waiting, self.live?.pid == pid else { break }
                 if self.target.processIdentifier == pid {
                     self.presenceWatch = nil
-                    if !self.admission.requiresTargetRestart { self.refreshWaitingRun() }
+                    // targetLifetimeChanged queued the one-shot discovery read.
                     return
                 }
             }
@@ -468,7 +519,10 @@ final class DeadCellsModel: TrainerHostModel {
                 default: break
                 }
             }
-            if observation.phase != .waiting { stopPresenceWatch() }
+            if observation.phase != .waiting {
+                clearWaitingRunHints()
+                stopPresenceWatch()
+            }
             let runChanged = live?.pid != observation.pid || live?.runId != observation.runId
                 || (live?.phase == .ready) != (observation.phase == .ready)
             if runChanged {
@@ -483,6 +537,7 @@ final class DeadCellsModel: TrainerHostModel {
                 observation.retainWardrobeChoices(from: live)
             }
             if live != observation { live = observation }
+            if observation.phase == .waiting { scheduleWaitingRunRefresh() }
             if observation.phase == .waiting, let pid = observation.pid, target.processIdentifier != pid {
                 startPresenceWatch()
             }
@@ -515,6 +570,7 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     private func clearLiveObservation(rechecking pid: Int32? = nil, retiringWorker: Bool = false) {
+        clearWaitingRunHints()
         stopPresenceWatch()
         if live != nil { runGeneration &+= 1 }
         live = nil
@@ -533,6 +589,7 @@ final class DeadCellsModel: TrainerHostModel {
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         let previous = target
+        if previous != observation { clearWaitingRunHints() }
         target = observation
         management.clearDiagnostics()
         if !observation.isRunning || (observation.processIdentifier != nil && sessionPID != observation.processIdentifier) {
@@ -545,6 +602,17 @@ final class DeadCellsModel: TrainerHostModel {
             stopPresenceWatch()
         }
         lifecycleSource.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
+        // An owned launch can produce its waiting receipt before Core discovers
+        // an unbundled PID. That first observation needs one read even if the
+        // earlier lifecycle subscription could not receive the native hint.
+        // Queue only after replacing the subscription; do not interrupt a
+        // barrier, or infer a ready run from process presence alone.
+        if observation.isRunning, !detached, terminationTarget == nil,
+           live?.phase == .waiting, let pid = live?.pid,
+           observation.processIdentifier == pid, previous.processIdentifier != pid {
+            pendingOwnedPresenceTarget = observation
+            scheduleWaitingRunRefresh()
+        }
     }
 
     func backendWillRestart() { clearLiveObservation(retiringWorker: true) }

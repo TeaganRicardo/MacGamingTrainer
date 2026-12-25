@@ -10,10 +10,12 @@ DirectOverlayABI 8-global bridge <-> Boot.update round-trip, and Hard Rule 2
 MGT_MAILBOX_UNKNOWN fencing."""
 
 import ctypes
+import errno
 import itertools
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -105,6 +107,16 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         if status == INSTALL_SUCCESS:
             self.lease, self.sequence = lease, 0
         return status
+
+    def wake_socket(self):
+        tx, rx = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        tx.setblocking(False)
+        rx.setblocking(False)
+        self.addCleanup(tx.close)
+        self.addCleanup(rx.close)
+        self.api.fixtureSetWakeSocket(tx.fileno())
+        self.addCleanup(self.api.fixtureSetWakeSocket, -1)
+        return tx, rx
 
     def ready(self):
         self.assertEqual(self.bootstrap(), INSTALL_SUCCESS, self.diagnostic.value)
@@ -323,6 +335,93 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.refused(LAYOUT_MISMATCH)
         self.assertEqual(self.api.fixtureReapply(self.diagnostic, len(self.diagnostic)), INSTALL_SUCCESS)
         self.assertEqual(self.field(self.observe(), "money"), "606")
+
+    def test_runtime_ready_probe_is_armed_by_waiting_and_checks_at_most_twice_per_second(self):
+        self.ready()
+        api = self.api
+        _, rx = self.wake_socket()
+        api.fixtureRunReadyPoll.argtypes = [ctypes.c_uint64]
+        api.fixtureRunReadyState(3)
+        api.fixtureRunReadyClockReset()
+        api.fixtureRunReadyPoll(1_000_000_000)
+        self.assertEqual(api.fixtureRunReadyArmed(), 0, "never arm before a waiting receipt")
+        with self.assertRaises(BlockingIOError):
+            rx.recv(1)
+
+        api.fixtureInRun(0)
+        api.fixtureRunReadyState(0)
+        self.refused(NOT_IN_RUN)
+        self.assertEqual(rx.recv(1), b"\x01", "receipt completion has its own wake byte")
+        self.assertEqual(api.fixtureRunReadyArmed(), 1)
+        api.fixtureRunReadyClockReset()
+        api.fixtureRunReadyPoll(1_000_000_000)  # class global is still NULL
+        api.fixtureRunReadyState(3)
+        for now in (1_000_000_000, 900_000_000, 1_499_999_999):
+            api.fixtureRunReadyPoll(now)
+            self.assertEqual(api.fixtureRunReadyArmed(), 1, "unsuccessful probes must also consume cooldown")
+        api.fixtureRunReadyPoll(1_500_000_000)
+        self.assertEqual(api.fixtureRunReadyArmed(), 0, "ready after cooldown emits one hint and disarms")
+        self.assertEqual(rx.recv(1), b"\x02", "ready hint is not a command receipt")
+        api.fixtureRunReadyPoll(2_000_000_000)
+        with self.assertRaises(BlockingIOError):
+            rx.recv(1)
+        self.assertEqual(api.fixtureInFlight(), 0, "readiness must not post a mailbox command")
+        self.assertEqual(api.fixtureMoney(), 606)
+
+    def test_runtime_ready_retries_full_wake_socket_without_posting_commands(self):
+        self.ready()
+        api = self.api
+        tx, rx = self.wake_socket()
+        api.fixtureRunReadyPoll.argtypes = [ctypes.c_uint64]
+        api.fixtureInRun(0)
+        api.fixtureRunReadyState(0)
+        self.refused(NOT_IN_RUN)
+        self.assertEqual(rx.recv(1), b"\x01")
+        # Saturate the real datagram socket, not a stubbed signal function.
+        for _ in range(100_000):
+            try:
+                tx.send(b"x")
+            except OSError as failure:
+                if failure.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.ENOBUFS):
+                    raise
+                break
+        else:
+            self.fail("fixture could not fill the wake socket")
+        api.fixtureRunReadyState(3)
+        api.fixtureRunReadyClockReset()
+        api.fixtureRunReadyPoll(1_000_000_000)
+        self.assertEqual(api.fixtureRunReadyArmed(), 1, "failed datagram must retain readiness hint")
+        while True:
+            try:
+                self.assertEqual(rx.recv(1), b"x", "full queue must not silently enqueue ready")
+            except BlockingIOError:
+                break
+        api.fixtureRunReadyPoll(1_499_999_999)
+        self.assertEqual(api.fixtureRunReadyArmed(), 1)
+        with self.assertRaises(BlockingIOError):
+            rx.recv(1)
+        api.fixtureRunReadyPoll(1_500_000_000)
+        self.assertEqual(rx.recv(1), b"\x02")
+        self.assertEqual(api.fixtureRunReadyArmed(), 0)
+        self.assertEqual(api.fixtureInFlight(), 0)
+        self.assertEqual(api.fixtureMoney(), 606)
+
+    def test_runtime_ready_requires_both_game_and_hero_and_stops_after_revert(self):
+        self.ready()
+        api = self.api
+        api.fixtureRunReadyPoll.argtypes = [ctypes.c_uint64]
+        api.fixtureInRun(0)
+        api.fixtureRunReadyState(0)
+        self.refused(NOT_IN_RUN)
+        api.fixtureRunReadyClockReset()
+        for state in (0, 1, 2):
+            api.fixtureRunReadyState(state)
+            api.fixtureRunReadyPoll(1_000_000_000 + state * 500_000_000)
+            self.assertEqual(api.fixtureRunReadyArmed(), 1, "partial runtime is not ready")
+        self.assertEqual(api.fixtureRevert(), 60)
+        api.fixtureRunReadyState(3)
+        api.fixtureRunReadyPoll(2_500_000_000)
+        self.assertEqual(api.fixtureRunReadyArmed(), 0, "revert retires the waiting hint")
 
     def test_hard_rule_2_fences_unknown_when_started_advances_without_receipt(self):
         self.ready()

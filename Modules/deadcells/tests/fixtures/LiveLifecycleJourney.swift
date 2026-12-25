@@ -45,7 +45,10 @@ import SwiftUI
             var canObserveLifecycle: Bool? = true
             var onEvent: ((BackendLifecycleSignal) -> Void)?
             var onAvailability: ((Bool?) -> Void)?
-            func targetLifetimeChanged(running: Bool, pid: Int32?) {}
+            func targetLifetimeChanged(running: Bool, pid: Int32?) {
+                onAvailability?(nil)
+                onAvailability?(true)
+            }
             func start() {}
             func stop() {}
             func emit(_ signal: BackendLifecycleSignal) { onEvent?(signal) }
@@ -368,6 +371,43 @@ import SwiftUI
             print("deadcells_live_lifecycle_fixture_ok")
             return
         }
+        if mode == "title-screen-discovery-race" {
+            let title = home.appendingPathComponent("title-screen")
+            let hold = home.appendingPathComponent("hold-ready-reply")
+            let held = home.appendingPathComponent("ready-held")
+            let release = home.appendingPathComponent("ready-release")
+            try Data().write(to: title)
+            context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
+            wait("owned launch waiting before PID discovery") {
+                model.live?.phase == .waiting && model.live?.pid == 1234 && !model.busy && !monitor.isRunning
+            }
+            try Data().write(to: hold)
+            model.send(.setDesiredToggle(field: "invincible", value: true), operation: "host.refreshStatus", announceSuccess: false)
+            wait("hold offline write before process discovery") { model.busy && FileManager.default.fileExists(atPath: held.path) }
+            try FileManager.default.moveItem(at: home.appendingPathComponent("candidate.pid"),
+                                             to: home.appendingPathComponent("native.pid"))
+            try FileManager.default.removeItem(at: title)
+            monitor.refresh()
+            precondition(monitor.targetObservation.processIdentifier == 1234)
+            precondition(model.live?.phase == .waiting && model.busy)
+            precondition(requests() == ["live_launch"], "must not read during unrelated barrier")
+            // There is no runtimeReady emission: the Worker may have sent it
+            // while Core's subscription still described a stopped target.
+            try FileManager.default.removeItem(at: hold)
+            try Data().write(to: release)
+            wait("discovery hint authorizes one fresh read and pending preferences") {
+                model.liveReady && !model.busy && FileManager.default.fileExists(atPath: home.appendingPathComponent("applied").path)
+            }
+            precondition(requests() == ["live_launch", "live_state", "live_apply_preferences"])
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            precondition(requests() == ["live_launch", "live_state", "live_apply_preferences"], "must not resume polling")
+            context.beginTermination()
+            var ended = false
+            context.prepareForTermination { ended = true }
+            wait("settle discovery race journey") { ended }
+            print("deadcells_live_lifecycle_fixture_ok")
+            return
+        }
         if mode.hasPrefix("title-screen") {
             let title = home.appendingPathComponent("title-screen")
             try Data().write(to: title)
@@ -377,9 +417,69 @@ import SwiftUI
             let waitingRequests = requests()
             RunLoop.current.run(until: Date().addingTimeInterval(0.6))
             precondition(requests() == waitingRequests, "waiting on title screen must not poll live_state")
-            try FileManager.default.removeItem(at: title)
-            lifecycle?.emit(.runtimeReady)
-            wait("a run that starts later is noticed via runtimeReady without polling") { model.liveReady && !model.busy }
+            if mode == "title-screen-ready-races" {
+                let hold = home.appendingPathComponent("hold-ready-reply")
+                let held = home.appendingPathComponent("ready-held")
+                let release = home.appendingPathComponent("ready-release")
+                func holdReply(_ request: DeadCellsRequest) throws {
+                    try? FileManager.default.removeItem(at: held)
+                    try? FileManager.default.removeItem(at: release)
+                    try Data().write(to: hold)
+                    model.send(request, operation: "host.refreshStatus", announceSuccess: false)
+                    wait("hold readiness race reply") { model.busy && FileManager.default.fileExists(atPath: held.path) }
+                }
+                func releaseReply() throws {
+                    try FileManager.default.removeItem(at: hold)
+                    try Data().write(to: release)
+                }
+                // The only ready hint arrives during an unrelated offline write.
+                try holdReply(.setDesiredToggle(field: "invincible", value: true))
+                try FileManager.default.removeItem(at: title)
+                let beforeBusy = requests().count
+                lifecycle?.emit(.runtimeReady)
+                lifecycle?.emit(.runtimeReady)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+                precondition(requests().count == beforeBusy, "ready hint must not interrupt a barrier")
+                try releaseReply()
+                wait("deferred ready refresh and preferences apply") { model.liveReady && !model.busy && FileManager.default.fileExists(atPath: home.appendingPathComponent("applied").path) }
+                precondition(requests().dropFirst(beforeBusy).filter { $0 == "live_state" }.count == 1,
+                             "duplicate ready hints must coalesce")
+
+                // The ready event precedes the waiting snapshot that armed it.
+                try Data().write(to: title)
+                let beforeEarly = requests().count
+                try holdReply(.liveState)
+                try FileManager.default.removeItem(at: title)
+                lifecycle?.emit(.runtimeReady)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+                try releaseReply()
+                wait("early ready hint survives the waiting reply") { model.liveReady && !model.busy && requests().count >= beforeEarly + 2 }
+                precondition(requests().dropFirst(beforeEarly).filter { $0 == "live_state" }.count == 2)
+
+                // A pending hint must not acquire a later lifetime's authority.
+                try Data().write(to: title)
+                model.refreshFromHost()
+                wait("waiting before target replacement") { model.live?.phase == .waiting && !model.busy }
+                try holdReply(.setDesiredToggle(field: "invincible", value: false))
+                lifecycle?.emit(.runtimeReady)
+                launchGeneration += 1
+                // Exercise the model's lifetime boundary without Core's
+                // separately-authorized automatic reconnect for a new launch.
+                model.hostTargetLifetimeChanged(observation: .init(
+                    isRunning: true, launchGeneration: launchGeneration, processIdentifier: 1234))
+                let beforeReplacement = requests().count
+                try releaseReply()
+                wait("old target's write settles") { !model.busy }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                precondition(requests().count == beforeReplacement, "retired target's hint must not refresh")
+                try FileManager.default.removeItem(at: title)
+                lifecycle?.emit(.runtimeReady)
+                wait("fresh target's ready hint works") { model.liveReady && !model.busy }
+            } else {
+                try FileManager.default.removeItem(at: title)
+                lifecycle?.emit(.runtimeReady)
+                wait("a run that starts later is noticed via runtimeReady without polling") { model.liveReady && !model.busy }
+            }
 
             // The player leaves that run and starts another one.
             try Data().write(to: title)
@@ -413,7 +513,7 @@ import SwiftUI
             let refused = requests()
             RunLoop.current.run(until: Date().addingTimeInterval(1))
             precondition(requests() == refused, "a refused process was polled again")
-            precondition(actions() == ["live_launch"])
+            precondition(actions() == (mode == "title-screen-ready-races" ? ["live_launch", "live_apply_preferences"] : ["live_launch"]))
             context.beginTermination()
             var ended = false
             context.prepareForTermination { ended = true }

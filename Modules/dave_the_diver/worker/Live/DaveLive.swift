@@ -129,7 +129,7 @@ final class DaveLive {
                 try session.observe(snapshot, for: owner, verifiedReady: true)
                 return reply(pid: target.lifetime.pid, restart: !session.ready)
             } catch let idle as DaveDirect.NotStarted where !idle.targetLost {
-                // Keep the last observation. The next scene read replaces it.
+                // Keep the last observation. The next eligible refresh replaces it.
                 return reply(pid: target.lifetime.pid)
             } catch {
                 close()
@@ -273,7 +273,7 @@ final class DaveLive {
                 }
                 #endif
                 try requireTime(DaveDirect.rendezvousSeconds)
-                try direct.connect()
+                try direct.connect(to: target)
             }
             guard let owner = session.binding else { throw Self.unavailable }
             try requireTime(DaveDirect.packetSeconds)
@@ -426,7 +426,7 @@ final class DaveLive {
             return WorkerReply(["items": counts.stores], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
         } catch let idle as DaveDirect.NotStarted {
             if idle.targetLost { throw refused(idle) }
-            // No counts yet, as for a scene read. The App asks again.
+            // No counts yet. The next eligible Host observation may request them again.
             return reply(pid: target.lifetime.pid)
         } catch {
             close()

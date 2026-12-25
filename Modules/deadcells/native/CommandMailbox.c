@@ -249,7 +249,7 @@ static _Atomic int hook_installed;
 #define DC_RUN_READY_COOLDOWN_NS UINT64_C(500000000)
 typedef struct {
     int waiting_for_run;
-    uint64_t last_signal_ns;
+    uint64_t last_probe_ns;
     int game_cls_resolved;
     int game_cls_global;
     int me_offset;
@@ -892,7 +892,7 @@ static int dcRevertOverlay(const DCRuntime *rt) {
     dcFlushAllProtos(rt);
     overlay.patched = 0;
     run_ready_probe.waiting_for_run = 0;
-    run_ready_probe.last_signal_ns = 0;
+    run_ready_probe.last_probe_ns = 0;
     return overlay.count;
 }
 
@@ -1431,7 +1431,7 @@ static void dcBridgePollInFlight(void) {
         }
         if (resp_status == DC_RESP_WAITING) {
             run_ready_probe.waiting_for_run = 1;
-            run_ready_probe.last_signal_ns = 0;
+            run_ready_probe.last_probe_ns = 0;
             dcRefuse(&in_flight.lease, &req, DC_NOT_IN_RUN, "Dead Cells is not in a run", in_flight.started_ns);
             return;
         }
@@ -1596,23 +1596,30 @@ static int dcIsRunReady(void) {
     return 1;
 }
 
+static int dcCanPollRunReady(void) {
+    return pthread_main_np() && !installing && run_ready_probe.waiting_for_run && !in_flight.active
+        && active_lease.slot != NULL && !process_tainted && overlay.patched
+        && mgt_mailbox_flags(active_lease.slot) == 0;
+}
+
+static void dcPollRunReady(uint64_t now) {
+    if (!dcCanPollRunReady() || now == 0) return;
+    if (run_ready_probe.last_probe_ns != 0 && (now <= run_ready_probe.last_probe_ns
+        || now - run_ready_probe.last_probe_ns < DC_RUN_READY_COOLDOWN_NS)) return;
+    // Bound unsuccessful checks and nonblocking wake retries too. The
+    // one-shot hint must stay armed if the socket could not queue its byte.
+    run_ready_probe.last_probe_ns = now;
+    if (dcIsRunReady() && mgtMailboxSignalEvent(MGT_MAILBOX_WAKE_RUNTIME_READY)) {
+        run_ready_probe.waiting_for_run = 0;
+    }
+}
+
 static void dcSwapWindowHook(void *window) {
     if (pthread_main_np() && !installing) {
         dcBridgePollInFlight();
     }
     mgtCommandMailboxPump();
-    if (pthread_main_np() && !installing && run_ready_probe.waiting_for_run && !in_flight.active
-        && active_lease.slot != NULL && !process_tainted && overlay.patched) {
-        uint64_t now = mgt_mailbox_monotonic_ns();
-        if (run_ready_probe.last_signal_ns == 0 || (now > run_ready_probe.last_signal_ns
-            && now - run_ready_probe.last_signal_ns >= DC_RUN_READY_COOLDOWN_NS)) {
-            if (dcIsRunReady()) {
-                run_ready_probe.waiting_for_run = 0;
-                run_ready_probe.last_signal_ns = now;
-                mgtMailboxSignalEvent(MGT_MAILBOX_WAKE_RUNTIME_READY);
-            }
-        }
-    }
+    if (dcCanPollRunReady()) dcPollRunReady(mgt_mailbox_monotonic_ns());
     DCSwapWindowFn original = original_swap_window;
     if (original != NULL) original(window);
 }
@@ -1724,7 +1731,7 @@ static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi
     MailboxLease candidate = { slot, hi, lo };
     installing = 1;
     run_ready_probe.waiting_for_run = 0;
-    run_ready_probe.last_signal_ns = 0;
+    run_ready_probe.last_probe_ns = 0;
     if (mgt_mailbox_monotonic_ns() == 0)
         result = failure(output, capacity, INSTALL_FAILURE, "Cannot read mailbox monotonic clock");
     return mgtMailboxFinishRendezvousInstall(&candidate, wake_fd, result, producer_pid);

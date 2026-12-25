@@ -636,6 +636,13 @@ def check_cold_connect(worker, root):
     packet = "                packet: { _ in Data(frame) }"
     after = "        let result = try decode(JSONDecoder().decode([UInt32].self, from: Data(reply.text.utf8)))"
     assert all(source.count(anchor) == 1 for anchor in (before, packet, after))
+    locate = "        observedPID = nil"
+    assert source.count(locate) == 1
+    source = source.replace(locate, '''        // Fixture-only fault: a hot status must not enter cold discovery.
+        if FileManager.default.fileExists(atPath: directory.appendingPathComponent("fixture-forbid-discovery").path) {
+            throw DaveLive.unavailable
+        }
+''' + locate)
     source = source.replace(before, '''        let fault = directory.appendingPathComponent("fixture-exchange-mode")
         var mode: String?
         if frame.dropFirst(4).prefix(4).contains(where: { $0 != 0 }), FileManager.default.fileExists(atPath: fault.path) {
@@ -754,6 +761,22 @@ def check_cold_connect(worker, root):
                 # Saved numeric locks persist across Disconnect -> Connect (same worker and relaunched worker) and clear on Disable All.
                 data = home / "Library/Application Support/MacGamingTrainer/dave_the_diver"
                 settings = data / "dave-settings.json"
+                # On the first status after installation, and after a read that
+                # revalidates target discovery, use only the existing lease.
+                # The same refusal worker still performs actual native reads.
+                with connected_worker(refusal_worker, manifest, home) as (_, ask):
+                    forbid = data / "fixture-forbid-discovery"
+                    for after_read in (False, True):
+                        if after_read:
+                            assert ask("observe_items")["ok"]
+                        forbid.touch()
+                        try:
+                            observed = ask("status")
+                            assert observed["ok"] and observed["result"]["connected"], observed
+                            assert observed["result"]["pid"] == proc1.pid, observed
+                        finally:
+                            forbid.unlink()
+                    assert ask("disconnect")["ok"]
                 with connected_worker(signed_worker, manifest, home) as (_, ask):
                     gen = ask("status")["result"]["generation"]
                     locked_gold = ask("set_lock", field="gold", locked=True, generation=gen)

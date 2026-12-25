@@ -684,14 +684,17 @@ package final class TrainerBackendSession {
 
     /// The target generation is independent of ordinary result observation IDs:
     /// reset events retire runtime observations without changing this subscription.
-    func configureLogLifecycle(running: Bool, pid: Int32?, event: @escaping (BackendLifecycleSignal) -> Void,
+    func configureLogLifecycle(running: Bool, pid: Int32?, preserveTargetPID: Bool = false,
+                               event: @escaping (BackendLifecycleSignal) -> Void,
                                availability: @escaping (Bool?) -> Void) {
         // The PID lets a Worker recover what this process already logged. One
         // that replaced a running process may still share that process's log,
         // so withhold its PID, also from later Workers: only new lines count.
+        // A process-bound event source does not recover shared log history;
+        // it needs the real PID to match the exact live lease on discovery.
         let previous = logLifecycle?.request
         let replaced = running && previous?.running == true && previous?.pid != pid
-        logLifecycle = .init(request: .init(subscription: UUID(), running: running, pid: replaced ? nil : pid),
+        logLifecycle = .init(request: .init(subscription: UUID(), running: running, pid: replaced && !preserveTargetPID ? nil : pid),
                              event: event, availability: availability)
         availability(nil)
         if client.isRunning { sendLogLifecycleObservation() }
@@ -1362,16 +1365,20 @@ package protocol TrainerLifecycleSource: AnyObject {
 @MainActor
 package final class TrainerWorkerLifecycleSource: TrainerLifecycleSource {
     private let session: TrainerBackendSession
+    private let preserveTargetPID: Bool
     private var target: (running: Bool, pid: Int32?)?
     package private(set) var canObserveLifecycle: Bool?
     package var onEvent: ((BackendLifecycleSignal) -> Void)?
     package var onAvailability: ((Bool?) -> Void)?
 
-    package init(session: TrainerBackendSession) { self.session = session }
+    package init(session: TrainerBackendSession, preserveTargetPID: Bool = false) {
+        self.session = session
+        self.preserveTargetPID = preserveTargetPID
+    }
 
     package func targetLifetimeChanged(running: Bool, pid: Int32?) {
         target = (running, pid)
-        session.configureLogLifecycle(running: running, pid: pid,
+        session.configureLogLifecycle(running: running, pid: pid, preserveTargetPID: preserveTargetPID,
             event: { [weak self] event in self?.onEvent?(event) },
             availability: { [weak self] available in
                 self?.canObserveLifecycle = available

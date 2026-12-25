@@ -132,6 +132,16 @@ for line in sys.stdin:
         if command == "set_feature":
             (desired.add if args["enabled"] else desired.discard)(args["feature"])
             result["desired"] = sorted(desired)
+            override = root / "feature-reply"
+            if override.exists():
+                result.update(json.loads(override.read_text()))
+                hold = root / "hold-feature-reply"
+                if hold.exists():
+                    (root / "feature-held").touch()
+                    deadline = time.monotonic() + 3
+                    while hold.exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    assert not hold.exists(), "feature reply was not released"
         if command == "set_multiplier":
             result["desiredRates"] = {"moneyMultiplier": 2, args["feature"]: args["value"]}
         if command == "set_item_count":

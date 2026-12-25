@@ -315,11 +315,13 @@ final class DaveTheDiverModel: TrainerHostModel {
         }
     }
 
-    func toggle(_ feature: TrainerCheatDefinition, completion: ((Bool) -> Void)? = nil) {
+    func toggle(_ feature: TrainerCheatDefinition, reply: ((BackendReply) -> Void)? = nil,
+                completion: ((Bool) -> Void)? = nil) {
         guard feature.kind == .toggle, let control = switches[feature.id], featureReason(feature.id) == nil else { return }
         let next = !control.enabled
         let id = control.enqueue(next)
-        send(.setFeature, operation: feature.label.rawKey, params: ["feature": feature.id, "enabled": next], completion: { success in
+        send(.setFeature, operation: feature.label.rawKey, params: ["feature": feature.id, "enabled": next],
+             reply: reply, completion: { success in
             control.settle(id)
             completion?(success)
         })
@@ -367,8 +369,8 @@ final class DaveTheDiverModel: TrainerHostModel {
             coalesceKey: DaveTheDiverCommand.observeItems.rawValue, announceSuccess: false,
             reply: { [weak self] reply in
                 guard let self, reply.success else { return }
-                // A loading game may not start the read. Ask again after the
-                // next scene read, whether or not the game answers that one.
+                // A loading game may not start the read. Mark it stale so the
+                // next eligible observation can request it, without idle polling.
                 inventory.acknowledgeRead(hasItems: reply.result?["items"] != nil, generation: generation)
             }, completion: { [weak self] success in
                 guard let self else { return }

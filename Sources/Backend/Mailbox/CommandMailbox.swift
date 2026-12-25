@@ -305,7 +305,9 @@ private final class MailboxSlot: @unchecked Sendable {
                 if received > 0 {
                     if byte == 1 {
                         semaphore.signal()
-                    } else if byte >= 2 {
+                    } else if byte >= 2, self?.hasWakeSource == true {
+                        // Cancellation may leave an already scheduled handler.
+                        // Never dispatch a hint from a retired wake source.
                         onWakeEvent?(byte)
                     }
                     continue

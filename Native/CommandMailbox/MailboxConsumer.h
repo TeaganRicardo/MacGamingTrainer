@@ -11,7 +11,9 @@
  * lease, the per-frame claim and the installation bookkeeping around them.
  *
  * MGT_MAILBOX_RUNTIME_TEST builds the consumer without Mach APIs so tests can
- * drive the pump against a real payload runtime and temporary slots.
+ * drive the pump against a real payload runtime and temporary slots. A
+ * runtime fixture may additionally define MGT_MAILBOX_TEST_WAKE_SOCKET to
+ * exercise the same nonblocking datagram send on a fixture-owned socket.
  *
  * A module with MGT_MAILBOX_HAS_CONTROL may also define
  * MGT_MAILBOX_RETAINS_RECEIPT and the hook mgtMailboxReceiptIsDefinite. Then a dead or closed producer's definite,
@@ -48,7 +50,7 @@ static int mgtMailboxStatusProvesUnevaluated(int32_t status);
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started);
 
 static MailboxLease active_lease;
-#if !defined(MGT_MAILBOX_RUNTIME_TEST)
+#if !defined(MGT_MAILBOX_RUNTIME_TEST) || defined(MGT_MAILBOX_TEST_WAKE_SOCKET)
 static int active_wake_fd = -1;
 #endif
 static int in_pump;
@@ -188,20 +190,27 @@ enum {
     MGT_MAILBOX_WAKE_RUNTIME_READY = 2
 };
 
-static void mgtMailboxSignalEvent(uint8_t code) {
-#if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
-    if (active_wake_fd < 0 || code == 0) return;
+#if defined(MGT_MAILBOX_RUNTIME_TEST) && defined(MGT_MAILBOX_TEST_WAKE_SOCKET)
+#include <sys/socket.h>
+#endif
+
+static int mgtMailboxSignalEvent(uint8_t code) {
+#if (defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)) || (defined(MGT_MAILBOX_RUNTIME_TEST) && defined(MGT_MAILBOX_TEST_WAKE_SOCKET))
+    if (active_wake_fd < 0 || code == 0) return 0;
     ssize_t sent;
     do {
         sent = send(active_wake_fd, &code, sizeof(code), MSG_DONTWAIT);
     } while (sent < 0 && errno == EINTR);
+    return sent == (ssize_t)sizeof(code);
 #else
     (void)code;
+    return 0;
 #endif
 }
 
 static void mgtMailboxSignalWake(void) {
-    mgtMailboxSignalEvent(MGT_MAILBOX_WAKE_COMMAND);
+    // Receipt wakeups remain best effort; the slot is authoritative.
+    (void)mgtMailboxSignalEvent(MGT_MAILBOX_WAKE_COMMAND);
 }
 
 static int failure(char *output, size_t capacity, int status, const char *message) {

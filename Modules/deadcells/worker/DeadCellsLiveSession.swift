@@ -13,8 +13,7 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
     private let steamLaunch: WorkerSteamLaunch
     private let helper: URL
     private let journal: RuntimeRecoveryJournal
-    private let readyHandlerLock = NSLock()
-    private var runtimeReadyHandler: (@Sendable () -> Void)?
+    private let lifecycle = DeadCellsMailboxLifecycle()
     private var session: DeadCellsLiveSession?
     /// A bootstrap that the game refused without a mailbox. Reading again
     /// must not stop the same process again; a new process may try. A game
@@ -52,9 +51,7 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         guard let target = try running(), attaching else { return .stopped }
         if let refused, refused.lifetime.same(target.lifetime) { throw refused.failure }
         boundaryThread = nil
-        let fresh = try DeadCellsLiveSession(target, game: game, helper: helper, journal: journal, onRuntimeReady: {
-            [weak self] in self?.emitRuntimeReady()
-        }) {
+        let fresh = try DeadCellsLiveSession(target, game: game, helper: helper, journal: journal, lifecycle: lifecycle) {
             [weak self] request in
             let reply = try DeadCellsDirect.handoff(request, target: target)
             self?.boundaryThread = reply["boundaryThread"] as? [String: Any]
@@ -137,17 +134,9 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         }
     }
 
-    func setRuntimeReadyHandler(_ handler: (@Sendable () -> Void)?) {
-        readyHandlerLock.lock()
-        runtimeReadyHandler = handler
-        readyHandlerLock.unlock()
-    }
-
-    private func emitRuntimeReady() {
-        readyHandlerLock.lock()
-        let handler = runtimeReadyHandler
-        readyHandlerLock.unlock()
-        handler?()
+    func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
+        lifecycle.setEmitter(emit)
+        return lifecycle
     }
 
     func close() {
@@ -185,7 +174,8 @@ final class DeadCellsLiveSession {
     private let endpoint: MailboxEndpoint
     private let journal: RuntimeRecoveryJournal
     private let session: Session
-    private let onRuntimeReady: (@Sendable () -> Void)?
+    private let lifecycle: DeadCellsMailboxLifecycle
+    private var lifecycleLease: DeadCellsMailboxLifecycle.Lease?
     private let handoff: Handoff
     private var lease: CommandMailbox?
     /// The game answered the first connection with a definite refusal.
@@ -195,7 +185,7 @@ final class DeadCellsLiveSession {
     var usable: Bool { lease != nil && lease?.tainted == false && session.binding != nil }
 
     init(_ target: BackendTarget, game: UUID, helper: URL, journal: RuntimeRecoveryJournal,
-         onRuntimeReady: (@Sendable () -> Void)? = nil,
+         lifecycle: DeadCellsMailboxLifecycle,
          handoff: @escaping Handoff) throws {
         guard FileManager.default.fileExists(atPath: helper.path) else {
             throw WorkerFailure("incompatible", "deadcells.live.unsupportedBuild",
@@ -205,7 +195,7 @@ final class DeadCellsLiveSession {
         catch { throw Self.transport(error) }
         self.target = target
         self.journal = journal
-        self.onRuntimeReady = onRuntimeReady
+        self.lifecycle = lifecycle
         self.handoff = handoff
         session = Session(journal: journal, desired: ())
     }
@@ -325,10 +315,17 @@ final class DeadCellsLiveSession {
             guard !peer.tainted else { throw MailboxFailure.restartRequired }
             guard peer.ready else { throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun") }
             guard valid(owner, deadline), lease == nil else { throw MailboxFailure.notSent(ETIMEDOUT) }
-            let notify = onRuntimeReady
-            lease = try CommandMailbox(endpoint, onWakeEvent: { code in
-                if code == 2 { notify?() }
-            })
+            let lifecycle = self.lifecycle
+            let token = lifecycle.beginLease(pid: owner.lifetime.pid, current: endpoint.isCurrent)
+            lifecycleLease = token
+            do {
+                lease = try CommandMailbox(endpoint, onWakeEvent: { code in
+                    if code == 2 { lifecycle.runtimeReady(from: token) }
+                })
+            } catch {
+                retireLifecycleLease()
+                throw error
+            }
             return true
         } catch { throw Self.transport(error) }
     }
@@ -368,6 +365,7 @@ final class DeadCellsLiveSession {
         } catch MailboxFailure.rejected, MailboxFailure.invalidRequest, MailboxFailure.notSent {
             let failure = withdraw(Self.disconnected)
             if self.lease != nil {
+                retireLifecycleLease()
                 try? self.lease?.close()
                 self.lease = nil
             }
@@ -375,6 +373,7 @@ final class DeadCellsLiveSession {
         } catch MailboxFailure.restartRequired, MailboxFailure.unacknowledged {
             let failure = withdraw(Self.restartRequired)
             if self.lease != nil {
+                retireLifecycleLease()
                 self.lease?.poison()
                 self.lease = nil
             }
@@ -443,8 +442,14 @@ final class DeadCellsLiveSession {
         }
     }
 
+    private func retireLifecycleLease() {
+        if let token = lifecycleLease { lifecycle.retireLease(token) }
+        lifecycleLease = nil
+    }
+
     /// Poison the lease, so the consumer refuses every later one, and drop it.
     private func retire(_ failure: WorkerFailure) -> WorkerFailure {
+        retireLifecycleLease()
         lease?.poison()
         lease = nil
         return failure
@@ -483,6 +488,9 @@ final class DeadCellsLiveSession {
     }
 
     func close() {
+        // Invalidate readiness authority before closing the socket. A
+        // scheduled read callback may still be executing on its own queue.
+        retireLifecycleLease()
         // Closing a lease with an unacknowledged receipt poisons it.
         try? lease?.close()
         lease = nil

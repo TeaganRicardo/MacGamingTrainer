@@ -218,8 +218,8 @@ final class DaveDirect {
     /// target process without re-hashing files or opening a rendezvous ping.
     func activeBoundTarget(matching lifetime: ProcessLifetime) -> BackendTarget? {
         #if canImport(Darwin)
-        guard state == .ready, mailbox != nil, let target = activeTarget,
-              target.lifetime.same(lifetime),
+        guard state == .ready, let mailbox, !mailbox.tainted, !mailbox.receiptPending,
+              let target = activeTarget, target.lifetime.same(lifetime),
               currentTarget(target)?.same(lifetime) == true else { return nil }
         return target
         #else
@@ -253,7 +253,6 @@ final class DaveDirect {
         state = .absent
         targetIssue = nil
         #if canImport(Darwin)
-        activeTarget = nil
         let located: BackendTarget?
         do { located = try probe.locate(verifyBuild: verify) }
         catch let error as BackendTargetError {
@@ -272,7 +271,6 @@ final class DaveDirect {
             guard !ping.tainted, !ping.receiptPending else { state = .restart; return target }
             guard ping.ready else { return nil }
             self.endpoint = endpoint
-            activeTarget = target
             isWarmReady = true
             state = .ready
             return target
@@ -280,7 +278,6 @@ final class DaveDirect {
         #if arch(arm64)
         if Self.canColdBootstrap(lifetime.pid) {
             self.endpoint = endpoint
-            activeTarget = target
             isWarmReady = false
             state = .ready
             return target
@@ -293,10 +290,16 @@ final class DaveDirect {
         #endif
     }
 
-    func connect() throws {
+    func connect(to target: BackendTarget) throws {
         #if canImport(Darwin)
-        guard state == .ready, let endpoint else { throw DaveLive.unavailable }
+        guard state == .ready, let endpoint, endpoint.pid == target.lifetime.pid,
+              endpoint.isCurrent(), currentTarget(target)?.same(target.lifetime) == true else {
+            throw DaveLive.unavailable
+        }
         mailbox = try CommandMailbox(endpoint)
+        // Discovery is not a binding. Record the target only after its actual
+        // lease was installed; Connect closes the old session after discovery.
+        activeTarget = target
         #else
         throw DaveLive.unavailable
         #endif

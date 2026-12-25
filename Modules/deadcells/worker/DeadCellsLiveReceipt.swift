@@ -307,8 +307,8 @@ protocol DeadCellsLiveRoute: AnyObject {
                  verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead
     /// Settle a lost worker's command from the receipt the game kept.
     func recoverOutcome(requestID: String) throws -> Bool
-    /// Receive an asynchronous game-side notification that a run became ready.
-    func setRuntimeReadyHandler(_ handler: (@Sendable () -> Void)?)
+    /// Observe lifecycle hints scoped to this route's installed game lease.
+    func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)?
     func close()
 }
 
@@ -317,5 +317,5 @@ extension DeadCellsLiveRoute {
         throw WorkerFailure("unsupported_platform", "deadcells.live.unsupportedPlatform")
     }
     func recoverOutcome(requestID: String) throws -> Bool { false }
-    func setRuntimeReadyHandler(_ handler: (@Sendable () -> Void)?) {}
+    func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? { nil }
 }

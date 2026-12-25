@@ -271,6 +271,10 @@ final class DeadCellsWorker: WorkerAdapter {
         diagnosticReport.configure(identity: identity)
     }
 
+    func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
+        live?.makeLifecycleObserver(emit: emit)
+    }
+
     func close() {
         if let controller {
             controller.close()

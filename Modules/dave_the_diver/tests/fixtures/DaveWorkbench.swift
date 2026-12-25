@@ -453,6 +453,8 @@ struct DaveWorkbenchFixture {
         wait("Missing second dive") { model.active.contains("freezeFish") }
         precondition(model.maxWasabi == 0 && model.values[.stamina] == nil && model.locked.isEmpty)
         precondition(model.sources.count == 2 && model.desiredSpeed == 1.5)
+        try featureShortcutReceipts(home, dive, model, session)
+        model.applyBackendPayload(dive)
         model.disconnectFromHost()
         wait("Disconnect did not settle") { !model.connected && !session.currentStatus.busy }
         let settled = statusCount()
@@ -463,6 +465,79 @@ struct DaveWorkbenchFixture {
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         precondition(pollCount() == 0 && statusCount() == settled)
         print("dave_scene_journey_ok")
+    }
+
+    static func featureShortcutReceipts(_ home: URL, _ dive: [String: Any], _ model: DaveTheDiverModel,
+                                        _ session: TrainerBackendSession) throws {
+        let response = home.appendingPathComponent("feature-reply")
+        let hold = home.appendingPathComponent("hold-feature-reply")
+        let held = home.appendingPathComponent("feature-held")
+        defer {
+            for file in [response, hold, held] { try? FileManager.default.removeItem(at: file) }
+        }
+        var baseline = dive
+        baseline["active"] = []
+        var sounds: [TrainerHotkeyFeedback] = []
+        func trigger(desired: [String], receipt: [String: Any]) throws {
+            wait("previous feature settled") { !session.currentStatus.busy }
+            baseline["desired"] = desired
+            model.applyBackendPayload(baseline)
+            sounds.removeAll()
+            try JSONSerialization.data(withJSONObject: receipt).write(to: response)
+            model.performShortcut("oxygen", playFeatureFeedback: { sounds.append($0) })
+            precondition(sounds.isEmpty, "A queued shortcut is not a reply")
+        }
+        func settle() {
+            wait("feature receipt and sound") { !session.currentStatus.busy && sounds.count == 1 }
+            precondition(sounds.count == 1)
+        }
+        // Cached connected/eligible oxygen is inactive. An offline setting
+        // response to release must nevertheless be deferred, not completed.
+        try trigger(desired: ["oxygen"], receipt: [:])
+        settle()
+        if case .deferred = sounds[0] {} else { preconditionFailure("Desired-only receipt was not deferred") }
+
+        var receipt = baseline
+        receipt.removeValue(forKey: "desired")
+        receipt["active"] = ["oxygen"]
+        try trigger(desired: [], receipt: receipt)
+        settle()
+        if case .completed = sounds[0] {} else { preconditionFailure("Confirmed activation was not completed") }
+
+        receipt["active"] = []
+        try trigger(desired: ["oxygen"], receipt: receipt)
+        settle()
+        if case .completed = sounds[0] {} else { preconditionFailure("Explicit empty active list did not confirm release") }
+
+        try trigger(desired: [], receipt: receipt)
+        settle()
+        if case .unconfirmed = sounds[0] {} else { preconditionFailure("Eligibility was treated as confirmed activation") }
+
+        receipt.removeValue(forKey: "available")
+        receipt.removeValue(forKey: "active")
+        try trigger(desired: [], receipt: receipt)
+        settle()
+        if case .unconfirmed = sounds[0] {} else { preconditionFailure("Missing readback was treated as confirmed") }
+
+        receipt["available"] = []
+        receipt["active"] = []
+        try trigger(desired: [], receipt: receipt)
+        settle()
+        if case .deferred = sounds[0] {} else { preconditionFailure("Scene-ineligible receipt was not deferred") }
+
+        // Keep the process PID and the model's owner unchanged, but retire the
+        // Core admission epoch before the held response arrives. It must be silent.
+        receipt["available"] = ["oxygen"]
+        receipt["active"] = ["oxygen"]
+        try Data().write(to: hold)
+        try trigger(desired: [], receipt: receipt)
+        wait("feature receipt held") { FileManager.default.fileExists(atPath: held.path) }
+        precondition(sounds.isEmpty)
+        session.invalidateTargetObservation()
+        try FileManager.default.removeItem(at: hold)
+        wait("retired feature settled") { !session.currentStatus.busy }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        precondition(sounds.isEmpty, "Retired same-PID receipt played a sound")
     }
 
     // Later reports from the same scene update readouts without a write. The
