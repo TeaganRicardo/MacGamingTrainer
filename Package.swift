@@ -166,6 +166,7 @@ if buildApp {
 } else if !offlineModuleTests {
     let core = "Sources/Core"
     let portable = ["Runtime/TrainerJSON.swift", "Runtime/BackendWire.swift", "Runtime/ModuleManifestContract.swift",
+                    "Runtime/TrainerCommandAdmission.swift", "Runtime/GamePackManifest.swift", "Runtime/GamePackProjection.swift",
                     "Runtime/GameModuleDescriptor.swift", "Runtime/BackendProcess.swift", "Runtime/TrainerTargetExecutable.swift",
                     "Runtime/TrainerDeferredReadinessGate.swift", "Runtime/TrainerDesiredIntents.swift",
                     "Input/TrainerJSONNumericInput.swift", "Host/TrainerModuleResources.swift",
@@ -176,8 +177,13 @@ if buildApp {
                     "Input/TrainerPercentField.swift", "UI/Primitives/TrainerSliderMapping.swift",
                     "UI/TrainerPickerActionSizing.swift", "UI/TrainerFeedbackTiming.swift",
                     "UI/TrainerOrderedOptionReconciler.swift"]
+    #if os(macOS)
     targets.append(.target(name: "TrainerCore", path: core,
                            exclude: try exclusions(for: core, keeping: portable), sources: portable))
+    #else
+    targets.append(.target(name: "TrainerCore", dependencies: [.target(name: native)], path: core,
+                           exclude: try exclusions(for: core, keeping: portable), sources: portable))
+    #endif
 }
 
 if !offlineModuleTests {

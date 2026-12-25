@@ -350,6 +350,56 @@ class BackendHostLifecycle(unittest.TestCase):
             self.assertEqual(commands.count("mutate-then-exit"), 1, commands)
             self.assertEqual(commands.count("probe"), 1, commands)
 
+    def test_command_admission(self):
+        admission_worker = r'''
+import argparse, json, os, sys
+from pathlib import Path
+
+p = argparse.ArgumentParser()
+p.add_argument('manifest')
+p.add_argument('--game', required=True)
+args = p.parse_args()
+manifest = json.loads(Path(args.manifest).read_text(encoding='utf-8'))
+assert manifest.get('packSchemaVersion') == 1, manifest
+log_path = Path(os.environ['MGT_ADMISSION_WORKER_LOG'])
+
+for raw in sys.stdin:
+    req = json.loads(raw)
+    command = req.get('command', '')
+    if command == 'hello':
+        print(json.dumps({
+            'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+            'moduleProtocolVersion': 5, 'gameID': args.game, 'ok': True,
+            'result': {'backendVersion': 'fixture', 'hostProtocolVersion': 6, 'game': {'id': args.game}},
+        }), flush=True)
+        continue
+    with log_path.open('a', encoding='utf-8') as f:
+        f.write(command + '\n')
+        f.flush()
+    print(json.dumps({
+        'type': 'result', 'id': req['id'], 'protocolVersion': 6,
+        'moduleProtocolVersion': 5, 'gameID': args.game, 'ok': True,
+        'result': {'command': command},
+    }), flush=True)
+'''
+        with tempfile.TemporaryDirectory(prefix="mgt-command-admission-") as root:
+            scratch = Path(root)
+            worker = scratch / "worker.py"
+            pack_json = scratch / "pack.json"
+            command_log = scratch / "commands.log"
+            worker.write_text(admission_worker, encoding="utf-8")
+            pack_json.write_text(json.dumps({"packSchemaVersion": 1, "id": "test"}), encoding="utf-8")
+            env = dict(os.environ, MGT_ADMISSION_WORKER_LOG=str(command_log))
+            self.run_case(
+                ["command-admission", self.python, worker, pack_json],
+                "backend_command_admission_ok",
+                env=env,
+            )
+            commands = command_log.read_text(encoding="utf-8").splitlines()
+            self.assertNotIn("undeclared_cmd", commands)
+            self.assertNotIn("trusted_owned", commands)
+            self.assertEqual(commands, ["ping", "offline_intent"], commands)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

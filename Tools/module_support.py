@@ -328,6 +328,13 @@ def load_manifest(game_id: str) -> BuildManifest:
             raise ManifestError(f'appResources[{index}].source must be a regular file inside the game module: {resource.source!r}.')
         resolved_app_resources.append(AppResource(source_path.relative_to(resolved_root).as_posix(), resource.destination))
 
+    if (
+        runtime.host_capabilities is not None
+        and runtime.host_capabilities.sidebar_icon_resource is not None
+        and runtime.host_capabilities.sidebar_icon_resource not in lua_resource_sources
+    ):
+        raise ManifestError('hostCapabilities.sidebarIconResource must name an appResources destination.')
+
     entitlement_path = None
     if entitlements:
         entitlement_path = (module_dir / entitlements).resolve()
@@ -394,6 +401,8 @@ def normalized_manifest(manifest: BuildManifest) -> dict:
         **manifest.runtime.public_metadata(),
         'packVersion': manifest.runtime.pack_version,
         'hostProtocolVersion': HOST_PROTOCOL_VERSION,
+        **({'hostCapabilities': manifest.runtime.host_capabilities.to_dict()}
+           if manifest.runtime.host_capabilities is not None else {}),
         **({'supportedBuild': manifest.raw['supportedBuild']} if 'supportedBuild' in manifest.raw else {}),
         **({'commandContract': {
             'metadata': manifest.command_contract.metadata,

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Optional, Tuple, Union
 
 _ID_RE = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
+_PRESENTATION_PREFIX_RE = re.compile(r'^[A-Za-z][A-Za-z0-9_]*\.$')
 _PACK_VERSION_RE = re.compile(r'(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}')
 _RESTORE_POLICIES = frozenset({'hotPreferred', 'stoppedOnly'})
 _SUPPORTED_BUILD_RESOURCE_PREFIX = '@supportedBuild/'
@@ -185,6 +186,69 @@ def _parse_save_management(data):
 
 
 @dataclass(frozen=True)
+class HostCapabilitiesSpec:
+    recovers_lost_outcomes: bool
+    quit_reset_settings_paths: Tuple[str, ...]
+    presentation_key_prefix: str
+    sidebar_icon_resource: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        result = {
+            'recoversLostOutcomes': self.recovers_lost_outcomes,
+            'quitResetSettingsPaths': list(self.quit_reset_settings_paths),
+            'presentationKeyPrefix': self.presentation_key_prefix,
+        }
+        if self.sidebar_icon_resource is not None:
+            result['sidebarIconResource'] = self.sidebar_icon_resource
+        return result
+
+
+def _parse_host_capabilities(data: dict) -> Optional[HostCapabilitiesSpec]:
+    if 'hostCapabilities' not in data:
+        return None
+    raw = data['hostCapabilities']
+    if not isinstance(raw, dict):
+        raise ManifestError('hostCapabilities must be an object.')
+    required = {'recoversLostOutcomes', 'quitResetSettingsPaths', 'presentationKeyPrefix'}
+    allowed = required | {'sidebarIconResource'}
+    if not required <= raw.keys() or raw.keys() - allowed:
+        raise ManifestError('hostCapabilities has missing or unknown fields.')
+    recovers = raw.get('recoversLostOutcomes')
+    if type(recovers) is not bool:
+        raise ManifestError('hostCapabilities.recoversLostOutcomes must be boolean.')
+    raw_paths = raw.get('quitResetSettingsPaths')
+    if not isinstance(raw_paths, list):
+        raise ManifestError('hostCapabilities.quitResetSettingsPaths must be an array.')
+    reset_paths = []
+    seen_paths = set()
+    for item in raw_paths:
+        normalized = _app_resource_relative_path(item, 'hostCapabilities.quitResetSettingsPaths')
+        if normalized in seen_paths:
+            raise ManifestError('hostCapabilities.quitResetSettingsPaths must not contain duplicates.')
+        seen_paths.add(normalized)
+        reset_paths.append(normalized)
+    prefix = raw.get('presentationKeyPrefix')
+    if (
+        not isinstance(prefix, str)
+        or not _PRESENTATION_PREFIX_RE.fullmatch(prefix)
+        or prefix.startswith('host.')
+        or 'host.'.startswith(prefix)
+    ):
+        raise ManifestError(
+            'hostCapabilities.presentationKeyPrefix must be a dot-terminated identifier not overlapping host.'
+        )
+    sidebar_icon: Optional[str] = None
+    if 'sidebarIconResource' in raw:
+        sidebar_icon = _app_resource_relative_path(raw['sidebarIconResource'], 'hostCapabilities.sidebarIconResource')
+    return HostCapabilitiesSpec(
+        recovers_lost_outcomes=recovers,
+        quit_reset_settings_paths=tuple(reset_paths),
+        presentation_key_prefix=prefix,
+        sidebar_icon_resource=sidebar_icon,
+    )
+
+
+@dataclass(frozen=True)
 class GameModuleManifest:
     """Runtime-only view of module.json.
 
@@ -204,6 +268,7 @@ class GameModuleManifest:
     executable_path_suffix: str = ''
     steam_app_id: Optional[str] = None
     app_resources: Tuple[AppResource, ...] = ()
+    host_capabilities: Optional[HostCapabilitiesSpec] = None
     layout: str = 'source'
 
     @classmethod
@@ -268,6 +333,7 @@ class GameModuleManifest:
             executable_path_suffix=executable_suffix.strip(),
             steam_app_id=steam_app_id,
             app_resources=_parse_app_resources(data),
+            host_capabilities=_parse_host_capabilities(data),
             layout=layout,
         )
 

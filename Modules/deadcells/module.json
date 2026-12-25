@@ -39,6 +39,12 @@
     "bundleIdentifier": "",
     "executablePathSuffix": "Dead Cells/deadcells"
   },
+  "hostCapabilities": {
+    "recoversLostOutcomes": true,
+    "quitResetSettingsPaths": [],
+    "presentationKeyPrefix": "deadcells.",
+    "sidebarIconResource": "SidebarIcon.icns"
+  },
   "saveManagement": {
     "roots": [
       {

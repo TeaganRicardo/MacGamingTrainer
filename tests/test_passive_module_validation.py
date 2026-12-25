@@ -258,14 +258,37 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     command_file = next(path.with_name("commands.json") for path in declarations.values()
                         if path.with_name("commands.json").is_file())
     command_bytes = command_file.read_bytes()
+    command_manifest = command_file.with_name("module.json")
+    manifest_bytes = command_manifest.read_bytes()
     try:
+        for timeout in (0, 1e-12, 86_400.1, 1e30):
+            invalid_command = json.loads(command_bytes)
+            invalid_command[0]["timeoutSeconds"] = timeout
+            command_file.write_text(json.dumps(invalid_command), encoding="utf-8")
+            for arguments in ((command_file.parent.name,), ("--all",)):
+                assert validate(checkout, *arguments).returncode == native_validate(*arguments).returncode == 2
         invalid_command = json.loads(command_bytes)
-        invalid_command[0]["timeoutSeconds"] = 0
+        invalid_command[0].update(requiresTrustedTarget=True, requiresTargetOwnership=False, supportsOfflineIntent=True)
         command_file.write_text(json.dumps(invalid_command), encoding="utf-8")
-        for arguments in ((command_file.parent.name,), ("--all",)):
-            assert validate(checkout, *arguments).returncode == native_validate(*arguments).returncode == 2
+        assert validate(checkout, command_file.parent.name).returncode == native_validate(command_file.parent.name).returncode == 2
+        command_file.write_bytes(command_bytes)
+        for timeout in (1e-12, 86_400.1, 1e30):
+            invalid_manifest = json.loads(manifest_bytes)
+            invalid_manifest["commandContract"]["defaultTimeoutSeconds"] = timeout
+            command_manifest.write_text(json.dumps(invalid_manifest), encoding="utf-8")
+            assert validate(checkout, command_file.parent.name).returncode == native_validate(command_file.parent.name).returncode == 2
+        command_manifest.write_bytes(manifest_bytes)
+        for timeout in (1e-9, 12.5, 86_400):
+            valid_command = json.loads(command_bytes)
+            valid_command[0]["timeoutSeconds"] = timeout
+            command_file.write_text(json.dumps(valid_command), encoding="utf-8")
+            valid_manifest = json.loads(manifest_bytes)
+            valid_manifest["commandContract"]["defaultTimeoutSeconds"] = timeout
+            command_manifest.write_text(json.dumps(valid_manifest), encoding="utf-8")
+            assert validate(checkout, command_file.parent.name).returncode == native_validate(command_file.parent.name).returncode == 0
     finally:
         command_file.write_bytes(command_bytes)
+        command_manifest.write_bytes(manifest_bytes)
 
     declared = path.read_bytes()
     for value in pack_versions:

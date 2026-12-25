@@ -32,6 +32,14 @@
     "processName": "DAVE THE DIVER",
     "bundleIdentifier": "com.nexon.dave"
   },
+  "hostCapabilities": {
+    "recoversLostOutcomes": true,
+    "quitResetSettingsPaths": [
+      "dave_the_diver/dave-settings.json"
+    ],
+    "presentationKeyPrefix": "daveTheDiver.",
+    "sidebarIconResource": "SidebarIcon.icns"
+  },
   "saveManagement": {
     "roots": [
       {
