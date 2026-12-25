@@ -163,7 +163,7 @@ struct SaveSnapshot {
 }
 
 extension CoreSaveService {
-    var saveRoot: URL { dataDirectory.appendingPathComponent("saves", isDirectory: true) }
+    var saveRoot: URL { BackendDataLayout.saves(in: dataDirectory) }
     var snapshots: URL { saveRoot.appendingPathComponent("snapshots", isDirectory: true) }
 
     func ensureStorage(create: Bool = false) throws -> Bool {

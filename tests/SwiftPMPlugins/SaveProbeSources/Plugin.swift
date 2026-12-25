@@ -10,6 +10,7 @@ struct SaveProbeSources: BuildToolPlugin {
             .filter { $0.pathExtension == "swift" }.sorted { $0.path < $1.path }
         let inputs = [
             "Sources/Core/Runtime/TrainerJSON.swift",
+            "Sources/Core/Runtime/BackendWire.swift",
             "Sources/Backend/State/BackendFiles.swift",
             "Sources/Backend/State/VersionedDocumentStore.swift",
             "Sources/Backend/State/LinuxSHA256.swift",

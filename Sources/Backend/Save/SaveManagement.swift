@@ -35,7 +35,7 @@ struct SaveManagementResult {
 }
 
 extension CoreSaveService {
-    var staged: URL { saveRoot.appendingPathComponent("staged-restore.json") }
+    var staged: URL { BackendDataLayout.stagedRestore(in: dataDirectory) }
 
     // Stage and claim share one short critical section. Snapshot verification
     // and live-file I/O never run while holding this lock.

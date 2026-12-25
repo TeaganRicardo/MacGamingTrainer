@@ -80,9 +80,8 @@ enum WorkerMain {
     /// The game's own data, shared by every worker for it, so a recovery
     /// journal fences a game process across workers.
     static func dataDirectory(home: String) -> URL {
-        URL(fileURLWithPath: home, isDirectory: true)
-            .appendingPathComponent("Library/Application Support/MacGamingTrainer", isDirectory: true)
-            .appendingPathComponent(WorkerConfiguration.identity.gameID, isDirectory: true)
+        BackendDataLayout.directory(gameID: WorkerConfiguration.identity.gameID,
+                                    home: URL(fileURLWithPath: home, isDirectory: true))
     }
 
     private static func serve(_ channel: BackendFileChannel, _ router: WorkerRouter, write: (Data, String?) throws -> Void,

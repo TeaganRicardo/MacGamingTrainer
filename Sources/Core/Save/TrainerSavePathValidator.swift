@@ -2,14 +2,7 @@ import Foundation
 
 enum TrainerSavePathValidator {
     /// Default Core data root for Trainer application support files.
-    static var trainerDataRoot: URL {
-        let home = ProcessInfo.processInfo.environment["HOME"]
-            .flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
-            ?? FileManager.default.homeDirectoryForCurrentUser
-        return home
-            .appendingPathComponent("Library/Application Support/MacGamingTrainer", isDirectory: true)
-            .standardizedFileURL
-    }
+    static var trainerDataRoot: URL { BackendDataLayout.root().standardizedFileURL }
 
     static func validatedDirectoryURL(for value: String, under root: URL = trainerDataRoot) -> URL? {
         validatedLocalURL(for: value, under: root, requireDirectory: true)
