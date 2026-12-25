@@ -170,7 +170,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     func setupReason(_ command: DaveTheDiverCommand) -> TrainerTextToken? {
         if let issue = unavailableReason(command) { return issue }
         if gameRunning || launching { return .init(key: "daveTheDiver.status.quitFirst") }
-        if preparation == "newer" { return .init(key: "daveTheDiver.error.newerBackupRecord") }
+        if preparation == "newer" { return .init(key: "host.preparation.error.newerRecord") }
         if preparation == "repair" || preparation == (command == .prepare ? "stock" : "prepared") { return nil }
         return connectionDetailText
     }

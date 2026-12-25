@@ -125,7 +125,9 @@ def check_plugin(worker, root):
     assert backup_bin.read_bytes() == stock_bytes
     prepared_bytes = executable.read_bytes()
     backup_bin.write_bytes(b"damaged")
-    assert not run("restore")[0]["ok"] and executable.read_bytes() == prepared_bytes
+    refusal, = run("restore")
+    assert refusal["error"]["presentation"] == "host.preparation.error.backupCorrupt", refusal
+    assert executable.read_bytes() == prepared_bytes
     backup_bin.write_bytes(stock_bytes)
 
     # Ambiguous or unreadable version metadata isn't legacy 1. Raw numeric
@@ -146,7 +148,7 @@ def check_plugin(worker, root):
         original_files = {path.name: path.read_bytes() for path in backup_dir.iterdir()}
         status, prepare, restore = run("status", "prepare", "restore")
         assert status["result"]["preparation"] == "newer", status
-        assert all(not row["ok"] and row["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
+        assert all(not row["ok"] and row["error"]["presentation"] == "host.preparation.error.newerRecord"
                    for row in (prepare, restore)), (opaque, prepare, restore)
         assert opaque_record.read_bytes() == opaque and executable.read_bytes() == prepared_bytes
         assert set(backup_dir.parent.iterdir()) == backup_entries
@@ -167,7 +169,7 @@ def check_plugin(worker, root):
     plugin.write_bytes(b"plugin-1")
     newer_status, *refused = run("status", "prepare", "restore")
     assert newer_status["result"]["preparation"] == "newer", newer_status
-    assert all(not reply["ok"] and reply["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
+    assert all(not reply["ok"] and reply["error"]["presentation"] == "host.preparation.error.newerRecord"
                for reply in refused), refused
     assert executable.read_bytes() == prepared_bytes
     assert settings.read_bytes() == prepared_settings and plugin.read_bytes() == b"plugin-1"
@@ -179,7 +181,7 @@ def check_plugin(worker, root):
         blocked.chmod(mode)
         try:
             refused = run("prepare", "restore")
-            assert all(not row["ok"] and row["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
+            assert all(not row["ok"] and row["error"]["presentation"] == "host.preparation.error.newerRecord"
                        for row in refused), refused
         finally:
             blocked.chmod(previous_mode)
@@ -197,7 +199,7 @@ def check_plugin(worker, root):
         assert executable.read_bytes() == prepared_bytes
         assert settings.read_bytes() == prepared_settings and plugin.exists(), "legacy plugin changed before refusal"
         assert plugin.read_bytes() == b"plugin-1" and legacy_backup.read_bytes() == original
-        assert all(not row["ok"] and row["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
+        assert all(not row["ok"] and row["error"]["presentation"] == "host.preparation.error.newerRecord"
                    for row in (prepare, restore)), (prepare, restore)
         assert {path.name: path.read_bytes() for path in corrupt.iterdir()} == corrupt_kept
         assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
@@ -214,7 +216,7 @@ def check_plugin(worker, root):
         assert executable.read_bytes() == stock_bytes
         assert settings.read_bytes() == prepared_settings and plugin.exists(), "legacy plugin changed on stock before refusal"
         assert plugin.read_bytes() == b"plugin-1" and legacy_backup.read_bytes() == original
-        assert all(not row["ok"] and row["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
+        assert all(not row["ok"] and row["error"]["presentation"] == "host.preparation.error.newerRecord"
                    for row in (prepare, restore)), (prepare, restore)
         assert {path.name: path.read_bytes() for path in corrupt.iterdir()} == stock_corrupt_kept
         assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
@@ -227,7 +229,7 @@ def check_plugin(worker, root):
     # The supported original can be prepared into a new folder, but the later record restores nothing.
     executable.write_bytes(stock_bytes)
     refusal, setup = run("restore", "prepare")
-    assert refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
+    assert refusal["error"]["presentation"] == "host.preparation.error.newerRecord", refusal
     assert setup["result"]["preparation"] == "prepared", setup
     second, = set(backup_dir.parent.glob("signature-*")) - {backup_dir}
     # A drive that is attached again gets a new device number. The rest of the identity stays.
@@ -250,7 +252,7 @@ def check_plugin(worker, root):
     os.replace(replacement, executable)
     status, prepare, restore = run("status", "prepare", "restore")
     assert status["result"]["preparation"] == "newer", status
-    assert all(not row["ok"] and row["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord"
+    assert all(not row["ok"] and row["error"]["presentation"] == "host.preparation.error.newerRecord"
                for row in (prepare, restore)), (prepare, restore)
     assert executable.read_bytes() == prepared_bytes
     assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
@@ -270,7 +272,7 @@ def check_plugin(worker, root):
     (leftover / executable.name).write_bytes(stock_bytes)
     (leftover / "manifest.json").symlink_to("absent")
     refusal, = run("restore")
-    assert not refusal["ok"] and refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
+    assert not refusal["ok"] and refusal["error"]["presentation"] == "host.preparation.error.newerRecord", refusal
     (leftover / "manifest.json").unlink()
     status, restored = run("status", "restore")
     assert status["result"]["preparation"] == "prepared" and restored["ok"], (status, restored)
@@ -299,8 +301,8 @@ def check_plugin(worker, root):
     later_record.write_text(json.dumps({**json.loads(later_record.read_text()), "schemaVersion": 2}))
     kept = backups()
     refusal, setup = run("restore", "prepare")
-    assert not refusal["ok"] and refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
-    assert not setup["ok"] and setup["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", setup
+    assert not refusal["ok"] and refusal["error"]["presentation"] == "host.preparation.error.newerRecord", refusal
+    assert not setup["ok"] and setup["error"]["presentation"] == "host.preparation.error.newerRecord", setup
     assert backups() == kept and executable.read_bytes() == prepared_bytes
     # Removing an earlier Unity plug-in is also a mutation that the ambiguous
     # older signature record cannot authorize.
@@ -308,7 +310,7 @@ def check_plugin(worker, root):
     settings.write_bytes(prepared_settings)
     plugin.write_bytes(b"plugin-1")
     refusal, = run("prepare")
-    assert not refusal["ok"] and refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
+    assert not refusal["ok"] and refusal["error"]["presentation"] == "host.preparation.error.newerRecord", refusal
     assert settings.read_bytes() == prepared_settings and plugin.read_bytes() == b"plugin-1"
     assert legacy_backup.read_bytes() == original and backups() == kept
     settings.write_bytes(original)
@@ -323,12 +325,12 @@ def check_plugin(worker, root):
         later = later.rename(later.with_name(name))
         os.utime(later / "manifest.json", (changed, changed))
         refusal, = run("restore")
-        assert refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", (name, refusal)
+        assert refusal["error"]["presentation"] == "host.preparation.error.newerRecord", (name, refusal)
         assert executable.read_bytes() == prepared_bytes
     # Its manifest can also be lost. The debug entitlements show that this folder got far enough to install.
     (later / "manifest.json").unlink()
     refusal, = run("restore")
-    assert not refusal["ok"] and refusal["error"]["presentation"] == "daveTheDiver.error.newerBackupRecord", refusal
+    assert not refusal["ok"] and refusal["error"]["presentation"] == "host.preparation.error.newerRecord", refusal
     assert executable.read_bytes() == prepared_bytes
     shutil.rmtree(later)  # Synthetic future record cleanup.
 
@@ -370,7 +372,9 @@ def check_plugin(worker, root):
     foreign_bytes = executable.read_bytes()
     conflict_status, = run("status")
     assert conflict_status["result"]["preparation"] == "conflict", conflict_status
-    assert all(not reply["ok"] for reply in run("prepare", "restore"))
+    prepare, restore = run("prepare", "restore")
+    assert prepare["error"]["presentation"] == "host.preparation.error.noMatchingBackup", prepare
+    assert restore["error"]["presentation"] == "host.preparation.error.noOriginalBackup", restore
     assert executable.read_bytes() == foreign_bytes
     executable.write_bytes(stock_bytes)
 
@@ -394,6 +398,23 @@ def check_plugin(worker, root):
     assert settings.read_bytes() == original and not plugin.exists()
     assert run("restore")[0]["result"]["preparation"] == "stock"
     assert executable.read_bytes() == stock_bytes
+
+    # 6. An original whose signature cannot be read may have permissions of its own. It is refused
+    # before any change, unlike the stock executable above, whose signature has none.
+    signature_magic = b"\xfa\xde\x0c\xc0"
+    assert stock_bytes.count(signature_magic) == 1
+    unreadable = stock_bytes.replace(signature_magic, bytes(4))
+    executable.write_bytes(unreadable)
+    declaration["supportedBuild"]["originalExecutableSHA256"] = hashlib.sha256(unreadable).hexdigest()
+    manifest.write_text(json.dumps(declaration))
+    settings.write_bytes(prepared_settings)
+    plugin.write_bytes(b"plugin-1")
+    kept = backups()
+    refusal, = run("prepare")
+    assert not refusal["ok"], refusal
+    assert refusal["error"]["presentation"] == "host.preparation.error.permissionsUnreadable", refusal
+    assert executable.read_bytes() == unreadable and backups() == kept
+    assert settings.read_bytes() == prepared_settings and plugin.read_bytes() == b"plugin-1"
 
 
 def build_fixture_mailbox(module, declaration, *, cold):
