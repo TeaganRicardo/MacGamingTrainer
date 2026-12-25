@@ -6,6 +6,14 @@ struct BuildToolError: Error, CustomStringConvertible {
 }
 
 enum BuildIO {
+    static var hostArchitecture: String {
+        #if arch(arm64)
+        return "arm64"
+        #else
+        return "x86_64"
+        #endif
+    }
+
     static let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_BUILD_ROOT"] ?? FileManager.default.currentDirectoryPath).standardizedFileURL.resolvingSymlinksInPath()
     static func fail(_ message: String) throws -> Never { throw BuildToolError(message) }
     static func json(_ path: String) throws -> [String: Any] {

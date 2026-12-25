@@ -21,7 +21,7 @@ from module_contract_helpers import (  # noqa: E402
 )
 import module_support  # noqa: E402
 import product_support  # noqa: E402
-from swiftpm_worker_build import stage_worker_runtime  # noqa: E402
+from fixture_worker_build import stage_worker_runtime  # noqa: E402
 
 # 1. The checkout resolves the module from its manifest, with no bridge files.
 manifest = module_support.load_manifest("deadcells")

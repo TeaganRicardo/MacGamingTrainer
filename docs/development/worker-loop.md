@@ -10,19 +10,18 @@ From a source checkout:
 
 ```sh
 bash Tools/build_swift_worker.sh <id> --output /tmp/worker
-bash Tools/build_swift_worker.sh <id> --direct --output /tmp/direct-worker
 bash Tools/build_swift_worker.sh <id> --typecheck --output /tmp/unused
 bash Tools/build_swift_worker.sh <id> --development --output /tmp/dev-worker
 ```
 
-The standalone command selects SwiftPM by default in a full checkout, the direct compiler for module-only exports or explicit direct/typecheck/compiler flags, and the incremental compiler for `--development`. These are separate compilation routes over shared native manifests and binding generation. Development builds publish per-module objects under `.build/swift-worker/<id>`; a stable output can skip both compilation and linking. `--clean` resets Worker objects, while the shared BuildSupport executable is content- and toolchain-keyed under `.build/build-support-tool`. Its cached bootstrap also serves `build.sh`.
+The standalone command uses the same release compiler as App packaging and module-only exports. `--development` selects per-file incremental compilation. The test adapter `fixture_worker_build.py` calls the same incremental compiler. Development builds publish per-module objects under `.build/swift-worker/<id>`; a stable output can skip both compilation and linking. `--clean` resets Worker objects, while the shared BuildSupport executable is content- and toolchain-keyed under `.build/build-support-tool`. Its cached bootstrap also serves `build.sh`.
 
 On macOS, build the opt-in Host with `./build.sh --development-worker <id>`. Start its executable with `MGT_DEVELOPMENT_CHECKOUT` pointing to the absolute checkout. **Rebuild Selected Worker** uses the same standalone native command with `--snapshot-runtime`, generating a private executable and manifest/resources for each candidate rather than overwriting the current or rollback artifact. The menu is absent from the ordinary Host.
 
 No App or Worker build invokes Python. The legacy incremental builder was removed. The remaining Python tools are intentionally outside the supported build entry points:
 
 - Independent direct source/manifest/binding and archive oracles (`build_inputs.py`, `product_support.py`, `generate_game_binding.py`, `package_app.py`, `verify_module_build.py`, and their helper modules).
-- Test-specific compiler instrumentation and parity (`build_swift_worker.py`, `swift_worker_sources.py`); `swiftpm_worker_build.py` is a thin adapter to the native FixtureWorkerCLI.
+- Test-specific compiler instrumentation and parity (`build_swift_worker.py`, `swift_worker_sources.py`).
 - Offline scenario/measurement drivers, supported-build metadata maintenance, and the CI/contract test suite.
 
 Run the opt-in restart/rollback fixture with `python3 tests/dev/check_development_worker_restart.py`. It starts the actual DevelopmentWorker/Host session against disposable Reference workers, including the independent peer and runtime snapshot; the Worker build subprocesses run with Python command execution denied. This is not an additional routine CI entry.
@@ -81,7 +80,7 @@ queue time, skipped jobs and cancelled attempts are not successful test duration
 
 On 2026-12-21 (UTC), both build paths used the same clean detached source revision:
 [`13f1a13cd39023a363745f539f8f2d42fa63628f`](https://github.com/TeaganRicardo/MacGamingTrainer/commit/13f1a13cd39023a363745f539f8f2d42fa63628f).
-The comparison used one Apple-silicon Mac, Xcode 27.3 (27C47), macOS SDK 27.3 and separate output directories. At the measured revision, the commands were `./build.sh <selection>` (direct) and `./build.sh --swiftpm <selection>`. To repeat after the switch, use `./build.sh --direct <selection>` and `./build.sh <selection>` with distinct `MGT_BUILD_OUTPUT_DIR` values. Use `all`, `hades2`, `hades`, `deadcells` or `dave_the_diver` as the selection.
+The comparison used one Apple-silicon Mac, Xcode 27.3 (27C47), macOS SDK 27.3 and separate output directories. At the measured revision, the commands were `./build.sh <selection>` (direct) and `./build.sh --swiftpm <selection>`. The two-path instructions apply only at that revision.
 
 Each ZIP was created and checked from a fresh extraction by
 [`Tools/verify_module_build.py`](../../Tools/verify_module_build.py), using
@@ -150,8 +149,8 @@ prevent these offline starts and exits. They remain differences, not evidence
 of live-game, Developer ID, notarization or byte-for-byte equivalence.
 
 The separate [historical hosted App receipt](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50695905811/job/156433714030)
-verified only a four-module **direct** ZIP on SDK 27.2. The macOS CI App job now
-requires the SwiftPM build phase and strictly verifies fresh extractions with a
+verified only a four-module **direct** ZIP on SDK 27.2. The macOS CI App job
+verifies fresh extractions with a
 Worker hello/exit check for the unified App and every planned diagnostic. A
 `build.sh` pull request plans all four diagnostics with the unified App.
 [Issue #1744](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1744)

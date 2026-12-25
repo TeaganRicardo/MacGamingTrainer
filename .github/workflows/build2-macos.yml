@@ -142,8 +142,8 @@ jobs:
           verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
           trap 'rm -f "$verifier"; echo "App build(s), verification and archive: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           bash Tools/BuildSupport/compile.sh "$verifier"
-          MGT_SWIFTPM_BATCH_SCRATCH_DIR="$(mktemp -d "$RUNNER_TEMP/app-swiftpm-scratch.XXXXXXXX")"
-          export MGT_SWIFTPM_BATCH_SCRATCH_DIR
+          source Tools/build_app_products.sh
+          export MGT_PARALLEL_SWIFT_WORKERS=1
           build_and_verify() {
             local selection="$1" archive="$2" build_log="$RUNNER_TEMP/app-build-$1.log"
             if [ "$selection" = all ]; then
@@ -151,16 +151,19 @@ jobs:
             else
               MGT_BUILD_TOOL="$verifier" ./build.sh "$selection" | tee "$build_log"
             fi
-            grep -F "MGT_BUILD_TIMING mode=swiftpm selection=$selection phase=swift-optimized-frontend " "$build_log"
+            grep -F "MGT_BUILD_TIMING mode=release selection=$selection phase=swift-optimized-frontend " "$build_log"
             # Verify a fresh extraction of the ZIP; the upload uses this file unchanged.
             MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build "$selection" --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --verify-host-selection --probe-local-swift-workers --require-python-free --require-lldb-free
             shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
           }
-          build_and_verify all "$RUNNER_TEMP/MacGamingTrainer.zip"
-          for game in $(jq -r '.[]' <<< "$DIAGNOSTICS_JSON"); do
-            echo "==> Diagnostic App ($game)"
-            build_and_verify "$game" "$RUNNER_TEMP/MacGamingTrainer-$game.zip"
-          done
+          build_planned() {
+            build_and_verify all "$RUNNER_TEMP/MacGamingTrainer.zip"
+            for game in $(jq -r '.[]' <<< "$DIAGNOSTICS_JSON"); do
+              echo "==> Diagnostic App ($game)"
+              build_and_verify "$game" "$RUNNER_TEMP/MacGamingTrainer-$game.zip"
+            done
+          }
+          with_app_build_batch build_planned
 
       - name: Save compiled App assets
         if: github.ref == 'refs/heads/main' && steps.app-assets.outputs.cache-hit != 'true'
@@ -203,7 +206,7 @@ jobs:
           trap 'rm -f "$verifier"; echo "Diagnostic App ($MGT_DIAGNOSTIC_GAME): $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           bash Tools/BuildSupport/compile.sh "$verifier"
           MGT_BUILD_TOOL="$verifier" ./build.sh "$MGT_DIAGNOSTIC_GAME" | tee "$RUNNER_TEMP/app-build.log"
-          grep -F "MGT_BUILD_TIMING mode=swiftpm selection=$MGT_DIAGNOSTIC_GAME phase=swift-optimized-frontend " "$RUNNER_TEMP/app-build.log"
+          grep -F "MGT_BUILD_TIMING mode=release selection=$MGT_DIAGNOSTIC_GAME phase=swift-optimized-frontend " "$RUNNER_TEMP/app-build.log"
           diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$MGT_DIAGNOSTIC_GAME.zip"
           MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
           shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
@@ -249,9 +252,9 @@ jobs:
       - name: Configure Swift test cache
         id: swift-cache
         env:
-          CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'Sources/Backend/**', 'Native/CommandMailbox/**', 'Native/ProcessTimeWarp/**', 'tests/fixtures/**', 'Tools/build_inputs.py', 'Tools/build_swift_worker.py', 'Tools/command_metadata.py', 'Tools/generate_game_binding.py', 'Tools/generate_module_commands.py', 'Tools/product_support.py', 'Package.swift', 'Plugins/GenerateBindings/**', 'tests/SwiftPMPlugins/**', 'Tools/BindingGenerator/**', 'Tools/BuildSupport/**', 'Tools/swiftpm_bindings.py', 'Tools/swiftpm_worker_build.py', 'Tools/swift_worker_sources.py', 'Tools/swift_module_layout.py', 'tests/swift_fixture_layout.py', 'tests/swiftpm_offline_fixture.py', 'tests/swiftpm_fixture_builder.swift', 'tests/swift_test_toolchain.py') }}
+          CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'Sources/Backend/**', 'Native/CommandMailbox/**', 'Native/ProcessTimeWarp/**', 'tests/fixtures/**', 'Tools/build_inputs.py', 'Tools/build_swift_worker.py', 'Tools/command_metadata.py', 'Tools/generate_game_binding.py', 'Tools/generate_module_commands.py', 'Tools/product_support.py', 'Package.swift', 'Plugins/GenerateBindings/**', 'tests/SwiftPMPlugins/**', 'Tools/BindingGenerator/**', 'Tools/BuildSupport/**', 'Tools/swiftpm_bindings.py', 'Tools/fixture_worker_build.py', 'Tools/swift_worker_sources.py', 'Tools/swift_module_layout.py', 'tests/swift_fixture_layout.py', 'tests/swiftpm_offline_fixture.py', 'tests/swiftpm_fixture_builder.swift', 'tests/swift_test_toolchain.py') }}
         run: |
-          echo "MGT_SWIFTPM_WORKER_SCRATCH_DIR=$RUNNER_TEMP/swift-test-cache/worker-swiftpm" >> "$GITHUB_ENV"
+          echo "MGT_FIXTURE_WORKER_CACHE_DIR=$RUNNER_TEMP/swift-test-cache/fixture-workers" >> "$GITHUB_ENV"
           echo "core=$CORE_INPUTS" >> "$GITHUB_OUTPUT"
           cache_tool="$RUNNER_TEMP/mgt-ci-cache"
           bash Tools/CICache/compile.sh "$cache_tool"

@@ -31,9 +31,7 @@ def sign(app):
 
 def staged_app(project, dist, selection, sdk_path, build_tool):
     """Stage a small App with the real Reference Swift worker."""
-    for name in ("Package.swift", "app.json"):
-        shutil.copy2(ROOT / name, project / name)
-    shutil.copytree(ROOT / "Plugins/GenerateBindings", project / "Plugins/GenerateBindings")
+    shutil.copy2(ROOT / "app.json", project / "app.json")
     env = dict(os.environ, SDKROOT=sdk_path, MGT_BUILD_ROOT=str(project))
 
     def packaging(*arguments):
@@ -71,7 +69,8 @@ def staged_app(project, dist, selection, sdk_path, build_tool):
             }
         )
     )
-    packaging("build-swiftpm-products", plan, app / "Contents", "--workers-only")
+    swiftc = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True).strip()
+    packaging("build-swift-workers", plan, app / "Contents", swiftc)
     packaging("sign-swift-workers", plan, app / "Contents")
     packaging("clean-signing-metadata", app, "--staging-root", dist)
     return app
@@ -116,13 +115,13 @@ def verify_real_core_only_build(root, build_tool):
     source.mkdir()
     # Standalone exported Core: retain product metadata (which names games),
     # but deliberately provide neither Modules nor ContractFixtures.
-    for name in ("Sources", "Tools", "Native", "Resources", "Plugins"):
+    for name in ("Sources", "Tools", "Native", "Resources"):
         shutil.copytree(ROOT / name, source / name, symlinks=True,
                         ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
-    for name in ("Package.swift", "app.json", "Info.plist", "build.sh", "AppIcon.icns"):
+    for name in ("app.json", "Info.plist", "build.sh", "AppIcon.icns"):
         shutil.copy2(ROOT / name, source / name)
     env = dict(os.environ, MGT_BUILD_ROOT=str(source), MGT_BUILD_TOOL=str(build_tool),
-               MGT_BUILD_OUTPUT_DIR=str(dist), MGT_SWIFTPM_BATCH_SCRATCH_DIR=str(root / "core-objects"),
+               MGT_BUILD_OUTPUT_DIR=str(dist),
                PYTHONDONTWRITEBYTECODE="1")
     subprocess.run(["bash", "./build.sh", "--core-only"], cwd=source, env=env, check=True)
     plan = json.loads(subprocess.check_output([build_tool, "product-selection", ":core"], cwd=source, env=env))

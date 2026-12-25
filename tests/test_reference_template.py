@@ -3,6 +3,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 import tempfile
@@ -31,6 +32,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-swift-template-") as temporary:
     (module / "module.json").write_text(json.dumps(raw))
     rejected = tool(checkout, "product_support.py", MODULE_ID, check=False)
     assert rejected.returncode == 2 and "swiftWorker" in rejected.stderr
-    subprocess.run(["swift", "test", "--package-path", str(ROOT), "--scratch-path", str(root / "swiftpm"),
-                    "--manifest-cache", "none", "--filter", "ReferenceTests"], env=dict(os.environ, MGT_SWIFTPM_MODULES=MODULE_ID, MGT_WORKER_LOCALIZATION_FILES=json.dumps([str(p) for p in (ROOT / "ContractFixtures/reference_module/frontend/Presentation/Localization").glob("*.json")])), check=True)
+    # Reuse this isolated source checkout for the portable tests. Production
+    # binding generation requires Sources/Backend to be real files, not symlinks.
+    shutil.copy2(ROOT / "tests/fixtures/reference_package/Package.swift", checkout / "Package.swift")
+    for name in ("Plugins", "tests", "ContractFixtures"):
+        (checkout / name).symlink_to(ROOT / name, target_is_directory=True)
+    for game in (ROOT / "Modules").iterdir():
+        (checkout / "Modules" / game.name).symlink_to(game, target_is_directory=True)
+    subprocess.run(["swift", "test", "--package-path", str(checkout), "--scratch-path", str(root / "swiftpm"),
+                    "--manifest-cache", "none", "--filter", "ReferenceTests"], env=dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps([str(p) for p in (ROOT / "ContractFixtures/reference_module/frontend/Presentation/Localization").glob("*.json")])), check=True)
 print("swift_reference_template_ok")

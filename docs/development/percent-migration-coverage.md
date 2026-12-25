@@ -93,7 +93,7 @@ rm "$portable_plan"
 bash Tools/test_platform.sh macos --scope all --native-numeric-coverage
 python3 tests/test_reference_swift_worker.py
 python3 tests/test_backend_host_lifecycle.py
-MGT_SWIFTPM_MODULES=reference_fixture swift test --filter BackendProcessTests
+swift test --filter BackendProcessTests
 python3 tests/test_reference_recovery_replay.py
 python3 tests/test_core_module_packaging_contract.py
 python3 tests/test_reference_save_percent.py

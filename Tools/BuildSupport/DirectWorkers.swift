@@ -131,17 +131,31 @@ enum DirectWorkers {
         let minimum = try text(frontend["minimumMacOS"], "minimumMacOS")
         let contents = URL(fileURLWithPath: args[1]), compiler = args[2], root = BuildIO.root
 
+        let batch = ProcessInfo.processInfo.environment["MGT_APP_WORKER_BATCH"].flatMap {
+            $0.isEmpty || typecheck ? nil : URL(fileURLWithPath: $0, isDirectory: true)
+        }
         @Sendable func buildOne(_ id: String) throws {
             let worker = contents.appendingPathComponent("Helpers/\(id)-worker")
             try withTemporaryDirectory { staging in
                 var slices: [URL] = []
                 for arch in architectures {
                     let slice = staging.appendingPathComponent(worker.lastPathComponent + "." + arch)
+                    // The batch owns unsigned slices. Each selected App still assembles,
+                    // signs and verifies its own Helpers directory.
+                    let cached = batch?.appendingPathComponent(slice.lastPathComponent)
+                    if let cached, FileManager.default.fileExists(atPath: cached.path) {
+                        slices.append(cached)
+                        continue
+                    }
                     try build(root: root, id: id, output: slice, compiler: compiler,
                               target: "\(arch)-apple-macosx\(minimum)", typecheck: typecheck)
+                    if let batch, let cached {
+                        try FileManager.default.createDirectory(at: batch, withIntermediateDirectories: true)
+                        try FileManager.default.copyItem(at: slice, to: cached)
+                    }
                     slices.append(slice)
                 }
-                if !typecheck { try BuildProducts.assemble(worker, slices) }
+                if !typecheck { try BinarySlices.assemble(worker, slices) }
             }
         }
 
@@ -202,8 +216,25 @@ enum DirectWorkers {
                 default: throw BuildToolError(usage)
                 }
             }
-            try build(root: URL(fileURLWithPath: args[0]), id: args[1], output: URL(fileURLWithPath: args[2]),
-                      compiler: compiler, target: target, typecheck: typecheck, optimize: optimize, sourceOverrides: overrides)
+            let root = URL(fileURLWithPath: args[0])
+            var sdk: String?
+            #if os(macOS)
+            if target == nil {
+                let manifest = try MGTBuildManifest.loadModule(root: root, id: args[1])
+                let frontend = try MGTBuildManifest.object(manifest["frontend"], "frontend")
+                let minimum = try text(frontend["minimumMacOS"], "minimumMacOS")
+                target = "\(BuildIO.hostArchitecture)-apple-macosx\(minimum)"
+            }
+            if target?.contains("-apple-macos") == true {
+                let configured = ProcessInfo.processInfo.environment["SDKROOT"] ?? ""
+                sdk = !configured.isEmpty && !configured.hasPrefix("/Library/Developer/CommandLineTools/")
+                    ? configured
+                    : try BuildIO.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture: true)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            #endif
+            try build(root: root, id: args[1], output: URL(fileURLWithPath: args[2]),
+                      compiler: compiler, target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: overrides)
         default: return false
         }
         return true

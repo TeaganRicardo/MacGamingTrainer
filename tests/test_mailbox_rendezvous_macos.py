@@ -29,7 +29,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 
-from reference_module_project import MODULE_ID, create_swift_project, tool  # noqa: E402
+from reference_module_project import MODULE_ID, create_swift_project  # noqa: E402
 from macho_uuid import CPU_TYPE_ARM64, CPU_TYPE_X86_64, MH_DYLIB, macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
@@ -653,7 +653,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-rdv-build-") as temp:
     module = create_swift_project(checkout)
     shutil.copy2(ROOT / "tests/fixtures/swift/MailboxClient.swift", module / "worker/ReferenceWorker.swift")
     swift = tmp / "swift-client"
-    tool(checkout, "build_swift_worker.py", MODULE_ID, "--output", swift)
+    subprocess.run(["bash", ROOT / "Tools/BuildSupport/run.sh", "build-swift-worker", checkout, MODULE_ID, swift], check=True)
     worker = [swift, module / "module.json", "--game", MODULE_ID]
     for arch, host in hosts.items():
         check_wire(universal_lib, host, arch)

@@ -101,8 +101,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="mgt-deadcells-workbench-percent-") as temp:
         directory = Path(temp)
         subprocess.run([
-            "swift", "test", "--package-path", str(ROOT), "--scratch-path", str(directory / "swiftpm"),
-            "--manifest-cache", "none", "--filter", "DeadCellsPreferenceTests",
-        ], env=dict(os.environ, MGT_SWIFTPM_MODULES=":test:deadcells:preferences"), check=True)
+            "swift", "test", "--package-path", str(Path(__file__).with_name("SwiftPM")), "--scratch-path", str(directory / "swiftpm"),
+            "--filter", "DeadCellsPreferenceTests",
+        ], check=True)
         if sys.platform == "darwin":
             check_native_offline_percent(directory)

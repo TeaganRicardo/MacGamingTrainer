@@ -18,13 +18,12 @@ sys.path.insert(0, str(ROOT / "Tools"))
 
 import build_swift_worker
 import swift_test_toolchain
-from swiftpm_worker_build import WORKER_SCRATCH_ENV, build_swiftpm_worker
+from fixture_worker_build import WORKER_SCRATCH_ENV, build_fixture_worker
 
 
-GAME = "cache_fixture"
+GAME = "reference_fixture"
 WORKER = Path("Modules") / GAME / "worker"
 PRODUCT = f"{GAME}-worker"
-PACKAGE = (ROOT / "tests/fixtures/worker_cache/Package.swift").read_text(encoding="utf-8")
 HARNESS = (ROOT / "tests/fixtures/worker_cache/main.swift").read_text(encoding="utf-8")
 
 
@@ -127,8 +126,7 @@ class NativeWorkerRouteTests(unittest.TestCase):
             support = tools / "BuildSupport"
             support.mkdir(parents=True)
             shutil.copy2(ROOT / "Tools/build_swift_worker.sh", tools)
-            for path in (support / "run.sh", tools / "fixture_worker.sh"):
-                path.write_text('printf "%s\\n" "$@"\n')
+            (support / "run.sh").write_text('printf "%s\\n" "$@"\n')
             (root / "Package.swift").touch()
             (root / "app.json").touch()
             output = str(root / "worker with spaces")
@@ -138,8 +136,8 @@ class NativeWorkerRouteTests(unittest.TestCase):
                                          "--output", output, *options], text=True, capture_output=True, check=True)
                 return result.stdout.splitlines()
 
-            self.assertEqual(route(), ["build", str(root), "--declared", "fixture", output, "release"])
-            self.assertEqual(route("--debug"), ["build", str(root), "--declared", "fixture", output, "debug"])
+            self.assertEqual(route(), ["build-swift-worker", str(root), "fixture", output, "--compiler", "swiftc"])
+            self.assertEqual(route("--debug"), [*route(), "--debug"])
             self.assertEqual(route("--development", "--clean", "--snapshot-runtime"),
                              ["build-development-worker", str(root), "fixture", output, "--clean", "--snapshot-runtime"])
             self.assertEqual(route("--target", "x86_64-apple-macosx26.0", "--typecheck", "--compiler", "explicit-swiftc"),
@@ -154,21 +152,32 @@ class NativeWorkerRouteTests(unittest.TestCase):
             self.assertEqual(route(), ["build-swift-worker", str(root), "fixture", output, "--compiler", "swiftc"])
 
 
-class SwiftPMWorkerBuildTests(unittest.TestCase):
+class FixtureWorkerBuildTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.project = self.root / "project"
         self.worker = self.project / WORKER
-        self.worker.mkdir(parents=True)
-        (self.project / "Package.swift").write_text(PACKAGE)
-        self.declaration = self.project / "app.json"
-        self.declaration.write_text(json.dumps({"alternate": False}))
+        module = self.worker.parent
+        shutil.copytree(ROOT / "ContractFixtures/reference_module", module, ignore=shutil.ignore_patterns("worker"))
+        self.worker.mkdir()
+        for name in ("Info.plist", "app.json"):
+            shutil.copy2(ROOT / name, self.project / name)
+        # The cache contract needs a real manifest/command binding, not a full
+        # backend. Keep this small on both runners; Reference journeys build the full one.
+        for file in ("Runtime/TrainerJSON.swift", "Runtime/BackendWire.swift",
+                     "Runtime/TrainerTargetExecutable.swift", "Save/TrainerSaveRequest.swift"):
+            path = self.project / "Sources/Core" / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        (self.project / "Sources/Backend").mkdir()
+        self.declaration = module / "module.json"
+        self.configure_name("ordinary")
         (self.worker / "main.swift").write_text(HARNESS)
         self.source = self.worker / "Value.swift"
         self.source.write_text("let swiftValue = 1\n")
-        native = self.project / ("Native/CommandMailbox" if sys.platform == "darwin" else "Native/LinuxWorker")
+        native = self.project / ("Native/CommandMailbox/SwiftClient" if sys.platform == "darwin" else "Native/LinuxWorker")
         native.mkdir(parents=True)
         (native / "module.modulemap").write_text('module CacheNative { header "CacheNative.h" export * }')
         self.header = native / "CacheNative.h"
@@ -177,9 +186,14 @@ class SwiftPMWorkerBuildTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def build(self, name, *, optimize=False):
+    def configure_name(self, name):
+        manifest = json.loads(self.declaration.read_text())
+        manifest["displayName"] = name
+        self.declaration.write_text(json.dumps(manifest))
+
+    def build(self, name, *, optimize=False, scratch=None):
         output = self.root / name
-        build_swiftpm_worker(self.project, WORKER, GAME, output, optimize=optimize)
+        build_fixture_worker(self.project, GAME, output, optimize=optimize, scratch=scratch)
         return output
 
     def read(self, output):
@@ -188,8 +202,42 @@ class SwiftPMWorkerBuildTests(unittest.TestCase):
     def product(self, mode="debug"):
         return self.root / "scratch" / GAME / mode / PRODUCT
 
+    def test_standalone_worker_target_uses_the_selected_module(self):
+        # A standalone export has no app.json: its own floor must win over the
+        # build machine. Linux workers remain native unless the caller opts in.
+        (self.project / "app.json").unlink()
+        declaration = json.loads(self.declaration.read_text())
+        declaration["frontend"]["minimumMacOS"] = "25.8"
+        self.declaration.write_text(json.dumps(declaration))
+        compiler = self.root / "argv-swiftc"
+        compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGV_LOG"\n')
+        compiler.chmod(0o755)
+        tool = subprocess.check_output(["bash", ROOT / "Tools/BuildSupport/run.sh", "--tool-path"], text=True).strip()
+        log, sdk = self.root / "argv", str(self.root / "Standalone.sdk")
+
+        def flags(*options):
+            subprocess.run([tool, "build-swift-worker", self.project, GAME, self.worker / "output",
+                            "--compiler", compiler, "--typecheck", *options], check=True,
+                           env=dict(os.environ, ARGV_LOG=str(log), SDKROOT=sdk))
+            return log.read_text().splitlines()
+
+        default = flags()
+        if sys.platform == "darwin":
+            self.assertEqual(default[default.index("-target") + 1], f"{platform.machine()}-apple-macosx25.8")
+            self.assertEqual(default[default.index("-sdk") + 1], sdk)
+        else:
+            self.assertNotIn("-target", default)
+            self.assertNotIn("-sdk", default)
+        explicit = flags("--target", "arm64-apple-macosx24.1")
+        self.assertEqual(explicit.count("-target"), 1)
+        self.assertEqual(explicit[explicit.index("-target") + 1], "arm64-apple-macosx24.1")
+
     def test_warm_reuse_and_inputs_change_the_worker(self):
-        first = self.build("first")
+        # The native cache must not change identity when the directory is
+        # created beneath an alias and is subsequently accessed directly.
+        alias = self.root / "scratch-parent-alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        first = self.build("first", scratch=alias / "scratch" / GAME)
         artifact = self.product()
         initial = artifact.stat()
         self.assertEqual(self.read(first), "debug ordinary 1 1")
@@ -202,14 +250,16 @@ class SwiftPMWorkerBuildTests(unittest.TestCase):
 
         self.source.write_text("let swiftValue = 2\n")
         self.assertEqual(self.read(self.build("source-edit")), "debug ordinary 2 1")
+        stamp = self.header.stat()
         self.header.write_text("#define CACHE_NATIVE_VALUE 4\n")
+        os.utime(self.header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
         header_edit = self.build("header-edit")
         clean = self.root / "header-oracle"
-        build_swiftpm_worker(self.project, WORKER, GAME, clean, optimize=False,
+        build_fixture_worker(self.project, GAME, clean, optimize=False,
                              scratch=self.root / "clean-header-scratch")
         self.assertEqual(self.read(header_edit), "debug ordinary 2 4")
         self.assertEqual(self.read(header_edit), self.read(clean))
-        self.declaration.write_text(json.dumps({"alternate": True}))
+        self.configure_name("alternate")
         self.assertEqual(self.read(self.build("manifest-input")), "debug alternate 2 4")
         self.assertEqual(self.read(self.build("optimized", optimize=True)), "release alternate 2 4")
         self.assertTrue(self.product("release").is_file())
@@ -217,10 +267,21 @@ class SwiftPMWorkerBuildTests(unittest.TestCase):
 
     def test_missing_product_relinks_and_failed_compile_does_not_publish(self):
         previous = self.build("current").read_bytes()
-        self.product().unlink()
+        artifact = self.product()
+        objects = artifact.parent / "incremental/objects"
+
+        def object_identity():
+            return {path.name: (path.stat().st_ino, path.stat().st_mtime_ns, path.read_bytes())
+                    for path in objects.glob("*.o")}
+
+        before = object_identity()
+        self.assertTrue(before)
+        artifact.unlink()
         output = self.build("current")
+        self.assertEqual(object_identity(), before)
         self.assertEqual(output.read_bytes(), previous)
-        self.assertTrue(self.product().is_file())
+        self.assertEqual(artifact.read_bytes(), output.read_bytes())
+        self.assertEqual(self.read(output), "debug ordinary 1 1")
         self.source.write_text("let swiftValue: Int = invalidFixtureValue\n")
         with self.assertRaises(subprocess.CalledProcessError):
             self.build("current")
@@ -239,42 +300,25 @@ class SwiftWorkerRouteTests(unittest.TestCase):
         output = Path("fixture-worker")
         with (
             mock.patch.object(build_swift_worker, "load_manifest") as legacy_manifest,
-            mock.patch.object(build_swift_worker, "build_swiftpm_worker") as native,
+            mock.patch.object(build_swift_worker, "build_fixture_worker") as native,
             mock.patch.object(build_swift_worker, "worker_inputs") as direct,
         ):
             build_swift_worker.build_worker("fixture", output)
-        native.assert_called_once_with(build_swift_worker.ROOT, None, "fixture", output, optimize=True)
+        native.assert_called_once_with(build_swift_worker.ROOT, "fixture", output, optimize=True)
         direct.assert_not_called()
         legacy_manifest.assert_not_called()
 
-    def test_module_only_export_keeps_the_documented_cli(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "Fixture.swift"
-            source.write_text("fixture")
-            output = root / "worker"
-            with (
-                mock.patch.object(build_swift_worker, "ROOT", root),
-                mock.patch.object(build_swift_worker, "worker_inputs", return_value=([source], "binding")),
-                mock.patch.object(build_swift_worker, "build_swiftpm_worker") as native,
-                mock.patch.object(build_swift_worker.subprocess, "run") as direct,
-            ):
-                build_swift_worker.build_worker("fixture", output)
-                native.assert_not_called()
-                self.assertEqual(direct.call_args.args[0][0], "swiftc")
-                self.assertIn("-O", direct.call_args.args[0])
-                self.assertIn(output, direct.call_args.args[0])
-                (root / "app.json").touch()
-                direct.reset_mock()
-                with mock.patch.object(build_swift_worker, "load_manifest",
-                                       return_value=mock.Mock(module_directory="Modules/fixture")):
-                    # A failed package build is never retried through swiftc.
-                    native.side_effect = subprocess.CalledProcessError(1, ["swift", "build"])
-                    with self.assertRaises(subprocess.CalledProcessError):
-                        build_swift_worker.build_worker("fixture", output)
-                    direct.assert_not_called()
+    def test_failed_cached_build_is_not_retried_with_another_compiler(self):
+        with (
+            mock.patch.object(build_swift_worker, "build_fixture_worker",
+                              side_effect=subprocess.CalledProcessError(1, ["build-fixture-worker"])),
+            mock.patch.object(build_swift_worker, "worker_inputs") as direct,
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                build_swift_worker.build_worker("fixture", Path("worker"))
+            direct.assert_not_called()
 
-    def test_direct_flags_and_overrides_are_not_swiftpm_fallbacks(self):
+    def test_direct_flags_and_overrides_are_explicit(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "Fixture.swift"
@@ -290,7 +334,7 @@ class SwiftWorkerRouteTests(unittest.TestCase):
                 self.assertEqual(Path(command[-1]).read_text(), "selected binding")
             with (
                 mock.patch.object(build_swift_worker, "worker_inputs", return_value=([source], "selected binding")),
-                mock.patch.object(build_swift_worker, "build_swiftpm_worker") as native,
+                mock.patch.object(build_swift_worker, "build_fixture_worker") as native,
                 mock.patch.object(build_swift_worker.subprocess, "run", side_effect=verify) as direct,
             ):
                 build_swift_worker.build_worker(

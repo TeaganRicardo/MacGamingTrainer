@@ -330,6 +330,18 @@ enum BuildStaging {
         case "stage-source-tree":
             try count(3)
             try stageSourceTree(root: path(args[0]), source: path(args[1]), destination: path(args[2]))
+        case "stage-fixture-runtime":
+            guard (3...4).contains(args.count) else { throw Failure("stage-fixture-runtime ROOT SELECTION RESOURCES [PLAN]") }
+            let root = path(args[0]).resolvingSymlinksInPath()
+            let selection = try MGTBuildManifest.normalizedSelection(root: root, selection: args[1])
+            for module in selection["modules"] as! [MGTBuildManifest.Object] {
+                try MGTBuildManifest.validateOutputIdentities(root: root, module: module)
+            }
+            if args.count == 4 {
+                let data = try JSONSerialization.data(withJSONObject: selection, options: [.sortedKeys, .withoutEscapingSlashes])
+                try (data + Data([10])).write(to: path(args[3]))
+            }
+            try stageRuntime(selection, root: root, resources: path(args[2]).resolvingSymlinksInPath())
         case "stage-runtime", "package-app-resources":
             try count(3)
             let selection = try manifest(args[0]), root = path(args[1]).resolvingSymlinksInPath(), resources = path(args[2]).resolvingSymlinksInPath()

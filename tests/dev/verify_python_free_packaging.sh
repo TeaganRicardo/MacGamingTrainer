@@ -128,7 +128,6 @@ if [[ "$DEVELOPER_MODES" == --developer-modes ]]; then
     # DEVELOPMENT_WORKER intentionally publishes into its private location.
     if [[ "$1" == --development-worker ]]; then dist="$source/.build/development-host"; fi
     (cd "$source"; PATH="$CANDIDATE_PATH" MGT_BUILD_OUTPUT_DIR="$dist" \
-      MGT_SWIFTPM_BATCH_SCRATCH_DIR="$SCRATCH/dev-objects" \
       sandbox-exec -p "$PROFILE" ./build.sh "$@") >"$OUTPUT/$label-build.log" 2>&1
     (cd "$source"; MGT_BUILD_ROOT="$source" "$SCRATCH/build-tool" product-selection "$selection") > "$plan"
     identity="$(/usr/bin/plutil -extract id raw -o - "$plan")"
@@ -141,9 +140,8 @@ if [[ "$DEVELOPER_MODES" == --developer-modes ]]; then
       --verify-host-selection --probe-local-swift-workers) >"$OUTPUT/$label-python-verify.log" 2>&1
     shasum -a 256 "$OUTPUT/$label.zip"
   }
-  build_developer direct-all "$ROOT" "$BASELINE" all --direct --all
-  build_developer direct-core "$ROOT" "$BASELINE" :core --direct --core-only
-  build_developer swiftpm-core "$ROOT" "$BASELINE" :core --swiftpm --core-only
+  build_developer release-all "$ROOT" "$BASELINE" all --all
+  build_developer release-core "$ROOT" "$BASELINE" :core --core-only
   build_developer development-reference "$reference" "$baseline_reference" reference_fixture --development-worker reference_fixture
   build_developer explicit-worker "$ROOT" "$BASELINE" hades --swift-worker hades hades
   printf 'PASS developer mode matrix with native and independent archive verification; Python execution denied\n'
@@ -152,7 +150,7 @@ fi
 for id in all hades hades2 deadcells dave_the_diver; do
   build_command=(./build.sh); [[ "$id" == all ]] || build_command+=("$id")
   (cd "$BASELINE"; MGT_SWIFTPM_BATCH_SCRATCH_DIR="$SCRATCH/baseline-objects" "${build_command[@]}") >"$OUTPUT/$id-baseline-build.log" 2>&1
-  (cd "$ROOT"; PATH="$CANDIDATE_PATH" MGT_SWIFTPM_BATCH_SCRATCH_DIR="$SCRATCH/candidate-objects" sandbox-exec -p "$PROFILE" "${build_command[@]}") >"$OUTPUT/$id-candidate-build.log" 2>&1
+  (cd "$ROOT"; PATH="$CANDIDATE_PATH" sandbox-exec -p "$PROFILE" "${build_command[@]}") >"$OUTPUT/$id-candidate-build.log" 2>&1
   name="$(cd "$ROOT"; "$SCRATCH/build-tool" product-selection "$id" | /usr/bin/plutil -extract app.displayName raw -o - -)"
   for kind in baseline candidate; do
     source="$ROOT"; [[ "$kind" != baseline ]] || source="$BASELINE"
