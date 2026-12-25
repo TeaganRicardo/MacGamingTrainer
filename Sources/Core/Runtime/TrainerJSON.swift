@@ -174,6 +174,34 @@ package enum TrainerJSON {
         }
     }
 
+    /// JSON a person typed. A number that would be stored differently from how
+    /// it is written is refused, including nested typed table keys and values.
+    package static func authored(with data: Data, rejectTrailingCommas: Bool = false,
+                                 uniqueKeys: Bool = false) throws -> Any {
+        try object(with: data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: uniqueKeys) { token in
+            guard let value = authoredNumber(token) else { return nil }
+            // Preserve structural integers such as table sizes, while
+            // leaving explicit floats and the signed zero token as IEEE values.
+            if token != "-0" {
+                if let integer = Int64(token) { return NSNumber(value: integer) }
+                if let integer = UInt64(token) { return NSNumber(value: integer) }
+            }
+            return NSNumber(value: value)
+        }
+    }
+
+    /// Fractions use IEEE rounding. An integer must be exact, and a nonzero
+    /// number must not become zero or infinity.
+    package static func authoredNumber(_ text: String) -> Double? {
+        guard let value = Double(text), value.isFinite else { return nil }
+        let mantissa = text.lowercased().split(separator: "e")[0]
+        if value == 0, mantissa.utf8.contains(where: { (49...57).contains($0) }) { return nil }
+        if let integer = integralDecimal(text) {
+            guard integer == exactIntegerDecimal(value) else { return nil }
+        }
+        return value
+    }
+
     package static func object(with data: Data, rejectTrailingCommas: Bool = false,
                        uniqueKeys: Bool = false, number: (String) -> NSNumber?) throws -> Any {
         try materialize(data, rejectTrailingCommas: rejectTrailingCommas, uniqueKeys: uniqueKeys) { number($0) }
@@ -511,6 +539,39 @@ package enum TrainerJSON {
         }
         let decimal = String(bytes: digits.reversed().map { $0 + 48 }, encoding: .utf8)!
         return value.sign == .minus ? "-" + decimal : decimal
+    }
+
+    /// Nil denotes a mathematically fractional decimal, which may use IEEE rounding.
+    private static func integralDecimal(_ text: String) -> String? {
+        var body = text.lowercased()
+        let negative = body.first == "-"
+        if body.first == "-" || body.first == "+" { body.removeFirst() }
+        let parts = body.split(separator: "e", omittingEmptySubsequences: false)
+        let mantissa = String(parts[0])
+        let limit = text.utf8.count + 1024
+        var exponent = 0
+        if parts.count == 2 {
+            var exponentText = parts[1]
+            let minus = exponentText.first == "-"
+            if exponentText.first == "-" || exponentText.first == "+" { exponentText = exponentText.dropFirst() }
+            for digit in exponentText.utf8 {
+                exponent = min(limit, exponent * 10 + Int(digit - 48))
+            }
+            if minus { exponent = -exponent }
+        }
+        let fractionCount = mantissa.firstIndex(of: ".").map { mantissa.distance(from: mantissa.index(after: $0), to: mantissa.endIndex) } ?? 0
+        var digits = mantissa.filter { $0 != "." }
+        while digits.first == "0" { digits.removeFirst() }
+        if digits.isEmpty { return "0" }
+        let scale = exponent - fractionCount
+        if scale < 0 {
+            let count = -scale
+            guard count <= digits.count, digits.suffix(count).allSatisfy({ $0 == "0" }) else { return nil }
+            digits.removeLast(count)
+        } else {
+            digits += String(repeating: "0", count: scale)
+        }
+        return negative ? "-" + digits : digits
     }
 
     fileprivate enum ReceiptNumber: Sendable {

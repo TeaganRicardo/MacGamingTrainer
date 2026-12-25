@@ -287,6 +287,9 @@
 "host.saveEditor.unset" = "取消设置";
 "host.saveEditor.editJson" = "编辑 JSON";
 "host.saveEditor.jsonHelp" = "输入符合字段格式的合法 JSON 值。";
+"host.saveEditor.editTypedText" = "编辑值";
+"host.saveEditor.typedTextHelp" = "按此游戏自己的带类型格式编辑该值；加入待应用修改前会先检查。";
+"host.saveEditor.unsupportedContract" = "此游戏的存档编辑器与 App 使用的格式不一致。请更新 App 或游戏模块。未打开任何存档。";
 "host.saveEditor.applied" = "存档修改已应用并通过校验";
 "host.saveEditor.recoverableBackup" = "可恢复备份";
 "host.saveEditor.loadInGame" = "请在游戏中读取该存档以查看修改后的数值。";

@@ -221,6 +221,14 @@ package struct TrainerSaveEditorRow: Decodable, Identifiable, Equatable {
         }
         return value?.scalarText
     }
+    /// Text that belongs to the Worker: Core edits it and returns it unread.
+    package var typedText: Bool { valueType == TrainerSaveEditorContract.typedText }
+    /// What the text sheet opens with, from the staged value if there is one.
+    package func sheetText(_ staged: TrainerSaveEditorJSONValue?) -> String {
+        guard typedText else { return (staged ?? value ?? .null).jsonText }
+        for case .string(let text)? in [staged, value] { return text }
+        return ""
+    }
     package let choices: [TrainerSaveEditorChoice]
     package let constraints: TrainerSaveEditorConstraints?
     package let warning: String?
@@ -584,6 +592,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         guard !busy, !applying,
               let file = sources.first(where: { $0.id == selectedSourceID }) else { return }
         var params: [String: Any] = [
+            "contract": TrainerSaveEditorContract.version,
             "source": file.identity,
             "language": language.rawValue,
         ]
@@ -916,7 +925,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     @discardableResult
-    package func commitJSON(
+    package func commitSheet(
         _ row: TrainerSaveEditorRow,
         text: String,
         workspace captured: String?,
@@ -926,14 +935,17 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             stale(row.id)
             return false
         }
-        guard let parsed = TrainerSaveEditorJSONValue.parseJSON(text) else {
+        let value: Any
+        if row.typedText { value = text }
+        else if let parsed = TrainerSaveEditorJSONValue.parseJSON(text) { value = parsed.anyObject }
+        else {
             invalid(row)
             return false
         }
         stage(
             row.id,
             operation: "set",
-            value: parsed.anyObject,
+            value: value,
             workspace: captured,
             baseline: row.baselineGeneration,
             accepted: accepted

@@ -3,7 +3,14 @@ import Foundation
 /// Hades II's existing Host consumes entity pages and typed action/change receipts.
 /// Core remains the sole owner of workspace identity, staged edits and installation.
 extension WorkerSave where Codec == Hades2SaveCodec {
+    /// A workspace keeps the shapes it was opened with until it closes.
     func hades2(_ command: String, params: SaveObject) throws -> SaveObject {
+        let baseline = editor.contractBaseline(params)
+        let core = command == "save_editor_open" ? params["contract"] != nil : baseline != nil
+        return try core ? contractReply(command, params: params, baseline: baseline) : moduleReply(command, params: params)
+    }
+
+    func moduleReply(_ command: String, params: SaveObject) throws -> SaveObject {
         if command.hasPrefix("core.save.") { return try dispatch(command, params: params) }
         var input = params
         if input["language"] == nil { input["language"] = "zh-CN" }
