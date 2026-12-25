@@ -16,7 +16,7 @@ import Foundation
 
 private func check(_ condition: @autoclosure () throws -> Bool, _ message: String, line: UInt = #line) rethrows {
     if try !condition() {
-        fputs("LuaLiteral check failed at line \(line): \(message)\n", stderr)
+        FileHandle.standardError.write(Data("LuaLiteral check failed at line \(line): \(message)\n".utf8))
         exit(1)
     }
 }
