@@ -262,22 +262,13 @@ package final class TrainerLogSink {
         self.managedSessions = false
     }
 
-    init(gameID: String, homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
-        let gameDirectory = Self.moduleLogDirectory(gameID: gameID, homeDirectory: homeDirectory)
+    init(gameID: String, homeDirectory: URL = BackendDataLayout.home) {
+        let gameDirectory = BackendDataLayout.directory(gameID: gameID, home: homeDirectory)
         self.url = gameDirectory.appendingPathComponent("trainer.log")
         self.hostURL = gameDirectory.appendingPathComponent("trainer-host.log")
         self.historyURL = gameDirectory.appendingPathComponent("sessions", isDirectory: true)
         self.metadataURL = gameDirectory.appendingPathComponent("current-session.json")
         self.managedSessions = true
-    }
-
-    static func moduleLogDirectory(
-        gameID: String,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
-    ) -> URL {
-        homeDirectory
-            .appendingPathComponent("Library/Application Support/MacGamingTrainer", isDirectory: true)
-            .appendingPathComponent(gameID, isDirectory: true)
     }
 
     deinit {
