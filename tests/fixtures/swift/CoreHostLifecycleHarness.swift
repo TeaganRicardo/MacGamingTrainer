@@ -1582,8 +1582,8 @@ struct Runner {
         }
 
         // 9. Context trust-gate wiring: discovery and exit invalidate observation
-        // without releasing an unknown outcome; only definitive launch or
-        // replacement PID releases the trust gate.
+        // without releasing an unknown outcome; only a new process
+        // releases the trust gate.
         recordPhase("9.context-trust-gate")
         do {
             let model = LifecycleStubModel()
@@ -1644,9 +1644,22 @@ struct Runner {
             check(afterReplacement.completed && afterReplacement.failure == nil,
                   "runtime request failed after replacement PID released trust gate")
 
-            // Definitive launch notification with an unchanged PID (launched=true, replacement=false) also releases the gate.
+            // macOS can list a game seconds before it reports the launch. The late report is about
+            // the same process, so it must not release the gate.
             sendOutcomeUnknown()
             postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: replacement.processIdentifier)
+            check(context.targetMonitor.launchGeneration == 1 && context.backendStatus.requiresTargetRestart
+                      && context.backendStatus.errorCode == "outcome_unknown",
+                  "a late launch report of the locked process released trust gate: \(context.backendStatus)")
+            let afterLateReport = sendRuntimeRequest("blocked-after-late-launch-report")
+            check(!afterLateReport.completed && afterLateReport.failure?.presentation == "host.backend.error.targetRestartRequired",
+                  "a write reached the locked process after its late launch report")
+
+            // A launch report of another process releases the gate.
+            terminateTarget(replacement)
+            let relaunched = try spawnTargetProcess(at: targetURL)
+            defer { terminateTarget(relaunched) }
+            postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: relaunched.processIdentifier)
             check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil,
                   "definitive launch through Context did not release trust gate: \(context.backendStatus)")
             let afterLaunch = sendRuntimeRequest("allowed-after-launch")
@@ -1662,6 +1675,29 @@ struct Runner {
             check(model.refreshCount == refreshes + 1 && !context.backendStatus.requiresTargetRestart
                       && context.backendStatus.errorCode == nil,
                   "proven outcome did not refresh the module once: \(context.backendStatus)")
+        }
+        do {
+            let context = makeContext(LifecycleStubModule.self, model: LifecycleStubModel())
+            defer { context.session.stop() }
+            func loseReply() -> () -> Bool {
+                var done: Bool?
+                context.session.send("unknown-reply", operation: "unknown", announceSuccess: false, completion: { done = $0 })
+                return { done != nil }
+            }
+            // A lock from before any game was seen ends when a game launches, even if macOS lists it first.
+            waitUntil(message: "reply lost before the game", loseReply())
+            check(context.backendStatus.requiresTargetRestart, "a reply lost before the game did not lock")
+            let started = try spawnTargetProcess(at: targetURL)
+            defer { terminateTarget(started) }
+            context.targetMonitor.refresh()
+            check(context.targetMonitor.isRunning && context.backendStatus.requiresTargetRestart, "discovery released trust gate")
+            postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: started.processIdentifier)
+            check(!context.backendStatus.requiresTargetRestart, "a game that started after the lock stayed locked")
+            // The report can also arrive while a request to the listed process is still running.
+            let settled = loseReply()
+            postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: started.processIdentifier)
+            waitUntil(message: "reply lost across the late launch report", settled)
+            check(context.backendStatus.requiresTargetRestart, "a late launch report hid a lost reply of the running process")
         }
 
         recordPhase("complete")
