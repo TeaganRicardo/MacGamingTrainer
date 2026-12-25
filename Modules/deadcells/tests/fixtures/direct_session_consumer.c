@@ -294,7 +294,15 @@ static void frame(void) {
         exit(0);
     }
     if (atomic_load(&mgt_rdv_pending)) mgtRdvDrainMainThread();
-    if (active_lease.slot) mgtCommandMailboxPump();
+    if (active_lease.slot) {
+        mgtCommandMailboxPump();
+        /* A test-owned one-shot datagram on the same installed socket as the
+         * real command completion wake; no receipt or mutation accompanies it. */
+        if (unlink("runtime-ready-wake") == 0) {
+            mgtMailboxSignalEvent(MGT_MAILBOX_WAKE_RUNTIME_READY);
+            puts("runtime ready wake");
+        }
+    }
 }
 
 /* The shipping 5-argument entry point called at SDL_GL_SwapWindow's entry. */

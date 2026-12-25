@@ -101,6 +101,16 @@ for line in sys.stdin:
         assert not (root / "hold").exists()
         if (root / "scene").exists():
             result = json.loads((root / "scene").read_text())
+    elif command == "status":
+        assert args == {}
+        with (root / "status_reads").open("a") as log:
+            print("status", file=log)
+        deadline = time.monotonic() + 3
+        while (root / "hold").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not (root / "hold").exists()
+        if (root / "scene").exists():
+            result = json.loads((root / "scene").read_text())
     elif command == "disconnect":
         result = {"liveAvailable": True, "connected": False, "pid": 901}
     elif command == "diagnostics":
@@ -122,6 +132,16 @@ for line in sys.stdin:
         if command == "set_feature":
             (desired.add if args["enabled"] else desired.discard)(args["feature"])
             result["desired"] = sorted(desired)
+            override = root / "feature-reply"
+            if override.exists():
+                result.update(json.loads(override.read_text()))
+                hold = root / "hold-feature-reply"
+                if hold.exists():
+                    (root / "feature-held").touch()
+                    deadline = time.monotonic() + 3
+                    while hold.exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    assert not hold.exists(), "feature reply was not released"
         if command == "set_multiplier":
             result["desiredRates"] = {"moneyMultiplier": 2, args["feature"]: args["value"]}
         if command == "set_item_count":
@@ -182,4 +202,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
         ["set_item_count", {"store": "inventory", "item": 1015001, "count": 5000, "generation": 4}],
         ["set_multiplier", {"feature": "itemMultiplier", "value": 2.5}],
         ["ripen_crops", {}],
+        # Exact receipt journeys: offline release, confirmed enable/release,
+        # eligible-but-unconfirmed, missing readback, scene-ineligible and
+        # held retired-epoch enable. Every key press dispatches only once.
+        ["set_feature", {"feature": "oxygen", "enabled": False}],
+        ["set_feature", {"feature": "oxygen", "enabled": True}],
+        ["set_feature", {"feature": "oxygen", "enabled": False}],
+        ["set_feature", {"feature": "oxygen", "enabled": True}],
+        ["set_feature", {"feature": "oxygen", "enabled": True}],
+        ["set_feature", {"feature": "oxygen", "enabled": True}],
+        ["set_feature", {"feature": "oxygen", "enabled": True}],
     ], edits

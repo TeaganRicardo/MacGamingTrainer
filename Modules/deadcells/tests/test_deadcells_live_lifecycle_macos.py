@@ -122,7 +122,7 @@ def ready_payload():
     }
     if collector is not None:
         live["collectorSelection"] = collector
-    if mode.startswith(("restore-", "held-")) or (mode.startswith("scroll-unknown") and pid == 4321):
+    if mode.startswith(("restore-", "held-")) or mode in ("title-screen-ready-races", "title-screen-discovery-race") or (mode.startswith("scroll-unknown") and pid == 4321):
         live["preferencesPending"] = not (home / "applied").exists()
     return {"connected": True, "live": live}
 
@@ -202,10 +202,10 @@ for line in sys.stdin:
         connected = False
         awaiting_observation = mode.startswith("scroll-unknown") and (home / "process-exited").exists()
         pid = 4321 if awaiting_observation else 1234
-        (home / ("candidate.pid" if awaiting_observation else "native.pid")).write_text(str(pid), encoding="ascii")
+        (home / ("candidate.pid" if awaiting_observation or mode == "title-screen-discovery-race" else "native.pid")).write_text(str(pid), encoding="ascii")
         out = reply(req_id, result={"live": {"phase": "waiting", "pid": pid, "rows": []}, "connected": False})
     elif command == "live_apply_preferences":
-        assert (mode.startswith(("restore-", "held-")) or pid == 4321)
+        assert (mode.startswith(("restore-", "held-")) or mode in ("title-screen-ready-races", "title-screen-discovery-race") or pid == 4321)
         assert params == {"pid": pid, "runId": 12}, params
         (home / "applied").touch()
         if mode == "restore-lost":
@@ -355,6 +355,13 @@ for line in sys.stdin:
         while not release.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert release.exists(), "settings receipt not released by Host"
+
+    if mode in ("title-screen-ready-races", "title-screen-discovery-race") and (home / "hold-ready-reply").exists() and command in ("live_state", "set_desired"):
+        (home / "ready-held").touch()
+        deadline = time.monotonic() + 8
+        while not (home / "ready-release").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert (home / "ready-release").exists(), "readiness race receipt was not released"
 
     print(out, flush=True)
 """
@@ -511,6 +518,8 @@ def main() -> None:
             "unknown",
             "title-screen",
             "title-screen-unknown",
+            "title-screen-ready-races",
+            "title-screen-discovery-race",
         ):
             home = temp / mode
             home.mkdir()

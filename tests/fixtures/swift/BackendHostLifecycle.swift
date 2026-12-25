@@ -1146,6 +1146,20 @@ private func checkLifecycleEvents(args: [String]) throws {
         fail("a request behind the restarted Worker's greeting lost its admission")
     }
     source.stop()
+    // Process-scoped sources have no shared log history to recover. Preserve
+    // the known PID on discovery and replacement even while running; the
+    // Worker must be able to match its installed socket's exact process.
+    let processSource = TrainerWorkerLifecycleSource(session: session, preserveTargetPID: true)
+    processSource.targetLifetimeChanged(running: true, pid: nil)
+    for pid in [Int32(43), Int32(44)] {
+        processSource.targetLifetimeChanged(running: true, pid: pid)
+        var checked: Bool?
+        session.send("ping", operation: "ping", requiresTrustedTarget: false, completion: { checked = $0 })
+        guard waitUntil(waitBudget, { checked != nil }), checked == true else {
+            fail("process-scoped lifecycle subscription interrupted its next request")
+        }
+    }
+    processSource.stop()
     session.stop()
     _ = waitUntil(waitBudget, { !session.isStarted })
 

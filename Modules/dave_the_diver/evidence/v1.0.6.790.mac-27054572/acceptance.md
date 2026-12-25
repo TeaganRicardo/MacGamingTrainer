@@ -254,6 +254,12 @@ then checks that loading clears the old draft. It exercises zero versus
 missing gold, waiting versus active oxygen, restaurant controls, a second
 dive and stopping reads on disconnect and quit. The worker rejects stale
 numeric edits and locks before dispatch. Scene reads do not scan saves.
+The confirmed-snapshot model (#2183) refreshes on connection, eligible MGT
+activation, manual refresh and command replies, not on periodic scene or
+startup queries. Game-side maintenance still runs while MGT is in the
+background. A displayed reading remains the last confirmed snapshot until
+the next eligible observation; a scene change alone no longer pushes new
+numbers to MGT.
 
 For game acceptance, arm oxygen on the boat and travel without bringing
 the trainer to the foreground. Check the first available dive, open the

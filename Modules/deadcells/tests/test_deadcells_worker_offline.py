@@ -548,6 +548,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
                            hostProtocolRange={"minimum": MINIMUM_HOST_PROTOCOL_VERSION,
                                               "maximum": HOST_PROTOCOL_VERSION},
                            capabilities=["file_channel_v1"])
+            if sys.platform == "darwin":
+                # The real Direct route now offers installed-mailbox lifecycle
+                # hints; other platforms still have no native route/observer.
+                payload["capabilities"].append("lifecycle_events_v1")
+                payload["lifecycleEventsVersion"] = 1
         elif command == "diagnostics":
             # Preserve the complete independent historical receipt, plus the
             # canonical report metadata and worker-declared check presentation.

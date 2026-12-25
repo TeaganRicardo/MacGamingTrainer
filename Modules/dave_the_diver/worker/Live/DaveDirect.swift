@@ -44,6 +44,7 @@ final class DaveDirect {
     private(set) var targetIssue: WorkerFailure?
     private(set) var isWarmReady = false
     #if canImport(Darwin)
+    private var activeTarget: BackendTarget?
     private var endpoint: MailboxEndpoint?
     private var mailbox: CommandMailbox?
     #endif
@@ -213,6 +214,23 @@ final class DaveDirect {
         #endif
     }
 
+    /// Verify the already-connected mailbox still belongs to the sole matching
+    /// live process without re-hashing files or opening a rendezvous ping.
+    /// Identity alone cannot distinguish a second matching game that launched
+    /// since the lease was installed. The ordinary discovery path reports any
+    /// ambiguity (or other unavailable target) before further commands.
+    func activeBoundTarget(matching lifetime: ProcessLifetime) -> BackendTarget? {
+        #if canImport(Darwin)
+        guard state == .ready, let mailbox, !mailbox.tainted, !mailbox.receiptPending,
+              let target = activeTarget, target.lifetime.same(lifetime),
+              let observed = try? probe.observedApplication(), observed.lifetime.same(lifetime),
+              currentTarget(target)?.same(lifetime) == true else { return nil }
+        return target
+        #else
+        nil
+        #endif
+    }
+
     #if canImport(Darwin)
     func ping() throws -> MailboxReply? {
         try endpoint?.ping()
@@ -276,10 +294,16 @@ final class DaveDirect {
         #endif
     }
 
-    func connect() throws {
+    func connect(to target: BackendTarget) throws {
         #if canImport(Darwin)
-        guard state == .ready, let endpoint else { throw DaveLive.unavailable }
+        guard state == .ready, let endpoint, endpoint.pid == target.lifetime.pid,
+              endpoint.isCurrent(), currentTarget(target)?.same(target.lifetime) == true else {
+            throw DaveLive.unavailable
+        }
         mailbox = try CommandMailbox(endpoint)
+        // Discovery is not a binding. Record the target only after its actual
+        // lease was installed; Connect closes the old session after discovery.
+        activeTarget = target
         #else
         throw DaveLive.unavailable
         #endif
@@ -297,6 +321,7 @@ final class DaveDirect {
         #if canImport(Darwin)
         try? mailbox?.close()
         mailbox = nil
+        activeTarget = nil
         #endif
     }
 
