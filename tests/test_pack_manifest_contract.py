@@ -192,6 +192,58 @@ class PackManifestContractTests(unittest.TestCase):
             self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
             self.assertIn("packSchemaVersion", res.stderr)
 
+            # 7. emit-pack-manifest refuses symlinked --pack-dir before writing inside target
+            sym_target = base / "sym_target"
+            shutil.copytree(canonical, sym_target)
+            (sym_target / "pack.json").unlink()
+            sym_pack_dir = base / "sym_pack_link"
+            os.symlink(sym_target, sym_pack_dir)
+            ref_manifest = MODULE_DIRS["reference_fixture"] / "module.json"
+            res = self.run_tool(
+                "emit-pack-manifest",
+                "--manifest",
+                ref_manifest,
+                "--pack-dir",
+                sym_pack_dir,
+                "--worker",
+                "worker/reference_fixture-worker",
+                check=False,
+            )
+            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+            self.assertFalse((sym_target / "pack.json").exists())
+
+            # 8. emit-pack-manifest refuses non-regular .DS_Store directories
+            ds_dir_pack = clone_pack("ds_dir_pack")
+            (ds_dir_pack / "pack.json").unlink()
+            (ds_dir_pack / ".DS_Store").mkdir()
+            res = self.run_tool(
+                "emit-pack-manifest",
+                "--manifest",
+                ref_manifest,
+                "--pack-dir",
+                ds_dir_pack,
+                "--worker",
+                "worker/reference_fixture-worker",
+                "--output",
+                base / "outside-pack.json",
+                check=False,
+            )
+            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+
+            # 9. emit-pack-manifest populates omitted saveManagement default fields from module.json
+            defaults_dir = base / "defaults_module"
+            shutil.copytree(MODULE_DIRS["reference_fixture"], defaults_dir)
+            defaults_manifest = defaults_dir / "module.json"
+            manifest_data = json.loads(defaults_manifest.read_text(encoding="utf-8"))
+            manifest_data["saveManagement"] = {"roots": manifest_data["saveManagement"]["roots"]}
+            defaults_manifest.write_text(json.dumps(manifest_data), encoding="utf-8")
+            defaults_pack = base / "defaults_pack"
+            self.stage_pack_tree("reference_fixture", defaults_dir, defaults_pack)
+            emitted_defaults = json.loads((defaults_pack / "pack.json").read_text(encoding="utf-8"))
+            self.assertEqual(emitted_defaults["saveManagement"]["hotBackup"], True)
+            self.assertEqual(emitted_defaults["saveManagement"]["restorePolicy"], "hotPreferred")
+            self.assertEqual(emitted_defaults["saveManagement"]["stagedRestore"], False)
+
     def test_host_capabilities_match_frontend_game_modules(self) -> None:
         for game_id, module_dir in MODULE_DIRS.items():
             manifest = json.loads((module_dir / "module.json").read_text(encoding="utf-8"))

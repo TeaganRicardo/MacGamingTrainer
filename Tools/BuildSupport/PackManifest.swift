@@ -27,8 +27,14 @@ enum BuildPackManifest {
         outputURL: URL? = nil
     ) throws -> GamePackManifest {
         let resolvedPack = packDirectory.standardizedFileURL
-        guard fm.fileExists(atPath: resolvedPack.path) else {
+        guard let rootKind = statKind(resolvedPack.path) else {
             throw BuildToolError("Pack directory does not exist: \(resolvedPack.path)")
+        }
+        guard rootKind != .symlink else {
+            throw BuildToolError("Pack directory must not be a symlink: \(resolvedPack.lastPathComponent)")
+        }
+        guard rootKind == .directory else {
+            throw BuildToolError("Pack path is not a directory: \(resolvedPack.path)")
         }
         let manifestData = try Data(contentsOf: manifestURL)
         guard let raw = try MGTMetadataJSON.decode(manifestData) as? [String: Any] else {
@@ -85,7 +91,13 @@ enum BuildPackManifest {
 
         let saveManagement: GamePackManifest.SaveManagement?
         if let rawSave = raw["saveManagement"], !(rawSave is NSNull) {
-            let saveData = try JSONSerialization.data(withJSONObject: rawSave)
+            var mergedSave = try MGTModuleManifestContract.object(rawSave, "saveManagement")
+            if let defaults = metadata["saveManagement"] as? [String: Any] {
+                for key in ["hotBackup", "restorePolicy", "stagedRestore"] where mergedSave[key] == nil {
+                    mergedSave[key] = defaults[key]
+                }
+            }
+            let saveData = try JSONSerialization.data(withJSONObject: mergedSave)
             saveManagement = try JSONDecoder().decode(GamePackManifest.SaveManagement.self, from: saveData)
         } else {
             saveManagement = nil
@@ -175,6 +187,29 @@ enum BuildPackManifest {
         return candidate
     }
 
+    private enum NodeKind {
+        case regular, directory, symlink, other
+    }
+
+    private static func statKind(_ path: String) -> NodeKind? {
+        var trimmed = path
+        while trimmed.count > 1 && trimmed.hasSuffix("/") { trimmed.removeLast() }
+        var info = stat()
+        guard lstat(trimmed, &info) == 0 else { return nil }
+        #if canImport(Glibc)
+        let mode = info.st_mode & Glibc.S_IFMT
+        if mode == Glibc.S_IFLNK { return .symlink }
+        if mode == Glibc.S_IFREG { return .regular }
+        if mode == Glibc.S_IFDIR { return .directory }
+        #else
+        let mode = info.st_mode & mode_t(S_IFMT)
+        if mode == mode_t(S_IFLNK) { return .symlink }
+        if mode == mode_t(S_IFREG) { return .regular }
+        if mode == mode_t(S_IFDIR) { return .directory }
+        #endif
+        return .other
+    }
+
     private static func collectFiles(in root: URL) throws -> [GamePackManifest.FileEntry] {
         var entries: [GamePackManifest.FileEntry] = []
         var stack: [(url: URL, prefix: String)] = [(root, "")]
@@ -183,29 +218,25 @@ enum BuildPackManifest {
             for name in names {
                 let child = current.url.appendingPathComponent(name)
                 let rel = current.prefix.isEmpty ? name : current.prefix + "/" + name
-                var info = stat()
-                var statPath = child.path
-                while statPath.count > 1 && statPath.hasSuffix("/") { statPath.removeLast() }
-                guard lstat(statPath, &info) == 0 else {
+                guard let kind = statKind(child.path) else {
                     throw BuildToolError("Cannot stat staged pack file: \(rel)")
                 }
-                #if canImport(Glibc)
-                let mode = info.st_mode & Glibc.S_IFMT
-                let isLink = mode == Glibc.S_IFLNK
-                let isDir = mode == Glibc.S_IFDIR
-                let isReg = mode == Glibc.S_IFREG
-                #else
-                let mode = info.st_mode & mode_t(S_IFMT)
-                let isLink = mode == mode_t(S_IFLNK)
-                let isDir = mode == mode_t(S_IFDIR)
-                let isReg = mode == mode_t(S_IFREG)
-                #endif
-                if isLink { throw BuildToolError("Pack directory must not contain symlinks: \(rel)") }
-                if current.prefix.isEmpty && name == GamePackManifest.fileName { continue }
-                if name.precomposedStringWithCanonicalMapping.lowercased() == ".ds_store" { continue }
-                if isDir {
+                if kind == .symlink { throw BuildToolError("Pack directory must not contain symlinks: \(rel)") }
+                if current.prefix.isEmpty && name == GamePackManifest.fileName {
+                    guard kind == .regular else {
+                        throw BuildToolError("\(GamePackManifest.fileName) must be a regular file.")
+                    }
+                    continue
+                }
+                if name.precomposedStringWithCanonicalMapping.lowercased() == ".ds_store" {
+                    guard kind == .regular else {
+                        throw BuildToolError("Unsupported non-regular .DS_Store entry in pack directory: \(rel)")
+                    }
+                    continue
+                }
+                if kind == .directory {
                     stack.append((child, rel))
-                } else if isReg {
+                } else if kind == .regular {
                     let data = try Data(contentsOf: child, options: .mappedIfSafe)
                     let digest = try GamePackValidator.sha256Hex(of: data)
                     entries.append(GamePackManifest.FileEntry(path: rel, sha256: digest, bytes: Int64(data.count)))

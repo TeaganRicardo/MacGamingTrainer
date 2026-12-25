@@ -576,7 +576,7 @@ public enum GamePackValidator {
         return manifest
     }
 
-    private static func safeRelativePath(_ path: String, field: String, allowDSStore: Bool = false) throws -> String {
+    private static func safeRelativePath(_ path: String, field: String) throws -> String {
         guard !path.contains("\0") else {
             throw GamePackValidationError.invalidField("\(field) must not contain NUL bytes.")
         }
@@ -589,13 +589,13 @@ public enum GamePackValidator {
         guard normalized == path else {
             throw GamePackValidationError.invalidField("\(field) must use canonical relative spelling: \(path)")
         }
-        guard normalized != GamePackManifest.fileName else {
+        guard folded(normalized) != folded(GamePackManifest.fileName) else {
             throw GamePackValidationError.invalidField("\(field) cannot reference \(GamePackManifest.fileName).")
         }
         let parts = normalized.split(separator: "/").map(String.init)
         for part in parts {
             let lowered = folded(part)
-            if lowered == "__pycache__" || lowered == ".git" || (!allowDSStore && lowered == ".ds_store") {
+            if lowered == "__pycache__" || lowered == ".git" || lowered == ".ds_store" {
                 throw GamePackValidationError.invalidField("\(field) contains reserved path component: \(path)")
             }
         }
@@ -968,6 +968,7 @@ private enum StrictJSON {
         var frames: [Frame] = [.object(parentKey: nil, seen: [], phase: .startOrEnd)]
         var schemaVersionToken: String?
         var sawNonIntegerSchema = false
+        var firstExactIntegerError: GamePackValidationError?
 
         func requiresExactInteger(forObjectKey key: String) -> Bool {
             if frames.count == 1 {
@@ -997,8 +998,9 @@ private enum StrictJSON {
                     return
                 }
                 if let key, requiresExactInteger(forObjectKey: key) {
-                    guard token.range(of: #"\A-?(?:0|[1-9][0-9]*)\z"#, options: .regularExpression) != nil else {
-                        throw GamePackValidationError.invalidField("Expected exact integer JSON token, found '\(token)'.")
+                    if token.range(of: #"\A-?(?:0|[1-9][0-9]*)\z"#, options: .regularExpression) == nil,
+                       firstExactIntegerError == nil {
+                        firstExactIntegerError = .invalidField("Expected exact integer JSON token, found '\(token)'.")
                     }
                 }
             } else if bytes[cursor...].starts(with: [116, 114, 117, 101]) {
@@ -1047,9 +1049,11 @@ private enum StrictJSON {
                     frames[frameIndex] = .object(parentKey: parentKey, seen: seen, phase: .commaOrEnd)
                     let step = bytes[cursor]
                     if step == 123 {
+                        if frames.count == 1 && key == "packSchemaVersion" { sawNonIntegerSchema = true }
                         cursor += 1
                         frames.append(.object(parentKey: key, seen: [], phase: .startOrEnd))
                     } else if step == 91 {
+                        if frames.count == 1 && key == "packSchemaVersion" { sawNonIntegerSchema = true }
                         cursor += 1
                         frames.append(.array(parentKey: key, phase: .startOrEnd))
                     } else {
@@ -1141,6 +1145,9 @@ private enum StrictJSON {
             throw GamePackValidationError.invalidField("packSchemaVersion must be an integer.")
         } else {
             throw GamePackValidationError.invalidField("packSchemaVersion is required.")
+        }
+        if let firstExactIntegerError {
+            throw firstExactIntegerError
         }
     }
 }

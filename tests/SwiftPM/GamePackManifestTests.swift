@@ -386,16 +386,31 @@ final class GamePackManifestTests: XCTestCase {
         let rawText = String(decoding: built.jsonData, as: UTF8.self)
         var rawJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: built.jsonData) as? [String: Any])
 
-        // Guarantee 2: packSchemaVersion 2 with extra unknown v2 fields refuses with .unsupportedSchemaVersion(2).
-        var v2 = rawJSON
-        v2["packSchemaVersion"] = 2
-        v2["futureCapabilities"] = ["v2_only"]
-        var v2Worker = try XCTUnwrap(v2["worker"] as? [String: Any])
-        v2Worker["futureFlag"] = true
-        v2["worker"] = v2Worker
-        let v2Data = try JSONSerialization.data(withJSONObject: v2)
-        assertValidationError(try GamePackValidator.validateManifestData(v2Data)) { error in
+        // Guarantee 2: packSchemaVersion 2 with extra unknown v2 fields AND altered
+        // numeric types on v1 integer fields (appearing even before packSchemaVersion)
+        // refuses with .unsupportedSchemaVersion(2).
+        let orderedV2 = """
+        {"moduleProtocolVersion": 2.0, "hostProtocolRange": {"minimum": 1.0, "maximum": 2.0}, "files": [{"path": "x", "sha256": "\(String(repeating: "a", count: 64))", "bytes": 1.5}], "futureCapabilities": ["v2_only"], "packSchemaVersion": 2}
+        """
+        assertValidationError(try GamePackValidator.validateManifestData(Data(orderedV2.utf8))) { error in
             XCTAssertEqual(error, .unsupportedSchemaVersion(2))
+        }
+
+        for nonIntSchema in [
+            #"{"packSchemaVersion":{}}"#,
+            #"{"packSchemaVersion":[]}"#,
+            #"{"packSchemaVersion":null}"#,
+        ] {
+            assertValidationError(try GamePackValidator.validateManifestData(Data(nonIntSchema.utf8))) { error in
+                XCTAssertEqual(error, .invalidField("packSchemaVersion must be an integer."))
+            }
+        }
+
+        // Case-variant PACK.JSON inside resources/files is refused at manifest validation.
+        var badResourceCase = rawJSON
+        badResourceCase["resources"] = ["PACK.JSON"]
+        assertValidationError(try GamePackValidator.validateManifestData(try JSONSerialization.data(withJSONObject: badResourceCase))) { error in
+            guard case .invalidField = error else { return XCTFail("Expected .invalidField, got \(error)") }
         }
 
         // packSchemaVersion 0 refuses with .unsupportedSchemaVersion(0).
