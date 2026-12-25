@@ -33,7 +33,7 @@ On Apple silicon the Intel game requires Rosetta. Open Dead Cells from Steam or 
 
 ## DAVE THE DIVER
 
-The unified App and the standalone build (`./build.sh dave_the_diver`) use the Swift worker and Direct for the [supported ARM64 Steam build](Modules/dave_the_diver/module.json). Run Prepare with the game closed, then launch the game and connect. Diving and restaurant controls become available in their respective scenes.
+The unified App and the standalone build (`./build.sh dave_the_diver`) use the Swift worker and Direct for the [supported ARM64 Steam build](Modules/dave_the_diver/module.json). Connection requires the game's compatible debug signature, not a previous MGT Prepare action. If the game lacks that signature, use Prepare Debug Signature while it is stopped. An already attachable game can connect regardless of whether Steam, Finder, or MGT launched it. Diving and restaurant controls become available in their respective scenes on the next confirmed observation.
 
 Disable All releases switches and numeric locks. Completed catches and one-time edits may persist in game saves. Close the game before restoring its files or restoring a save. See [connection and recovery](Modules/dave_the_diver/evidence/native-direct.md) and [gameplay checks](Modules/dave_the_diver/evidence/v1.0.6.790.mac-27054572/acceptance.md).
 
