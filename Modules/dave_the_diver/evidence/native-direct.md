@@ -7,17 +7,24 @@ running game (whose stock signature lacks `com.apple.security.get-task-allow`)
 is detected as `verified`, but live controls remain unavailable and no injection
 or file mutation occurs.
 
-To enable ARM64 Direct cold connection, **游戏管理** (Game Management) offers
-**准备调试签名** (Prepare Debug Signature) while the game is stopped, matching
-Hades II's preparation contract. It backs up the original game executable under
-the module's data directory and applies an ad-hoc Hardened Runtime signature
-with `com.apple.security.get-task-allow`, `com.apple.security.cs.disable-library-validation`,
-and `com.apple.security.cs.disable-executable-page-protection`, without editing
-`globalgamemanagers` or installing a Unity plug-in. Once prepared, an already
-running debug-signed game can be discovered and cold-connected via the shared
-`Arm64MachBootstrap` (`--bootstrap-mailbox` -> `MGTCommandMailboxDirectEntry`)
-regardless of whether Steam, Finder, or MGT launched it. Core decides when to
-connect and respects a manual disconnect during the same game lifetime.
+A compatible debug signature is the prerequisite for ARM64 Direct cold
+connection to the supported build. No earlier MGT Prepare action, preparation
+receipt, Unity plug-in, or MGT-owned launch is required. **游戏管理** (Game
+Management) offers **准备调试签名** (Prepare Debug Signature) as a utility
+when the game lacks that signature and is stopped. It backs up the original
+game executable under the module's data directory and applies an ad-hoc
+Hardened Runtime signature with `com.apple.security.get-task-allow`,
+`com.apple.security.cs.disable-library-validation`, and
+`com.apple.security.cs.disable-executable-page-protection`, without editing
+`globalgamemanagers` or installing a Unity plug-in. An already running game
+with the compatible debug signature can be discovered and cold-connected via
+the shared `Arm64MachBootstrap` (`--bootstrap-mailbox` ->
+`MGTCommandMailboxDirectEntry`) regardless of whether Steam, Finder, or MGT
+launched it. Core decides when to connect and respects a manual disconnect
+during the same game lifetime. The source path without an MGT preparation
+receipt is verified; the positive native cold-connection fixture used MGT
+preparation. The [current acceptance tracker](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2190)
+records the remaining real-game launch-order checks.
 
 **全部关闭** (Disable All) releases the armed switches, numeric locks and
 game speed changes owned by this session. Disconnect also releases these effects.
@@ -47,7 +54,7 @@ present. Save backup and restore are separate Core Save operations.
 
 | Layer | Shared with other MGT modules | Dave-specific work |
 | --- | --- | --- |
-| Host | Target observation, connection policy, command admission and status, search, metric cards, shortcut settings and Time Warp slider | Observe the connected scene even while the game is in front. Only confirmed effects get the active color. Invalidate numeric drafts when the room or generation changes. |
+| Host | Target observation, connection policy, command admission and status, search, metric cards, shortcut settings and Time Warp slider | Refresh confirmed snapshots on connection, target changes, eligible Host activation, manual refresh and command receipts; no periodic Host-to-Worker startup or scene queries. Only confirmed effects get the active color. Invalidate numeric drafts when an observation withdraws their owner or generation. |
 | Worker | BackendTargetProbe, SteamBundleInstall, DebugSignaturePreparation, WorkerSteamLaunch, Arm64MachBootstrap | Verify running ARM64 architecture, Mach-O `LC_UUID`, and Unity dependency hashes (`installed_source_hashes.json`). Detect cold-bootstrappable processes via `csops` (`CS_GET_TASK_ALLOW` set, `CS_ENFORCEMENT` clear). Launch uses Steam's normal run URL. |
 | Startup | Shared `Arm64MachBootstrap` Mach-thread `dlopen`/`dlsym` loader + `RuntimeTargetSession.bootstrapMailbox` | `DaveDirectBootstrap` invokes `MGTCommandMailboxDirectEntry`, which verifies the loaded mailbox UUID and main image `LC_UUID` and dispatches `MGTDaveUnityStart` onto `dispatch_get_main_queue()` with a deadline. Warm reconnects reuse the existing mailbox socket without re-bootstrapping. |
 | Transport | MailboxEndpoint, CommandMailbox, MailboxConsumer and MailboxRendezvous | Check the [packet contract](../worker/Live/DavePacket.swift), request echo and observed values before acknowledging a change. |
