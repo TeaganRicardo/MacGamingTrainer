@@ -535,6 +535,10 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         let pidChanged = previous.processIdentifier != observed.processIdentifier
         let replacement = lastKnownTargetProcessIdentifier != nil && observed.processIdentifier != nil &&
             lastKnownTargetProcessIdentifier != observed.processIdentifier
+        // macOS can list a game seconds before it reports the launch. That late report is about
+        // the process already known here, so it proves no restart.
+        let alreadyKnown = observed.processIdentifier != nil &&
+            lastKnownTargetProcessIdentifier == observed.processIdentifier
         if let pid = observed.processIdentifier { lastKnownTargetProcessIdentifier = pid }
         if previous.isRunning && observed.isRunning && pidChanged && !launched {
             connectionPolicy.targetStateChanged(running: false, allowAutomaticConnect: false)
@@ -545,7 +549,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         )
         if model.connected { connectionPolicy.retainTargetExitRefresh() }
         notifyTargetLifetime(observed)
-        if launched || replacement {
+        if replacement || (launched && !alreadyKnown) {
             session.targetLifetimeChanged()
         } else {
             session.invalidateTargetObservation()

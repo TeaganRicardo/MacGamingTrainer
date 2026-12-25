@@ -1582,8 +1582,8 @@ struct Runner {
         }
 
         // 9. Context trust-gate wiring: discovery and exit invalidate observation
-        // without releasing an unknown outcome; only definitive launch or
-        // replacement PID releases the trust gate.
+        // without releasing an unknown outcome; only a new process
+        // releases the trust gate.
         recordPhase("9.context-trust-gate")
         do {
             let model = LifecycleStubModel()
@@ -1644,9 +1644,22 @@ struct Runner {
             check(afterReplacement.completed && afterReplacement.failure == nil,
                   "runtime request failed after replacement PID released trust gate")
 
-            // Definitive launch notification with an unchanged PID (launched=true, replacement=false) also releases the gate.
+            // macOS can list a game seconds before it reports the launch. The late report is about
+            // the same process, so it must not release the gate.
             sendOutcomeUnknown()
             postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: replacement.processIdentifier)
+            check(context.targetMonitor.launchGeneration == 1 && context.backendStatus.requiresTargetRestart
+                      && context.backendStatus.errorCode == "outcome_unknown",
+                  "a late launch report of the locked process released trust gate: \(context.backendStatus)")
+            let afterLateReport = sendRuntimeRequest("blocked-after-late-launch-report")
+            check(!afterLateReport.completed && afterLateReport.failure?.presentation == "host.backend.error.targetRestartRequired",
+                  "a write reached the locked process after its late launch report")
+
+            // A launch report of another process releases the gate.
+            terminateTarget(replacement)
+            let relaunched = try spawnTargetProcess(at: targetURL)
+            defer { terminateTarget(relaunched) }
+            postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: relaunched.processIdentifier)
             check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil,
                   "definitive launch through Context did not release trust gate: \(context.backendStatus)")
             let afterLaunch = sendRuntimeRequest("allowed-after-launch")
