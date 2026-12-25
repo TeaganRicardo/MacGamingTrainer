@@ -46,14 +46,14 @@ enum Cache {
     static func isDirectory(_ path: String) -> Bool {
         (try? fm.attributesOfItem(atPath: canonicalPath(path))[.type]) as? FileAttributeType == .typeDirectory
     }
-    static func walk(_ folder: String, recurse: Bool = true, suffix: String = "") throws -> [String] {
+    static func walk(_ folder: String) throws -> [String] {
         guard isDirectory(folder) else { return [] }
         var files: [String] = []
         for name in try fm.contentsOfDirectory(atPath: folder) {
             let path = folder + "/" + name
             let type = try fm.attributesOfItem(atPath: path)[.type] as? FileAttributeType
-            if type == .typeDirectory && recurse { files += try walk(path, suffix: suffix) }
-            else if (suffix.isEmpty || path.hasSuffix(suffix)) && isFile(path) { files.append(path) }
+            if type == .typeDirectory { files += try walk(path) }
+            else if isFile(path) { files.append(path) }
         }
         return files
     }
@@ -91,43 +91,19 @@ enum Cache {
         return prefix
     }
     static func digest(_ platform: String, _ scopes: [String]) throws -> [String] {
-        func base(_ scope: String) -> String { scope == "core" ? "ContractFixtures/reference_module" : "Modules/" + scope }
+        try require(platform == "macos", "Invalid cache platform")
         try require(!scopes.isEmpty && scopes.allSatisfy { matches("[A-Za-z0-9_-]+", $0) }, "Invalid cache scope")
-        if platform == "macos" {
-            var elements: [String] = [], files: Set<String> = []
-            for scope in scopes {
-                elements.append(scope)
-                for sub in ["module.json", "frontend", "worker", "commands.json", "tests"] {
-                    let path = base(scope) + "/" + sub
-                    let entries = isFile(path) ? [path] : try walk(path).sorted(by: pathOrder)
-                    elements += entries
-                    files.formUnion(entries)
-                }
-            }
-            return ["scopes=" + (try fingerprint(elements, namedFile: files.contains))]
-        }
-        try require(platform == "linux", "Invalid cache platform")
-        var inputs = ["tests/swift_fixture_layout.py", "tests/swiftpm_offline_fixture.py", "tests/swiftpm_fixture_builder.swift", "tests/swift_test_toolchain.py",
-                      "Sources/Core/Runtime/GameModuleDescriptor.swift"]
-        inputs += ["Package.swift"] + ["BuildManifest.swift", "Manifest.swift", "ModuleManifestContract.swift", "MetadataJSON.swift", "SupportedBuild.swift"]
-            .map { "Tools/BuildSupport/" + $0 }
-        inputs += try walk("Tools/BindingGenerator", suffix: ".swift")
-        inputs += try walk("Sources/Core", suffix: ".swift")
-        var recipes: [String] = []
+        var elements: [String] = [], files: Set<String> = []
         for scope in scopes {
-            inputs.append(base(scope) + "/module.json")
-            inputs += try walk(base(scope) + "/frontend", suffix: ".swift")
-            if scope == "core" {
-                recipes += try walk("tests", recurse: false, suffix: ".py")
-                recipes += try walk("tests/fixtures", suffix: ".swift")
-            } else {
-                recipes += ["tests/module_contract_helpers.py"] + (try walk(base(scope) + "/tests", suffix: ".py"))
-                recipes += try walk(base(scope) + "/tests", suffix: ".swift")
-                recipes.append(base(scope) + "/tests/swiftpm-test-contracts.json")
+            elements.append(scope)
+            let base = scope == "core" ? "ContractFixtures/reference_module" : "Modules/" + scope
+            for sub in ["module.json", "frontend", "worker", "commands.json", "tests"] {
+                let path = base + "/" + sub
+                let entries = isFile(path) ? [path] : try walk(path).sorted(by: pathOrder)
+                elements += entries
+                files.formUnion(entries)
             }
         }
-        return try [("inputs", inputs), ("recipes", recipes)].map { key, paths in
-            key + "=" + (try fingerprint(Set(paths).filter(isFile).sorted(by: order), namedFile: { _ in true }))
-        }
+        return ["scopes=" + (try fingerprint(elements, namedFile: files.contains))]
     }
 }
