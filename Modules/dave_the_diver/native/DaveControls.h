@@ -46,6 +46,8 @@ static const struct { DaveFlags bit; DaveMetric field; } supplies[] = {
 };
 #define SUPPLY_COUNT (sizeof(supplies) / sizeof(supplies[0]))
 static DaveFrame observed;
+// The save the last command saw. Releasing a scene clears `observed`, not this.
+static uint32_t observedProfile;
 static uint32_t generation;
 
 static bool ready(DaveFrame f) {
@@ -587,7 +589,9 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         ok = outcome >= 0;
     } else if (stocking) {
         int32_t before = 0, after = 0;
-        int outcome = runtime.stock && (frame.actions & DAVE_STORAGE) ? runtime.stock(wanted, &before, &after) : 1;
+        // The count was chosen from one save's items. Never write it to another save.
+        bool allowed = (frame.actions & DAVE_STORAGE) && frame.profile == observedProfile;
+        int outcome = runtime.stock && allowed ? runtime.stock(wanted, &before, &after) : 1;
         accepted = outcome == 0;
         ok = outcome >= 0;
         results[0] = (uint32_t)before;
@@ -633,6 +637,7 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
     if (!sameScene(next, observed) || next.weapon != observed.weapon ||
         next.accessory != observed.accessory || next.report != observed.report || next.buffs != observed.buffs) ++generation;
     observed = next;
+    observedProfile = next.profile;
     DaveFlags mask = available(observed), shared = observed.shared & SHARED;
     uint32_t fields = metrics(observed);
     if (!ok || (active & ~mask) || (active & PROTECTION & ~observed.protected) ||
