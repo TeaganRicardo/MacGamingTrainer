@@ -193,6 +193,12 @@ extension MGTModuleManifestContract {
         }
         try validateSupportedBuild(raw, module: module)
         if let b = raw["supportedBuild"] { result["supportedBuild"] = b }
+        if let capabilities = try hostCapabilities(raw: raw) {
+            if let icon = capabilities["sidebarIconResource"] as? String {
+                try check(resourceSources[icon] != nil, "hostCapabilities.sidebarIconResource must name an appResources destination.")
+            }
+            result["hostCapabilities"] = capabilities
+        }
         result["hostProtocolVersion"] = hostProtocolVersion
         result["moduleDirectory"] = "Modules/\(id)"; result["manifestPath"] = "Modules/\(id)/module.json"
         result["appResources"] = resources; result["nativeLibraries"] = natives; result["buildRequirements"] = buildReq

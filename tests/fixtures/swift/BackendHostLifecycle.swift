@@ -1153,6 +1153,161 @@ private func checkLifecycleEvents(args: [String]) throws {
     print("backend_lifecycle_event_admission_ok")
 }
 
+@MainActor
+private func checkCommandAdmission(args: [String]) throws {
+    if args.count != 4 { fail("expected python + worker + pack.json") }
+    let table = try TrainerCommandAdmissionTable(packCommands: [
+        TrainerCommandRule(
+            name: "ping",
+            timeoutSeconds: 6.0,
+            requiresTrustedTarget: false,
+            requiresTargetOwnership: false,
+            supportsOfflineIntent: false
+        ),
+        TrainerCommandRule(
+            name: "trusted_owned",
+            timeoutSeconds: 6.0,
+            requiresTrustedTarget: true,
+            requiresTargetOwnership: true,
+            supportsOfflineIntent: false
+        ),
+        TrainerCommandRule(
+            name: "offline_intent",
+            timeoutSeconds: 6.0,
+            requiresTrustedTarget: true,
+            requiresTargetOwnership: false,
+            supportsOfflineIntent: true
+        ),
+    ])
+
+    let availableAdmission = TrainerBackendAdmission(
+        backendAvailable: true,
+        protocolCompatible: true,
+        requiresTargetRestart: false,
+        targetOwnershipIssue: nil
+    )
+    guard availableAdmission.issue(forCommandName: "undeclared_cmd", using: table, connected: true)?.key
+            == "host.backend.error.invalidRequest" else {
+        fail("undeclared command did not fail closed with invalidRequest")
+    }
+    let ownershipIssue = TrainerTextToken(key: "host.backend.error.targetOccupied")
+    let occupiedAdmission = TrainerBackendAdmission(
+        backendAvailable: true,
+        protocolCompatible: true,
+        requiresTargetRestart: false,
+        targetOwnershipIssue: ownershipIssue
+    )
+    guard occupiedAdmission.issue(forCommandName: "trusted_owned", using: table, connected: false) == ownershipIssue,
+          occupiedAdmission.issue(forCommandName: "ping", using: table, connected: false) == nil else {
+        fail("TrainerBackendAdmission did not enforce targetOwnershipIssue selectively")
+    }
+    let restartAdmission = TrainerBackendAdmission(
+        backendAvailable: true,
+        protocolCompatible: true,
+        requiresTargetRestart: true,
+        targetOwnershipIssue: nil
+    )
+    guard restartAdmission.issue(forCommandName: "trusted_owned", using: table, connected: false)?.key
+            == "host.backend.admission.targetRestartRequired",
+          restartAdmission.issue(forCommandName: "offline_intent", using: table, connected: true)?.key
+            == "host.backend.admission.targetRestartRequired",
+          restartAdmission.issue(forCommandName: "offline_intent", using: table, connected: false) == nil else {
+        fail("TrainerBackendAdmission did not enforce requiresTargetRestart / supportsOfflineIntent")
+    }
+
+    let process = BackendProcess(
+        executableURL: URL(fileURLWithPath: args[1]),
+        argumentsPrefix: ["-u", args[2]],
+        forceKillDelay: 0.10
+    )
+    let session = TrainerBackendSession(client: BackendClient(process: process))
+    let descriptor = GameModuleDescriptor(
+        id: "test",
+        expectedHostProtocolVersion: 6,
+        expectedModuleProtocolVersion: 5
+    )
+    try session.start(
+        descriptor: descriptor,
+        backendScriptURL: URL(fileURLWithPath: args[3]),
+        applyPayload: { _ in },
+        resetGameState: {},
+        log: { _ in }
+    )
+
+    var pingDone: Bool?
+    session.send(commandName: "ping", using: table, connected: false, operation: "ping", completion: { pingDone = $0 })
+    guard waitUntil(waitBudget, { pingDone != nil }), pingDone == true,
+          session.currentStatus.backendAvailable else {
+        fail("declared ping command failed to start session via pack.json")
+    }
+
+    guard session.currentStatus.admissionIssue(forCommandName: "undeclared_cmd", using: table, connected: true)?.key
+            == "host.backend.error.invalidRequest",
+          session.currentStatus.admissionIssue(forCommandName: "trusted_owned", using: table, connected: true) == nil else {
+        fail("TrainerBackendStatus.admissionIssue did not match live session state")
+    }
+
+    var undeclaredStarted = false
+    var undeclaredFailure: BackendFailure?
+    var undeclaredDone: Bool?
+    session.send(
+        commandName: "undeclared_cmd",
+        using: table,
+        connected: true,
+        operation: "undeclared",
+        started: { undeclaredStarted = true },
+        failed: { undeclaredFailure = $0 },
+        completion: { undeclaredDone = $0 }
+    )
+    guard undeclaredDone == false, !undeclaredStarted,
+          undeclaredFailure?.code == "invalid_request",
+          undeclaredFailure?.presentation == "host.backend.error.invalidRequest" else {
+        fail("undeclared command was not rejected fail-closed before dispatch: \(String(describing: undeclaredFailure))")
+    }
+
+    session.requireTargetRestart()
+    guard session.currentStatus.requiresTargetRestart,
+          session.currentStatus.admissionIssue(forCommandName: "trusted_owned", using: table, connected: false)?.key
+            == "host.backend.admission.targetRestartRequired",
+          session.currentStatus.admissionIssue(forCommandName: "offline_intent", using: table, connected: true)?.key
+            == "host.backend.admission.targetRestartRequired",
+          session.currentStatus.admissionIssue(forCommandName: "offline_intent", using: table, connected: false) == nil else {
+        fail("TrainerBackendStatus.admissionIssue did not track requiresTargetRestart and offline intent")
+    }
+
+    var blockedStarted = false
+    var blockedFailure: BackendFailure?
+    var blockedDone: Bool?
+    session.send(
+        commandName: "trusted_owned",
+        using: table,
+        connected: false,
+        operation: "trusted_owned",
+        started: { blockedStarted = true },
+        failed: { blockedFailure = $0 },
+        completion: { blockedDone = $0 }
+    )
+    guard blockedDone == false, !blockedStarted, blockedFailure?.code == "backend_cancelled" else {
+        fail("trusted command crossed requiresTargetRestart gate")
+    }
+
+    var offlineDone: Bool?
+    session.send(
+        commandName: "offline_intent",
+        using: table,
+        connected: false,
+        operation: "offline_intent",
+        completion: { offlineDone = $0 }
+    )
+    guard waitUntil(waitBudget, { offlineDone != nil }), offlineDone == true else {
+        fail("offline_intent command did not execute while disconnected")
+    }
+
+    session.stop()
+    _ = waitUntil(2.0) { !session.isStarted }
+    print("backend_command_admission_ok")
+}
+
 @main
 struct BackendHostLifecycle {
     @MainActor
@@ -1187,6 +1342,8 @@ struct BackendHostLifecycle {
             try checkOutcomeRecovery(args: args)
         case "outcome-unsupported":
             try checkOutcomeRecoveryUnsupported(args: args)
+        case "command-admission":
+            try checkCommandAdmission(args: args)
         default:
             fail("unknown Host lifecycle case")
         }

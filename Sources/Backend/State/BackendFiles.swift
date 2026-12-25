@@ -134,11 +134,22 @@ extension BackendFiles {
             // Worker mode is authoritative even if the declaration disappears
             // after startup. A corrupt pack must never select fixture authority.
             let manifestURL = URL(fileURLWithPath: args[1])
-            guard let bytes = try? Data(contentsOf: manifestURL), let manifest = try? BackendFiles.json(bytes),
-                  let resources = manifest["appResources"] as? [[String: Any]]
-            else { preconditionFailure("Missing or malformed Worker localization manifest/appResources") }
+            guard let bytes = try? Data(contentsOf: manifestURL), let manifest = try? BackendFiles.json(bytes)
+            else { preconditionFailure("Missing or malformed Worker localization manifest") }
             let root = manifestURL.deletingLastPathComponent()
-            urls = resources.map { $0["destination"] as! String }
+            let resourcePaths: [String]
+            if manifest["packSchemaVersion"] != nil {
+                guard let resources = manifest["resources"] as? [String] else {
+                    preconditionFailure("Missing or malformed Worker localization pack resources")
+                }
+                resourcePaths = resources
+            } else {
+                guard let resources = manifest["appResources"] as? [[String: Any]] else {
+                    preconditionFailure("Missing or malformed Worker localization manifest/appResources")
+                }
+                resourcePaths = resources.map { $0["destination"] as! String }
+            }
+            urls = resourcePaths
                 .filter { $0.hasSuffix(".en.json") || $0.hasSuffix(".zh-CN.json") }
                 .map { root.appendingPathComponent($0) }
         } else if let fixture = ProcessInfo.processInfo.environment["MGT_WORKER_LOCALIZATION_FILES"] {

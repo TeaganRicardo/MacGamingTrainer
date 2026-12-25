@@ -32,10 +32,20 @@ struct Hades2SaveSources {
     // Native workers consume the staged module layout. The module's declared
     // destination is authoritative, not a similarly named file in game data.
     static func reference(in manifest: SaveObject) -> URL? {
-        let matches = (manifest["appResources"] as? [SaveObject] ?? []).filter {
-            $0["source"] as? String == "@supportedBuild/installed_source_hashes.json"
+        let name: String
+        if manifest["packSchemaVersion"] != nil {
+            let matches = (manifest["resources"] as? [String] ?? []).filter {
+                $0 == "hades2.installed_source_hashes.json"
+            }
+            guard matches.count == 1 else { return nil }
+            name = matches[0]
+        } else {
+            let matches = (manifest["appResources"] as? [SaveObject] ?? []).filter {
+                $0["source"] as? String == "@supportedBuild/installed_source_hashes.json"
+            }
+            guard matches.count == 1, let destination = matches[0]["destination"] as? String else { return nil }
+            name = destination
         }
-        guard matches.count == 1, let name = matches[0]["destination"] as? String else { return nil }
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent().resolvingSymlinksInPath()
         let file = module.appendingPathComponent(name)
         return file.resolvingSymlinksInPath().path.hasPrefix(module.path + "/") ? file : nil

@@ -13,8 +13,51 @@ enum MGTModuleManifestContract {
     static let hostProtocolVersion = 6
     static let minimumHostProtocolVersion = hostProtocolVersion
     static let idPattern = "[a-z][a-z0-9_]{0,63}"
+    static let presentationPrefixPattern = "[A-Za-z][A-Za-z0-9_]*\\."
     /// The game's own release number, independent of the App's product version.
     static let packVersionPattern = "(?:0|[1-9][0-9]{0,8})(?:\\.(?:0|[1-9][0-9]{0,8})){2}"
+
+    static func isValidPresentationPrefix(_ prefix: String) -> Bool {
+        matches(prefix, presentationPrefixPattern)
+            && !prefix.hasPrefix("host.")
+            && !"host.".hasPrefix(prefix)
+    }
+
+    static func hostCapabilities(raw: Object) throws -> Object? {
+        guard let value = raw["hostCapabilities"] else { return nil }
+        let caps = try object(value, "hostCapabilities")
+        let required: Set<String> = ["recoversLostOutcomes", "quitResetSettingsPaths", "presentationKeyPrefix"]
+        let allowed = required.union(["sidebarIconResource"])
+        try check(
+            Set(caps.keys).isSuperset(of: required) && Set(caps.keys).isSubset(of: allowed),
+            "hostCapabilities has missing or unknown fields."
+        )
+        guard caps["recoversLostOutcomes"] != nil else {
+            throw MGTManifestError("hostCapabilities.recoversLostOutcomes is required.")
+        }
+        let recovers = try bool(caps["recoversLostOutcomes"], false, "hostCapabilities.recoversLostOutcomes")
+        var resetPaths: [String] = []
+        var seenPaths = Set<String>()
+        for item in try array(caps["quitResetSettingsPaths"], "hostCapabilities.quitResetSettingsPaths", defaultEmpty: false) {
+            let path = try relative(item, "hostCapabilities.quitResetSettingsPaths")
+            try check(seenPaths.insert(path).inserted, "hostCapabilities.quitResetSettingsPaths must not contain duplicates.")
+            resetPaths.append(path)
+        }
+        let prefix = try string(caps["presentationKeyPrefix"], "hostCapabilities.presentationKeyPrefix")
+        try check(
+            isValidPresentationPrefix(prefix),
+            "hostCapabilities.presentationKeyPrefix must be a dot-terminated identifier not overlapping host."
+        )
+        var result: Object = [
+            "recoversLostOutcomes": recovers,
+            "quitResetSettingsPaths": resetPaths,
+            "presentationKeyPrefix": prefix,
+        ]
+        if let icon = caps["sidebarIconResource"] {
+            result["sidebarIconResource"] = try relative(icon, "hostCapabilities.sidebarIconResource")
+        }
+        return result
+    }
 
     static func check(_ valid: Bool, _ message: String) throws {
         if !valid { throw MGTManifestError(message) }
