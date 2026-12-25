@@ -24,7 +24,7 @@ final class DaveLive {
         direct = try DaveDirect(manifest: WorkerConfiguration.manifestURL, directory: directory)
         journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("runtime-recovery.json"),
                                          codec: DaveRecoveryJournal.format)
-        store = VersionedDocumentStore(path: directory.appendingPathComponent("dave-settings.json"), versions: 1...3)
+        store = VersionedDocumentStore(path: directory.appendingPathComponent("dave-settings.json"), versions: 1...4)
         do {
             let settings = try DavePreferences.load(store, trainer: trainer)
             session = RuntimeTargetSession(journal: journal, desired: settings)
@@ -352,7 +352,20 @@ final class DaveLive {
         if direct.state == .restart { close(); throw Self.earlierUnknown }
         guard direct.state == .ready else { close(); throw Self.unavailable }
         try requireReady(owner)
-        if let settings { try saveSettings(settings) }
+        var stagedSettings = settings
+        if command == .setLock, let field = params["field"] as? String {
+            guard settingsAvailable else { throw WorkerFailure("settings_unavailable", "daveTheDiver.status.settings") }
+            if packet.enabled {
+                if let current = session.observed?.values[field], Self.validLockValue(field, current) {
+                    stagedSettings = try previous.withLock(field, value: current)
+                }
+            } else {
+                stagedSettings = try previous.withLock(field, value: nil)
+            }
+        } else if command == .setValue, let field = params["field"] as? String {
+            stagedSettings = previous.updatingLockedValue(field, value: packet.value)
+        }
+        if let stagedSettings { try saveSettings(stagedSettings) }
         let result: Snapshot
         // Settings are already saved, and every command is one packet.
         let receiptKey = OwnedMailboxReceiptKey(direct.nextReceiptKey, requestID: requestID, lifetime: owner.lifetime)
@@ -374,8 +387,14 @@ final class DaveLive {
         }
         if command == .disconnect { close() }
         guard result.accepted else {
+            if stagedSettings != nil { try? saveSettings(previous) }
             throw WorkerFailure("not_ready", command == .setItemCount ? "daveTheDiver.error.itemKept"
                                                                       : "daveTheDiver.status.waiting")
+        }
+        if command == .setLock, packet.enabled, let field = params["field"] as? String,
+           let actual = result.values[field], let synced = try? session.desired.withLock(field, value: actual),
+           synced != session.desired {
+            try? saveSettings(synced)
         }
         let latest = reply(pid: target.lifetime.pid)
         var payload = latest.payload

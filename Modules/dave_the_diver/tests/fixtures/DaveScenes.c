@@ -214,6 +214,120 @@ static void oneShots(void) {
     CHECK(daveCounts(packet, sizeof(packet), reply, &count) == INVALID_PACKET);
 }
 
+static void sendPlanWithLocks(DaveFlags action, float speed, float money, float item,
+                              uint32_t lockMask, const float *lockValues, size_t lockCount, bool accepted) {
+    uint8_t packet[DAVE_PACKET_BYTES + 4 + 4 * METRIC_COUNT] = {DAVE_PACKET_TAG, 0};
+    const uint32_t headerWords[] = {action, bits(speed), bits(money), bits(item), lockMask};
+    memcpy(packet + 4, headerWords, sizeof(headerWords));
+    for (size_t i = 0; i < lockCount; ++i) {
+        uint32_t raw = bits(lockValues[i]);
+        memcpy(packet + DAVE_PACKET_BYTES + 4 + 4 * i, &raw, sizeof(raw));
+    }
+    char reply[DAVE_REPLY_BYTES];
+    size_t count = 0;
+    CHECK(daveCommand(packet, DAVE_PACKET_BYTES + 4 + 4 * lockCount, reply, &count) == 0);
+    unsigned tag, echo, flag, raw, one, two, ok;
+    CHECK(count && count < sizeof(reply));
+    reply[count] = 0;
+    CHECK(sscanf(reply, "[%u,%u,%u,%u,%u,%u,%u,", &tag, &echo, &flag, &raw, &one, &two, &ok) == 7);
+    CHECK(tag == DAVE_PACKET_TAG && echo == action && flag == 0 && raw == bits(speed));
+    CHECK(one == bits(money) && two == bits(item) && ok == accepted);
+    puts(reply);
+}
+
+static void savedLocks(void) {
+    // Saved locks follow scene changes, update when edited, clear on Reset/Disconnect,
+    // and restore atomically via an extended DAVE_PLAN from title screen or live scenes.
+    command(DAVE_RESET, false, 0, true);
+    world = diving(41, 3);
+    daveRecord(&world, SWIM, 1.0f);
+    observe();
+    command(DAVE_LOCK | GOLD, true, 0, true);
+    command(DAVE_LOCK | SWIM, true, 0, true);
+    command(DAVE_EDIT | GOLD, false, 42, true);
+    CHECK(requestedLocks == ((1u << GOLD) | (1u << SWIM)));
+    CHECK(requestedLockValue[GOLD] == 42 && requestedLockValue[SWIM] == 1.0f);
+
+    // Scene transition clears active locks momentarily, then reapply restores them.
+    world = diving(42, 4);
+    daveRecord(&world, SWIM, 2.5f);
+    world.value[GOLD] = 5;
+    CHECK(maintain() && locked == ((1u << GOLD) | (1u << SWIM)));
+    CHECK(world.value[GOLD] == 42 && world.value[SWIM] == 1.0f);
+    observe();
+
+    // Explicit Disconnect / Disable All drops both active and saved locks.
+    command(DAVE_RESET, false, 0, true);
+    CHECK(!locked && !requestedLocks && !hasSettings());
+    world = diving(43, 4);
+    daveRecord(&world, SWIM, 1.5f);
+    CHECK(maintain() && !locked && world.value[GOLD] == 17 && world.value[SWIM] == 1.5f);
+
+    // Reconnect on title screen (region == NONE) queues locks without touching any scene yet,
+    // then restores each field as its scene opens.
+    world = (DaveFrame){0};
+    const uint32_t planMask = (1u << SWIM) | (1u << GOLD) | (1u << TIPS);
+    const float planValues[] = {2.25f, 500.0f, 88.0f}; // Ordered by DaveMetric enum index: SWIM(6), GOLD(12), TIPS(25).
+    sendPlanWithLocks(DAVE_PLAN, 1, 1, 1, planMask, planValues, 3, true);
+    CHECK(!locked && requestedLocks == planMask);
+    observe();
+
+    world = (DaveFrame){.region = BOAT, .actor = 44, .profile = 11};
+    daveRecord(&world, GOLD, 10);
+    CHECK(maintain() && locked == (1u << GOLD) && world.value[GOLD] == 500);
+    observe();
+
+    world = diving(45, 2);
+    daveRecord(&world, SWIM, 1.0f);
+    CHECK(maintain() && locked == ((1u << SWIM) | (1u << GOLD)));
+    CHECK(world.value[SWIM] == 2.25f && world.value[GOLD] == 500);
+    observe();
+
+    world = (DaveFrame){.region = RESTAURANT, .actor = 46, .profile = 11, .report = 9};
+    daveRecord(&world, TIPS, 0);
+    CHECK(maintain() && locked == (1u << TIPS) && world.value[TIPS] == 88);
+    observe();
+
+    // Explicit unlock removes the field from saved locks too.
+    command(DAVE_LOCK | TIPS, false, 0, true);
+    CHECK(requestedLocks == ((1u << SWIM) | (1u << GOLD)));
+    world = (DaveFrame){.region = RESTAURANT, .actor = 47, .profile = 11, .report = 10};
+    daveRecord(&world, TIPS, 12);
+    CHECK(maintain() && !locked && world.value[TIPS] == 12);
+
+    // Malformed extended DAVE_PLAN packets are refused before changing any state.
+    char reply[DAVE_REPLY_BYTES];
+    size_t count = 0;
+    uint8_t bad[DAVE_PACKET_BYTES + 12] = {DAVE_PACKET_TAG, 0};
+    const uint32_t planWord = DAVE_PLAN, one = bits(1);
+    memcpy(bad + 4, &planWord, 4);
+    memcpy(bad + 8, &one, 4);
+    memcpy(bad + 12, &one, 4);
+    memcpy(bad + 16, &one, 4);
+    uint32_t mask = 1u << GOLD, val = bits(500);
+    memcpy(bad + 20, &mask, 4);
+    memcpy(bad + 24, &val, 4);
+    CHECK(daveCommand(bad, 22, reply, &count) == INVALID_PACKET);
+    CHECK(daveCommand(bad, 24, reply, &count) == INVALID_PACKET);
+    CHECK(daveCommand(bad, 32, reply, &count) == INVALID_PACKET);
+    uint32_t badMask = 1u << AIR;
+    memcpy(bad + 20, &badMask, 4);
+    CHECK(daveCommand(bad, 28, reply, &count) == INVALID_PACKET);
+    uint32_t nanBits = bits(NAN);
+    memcpy(bad + 20, &mask, 4);
+    memcpy(bad + 24, &nanBits, 4);
+    CHECK(daveCommand(bad, 28, reply, &count) == INVALID_PACKET);
+    uint32_t fracBits = bits(1.5f);
+    memcpy(bad + 24, &fracBits, 4);
+    CHECK(daveCommand(bad, 28, reply, &count) == INVALID_PACKET);
+    uint32_t swimMask = 1u << SWIM, lowSwim = bits(0.05f);
+    memcpy(bad + 20, &swimMask, 4);
+    memcpy(bad + 24, &lowSwim, 4);
+    CHECK(daveCommand(bad, 28, reply, &count) == INVALID_PACKET);
+    // Clean up state for any trailing checks.
+    command(DAVE_RESET, false, 0, true);
+}
+
 int main(void) {
     runtime = (DaveRuntime){sample, protect, setField, scale, updateEffects, share, farm, stock, counts};
     const DaveFlags dive = DAVE_OXYGEN | DAVE_AMMO | DAVE_CATCH | DAVE_HARPOON | DAVE_FREEZE;
@@ -226,6 +340,7 @@ int main(void) {
     CHECK(maintain() && active == DAVE_SPEED && clockRate == 1.5f);
     observe();
     command(DAVE_LOCK | GOLD, true, 0, true);
+    command(DAVE_LOCK | GOLD, false, 0, true);
 
     // The arrival animation owns both protections. Do not force the entry
     // gauge or carry a previous balance through the loading interval.
@@ -248,6 +363,7 @@ int main(void) {
     world.value[DRONES] = 2;
     CHECK(maintain() && writes == 3 && world.value[DRONES] == 3);
     command(DAVE_LOCK | GOLD, true, 0, true);
+    command(DAVE_LOCK | GOLD, false, 0, true);
 
     // A scene can change directly between two valid observations, including
     // a replacement player within the same region. No old floor may follow.
@@ -312,6 +428,7 @@ int main(void) {
     CHECK(reset());
     sharedRules();
     oneShots();
+    savedLocks();
     world = diving(36, 2);
     // A failed release is a hard stop, never permission to try a new owner.
     command(DAVE_PLAN | DAVE_OXYGEN, false, 1, true);

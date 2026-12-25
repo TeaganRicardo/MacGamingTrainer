@@ -38,22 +38,51 @@ extension DaveLive {
                                  "carryCapacity", "gold", "bei", "chefFlame", "followers", "wasabi", "stamina",
                                  "lootPrice", "cargoPrice", "research", "trust", "serving", "likes",
                                  "charm", "tips", "otherSales", "battery", "damageMultiplier", "itemCount"]
-    private static let integerFields: Set<String> = [
+    static let integerFields: Set<String> = [
         "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "drones", "traps",
         "gold", "bei", "chefFlame", "followers", "wasabi", "research", "trust", "likes", "charm", "tips", "otherSales",
         "itemCount"
     ]
 
-    // Paired vitals and supplies use their native toggle instead.
-    private static let lockable = Set(fields).subtracting([
+    // Paired settings and supplies use their native toggle instead.
+    static let lockable = Set(fields).subtracting([
         "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "gameSpeed",
         "drones", "traps", "wasabi", "stamina", "battery", "itemCount"
     ])
 
+    static func validLockValue(_ field: String, _ value: Float) -> Bool {
+        guard lockable.contains(field), value.isFinite,
+              !integerFields.contains(field) || value.rounded() == value else { return false }
+        switch field {
+        case "swimSpeed": return (Float(0.1)...5).contains(value)
+        case "damageMultiplier": return (Float(0.1)...100).contains(value)
+        case "depthBonus": return (0...1000).contains(value)
+        case "hitGrace": return (0...60).contains(value)
+        case "breathTime", "lootPrice", "cargoPrice": return (Float(0.1)...10).contains(value)
+        case "carryCapacity", "serving": return (1...9999).contains(value)
+        case "charm": return (0...9999).contains(value)
+        case "gold", "bei", "followers", "tips", "otherSales": return (0...9_999_999).contains(value)
+        case "chefFlame", "research", "trust", "likes": return (0...999_999).contains(value)
+        default: return false
+        }
+    }
+
     static func settingsPacket(_ settings: DavePreferences) -> Packet {
         let mask = settings.switches.reduce(plan) { $0 | features[$1]! }
+        var extra: [UInt32] = []
+        if !settings.locks.isEmpty {
+            var lockMask: UInt32 = 0
+            var values: [UInt32] = []
+            for (index, name) in fields.enumerated() {
+                if let value = settings.locks[name] {
+                    lockMask |= 1 << index
+                    values.append(value.bitPattern)
+                }
+            }
+            if lockMask != 0 { extra = [lockMask] + values }
+        }
         return Packet(action: mask, value: settings.speed, first: settings.rates["moneyMultiplier"]!.bitPattern,
-                      second: settings.rates["itemMultiplier"]!.bitPattern)
+                      second: settings.rates["itemMultiplier"]!.bitPattern, extra: extra)
     }
 
     struct Packet {
@@ -62,12 +91,13 @@ extension DaveLive {
         var value: Float = 0
         var first: UInt32 = 0
         var second: UInt32 = 0
+        var extra: [UInt32] = []
 
         static let counts = Packet(action: DaveLive.counts)
         static let tag: UInt8 = 0xda
         var frame: [UInt8] {
             var data: [UInt8] = [Self.tag, enabled ? 1 : 0, 0, 0]
-            for word in [action, value.bitPattern, first, second] {
+            for word in [action, value.bitPattern, first, second] + extra {
                 withUnsafeBytes(of: word.littleEndian) { data.append(contentsOf: $0) }
             }
             return data
@@ -219,7 +249,9 @@ extension DaveLive {
                 guard accepted, bit == 0 || (active == 0 && locked.isEmpty && requested == 0)
                 else { throw DaveLive.unavailable }
             } else if bit & DaveLive.plan != 0 {
+                let allowedLocks = request.extra.first ?? 0
                 guard accepted, bit == DaveLive.plan | requested,
+                      request.extra.isEmpty || (reply[15] & ~allowedLocks == 0),
                       values["gameSpeed"].map({ $0 == request.value }) ?? true,
                       rates["moneyMultiplier"].map({ $0.bitPattern == request.first }) ?? true,
                       rates["itemMultiplier"].map({ $0.bitPattern == request.second }) ?? true

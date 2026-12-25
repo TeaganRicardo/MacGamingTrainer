@@ -323,10 +323,14 @@ final class DaveTheDiverModel: TrainerHostModel {
         return unavailableReason(.setFeature)
     }
 
+    var lockReason: TrainerTextToken? {
+        settingsAvailable ? unavailableReason(.setLock) : .init(key: "daveTheDiver.status.settings")
+    }
+
     var disableAllReason: TrainerTextToken? { unavailableReason(.disableAll) }
 
     func toggleLock(_ key: DaveValue) {
-        guard connected, let scene, scene.ready, valueReason(key) == nil, unavailableReason(.setLock) == nil else { return }
+        guard connected, let scene, scene.ready, valueReason(key) == nil, lockReason == nil else { return }
         send(.setLock, operation: key.definition.label.rawKey,
              params: ["field": key.rawValue, "locked": !locked.contains(key), "generation": scene.generation])
     }
