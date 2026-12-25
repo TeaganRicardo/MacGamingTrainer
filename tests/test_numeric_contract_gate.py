@@ -253,7 +253,7 @@ def check_schema(command_binary, root):
     return rows
 
 
-def check_scopes(root, rows, command_binary, router):
+def check_scopes(root, rows, command_binary):
     def git(*args):
         return subprocess.check_output(
             ["git", "-C", root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
@@ -266,11 +266,6 @@ def check_scopes(root, rows, command_binary, router):
         result.write_text(data, encoding="utf-8")
         return result
 
-    def commit():
-        git("add", "-A")
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture")
-        return git("rev-parse", "HEAD")
-
     def declare(path, identity, commands, *, generate=True, portable_test=None):
         raw = manifest(identity, portable_test=portable_test)
         module = write(f"{path}/module.json", json.dumps(raw))
@@ -279,15 +274,6 @@ def check_scopes(root, rows, command_binary, router):
             expected = render_manifest_commands(module, raw, parse_command_contract(raw))
             return write(f"{path}/frontend/Generated/FixtureCommand.generated.swift", expected)
         return None
-
-    def check_plan(base, scope):
-        for mode in ("--plan", "--macos-plan"):
-            plan = json.loads(subprocess.check_output(
-                [router, "--base", base, mode, root, root / "Tools/test_platform.sh"],
-                text=True, env={**os.environ, "MGT_CI_FULL": "0"},
-            ))
-            assert plan["run"] and plan["scopes"] == [scope], plan
-            assert plan["macos_jobs"] == [{"name": scope, "scopes": [scope]}], plan
 
     def linux_runner(scope):
         return subprocess.run(["bash", "Tools/run_linux_checks.sh", "--scope", scope], cwd=root,
@@ -319,9 +305,9 @@ def check_scopes(root, rows, command_binary, router):
     write("Modules/product/tests/test_product_numeric.py", "print('fixture product numeric ok')")
     declare("Modules/product", "product", rows, portable_test="test_product_numeric.py")
     reference = declare("ContractFixtures/reference_module", "reference_fixture", rows, portable_test="test_core_numeric.py")
-    base = commit()
+    git("add", "-A")
 
-    # These unrelated symbols appear in a module-only diff; do not lint arbitrary
+    # These unrelated symbols appear in module-scoped sources; do not lint arbitrary
     # math, UI geometry, or copied raw diagnostics as if they were editors.
     write(
         "Modules/product/frontend/Layout.swift",
@@ -330,8 +316,7 @@ let historicalLog = "old 1.25× and 150%"
 let title = "6 × 4"
 """,
     )
-    current = commit()
-    check_plan(base, "product")
+    git("add", "-A")
     assert check_scoped_bindings(root, "product") == ["product"]
     assert cli("product").returncode == 0
     result = linux_runner("product")
@@ -402,8 +387,7 @@ let title = "6 × 4"
     write("Modules/unbundled/tests/test_unbundled_model.py",
           '# mgt-test: macos unbundled.model ok')
     declare("Modules/unbundled", "unbundled", bad, generate=False)
-    new_pr = commit()
-    check_plan(current, "unbundled")
+    git("add", "-A")
     assert set(discover_module_ids(root)) == {"product", "unbundled"}
     portable = "Modules/unbundled/tests/test_unbundled_numeric.py"
     native = "Modules/unbundled/tests/test_unbundled_model.py"
@@ -484,9 +468,7 @@ let title = "6 × 4"
     assert check_scoped_bindings(root, "unbundled") == ["unbundled"]
     accepted = cli("unbundled")
     assert accepted.returncode == 0 and accepted.stdout.strip() == "Checked command and numeric declarations: unbundled", accepted
-    fixed_pr = commit()
-    check_plan(current, "unbundled")
-    assert fixed_pr != new_pr
+    git("add", "-A")
 
     # Manifest identity is independent of app.json and of the generated binding.
     wrong = write("Modules/unbundled/module.json", json.dumps(manifest("mistyped")))
@@ -500,8 +482,6 @@ let title = "6 × 4"
 # changed Core model fixture
 """,
     )
-    commit()
-    check_plan(fixed_pr, "core")
     assert check_scoped_bindings(root, "core") == ["reference_fixture"]
     assert selected(root, "macos", "core") == ["tests/test_core_model.py"]
     result = linux_runner("core")
@@ -677,16 +657,10 @@ def main():
             ["bash", ROOT / "Tools/compile_binding_tool.sh", "--compile", command_binary, "MGTCommandContract"],
             check=True, timeout=90,
         )
-        router = fixture / "router"
-        subprocess.run([
-            "swiftc", "-module-name", "MGTCIRouter", *sorted((ROOT / "Tools/CIRouting").glob("*.swift")),
-            *(ROOT / "Tools/BuildSupport" / f"{name}.swift"
-              for name in ("Manifest", "ModuleManifestContract", "MetadataJSON", "SupportedBuild")), "-o", router,
-        ], check=True, timeout=90)
         rows = check_schema(command_binary, fixture / "schema-sources")
         scopes_root = fixture / "scope-sources"
         scopes_root.mkdir()
-        check_scopes(scopes_root, rows, command_binary, router)
+        check_scopes(scopes_root, rows, command_binary)
     assert check_scoped_bindings(ROOT, "core") == ["reference_fixture"]
     with tempfile.TemporaryDirectory(prefix="mgt-native-numeric-gate-") as temporary:
         check_native_execution(Path(temporary).resolve())

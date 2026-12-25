@@ -722,6 +722,21 @@ def test_native_direct_inputs_and_worker_routes():
         manifest = work / "indexed-plan.json"
         selected = plan(exported, MODULE_ID, manifest)
 
+        # Production staging must refuse a non-Swift Worker plan before
+        # running Python or writing a partial App.
+        rejected_plan = work / "non-swift-worker-plan.json"
+        rejected_plan.write_text(json.dumps({
+            **selected, "pythonModuleIDs": [MODULE_ID], "swiftWorkerIDs": [],
+        }))
+        rejected_resources = work / "Rejected.app/Contents/Resources"
+        refused = subprocess.run(
+            [native, "stage-runtime", rejected_plan, exported, rejected_resources],
+            cwd=exported, env={**native_env, "MGT_BUILD_ROOT": str(exported)},
+            capture_output=True, text=True, timeout=120,
+        )
+        assert refused.returncode == 2 and "requires a Swift worker" in refused.stderr, refused
+        assert not denial.exists() and not rejected_resources.exists()
+
         def indexed_plan(name, *, success=True):
             case = work / name
             return call(exported, "prepare-swift-inputs", manifest, exported, case / "generated", case / "lists", success=success)

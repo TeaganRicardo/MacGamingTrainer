@@ -337,14 +337,14 @@ def check_module_fixture_preference_isolation(
     model_file: str,
     model_ctor: str,
     defaults_label: str,
-    harness_file: str | None = None,
+    harness_file: str,
     require_localization: bool = True,
     root: Path = ROOT,
 ) -> None:
     module_tests = root / "Modules" / game_id / "tests"
     assert_no_global_defaults_mutation(module_tests)
     driver = (module_tests / model_file).read_text(encoding="utf-8")
-    source = (module_tests / harness_file).read_text(encoding="utf-8") if harness_file else driver
+    source = (module_tests / harness_file).read_text(encoding="utf-8")
     assert "InMemoryDefaults()" in source, f"{model_file}: fixture must construct InMemoryDefaults()"
     models = _fixture_arguments(source, model_ctor, defaults_label)
     assert models, f"{model_file}: fixture no longer exercises {model_ctor}"

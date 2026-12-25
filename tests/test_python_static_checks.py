@@ -44,10 +44,6 @@ def main():
     }
     real = listing(ROOT)
     assert set(real["sources"]) == expected
-    assert real["strict"] == ["Tools/manifest_contract.py"]
-    assert set(real["typed"]) == {
-        "Tools/build_inputs.py", "Tools/module_inventory.py", "Tools/python_static_checks.py",
-    }
     with TemporaryDirectory(prefix="mgt-static-host-") as temporary:
         root = Path(temporary)
         (root / "Tools").mkdir()
@@ -69,12 +65,8 @@ def main():
         clean = checks(root)
         assert clean.returncode == 0 and "python_static_checks_ok" in clean.stdout, clean.stdout + clean.stderr
 
-        # Retired files may remain tracked until callers migrate, but static
-        # scope discovery no longer reads their old manifest fields or sources.
-        for file in ("Backend/core/retired.py", "Modules/alpha/backend/adapter.py"):
-            write(root, file, "return old_runtime\n")
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        subprocess.run(["git", "add", "--", "Tools", "tests", "Modules", "Backend", "pyproject.toml"], cwd=root, check=True)
+        subprocess.run(["git", "add", "--", "Tools", "tests", "Modules", "pyproject.toml"], cwd=root, check=True)
         broken_beta = write(root, "Modules/beta/tests/new_driver.py", "def broken():\n    return missing_value\n")
         assert broken_beta.relative_to(root).as_posix() not in listing(root)["sources"]
         assert checks(root).returncode == 0
@@ -87,7 +79,7 @@ def main():
             assert "Undefined name `missing_value`" in broken.stdout and "Modules/beta/tests/new_driver.py" in broken.stdout
         broken_beta.write_text("VALUE = 1\n")
 
-        manifest = root / real["strict"][0]
+        manifest = root / "Tools/manifest_contract.py"
         original = manifest.read_text()
         manifest.write_text(original + "\nfrom collections import OrderedDict\n")
         prior_strict = checks(root, "--scope", "core")

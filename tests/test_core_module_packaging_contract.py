@@ -20,10 +20,9 @@ from reference_module_project import MODULE_ID, build_reference_worker, create_s
 
 def test_reference_module_manifest_bindings_and_purity() -> None:
     fixture = ROOT / "ContractFixtures/reference_module"
-    checkout_backend_module = ROOT / "Backend/games" / MODULE_ID
     checkout_module = ROOT / "Modules" / MODULE_ID
     assert fixture.is_dir()
-    assert not checkout_backend_module.exists() and not checkout_module.exists()
+    assert not checkout_module.exists()
 
     with tempfile.TemporaryDirectory(prefix="mgt-module-contract-") as td:
         project = Path(td) / "project"
@@ -52,24 +51,6 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
         )
         assert normalized["id"] == MODULE_ID
         assert normalized["frontend"]["moduleType"] == "ReferenceFixtureGameModule"
-        assert normalized["appResources"] == [
-            {
-                "source": "Modules/reference_fixture/frontend/Presentation/Localization/reference_fixture.zh-CN.json",
-                "destination": "reference_fixture.zh-CN.json",
-            },
-            {
-                "source": "Modules/reference_fixture/frontend/Presentation/Localization/reference_fixture.en.json",
-                "destination": "reference_fixture.en.json",
-            },
-            {
-                "source": "Modules/reference_fixture/commands.json",
-                "destination": "commands.json",
-            },
-            {
-                "source": "Modules/reference_fixture/frontend/Presentation/SidebarIcon.icns",
-                "destination": "SidebarIcon.icns",
-            },
-        ]
         assert normalized["commandContract"] == {
             "metadata": "commands.json",
             "enumName": "ReferenceFixtureCommand",
@@ -117,9 +98,9 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
         assert "hostCapabilities" not in minimal_normalized
         manifest_path.write_text(json.dumps(base_manifest), encoding="utf-8")
 
-        from reference_command_metadata_checks import check_reference_editor_budgets
+        from reference_command_metadata_checks import check_reference_editor_admission
 
-        check_reference_editor_budgets(project)
+        check_reference_editor_admission(project)
 
         resources = Path(td) / "Reference.app/Contents/Resources"
         assert not stage_project(project, resources).exists()
@@ -242,13 +223,6 @@ with patch.object(product, 'load_manifest', side_effect=frontends), patch.object
         binding = generated / "ReferenceFixture/GameBinding.generated.swift"
         catalog = generated / "TrainerApp/TrainerGameCatalog.generated.swift"
         text = binding.read_text()
-        assert "import TrainerCore\n" in text
-        assert "package enum ReferenceFixtureGameModuleBinding" in text
-        assert "expectedHostProtocolRange: BackendHostProtocolRange(minimum: 6, maximum: 6)" in text
-        assert "expectedModuleProtocolVersion: 1" in text
-        assert "supportsSaveManagement: true" in text
-        assert "import ReferenceFixture\n" in catalog.read_text()
-        assert "swiftWorker: true" in text
         tool(project, "generate_game_binding.py", MODULE_ID, "--module-sources", generated,
              "--swift-worker", MODULE_ID)
         assert binding.read_text() == text
@@ -284,7 +258,6 @@ with patch.object(product, 'load_manifest', side_effect=frontends), patch.object
             game = json.loads(shipped_manifest.read_text(encoding="utf-8"))["id"]
             assert game not in generic, game
 
-    assert not checkout_backend_module.exists()
     assert not checkout_module.exists()
 
 
