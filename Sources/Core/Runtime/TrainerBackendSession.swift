@@ -239,16 +239,32 @@ package final class TrainerBackendSession {
         self.init(client: client, packagedWorker: nil, acquireTargetOwnership: acquireTargetOwnership)
     }
 
+    /// Binds the session to a validated standalone pack or legacy bundle location.
+    package convenience init(packLocation: GamePackLocation) {
+        self.init(packLocation: packLocation, acquireTargetOwnership: nil)
+    }
+
+    convenience init(
+        packLocation: GamePackLocation,
+        acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)?
+    ) {
+        self.init(
+            client: BackendClient(process: BackendProcess(executableURL: packLocation.workerExecutableURL)),
+            packagedWorker: (packLocation.moduleID, packLocation.workerExecutableURL, packLocation.manifestURL),
+            acquireTargetOwnership: acquireTargetOwnership
+        )
+    }
+
     /// The generated binding chooses the executable once per context, including during recovery.
     convenience init(
         bundledFor descriptor: GameModuleDescriptor,
         contentsURL: URL = Bundle.main.bundleURL.appendingPathComponent("Contents"),
         acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)? = nil
     ) {
-        let executable = contentsURL.appendingPathComponent("Helpers/\(descriptor.id)-worker")
-        let manifest = contentsURL.appendingPathComponent("Resources/Modules/\(descriptor.id)/module.json")
-        self.init(client: BackendClient(process: BackendProcess(executableURL: executable)),
-                  packagedWorker: (descriptor.id, executable, manifest), acquireTargetOwnership: acquireTargetOwnership)
+        self.init(
+            packLocation: .bundled(moduleID: descriptor.id, contentsURL: contentsURL),
+            acquireTargetOwnership: acquireTargetOwnership
+        )
     }
 
     func refreshTargetOwnership() {

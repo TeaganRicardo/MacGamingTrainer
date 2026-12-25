@@ -45,8 +45,8 @@ static int timeWarpHelperPath(char path[PATH_MAX]) {
         || mailbox_image.dli_fname[0] != '/') return 0;
     const char *separator = strrchr(mailbox_image.dli_fname, '/');
     if (separator == NULL) return 0;
-    /* Both the App and checkout place the Core helper beside the Modules tree. */
-    int length = snprintf(path, PATH_MAX, "%.*s/../../../Backend/core/native/libMGTTimeWarp.dylib",
+    /* Both the App and standalone packs place libMGTTimeWarp beside libMGTCommandMailbox. */
+    int length = snprintf(path, PATH_MAX, "%.*s/libMGTTimeWarp.dylib",
                           (int)(separator - mailbox_image.dli_fname), mailbox_image.dli_fname);
     return length > 0 && length < PATH_MAX;
 }

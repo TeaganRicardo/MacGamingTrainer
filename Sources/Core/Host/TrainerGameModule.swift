@@ -16,6 +16,22 @@ package struct TrainerGamePresentation: Hashable {
     package init(moduleID: String, sidebarIconResource: String, sidebarIconIsPixelArt: Bool = false) {
         let original = TrainerModuleResources.url(moduleID: moduleID, relativePath: sidebarIconResource)
             .flatMap { NSImage(contentsOf: $0) }
+        self.init(originalIcon: original, sidebarIconIsPixelArt: sidebarIconIsPixelArt)
+    }
+
+    package init(
+        packLocation: GamePackLocation,
+        sidebarIconResource: String? = nil,
+        sidebarIconIsPixelArt: Bool = false
+    ) {
+        let iconPath = sidebarIconResource ?? packLocation.manifest?.capabilities.sidebarIconResource
+        let original = iconPath
+            .flatMap { packLocation.resourceURL(relativePath: $0) }
+            .flatMap { NSImage(contentsOf: $0) }
+        self.init(originalIcon: original, sidebarIconIsPixelArt: sidebarIconIsPixelArt)
+    }
+
+    private init(originalIcon original: NSImage?, sidebarIconIsPixelArt: Bool) {
         // Image.interpolation(.none) still lets SwiftUI downsample the ICNS
         // representation. Draw pixel art at the sidebar's two native sizes once.
         if sidebarIconIsPixelArt,

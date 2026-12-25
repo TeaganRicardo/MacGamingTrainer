@@ -1,0 +1,293 @@
+# mgt-test: macos
+"""End-to-end Core-only test building and loading a signed standalone pack outside any .app bundle."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from swift_fixture_layout import ROOT, SWIFT_CORE_MODULE, SwiftModule
+from swiftpm_offline_fixture import build_offline_fixture
+
+
+HARNESS_SWIFT = r'''
+import AppKit
+import Foundation
+import TrainerCore
+
+private func fail(_ message: String) -> Never {
+    fputs("FAIL: \(message)\n", stderr)
+    exit(1)
+}
+
+@MainActor
+private func waitUntil(_ seconds: TimeInterval, _ predicate: @escaping () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if predicate() { return true }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    return predicate()
+}
+
+@main
+struct CoreOnlyStandalonePackHarness {
+    @MainActor
+    static func main() throws {
+        let args = CommandLine.arguments
+        guard args.count == 3 else {
+            fail("Expected <valid-pack-dir> <tampered-pack-dir>")
+        }
+        let validPackURL = URL(fileURLWithPath: args[1], isDirectory: true)
+        let tamperedPackURL = URL(fileURLWithPath: args[2], isDirectory: true)
+
+        // 1. Tampered standalone pack must fail closed before launching any Worker.
+        do {
+            _ = try GamePackLocation.loadStandalonePack(at: tamperedPackURL)
+            fail("Tampered standalone pack unexpectedly validated")
+        } catch let error as GamePackValidationError {
+            switch error {
+            case .fileHashMismatch, .fileSizeMismatch:
+                break
+            default:
+                fail("Unexpected validation error for tampered pack: \(error)")
+            }
+        }
+
+        // 2. Valid standalone pack loads location, strings, presentation icon, descriptor, and commands.
+        let location = try GamePackLocation.loadStandalonePack(at: validPackURL)
+        let descriptor = try location.makeDescriptor()
+        let admissionTable = try location.makeCommandAdmissionTable()
+        guard descriptor.id == "reference_fixture", descriptor.swiftWorker else {
+            fail("Unexpected descriptor from standalone pack: \(descriptor)")
+        }
+
+        let strings = TrainerModuleStringTable(packLocation: location)
+        guard strings.string("referenceFixture.metric.gold", language: .en) == "Gold",
+              strings.string("referenceFixture.metric.gold", language: .zhCN) == "金币" else {
+            fail("Standalone pack string table did not resolve expected entries")
+        }
+
+        let presentation = TrainerGamePresentation(packLocation: location)
+        guard presentation.sidebarIcon(displayScale: 1) != nil else {
+            fail("Standalone pack sidebar icon failed to load via GamePackLocation")
+        }
+
+        // 3. Start TrainerBackendSession directly from packLocation with no .app bundle.
+        let session = TrainerBackendSession(packLocation: location)
+        var logs: [String] = []
+        try session.start(
+            descriptor: descriptor,
+            applyPayload: { _ in },
+            resetGameState: {},
+            log: { logs.append($0) }
+        )
+
+        var statusDone: Bool?
+        session.send(
+            commandName: "status",
+            using: admissionTable,
+            connected: false,
+            operation: "status",
+            completion: { statusDone = $0 }
+        )
+        guard waitUntil(6.0, { statusDone != nil }), statusDone == true else {
+            fail("status command failed: logs=\(logs)")
+        }
+
+        // Undeclared command must fail closed without reaching the Worker.
+        var undeclaredStarted = false
+        var undeclaredFailure: BackendFailure?
+        var undeclaredDone: Bool?
+        session.send(
+            commandName: "undeclared_pack_command",
+            using: admissionTable,
+            connected: true,
+            operation: "undeclared",
+            started: { undeclaredStarted = true },
+            failed: { undeclaredFailure = $0 },
+            completion: { undeclaredDone = $0 }
+        )
+        guard undeclaredDone == false, !undeclaredStarted, undeclaredFailure?.code == "invalid_request" else {
+            fail("Undeclared command was not refused fail-closed")
+        }
+
+        var connectDone: Bool?
+        session.send(
+            commandName: "connect",
+            using: admissionTable,
+            connected: true,
+            operation: "connect",
+            completion: { connectDone = $0 }
+        )
+        guard waitUntil(6.0, { connectDone != nil }), connectDone == true else {
+            fail("connect failed: logs=\(logs)")
+        }
+
+        var goldReply: BackendReply?
+        var goldDone: Bool?
+        session.send(
+            commandName: "set_gold",
+            using: admissionTable,
+            connected: true,
+            params: ["value": 99],
+            operation: "set_gold",
+            reply: { goldReply = $0 },
+            completion: { goldDone = $0 }
+        )
+        guard waitUntil(6.0, { goldDone != nil }), goldDone == true else {
+            fail("set_gold failed: logs=\(logs)")
+        }
+        let observedGold = (goldReply?.result?["gold"] as? Int) ?? (goldReply?.state?["gold"] as? Int)
+        guard observedGold == 99 else {
+            fail("Expected gold == 99, got \(String(describing: goldReply?.result)) / \(String(describing: goldReply?.state))")
+        }
+
+        var editorReply: BackendReply?
+        var editorDone: Bool?
+        session.send(
+            commandName: "save_editor_open",
+            using: admissionTable,
+            connected: true,
+            params: ["source": ["rootId": "main", "relativePath": "Slot1.json"], "language": "zh-CN"],
+            operation: "save_editor_open",
+            reply: { editorReply = $0 },
+            completion: { editorDone = $0 }
+        )
+        guard waitUntil(6.0, { editorDone != nil }), editorDone == true else {
+            fail("save_editor_open failed: logs=\(logs)")
+        }
+        let domains = editorReply?.result?["domains"] as? [[String: Any]]
+        guard domains?.first?["id"] as? String == "inventory",
+              domains?.first?["title"] as? String == "物品栏" else {
+            fail("Worker did not resolve pack localization for save_editor_open: \(String(describing: editorReply?.result))")
+        }
+
+        session.stop()
+        _ = waitUntil(2.0) { !session.isStarted }
+        print("core_only_standalone_pack_resolution_ok")
+    }
+}
+'''
+
+
+class PackRootResolutionTests(unittest.TestCase):
+    def test_build_and_load_standalone_reference_pack_in_core_only_host(self) -> None:
+        if sys.platform != "darwin":
+            self.skipTest("macOS-only standalone codesign and AppKit presentation check")
+
+        swiftc = shutil.which("swiftc")
+        if not swiftc:
+            self.fail("swiftc required")
+
+        core_sources = tuple(sorted((ROOT / "Sources/Core").rglob("*.swift")))
+        core_module = SwiftModule(SWIFT_CORE_MODULE, core_sources, private=True)
+
+        with tempfile.TemporaryDirectory(prefix="mgt-f7-standalone-") as td:
+            tmp = Path(td)
+            build_tool = tmp / "mgt-build-tool"
+            subprocess.run(
+                ["bash", str(ROOT / "Tools/BuildSupport/compile.sh"), str(build_tool)],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            pack_dir = tmp / "packs/reference_fixture.pack"
+            built = subprocess.run(
+                [
+                    str(build_tool),
+                    "build-pack",
+                    "--module-dir",
+                    str(ROOT / "ContractFixtures/reference_module"),
+                    "--output",
+                    str(pack_dir),
+                    "--compiler",
+                    swiftc,
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            summary = json.loads(built.stdout)
+            self.assertEqual(summary["id"], "reference_fixture")
+            self.assertEqual(summary["packSchemaVersion"], 1)
+
+            verified = subprocess.run(
+                [str(build_tool), "verify-pack", str(pack_dir)],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(json.loads(verified.stdout)["id"], "reference_fixture")
+
+            worker = pack_dir / "worker/reference_fixture-worker"
+            subprocess.run(
+                ["codesign", "--verify", "--strict", "--all-architectures", str(worker)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            display = subprocess.run(
+                ["codesign", "--display", "--verbose=2", str(worker)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertIn(
+                "Identifier=com.gao.macgamingtrainer.reference-fixture.reference_fixture-worker",
+                display.stderr,
+            )
+
+            # Stage a tampered copy to prove Core refuses it before starting any Worker.
+            tampered_pack = tmp / "packs/tampered.pack"
+            shutil.copytree(pack_dir, tampered_pack)
+            (tampered_pack / "commands.json").write_bytes((tampered_pack / "commands.json").read_bytes() + b"\n")
+
+            # Build a Core-only Swift host binary (zero game modules compiled in).
+            harness_source = tmp / "CoreOnlyHarness.swift"
+            harness_source.write_text(HARNESS_SWIFT, encoding="utf-8")
+            harness_bin = tmp / "CoreOnlyHarness"
+            build_offline_fixture(
+                "pack_root_resolution_core_only",
+                modules=[core_module],
+                support_flags=("-parse-as-library", "-swift-version", "5"),
+                harness_sources=[harness_source],
+                output=harness_bin,
+                swiftc=swiftc,
+                cwd=ROOT,
+            )
+
+            home = tmp / "isolated-home"
+            save_dir = home / "ReferenceFixture/Saves"
+            save_dir.mkdir(parents=True)
+            (save_dir / "Slot1.json").write_text('{"formatVersion":1,"gold":99}\n', encoding="utf-8")
+
+            env = os.environ.copy()
+            env["HOME"] = str(home)
+            env["CFFIXED_USER_HOME"] = str(home)
+            env.pop("MGT_MODULE_RESOURCES_ROOT", None)
+
+            run_proc = subprocess.run(
+                [str(harness_bin), str(pack_dir), str(tampered_pack)],
+                cwd=tmp,
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=30,
+            )
+            self.assertEqual(run_proc.returncode, 0, run_proc.stdout + run_proc.stderr)
+            self.assertIn("core_only_standalone_pack_resolution_ok", run_proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

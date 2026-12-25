@@ -450,7 +450,8 @@ def build_standins(tmp):
     source = source.replace(resolver, f"timeWarpExecutablePath(*(uintptr_t *)(image_base + {_EXECUTABLE_HEADER_RVA}))")
     consumer.write_text(source, encoding="utf-8")
 
-    helper = resources / "Backend/core/native/libMGTTimeWarp.dylib"
+    helper = native / "libMGTTimeWarp.dylib"
+    native.mkdir(parents=True, exist_ok=True)
     build_process_time_warp(manifest, ROOT / "Native/ProcessTimeWarp", staging, output_dir=helper.parent, **build_args)
     build_libraries(
         manifest, fixture_module, staging, architectures=["arm64"], process_time_warp_helper=helper, **build_args,
@@ -458,8 +459,8 @@ def build_standins(tmp):
 
     partial_resources = tmp / "partial/Resources"
     partial_native = partial_resources / "Modules/hades2/native"
-    partial_helper = partial_resources / "Backend/core/native/libMGTTimeWarp.dylib"
-    partial_helper.parent.mkdir(parents=True)
+    partial_helper = partial_native / "libMGTTimeWarp.dylib"
+    partial_helper.parent.mkdir(parents=True, exist_ok=True)
     partial_source = tmp / "partial.c"
     partial_source.write_text(_PARTIAL_HELPER, encoding="utf-8")
     subprocess.run([*compile_args, "-dynamiclib", str(partial_source), "-o", str(partial_helper)],

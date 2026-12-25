@@ -71,6 +71,21 @@ package enum TrainerModuleResources {
         return try? JSONSerialization.jsonObject(with: payload) as? [String: Any]
     }
 
+    package static func url(in packLocation: GamePackLocation, relativePath: String) -> URL? {
+        packLocation.resourceURL(relativePath: relativePath)
+    }
+
+    package static func data(in packLocation: GamePackLocation, relativePath: String) -> Data? {
+        packLocation.resourceData(relativePath: relativePath)
+    }
+
+    package static func jsonObject(in packLocation: GamePackLocation, relativePath: String) -> [String: Any]? {
+        guard let payload = data(in: packLocation, relativePath: relativePath) else {
+            return nil
+        }
+        return try? JSONSerialization.jsonObject(with: payload) as? [String: Any]
+    }
+
     private static func searchRoots(
         extraRoots: [URL],
         bundle: Bundle,
@@ -139,18 +154,49 @@ package struct TrainerModuleStringTable {
         resolveArgumentKeys: Bool = true,
         transform: @escaping (String, TrainerPresentationLanguage) -> String = { text, _ in text }
     ) {
-        let stem = tablePrefix ?? moduleID
+        self.init(
+            tablePrefix: tablePrefix ?? moduleID,
+            resolveArgumentKeys: resolveArgumentKeys,
+            transform: transform,
+            loadData: { filename in
+                TrainerModuleResources.data(
+                    moduleID: moduleID,
+                    relativePath: filename,
+                    extraRoots: extraRoots,
+                    bundle: bundle,
+                    environment: environment
+                )
+            }
+        )
+    }
+
+    package init(
+        packLocation: GamePackLocation,
+        tablePrefix: String? = nil,
+        resolveArgumentKeys: Bool = true,
+        transform: @escaping (String, TrainerPresentationLanguage) -> String = { text, _ in text }
+    ) {
+        self.init(
+            tablePrefix: tablePrefix ?? packLocation.moduleID,
+            resolveArgumentKeys: resolveArgumentKeys,
+            transform: transform,
+            loadData: { filename in
+                packLocation.resourceData(relativePath: filename)
+            }
+        )
+    }
+
+    private init(
+        tablePrefix: String,
+        resolveArgumentKeys: Bool,
+        transform: @escaping (String, TrainerPresentationLanguage) -> String,
+        loadData: (String) -> Data?
+    ) {
         var loaded: [TrainerPresentationLanguage: [String: String]] = [:]
         for language in TrainerPresentationLanguage.allCases {
-            let filename = "\(stem).\(language.rawValue).json"
-            guard let data = TrainerModuleResources.data(
-                moduleID: moduleID,
-                relativePath: filename,
-                extraRoots: extraRoots,
-                bundle: bundle,
-                environment: environment
-            ),
-            let entries = Self.decodeTable(data) else {
+            let filename = "\(tablePrefix).\(language.rawValue).json"
+            guard let data = loadData(filename),
+                  let entries = Self.decodeTable(data) else {
                 continue
             }
             loaded[language] = entries

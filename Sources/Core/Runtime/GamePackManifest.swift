@@ -817,11 +817,11 @@ public enum GamePackValidator {
         }
     }
 
-    private enum PosixNodeType {
+    public enum NodeKind {
         case regular, directory, symlink, other
     }
 
-    private static func lstatFileType(_ path: String) -> PosixNodeType? {
+    public static func nodeKind(atPath path: String) -> NodeKind? {
         var trimmed = path
         while trimmed.count > 1 && trimmed.hasSuffix("/") { trimmed.removeLast() }
         var info = stat()
@@ -838,6 +838,10 @@ public enum GamePackValidator {
         if mode == mode_t(S_IFDIR) { return .directory }
         #endif
         return .other
+    }
+
+    private static func lstatFileType(_ path: String) -> NodeKind? {
+        nodeKind(atPath: path)
     }
 
     private static func walkRegularFiles(at root: URL) throws -> [String: (url: URL, bytes: Int64)] {
