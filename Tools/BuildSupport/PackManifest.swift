@@ -28,7 +28,7 @@ enum BuildPackManifest {
         outputURL: URL? = nil
     ) throws -> GamePackManifest {
         let resolvedPack = packDirectory.standardizedFileURL
-        guard let rootKind = statKind(resolvedPack.path) else {
+        guard let rootKind = GamePackValidator.nodeKind(atPath: resolvedPack.path) else {
             throw BuildToolError("Pack directory does not exist: \(resolvedPack.path)")
         }
         guard rootKind != .symlink else {
@@ -196,29 +196,6 @@ enum BuildPackManifest {
         return candidate
     }
 
-    private enum NodeKind {
-        case regular, directory, symlink, other
-    }
-
-    private static func statKind(_ path: String) -> NodeKind? {
-        var trimmed = path
-        while trimmed.count > 1 && trimmed.hasSuffix("/") { trimmed.removeLast() }
-        var info = stat()
-        guard lstat(trimmed, &info) == 0 else { return nil }
-        #if canImport(Glibc)
-        let mode = info.st_mode & Glibc.S_IFMT
-        if mode == Glibc.S_IFLNK { return .symlink }
-        if mode == Glibc.S_IFREG { return .regular }
-        if mode == Glibc.S_IFDIR { return .directory }
-        #else
-        let mode = info.st_mode & mode_t(S_IFMT)
-        if mode == mode_t(S_IFLNK) { return .symlink }
-        if mode == mode_t(S_IFREG) { return .regular }
-        if mode == mode_t(S_IFDIR) { return .directory }
-        #endif
-        return .other
-    }
-
     private static func collectFiles(in root: URL) throws -> [GamePackManifest.FileEntry] {
         var entries: [GamePackManifest.FileEntry] = []
         var observedPaths = Set<String>()
@@ -229,7 +206,7 @@ enum BuildPackManifest {
                 let child = current.url.appendingPathComponent(name)
                 let rel = current.prefix.isEmpty ? name : current.prefix + "/" + name
                 try GamePackValidator.recordObservedPath(rel, seen: &observedPaths)
-                guard let kind = statKind(child.path) else {
+                guard let kind = GamePackValidator.nodeKind(atPath: child.path) else {
                     throw BuildToolError("Cannot stat staged pack file: \(rel)")
                 }
                 if kind == .symlink { throw BuildToolError("Pack directory must not contain symlinks: \(rel)") }

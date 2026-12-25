@@ -195,8 +195,7 @@ def _compile_fixture(root: Path) -> dict[str, Any]:
     temp_inc.mkdir()
     tw_stage = root / "tw-stage"
     tw_stage.mkdir()
-    tw_out = root / "Backend/core/native"
-    tw_out.mkdir(parents=True)
+    tw_out = native_dir
     prod_manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
     assert build_process_time_warp(
         {"buildRequirements": {"processTimeWarp": True}, "modules": [prod_manifest]},

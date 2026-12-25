@@ -251,8 +251,7 @@ final class Hades2SessionProvider: Hades2SessionProviding {
     }
 
     private static func discoverTimeWarpUUID(from moduleDirectory: URL) -> UUID? {
-        let resources = moduleDirectory.deletingLastPathComponent().deletingLastPathComponent()
-        let helper = resources.appendingPathComponent("Backend/core/native/libMGTTimeWarp.dylib")
+        let helper = moduleDirectory.appendingPathComponent("native/libMGTTimeWarp.dylib")
         var raw = UUID().uuid
         let ok = withUnsafeMutableBytes(of: &raw) {
             mgtRdvReadFileUuid(

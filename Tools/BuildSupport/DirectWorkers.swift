@@ -13,16 +13,31 @@ enum DirectWorkers {
         let manifest = try MGTBuildManifest.loadModule(root: root, id: id)
         try MGTBuildManifest.validateOutputIdentities(root: root, module: manifest)
         let module = root.appendingPathComponent(try text(manifest["moduleDirectory"], "moduleDirectory"))
+        return try inputs(root: root, moduleDirectory: module, expectedID: id)
+    }
+
+    static func inputs(root rawRoot: URL, moduleDirectory rawModule: URL, expectedID: String? = nil) throws -> Inputs {
+        let root = rawRoot.resolvingSymlinksInPath().standardizedFileURL
+        let module = rawModule.resolvingSymlinksInPath().standardizedFileURL
+        let manifestURL = module.appendingPathComponent("module.json")
+        guard GamePackValidator.nodeKind(atPath: rawModule.standardizedFileURL.path) == .directory,
+              GamePackValidator.nodeKind(atPath: manifestURL.path) == .regular else {
+            throw BuildToolError("Module directory or module.json is invalid: \(rawModule.path)")
+        }
+        let raw = try object(manifestURL)
+        let metadata = try MGTModuleManifestContract.publicMetadata(raw: raw)
+        let id = expectedID ?? (metadata["id"] as! String)
+        if let expectedID {
+            try MGTModuleManifestContract.check(metadata["id"] as? String == expectedID, "Module id must match \(expectedID).")
+        }
         let worker = module.appendingPathComponent("worker")
-        var directory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: worker.path, isDirectory: &directory), directory.boolValue else {
+        guard GamePackValidator.nodeKind(atPath: worker.path) == .directory else {
             throw BuildToolError("\(id) has no Swift worker")
         }
         let backend = try BuildIO.sourceFiles(root: root, directory: root.appendingPathComponent("Sources/Backend"))
-        let adapter = try BuildIO.sourceFiles(root: root, directory: worker)
+        let adapter = try BuildIO.sourceFiles(root: root, directory: worker, allowExternalDirectory: true)
         let sources = workerSharedCoreSources(root, layout: .flattened) + (backend + adapter).filter { $0.pathExtension == "swift" }
-        return Inputs(sources: sources, binding: try workerBinding(manifest: object(module.appendingPathComponent("module.json")),
-                                                                    module: module, layout: .flattened))
+        return Inputs(sources: sources, binding: try workerBinding(manifest: raw, module: module, layout: .flattened))
     }
 
     static func nativeHeaders(root: URL) -> URL {
@@ -46,9 +61,38 @@ enum DirectWorkers {
     }
 
     static func build(root: URL, id: String, output: URL, compiler: String, target: String? = nil,
-                      typecheck: Bool = false, optimize: Bool = true, sourceOverrides: [String: URL] = [:]) throws {
+                      sdk: String? = nil, typecheck: Bool = false, optimize: Bool = true,
+                      sourceOverrides: [String: URL] = [:]) throws {
         let root = root.resolvingSymlinksInPath().standardizedFileURL
         let inputs = try inputs(root: root, id: id)
+        try compileWorker(
+            root: root, inputs: inputs, output: output, compiler: compiler,
+            target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: sourceOverrides
+        )
+    }
+
+    static func build(root: URL, moduleDirectory: URL, output: URL, compiler: String, target: String? = nil,
+                      sdk: String? = nil, typecheck: Bool = false, optimize: Bool = true,
+                      sourceOverrides: [String: URL] = [:]) throws {
+        let root = root.resolvingSymlinksInPath().standardizedFileURL
+        let inputs = try inputs(root: root, moduleDirectory: moduleDirectory)
+        try compileWorker(
+            root: root, inputs: inputs, output: output, compiler: compiler,
+            target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: sourceOverrides
+        )
+    }
+
+    private static func compileWorker(
+        root: URL,
+        inputs: Inputs,
+        output: URL,
+        compiler: String,
+        target: String?,
+        sdk: String?,
+        typecheck: Bool,
+        optimize: Bool,
+        sourceOverrides: [String: URL]
+    ) throws {
         try withTemporaryDirectory { directory in
             var sources = inputs.sources
             let generated = directory.appendingPathComponent("WorkerBinding.swift")
@@ -63,6 +107,7 @@ enum DirectWorkers {
                 sources[indices[0]] = override
             }
             var flags = baseFlags(root: root)
+            if let sdk, !sdk.isEmpty { flags += ["-sdk", sdk] }
             if let target { flags += ["-target", target] }
             if typecheck {
                 flags.append("-typecheck")

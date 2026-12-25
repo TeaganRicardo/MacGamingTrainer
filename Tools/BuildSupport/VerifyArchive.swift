@@ -212,11 +212,22 @@ enum BuildVerify {
             let worker = helpers.appendingPathComponent(moduleID + "-worker")
             if workerIDs.contains(moduleID) { try verifyWorker(worker, module: module, selection: selection, root: root, sdk: sdk); images.insert(worker.standardizedFileURL.path) }
             let libraries = module["nativeLibraries"] as? [[String: Any]] ?? [], appResources = module["appResources"] as? [[String: Any]] ?? []
+            let requirements = try dictionary(module["buildRequirements"])
+            let supported = module["supportedBuild"] as? [String: Any] ?? [:]
             var expected = Set(["module.json"])
+            if requirements["processTimeWarp"] as? Bool == true {
+                expected.insert("native/libMGTTimeWarp.dylib")
+                expected.insert("native/LICENSE.fishhook")
+                let helper = moduleDir.appendingPathComponent("native/libMGTTimeWarp.dylib"); try regular(helper)
+                images.insert(helper.standardizedFileURL.path)
+                try equalFile(root.appendingPathComponent("Native/ProcessTimeWarp/vendor/fishhook/LICENSE"), moduleDir.appendingPathComponent("native/LICENSE.fishhook"))
+                if let arch = supported["architecture"] as? String {
+                    try architectures(helper, [arch])
+                }
+            }
             for library in libraries {
                 let path = "native/" + (try string(library["filename"])); expected.insert(path)
                 let binary = moduleDir.appendingPathComponent(path); try regular(binary); images.insert(binary.standardizedFileURL.path)
-                let supported = module["supportedBuild"] as? [String: Any] ?? [:]
                 let arches = library["architectures"] as? [String] ?? (supported["architecture"] as? String).map { [$0] } ?? []
                 try architectures(binary, arches)
             }
@@ -236,24 +247,11 @@ enum BuildVerify {
             let sourceDir = root.appendingPathComponent(try string(module["moduleDirectory"]))
             try directory(sourceDir); try directory(moduleDir)
             try check(try attrs(sourceDir)[.posixPermissions] as? NSNumber == attrs(moduleDir)[.posixPermissions] as? NSNumber, "Module directory mode differs: \(moduleID)")
-            let requirements = try dictionary(module["buildRequirements"])
             for relative in requirements["luaScripts"] as? [String] ?? [] { try luaSyntax(moduleDir.appendingPathComponent(relative)) }
         }
         let backend = resources.appendingPathComponent("Backend")
-        let warpModules = modules.filter { ($0["buildRequirements"] as? [String: Any])?["processTimeWarp"] as? Bool == true }
-        let allowedBackend: Set<String> = warpModules.isEmpty ? [] : ["core", "core/native", "core/native/libMGTTimeWarp.dylib", "core/native/LICENSE.fishhook"]
-        if fm.fileExists(atPath: backend.path) || (try? attrs(backend)) != nil {
-            try directory(backend); try check(!allowedBackend.isEmpty, "Unexpected Backend directory")
-            for path in try walk(backend) { try check(try attrs(path)[.type] as? FileAttributeType != .typeSymbolicLink && allowedBackend.contains(relative(path, backend)), "Unexpected Backend path: \(path.path)") }
-        }
-        if !warpModules.isEmpty {
-            let binary = backend.appendingPathComponent("core/native/libMGTTimeWarp.dylib")
-            try regular(binary); images.insert(binary.standardizedFileURL.path)
-            try equalFile(root.appendingPathComponent("Native/ProcessTimeWarp/vendor/fishhook/LICENSE"), backend.appendingPathComponent("core/native/LICENSE.fishhook"))
-            let arches = Array(Set(warpModules.compactMap { ($0["supportedBuild"] as? [String: Any])?["architecture"] as? String }))
-            try architectures(binary, arches)
-        }
-        let allowed = Set(["ACTIVE_GAME_ID", "GAME_MODULES.json", "Assets.car", "AppIcon.icns", "Backend", "Modules", "en.lproj", "zh-CN.lproj"])
+        try check(!fm.fileExists(atPath: backend.path) && (try? attrs(backend)) == nil, "Unexpected Backend directory")
+        let allowed = Set(["ACTIVE_GAME_ID", "GAME_MODULES.json", "Assets.car", "AppIcon.icns", "Modules", "en.lproj", "zh-CN.lproj"])
         try check(Set(try children(resources).map(\.lastPathComponent)).isSubset(of: allowed), "Unexpected resource root")
         for path in try walk(app) {
             let rel = relative(path, app)

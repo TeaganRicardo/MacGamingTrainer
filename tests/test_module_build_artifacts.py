@@ -97,13 +97,15 @@ def test_swift_worker_requires_selected_helper_and_never_falls_back():
             refused(verify, "extra:")
             selection.swift_ids = (module.id,)
             module.requirements.process_time_warp = True
-            native = resources / "Backend/core/native"
+            native = resources / f"Modules/{module.id}/native"
             native.mkdir(parents=True)
             (native / "libMGTTimeWarp.dylib").touch()
             (native / "LICENSE.fishhook").touch()
             verify()
-            (native.parent / "server.py").touch()
+            backend = resources / "Backend"
+            backend.mkdir()
             refused(verify, "Unexpected Python payload")
+            backend.rmdir()
 
         valid = subprocess.CompletedProcess([], 0, "", "")
         bad_signatures = [

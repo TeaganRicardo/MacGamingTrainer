@@ -123,7 +123,6 @@ fi
 APP="${DIST}/${APP_NAME}.app"
 PUBLISH_APP="${PUBLISH_DIST}/${APP_NAME}.app"
 CONTENTS="${APP}/Contents"
-BACKEND="${CONTENTS}/Resources/Backend"
 MODULES="${CONTENTS}/Resources/Modules"
 
 # The App, Core and each selected game compile as separate Swift modules of one
@@ -312,34 +311,34 @@ if [[ -z "$MODULE_IDS" ]]; then mkdir -p "$MODULES" "$CONTENTS/Helpers"; fi
 
 TIME_WARP_ROOT="$ROOT/Native/ProcessTimeWarp"
 NATIVE_SIGN_LIST="$GENERATED_DIR/native-signing-paths"
-"$BUILD_TOOL" build-native "$NORMALIZED_MANIFEST" \
-    "$TIME_WARP_ROOT" "$GENERATED_DIR" --process-time-warp \
-    --output-dir "$BACKEND/core/native" \
-    --defer-signing \
-    --clang "$CLANG" --sdk "$SDK" --minimum-macos "$MIN_MACOS" \
-    --architectures "${ARCHITECTURES[@]}" > "$NATIVE_SIGN_LIST"
+: > "$NATIVE_SIGN_LIST"
 
 for game_id in ${GAME_IDS[@]+"${GAME_IDS[@]}"}; do
     module_manifest="$GENERATED_DIR/$game_id.normalized.json"
     "$BUILD_TOOL" validate-module "$game_id" --json > "$module_manifest"
     module_source_rel="$("$BUILD_TOOL" manifest-field "$module_manifest" moduleDirectory)"
+    needs_time_warp="$("$BUILD_TOOL" manifest-field "$module_manifest" buildRequirements.processTimeWarp)"
+    native_args=(
+        --output-dir "$MODULES/$game_id/native"
+        --defer-signing
+        --clang "$CLANG" --sdk "$SDK"
+        --minimum-macos "$MIN_MACOS" --architectures "${ARCHITECTURES[@]}"
+    )
+    if [[ "$needs_time_warp" == "1" ]]; then
+        "$BUILD_TOOL" build-native "$module_manifest" \
+            "$TIME_WARP_ROOT" "$GENERATED_DIR" --process-time-warp \
+            "${native_args[@]}" >> "$NATIVE_SIGN_LIST"
+        native_args+=(--process-time-warp-helper "$MODULES/$game_id/native/libMGTTimeWarp.dylib")
+    fi
     "$BUILD_TOOL" build-native "$module_manifest" \
         "$ROOT/$module_source_rel" "$GENERATED_DIR" \
-        --output-dir "$MODULES/$game_id/native" \
-        --process-time-warp-helper "$BACKEND/core/native/libMGTTimeWarp.dylib" \
-        --defer-signing \
-        --clang "$CLANG" --sdk "$SDK" \
-        --minimum-macos "$MIN_MACOS" --architectures "${ARCHITECTURES[@]}" \
-        >> "$NATIVE_SIGN_LIST"
+        "${native_args[@]}" >> "$NATIVE_SIGN_LIST"
 done
 "$BUILD_TOOL" write-game-modules "$NORMALIZED_MANIFEST" "${CONTENTS}/Resources/GAME_MODULES.json"
 
 printf '%s\n' "$ACTIVE_GAME_ID" > "${CONTENTS}/Resources/ACTIVE_GAME_ID"
 record_build_timing "backend-and-native"
 
-if [[ -d "$BACKEND" ]]; then
-    find "$BACKEND" -type f -exec chmod 644 {} +
-fi
 find "$MODULES" -type f -exec chmod 644 {} +
 chmod 644 "${CONTENTS}/Info.plist"
 plutil -lint "${CONTENTS}/Info.plist" >/dev/null

@@ -32,14 +32,15 @@ enum BuildIO {
         guard let result = value as? [String] else { throw BuildToolError("Expected a string array") }
         return result
     }
-    static func sourceFiles(root: URL, directory: URL) throws -> [URL] {
+    static func sourceFiles(root: URL, directory: URL, allowExternalDirectory: Bool = false) throws -> [URL] {
         let fm = FileManager.default
         let root = root.standardizedFileURL.resolvingSymlinksInPath()
         let directory = directory.standardizedFileURL.resolvingSymlinksInPath()
-        guard directory.path.hasPrefix(root.path + "/") else { throw BuildToolError("Source directory escapes checkout") }
-        let relative = String(directory.path.dropFirst(root.path.count + 1))
+        let insideRoot = directory.path == root.path || directory.path.hasPrefix(root.path + "/")
+        guard insideRoot || allowExternalDirectory else { throw BuildToolError("Source directory escapes checkout") }
         let entries: [URL]
-        if fm.fileExists(atPath: root.appendingPathComponent(".git").path) {
+        if insideRoot, fm.fileExists(atPath: root.appendingPathComponent(".git").path) {
+            let relative = directory.path == root.path ? "." : String(directory.path.dropFirst(root.path.count + 1))
             entries = try run(["git", "-C", root.path, "--literal-pathspecs", "ls-files", "-z", "--", relative], capture: true)
                 .split(separator: "\0").map { root.appendingPathComponent(String($0)) }
         } else {

@@ -12,8 +12,8 @@
 
 int main(void) {
 #ifdef MGT_OWNED_SPEED
-    // Stage the signed Core helper in this child before the debugger starts.
-    if (!dlopen("../../../Backend/core/native/libMGTTimeWarp.dylib", RTLD_NOW | RTLD_LOCAL)) return 1;
+    // Stage the signed Time Warp helper beside this executable before the debugger starts.
+    if (!dlopen("./libMGTTimeWarp.dylib", RTLD_NOW | RTLD_LOCAL)) return 1;
     FILE *clock = fopen("clock", "w");
     if (!clock) return 1;
 #endif
