@@ -43,6 +43,9 @@ final class ReferenceSaveArchiveTests: XCTestCase {
             XCTAssertEqual(valid["id"] as? String, backup.id)
             XCTAssertEqual(valid["valid"] as? Bool, true)
             XCTAssertEqual(valid["error"] as? String, "")
+            XCTAssertEqual(SaveSnapshot.displayTimestamp(for: "2026-12-13T03:45:12Z"), "2026-12-13 03:45")
+            let defaultName = try XCTUnwrap(valid["name"] as? String)
+            XCTAssertNotNil(defaultName.wholeMatch(of: #/\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\z/#))
 
             try Data("unlisted-payload".utf8).write(to: nested.appendingPathComponent("unlisted.bin"))
             let invalidRows = try fixture.service.snapshotRows()

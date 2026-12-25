@@ -37,10 +37,13 @@ final class DaveOfflineSaveTests: XCTestCase {
             dataDirectory: home.appendingPathComponent("trainer"), home: home, running: { false })
         let old = try legacy.backup()
         let original = TrainerSaveSnapshot(row: try service.snapshot(old.id).row)!
+        let minuteTimestamp = #/\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\z/#
         XCTAssertTrue(original.valid && !original.automaticName && original.displayDetails(for: "en").isEmpty)
+        XCTAssertNotNil(original.name.wholeMatch(of: minuteTimestamp))
         XCTAssertTrue(original.displayName(for: "zh-CN") == original.name)
         let first = TrainerSaveSnapshot(row: try service.backup().row)!
-        XCTAssertTrue(first.displayName(for: "zh-CN").hasSuffix(" · Steam 缓存"))
+        XCTAssertNotNil(first.displayName(for: "en").wholeMatch(of: #/\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} · Steam cache\z/#))
+        XCTAssertNotNil(first.displayName(for: "zh-CN").wholeMatch(of: #/\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} · Steam 缓存\z/#))
         XCTAssertTrue(first.displayDetails(for: "en") == ["Steam cache · 1 file · 1 account folder"])
         let main = try seed(local + "90001/" + file, 2)
         _ = try seed(local + "90001/GameSave_00_GD_o.sav", 3)

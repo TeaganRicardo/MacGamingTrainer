@@ -45,6 +45,12 @@ extension SaveProvider {
     func describeSnapshot(files: [SaveFile], createdAt: String) throws -> [String: Any]? { nil }
 }
 
+/// Canonical player-facing backup timestamp (`YYYY-MM-DD HH:MM`), shared by
+/// Core fallback naming and game `SaveProvider` implementations.
+func saveDisplayTimestamp(_ createdAt: String) -> String {
+    String(createdAt.prefix(16)).replacingOccurrences(of: "T", with: " ")
+}
+
 struct DefaultSaveProvider: SaveProvider {}
 
 struct SaveFailure: Error, CustomStringConvertible {
