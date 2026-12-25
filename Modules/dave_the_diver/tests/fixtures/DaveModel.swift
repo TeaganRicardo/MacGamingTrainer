@@ -478,7 +478,7 @@ func verifyCheatCatalog(searchIDs: [String]) {
                                    "preparation": "newer", "canLaunch": true])
         let newerBackupSearch = context.resolvedWorkbenchSearch(localization: localization)!
         for command in [DaveTheDiverCommand.prepare, .restore] {
-            guard let reason = model.setupReason(command), reason.key == "daveTheDiver.error.newerBackupRecord",
+            guard let reason = model.setupReason(command), reason.key == "host.preparation.error.newerRecord",
                   let destination = newerBackupSearch.search("", localization).first(where: {
                       $0.id == "daveTheDiver.manage." + command.rawValue
                   }) else { preconditionFailure("Missing newer backup management refusal") }

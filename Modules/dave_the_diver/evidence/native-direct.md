@@ -32,14 +32,16 @@ present. Save backup and restore are separate Core Save operations.
 | Layer | Shared with other MGT modules | Dave-specific work |
 | --- | --- | --- |
 | Host | Target observation, connection policy, command admission and status, search, metric cards, shortcut settings and Time Warp slider | Observe the connected scene even while the game is in front. Only confirmed effects get the active color. Invalidate numeric drafts when the room or generation changes. |
-| Worker | BackendTargetProbe, SteamBundleInstall, WorkerSteamLaunch, Arm64MachBootstrap | Verify running ARM64 architecture, Mach-O `LC_UUID`, and Unity dependency hashes (`installed_source_hashes.json`). Detect cold-bootstrappable processes via `csops` (`CS_GET_TASK_ALLOW` set, `CS_ENFORCEMENT` clear). Launch uses Steam's normal run URL. |
+| Worker | BackendTargetProbe, SteamBundleInstall, DebugSignaturePreparation, WorkerSteamLaunch, Arm64MachBootstrap | Verify running ARM64 architecture, Mach-O `LC_UUID`, and Unity dependency hashes (`installed_source_hashes.json`). Detect cold-bootstrappable processes via `csops` (`CS_GET_TASK_ALLOW` set, `CS_ENFORCEMENT` clear). Launch uses Steam's normal run URL. |
 | Startup | Shared `Arm64MachBootstrap` Mach-thread `dlopen`/`dlsym` loader + `RuntimeTargetSession.bootstrapMailbox` | `DaveDirectBootstrap` invokes `MGTCommandMailboxDirectEntry`, which verifies the loaded mailbox UUID and main image `LC_UUID` and dispatches `MGTDaveUnityStart` onto `dispatch_get_main_queue()` with a deadline. Warm reconnects reuse the existing mailbox socket without re-bootstrapping. |
 | Transport | MailboxEndpoint, CommandMailbox, MailboxConsumer and MailboxRendezvous | Check the [packet contract](../worker/Live/DavePacket.swift), request echo and observed values before acknowledging a change. |
 | Recovery | RuntimeTargetSession and RuntimeRecoveryJournal | After an unresolved bootstrap, or a lost write result that a new worker cannot settle from the game's kept receipt, require a new game lifetime. Restarting the worker alone is not enough. Never replay a request or carry a lock into a new dive, service or profile. |
 
-[Preparation](../worker/Live/DavePreparation.swift) matches Hades II's safety
-model: it refuses foreign debug-signed executables, verifies backup SHA-256 and
-ARM64 `LC_UUID` before every atomic replacement, and restores or upgrades any
+[Preparation](../worker/Live/DavePreparation.swift) uses the same
+[backup, signing and restore code](../../../Sources/Backend/State/DebugSignaturePreparation.swift)
+as Hades II: it refuses foreign debug-signed executables and originals whose
+permissions cannot be read, and verifies backup SHA-256 and ARM64 `LC_UUID`
+before every atomic replacement. Dave adds its memory entitlement and removes any
 earlier [Unity plug-in](../worker/Live/DaveUnityPlugin.swift) installation.
 Steam updates may require repeating debug-signature preparation. Never use
 Steam verification as a substitute for validating a new build.

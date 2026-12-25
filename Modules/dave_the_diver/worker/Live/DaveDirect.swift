@@ -159,14 +159,11 @@ final class DaveDirect {
         let checkStopped: () throws -> Void = {
             guard try !self.probe.isRunning() else { throw DaveLive.unavailable }
         }
-        do {
-            if restore {
-                try prep.restore(stopped: checkStopped)
-            } else {
-                try prep.prepare(stopped: checkStopped)
-            }
-        } catch let failure as WorkerFailure { throw failure }
-        catch { throw DavePreparation.conflict }
+        if restore {
+            try prep.restore(stopped: checkStopped)
+        } else {
+            try prep.prepare(stopped: checkStopped)
+        }
         #else
         throw DaveLive.unavailable
         #endif
