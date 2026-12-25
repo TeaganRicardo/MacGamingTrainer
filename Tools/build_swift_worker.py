@@ -5,7 +5,6 @@ Development and product builds use Tools/build_swift_worker.sh.
 
 from __future__ import annotations
 
-import argparse
 from collections.abc import Mapping
 from pathlib import Path
 import subprocess
@@ -16,7 +15,7 @@ from build_inputs import runtime_source_files
 from generate_module_commands import render_commands
 from module_support import ROOT, load_manifest
 from swift_worker_sources import shared_worker_sources, worker_binding
-from swiftpm_worker_build import build_swiftpm_worker
+from fixture_worker_build import build_fixture_worker
 
 
 def worker_inputs(game_id: str) -> tuple[list[Path], str]:
@@ -39,12 +38,9 @@ FLAGS = ["-package-name", "MacGamingTrainer", "-parse-as-library", "-I", str(NAT
 def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: str | None = None,
                  typecheck: bool = False, compiler: str = "swiftc", direct: bool = False,
                  source_overrides: Mapping[str, str] | None = None) -> None:
-    """Build the normal SwiftPM worker or the explicitly requested direct variant."""
-    # The documented module-only export has neither a package nor a product
-    # declaration. Keep its existing direct CLI without retrying package failures.
-    module_only = not (ROOT / "Package.swift").exists() and not (ROOT / "app.json").exists()
-    if not (direct or module_only or target or typecheck or compiler != "swiftc" or source_overrides):
-        build_swiftpm_worker(ROOT, None, game_id, output, optimize=optimize)
+    """Build a disposable Worker or run an explicitly instrumented compiler."""
+    if not (direct or target or typecheck or compiler != "swiftc" or source_overrides):
+        build_fixture_worker(ROOT, game_id, output, optimize=optimize)
         return
 
     sources, binding = worker_inputs(game_id)
@@ -72,16 +68,3 @@ def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: s
                 flags.extend(["-whole-module-optimization", "-num-threads", "4"])
             flags.extend(["-o", output])
         subprocess.run([compiler, *flags, *sources, generated], check=True)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("game_id")
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--target", help="Compile for the packaged Host target triple")
-    parser.add_argument("--compiler", default="swiftc")
-    parser.add_argument("--typecheck", action="store_true")
-    parser.add_argument("--direct", action="store_true", help="Compile directly with swiftc")
-    args = parser.parse_args()
-    build_worker(args.game_id, args.output, target=args.target, typecheck=args.typecheck,
-                 compiler=args.compiler, direct=args.direct)

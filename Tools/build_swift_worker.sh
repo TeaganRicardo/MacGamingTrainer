@@ -1,9 +1,9 @@
 #!/bin/bash
-# Route the standalone Worker CLI to the native package, direct or development builder.
+# Build an optimized worker or an isolated incremental development worker.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 usage() {
-    echo "Usage: $0 ID --output FILE [--direct|--typecheck|--compiler PATH|--target TRIPLE|--debug]" >&2
+    echo "Usage: $0 ID --output FILE [--typecheck|--compiler PATH|--target TRIPLE|--debug]" >&2
     echo "       $0 ID --output FILE --development [--clean] [--snapshot-runtime]" >&2
     exit 2
 }
@@ -11,7 +11,7 @@ usage() {
 id="$1"
 shift
 output="" compiler=swiftc target="" mode=release
-direct=0 typecheck=0 development=0 clean=0 snapshot=0 override_count=0
+typecheck=0 development=0 clean=0 snapshot=0 override_count=0
 overrides=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -23,7 +23,6 @@ while [[ $# -gt 0 ]]; do
                 --target) target="$2" ;;
             esac
             shift 2 ;;
-        --direct) direct=1; shift ;;
         --typecheck) typecheck=1; shift ;;
         --debug) mode=debug; shift ;;
         --development) development=1; shift ;;
@@ -40,7 +39,7 @@ done
 [[ -n "$output" ]] || usage
 
 if [[ "$development" == 1 ]]; then
-    [[ "$direct" == 0 && "$typecheck" == 0 && "$compiler" == swiftc && -z "$target" &&
+    [[ "$typecheck" == 0 && "$compiler" == swiftc && -z "$target" &&
        "$mode" == release && "$override_count" -eq 0 ]] || usage
     args=(build-development-worker "$root" "$id" "$output")
     if [[ "$clean" == 1 ]]; then args+=(--clean); fi
@@ -48,12 +47,8 @@ if [[ "$development" == 1 ]]; then
     exec bash "$root/Tools/BuildSupport/run.sh" "${args[@]}"
 fi
 [[ "$clean" == 0 && "$snapshot" == 0 ]] || usage
-if [[ "$direct" == 1 || "$typecheck" == 1 || "$compiler" != swiftc || -n "$target" ||
-      "$override_count" -ne 0 || ( ! -f "$root/Package.swift" && ! -f "$root/app.json" ) ]]; then
-    args=(build-swift-worker "$root" "$id" "$output" --compiler "$compiler")
-    if [[ -n "$target" ]]; then args+=(--target "$target"); fi
-    if [[ "$typecheck" == 1 ]]; then args+=(--typecheck); fi
-    if [[ "$mode" == debug ]]; then args+=(--debug); fi
-    exec bash "$root/Tools/BuildSupport/run.sh" "${args[@]}" ${overrides[@]+"${overrides[@]}"}
-fi
-exec bash "$root/Tools/fixture_worker.sh" build "$root" --declared "$id" "$output" "$mode"
+args=(build-swift-worker "$root" "$id" "$output" --compiler "$compiler")
+if [[ -n "$target" ]]; then args+=(--target "$target"); fi
+if [[ "$typecheck" == 1 ]]; then args+=(--typecheck); fi
+if [[ "$mode" == debug ]]; then args+=(--debug); fi
+exec bash "$root/Tools/BuildSupport/run.sh" "${args[@]}" ${overrides[@]+"${overrides[@]}"}

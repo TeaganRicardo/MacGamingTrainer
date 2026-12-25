@@ -15,7 +15,7 @@ sys.path[:0] = [str(MODULE / "tools"), str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
 from headless_worker import WorkerSession  # noqa: E402
-from swiftpm_worker_build import build_swiftpm_worker
+from fixture_worker_build import build_fixture_worker
 from macho_uuid import CPU_TYPE_ARM64, LC_UUID, MH_MAGIC_64
 from module_contract_helpers import (
     check_command_contract_codegen, check_module_localization,
@@ -82,7 +82,7 @@ def check_install(root):
 def check_inventory(root):
     home = root / "home"
     worker = root / "worker"
-    build_swiftpm_worker(ROOT, None, MODULE.name, worker, optimize=False)
+    build_fixture_worker(ROOT, MODULE.name, worker, optimize=False)
 
     # Inventory checks must not discover a real running game.
     manifest = root / "module.json"

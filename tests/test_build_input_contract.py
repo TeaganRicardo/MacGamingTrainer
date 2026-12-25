@@ -98,95 +98,6 @@ def test_mounted_core_save_group_is_private_and_complete():
 
 
 
-def test_swiftpm_selected_products(call, native_env):
-    with TemporaryDirectory(prefix="mgt package ") as temporary:
-        root = Path(temporary).resolve()
-        directories = ["Sources/Core", "Modules/a/frontend", "Modules/b/frontend",
-                       "Modules/a/worker", "Modules/b/worker"]
-        for directory in directories:
-            (root / directory / "Nested").mkdir(parents=True)
-            (root / directory / "Nested/Input.swift").touch()
-        index_project(root)
-        for directory in directories:
-            (root / directory / "Untracked.swift").touch()
-        xcrun = root / "xcrun"
-        xcrun.write_text(f"#!{sys.executable}\n" + """
-import json
-import os
-from pathlib import Path
-import sys
-
-def option(name):
-    return sys.argv[sys.argv.index(name) + 1]
-
-if sys.argv[1] == "lipo":
-    Path(sys.argv[-1]).write_bytes(b"".join(Path(p).read_bytes() for p in sys.argv[3:-2]))
-else:
-    assert sys.argv[1:3] == ["swift", "build"] and option("--configuration") == "release"
-    assert Path(option("--package-path")) == Path(__file__).parent
-    assert option("--manifest-cache") == "none"
-    minimum = os.environ["MGT_SWIFTPM_MINIMUM_MACOS"]
-    assert minimum in ("27.0", "27.1")
-    assert Path(option("--sdk")) == Path(__file__).parent / "Mac OS.sdk"
-    assert sys.argv[sys.argv.index("-Xswiftc"):][:4] == [
-        "-Xswiftc", "-Xclang-linker", "-Xswiftc", "-isysroot" + option("--sdk")]
-    scratch = Path(option("--scratch-path"))
-    selection = os.environ["MGT_SWIFTPM_MODULES"]
-    batch = os.environ.get("MGT_SWIFTPM_BATCH_SCRATCH_DIR")
-    expected = Path(batch) / minimum if batch else Path(__file__).parent / ".build" / "packaging" / selection
-    assert scratch == expected / option("--arch")
-    products = scratch / "build output"
-    if "--show-bin-path" in sys.argv:
-        print(products)
-    else:
-        products.mkdir(parents=True, exist_ok=True)
-        paths = ["Sources/Core"] + [f"Modules/{game}/{part}" for game in filter(None, selection.split(","))
-                                    for part in ("frontend", "worker")]
-        assert json.loads(os.environ["MGT_SWIFTPM_SOURCES"]) == {path: ["Nested/Input.swift"] for path in paths}
-        for name in ("TrainerApp", "a-worker", "b-worker", "unrelated-worker"):
-            (products / name).write_text(f"{selection}/{option('--arch')}/{name}\\n")
-""")
-        xcrun.chmod(0o755)
-        batch = str(root / "shared build")
-        cases = (
-            (["a", "b"], ["arm64", "x86_64"], "27.0", ""),
-            (["b"], ["arm64"], "27.0", ""),
-            (["a", "b"], ["arm64", "x86_64"], "27.0", batch),
-            (["b"], ["arm64"], "27.0", batch),
-            (["a"], ["arm64"], "27.1", batch),
-            (["a", "b"], ["arm64", "x86_64"], "27.0", batch),
-            (["b", "a"], ["arm64"], "27.0", None),
-            ([], ["arm64"], "27.0", ""),
-        )
-        for i, (ids, arches, minimum, batch_dir) in enumerate(cases):
-            targets = [{"role": "core", "sources": ["Sources/Core"]}]
-            targets.extend({"role": "game", "sources": [f"Modules/{game}/frontend"]} for game in ids)
-            targets.append({"role": "app", "sources": ["Sources/App.swift"]})
-            selection = {"moduleIDs": ids, "swiftWorkerIDs": ids,
-                         "modules": [{"moduleDirectory": f"Modules/{game}"} for game in ids],
-                         "frontend": {"architectures": arches, "minimumMacOS": minimum,
-                                     "swift": {"modules": targets}},
-                         "app": {"executable": "Selected App"}}
-            contents = root / f"stage-{i}" / "Contents"
-            manifest = root / f"selection-{i}.json"
-            manifest.write_text(json.dumps(selection))
-            env = {"PATH": str(root) + os.pathsep + native_env["PATH"],
-                   "SDKROOT": str(root / "Mac OS.sdk"), "MGT_SWIFTPM_MODULES": "unrelated",
-                   "MGT_SWIFTPM_MINIMUM_MACOS": "99.0"}
-            if batch_dir is not None:
-                env["MGT_SWIFTPM_BATCH_SCRATCH_DIR"] = batch_dir
-            call(root, "build-swiftpm-products", manifest, contents, extra_env=env,
-                 unset_env=("MGT_SWIFTPM_BATCH_SCRATCH_DIR",) if batch_dir is None else ())
-            helpers = contents / "Helpers"
-            helper_paths = list(helpers.iterdir()) if helpers.exists() else []
-            assert {p.name for p in helper_paths} == {f"{game}-worker" for game in ids}
-            host = contents / "MacOS/Selected App"
-            for path in (host, *helper_paths):
-                product = "TrainerApp" if path == host else path.name
-                assert path.read_text() == "".join(f"{','.join(ids)}/{arch}/{product}\n" for arch in arches)
-                assert os.access(path, os.X_OK)
-
-
 def test_linked_host_modules():
     def check_output(command, *, text, input=None):
         if command[1] == "nm":
@@ -208,143 +119,59 @@ def test_linked_host_modules():
                 raise AssertionError(f"Accepted an incorrect linked Host selection for {arch}")
 
 
-def test_swiftpm_manifest_standalone_and_deployment():
-    # Evaluate the real Package.swift with synthetic module declarations. No
-    # game/worker code needs to run to check the build graph and deployment floor.
-    with TemporaryDirectory(prefix="mgt-swiftpm-plans-") as temporary:
-        root = Path(temporary)
-        shutil.copy2(ROOT / "Package.swift", root)
-        for tool in ("BindingGenerator", "BuildSupport"):
-            shutil.copytree(ROOT / "Tools" / tool, root / "Tools" / tool)
+def test_static_development_package():
+    # Only the native packaging command selects products. SwiftPM's default
+    # Xcode project has the same shipped modules, SDK floor and compiler gates.
+    plan = json.loads(subprocess.check_output(
+        ["swift", "package", "--package-path", ROOT, "dump-package"], text=True,
+    ))
+    config = json.loads((ROOT / "app.json").read_text())
+    manifests = [json.loads((ROOT / "Modules" / game / "module.json").read_text()) for game in config["modules"]]
+    targets = {target["name"]: target for target in plan["targets"]}
+    products = {product["name"] for product in plan["products"]}
+    assert {name for name in products if name.endswith("-worker")} == {
+        "reference_fixture-worker", *(module["id"] + "-worker" for module in manifests),
+    }
+    assert plan["platforms"][0]["version"] == config["minimumMacOS"]
+    expected = [module["frontend"]["swiftModule"] for module in manifests]
+    assert [dependency["target"][0] for dependency in targets["TrainerApp"]["dependencies"] if "target" in dependency] == expected
+    assert all(targets[name]["path"] == f"Modules/{module['id']}/frontend" for name, module in zip(expected, manifests))
+    for name in ["TrainerCore", "TrainerApp", "TrainerBackendCore", "ReferenceFixtureWorker", *expected,
+                 *(game + "Worker" for game in expected)]:
+        flags = {flag for setting in targets[name]["settings"] if setting["tool"] == "swift"
+                 for flag in setting["kind"].get("unsafeFlags", {}).get("_0", [])}
+        assert {"-strict-concurrency=targeted", "-warnings-as-errors"} <= flags, name
+    # Host selection, Core-only, standalone/exported modules, source-index
+    # ownership, and rejected inputs are exercised through the shipping CLI below.
 
-        (root / "app.json").write_text(json.dumps({"modules": ["bundled"], "minimumMacOS": "27.0"}))
-        for directory in ("Sources/Backend/State", "Sources/Core/Runtime", "Sources/Core/Input", "Sources/Core/Host",
-                          "Sources/Core/Cheats", "Sources/Core/UI/Primitives", "Sources/Core/Save"):
-            (root / directory).mkdir(parents=True)
-        for module_id, name, folder in (
-            ("standalone_fixture", "StandaloneFixture", "Modules/standalone_fixture"),
-            ("bundled", "Bundled", "Modules/bundled"),
-            (MODULE_ID, "ReferenceFixture", "ContractFixtures/reference_module"),
-        ):
-            module = root / folder
-            module.mkdir(parents=True)
-            (module / "module.json").write_text(json.dumps({
-                "id": module_id, "appResources": [],
-                "frontend": {"swiftModule": name, "sourceDirectory": "frontend", "minimumMacOS": "26.0"},
-            }))
 
-        def plan(selection=None, minimum=None, source_index=None, *, success=True):
-            env = {k: v for k, v in os.environ.items() if not k.startswith("MGT_SWIFTPM_")}
-            if source_index is not None:
-                env["MGT_SWIFTPM_SOURCES"] = json.dumps(source_index)
-            if selection is not None:
-                env["MGT_SWIFTPM_MODULES"] = selection
-            if minimum is not None:
-                env["MGT_SWIFTPM_MINIMUM_MACOS"] = minimum
-            run = subprocess.run(
-                ["swift", "package", "--package-path", str(root), "--manifest-cache", "none", "dump-package"],
-                env=env, capture_output=True, text=True,
-            )
-            assert (run.returncode == 0) == success, run.stderr
-            if not success:
-                return None
-            package = json.loads(run.stdout)
-            gate = {"-strict-concurrency=targeted", "-warnings-as-errors"}
-            worker_targets = {name + "Worker" for name in ("StandaloneFixture", "Bundled", "ReferenceFixture")}
-            for target in package["targets"]:
-                if target["name"] in worker_targets | {"TrainerBackendCore"}:
-                    flags = {flag for setting in target["settings"] if setting["tool"] == "swift"
-                             for flag in setting["kind"].get("unsafeFlags", {}).get("_0", [])}
-                    assert gate <= flags, target
-            return ({p["name"] for p in package["products"]}, package["platforms"][0]["version"],
-                    {t["name"]: t.get("path") for t in package["targets"]})
-
-        diagnostic, minimum, _ = plan("standalone_fixture")
-        assert {p for p in diagnostic if p.endswith("-worker")} == {"standalone_fixture-worker"}
-        assert minimum == "26.0", minimum
-        # A new module can own an offline graph without adding its identity or
-        # source filenames to the root package. Owner-qualified selections
-        # never read a sibling's declaration, even with duplicate local names.
-        fragment = root / "Modules/standalone_fixture/tests/swiftpm-test-contracts.json"
-        fragment.parent.mkdir()
-        fragment.write_text(json.dumps({"selections": [{
-            "name": "contract", "targets": [{"name": "StandaloneContractTests",
-            "kind": "test", "path": "Modules/standalone_fixture/tests/SwiftPM", "dependencies": []}],
-        }]}))
-        sibling = root / "Modules/bundled/tests/swiftpm-test-contracts.json"
-        sibling.parent.mkdir()
-        sibling.write_text(json.dumps({"selections": [{
-            "name": "contract", "targets": [{"name": "BundledContractTests", "kind": "test",
-            "path": "Modules/bundled/tests/SwiftPM", "dependencies": []}],
-        }]}))
-        selector = ":test:standalone_fixture:contract"
-        probe, minimum, targets = plan(selector)
-        assert not probe and "StandaloneContractTests" in targets and "TrainerApp" not in targets
-        assert targets["StandaloneContractTests"] == "Modules/standalone_fixture/tests/SwiftPM"
-        assert "BundledContractTests" not in targets
-        sibling.write_text("intentionally invalid sibling test declaration")
-        assert plan(selector) == (probe, minimum, targets)
-        assert plan(":test:standalone_fixture:missing", success=False) is None
-        assert plan(":test:absent:contract", success=False) is None
-        fragment.write_text("intentionally invalid offline test declaration")
-        assert plan(selector, success=False) is None
-        unaffected, _, targets = plan("standalone_fixture")
-        assert unaffected == diagnostic and "StandaloneContractTests" not in targets
-        fragment.unlink()
-        sibling.unlink()
-        selected, minimum, _ = plan("bundled", "27.0")
-        assert {p for p in selected if p.endswith("-worker")} == {"bundled-worker"}
-        assert minimum == "27.0", minimum
-        defaults, minimum, _ = plan()
-        assert {p for p in defaults if p.endswith("-worker")} == {"bundled-worker", "reference_fixture-worker"}
-        assert minimum == "27.0", minimum
-
-        # The native packaging wrapper uses an explicitly empty env value
-        # for --core-only; unset is the configured product (including the
-        # built-in Reference test slice), not the same selection.
-        core_only, core_minimum, core_targets = plan("")
-        assert core_only == ({"TrainerApp"} if sys.platform == "darwin" else set())
-        assert core_minimum == "27.0" and "TrainerCore" in core_targets
-        assert not ({"Bundled", "BundledWorker", "StandaloneFixture", "StandaloneFixtureWorker",
-                     "ReferenceFixtureWorker", "ReferenceTests", "SaveProbe"} & core_targets.keys())
-        assert ("TrainerApp" in core_targets) == (sys.platform == "darwin")
-        for malformed in (",", "bundled,", ",bundled", "bundled,,standalone_fixture"):
-            assert plan(malformed, success=False) is None
-
-        # The product normalizers reject an emptied app.json. SwiftPM's raw
-        # default route must refuse it too, while explicit Core-only remains
-        # valid and still does not leak the built-in Reference fixture.
-        config = root / "app.json"
-        original_config = config.read_text()
-        config.write_text(json.dumps({"modules": [], "minimumMacOS": "27.0"}))
-        assert plan(success=False) is None
-        assert plan("") == (core_only, core_minimum, core_targets)
-        config.write_text(original_config)
-        assert plan()[0] == defaults
-
-        installed = root / "Modules" / MODULE_ID
-        shutil.copytree(root / "ContractFixtures" / "reference_module", installed)
-        fixture, minimum, targets = plan(MODULE_ID)
-        assert fixture == {"reference_fixture-worker"} and minimum == "27.0"
-        assert targets["ReferenceFixtureWorker"] == "ContractFixtures/reference_module/worker"
-        assert "ReferenceTests" in targets and "TrainerApp" not in targets
-
-        module_path = f"Modules/{MODULE_ID}"
-        product, minimum, targets = plan(MODULE_ID, "26.0", {
-            "Sources/Core": [], f"{module_path}/frontend": [], f"{module_path}/worker": [],
-        })
-        assert minimum == "26.0"
-        assert "reference_fixture-worker" in product and "bundled-worker" not in product
-        assert ("TrainerApp" in product) == (sys.platform == "darwin")
-        assert targets["ReferenceFixtureWorker"] == f"{module_path}/worker"
-        assert "ReferenceTests" not in targets
-
-        # A developer opening a checkout with the installed fixture registered
-        # in app.json gets its one product target, not a second built-in target.
-        (root / "app.json").write_text(json.dumps({"modules": [MODULE_ID], "minimumMacOS": "26.0"}))
-        product, minimum, targets = plan()
-        assert {"reference_fixture-worker"} <= product and "ReferenceTests" not in targets
-        assert targets["ReferenceFixtureWorker"] == f"{module_path}/worker"
+def test_product_typecheck_entry(native: Path, work: Path):
+    """Run the actual build.sh option, selection and compiler dispatch without a macOS SDK."""
+    tools = work / "typecheck-tools"
+    tools.mkdir()
+    for name in ("codesign", "plutil"):
+        (tools / name).symlink_to("/bin/false")
+    for name, body in {
+        "xcrun": 'if [ "$1" = --sdk ]; then echo /test/MacOS.sdk; '
+                 'elif [ "$2" = swiftc ]; then echo "$FIXTURE_TOOLS/swiftc"; else echo /bin/false; fi',
+        "sysctl": "echo 2",
+        "swiftc": 'echo "$@" >>"$FIXTURE_TOOLS/invocations"',
+    }.items():
+        script = tools / name
+        script.write_text("#!/bin/sh\n" + body + "\n")
+        script.chmod(0o755)
+    output = work / "not-published"
+    env = dict(os.environ, MGT_BUILD_TOOL=str(native), MGT_BUILD_OUTPUT_DIR=str(output),
+               PATH=str(tools) + os.pathsep + os.environ["PATH"], FIXTURE_TOOLS=str(tools))
+    run = subprocess.run(["bash", ROOT / "build.sh", "--typecheck", "--core-only"], env=env,
+                         capture_output=True, text=True, check=True)
+    assert "MGT_BUILD_TIMING mode=typecheck selection=:core phase=swift-typecheck" in run.stdout
+    calls = (tools / "invocations").read_text().splitlines()
+    assert len(calls) == 2 and "-emit-module" in calls[0] and "-module-name TrainerCore" in calls[0]
+    assert "-typecheck" in calls[1] and "-module-name TrainerApp" in calls[1]
+    assert not output.exists()
+    for retired in ("--swiftpm", "--direct"):
+        assert subprocess.run(["bash", ROOT / "build.sh", retired], env=env, capture_output=True).returncode == 2
 
 
 def test_packaged_worker_build_slots(native):
@@ -834,7 +661,8 @@ def test_native_direct_inputs_and_worker_routes():
             assert (result.returncode == 0) == success, result.stderr + result.stdout
             return result.stdout
 
-        test_swiftpm_selected_products(call, native_env)
+        subprocess.run([sys.executable, ROOT / "tests/dev/app_batch_products.py", native], check=True)
+        test_product_typecheck_entry(native, work)
         test_packaged_worker_build_slots(native)
 
         def oracle(root, tool_name, *args):
@@ -1050,7 +878,7 @@ if __name__ == "__main__":
     test_native_direct_inputs_and_worker_routes()
     test_mounted_core_save_group_is_private_and_complete()
     test_linked_host_modules()
-    test_swiftpm_manifest_standalone_and_deployment()
+    test_static_development_package()
     test_app_asset_catalog_reuse()
     test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()

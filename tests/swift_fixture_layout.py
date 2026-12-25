@@ -72,7 +72,7 @@ def _layout_compiler(swift: Path, env: Mapping[str, str]) -> Path:
 def _layout_sources() -> list[Path]:
     support = ROOT / "Tools/BuildSupport"
     return [
-        *sorted((ROOT / "Tools/BindingGenerator").rglob("*.swift")),
+        *sorted((ROOT / "Tools/BindingGenerator").glob("*.swift")),
         *(support / name for name in ("BuildManifest.swift", "Manifest.swift", "ModuleManifestContract.swift", "MetadataJSON.swift", "SupportedBuild.swift")),
     ]
 

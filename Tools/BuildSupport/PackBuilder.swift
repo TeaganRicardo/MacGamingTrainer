@@ -61,7 +61,7 @@ enum BuildPackBuilder {
         let frontend = try MGTModuleManifestContract.object(raw["frontend"] ?? [:], "frontend")
         let architectures = try resolveArchitectures(requestedArchitectures, frontend: frontend)
         #if !os(macOS)
-        try MGTBuildManifest.check(architectures == [hostArchitecture()],
+        try MGTBuildManifest.check(architectures == [BuildIO.hostArchitecture],
             "Portable Worker builds support only the current host architecture.")
         #endif
         let minimumMacOS: String
@@ -209,7 +209,7 @@ enum BuildPackBuilder {
             )
             slices.append(slice)
         }
-        try BuildProducts.assemble(workerURL, slices)
+        try BinarySlices.assemble(workerURL, slices)
         #else
         try DirectWorkers.build(
             root: BuildIO.root,
@@ -257,23 +257,15 @@ enum BuildPackBuilder {
             candidate = requested
         } else if let rawDeclared = frontend["architectures"], !(rawDeclared is NSNull) {
             let declared = try MGTBuildManifest.arches(rawDeclared, "frontend.architectures")
-            candidate = declared.isEmpty ? [hostArchitecture()] : declared
+            candidate = declared.isEmpty ? [BuildIO.hostArchitecture] : declared
         } else {
-            candidate = [hostArchitecture()]
+            candidate = [BuildIO.hostArchitecture]
         }
         let valid = Set(["arm64", "x86_64"])
         guard !candidate.isEmpty, Set(candidate).count == candidate.count, candidate.allSatisfy(valid.contains) else {
             throw BuildToolError("Worker architectures must contain unique arm64/x86_64 values.")
         }
         return candidate
-    }
-
-    private static func hostArchitecture() -> String {
-        #if arch(arm64)
-        return "arm64"
-        #else
-        return "x86_64"
-        #endif
     }
 
     private static func contains(_ directory: URL, _ candidate: URL) -> Bool {

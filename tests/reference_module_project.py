@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 from swift_fixture_layout import ROOT
-from swiftpm_worker_build import build_swiftpm_worker, stage_worker_runtime
+from fixture_worker_build import build_fixture_worker, stage_worker_runtime
 from headless_worker import stage_worker_localizations
 
 
@@ -31,17 +31,9 @@ def build_reference_worker(
 ) -> None:
     """Build a disposable installed Reference variant with the product worker graph."""
     checkout = checkout.resolve()
-    worker_path = Path("Modules") / game_id / "worker"
-    # Build the wired fixture from this checkout, including caller-owned
-    # adapter, backend patches, and manifests, not the built-in Reference.
-    for relative in ("Package.swift", "app.json", "Sources/App.swift"):
-        destination = checkout / relative
-        if not destination.exists():
-            shutil.copy2(ROOT / relative, destination)
-    plugins = checkout / "Plugins/GenerateBindings"
-    if not plugins.exists():
-        shutil.copytree(ROOT / "Plugins/GenerateBindings", plugins)
-    build_swiftpm_worker(checkout, worker_path, game_id, output, optimize=optimize,
+    # Build the caller's adapter, backend patches, and declarations. A
+    # disposable Worker does not need the App package or its SwiftPM plugins.
+    build_fixture_worker(checkout, game_id, output, optimize=optimize,
                          scratch=checkout / ".build" / "reference-fixture")
     module = checkout / "Modules" / game_id
     stage_worker_localizations(module / "module.json", module)

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
 from build_swift_worker import build_worker
 from module_support import load_manifest
-from swiftpm_worker_build import stage_worker_runtime
+from fixture_worker_build import stage_worker_runtime
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swiftpm_offline_fixture import build_offline_fixture
 from swift_fixture_layout import portable_runtime_core_module

@@ -12,13 +12,13 @@ Create **one** `WorkerSave(dataDirectory:codec:provider:)` per worker. Pass the 
 
 ## Restarting a worker and checking recovery
 
-Use disposable trees. Run `MGT_SWIFTPM_MODULES=reference_fixture swift test --filter SaveProbeTests` for multi-file hot writes, staged claims, rollback and process loss. `python3 tests/test_reference_swift_worker.py` also exercises reopening and restoring a checkpoint across separate Swift worker lifetimes.
+Use disposable trees. Run `swift test --filter SaveProbeTests` for multi-file hot writes, staged claims, rollback and process loss. `python3 tests/test_reference_swift_worker.py` also exercises reopening and restoring a checkpoint across separate Swift worker lifetimes.
 
 After an interrupted operation, inspect `recoveryPaths` and the physical target markers in `transactions/.rollback-*/unresolved-targets.json`. The worker leaves unresolved copies in place. Neither worker startup nor restart authorizes replay. A staged claim with an unknown outcome needs explicit reconciliation.
 
 The Host looks for `staged-restore.json` before it starts a worker, so its place is part of the Host protocol (`BackendDataLayout`). The file and its claims carry `schemaVersion: 1`; a marker without a version is read as version 1. A marker from a newer version is left unchanged and blocks other restores. A marker or backup that cannot be read stays queued and is reported. Only a malformed marker, or one whose backup no longer exists, is renamed to `staged-restore.json.corrupt-*` and shown in Save Management.
 
-For a large-file sample, build the probe with `MGT_SWIFTPM_MODULES=reference_fixture swift build -c release --product SaveProbe`, place a synthetic 64 MiB file at `<temp>/fixture/Slot1.json`, and run `/usr/bin/time -l .build/release/SaveProbe <temp> measure`. On the development Mac, one hot backup plus verified inventory took 220 ms in Swift (12.5 MB max RSS, 5.2 MB peak footprint) and 217 ms in Python 3.15 (35.4 MB max RSS, 22.7 MB peak footprint) on separate trees. This measures the file engine, not game decoding or Host startup.
+For a large-file sample, build the probe with `swift build -c release --product SaveProbe`, place a synthetic 64 MiB file at `<temp>/fixture/Slot1.json`, and run `/usr/bin/time -l .build/release/SaveProbe <temp> measure`. On the development Mac, one hot backup plus verified inventory took 220 ms in Swift (12.5 MB max RSS, 5.2 MB peak footprint) and 217 ms in Python 3.15 (35.4 MB max RSS, 22.7 MB peak footprint) on separate trees. This measures the file engine, not game decoding or Host startup.
 
 ## Migration conformance evidence
 

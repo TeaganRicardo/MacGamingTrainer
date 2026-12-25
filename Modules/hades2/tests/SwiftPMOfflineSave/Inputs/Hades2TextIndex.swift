@@ -1,0 +1,1 @@
+../../../worker/Hades2TextIndex.swift

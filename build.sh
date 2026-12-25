@@ -20,28 +20,18 @@ CLANG="$(xcrun --find clang 2>/dev/null || true)"
 # --typecheck uses the same product metadata and Swift compiler preflight as
 # the distributable build, but never emits a binary, signs, or publishes a
 # package. It is not release verification.
-# SwiftPM provides the normal distributable Host and Worker products.
-BUILD_MODE=swiftpm
+BUILD_MODE=release
 if [[ "${1:-}" == "--typecheck" ]]; then
     BUILD_MODE=typecheck
     shift
 fi
 DEVELOPMENT_WORKER=0
 WORKER_ARGS=()
-if [[ "${1:-}" == "--swiftpm" && "$BUILD_MODE" == "swiftpm" ]]; then
-    # Retain the original explicit SwiftPM spelling for existing callers.
-    shift
-elif [[ "${1:-}" == "--direct" && "$BUILD_MODE" == "swiftpm" ]]; then
-    BUILD_MODE=full
-    shift
-elif [[ "${1:-}" == "--development-worker" ]]; then
-    # The development Host and disposable worker overrides retain their existing build path.
-    [[ "$BUILD_MODE" == "typecheck" ]] || BUILD_MODE=full
+if [[ "${1:-}" == "--development-worker" ]]; then
     DEVELOPMENT_WORKER=1
     shift
 elif [[ "${1:-}" == "--swift-worker" ]]; then
     [[ -n "${2:-}" && "$2" != -* ]] || { echo "--swift-worker requires a module ID." >&2; exit 2; }
-    [[ "$BUILD_MODE" == "typecheck" ]] || BUILD_MODE=full
     WORKER_ARGS=(--swift-worker "$2")
     shift 2
 fi
@@ -52,7 +42,6 @@ BUILD_SELECTION="${1:-all}"
 [[ "$BUILD_SELECTION" != "--core-only" ]] || BUILD_SELECTION=":core"
 if [[ $# -gt 1 || "$BUILD_SELECTION" == --* ]]; then
     echo "Usage: ./build.sh [--typecheck] [--development-worker|--swift-worker ID] [--all|--core-only|game-id]" >&2
-    echo "       ./build.sh --swiftpm|--direct [--all|--core-only|game-id]" >&2
     exit 2
 fi
 
@@ -125,136 +114,14 @@ PUBLISH_APP="${PUBLISH_DIST}/${APP_NAME}.app"
 CONTENTS="${APP}/Contents"
 MODULES="${CONTENTS}/Resources/Modules"
 
-# The App, Core and each selected game compile as separate Swift modules of one
-# package. Each module sees only the swiftmodules of its declared dependencies,
-# so Core cannot import a game and a game cannot import another game.
-SWIFT_PACKAGE_NAME="$(manifest_field frontend.swift.packageName)"
-[[ -n "$SWIFT_PACKAGE_NAME" ]] || { echo "Missing Swift package name." >&2; exit 1; }
-GENERATED_SWIFT_DIR="$GENERATED_DIR/swift-generated"
-SWIFT_SOURCE_LISTS="$GENERATED_DIR/swift-sources"
-SWIFT_MODULE_ORDER="$GENERATED_DIR/swift-modules.tsv"
-SWIFT_BUILD_DIR="$GENERATED_DIR/swift-build"
-# SwiftPM generates its own bindings and tracks their inputs in the package graph.
-if [[ "$BUILD_MODE" != "swiftpm" ]]; then
-    "$BUILD_TOOL" prepare-swift-inputs "$NORMALIZED_MANIFEST" "$ROOT" "$GENERATED_SWIFT_DIR" "$SWIFT_SOURCE_LISTS" > "$SWIFT_MODULE_ORDER"
-    grep -q "enum TrainerGameCatalog" "$GENERATED_SWIFT_DIR"/*/TrainerGameCatalog.generated.swift || {
-        echo "Generated game catalog is invalid." >&2; exit 1;
-    }
-fi
-
-record_build_timing "product-frontend-inputs"
-
-# compile_swift_modules MODE ARCH [BINARY]
-# typecheck: emit each library module's interface and typecheck the App.
-# optimized: build each library module as a static archive and link the App.
-compile_swift_modules() {
-    local mode="$1" arch="$2" binary="${3:-}"
-    local modules_root="$SWIFT_BUILD_DIR/$mode/$arch"
-    local name role dependencies dependency file module_dir jobs pid
-    local archives=() game_pids=()
-    local game_count=0 game_jobs="$SWIFT_JOBS"
-    if [[ -n "$MODULE_IDS" ]]; then game_count=${#GAME_IDS[@]}; fi
-    local parallel_games=0
-    # Keep compilers serial if a split would leave any of them with one job.
-    if ((game_count > 1 && SWIFT_JOBS >= 2 * game_count)); then
-        parallel_games=1
-        game_jobs=$((SWIFT_JOBS / game_count))
-    fi
-
-    while IFS=$'\t' read -r name role dependencies; do
-        if [[ "$role" == "app" ]]; then
-            # Reap every game compiler before linking, including after a failure.
-            local failed=0
-            for pid in ${game_pids[@]+"${game_pids[@]}"}; do
-                wait "$pid" || failed=1
-            done
-            if ((failed)); then
-                echo "A game module failed Swift $mode for $arch." >&2
-                return 1
-            fi
-        fi
-        jobs="$SWIFT_JOBS"
-        if [[ "$role" == "game" ]]; then
-            jobs="$game_jobs"
-        fi
-        module_dir="$modules_root/$name"
-        mkdir -p "$module_dir"
-        local arguments=(
-            -parse-as-library
-            -target "${arch}-apple-macosx${MIN_MACOS}"
-            -sdk "$SDK"
-            -module-name "$name"
-            -package-name "$SWIFT_PACKAGE_NAME"
-            -j "$jobs"
-        )
-        if [[ "$DEVELOPMENT_WORKER" == 1 ]]; then
-            arguments+=(-D MGT_DEVELOPMENT_WORKER)
-        fi
-        # The optimized compiler also enforces the semantic frontend gate.
-        arguments+=(-strict-concurrency=targeted -warnings-as-errors)
-        local search_paths=()
-        IFS=',' read -r -a search_paths <<< "$dependencies"
-        for dependency in ${search_paths[@]+"${search_paths[@]}"}; do
-            arguments+=(-I "$modules_root/$dependency")
-        done
-        local sources=()
-        while IFS= read -r file; do sources+=("$file"); done < "$SWIFT_SOURCE_LISTS/$name.txt"
-        local command=()
-        if [[ "$role" == "app" && "$mode" == "typecheck" ]]; then
-            command=("$SWIFTC" -typecheck "${arguments[@]}" "${sources[@]}")
-        elif [[ "$role" == "app" ]]; then
-            command=("$SWIFTC" -O "${arguments[@]}"
-                -framework SwiftUI -framework AppKit -framework Carbon
-                "${sources[@]}" ${archives[@]+"${archives[@]}"} -o "$binary")
-        elif [[ "$mode" == "typecheck" ]]; then
-            command=("$SWIFTC" -emit-module -emit-module-path "$module_dir/$name.swiftmodule"
-                "${arguments[@]}" "${sources[@]}")
-        else
-            command=("$SWIFTC" -O -emit-module -emit-module-path "$module_dir/$name.swiftmodule"
-                -emit-library -static -o "$module_dir/lib$name.a"
-                "${arguments[@]}" "${sources[@]}")
-            # Load every object so runtime conformance lookup sees the whole module.
-            archives+=(-Xlinker -force_load -Xlinker "$module_dir/lib$name.a")
-        fi
-        # TrainerCore has finished by the time its independent games start.
-        if [[ "$role" == "game" && "$parallel_games" == 1 ]]; then
-            "${command[@]}" &
-            game_pids+=("$!")
-        else
-            "${command[@]}"
-        fi
-    done < "$SWIFT_MODULE_ORDER"
-}
-
-# The explicit direct builds retain their Swift compiler preflight.
-if [[ "$BUILD_MODE" == "typecheck" ]]; then
-    for arch in "${ARCHITECTURES[@]}"; do
-        compile_swift_modules typecheck "$arch"
-    done
-fi
-if [[ "$BUILD_MODE" == "typecheck" || "$BUILD_MODE" == "full" ]]; then
-    "$BUILD_TOOL" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC" --typecheck
+source "$ROOT/Tools/build_app_products.sh"
+build_app_products
+if [[ "$BUILD_MODE" == typecheck ]]; then
     record_build_timing "swift-typecheck"
-fi
-
-if [[ "$BUILD_MODE" == "typecheck" ]]; then
     printf 'Validated Swift product catalog and typechecked %s for %s (%s).\n' \
         "$APP_NAME" "$BUILD_SELECTION" "${ARCHITECTURES[*]}"
     exit 0
 fi
-
-mkdir -p "${CONTENTS}/MacOS" "${CONTENTS}/Resources"
-if [[ "$BUILD_MODE" == "swiftpm" ]]; then
-    "$BUILD_TOOL" build-swiftpm-products "$NORMALIZED_MANIFEST" "$CONTENTS"
-else
-    ARCH_BINARIES=()
-    for arch in "${ARCHITECTURES[@]}"; do
-        binary="$GENERATED_DIR/$EXECUTABLE.$arch"
-        compile_swift_modules optimized "$arch" "$binary"
-        ARCH_BINARIES+=("$binary")
-    done
-fi
-
 record_build_timing "swift-optimized-frontend"
 
 cp "$ROOT/Info.plist" "${CONTENTS}/Info.plist"
@@ -287,23 +154,6 @@ fi
     --source-root "$ROOT" --selection-manifest "$NORMALIZED_MANIFEST"
 
 record_build_timing "package-runtime"
-
-assemble_executable() {
-    local destination="$1"
-    shift
-    if [[ $# -eq 1 ]]; then
-        cp "$1" "$destination"
-    else
-        xcrun lipo -create "$@" -output "$destination"
-    fi
-    chmod 755 "$destination"
-}
-
-if [[ "$BUILD_MODE" == "full" ]]; then
-    assemble_executable "${CONTENTS}/MacOS/${EXECUTABLE}" "${ARCH_BINARIES[@]}"
-    "$BUILD_TOOL" build-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS" "$SWIFTC"
-fi
-record_build_timing "swift-optimized"
 
 # Stage the selected backend and module resources from the same runtime plan.
 "$BUILD_TOOL" stage-runtime "$NORMALIZED_MANIFEST" "$ROOT" "${CONTENTS}/Resources"

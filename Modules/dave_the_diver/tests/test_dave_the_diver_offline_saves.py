@@ -16,17 +16,16 @@ from macos_fixture_policy import launch_fixture
 
 with tempfile.TemporaryDirectory(prefix="dave-offline-") as scratch:
     folder = Path(scratch)
-    options = ["--package-path", str(ROOT), "--scratch-path", str(folder / "swiftpm"), "--manifest-cache", "none"]
+    options = ["--package-path", str(Path(__file__).with_name("SwiftPM")), "--scratch-path", str(folder / "swiftpm")]
     if sys.platform == "linux":
         # The native builder emits a directly selectable XCTest executable.
         # SwiftBuild instead emits its own test-runner front end on Linux.
         options.extend(["--build-system", "native"])
-    build_environment = dict(os.environ, MGT_SWIFTPM_MODULES=":test:dave_the_diver:offline-saves")
-    subprocess.run(["swift", "build", *options, "--build-tests"], env=build_environment, check=True)
+    subprocess.run(["swift", "build", *options, "--build-tests"], check=True)
     binaries = Path(subprocess.check_output(
-        ["swift", "build", *options, "--show-bin-path"], env=build_environment, text=True,
+        ["swift", "build", *options, "--show-bin-path"], text=True,
     ).strip())
-    aggregate = binaries / "MacGamingTrainerPackageTests.xctest"
+    aggregate = binaries / "DaveOfflineSaveFixturePackageTests.xctest"
     selector = "DaveOfflineSaveTests.DaveOfflineSaveTests/testSyntheticSnapshotLabelsAndRestore"
     if sys.platform == "darwin":
         # SwiftBuild emits a target bundle; the native builder emits the
