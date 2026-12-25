@@ -16,10 +16,7 @@ final class DeadCellsModel: TrainerHostModel {
     let equipment = DeadCellsEquipment()
     let runSelection = DeadCellsRunSelection()
 
-    private var launchRequest = DeadCellsLaunchRequest.idle
-    @ObservationIgnored private var launchRetry: Task<Void, Never>?
-    private var launching: Bool { launchRequest.isSending }
-    private var launchAwaitingApplication: Bool { launchRequest.isAwaitingApplication && !gameRunning }
+    private var launching: Bool { services.launch.isSending || services.launch.isPending && !gameRunning }
     private var detached = false
     private var recheckingPID: Int32?
     private var rejectedOwnerRecheck: TrainerTargetObservation?
@@ -83,14 +80,14 @@ final class DeadCellsModel: TrainerHostModel {
         case .refused: return .module(.init(key: "host.diagnostics.failed"))
         case nil: break
         }
-        if launching || launchAwaitingApplication { return .module(.init(key: "deadcells.status.launching")) }
+        if launching { return .module(.init(key: "deadcells.status.launching")) }
         if live?.phase == .waiting { return .module(.init(key: "deadcells.status.waiting")) }
         return .disconnected
     }
 
     var connectionDetailText: TrainerTextToken {
         if admission.requiresTargetRestart { return .init(key: "host.backend.admission.targetRestartRequired") }
-        if launching || launchAwaitingApplication || live?.phase == .waiting { return .init(key: "deadcells.status.waiting") }
+        if launching || live?.phase == .waiting { return .init(key: "deadcells.status.waiting") }
         if liveReady { return .init(key: "host.connected") }
         if disconnectCheck == .unknown { return .init(key: "host.backend.error.targetOutcomeUnknown") }
         if case .refused(let reason) = disconnectCheck { return reason }
@@ -113,14 +110,13 @@ final class DeadCellsModel: TrainerHostModel {
             return .unavailable(title: .init(key: "host.connectGame"), reason: connectionDetailText)
         }
         if liveReady {
-            return .action(title: .init(key: "host.disconnectGame"), enabled: unavailableReason(.liveDisable) == nil,
-                           perform: disconnectFromHost)
+            return .action(title: .init(key: "host.disconnectGame"), enabled: unavailableReason(.liveDisable) == nil)
         }
         if recheckingPID != nil {
             return .action(title: .init(key: "host.refreshStatus"), enabled: unavailableReason(.liveState) == nil,
                            perform: refreshFromHost)
         }
-        if launching || launchAwaitingApplication || live?.phase == .waiting {
+        if live?.phase == .waiting {
             return .action(title: statusTitle, enabled: false)
         }
         if gameRunning {
@@ -136,7 +132,7 @@ final class DeadCellsModel: TrainerHostModel {
     var backendActionUnavailableKey: String? {
         if !backendStatus.backendAvailable { return "host.backend.error.unavailable" }
         if !backendStatus.protocolCompatible { return "host.backend.error.protocolMismatch" }
-        if busy || launching || terminationTarget != nil { return "deadcells.status.backendBusy" }
+        if busy || services.launch.isSending || terminationTarget != nil { return "deadcells.status.backendBusy" }
         return nil
     }
 
@@ -177,12 +173,11 @@ final class DeadCellsModel: TrainerHostModel {
 
     isolated deinit {
         runProbe?.cancel()
-        launchRetry?.cancel()
         if let statusObserver { services.session.removeStatusObserver(statusObserver) }
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
-        guard hostActionsEnabled, !admission.requiresTargetRestart, !liveReady, !launching,
+        guard hostActionsEnabled, !admission.requiresTargetRestart, !liveReady, !services.launch.isSending,
               unavailableReason(.liveState) == nil else { return }
         if detached {
             guard reason == .manual, let pid = sessionPID else { return }
@@ -281,32 +276,13 @@ final class DeadCellsModel: TrainerHostModel {
         // An owned launch starts a process; it never writes to the old one.
         // Recheck a missing observation before asking the worker, which neither
         // launches nor connects to a game that already runs. Neither clears trust.
-        guard hostActionsEnabled, !gameRunning, !launchRequest.isAwaitingApplication,
-              unavailableReason(.liveLaunch) == nil else { return }
-        services.refreshTargetPresence()
-        guard !gameRunning, launchRequest.begin() else { return }
-        runtimeIssue = nil
-        send(.liveLaunch, operation: "host.launchGame", announceSuccess: false, completion: { [weak self] success in
-            guard let self else { return }
-            self.launchRequest.finish(success: success, applicationPresent: self.gameRunning)
-            if self.launchRequest.isAwaitingApplication {
-                self.launchRetry = Task { @MainActor [weak self] in
-                    // Allow a genuine retry if Steam accepted the open but no app appeared.
-                    do { try await Task.sleep(for: .seconds(10)) } catch { return }
-                    self?.stopWaitingForLaunch()
-                }
-            }
-            if success { self.equipment.loadOfficialItemDescriptionsIfMissing(using: self.backendSession) }
-        })
-    }
-
-    private func stopWaitingForLaunch(applicationObserved: Bool = false) {
-        launchRetry?.cancel()
-        launchRetry = nil
-        if applicationObserved {
-            launchRequest.observeApplication()
-        } else {
-            launchRequest.stopWaiting()
+        guard hostActionsEnabled, !gameRunning, unavailableReason(.liveLaunch) == nil else { return }
+        services.launchGame { completion in
+            runtimeIssue = nil
+            send(.liveLaunch, operation: "host.launchGame", announceSuccess: false, completion: { [weak self] success in
+                completion(success)
+                if success, let self { self.equipment.loadOfficialItemDescriptionsIfMissing(using: self.backendSession) }
+            })
         }
     }
 
@@ -543,7 +519,6 @@ final class DeadCellsModel: TrainerHostModel {
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         let previous = target
         target = observation
-        if observation.isRunning { stopWaitingForLaunch(applicationObserved: true) }
         management.clearDiagnostics()
         if !observation.isRunning || (observation.processIdentifier != nil && sessionPID != observation.processIdentifier) {
             clearLiveObservation()
@@ -557,7 +532,6 @@ final class DeadCellsModel: TrainerHostModel {
     func backendWillRestart() { clearLiveObservation(retiringWorker: true) }
 
     func backendDidStop() {
-        launchRequest.requestInterrupted()
         clearLiveObservation(retiringWorker: true)
         management.clearDiagnostics()
         settings.retireWorker()

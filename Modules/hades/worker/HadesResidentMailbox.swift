@@ -101,9 +101,11 @@ final class HadesResidentMailbox: HadesDirectMailbox {
             reply = try lease.execute(source, timeout: Double(seconds) + Double(fraction) / 1e18) { status, diagnostic in
                 // The native consumer proves that generation loss and stack
                 // exhaustion precede evaluation. Core must still ACK the ticket.
-                switch status {
-                case -1000: return .refusal(HadesColdConnect.NotStarted(id: id, failure: notReady, generationChanged: true))
-                case -1001: return .refusal(HadesColdConnect.NotStarted(id: id, failure: notReady))
+                switch Int(status) {
+                case MGT_LUA_GENERATION_CHANGED:
+                    return .refusal(HadesColdConnect.NotStarted(id: id, failure: notReady, generationChanged: true))
+                case MGT_LUA_STACK_UNAVAILABLE:
+                    return .refusal(HadesColdConnect.NotStarted(id: id, failure: notReady))
                 default: return .unknown(diagnostic)
                 }
             }

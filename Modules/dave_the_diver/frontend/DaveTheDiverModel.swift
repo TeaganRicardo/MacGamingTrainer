@@ -48,13 +48,13 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
     private var restartRequired = false
     private var directState = "absent"
+    private var targetIssue: TrainerTextToken?
     @ObservationIgnored private var terminationTarget: TrainerTargetObservation?
 
     var confirmSetup: DaveTheDiverCommand?
     private var preparation = "missing"
     private var canLaunch = false
-    private var launching = false
-    @ObservationIgnored private var launchTimeout: Task<Void, Never>?
+    private var launching: Bool { services.launch.isPending }
     @ObservationIgnored private var startupProbe: Task<Void, Never>?
 
     var connectionMode: TrainerHostConnectionMode {
@@ -68,7 +68,6 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
-        if launching { return .action(title: .init(key: "daveTheDiver.status.launching"), enabled: false) }
         guard gameRunning, !liveAvailable else { return nil }
         return .unavailable(title: .init(key: "host.connectGame"), reason: connectionDetailText)
     }
@@ -79,6 +78,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         if restartRequired { return .init(key: "host.status.restartRequired") }
         if connected { return .init(key: "host.connected") }
         if liveAvailable { return .init(key: "daveTheDiver.status.ready") }
+        if let targetIssue { return targetIssue }
         if !gameRunning {
             switch preparation {
             case "stock", "prepared": return .init(key: "daveTheDiver.status.launchable")
@@ -141,7 +141,6 @@ final class DaveTheDiverModel: TrainerHostModel {
     isolated deinit {
         sceneProbe?.cancel()
         startupProbe?.cancel()
-        launchTimeout?.cancel()
         if let statusObserver { services.session.removeStatusObserver(statusObserver) }
     }
 
@@ -150,6 +149,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         connected = false
         liveAvailable = false
         directState = "absent"
+        targetIssue = nil
         available = []
         active = []
         values.removeAll()
@@ -170,7 +170,7 @@ final class DaveTheDiverModel: TrainerHostModel {
     func setupReason(_ command: DaveTheDiverCommand) -> TrainerTextToken? {
         if let issue = unavailableReason(command) { return issue }
         if gameRunning || launching { return .init(key: "daveTheDiver.status.quitFirst") }
-        if preparation == "newer" { return .init(key: "daveTheDiver.error.newerBackupRecord") }
+        if preparation == "newer" { return .init(key: "host.preparation.error.newerRecord") }
         if preparation == "repair" || preparation == (command == .prepare ? "stock" : "prepared") { return nil }
         return connectionDetailText
     }
@@ -184,18 +184,11 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     private func launchGame() {
-        guard !gameRunning, !launching, canLaunch, unavailableReason(.launch) == nil else { return }
-        launching = true
-        services.session.send(DaveTheDiverCommand.launch, connected: false, operation: "host.launchGame",
-                              announceSuccess: false, completion: { [weak self] success in
-            guard let self, launching else { return }
-            guard success && !gameRunning else { launching = false; return }
-            launchTimeout = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
-                self?.launching = false
-                self?.services.refreshTargetPresence()
-            }
-        })
+        guard !gameRunning, canLaunch, unavailableReason(.launch) == nil else { return }
+        services.launchGame { completion in
+            services.session.send(DaveTheDiverCommand.launch, connected: false, operation: "host.launchGame",
+                                  announceSuccess: false, completion: completion)
+        }
     }
 
     // Steam can announce the process before Unity loads its plug-ins.
@@ -281,9 +274,6 @@ final class DaveTheDiverModel: TrainerHostModel {
     private func stopWaiting() {
         startupProbe?.cancel()
         startupProbe = nil
-        launchTimeout?.cancel()
-        launchTimeout = nil
-        launching = false
     }
 
     func backendDidStop() {
@@ -333,10 +323,14 @@ final class DaveTheDiverModel: TrainerHostModel {
         return unavailableReason(.setFeature)
     }
 
+    var lockReason: TrainerTextToken? {
+        settingsAvailable ? unavailableReason(.setLock) : .init(key: "daveTheDiver.status.settings")
+    }
+
     var disableAllReason: TrainerTextToken? { unavailableReason(.disableAll) }
 
     func toggleLock(_ key: DaveValue) {
-        guard connected, let scene, scene.ready, valueReason(key) == nil, unavailableReason(.setLock) == nil else { return }
+        guard connected, let scene, scene.ready, valueReason(key) == nil, lockReason == nil else { return }
         send(.setLock, operation: key.definition.label.rawKey,
              params: ["field": key.rawValue, "locked": !locked.contains(key), "generation": scene.generation])
     }
@@ -593,11 +587,15 @@ final class DaveTheDiverModel: TrainerHostModel {
             let launchable = !gameRunning && payload["canLaunch"] as? Bool == true
             if restartRequired != restart { restartRequired = restart }
             if directState != state { directState = state }
+            let target = (payload["targetIssue"] as? [String: Any]).flatMap { issue in
+                (issue["key"] as? String).map { TrainerTextToken(key: $0, arguments: issue["arguments"] as? [String] ?? []) }
+            }
+            if targetIssue != target { targetIssue = target }
             if let setup = payload["preparation"] as? String, preparation != setup { preparation = setup }
             if canLaunch != launchable { canLaunch = launchable }
             if liveAvailable != present { liveAvailable = present }
             if !present && gameRunning && directState == "verified" && preparation == "prepared" { observeStartup() }
-            if present && (launching || startupProbe != nil || launchTimeout != nil) { stopWaiting() }
+            if present && startupProbe != nil { stopWaiting() }
             if connected != (present && attached) { connected = present && attached }
             let nextScene = connected ? DaveScene(payload) : nil
             let changed = scene != nextScene

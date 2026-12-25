@@ -54,7 +54,8 @@ extension HadesPresence.Observation {
         // LLDB and its Python binding belong to the legacy worker, not this route.
         add("rosetta", unavailable, ok: nil)
         if ambiguous {
-            add("process", "hades.error.ambiguousTarget", ok: false, labels: display)
+            let failure = BackendTargetError.ambiguous.workerFailure
+            add("process", failure.presentation, ok: false, labels: display, arguments: failure.presentationArguments)
         } else if let lifetime, let executable {
             add("process", "hades.diagnostics.detail.processRunning", ok: true,
                 labels: display, arguments: [String(lifetime.pid), executable.path])

@@ -15,7 +15,7 @@ from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 
 
-def check_worker_session(root, launcher, invoke, steam_id):
+def check_worker_session(root, launcher, invoke):
     def files(checkout, directory):
         for path in runtime_source_files(checkout, directory):
             yield Path(__file__).with_name("WorkerSession.swift") if path.name == "HadesWorkerRuntime.swift" else path
@@ -39,7 +39,8 @@ def check_worker_session(root, launcher, invoke, steam_id):
     batch[9]["params"] = {"feature": "invincibility", "value": True}
     result = invoke(home, launcher, batch, worker=worker)
     rows = result["replies"]
-    assert not rows[0]["result"]["connected"]
+    # The game runs already, so Steam is not asked to open it.
+    assert rows[0]["error"]["code"] == "game_running", rows[0]
     assert rows[1] == rows[2] and rows[1]["result"]["status"] == "waiting" and not rows[1]["result"]["heroReady"]
     for seq, index in enumerate([1, 3, 4, 6, 8], start=1):
         assert rows[index]["targetScope"] == {"kind": "process", "pid": result["pid"]}
@@ -55,8 +56,8 @@ def check_worker_session(root, launcher, invoke, steam_id):
     receipt = json.loads((data / "runtime-request.json").read_bytes())
     assert receipt["outcome"] == "confirmed" and receipt["receipt"]["heroId"] == "hero-6"
     assert (home / "trace").read_text().splitlines() == [
-        f"steam://run/{steam_id}", "ping", "bootstrap", "ping", "configure", "ack",
-        "status", "ack", "status", "ack", "status", "ack", "close", "ping", "status", "ack", "status", "close",
+        "ping", "bootstrap", "ping", "configure", "ack",
+        "status", "ack", "status", "ack", "status", "ack", "disable_all", "disable-ack", "close", "ping", "status", "ack", "status", "close",
     ]
     print("Hades worker session: cold, duplicate, passive, fresh status, warm reuse, lost ACK and non-replay")
 
@@ -125,7 +126,7 @@ def check_worker_session(root, launcher, invoke, steam_id):
     files = other / "Library/Application Support/MacGamingTrainer/hades"
     assert json.loads((files / "preferences.json").read_bytes())["features"]["gameSpeed"] == 2.5
     assert json.loads((files / "runtime-request.json").read_bytes())["outcome"] == "confirmed"
-    assert (other / "trace").read_text().splitlines() == (home / "trace").read_text().splitlines()[1:]
+    assert (other / "trace").read_text().splitlines() == (home / "trace").read_text().splitlines()
 
     # Ownership reacquisition must drop the previous ready Hero, whether or
     # not another writer has left a same-process marker in the meantime.
@@ -186,7 +187,7 @@ def check_worker_session(root, launcher, invoke, steam_id):
     assert rows[3]["result"]["status"] == "restart_required" and rows[3]["result"]["recovery"]["outcome"] == "unknown"
     assert marker.read_bytes() == marker.with_suffix(".json.next").read_bytes()
     assert (other / "trace").read_text().splitlines() == [
-        "ping", "bootstrap", "ping", "configure", "ack", "close", "ping", "status", "ack", "close",
+        "ping", "bootstrap", "ping", "configure", "ack", "disable_all", "disable-ack", "close", "ping", "status", "ack", "close",
     ]
 
     # A command that never queried the clock keeps the last trusted sample.
@@ -266,6 +267,39 @@ def check_worker_session(root, launcher, invoke, steam_id):
         assert (other / "trace").read_text().splitlines() == [
             "ping", "status", "ack", "sample", "speed:2.5", "status", "ack", "sample", "close",
         ]
+
+    # Explicit Disconnect disables resident settings, preserves the exact
+    # durable bytes, and fences wrong/lost receipts without a speed follow-up.
+    for mode, error in (("clean", None), ("lost", "outcome_unknown"),
+                        ("wrong-id", "outcome_unknown"), ("lost-ack", "restart_required")):
+        other = root / ("disconnect-" + mode)
+        other.mkdir()
+        (other / "received").touch()
+        commands = [
+            dict(id="intent", command="set_feature", params={"feature": "invincibility", "value": True}),
+            dict(id="speed", command="set_feature", params={"feature": "gameSpeed", "value": 2.5}),
+            dict(id="join", command="connect"), dict(id="leave", command="disconnect"),
+            dict(id="detached", command="status"), dict(id="return", command="connect"),
+        ]
+        rows = invoke(other, launcher, commands, worker=worker)["replies"]
+        assert all(row["ok"] for row in rows[:3]), rows
+        assert rows[2]["result"]["features"]["invincibility"] is True, rows[2]
+        stored = other / "Library/Application Support/MacGamingTrainer/hades/preferences.json"
+        assert stored.read_bytes() == (other / "before-disconnect.json").read_bytes()
+        assert json.loads(stored.read_bytes())["features"]["invincibility"] is True
+        events = (other / "trace").read_text().splitlines()
+        assert events.count("disable_all") == 1, events
+        reset = events.index("disable_all")
+        assert not rows[4]["result"]["connected"], rows[4]
+        if error:
+            assert rows[3]["error"]["code"] == error and not rows[5]["ok"], rows
+            assert events[reset + 1:] == ["close"], events
+        else:
+            assert rows[3]["ok"] and rows[5]["ok"], rows
+            assert rows[5]["result"]["features"]["invincibility"] is True
+            assert rows[5]["result"]["features"]["gameSpeed"]["actual"] == 2.5
+            assert events[reset + 1:reset + 4] == ["disable-ack", "speed:1.0", "close"], events
+    print("Hades explicit disconnect: desired bytes, reapply, lost/wrong receipt and lost ACK checked")
 
     launch_fixture(
         [sys.executable, "-I", "-S", str(Path(__file__).with_name("hades_clock_exit.py").resolve()),

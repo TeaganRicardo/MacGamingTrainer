@@ -43,13 +43,16 @@ def check_clock_exit(host, launcher, worker, module):
     for i in (1, 2, 4, 5):
         assert rows[i]["result"]["features"]["gameSpeed"] == observed
     assert not rows[3]["result"]["connected"]
-    assert (home / "trace").read_text().splitlines() == 2 * (restore + ["status", "ack", "sample"] + reset)
+    assert (home / "trace").read_text().splitlines() == (
+        restore + ["status", "ack", "sample", "disable_all", "disable-ack"] + reset
+        + restore + ["status", "ack", "sample"] + reset
+    )
 
     home = prepare("failed")
     rows = invoke(home, launcher, [seed, connect, disconnect, status])
     assert rows[2]["error"]["code"] == "time_warp_verify_failed", rows[2]
     assert not rows[3]["result"]["connected"]
-    assert (home / "trace").read_text().splitlines() == restore + ["reset-refused", "close"]
+    assert (home / "trace").read_text().splitlines() == restore + ["disable_all", "disable-ack", "reset-refused", "close"]
 
     # A stopped target cannot supply a reading or receive another reset.
     (home / "trace").unlink()

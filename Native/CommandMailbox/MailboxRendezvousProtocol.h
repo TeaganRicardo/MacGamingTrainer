@@ -2,11 +2,19 @@
 #ifndef MGT_MAILBOX_RENDEZVOUS_PROTOCOL_H
 #define MGT_MAILBOX_RENDEZVOUS_PROTOCOL_H
 #include "MailboxProtocol.h"
+#include <stdio.h>
 
 #define MGT_RDV_MAGIC UINT32_C(0x4d475452)
 #define MGT_RDV_VERSION UINT32_C(1)
 #define MGT_RDV_MAX_DIAG 1024u
 #define MGT_RDV_MAX_PAYLOAD 24u
+
+/* The listener's socket name in the private temporary directory. The library
+ * and the worker derive the same one for a game's tag and process. */
+static inline int mgtRdvSocketName(char *output, size_t capacity, const char *tag, int32_t pid) {
+    int length = snprintf(output, capacity, "mgt-r-%s-%d.sock", tag, pid);
+    return length > 0 && (size_t)length < capacity;
+}
 
 enum {
     MGT_RDV_PING = 1u,

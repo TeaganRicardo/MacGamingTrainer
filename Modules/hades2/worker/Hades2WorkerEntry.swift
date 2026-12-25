@@ -1,7 +1,7 @@
 import Foundation
 
 // Production entry point wiring Direct session acquisition, executable
-// preparation/restore/launch, detached scans, profiles, and Save Editor (#1500).
+// preparation/restore, launch, detached scans, profiles, and Save Editor (#1500).
 // The replay build supplies a recorded reader instead of this initializer.
 extension Hades2Worker {
     convenience init(dataDirectory: URL) throws {
@@ -36,7 +36,8 @@ extension Hades2Worker {
             saves: (saves, codec),
             profiles: profiles,
             provider: provider,
-            preparation: preparation
+            preparation: preparation,
+            steamLaunch: WorkerSteamLaunch(manifest: manifest, probe: probe)
         )
     }
 }

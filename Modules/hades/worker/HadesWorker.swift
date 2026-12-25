@@ -72,13 +72,12 @@ final class HadesWorker: WorkerAdapter {
         switch action {
         case .catalog: return WorkerReply(try catalog.reply(params))
         case .launch:
-            guard let url = presence.launchURL else { throw BackendTargetError.invalidManifest }
-            try HadesWorkerRuntime.launch(url)
+            try presence.steamLaunch.open()
             return try observe(.status)
         case .disconnect, .reloadPreferences:
             // Host ownership reacquisition reloads detached intent. Never
             // carry a previous owner's lease or ready Hero across this boundary.
-            try disconnect()
+            try disconnect(disableEffects: action == .disconnect)
             if action == .reloadPreferences { reload() }
             return try observe(.status)
         case .connect, .status, .diagnostics, .observeStatus:
@@ -161,10 +160,11 @@ final class HadesWorker: WorkerAdapter {
         } catch { throw WorkerFailure("profile_read_failed", "hades.error.profileReadFailed") }
     }
 
-    private func disconnect() throws {
+    private func disconnect(disableEffects: Bool = false) throws {
         let lease = session
         session = nil
-        try lease?.close()
+        if disableEffects { try lease?.disconnect() }
+        else { try lease?.close() }
     }
 
     private func observe(_ action: SelectedWorkerCommand, diagnostics: Bool = false) throws -> WorkerReply {
@@ -224,7 +224,7 @@ final class HadesWorker: WorkerAdapter {
     }
 
     private func admit(_ current: HadesPresence.Observation) throws -> BackendTarget {
-        if current.ambiguous { throw WorkerFailure("ambiguous_target", "hades.error.ambiguousTarget") }
+        if current.ambiguous { throw BackendTargetError.ambiguous.workerFailure }
         guard let owner = current.lifetime else {
             throw WorkerFailure("game_not_running", "hades.error.notRunning")
         }

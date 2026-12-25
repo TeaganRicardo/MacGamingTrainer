@@ -309,16 +309,23 @@ func verifyCheatCatalog(searchIDs: [String]) {
             waitFor("release new diver") { model.active.isEmpty && model.hostActionsEnabled }
             model.setValue(.gameSpeed, 0.5)
             waitFor("before disconnect") { model.values[.gameSpeed] == 0.5 && model.hostActionsEnabled }
+            model.toggleLock(.gold)
+            waitFor("lock gold before disconnect") { model.locked == [.gold] && model.hostActionsEnabled }
+            model.setValue(.gold, 333)
+            waitFor("edit locked gold before disconnect") { model.values[.gold] == 333 && model.hostActionsEnabled }
             context.performConnectionAction()
-            waitFor("disconnect") { !model.connected && model.active.isEmpty && model.hostActionsEnabled }
+            waitFor("disconnect") { !model.connected && model.active.isEmpty && model.locked.isEmpty && model.hostActionsEnabled }
             precondition(step(0) == 200110)
+            _ = step(25)
+            precondition(step(20) == 321)
             model.refreshFromHost()
             waitFor("manual disconnect sticks") { !model.connected && model.hostActionsEnabled }
             context.performConnectionAction()
             waitFor("manual reconnect") { model.connected && model.hostActionsEnabled }
             precondition(model.active == ["gameSpeed"] && model.values[.gameSpeed] == 0.5)
+            precondition(model.locked == [.gold] && model.values[.gold] == 333)
             model.disableAll()
-            waitFor("release restored speed") { model.active.isEmpty && model.hostActionsEnabled }
+            waitFor("release restored speed and lock") { model.active.isEmpty && model.locked.isEmpty && model.hostActionsEnabled }
             // A game that is loading starts nothing before the worker's deadline.
             // Neither a read nor an edit may then end the connection or block writes.
             waitFor("items before loading") { model.itemCount(ore) == 0 && model.hostActionsEnabled }
@@ -478,7 +485,7 @@ func verifyCheatCatalog(searchIDs: [String]) {
                                    "preparation": "newer", "canLaunch": true])
         let newerBackupSearch = context.resolvedWorkbenchSearch(localization: localization)!
         for command in [DaveTheDiverCommand.prepare, .restore] {
-            guard let reason = model.setupReason(command), reason.key == "daveTheDiver.error.newerBackupRecord",
+            guard let reason = model.setupReason(command), reason.key == "host.preparation.error.newerRecord",
                   let destination = newerBackupSearch.search("", localization).first(where: {
                       $0.id == "daveTheDiver.manage." + command.rawValue
                   }) else { preconditionFailure("Missing newer backup management refusal") }

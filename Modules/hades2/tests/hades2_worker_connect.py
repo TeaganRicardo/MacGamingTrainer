@@ -162,8 +162,12 @@ def check_connect(root, run, directory):
         dict(id="invalid", command="connect", params=dict(probeRuntime=0)), defer, defer, observe,
         blocked, catalog, dict(connect, id="busy"), status, status, disconnect, disconnect,
         dict(status, id="offline"), connect,
-    ], [owner, first, ack, ["status:0", json.dumps(fresh)], ack],
-        [*lease, "observe", "status:0", "ack", "close", *acknowledged, "close"], reset=True)
+    ], [owner, first, ack,
+        ["mutate:disable_all:first:1", json.dumps(dict(row, __trainerObservation=dict(generation="first", revision=2, retained=[]),
+                                                     actionOutcome="completed", applied=True,
+                                                     lastAction=dict(command="disable_all", outcome="completed")))], ack,
+        ["status:0", json.dumps(fresh)], ack],
+        [*lease, "observe", "status:0", "ack", "mutate:disable_all:first:1", "ack", "close", *acknowledged, "close"], reset=True)
     invalid, waiting, repeated, passive, write, empty, busy, ready, same, detached, again, offline, warm = replies
     assert invalid["error"]["code"] == busy["error"]["code"] == "invalid_request"
     assert waiting == repeated and ready == same and detached == again
@@ -180,6 +184,35 @@ def check_connect(root, run, directory):
     assert released["catalogGeneration"] is None and not released["capabilities"]["setFeature"]
     assert warm["result"]["health"] == 66 and warm["result"]["catalogGeneration"] == "second"
     assert not journal.exists()
+
+    # Disconnect itself is a journaled mutation. A refused/missing/malformed
+    # reset or lost ACK closes without a speed write or reconnect replay.
+    cleared = dict(row, __trainerObservation=dict(generation="first", revision=2, retained=[]),
+                   actionOutcome="completed", applied=True,
+                   lastAction=dict(command="disable_all", outcome="completed"))
+    for fault, reset_reply, acknowledgement, code, outcome in (
+        ("refused", "refusal", [], "waiting", None),
+        ("lost", "lost", [], "outcome_unknown", "unknown"),
+        ("malformed", "{}", [], "outcome_unknown", "unknown"),
+        ("lost-ack", json.dumps(cleared), [["ack", "lost reset ACK"]], "restart_required", "confirmed"),
+    ):
+        events = [*acknowledged, "mutate:disable_all:first:1", *(["ack"] if acknowledgement else []), "close"]
+        joined, failed, duplicate, reset_blocked = journey("ready", [
+            connect, disconnect, disconnect, dict(connect, id="retry"),
+        ], [first, ack, ["mutate:disable_all:first:1", reset_reply], *acknowledgement], events)
+        assert joined["ok"] and failed == duplicate, (fault, joined, failed, duplicate)
+        assert failed["error"]["code"] == code and not reset_blocked["ok"], (fault, failed, reset_blocked)
+        state = failed["state"]
+        assert not state["connected"] and state["status"] == "restart_required", (fault, state)
+        assert state["hasCurrentRuntimeObservations"] is False and state["catalogGeneration"] is None
+        assert not any(state["activeFeatures"].values()), (fault, state)
+        if outcome is None:
+            assert state["recovery"] is None and not journal.exists(), (fault, state)
+        else:
+            assert state["recovery"]["outcome"] == outcome, (fault, state)
+            record, = json.loads(journal.read_bytes())["requests"]
+            assert record["method"] == "disable_all" and record["outcome"] == outcome, (fault, record)
+    print("Hades II explicit disconnect: reset receipt, refusal, unknown fence and lost ACK checked")
 
     # A warm status refused before dispatch has no receipt, even when the
     # previous snapshot did. Reacquire explicitly; never reuse its generation.

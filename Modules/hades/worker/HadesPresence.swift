@@ -48,10 +48,7 @@ struct HadesPresence {
     private let home: URL
     private let probe: BackendTargetProbe
     private let appID: String
-    var launchURL: URL? {
-        guard !appID.isEmpty, appID.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
-        return URL(string: "steam://run/" + appID)
-    }
+    let steamLaunch: WorkerSteamLaunch
     private let executableName: String
     let supportedBuild: [String: Any]
     private let supportedVersion: String
@@ -68,6 +65,7 @@ struct HadesPresence {
         self.home = home
         probe = try BackendTargetProbe(targetApplication: target)
         appID = id
+        steamLaunch = WorkerSteamLaunch(manifest: fields, probe: probe)
         executableName = name
         supportedBuild = build
         supportedVersion = version

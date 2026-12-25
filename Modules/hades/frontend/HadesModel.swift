@@ -86,7 +86,7 @@ final class HadesModel: TrainerHostModel {
         settingPause.update(settingsOnly: settingsOnly, blocked: blocksFollowingAction || pendingBlockingRequests > 0)
     }
 
-    var launchActionFromHost: (@MainActor () -> Void)? { { [weak self] in self?.send(.launch, operation: "host.launchGame") } }
+    var launchActionFromHost: (@MainActor () -> Void)? { { [weak self] in self?.launchGame() } }
 
     init(
         services: TrainerModuleServices,
@@ -509,6 +509,10 @@ final class HadesModel: TrainerHostModel {
             }
             completion?(ok)
         })
+    }
+
+    private func launchGame() {
+        services.launchGame { send(.launch, operation: "host.launchGame", completion: $0) }
     }
 
     private func receiveStatus(_ status: TrainerBackendStatus, previous: TrainerBackendStatus) {

@@ -11,8 +11,6 @@ enum HadesWorkerRuntime {
         trace.append(event)
         try Data(trace.joined(separator: "\n").utf8).write(to: home.appendingPathComponent("trace"))
     }
-
-    static func launch(_ url: URL) throws { try record(url.absoluteString) }
 }
 
 private final class OwnedMailbox: HadesDirectMailbox {
@@ -21,6 +19,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
     let home = HadesWorkerRuntime.home
     private var clockScenario: Bool { home.lastPathComponent == "clock-readback" }
     private var clockExit: Bool { home.lastPathComponent.hasPrefix("clock-exit-") }
+    private var disconnectScenario: Bool { home.lastPathComponent.hasPrefix("disconnect-") }
     private lazy var speed = home.lastPathComponent == "clock-exit-refused" ? 2.5 : 1.0
     private var invincible = false
 
@@ -47,6 +46,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
     func configure(_ id: String, features: HadesPreferences.Fields,
                    deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
         precondition(features["gameSpeed"] == nil && features["fullHealth"] != nil)
+        if disconnectScenario { invincible = features["invincibility"] as? Bool == true }
         return try receive(id, "configure", deadline)
     }
 
@@ -66,7 +66,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
         if seq > 1 {
             result["features"] = ["moneyNoDecrease": true, "gameSpeed": 9] as [String: Any]
         }
-        if clockScenario || clockExit {
+        if clockScenario || clockExit || disconnectScenario {
             var features = HadesPreferences.residentFeatures(HadesPreferences.defaults)
             features["invincibility"] = invincible
             result = ["scene": "house", "heroReady": true, "heroId": "hero", "status": "ready",
@@ -112,21 +112,21 @@ private final class OwnedMailbox: HadesDirectMailbox {
                 let data = try JSONSerialization.data(withJSONObject: replacement, options: [.sortedKeys])
                 try data.write(to: path.appendingPathExtension("next"))
                 try data.write(to: path, options: .atomic)
-            } else if seq == 2 && (!self.clockExit || self.home.lastPathComponent.hasPrefix("clock-exit-replaced-")) {
+            } else if seq == 2 && !self.disconnectScenario && (!self.clockExit || self.home.lastPathComponent.hasPrefix("clock-exit-replaced-")) {
                 // The Host may install this same-owner marker after this ACK.
                 let unknown: [String: Any] = ["pid": self.owner.pid, "identity": self.owner.identity as Any, "method": "set_value"]
                 let replacement = self.home.lastPathComponent == "clock-exit-replaced-confirmed" ? record : unknown
                 try JSONSerialization.data(withJSONObject: replacement).write(to: path.appendingPathExtension("next"))
             }
-            if seq == 6 && !self.clockScenario && !self.clockExit { throw POSIXError(.ETIMEDOUT) }
+            if seq == 6 && !self.clockScenario && !self.clockExit && !self.disconnectScenario { throw POSIXError(.ETIMEDOUT) }
             try HadesWorkerRuntime.record("ack")
         }
     }
 
     func currentSpeed(journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double? {
-        guard clockScenario || clockExit else { return nil }
+        guard clockScenario || clockExit || disconnectScenario else { return nil }
         try HadesWorkerRuntime.record("sample")
-        if clockExit { return speed }
+        if clockExit || disconnectScenario { return speed }
         switch HadesWorkerRuntime.trace.filter({ $0 == "sample" }).count {
         case 3, 4: throw WorkerFailure("time_warp_verify_failed", "host.timeWarp.error.verifyFailed")
         case 6, 8: return nil
@@ -136,6 +136,35 @@ private final class OwnedMailbox: HadesDirectMailbox {
 
     func send(_ id: String, method: String, values: [String: Any],
               deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+        if method == "disable_all" {
+            try HadesWorkerRuntime.record(method)
+            let path = home.appendingPathComponent("Library/Application Support/MacGamingTrainer/hades/runtime-request.json")
+            let preferences = path.deletingLastPathComponent().appendingPathComponent("preferences.json")
+            if disconnectScenario {
+                try Data(contentsOf: preferences).write(to: home.appendingPathComponent("before-disconnect.json"))
+                if home.lastPathComponent == "disconnect-lost" { throw POSIXError(.ETIMEDOUT) }
+            }
+            invincible = false
+            let result: [String: Any] = [
+                "scene": "loading", "heroReady": false, "heroId": "", "status": "waiting",
+                "features": HadesPreferences.residentFeatures(HadesPreferences.defaults),
+                "boonRarityTarget": "Heroic", "boonForceLegendary": false, "boonForceDuo": false,
+                "healthLocked": false, "moneyLocked": false, "rerollsLocked": false,
+                "resourceLocks": [String: Int](),
+            ]
+            let receiptID = home.lastPathComponent == "disconnect-wrong-id" ? "other" : id
+            let row: [String: Any] = ["__mgtReceipt": ["id": receiptID, "method": method], "result": result]
+            return .init(bytes: try JSONSerialization.data(withJSONObject: row), sequence: 100) {
+                let record = try BackendFiles.json(Data(contentsOf: path))
+                precondition(record["outcome"] as? String == "confirmed")
+                if self.home.lastPathComponent == "disconnect-lost-ack" { throw POSIXError(.ETIMEDOUT) }
+                try HadesWorkerRuntime.record("disable-ack")
+            }
+        }
+        if disconnectScenario, method == "configure", let features = values["features"] as? [String: Any] {
+            invincible = features["invincibility"] as? Bool == true
+            return try receive(id, method, deadline)
+        }
         if clockExit, method == "spawn_reward" {
             return try receive(id, method, deadline)
         }
@@ -151,6 +180,11 @@ private final class OwnedMailbox: HadesDirectMailbox {
     }
 
     func setSpeed(_ value: Double, journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double {
+        if disconnectScenario {
+            speed = value
+            try HadesWorkerRuntime.record("speed:\(value)")
+            return value
+        }
         if clockExit {
             if value != 1 && home.lastPathComponent == "clock-exit-refused" {
                 try HadesWorkerRuntime.record("claim-refused")
