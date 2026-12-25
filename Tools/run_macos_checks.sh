@@ -47,14 +47,6 @@ trap 'exit 143' TERM
 export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
 mkdir -p "$HOME" || exit 2
 
-receipt_checkout=
-receipt_destination="${MGT_TEST_RECEIPT_DIR:-}"
-unset MGT_TEST_RECEIPT_DIR
-if [ -n "$receipt_destination" ]; then
-  source Tools/ci_test_receipt.sh
-  receipt_begin
-fi
-
 # Build the test list for the active scope, then optionally shard it.
 if [ "$scope" = "all" ]; then
   tests="$(bash Tools/test_platform.sh macos --scope all)" && [ -n "$tests" ] || { echo "ERROR: no macOS tests found or discovery failed" >&2; exit 2; }
@@ -64,9 +56,6 @@ fi
 if ! numeric_contracts="$(bash Tools/test_platform.sh macos --scope "$scope" --native-numeric-coverage)"; then
   echo "ERROR: required native numeric test discovery failed for scope '$scope'" >&2
   exit 2
-fi
-if [ -n "$receipt_checkout" ]; then
-  printf '%s' "$numeric_contracts" > "$LANE_TMP/numeric-contracts" || receipt_checkout=
 fi
 printf '%s\n' "$tests" > "$LANE_TMP/full-tests"
 if [ -n "$shard" ] && [ "$shard" != "1/1" ]; then
@@ -82,7 +71,6 @@ native_contract() {
 run() {
   local started=$SECONDS journey completion contract
   local -a command=("${@:2}")
-  if [ -n "$receipt_checkout" ]; then command=(receipt_capture "$1" "${command[@]}"); fi
   echo "==> $1"
   if ! contract="$(native_contract "$1")"; then
     echo "ERROR: cannot read required native numeric coverage for $1" >&2
@@ -130,7 +118,6 @@ offline_eligible() {
 run_list() {
   local list="$1" results="$2" slot="$3" test work status
   while IFS= read -r test; do
-    if [ -n "$receipt_checkout" ]; then receipt_started "$test" "$LANE_TMP/$slot-started"; fi
     if [ "$slot" = offline ]; then
       if (
         work="$(mktemp -d "$LANE_TMP/offline.XXXXXX")" || exit 2
@@ -150,9 +137,6 @@ run_list() {
 : > "$LANE_TMP/foreground-results"
 : > "$LANE_TMP/offline-results"
 : > "$LANE_TMP/scheduled-tests"
-if [ -n "$receipt_checkout" ]; then
-  : > "$LANE_TMP/foreground-started" && : > "$LANE_TMP/offline-started" || receipt_checkout=
-fi
 if [ -n "$tests" ]; then
   while IFS= read -r test; do
     printf '%s\n' "$test" >> "$LANE_TMP/scheduled-tests" || exit 2
@@ -201,8 +185,3 @@ if [ "$failed_count" -ne 0 ]; then
   exit 1
 fi
 echo "macos_checks_ok"
-if [ -n "$receipt_checkout" ]; then
-  if cat "$LANE_TMP/foreground-started" "$LANE_TMP/offline-started" > "$LANE_TMP/receipt-started"; then
-    receipt_finish macos "$shard_label"
-  fi
-fi

@@ -671,23 +671,6 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
 
 def _watchdog_record(line: str) -> None:
     print(line, flush=True)
-    path = os.environ.get("MGT_TEST_WATCHDOG_RECEIPT")
-    if not path or sys.stdout is not sys.__stdout__:
-        return
-    try:
-        # Ignore Python-level redirected watchdog unit-test transcripts. A
-        # parent process may still capture this subprocess's standard output.
-        # No test inputs or child output enter the receipt. An absent capture
-        # never changes the watchdog or test outcome.
-        with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND), "a", encoding="utf-8") as witness:
-            if os.fstat(witness.fileno()).st_size + len(line.encode("utf-8")) + 1 > 256 * 1024:
-                raise OSError("watchdog evidence exceeds its bound")
-            witness.write(line + "\n")
-    except OSError:
-        try:
-            Path(path).unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def launch_fixture(argv: Sequence[str | FixtureWorker], *, journey: str,
