@@ -277,8 +277,11 @@ final class FixtureContracts: XCTestCase {
             XCTAssertTrue(counted == [["ingredients": ["1023001": 12], "inventory": ["1015001": 99], "jungleItems": [:]]])
             // The stack limit, the refusals and the finished harvest arrive as reported.
             let stock = receipts.filter { $0.request.action == 0x0800_0001 }.map(\.frame)
-            XCTAssertTrue(stock.map(\.accepted) == [true, true, false, false])
+            XCTAssertTrue(stock.prefix(4).map(\.accepted) == [true, true, false, false])
             XCTAssertTrue(stock.prefix(3).map(\.results) == [[4, 40], [40, 99], [99, 99]])
+            // Each replacement save refuses one edit without touching its items.
+            XCTAssertTrue(stock.dropFirst(4).map(\.accepted) == [false, true, true, false, true])
+            XCTAssertTrue(stock.dropFirst(4).map(\.results) == [[0, 0], [99, 21], [21, 22], [0, 0], [22, 24]])
             let farm = receipts.filter { $0.request.action >> 28 == 1 }.map(\.frame)
             XCTAssertTrue(farm.map(\.accepted) == [true, false] && farm[0].results[0] == 6)
             let noConsume = try XCTUnwrap(DaveLive.features["noMaterialConsume"])

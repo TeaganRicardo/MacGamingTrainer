@@ -214,6 +214,32 @@ static void oneShots(void) {
     CHECK(daveCounts(packet, sizeof(packet), reply, &count) == INVALID_PACKET);
 }
 
+// An item count belongs to the save it was read from. Another scene of that save
+// still accepts an edit. Another save refuses it once, and its reply shows that save.
+static void replacedSave(void) {
+    const DaveFlags shellsStock = DAVE_STOCK | STORE_INVENTORY;
+    const unsigned previous = stockWrites;
+    world = diving(61, 2);
+    observe();
+    world.profile = 12;
+    send(shellsStock, false, 0, 1015001, 20, false);
+    CHECK(stockWrites == previous && shells == 99);
+    send(shellsStock, false, 0, 1015001, 21, true);
+    CHECK(stockWrites == previous + 1 && shells == 21);
+    // Upkeep releases the old scene's controls before the edit arrives.
+    command(DAVE_PLAN, false, 1.5f, true);
+    world = (DaveFrame){.region = BOAT, .actor = 62, .profile = 12};
+    CHECK(maintain() && !observed.actor);
+    send(shellsStock, false, 0, 1015001, 22, true);
+    CHECK(stockWrites == previous + 2 && shells == 22);
+    world.profile = 13;
+    CHECK(maintain() && !observed.actor);
+    send(shellsStock, false, 0, 1015001, 23, false);
+    CHECK(stockWrites == previous + 2 && shells == 22);
+    send(shellsStock, false, 0, 1015001, 24, true);
+    CHECK(stockWrites == previous + 3 && shells == 24);
+}
+
 static void sendPlanWithLocks(DaveFlags action, float speed, float money, float item,
                               uint32_t lockMask, const float *lockValues, size_t lockCount, bool accepted) {
     uint8_t packet[DAVE_PACKET_BYTES + 4 + 4 * METRIC_COUNT] = {DAVE_PACKET_TAG, 0};
@@ -428,6 +454,7 @@ int main(void) {
     CHECK(reset());
     sharedRules();
     oneShots();
+    replacedSave();
     savedLocks();
     world = diving(36, 2);
     // A failed release is a hard stop, never permission to try a new owner.
