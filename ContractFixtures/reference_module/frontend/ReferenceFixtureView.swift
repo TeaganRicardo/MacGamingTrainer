@@ -5,9 +5,9 @@ import TrainerCore
 /// The page is one view per workbench section. Each section reads only the
 /// model state it shows, so a change redraws that section, not the page. The
 /// page itself reads only the sheet flags from the model.
-struct ReferenceFixtureContent: View {
+struct ReferenceFixtureView: View {
     @Environment(\.trainerTheme) private var theme
-    @Bindable var model: ReferenceFixtureModel
+    let model: ReferenceFixtureModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
@@ -15,23 +15,19 @@ struct ReferenceFixtureContent: View {
             ReferenceFixtureCommonControlsSection(model: model)
             ReferenceFixtureManagementSection()
         }
-        .sheet(isPresented: $model.shortcutSettingsPresented) {
+        .sheet(isPresented: Bindable(model.management).shortcutSettingsPresented) {
             ReferenceFixtureShortcutSettingsView(model: model)
         }
-        .sheet(isPresented: $model.profilesPresented) {
+        .sheet(isPresented: Bindable(model.management).profilesPresented) {
             ReferenceFixtureProfileManagerView(model: model)
         }
-        .sheet(isPresented: $model.diagnosticsPresented) {
+        .sheet(isPresented: Bindable(model.management).diagnosticsPresented) {
             ReferenceFixtureDiagnosticsView(model: model)
         }
-        .background {
-            TrainerGamePageVisibilityObserver { visible in
-                if !visible {
-                    model.shortcutSettingsPresented = false
-                    model.profilesPresented = false
-                    model.diagnosticsPresented = false
-                }
-            }
-        }
+        .trainerDismissOnPageHidden([
+            Bindable(model.management).shortcutSettingsPresented,
+            Bindable(model.management).profilesPresented,
+            Bindable(model.management).diagnosticsPresented,
+        ])
     }
 }

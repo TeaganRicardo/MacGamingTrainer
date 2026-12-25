@@ -58,6 +58,10 @@
     {
       "source": "commands.json",
       "destination": "commands.json"
+    },
+    {
+      "source": "frontend/Presentation/SidebarIcon.icns",
+      "destination": "SidebarIcon.icns"
     }
   ]
 }

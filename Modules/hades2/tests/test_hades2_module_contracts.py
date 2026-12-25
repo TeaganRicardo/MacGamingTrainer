@@ -138,7 +138,7 @@ check_module_fixture_preference_isolation(
     "hades2",
     model_file="test_hades2_model_flow.py",
     harness_file="fixtures/Hades2ModelFlow.swift",
-    model_ctor="Hades2TrainerModel",
+    model_ctor="Hades2Model",
     defaults_label="shortcutDefaults",
 )
 assert not check_module_test_isolation(ROOT, "hades2"), check_module_test_isolation(ROOT, "hades2")

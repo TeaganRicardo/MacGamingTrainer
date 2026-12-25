@@ -29,14 +29,6 @@ struct HadesView: View {
             )
         }
         .sheet(isPresented: $management.diagnosticsPresented) { HadesDiagnosticsView(model: model) }
-        .background {
-            TrainerGamePageVisibilityObserver { visible in
-                if !visible {
-                    if model.management.shortcutSettingsPresented { model.management.shortcutSettingsPresented = false }
-                    if profiles.isPresented { profiles.isPresented = false }
-                    if model.management.diagnosticsPresented { model.management.diagnosticsPresented = false }
-                }
-            }
-        }
+        .trainerDismissOnPageHidden([$management.shortcutSettingsPresented, $profiles.isPresented, $management.diagnosticsPresented])
     }
 }

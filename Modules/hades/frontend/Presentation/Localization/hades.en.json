@@ -276,7 +276,6 @@
     "hades.error.profileReadFailed": "Unable to read this Hades feature profile. Check its file or select another profile.",
     "hades.error.profileWriteFailed": "Unable to save or delete the feature profile. Check storage and access permissions.",
     "hades.error.profileNewerFormat": "This feature profile uses a newer data format and was left unchanged. Update the Trainer to use or replace it.",
-    "hades.error.profileShortcutLayoutUnsupported": "This Profile uses unsupported shortcut layout version {0}. Its other settings were loaded; existing shortcuts were left unchanged.",
     "hades.diagnostics.explanation": "Shows current connection and hero observations, desired settings, and the supported game image. Export includes this observation and current Trainer logs.",
     "hades.diagnostics.backend": "Backend Environment",
     "hades.diagnostics.protocol": "Module Protocol",

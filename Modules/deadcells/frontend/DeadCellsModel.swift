@@ -26,7 +26,7 @@ final class DeadCellsModel: TrainerHostModel {
     private enum ConnectionChange { case detach(pid: Int32), reconnect(pid: Int32) }
     @ObservationIgnored private var connectionChange: ConnectionChange?
     private var terminationTarget: TrainerTargetObservation?
-    private var runtimeIssue: TrainerTextToken?
+    private(set) var runtimeIssue: TrainerTextToken?
     @ObservationIgnored private var runProbe: Task<Void, Never>?
     /// How long a wait for a run is polled quickly, for a game that is just starting.
     @ObservationIgnored var quickRunProbe: Duration = .seconds(20)
@@ -93,14 +93,6 @@ final class DeadCellsModel: TrainerHostModel {
         if case .refused(let reason) = disconnectCheck { return reason }
         if detached || recheckingPID != nil { return statusTitle }
         return .init(key: "deadcells.status.connectionUnavailable")
-    }
-
-    var hostCurrentIssues: [TrainerCurrentIssue] {
-        var issues: [TrainerCurrentIssue] = []
-        if let runtimeIssue {
-            issues.append(.init(id: "deadcells.runtime", text: runtimeIssue, title: .init(key: "host.refreshStatus")))
-        }
-        return issues
     }
 
     var connectionMode: TrainerHostConnectionMode { .attachable }

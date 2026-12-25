@@ -6,12 +6,13 @@ diagnostics-envelope protocol migration vary. The byte-preserving exports, error
 sparse replies and committed documents remain independently comparable.
 """
 
-from datetime import datetime
 import errno
-import gzip
-from hashlib import sha256
 import json
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from profile_contract_helpers import ProfileArchiveComparator, profile_path, profile_request as request
 
 TOGGLES = ("invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls",
            "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "boonRarityEnabled",
@@ -26,66 +27,35 @@ def check_profiles(root, run):
     directory = root / "Library/Application Support/MacGamingTrainer/hades2"
     folder = directory / "profiles"
     folder.mkdir(parents=True, exist_ok=True)
-    with gzip.open(Path(__file__).with_name("fixtures") / "hades2_profile_contract.json.gz", "rt", encoding="utf-8") as f:
-        expected = iter(json.load(f)["batches"])
+    archive = Path(__file__).with_name("fixtures") / "hades2_profile_contract.json.gz"
     game_version = "1." + json.loads((root / "module.json").read_text())["supportedBuild"]["bundleVersion"]
-    stamps = {}
-    total = 0
+
+    def exchange(*batch):
+        (root / "requests.json").write_text(json.dumps(batch))
+        return run(root, "swift", journey="hades2.worker.profiles")
+
+    def migrate_diagnostics_envelope(wanted):
+        # This capture predates the canonical diagnostics envelope. Only
+        # its outer module protocol identity changed for these profile
+        # operations; keep the frozen capture and every other field exact.
+        assert wanted["moduleProtocolVersion"] == 25
+        return {**wanted, "moduleProtocolVersion": 26}
+
+    comparator = ProfileArchiveComparator(
+        archive, directory, exchange,
+        saved_name=lambda item, reply: reply["result"]["name"],
+        game_version=game_version,
+        transform_reply=migrate_diagnostics_envelope,
+    )
+    compare = comparator.compare
 
     def profile(name):
-        return folder / (sha256(name.encode()).hexdigest()[:24] + ".json")
+        return profile_path(folder, name, digest_prefix_length=24)
 
     def seed(name, **fields):
         document = dict(fields, name=name, updatedAt="2026-12-13")
         profile(name).write_text(json.dumps(document))
 
-    def request(command, name=None, **params):
-        if name is not None:
-            params["name"] = name
-        return {"command": command, "params": params}
-
-    def expand(value):
-        if isinstance(value, list):
-            return [expand(item) for item in value]
-        if not isinstance(value, dict):
-            return value
-        fields = {key: expand(item) for key, item in value.items()}
-        if fields.get("updatedAt") == "$save-time":
-            fields["updatedAt"] = stamps[fields["name"]]
-        if fields.get("version") == "$game-version":
-            fields["version"] = game_version
-        return fields
-
-    def compare(*batch):
-        nonlocal total
-        total += len(batch)
-        for index, item in enumerate(batch):
-            item.setdefault("id", str(index))
-        (root / "requests.json").write_text(json.dumps(batch))
-        actual = run(root, "swift", journey="hades2.worker.profiles")
-        contract = next(expected)
-        for item, row, vector in zip(batch, actual, contract["replies"], strict=True):
-            if item["command"] == "save_profile" and row["ok"]:
-                name = row["result"]["name"]
-                stamp = next(r["updatedAt"] for r in row["result"]["profiles"] if r["name"] == name)
-                assert datetime.fromisoformat(stamp).tzinfo
-                stamps[name] = stamp
-            # Machine error codes, arguments and localized presentation are stable.
-            # The OS diagnostic is checked separately on the actual write-failure path.
-            reply = row
-            if "error" in reply:
-                reply = {**reply, "error": {key: val for key, val in row["error"].items() if key != "diagnostic"}}
-            wanted = expand(vector)
-            # This capture predates the canonical diagnostics envelope. Only
-            # its outer module protocol identity changed for these profile
-            # operations; keep the frozen capture and every other field exact.
-            assert wanted["moduleProtocolVersion"] == 25
-            wanted["moduleProtocolVersion"] = 26
-            assert reply == wanted, (item, {k: (reply.get(k), wanted.get(k)) for k in reply.keys() | wanted.keys()
-                                            if reply.get(k) != wanted.get(k)})
-        docs = {p.relative_to(directory).as_posix(): json.loads(p.read_bytes()) for p in directory.rglob("*.json")}
-        assert docs == expand(contract["documents"]), (item, docs)
-        return actual
 
     desired = dict.fromkeys(TOGGLES, True)
     desired.update(
@@ -146,8 +116,8 @@ def check_profiles(root, run):
         ])
     compare(*operations, request(manage, action="copy", profileId="../bad"), request("load_profile", "预设"))
     check_desired(directory, request, compare, desired, wide)
-    assert next(expected, None) is None, "Unexercised profile contract batches"
-    print(f"Hades II offline profiles and desired settings: {total} worker replies and persisted documents match the independent contract")
+    comparator.assert_exhausted()
+    print(f"Hades II offline profiles and desired settings: {comparator.total} worker replies and persisted documents match the independent contract")
 
 
 def check_desired(directory, request, compare, desired, wide):

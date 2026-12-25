@@ -189,7 +189,6 @@
     "hades2.error.profileNameSeparator": "The Profile name must not contain path separators.",
     "hades2.error.profileNotFound": "That Profile was not found.",
     "hades2.error.profileSchemaInvalid": "The configuration has an invalid format version.",
-    "hades2.error.profileShortcutLayoutUnsupported": "This Profile uses unsupported shortcut layout version {0}. Its other settings were loaded; existing shortcuts were left unchanged.",
     "hades2.error.profileShortcutsInvalid": "The shortcuts in this configuration are invalid.",
     "hades2.error.profileUnknownFields": "This configuration contains settings this version cannot read.",
     "hades2.error.profileUpdatedAtInvalid": "The configuration has an invalid update date.",

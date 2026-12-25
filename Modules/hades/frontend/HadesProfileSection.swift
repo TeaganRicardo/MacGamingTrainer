@@ -37,22 +37,12 @@ final class HadesProfileSection {
         if let decoded, entries != decoded { entries = decoded }
         if let shortcuts = profileShortcuts ?? (payload["shortcuts"] as? [String: Any]) {
             let result = applyShortcuts(shortcuts)
-            warning = Self.shortcutWarning(result)
+            warning = result.warningToken
             if result == .applied { installShortcuts() }
         }
     }
 
     private static func decodeEntries(_ rows: Any) throws -> [TrainerProfileEntry] {
         try JSONDecoder().decode([TrainerProfileEntry].self, from: JSONSerialization.data(withJSONObject: rows))
-    }
-
-    private static func shortcutWarning(_ result: TrainerShortcutProfileApplyResult) -> TrainerTextToken? {
-        switch result {
-        case .applied: return nil
-        case .unsupportedLayoutVersion(let version):
-            return TrainerTextToken(key: "hades.error.profileShortcutLayoutUnsupported", arguments: [String(version)])
-        case .invalidLayoutVersion: return TrainerTextToken(key: "host.hotkeys.profileLayoutInvalid")
-        case .storageUnavailable: return TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
-        }
     }
 }

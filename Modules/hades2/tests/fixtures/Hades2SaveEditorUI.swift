@@ -2522,7 +2522,7 @@ enum Hades2SaveEditorUI {
                 session: recoverySession, backendScriptURL: worker,
                 logSink: TrainerLogSink(url: workerStem.appendingPathExtension("recovery.log")),
                 targetMonitor: TrainerTargetProcessMonitor(snapshot: { .init(isRunning: false, launchGeneration: 0) }),
-                makeModel: { Hades2TrainerModel(services: $0, shortcutDefaults: InMemoryDefaults()) }
+                makeModel: { Hades2Model(services: $0, shortcutDefaults: InMemoryDefaults()) }
             )
             let outcomePath = workerStem.appendingPathExtension("repair-outcome")
             func text(_ key: String, _ arguments: [String] = []) -> String {
@@ -2676,7 +2676,7 @@ enum Hades2SaveEditorUI {
                 session: quitSession, backendScriptURL: worker,
                 logSink: TrainerLogSink(url: workerStem.appendingPathExtension("quit.log")),
                 targetMonitor: TrainerTargetProcessMonitor(snapshot: { .init(isRunning: false, launchGeneration: 0) }),
-                makeModel: { Hades2TrainerModel(services: $0, shortcutDefaults: InMemoryDefaults()) }
+                makeModel: { Hades2Model(services: $0, shortcutDefaults: InMemoryDefaults()) }
             )
             let quitLocalization = TrainerLocalizationStore(defaults: defaults)
             let coordinator = TrainerApplicationCoordinator(

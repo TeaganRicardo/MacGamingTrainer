@@ -16,7 +16,7 @@ enum Hades2RuntimeTextEdit {
 }
 
 @Observable
-final class Hades2TrainerModel: TrainerHostModel {
+final class Hades2Model: TrainerHostModel {
     private static let expectedHostProtocolVersion = Hades2GameModule.descriptor.expectedHostProtocolVersion
     private static let expectedModuleProtocolVersion = Hades2GameModule.descriptor.expectedModuleProtocolVersion
 
@@ -179,7 +179,7 @@ final class Hades2TrainerModel: TrainerHostModel {
     var exiting = false { didSet { projectRequests() } }
 
     @ObservationIgnored var pendingRunReadySignal = false
-    @ObservationIgnored var launchAttachGate = Hades2LaunchAttachGate()
+    @ObservationIgnored var launchAttachGate = TrainerLaunchReadinessGate()
     var canSetFeature: Bool { connected && capabilities["setFeature"] == true && !exiting }
     /// Core admits a desired edit from the command contract: backend,
     /// protocol, target ownership, and target trust only while connected.

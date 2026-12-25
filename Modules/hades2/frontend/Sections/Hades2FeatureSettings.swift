@@ -149,7 +149,7 @@ final class Hades2FeatureSettings {
     }
 }
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     func supportsFeature(_ key: Hades2FeatureKey) -> Bool { settings.featureSupport[key.rawValue] ?? true }
     func featureUnavailableReason(_ key: Hades2FeatureKey) -> TrainerTextToken? {
         guard supportsFeature(key) else { return presentation("hades2.workbench.unsupported") }

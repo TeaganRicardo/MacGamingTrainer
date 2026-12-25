@@ -19,7 +19,7 @@ enum Hades2DraftText {
     }
 }
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     func textCompletion(
         _ edit: Hades2RuntimeTextEdit, localization: TrainerLocalizationStore
     ) -> (TrainerTextField.Completion) -> String {
@@ -32,7 +32,7 @@ extension Hades2TrainerModel {
 }
 
 struct Hades2DraftGeneration: ViewModifier {
-    let model: Hades2TrainerModel
+    let model: Hades2Model
 
     func body(content: Content) -> some View {
         content.environment(\.trainerDraftGeneration, model.editGeneration)

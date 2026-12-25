@@ -27,6 +27,13 @@ struct LocalizationBehaviorTest {
         precondition(missingValue.string("{0} [{2}]", arguments: ["literal {2}"]) == "literal {2} []",
                      "missing template arguments must not erase literal argument text")
 
+        let popup = TrainerPopupLabel(primary: "Exit 1", metadata: ["Combat", "Zeus", ""], warnings: ["Rerouted", ""])
+        precondition(popup.plainText == "Exit 1 · Combat · Zeus · ⚠︎ Rerouted", "popup suffix formatting drifted")
+        precondition(popup.prependingMetadata(["#2"]).plainText == "Exit 1 · #2 · Combat · Zeus · ⚠︎ Rerouted", "popup metadata order drifted")
+        precondition(TrainerPopupLabel(primary: "Item", metadata: ["Inactive"], multiplicity: 2).plainText == "Item ×2 · Inactive", "popup multiplicity drifted")
+        precondition(TrainerPopupLabel(primary: "Item", metadata: [""], warnings: [""], multiplicity: 1).plainText == "Item", "empty popup metadata added separators")
+        print("host_popup_suffix_formatting_ok")
+
         // A module contributes its own namespace and resolver; Core stores only
         // the closure, so its tokens re-resolve on a language switch.
         let registered = missingValue.registerModulePresentation(prefix: "fixture.") { key, arguments, language in

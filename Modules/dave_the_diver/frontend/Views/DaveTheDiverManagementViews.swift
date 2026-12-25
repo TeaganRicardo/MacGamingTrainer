@@ -23,11 +23,11 @@ struct DaveTheDiverDiagnostics: View {
         let enabled = model.unavailableReason(.diagnostics) == nil
         TrainerDiagnosticsView(
             labels: .init(localization: localization, explanation: localization.string("daveTheDiver.diagnostics.explanation")),
-            checks: model.sources.map { TrainerDiagnosticEntry(check: $0, localization: localization) },
-            busy: model.diagnosticsBusy, canRefresh: enabled, canExport: enabled,
-            error: model.diagnosticsError.map { localization.string($0) } ?? "",
+            checks: model.management.sources.map { TrainerDiagnosticEntry(check: $0, localization: localization) },
+            busy: model.management.diagnosticsBusy, canRefresh: enabled, canExport: enabled,
+            error: model.management.diagnosticsError.map { localization.string($0) } ?? "",
             actions: .init(refresh: model.runDiagnostics, export: { model.exportDiagnostics() },
-                           dismiss: { model.showDiagnostics = false }))
+                           dismiss: { model.management.showDiagnostics = false }))
     }
 }
 
@@ -37,7 +37,7 @@ struct DaveTheDiverShortcutSettings: View {
 
     var body: some View {
         TrainerShortcutSettingsView(
-            isPresented: Bindable(model).showShortcuts,
+            isPresented: Bindable(model.management).showShortcuts,
             entries: DaveTheDiverShortcutStore.orderedActions.map { action in
                 let feature = DaveTheDiverCheats.catalog.definition(id: action.rawValue)
                 let speed = action == .decreaseGameSpeed || action == .increaseGameSpeed

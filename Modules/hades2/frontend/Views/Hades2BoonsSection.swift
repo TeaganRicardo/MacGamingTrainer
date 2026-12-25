@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct Hades2BoonsSection: View {
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
@@ -18,7 +18,7 @@ struct Hades2BoonsSection: View {
 }
 
 private struct Hades2PurgingPoolRow: View {
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
 

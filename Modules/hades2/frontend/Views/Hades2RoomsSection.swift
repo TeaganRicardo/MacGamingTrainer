@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct Hades2RoomsSection: View {
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
@@ -189,10 +189,10 @@ struct Hades2RoomsSection: View {
                                        reason: String? = nil, warning: String? = nil) -> TrainerPopupLabel {
         if !enabled {
             let reasonText = worldActionReason(reason ?? "native_ineligible") ?? ""
-            return TrainerPopupLabel(primary: label, mutedSuffixes: reasonText.isEmpty ? [] : [" · \(reasonText)"])
+            return TrainerPopupLabel(primary: label, metadata: [reasonText])
         }
         guard let warningText = worldActionReason(warning) else { return TrainerPopupLabel(primary: label) }
-        return TrainerPopupLabel(primary: label, mutedSuffixes: [" · ⚠︎ \(warningText)"])
+        return TrainerPopupLabel(primary: label, warnings: [warningText])
     }
 
     /// `Exit 1 · Combat · Zeus`: what the door holds now, as the game reports it.
@@ -208,7 +208,7 @@ struct Hades2RoomsSection: View {
             let rewardText = exit.reward.isEmpty
                 ? text("hades2.worldActions.noReward")
                 : worldActionRewardLabel(exit.reward)
-            return TrainerPopupLabel(primary: wheelTitle, mutedSuffixes: [" · " + rewardText])
+            return TrainerPopupLabel(primary: wheelTitle, metadata: [rewardText])
         }
         let prefix: String
         if exit.exitKind == "cageReward", let slot = exit.slotIndex {
@@ -230,7 +230,7 @@ struct Hades2RoomsSection: View {
                   !(exit.reward == "Shop" && exit.roomKind == "shop") {
             metadata.append(worldActionRewardLabel(exit.reward))
         }
-        return TrainerPopupLabel(primary: prefix, mutedSuffixes: metadata.map { " · " + $0 })
+        return TrainerPopupLabel(primary: prefix, metadata: metadata)
     }
 
     private func worldExitChoiceLabel(_ choice: Hades2WorldExitChoice, in exit: Hades2WorldExit) -> TrainerPopupLabel {
@@ -243,7 +243,7 @@ struct Hades2RoomsSection: View {
             reward = acceptsReward ? text("hades2.worldActions.anyReward") : nil
         }
         return worldExitChoiceItemLabel(room, choice: choice, in: exit, includesRoom: true,
-                                        metadata: reward.map { [" · " + $0] } ?? [])
+                                        metadata: reward.map { [$0] } ?? [])
     }
 
     private func worldExitChoiceItemLabel(_ label: String, choice: Hades2WorldExitChoice,
@@ -251,10 +251,10 @@ struct Hades2RoomsSection: View {
                                           enabled: Bool = true, reason: String? = nil,
                                           metadata: [String] = []) -> TrainerPopupLabel {
         let qualifiers = [includesRoom ? roomDisambiguator(choice.room, in: exit) : nil,
-                          rewardDisambiguator(choice.reward, in: exit)].compactMap { $0.map { " · " + $0 } }
+                          rewardDisambiguator(choice.reward, in: exit)].compactMap { $0 }
         guard enabled else {
             let refused = worldActionPopupLabel(label, enabled: false, reason: reason)
-            return TrainerPopupLabel(primary: refused.primary, mutedSuffixes: metadata + qualifiers + refused.mutedSuffixes)
+            return refused.prependingMetadata(metadata + qualifiers)
         }
         let room = exit.roomTargets.first { $0.id == choice.room }
         let reward = exit.rewardTargets.first { $0.id == choice.reward }
@@ -264,8 +264,8 @@ struct Hades2RoomsSection: View {
         let suffixes = warnings
             .compactMap { $0 }
             .filter { seen.insert($0).inserted }
-            .compactMap { worldActionReason($0).map { " · ⚠︎ \($0)" } }
-        return TrainerPopupLabel(primary: label, mutedSuffixes: metadata + qualifiers + suffixes)
+            .compactMap { worldActionReason($0) }
+        return TrainerPopupLabel(primary: label, metadata: metadata + qualifiers, warnings: suffixes)
     }
 
     private func worldRewardDescription(_ identity: String) -> String? {
@@ -336,9 +336,9 @@ struct Hades2RoomsSection: View {
                 if room.acceptsReward {
                     let title = worldActionPopupLabel(worldActionRoomLabel(room.id), enabled: room.enabled,
                                                       reason: room.reason)
-                    let qualifier = roomDisambiguator(room.id, in: exit).map { [" · " + $0] } ?? []
+                    let qualifier = roomDisambiguator(room.id, in: exit).map { [$0] } ?? []
                     return .submenu(
-                        label: TrainerPopupLabel(primary: title.primary, mutedSuffixes: qualifier + title.mutedSuffixes),
+                        label: title.prependingMetadata(qualifier),
                         enabled: room.enabled,
                         entries: worldExitRewardEntries(exit, room: room)
                     )
@@ -448,9 +448,8 @@ struct Hades2RoomsSection: View {
             badgeKey = "hades2.occurrence.badge.waiting"
         }
         let statusText = pending ? text(statusKey) : nil
-        let badgeSuffix: [String] = pending
-            ? [" · " + (isWarning ? "⚠︎ " : "") + text(badgeKey)]
-            : []
+        let badgeMetadata = pending && !isWarning ? [text(badgeKey)] : []
+        let badgeWarnings = pending && isWarning ? [text(badgeKey)] : []
         let targetID = lease?.target ?? model.rooms.selectedNextOccurrenceTarget
         let primaryTitle = occurrenceTargetTitle(for: targetID) ?? text("hades2.occurrence.noRequest")
         var entries: [TrainerPopupMenuEntry] = []
@@ -480,7 +479,7 @@ struct Hades2RoomsSection: View {
             layout: .pickerAction
         ) {
             TrainerNestedPopupButton(
-                title: TrainerPopupLabel(primary: primaryTitle, mutedSuffixes: badgeSuffix),
+                title: TrainerPopupLabel(primary: primaryTitle, metadata: badgeMetadata, warnings: badgeWarnings),
                 entries: entries,
                 menuTitle: text("hades2.occurrence.title"),
                 accessibilityIdentifier: "hades2.occurrence.target",
