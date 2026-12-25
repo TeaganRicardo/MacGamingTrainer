@@ -80,6 +80,7 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
             getattr(api, name).restype = None
         api.fixtureSetGameTime.argtypes = [ctypes.c_double]
         api.fixtureGameTime.restype = ctypes.c_double
+        api.fixtureRunReadyPoll.argtypes = [ctypes.c_uint64]
         api.fixtureReceiptPending.restype = ctypes.c_int
         api.fixtureReceiptIsDefinite.argtypes = [ctypes.c_uint32, ctypes.c_int32, ctypes.c_char_p, ctypes.c_size_t]
         api.fixtureReceiptIsDefinite.restype = ctypes.c_int
@@ -154,6 +155,29 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertEqual((outcome, status), (ERROR, self.api.fixtureRefusal(refusal)), text)
         self.assertFalse(self.api.fixtureTainted())
         return text
+
+    def refused_while_loading(self):
+        """A status read on a loading screen, which presents frames without running Boot.update."""
+        sequence = self.submit(frame=False)
+        self.api.fixtureSwapOnly(1, 0)
+        self.api.fixtureAgeRequest(2000)
+        self.api.fixtureSwapOnly(1, 0)
+        outcome, status, text = self.read(sequence)
+        self.assertEqual((outcome, status), (ERROR, self.api.fixtureRefusal(NOT_STARTED)), text)
+
+    def ticked_frame(self, now):
+        """Boot.update ticks once, then the readiness probe sees the frame presented at `now`."""
+        self.api.fixtureTickBootUpdate()
+        self.api.fixtureRunReadyPoll(now)
+
+    @staticmethod
+    def wakes(rx):
+        received = []
+        while True:
+            try:
+                received += rx.recv(1)
+            except BlockingIOError:
+                return received
 
     @staticmethod
     def field(tokens, name):
@@ -340,10 +364,9 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.ready()
         api = self.api
         _, rx = self.wake_socket()
-        api.fixtureRunReadyPoll.argtypes = [ctypes.c_uint64]
         api.fixtureRunReadyState(3)
         api.fixtureRunReadyClockReset()
-        api.fixtureRunReadyPoll(1_000_000_000)
+        self.ticked_frame(1_000_000_000)
         self.assertEqual(api.fixtureRunReadyArmed(), 0, "never arm before a waiting receipt")
         with self.assertRaises(BlockingIOError):
             rx.recv(1)
@@ -354,15 +377,15 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertEqual(rx.recv(1), b"\x01", "receipt completion has its own wake byte")
         self.assertEqual(api.fixtureRunReadyArmed(), 1)
         api.fixtureRunReadyClockReset()
-        api.fixtureRunReadyPoll(1_000_000_000)  # class global is still NULL
+        self.ticked_frame(1_000_000_000)  # class global is still NULL
         api.fixtureRunReadyState(3)
         for now in (1_000_000_000, 900_000_000, 1_499_999_999):
-            api.fixtureRunReadyPoll(now)
+            self.ticked_frame(now)
             self.assertEqual(api.fixtureRunReadyArmed(), 1, "unsuccessful probes must also consume cooldown")
-        api.fixtureRunReadyPoll(1_500_000_000)
+        self.ticked_frame(1_500_000_000)
         self.assertEqual(api.fixtureRunReadyArmed(), 0, "ready after cooldown emits one hint and disarms")
         self.assertEqual(rx.recv(1), b"\x02", "ready hint is not a command receipt")
-        api.fixtureRunReadyPoll(2_000_000_000)
+        self.ticked_frame(2_000_000_000)
         with self.assertRaises(BlockingIOError):
             rx.recv(1)
         self.assertEqual(api.fixtureInFlight(), 0, "readiness must not post a mailbox command")
@@ -372,7 +395,6 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.ready()
         api = self.api
         tx, rx = self.wake_socket()
-        api.fixtureRunReadyPoll.argtypes = [ctypes.c_uint64]
         api.fixtureInRun(0)
         api.fixtureRunReadyState(0)
         self.refused(NOT_IN_RUN)
@@ -389,18 +411,18 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
             self.fail("fixture could not fill the wake socket")
         api.fixtureRunReadyState(3)
         api.fixtureRunReadyClockReset()
-        api.fixtureRunReadyPoll(1_000_000_000)
+        self.ticked_frame(1_000_000_000)
         self.assertEqual(api.fixtureRunReadyArmed(), 1, "failed datagram must retain readiness hint")
         while True:
             try:
                 self.assertEqual(rx.recv(1), b"x", "full queue must not silently enqueue ready")
             except BlockingIOError:
                 break
-        api.fixtureRunReadyPoll(1_499_999_999)
+        self.ticked_frame(1_499_999_999)
         self.assertEqual(api.fixtureRunReadyArmed(), 1)
         with self.assertRaises(BlockingIOError):
             rx.recv(1)
-        api.fixtureRunReadyPoll(1_500_000_000)
+        self.ticked_frame(1_500_000_000)
         self.assertEqual(rx.recv(1), b"\x02")
         self.assertEqual(api.fixtureRunReadyArmed(), 0)
         self.assertEqual(api.fixtureInFlight(), 0)
@@ -409,19 +431,86 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
     def test_runtime_ready_requires_both_game_and_hero_and_stops_after_revert(self):
         self.ready()
         api = self.api
-        api.fixtureRunReadyPoll.argtypes = [ctypes.c_uint64]
         api.fixtureInRun(0)
         api.fixtureRunReadyState(0)
         self.refused(NOT_IN_RUN)
         api.fixtureRunReadyClockReset()
         for state in (0, 1, 2):
             api.fixtureRunReadyState(state)
-            api.fixtureRunReadyPoll(1_000_000_000 + state * 500_000_000)
+            self.ticked_frame(1_000_000_000 + state * 500_000_000)
             self.assertEqual(api.fixtureRunReadyArmed(), 1, "partial runtime is not ready")
         self.assertEqual(api.fixtureRevert(), 60)
         api.fixtureRunReadyState(3)
-        api.fixtureRunReadyPoll(2_500_000_000)
+        self.ticked_frame(2_500_000_000)
         self.assertEqual(api.fixtureRunReadyArmed(), 0, "revert retires the waiting hint")
+
+    def test_runtime_ready_is_armed_by_a_read_refused_on_a_loading_screen(self):
+        self.ready()
+        _, rx = self.wake_socket()
+        self.api.fixtureRunReadyState(0)
+        self.refused_while_loading()
+        self.assertEqual(self.wakes(rx), [1])
+        self.assertEqual(self.api.fixtureRunReadyArmed(), 1)
+        self.api.fixtureRunReadyState(3)
+        for _ in range(5):  # the real SwapWindow hook, each present followed by a tick
+            self.api.fixtureFrame(1, 0)
+        self.assertEqual(self.wakes(rx), [2], "a ready run after loading sends exactly one hint")
+        self.assertEqual(self.api.fixtureRunReadyArmed(), 0)
+
+    def test_runtime_ready_waits_for_boot_update_to_tick_again_after_loading(self):
+        self.ready()
+        api = self.api
+        _, rx = self.wake_socket()
+        api.fixtureInRun(0)
+        api.fixtureRunReadyState(0)
+        self.refused(NOT_IN_RUN)
+        self.assertEqual(self.wakes(rx), [1])
+        api.fixtureRunReadyClockReset()
+        # The title screen ticks. Loading then starts between two probes with
+        # the hero already set, and presents frames without Boot.update.
+        for now in range(1_000_000_000, 1_800_000_000, 100_000_000):
+            self.ticked_frame(now)
+        api.fixtureRunReadyState(3)
+        for now in range(1_800_000_000, 60_000_000_000, 100_000_000):
+            api.fixtureRunReadyPoll(now)
+        self.assertEqual(self.wakes(rx), [], "a read during loading would only be refused again")
+        self.assertEqual(api.fixtureRunReadyArmed(), 1)
+        self.ticked_frame(60_000_000_000)
+        self.assertEqual(self.wakes(rx), [2], "loading frames must not consume cooldown")
+
+    def test_runtime_ready_rearms_when_the_hinted_read_is_refused_by_loading(self):
+        self.ready()
+        api = self.api
+        _, rx = self.wake_socket()
+        api.fixtureInRun(0)
+        api.fixtureRunReadyState(3)
+        self.refused(NOT_IN_RUN)
+        self.ticked_frame(1_000_000_000)
+        self.assertEqual(self.wakes(rx), [1, 2])
+        self.assertEqual(api.fixtureRunReadyArmed(), 0)
+        self.refused_while_loading()
+        self.assertEqual(api.fixtureRunReadyArmed(), 1)
+        api.fixtureRunReadyPoll(2_000_000_000)
+        self.assertEqual(self.wakes(rx), [1])
+        self.ticked_frame(3_000_000_000)
+        self.assertEqual(self.wakes(rx), [2])
+        self.assertEqual(api.fixtureRunReadyArmed(), 0)
+
+    def test_runtime_ready_cooldown_bounds_hints_while_boot_update_keeps_waiting(self):
+        self.ready()
+        _, rx = self.wake_socket()
+        # ME and hero are set, but _level, map or profile data are not yet.
+        self.api.fixtureInRun(0)
+        self.api.fixtureRunReadyState(3)
+        self.refused(NOT_IN_RUN)
+        hints = []
+        for now in range(1_000_000_000, 3_000_000_000, 100_000_000):
+            self.ticked_frame(now)
+            received = self.wakes(rx).count(2)
+            hints += [now] * received
+            if received:
+                self.refused(NOT_IN_RUN)  # the Host answers each hint with one read
+        self.assertEqual(hints, [1_000_000_000, 1_500_000_000, 2_000_000_000, 2_500_000_000])
 
     def test_hard_rule_2_fences_unknown_when_started_advances_without_receipt(self):
         self.ready()

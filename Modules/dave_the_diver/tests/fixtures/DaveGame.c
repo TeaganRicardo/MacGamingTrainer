@@ -32,7 +32,9 @@ static DaveFrame readFrame(DaveFlags locks) {
     return f;
 }
 static int switches;
+static bool refuseProtection;
 static bool protect(uint64_t diver, DaveFlags bit, bool enabled) {
+    if (enabled && refuseProtection) return false;
     if (!enabled && (diver != frame.actor || !(frame.protected & bit))) return true;
     assert(diver == frame.actor && ((frame.protected & bit) != 0) != enabled);
     frame.protected ^= bit;
@@ -122,8 +124,19 @@ int fixtureStart(const char *path, char *diagnostic, size_t capacity) {
 #ifdef MGT_DAVE_DIRECT_FIXTURE
 #include <dispatch/dispatch.h>
 static dispatch_source_t fixtureTimer;
+
+// Once this file exists, the game drops its protection and refuses it again, so
+// maintain() fails. The file is gone before that frame can claim a request.
+static void failUpkeep(void) {
+    const char *path = getenv("MGT_DAVE_FIXTURE_UPKEEP");
+    if (!path || unlink(path) != 0) return;
+    frame.protected = 0;
+    refuseProtection = true;
+}
+
 static void fixtureTick(void *unused) {
     (void)unused;
+    failUpkeep();
     MGTDaveUpdate();
 }
 
