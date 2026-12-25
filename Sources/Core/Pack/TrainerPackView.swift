@@ -61,15 +61,20 @@ private struct TrainerPackMetrics: View {
 
     var body: some View {
         let observed = Dictionary(uniqueKeysWithValues: metrics.map { ($0.id, text($0)) })
+        let generations = Dictionary(uniqueKeysWithValues: metrics.map { ($0.id, model.controlGeneration($0.id)) })
         TrainerMetricGrid { ForEach(metrics, content: card) }
             .trainerObservedDrafts($drafts, observed: observed, releasingLostFocus: $focused)
-            .environment(\.trainerDraftGeneration, model.generation)
-            .trainerResetDrafts($drafts, focus: $focused, on: model.generation, to: observed)
+            .onChange(of: generations) { previous, next in
+                for (id, generation) in next where previous[id] != generation {
+                    drafts[id] = observed[id] ?? ""
+                    if focused == id { focused = nil }
+                }
+            }
     }
 
     private func card(_ metric: GamePackWorkbench.Metric) -> some View {
-        let reason = model.unavailableReason(metric.id, metric.edit?.action)
-        let generation = model.generation
+        let reason = model.unavailableReason(metric)
+        let generation = model.controlGeneration(metric.id)
         return TrainerCounterMetricCard(
             title: localization.string(metric.title),
             icon: .declared(metric.icon),
@@ -83,33 +88,33 @@ private struct TrainerPackMetrics: View {
             editable: metric.edit != nil && reason == nil && model.reading(metric) != nil,
             observed: model.reading(metric) != nil
         )
+        .environment(\.trainerDraftGeneration, generation)
         .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
     }
 
     private func feature(_ metric: GamePackWorkbench.Metric) -> TrainerMetricFeatureLock? {
         guard let row = metric.feature.flatMap({ id in model.workbench.toggles.first { $0.id == id } }) else { return nil }
+        let generation = model.controlGeneration(row.id)
         return TrainerMetricFeatureLock(
             title: localization.string(row.title), state: model.togglePresentation(row),
             help: row.help.map { localization.string($0) } ?? "",
             accessibilityIdentifier: "trainer.lock.\(row.id)"
-        ) { model.toggle(row) }
+        ) { model.toggle(row, generation: generation) }
     }
 
     private func text(_ metric: GamePackWorkbench.Metric) -> String {
-        guard let value = model.reading(metric) else { return "" }
-        return value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never)
-            .precision(.fractionLength(0 ... 2)))
+        model.readingText(metric) ?? ""
     }
 
     /// Only a new report from the Worker changes the shown value.
     private func commit(_ input: TrainerTextField.Completion, _ metric: GamePackWorkbench.Metric, generation: UInt64) -> String {
         guard input.changed else { return input.text }
-        guard generation == model.generation, let count = metric.edit?.count else { return text(metric) }
+        guard generation == model.controlGeneration(metric.id), let count = metric.edit?.count else { return text(metric) }
         let bounds = count.minimum ... count.maximum
         guard let value = TrainerCountField.number(input.text, bounds: bounds, whole: count.whole) else {
             return input.rejected(message: localization.string(TrainerCountField.rejection(bounds, whole: count.whole)))
         }
-        model.set(metric, to: value)
+        model.set(metric, to: value, generation: generation)
         return text(metric)
     }
 }
@@ -123,22 +128,22 @@ private struct TrainerPackRow: View {
     var body: some View {
         let title = localization.string(row.title)
         let help = row.help.map { localization.string($0) } ?? ""
+        let generation = model.controlGeneration(row.id)
         switch row.kind {
         case .toggle:
             TrainerFeatureToggleRow(
                 title: title, icon: .declared(row.icon),
                 state: model.togglePresentation(row).trainerControlState(using: theme, localization: localization),
                 helpText: help, shortcutText: nil, toggleID: row.id
-            ) { model.toggle(row) }
+            ) { model.toggle(row, generation: generation) }
         case .action(let button):
-            let reason = model.unavailableReason(row.id, row.action)
+            let reason = model.unavailableReason(row)
             let hint = reason.map { localization.string($0) } ?? help
-            let generation = model.generation
             TrainerLabeledControlRow(title: title, icon: .declared(row.icon),
                                      tint: reason == nil ? theme.accent : theme.inactive,
                                      emphasized: false, helpText: hint) {
                 TrainerSecondaryActionButton(title: localization.string(button), enabled: reason == nil, helpText: hint) {
-                    if generation == model.generation { model.perform(row) }
+                    model.perform(row, generation: generation)
                 }
                 .accessibilityIdentifier("trainer.action.\(row.id)")
             }

@@ -23,8 +23,7 @@ enum TrainerPackGame: TrainerGameWorkbench {
         ) { query, localization in
             typealias Entry = (result: TrainerWorkbenchSearchCatalog.Result, keys: [String])
             @MainActor func entry(_ section: GamePackWorkbench.Section, _ id: String, _ title: String, _ help: String?,
-                                  _ icon: String, _ action: GamePackWorkbench.Action?) -> Entry {
-                let reason = model.unavailableReason(id, action)
+                                  _ icon: String, _ reason: TrainerTextToken?) -> Entry {
                 return (.init(id: "control." + id, title: localization.string(title), detail: localization.string(section.title),
                               icon: .declared(icon), sectionID: section.id, isAvailable: reason == nil, canNavigate: true,
                               unavailableReason: reason.map { localization.string($0) }, onNavigate: {}),
@@ -35,9 +34,9 @@ enum TrainerPackGame: TrainerGameWorkbench {
                 for group in section.groups {
                     switch group {
                     case .metrics(let metrics, _):
-                        entries += metrics.map { entry(section, $0.id, $0.title, nil, $0.icon, $0.edit?.action) }
+                        entries += metrics.map { entry(section, $0.id, $0.title, nil, $0.icon, model.unavailableReason($0)) }
                     case .rows(let rows):
-                        entries += rows.map { entry(section, $0.id, $0.title, $0.help, $0.icon, $0.action) }
+                        entries += rows.map { entry(section, $0.id, $0.title, $0.help, $0.icon, model.unavailableReason($0)) }
                     case .management: break
                     }
                 }

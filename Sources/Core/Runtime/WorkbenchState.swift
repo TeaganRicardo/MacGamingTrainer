@@ -34,6 +34,32 @@ struct WorkbenchState: Codable, Equatable {
             self.issue = issue
             self.binding = binding
         }
+
+        /// Bindings are opaque wire values. Changing the sign of a real zero
+        /// (including inside an aggregate binding) changes the receipt identity.
+        static func sameBinding(_ lhs: BackendFields?, _ rhs: BackendFields?) -> Bool {
+            sameFields(lhs ?? [:], rhs ?? [:])
+        }
+
+        private static func sameFields(_ lhs: BackendFields, _ rhs: BackendFields) -> Bool {
+            lhs.count == rhs.count && lhs.allSatisfy { key, value in sameValue(value, rhs[key]) }
+        }
+
+        private static func sameValue(_ lhs: BackendValue?, _ rhs: BackendValue?) -> Bool {
+            guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+            switch (lhs, rhs) {
+            case (.real(let a), .real(let b)): return a.bitPattern == b.bitPattern
+            case (.object(let a), .object(let b)): return sameFields(a, b)
+            case (.array(let a), .array(let b)):
+                return a.count == b.count && zip(a, b).allSatisfy { sameValue($0.0, $0.1) }
+            default: return lhs == rhs
+            }
+        }
+
+        static func == (lhs: Control, rhs: Control) -> Bool {
+            sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
+                && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
+        }
     }
 
     var connected: Bool

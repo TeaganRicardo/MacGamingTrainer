@@ -532,21 +532,46 @@ class PackManifestContractTests(unittest.TestCase):
                 "declare connect and disconnect together": lambda plan: plan["session"].update(connect={"command": "status"}),
                 "declare the management group once": lambda plan: plan["sections"].pop(),
             }
-            before = manifest.read_bytes()
+            def reseal(path: Path, text: str) -> None:
+                path.write_text(text, encoding="utf-8")
+                current = json.loads(manifest.read_bytes())
+                entry = next(item for item in current["files"] if item["path"] == path.name)
+                entry.update(bytes=path.stat().st_size, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+                manifest.write_text(json.dumps(current), encoding="utf-8")
+
+            def verify_refused(reason: str) -> None:
+                refused = self.run_tool("verify-pack", pack, check=False)
+                self.assertNotEqual(refused.returncode, 0, refused.stdout)
+                self.assertIn(reason, refused.stderr)
+
             for reason, change in refusals.items():
                 with self.subTest(reason=reason):
                     plan = json.loads(original)
                     change(plan)
-                    workbench.write_text(json.dumps(plan), encoding="utf-8")
-                    # Even with matching hashes, a declaration Core cannot show is not a usable pack.
-                    current = json.loads(before)
-                    entry = next(item for item in current["files"] if item["path"] == "workbench.json")
-                    entry.update(bytes=workbench.stat().st_size, sha256=hashlib.sha256(workbench.read_bytes()).hexdigest())
-                    manifest.write_text(json.dumps(current), encoding="utf-8")
-                    refused = self.run_tool("verify-pack", pack, check=False)
-                    self.assertNotEqual(refused.returncode, 0)
-                    self.assertIn(reason, refused.stderr)
-            workbench.write_text(original, encoding="utf-8")
+                    # Matching hashes are not enough to make a valid declaration.
+                    reseal(workbench, json.dumps(plan))
+                    verify_refused(reason)
+
+            for token in ["null", "1.0", "1e0", "1.0000000000000001", "true"]:
+                with self.subTest(workbenchVersion=token):
+                    reseal(workbench, original.replace('"workbenchVersion": 1', '"workbenchVersion": ' + token, 1))
+                    verify_refused("workbenchVersion must be an integer")
+            for token in ["25.0", "25e0", "25.00000000000000001"]:
+                with self.subTest(constant=token):
+                    reseal(workbench, original.replace('"amount": 25', '"amount": ' + token, 1))
+                    verify_refused("must be integer tokens")
+            for bad, key in [
+                (original.replace('"workbenchVersion": 1', r'"workbenchVersion": 1, "workbench\u0056ersion": 1', 1),
+                 "workbenchVersion"),
+                (original.replace('"amount": 25', r'"amount": 25, "am\u006funt": 25', 1), "amount"),
+            ]:
+                reseal(workbench, bad)
+                verify_refused(f"Duplicate JSON key '{key}'")
+            # Exact versions, escaped unique keys and decimal bounds still work.
+            valid = original.replace('"workbenchVersion"', r'"workbench\u0056ersion"', 1).replace('"minimum": 0', '"minimum": 0.0', 1)
+            reseal(workbench, valid)
+            self.run_tool("verify-pack", pack)
+            reseal(workbench, original)
 
             def refuses(reason: str, declaration: Path = module / "module.json") -> None:
                 refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
@@ -556,6 +581,24 @@ class PackManifestContractTests(unittest.TestCase):
 
             strings = chinese.read_text(encoding="utf-8")
             table = json.loads(strings)
+            # Validate the same dictionary and version through both runtime
+            # verify-pack and the emitter, including headerless duplicate keys.
+            entries = json.dumps(table["entries"], ensure_ascii=False)
+            for header in ['"schemaVersion": null,', '"schemaVersion": 1.0,', '"schemaVersion": 1e0,',
+                           '"schemaVersion": 1.0000000000000001,']:
+                bad = "{" + header + '"entries":' + entries + "}"
+                reseal(chinese, bad)
+                verify_refused("unsupported schemaVersion")
+                refuses("unsupported schemaVersion")
+            for bad in [
+                '{' + r'"schemaVersion": 1, "schema\u0056ersion": 1,' + '"entries":' + entries + "}",
+                '{"entries":{' + r'"referencePack.gold": "first", "referencePack.\u0067old": "second",' + entries[1:],
+            ]:
+                reseal(chinese, bad)
+                verify_refused("Duplicate JSON key")
+                refuses("Duplicate JSON key")
+            reseal(chinese, strings)
+            self.run_tool("verify-pack", pack)
             del table["entries"]["referencePack.gold"]
             chinese.write_text(json.dumps(table), encoding="utf-8")
             refuses("referencePack.gold is not in both string tables")

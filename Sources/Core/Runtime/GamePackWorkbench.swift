@@ -227,12 +227,6 @@ private func unknown(_ what: String, in decoder: Decoder) -> DecodingError {
 // MARK: - Validation
 
 extension GamePackWorkbench {
-    private struct Version: Decodable { let workbenchVersion: Int }
-    private struct StringTable: Decodable {
-        let schemaVersion: Int?
-        let entries: [String: String]
-    }
-
     /// The only Host texts a pack may name. Every other Host key stays free to change.
     public static let hostTexts: Set<String> = ["host.section.values", "host.section.common", "host.section.management"]
 
@@ -245,13 +239,14 @@ extension GamePackWorkbench {
             guard manifest.resources.contains(table) else {
                 throw GamePackValidationError.invalidField("A declared workbench needs the string table \(table).")
             }
-            let strings: StringTable
-            do { strings = try JSONDecoder().decode(StringTable.self, from: resource(table)) }
-            catch { throw GamePackValidationError.invalidField("Pack string table \(table) is unreadable: \(error)") }
-            guard strings.schemaVersion ?? 1 == 1 else {
+            let strings: [String: String]
+            do { strings = try TrainerJSON.moduleStringEntries(resource(table)) }
+            catch TrainerJSON.ModuleStringTableError.unsupportedVersion {
                 throw GamePackValidationError.invalidField("Pack string table \(table) has an unsupported schemaVersion.")
+            } catch {
+                throw GamePackValidationError.invalidField("Pack string table \(table) is unreadable: \(error.localizedDescription)")
             }
-            texts = texts.map { $0.intersection(strings.entries.keys) } ?? Set(strings.entries.keys)
+            texts = texts.map { $0.intersection(strings.keys) } ?? Set(strings.keys)
         }
         let workbench = try validated(resource(path), commands: Set(manifest.commands.map(\.name)),
                                       prefix: manifest.capabilities.presentationKeyPrefix, texts: texts ?? [])
@@ -263,17 +258,42 @@ extension GamePackWorkbench {
     }
 
     static func validated(_ data: Data, commands: Set<String>, prefix: String, texts: Set<String>) throws -> GamePackWorkbench {
-        let workbench: GamePackWorkbench
-        do {
-            // A newer declaration may use fields this Core cannot name.
-            let version = try JSONDecoder().decode(Version.self, from: data).workbenchVersion
-            guard version == currentVersion else { throw GamePackValidationError.unsupportedWorkbenchVersion(version) }
-            workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: data)
-        } catch let error as GamePackValidationError {
-            throw error
-        } catch {
-            throw GamePackValidationError.invalidField("Pack workbench is malformed: \(error)")
+        guard !data.contains(0), String(data: data, encoding: .utf8) != nil else {
+            throw GamePackValidationError.invalidField("Pack workbench must be UTF-8 JSON.")
         }
+        let index: TrainerJSON.NumberIndex, ranges: [Range<Int>]
+        do {
+            _ = try JSONSerialization.jsonObject(with: data)
+            (index, ranges) = try TrainerJSON.indexEncodedNumbers(data, uniqueKeys: true)
+        } catch {
+            throw GamePackValidationError.invalidField("Pack workbench is malformed: \(error.localizedDescription)")
+        }
+        func token(_ ordinal: Int) -> String {
+            String(decoding: data.dropFirst(ranges[ordinal].lowerBound).prefix(ranges[ordinal].count), as: UTF8.self)
+        }
+        // Recognize a newer declaration before interpreting fields it may introduce.
+        guard case .object(let root) = index.nodes[0], let slot = root["workbenchVersion"],
+              case .number(let ordinal) = index.nodes[slot], let version = Int(token(ordinal)) else {
+            throw GamePackValidationError.invalidField("workbenchVersion must be an integer.")
+        }
+        guard version == currentVersion else {
+            throw GamePackValidationError.unsupportedWorkbenchVersion(version)
+        }
+        // The declaration allows exact integer constants, not decimal or
+        // exponent tokens that Codable might round to an integer. Count bounds
+        // are deliberately real numbers.
+        for case .object(let fields) in index.nodes {
+            if let slot = fields["params"], case .object(let params) = index.nodes[slot] {
+                for case .number(let ordinal) in params.values.map({ index.nodes[$0] }) {
+                    guard Int(token(ordinal)) != nil else {
+                        throw GamePackValidationError.invalidField("Pack workbench action constants must be integer tokens.")
+                    }
+                }
+            }
+        }
+        let workbench: GamePackWorkbench
+        do { workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: data) }
+        catch { throw GamePackValidationError.invalidField("Pack workbench is malformed: \(error)") }
         try workbench.check(commands: commands, prefix: prefix, texts: texts)
         return workbench
     }

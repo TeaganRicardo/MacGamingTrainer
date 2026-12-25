@@ -70,6 +70,32 @@ final class JSONNumericInputTests: XCTestCase {
         XCTAssertTrue(collisionArray?[6] as? NSNull != nil, "JSON null changed")
     }
 
+    func testPlainDeclaredCountPrefillRoundTrips() {
+        for (value, text) in [(0.00001, "0.00001"), (0.000001, "0.000001"),
+                              (-0.00001, "-0.00001"), (1.125, "1.125"), (-0.0, "-0")] {
+            XCTAssertEqual(TrainerJSONNumericInput.plainNumberText(value), text)
+            XCTAssertEqual(TrainerCountField.number(text, bounds: -10...10, whole: false)?.bitPattern,
+                           value.bitPattern)
+        }
+        let smallest = Double.leastNonzeroMagnitude
+        XCTAssertEqual(TrainerJSONNumericInput.number(TrainerJSONNumericInput.plainNumberText(smallest))?.bitPattern,
+                       smallest.bitPattern)
+    }
+
+    func testWorkbenchWireStateAndBindingDistinguishSignedZero() {
+        let plus = WorkbenchState.Control(value: .real(0.0), binding: ["owner": .object(["id": .array([.real(0.0)])])])
+        let minusValue = WorkbenchState.Control(value: .real(-0.0), binding: plus.binding)
+        let minusBinding = WorkbenchState.Control(value: plus.value, binding: ["owner": .object(["id": .array([.real(-0.0)])])])
+        XCTAssertNotEqual(plus, minusValue)
+        XCTAssertNotEqual(plus, minusBinding)
+        XCTAssertFalse(WorkbenchState.Control.sameBinding(plus.binding, minusBinding.binding))
+        XCTAssertTrue(WorkbenchState.Control.sameBinding(plus.binding, minusValue.binding))
+        XCTAssertEqual(WorkbenchState(connected: false, controls: ["field": plus]),
+                       WorkbenchState(connected: false, controls: ["field": plus]))
+        XCTAssertNotEqual(WorkbenchState(connected: false, controls: ["field": plus]),
+                          WorkbenchState(connected: false, controls: ["field": minusValue]))
+    }
+
     func testNumericPrefillRoundTrip() throws {
         for text in ["0", "-0.0", "4.9406564584124654e-324", "0.1"] {
             let restored = TrainerJSONNumericInput.jsonObject(from: text) as? NSNumber

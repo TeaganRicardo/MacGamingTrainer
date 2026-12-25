@@ -22,9 +22,17 @@ final class TrainerPackModel: TrainerHostModel {
     private var unreadableState = false
     /// Changes when the readings stop describing the same Worker or game process.
     private(set) var generation: UInt64 = 0
+    /// A run/item/profile binding changes a control's identity independently
+    /// of the Worker lifetime and the other controls on the page.
+    private var bindingRevisions: [String: UInt64] = [:]
+
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     var expandedSections: Set<String> = []
     var searchQuery = ""
+
+    func controlGeneration(_ id: String) -> UInt64 {
+        generation &+ (bindingRevisions[id] ?? 0)
+    }
 
     init(workbench: GamePackWorkbench, commands: TrainerCommandAdmissionTable, services: TrainerModuleServices) {
         self.workbench = workbench
@@ -102,16 +110,41 @@ final class TrainerPackModel: TrainerHostModel {
         do {
             // Without fragments, a report that is not an object raises past `catch`.
             let data = try JSONSerialization.data(withJSONObject: report, options: [.fragmentsAllowed])
-            let next = try JSONDecoder().decode(WorkbenchState.self, from: data)
+            var next = try JSONDecoder().decode(WorkbenchState.self, from: data)
+            // Codable validates the report's structure. Retain original wire
+            // values and binding parameters rather than reinterpreting them
+            // through Foundation's integral-Double/negative-zero JSON spelling.
+            let controls = (report as! [String: Any])["controls"] as! [String: [String: Any]]
+            for (id, raw) in controls {
+                if next.controls[id]!.value != nil {
+                    next.controls[id]!.value = try BackendValue(raw["value"]!)
+                }
+                if next.controls[id]!.binding != nil {
+                    next.controls[id]!.binding = try (raw["binding"] as! [String: Any]).mapValues(BackendValue.init)
+                }
+            }
             if next.connected != connected { generation &+= 1 }
+            if let previous = state {
+                for id in Set(previous.controls.keys).union(next.controls.keys) {
+                    let old = previous.controls[id], new = next.controls[id]
+                    if (old == nil) != (new == nil) || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding) {
+                        bindingRevisions[id, default: 0] &+= 1
+                        pendingToggles[id] = nil
+                    }
+                }
+            }
             if state != next { state = next }
             unreadableState = false
             askedAfterStaleReply = false
         } catch {
-            retire()
-            unreadableState = true
-            services.logSink.append("Unreadable workbench state: \(error)")
+            invalidateReport("Unreadable workbench state: \(error)")
         }
+    }
+
+    private func invalidateReport(_ diagnostic: String) {
+        retire()
+        unreadableState = true
+        services.logSink.append(diagnostic)
     }
 
     /// A reply about an earlier process is not shown, but its command may have
@@ -139,10 +172,41 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Why a control cannot be used. A control the Worker does not report stays
     /// unavailable: Core never assumes a value for it.
-    func unavailableReason(_ id: String, _ action: Action?) -> TrainerTextToken? {
+    func unavailableReason(_ row: GamePackWorkbench.Row) -> TrainerTextToken? {
+        let hasReading: Bool
+        switch row.kind {
+        case .toggle:
+            if case .bool(_)? = state?.controls[row.id]?.value { hasReading = true }
+            else { hasReading = false }
+        case .action:
+            hasReading = true // Actions need a control report, not a scalar value.
+        }
+        return unavailableReason(row.id, row.action, hasReading: hasReading)
+    }
+
+    func unavailableReason(_ metric: GamePackWorkbench.Metric) -> TrainerTextToken? {
+        if let reason = unavailableReason(metric.id, metric.edit?.action, hasReading: reading(metric) != nil) {
+            return reason
+        }
+        if metric.edit != nil, editableReading(metric) == nil {
+            return TrainerTextToken(key: "host.workbench.precision")
+        }
+        return nil
+    }
+
+    private func unavailableReason(_ id: String, _ action: Action?, hasReading: Bool) -> TrainerTextToken? {
         if let action, let issue = issue(action, afterBarrier: true) { return issue }
         guard let control = state?.controls[id] else { return TrainerTextToken(key: "host.workbench.notReported") }
-        return control.issue?.token
+        if let issue = control.issue { return issue.token }
+        guard hasReading else { return TrainerTextToken(key: "host.workbench.notReported") }
+        if let action, let binding = control.binding,
+           !Set(binding.keys).isDisjoint(with: action.params.keys)
+            || action.valueParam.map({ binding[$0] != nil }) == true {
+            // The binding belongs to the Worker. Neither constants nor a new
+            // value are allowed to replace a parameter carrying its identity.
+            return TrainerTextToken(key: "host.workbench.unreadable")
+        }
+        return nil
     }
 
     func togglePresentation(_ row: GamePackWorkbench.Row) -> TrainerFeaturePresentation {
@@ -157,14 +221,14 @@ final class TrainerPackModel: TrainerHostModel {
             connected: connected,
             observedActive: control?.active == true,
             canActivate: connected,
-            unavailableReason: unavailableReason(row.id, row.action)
-                ?? (chosen == nil ? TrainerTextToken(key: "host.workbench.notReported") : nil)
+            unavailableReason: unavailableReason(row)
         )
     }
 
-    func toggle(_ row: GamePackWorkbench.Row) {
-        guard case .bool(let chosen)? = state?.controls[row.id]?.value,
-              unavailableReason(row.id, row.action) == nil else { return }
+    func toggle(_ row: GamePackWorkbench.Row, generation: UInt64) {
+        guard generation == controlGeneration(row.id),
+              case .bool(let chosen)? = state?.controls[row.id]?.value,
+              unavailableReason(row) == nil else { return }
         let next = !(pendingToggles[row.id]?.visible ?? chosen)
         let request = TrainerDesiredIntents.enqueue(next, in: &pendingToggles[row.id], acknowledged: chosen)
         send(row.action, control: row.id, value: next, operation: row.title, interaction: .queuedEdit) { [weak self] _ in
@@ -173,25 +237,56 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
-    func perform(_ row: GamePackWorkbench.Row) {
-        guard unavailableReason(row.id, row.action) == nil else { return }
+    func perform(_ row: GamePackWorkbench.Row, generation: UInt64) {
+        guard generation == controlGeneration(row.id), unavailableReason(row) == nil else { return }
         send(row.action, control: row.id, operation: row.title)
     }
 
-    func reading(_ metric: GamePackWorkbench.Metric) -> Double? {
-        switch state?.controls[metric.id]?.value {
-        case .integer(let value): Double(value)
-        case .unsigned(let value): Double(value)
-        case .real(let value) where value.isFinite: value
+    func reading(_ metric: GamePackWorkbench.Metric) -> BackendValue? {
+        guard let value = state?.controls[metric.id]?.value else { return nil }
+        switch value {
+        case .integer, .unsigned: return value
+        case .real(let number) where number.isFinite: return value
+        default: return nil
+        }
+    }
+
+    func readingText(_ metric: GamePackWorkbench.Metric) -> String? {
+        switch reading(metric) {
+        case .integer(let value): String(value)
+        case .unsigned(let value): String(value)
+        case .real(let value): TrainerJSONNumericInput.plainNumberText(value)
         default: nil
         }
     }
 
-    func set(_ metric: GamePackWorkbench.Metric, to value: Double) {
-        guard let edit = metric.edit, let current = reading(metric), value != current,
-              unavailableReason(metric.id, edit.action) == nil else { return }
-        send(edit.action, control: metric.id, value: Int(exactly: value) ?? value, operation: metric.title,
-             interaction: .queuedEdit)
+    // The v1 count editor accepts only values its existing numeric grammar
+    // can round-trip. Preserve an exact reported reading even when the edit
+    // path cannot represent it; never silently round it through Double.
+    private func editableReading(_ metric: GamePackWorkbench.Metric) -> Double? {
+        guard let count = metric.edit?.count, let observed = reading(metric),
+              let text = readingText(metric),
+              let number = TrainerCountField.number(text, bounds: -Double.greatestFiniteMagnitude ... Double.greatestFiniteMagnitude,
+                                                   whole: count.whole, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+        switch observed {
+        case .integer(let value) where Double(exactly: value) == number: return number
+        case .unsigned(let value) where Double(exactly: value) == number: return number
+        case .real(let value) where value.bitPattern == number.bitPattern: return number
+        default: return nil
+        }
+    }
+
+    func set(_ metric: GamePackWorkbench.Metric, to value: Double, generation: UInt64) {
+        guard generation == controlGeneration(metric.id), let edit = metric.edit,
+              let current = editableReading(metric), value.bitPattern != current.bitPattern,
+              unavailableReason(metric) == nil else { return }
+        // Keep signed zero a real wire value; an ordinary whole value retains
+        // the integer representation accepted by existing pack commands.
+        let parameter: Any
+        if value == 0 && value.sign == .minus { parameter = value }
+        else if let integer = Int(exactly: value) { parameter = integer }
+        else { parameter = value }
+        send(edit.action, control: metric.id, value: parameter, operation: metric.title, interaction: .queuedEdit)
     }
 
     private func send(
@@ -199,13 +294,22 @@ final class TrainerPackModel: TrainerHostModel {
         interaction: TrainerRequestInteraction = .barrier, announceSuccess: Bool = true,
         completion: ((Bool) -> Void)? = nil
     ) {
-        // The declaration wins over the Worker's own binding for the same name.
+        // Admission above rejects any overlap between binding and declared parameters.
         var params = control.flatMap { state?.controls[$0]?.binding }?.mapValues(\.foundation) ?? [:]
         for (name, constant) in action.params { params[name] = constant.foundation }
         if let name = action.valueParam { params[name] = value }
         services.session.send(
             commandName: action.command, using: commands, connected: connected, params: params, operation: operation,
-            interaction: interaction, announceSuccess: announceSuccess, completion: completion
+            interaction: interaction, announceSuccess: announceSuccess,
+            reply: { [weak self] reply in
+                // This callback runs even when a successful reply has no result.
+                // Other session replies (hello, management, failures) are not
+                // workbench commands and need not include the report.
+                if reply.success, reply.isForCurrentTarget, reply.result?[WorkbenchState.payloadKey] == nil {
+                    self?.invalidateReport("Workbench command \(action.command) returned no state.")
+                }
+            },
+            completion: completion
         )
     }
 }

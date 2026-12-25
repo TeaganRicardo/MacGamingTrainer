@@ -62,7 +62,9 @@ final class ModuleResourceTests: XCTestCase {
         XCTAssertNil(TrainerModuleStringTable.decodeTable(versionOne.data(using: .utf16)!))
         for payload in [#"{"schemaVersion":1,"schemaVersion":2,"entries":{}}"#,
                         #"{"schemaVersion":1,"schema\u0056ersion":1,"entries":{}}"#,
-                        #"{"schema\u0056ersion":1.0000000000000001,"entries":{}}"#] {
+                        #"{"schema\u0056ersion":1.0000000000000001,"entries":{}}"#,
+                        #"{"entries":{"key":"a","k\u0065y":"b"}}"#,
+                        #"{"schemaVersion":1,"entries":{},"entr\u0069es":{}}"#] {
             XCTAssertNil(TrainerModuleStringTable.decodeTable(Data(payload.utf8)), payload)
         }
     }

@@ -200,16 +200,8 @@ extension BackendFiles {
     /// The Host's localization contract accepts the original headerless v1 tables.
     /// The exact token must be 1 if versioned: Foundation may bridge 1.0 to Int(1).
     package static func localizedEntries(_ data: Data) throws -> [String: String] {
-        let payload = try json(data)
-        if payload["schemaVersion"] != nil {
-            _ = try TrainerJSON.numberTokens(with: data, rejectTrailingCommas: true)
-            let (index, ranges) = try TrainerJSON.indexEncodedNumbers(data)
-            guard case .object(let fields) = index.nodes[0], let version = fields["schemaVersion"],
-                  case .number(let ordinal) = index.nodes[version], data[ranges[ordinal]] == Data([49])
-            else { throw BackendStorageError.malformed }
-        }
-        guard let entries = payload["entries"] as? [String: String] else { throw BackendStorageError.malformed }
-        return entries
+        do { return try TrainerJSON.moduleStringEntries(data) }
+        catch { throw BackendStorageError.malformed }
     }
 
     private static let placeholders = try! NSRegularExpression(pattern: #"\{([0-9]+)\}"#)
