@@ -44,20 +44,14 @@ final class Hades2DirectPeer: Hades2PreparedPeer {
         self.speedHelper = speedHelper
         self.handoff = handoff
 
-        let owner = target.lifetime
-        let expectedExecutable = target.executable.url
         do {
-            endpoint = try MailboxEndpoint(
+            endpoint = try MailboxEndpoint.forTarget(
+                target,
                 tag: "h2",
-                pid: owner.pid,
                 game: expectedGameUUID,
                 helperFile: mailboxLibrary,
                 cpu: CPU_TYPE_ARM64
-            ) {
-                guard let live = ProcessLifetime.identify(owner.pid), live.same(owner),
-                      let path = TrainerTargetExecutable.path(for: live.pid) else { return false }
-                return TrainerTargetExecutable(path).url == expectedExecutable
-            }
+            )
         } catch MailboxFailure.incompatible {
             throw WorkerFailure(
                 "incompatible",
