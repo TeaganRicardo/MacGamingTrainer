@@ -270,15 +270,11 @@ def check_owned_fixture_worker():
         for mode in ("graceful", "signal-dispositions", "timeout", "held-pipe"):
             completed = mode in {"graceful", "signal-dispositions"}
             ready = root / (mode + ".ready")
-            witness = root / (mode + ".receipt")
-            witness.touch()
             step = "audit-" + mode
             seconds = 5.0 if completed else 2.0
             transcript = io.StringIO()
-            # Record into our private witness without publishing fixture-of-the-fixture
-            # lines into the parent lane's independently cross-checked log.
-            with patch.dict(os.environ, {"MGT_TEST_WATCHDOG_RECEIPT": str(witness)}), \
-                    redirect_stdout(transcript), redirect_stderr(transcript), patch.object(sys, "__stdout__", transcript):
+            # Keep nested watchdog markers out of the parent lane's log.
+            with redirect_stdout(transcript), redirect_stderr(transcript):
                 try:
                     result = policy.launch_fixture(
                         [str(host), "host", policy.FixtureWorker(str(host)), mode, str(ready)],
@@ -298,7 +294,8 @@ def check_owned_fixture_worker():
             assert pid == group, (pid, group)
             assert_fixture_retired(pid, f"owned {mode} worker")
 
-            rows = witness.read_text().splitlines()
+            rows = [line for line in transcript.getvalue().splitlines()
+                    if line.startswith(("macos_fixture_watchdog_start ", "macos_fixture_watchdog_done "))]
             assert rows[0] == (f"macos_fixture_watchdog_start journey={journey} profile=xcode-27 "
                                f"budget={seconds:g}s wrapper_step={step}"), rows
             if completed:

@@ -16,7 +16,8 @@ from oracles.ci_scope import (
     artifact_plan as prior_artifact_plan, ci_plan as prior_ci_plan,
     documentation_only as prior_documentation_only, proposed_tests,
 )
-from ci_test_receipt_fixture import check_test_receipts
+from ci_cache_fixture import check_test_cache
+from ci_runner_fixture import check_required_gates, check_runners
 from module_inventory import ModuleInventoryError
 from oracles.test_platform import (
     estimated_seconds, native_numeric_coverage, platform_for_test, select_tests, shard, tracked_tests,
@@ -992,8 +993,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-native-preview-route-") as temporar
 with tempfile.TemporaryDirectory(prefix="mgt-native-preview-deployment-") as temporary:
     check_native_preview_deployment(Path(temporary))
 
-with tempfile.TemporaryDirectory(prefix="mgt-ci-test-receipts-") as temporary:
-    check_test_receipts(Path(temporary))
+check_required_gates()
+with tempfile.TemporaryDirectory(prefix="mgt-ci-check-runners-") as temporary:
+    check_runners(Path(temporary))
+
+with tempfile.TemporaryDirectory(prefix="mgt-ci-cache-") as temporary:
+    check_test_cache(Path(temporary))
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-offline-slot-") as temporary:
     check_macos_offline_slot(Path(temporary))
