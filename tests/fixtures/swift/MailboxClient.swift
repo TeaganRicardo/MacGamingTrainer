@@ -6,7 +6,10 @@ private func require(_ condition: @autoclosure () throws -> Bool, line: Int = #l
     guard try condition() else { throw Failure.check(line) }
 }
 
-private enum Failure: Error { case check(Int), refused }
+private enum Failure: Error {
+    case check(Int), refused
+    case descriptors(line: Int, expected: Int, actual: Int)
+}
 
 private func expect(_ expected: MailboxFailure, _ work: () throws -> Void) throws {
     do { try work(); throw Failure.check(#line) }
@@ -262,12 +265,42 @@ private func descriptorCount() throws -> Int {
     try FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count
 }
 
+/// The wake descriptor now closes in the cancelled DispatchSource's handler.
+/// Give that asynchronous teardown a bounded chance to complete, but still
+/// require the exact original count: a leaked descriptor is a test failure.
+private func requireDescriptorCount(_ expected: Int, arch: String, line: Int = #line) throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+    let initial = try descriptorCount()
+    var actual = initial
+    while actual > expected && ContinuousClock.now < deadline {
+        usleep(1_000)
+        actual = try descriptorCount()
+    }
+    guard actual == expected else {
+        throw Failure.descriptors(line: line, expected: expected, actual: actual)
+    }
+    if initial > expected {
+        let detail = "mailbox_fixture_descriptor_drain arch=\(arch) initial=\(initial) final=\(actual) baseline=\(expected)\n"
+        FileHandle.standardError.write(Data(detail.utf8))
+    }
+}
+
 final class SelectedWorkerAdapter: WorkerAdapter {
     init(dataDirectory: URL) throws {}
     func close() {}
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
-        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+        let params = request.moduleParameters()
+        let context = "arch=\(params["arch"] as? String ?? "unknown") mode=\(request.command)"
+        do {
+            return try dispatch(request.command, params: params, requestID: request.id).wireResponse
+        } catch Failure.check(let line) {
+            throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
+                                diagnostic: "Mailbox fixture assertion at line \(line) \(context)")
+        } catch Failure.descriptors(let line, let expected, let actual) {
+            throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
+                                diagnostic: "Mailbox fixture descriptor count at line \(line) \(context): expected \(expected), actual \(actual)")
+        }
     }
 
     func dispatch(_ mode: String, params: [String: Any], requestID: String) throws -> WorkerReply {
@@ -483,7 +516,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             }
             try connected.close()
         }
-        try require(try descriptorCount() == baseline)
+        try requireDescriptorCount(baseline, arch: params["arch"] as! String)
         data["idle_us"] = [UInt64(cpuUS)]
         return WorkerReply(data)
     }

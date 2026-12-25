@@ -208,6 +208,15 @@ func verifyCheatCatalog(searchIDs: [String]) {
             _ = step(28)
             model.refreshFromHost()
             waitFor("manual refresh reads items again") { model.itemCount(ore) == 0 && model.hostActionsEnabled }
+            // Another save opens before the trainer observes it. A count chosen from
+            // the old save's items is refused, and the new save's items appear.
+            _ = step(34)
+            model.setItem(ore, count: 40)
+            waitFor("items of the replacement save") { model.itemCount(ore) == 9 && model.hostActionsEnabled }
+            precondition(model.connected && step(29) == 9)
+            model.setItem(ore, count: 0)
+            waitFor("item edit in the replacement save") { model.itemCount(ore) == 0 && model.hostActionsEnabled }
+            precondition(step(29) == 0)
             let ripen = DaveTheDiverCheats.farmActions.first { $0.id == "ripenCrops" }!
             let breed = DaveTheDiverCheats.farmActions.first { $0.id == "breedFish" }!
             precondition(model.actionReason(ripen) == nil && model.actionReason(breed)?.key == "daveTheDiver.status.fishFarm")
