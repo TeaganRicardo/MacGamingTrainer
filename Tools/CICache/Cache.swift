@@ -10,7 +10,7 @@ enum Cache {
         guard let swiftc = path.split(separator: ":", omittingEmptySubsequences: false)
             .map({ $0.isEmpty ? "swiftc" : "\($0)/swiftc" })
             .first(where: { fm.isExecutableFile(atPath: $0) && (try? fm.attributesOfItem(atPath: $0)[.type]) as? FileAttributeType != .typeDirectory }) else {
-            throw EvidenceError("swiftc required")
+            throw CacheError("swiftc required")
         }
         var child: [String: String] = [:]
         if !path.isEmpty { child["PATH"] = path }
