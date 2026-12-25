@@ -643,7 +643,11 @@ def check_cold_connect(worker, root):
         }
 ''' + after)
     refusal_worker = root / "DavePublicationFixture"
-    build_worker(MODULE.name, refusal_worker, optimize=False, source_overrides={"DaveDirect.swift": source})
+    # This worker never opens Steam. The launch is the shipped one up to that point.
+    launch = (ROOT / "Sources/Backend/WorkerSteamLaunch.swift").read_text()
+    assert launch.count('"/usr/bin/open"') == 1
+    build_worker(MODULE.name, refusal_worker, optimize=False, source_overrides={
+        "DaveDirect.swift": source, "WorkerSteamLaunch.swift": launch.replace("/usr/bin/open", "/usr/bin/true")})
     subprocess.run([
         "codesign", "--force", "--sign", "-", "--timestamp=none",
         "--entitlements", str(MODULE / "signing/trainer-entitlements.plist"),
@@ -671,9 +675,32 @@ def check_cold_connect(worker, root):
                 assert diag["ok"], diag
                 assert list(Path(rendezvous).iterdir()) == []
                 assert executable.read_bytes() == stock_bytes
+
+                # A second copy leaves no game to choose. That says nothing about its files.
+                second = subprocess.Popen([str(executable)])
+                try:
+                    both, refused, opened = worker_exchange(refusal_worker, manifest, home, [
+                        dict(command="status", id="b1"), dict(command="connect", id="b2"), dict(command="launch", id="b3")])
+                    assert both["ok"] and both["result"]["directState"] == "absent", both
+                    assert both["result"]["targetIssue"] == {
+                        "key": "host.backend.error.multipleGameProcesses", "arguments": ["DAVE THE DIVER"]}, both
+                    assert refused["error"]["code"] == "ambiguous_target", refused
+                    assert refused["error"]["presentation"] == both["result"]["targetIssue"]["key"], refused
+                    assert opened["error"]["code"] == "game_running", opened
+                finally:
+                    second.terminate()
+                    second.wait(timeout=5)
             finally:
                 stock_proc.terminate()
                 stock_proc.wait(timeout=5)
+
+            # Steam can open an updated build. Only preparing and connecting need the supported files.
+            dep.write_bytes(b"updated")
+            changed, opened, refused = worker_exchange(refusal_worker, manifest, home, [
+                dict(command="status", id="u1"), dict(command="launch", id="u2"), dict(command="prepare", id="u3")])
+            assert changed["result"]["canLaunch"] and opened["ok"], (changed, opened)
+            assert refused["error"]["code"] == "incompatible", refused
+            dep.write_bytes(b"cold-dep")
 
             # 2. Prepare debug signature via real worker command, then launch already-running target (Order A).
             prep, = run(dict(command="prepare", id="p1"))

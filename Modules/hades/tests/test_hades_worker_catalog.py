@@ -154,5 +154,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     assert observed["result"]["status"] == "disconnected" and observed["result"]["releaseMetadataWarnings"]
     assert refused["error"]["code"] == "operation_failed" and not refused["state"]["connected"]
     assert refused["error"]["presentation"] == "hades.error.directLibraryMissing"
-    check_worker_session(root, launcher, invoke, metadata["steamAppId"])
+    check_worker_session(root, launcher, invoke)
     print("hades_worker_catalog_ok")

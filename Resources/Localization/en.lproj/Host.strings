@@ -48,6 +48,9 @@
 "host.backend.error.about" = "{0}: {1}";
 "host.backend.error.notSent" = "The request was not sent. Reconnect the backend before trying again.";
 "host.backend.error.targetRestartRequired" = "A previous game operation's outcome is unknown, so this request was not sent. Restart the game, then reconnect.";
+"host.backend.error.gameRunning" = "{0} is already running.";
+"host.backend.error.multipleGameProcesses" = "Multiple {0} processes found. Keep one running and retry.";
+"host.backend.error.gameProcessUnidentified" = "The running {0} process could not be identified. Try again.";
 "host.backend.admission.targetRestartRequired" = "A previous game operation's outcome is unknown. Restart the game, then reconnect.";
 "host.save.error.workspaceExpired" = "The backend that opened this document has stopped. Your source, target and drafts are retained. Read the source again and check the target before applying changes.";
 "host.save.error.recoverySourceChanged" = "The recovery source changed. Select the source and target again before recovering.";
@@ -165,6 +168,7 @@
 "host.logs.cleared" = "Completed log history cleared.";
 "host.logs.clearFailed" = "Could not clear completed log history.";
 "host.launchGame" = "Launch Game";
+"host.launchingGame" = "Waiting for the game to open…";
 "host.refreshStatus" = "Refresh Status";
 "host.disableAll" = "Disable All";
 "host.hotkeys.help" = "Select an editable shortcut, then press a new key combination. Esc cancels capture; Control / Option / Shift / Command with numbers, letters, arrow keys, and function keys are supported.";

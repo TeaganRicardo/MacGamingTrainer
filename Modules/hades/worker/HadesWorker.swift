@@ -72,8 +72,7 @@ final class HadesWorker: WorkerAdapter {
         switch action {
         case .catalog: return WorkerReply(try catalog.reply(params))
         case .launch:
-            guard let url = presence.launchURL else { throw BackendTargetError.invalidManifest }
-            try HadesWorkerRuntime.launch(url)
+            try presence.steamLaunch.open()
             return try observe(.status)
         case .disconnect, .reloadPreferences:
             // Host ownership reacquisition reloads detached intent. Never
@@ -224,7 +223,7 @@ final class HadesWorker: WorkerAdapter {
     }
 
     private func admit(_ current: HadesPresence.Observation) throws -> BackendTarget {
-        if current.ambiguous { throw WorkerFailure("ambiguous_target", "hades.error.ambiguousTarget") }
+        if current.ambiguous { throw BackendTargetError.ambiguous.workerFailure }
         guard let owner = current.lifetime else {
             throw WorkerFailure("game_not_running", "hades.error.notRunning")
         }

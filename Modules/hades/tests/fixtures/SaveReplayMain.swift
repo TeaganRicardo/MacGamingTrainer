@@ -12,6 +12,7 @@ enum WorkerConfiguration {
                                      moduleProtocolVersion: hello["moduleVersion"] as! Int)
     static let backendVersion = "hades-save-fixture"
     static let gameJSON = hello["gameJSON"] as! String
+    static let displayName = "Hades"
 }
 
 /// Inject one I/O failure only after Core has installed the new bytes.

@@ -32,7 +32,6 @@ No production target or app package is added to these fixture graphs.
 | Hades II | `test_hades2_world_actions_not_durable.py` | One-shot route validation and retired commands; Lua source checks unchanged. |
 | Hades II | `test_hades2_workbench_percent.py` | Percent behaviors, rejection and projection |
 | Hades II | `test_hades2_worker_observation.py` | One Worker read suite: 29 scripted observation/page vectors, speed receipt delta, label cleanup, bilingual SJSON and structured refusals |
-| Dead Cells | `test_deadcells_launch_request.py` | Launch-request state machine; no process launch |
 | Dead Cells | `test_deadcells_offline_catalog.py` | Decoded table projection and blueprint eligibility; original PAK reads and Python picker oracle remain independent. |
 | Dead Cells | `test_deadcells_live_observation.py` | In-memory receipt projection/rejection and affix deduplication; original formatted reply oracle and macOS PAK subprocess remain. |
 | Dave the Diver | `test_dave_the_diver_settings.py` | Versioned preferences, in-memory snapshots, and Swift decoding of receipts from the independently run C scene oracle. |

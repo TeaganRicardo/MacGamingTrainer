@@ -89,4 +89,44 @@ final class HostStateTests: XCTestCase {
             XCTAssertEqual(TrainerTargetExecutable("/Library/" + path).folder.path, "/Library/Sample Game")
         }
     }
+
+    @MainActor
+    func testOneLaunchUntilTheGameAppears() {
+        let launch = TrainerGameLaunch(limit: .seconds(60))
+        XCTAssertTrue(launch.begin())
+        XCTAssertFalse(launch.begin(), "a launch in flight was sent twice")
+        launch.finish(success: true)
+        XCTAssertTrue(launch.isPending && !launch.isSending)
+        XCTAssertFalse(launch.begin(), "Steam accepted the open, but the game is not visible yet")
+        launch.gameAppeared()
+        XCTAssertFalse(launch.isPending)
+
+        XCTAssertTrue(launch.begin(), "the game closed, so this is a new launch")
+        launch.finish(success: false)
+        XCTAssertFalse(launch.isPending, "a refused launch can be retried at once")
+
+        // The game can appear before Steam's acknowledgement.
+        XCTAssertTrue(launch.begin())
+        launch.gameAppeared()
+        launch.gameAppeared()
+        XCTAssertFalse(launch.begin(), "the original request is still in flight")
+        launch.finish(success: true)
+        XCTAssertFalse(launch.isPending)
+        launch.finish(success: true)
+        XCTAssertFalse(launch.isPending, "a late completion started a wait")
+    }
+
+    @MainActor
+    func testLaunchCanBeRetriedWhenNoGameAppears() async throws {
+        var expirations = 0
+        let launch = TrainerGameLaunch(limit: .milliseconds(20), expired: { expirations += 1 })
+        XCTAssertTrue(launch.begin())
+        launch.finish(success: true)
+        for _ in 0..<500 where launch.isPending { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(launch.isPending)
+        XCTAssertEqual(expirations, 1)
+        XCTAssertTrue(launch.begin())
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertTrue(launch.isSending, "a finished wait ended a later launch")
+    }
 }

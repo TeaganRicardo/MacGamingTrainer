@@ -459,7 +459,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     # 1. Missing steamAppId -> launch fails cleanly at its source without running /usr/bin/open.
     with WorkerClient(worker, no_app_id_manifest, home, rdv_dir, root / "ipc-noapp") as client:
         row, _ = client.call("launch")
-        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.steamLaunchUnavailable", row
+        assert row["ok"] is False and "steamAppId" in row["error"]["diagnostic"], row
 
     original_bytes = exe_path.read_bytes()
 

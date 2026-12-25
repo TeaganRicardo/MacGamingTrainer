@@ -21,24 +21,14 @@ struct SteamBundleInstall {
         home: URL, appID: String, directory: String, appName: String, executableName: String,
         bundleID: String? = nil, selectedBundle: URL? = nil, selectedExecutable: URL? = nil
     ) -> Self {
-        let root = home.appendingPathComponent("Library/Application Support/Steam")
-        let filename = "appmanifest_\(appID).acf"
+        let root = steamRoot(home)
+        let filename = manifestName(appID)
         let primary = root.appendingPathComponent("steamapps/" + filename)
 
         func install(_ acf: URL, _ folder: String) -> Self {
-            let app = acf.deletingLastPathComponent().appendingPathComponent("common/\(folder)/\(appName)")
+            let app = gameFolder(acf, folder).appendingPathComponent(appName)
             return Self(bundle: app, executable: app.appendingPathComponent("Contents/MacOS/" + executableName),
                         manifest: acf)
-        }
-        func installFolder(_ acf: URL) -> String {
-            guard let folder = (metadata(at: acf)["installdir"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !folder.isEmpty else { return directory }
-            return folder
-        }
-        func manifests() -> [URL] {
-            libraries(root: root, appID: appID).flatMap { library in
-                ["steamapps", "SteamApps"].map { library.appendingPathComponent($0 + "/" + filename) }
-            }
         }
         func manifest(for app: URL) -> URL {
             var parent = app.deletingLastPathComponent()
@@ -52,8 +42,8 @@ struct SteamBundleInstall {
             for ancestor in [folder, folder.deletingLastPathComponent()] where ancestor.lastPathComponent == "common" {
                 return ancestor.deletingLastPathComponent().appendingPathComponent(filename)
             }
-            for acf in manifests() where isFile(acf) {
-                let candidate = install(acf, installFolder(acf))
+            for acf in manifests(root: root, appID: appID) where isFile(acf) {
+                let candidate = install(acf, installFolder(acf) ?? directory)
                 if candidate.bundle.resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path { return acf }
             }
             return primary
@@ -72,8 +62,8 @@ struct SteamBundleInstall {
             }
         }
         var fallback: Self?
-        for acf in manifests() {
-            let folder = installFolder(acf)
+        for acf in manifests(root: root, appID: appID) {
+            let folder = installFolder(acf) ?? directory
             for name in folder == directory ? [directory] : [folder, directory] {
                 let candidate = install(acf, name)
                 if candidate.matches(executableName: executableName, bundleID: bundleID) { return candidate }
@@ -81,6 +71,40 @@ struct SteamBundleInstall {
             if fallback == nil, isFile(acf) { fallback = install(acf, folder) }
         }
         return fallback ?? install(primary, directory)
+    }
+
+    /// A file in the folder of a game that ships no application bundle, from the
+    /// first library that holds it. Without one, its place in the default library.
+    static func file(_ name: String, home: URL, appID: String, directory: String) -> URL {
+        let root = steamRoot(home)
+        for acf in manifests(root: root, appID: appID) {
+            for folder in [installFolder(acf), directory].compactMap({ $0 }) {
+                let candidate = gameFolder(acf, folder).appendingPathComponent(name)
+                if isFile(candidate) { return candidate }
+            }
+        }
+        return root.appendingPathComponent("steamapps/common/\(directory)/\(name)")
+    }
+
+    private static func steamRoot(_ home: URL) -> URL {
+        home.appendingPathComponent("Library/Application Support/Steam")
+    }
+
+    private static func manifestName(_ appID: String) -> String { "appmanifest_\(appID).acf" }
+
+    private static func gameFolder(_ acf: URL, _ folder: String) -> URL {
+        acf.deletingLastPathComponent().appendingPathComponent("common/" + folder)
+    }
+
+    private static func installFolder(_ acf: URL) -> String? {
+        let folder = (metadata(at: acf)["installdir"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return folder?.isEmpty == false ? folder : nil
+    }
+
+    private static func manifests(root: URL, appID: String) -> [URL] {
+        libraries(root: root, appID: appID).flatMap { library in
+            ["steamapps", "SteamApps"].map { library.appendingPathComponent($0 + "/" + manifestName(appID)) }
+        }
     }
 
     private static func isFile(_ url: URL) -> Bool {

@@ -159,7 +159,6 @@
     "daveTheDiver.status.incompatible": "Unsupported game files",
     "daveTheDiver.status.items": "Select an oxygen capsule, ammo, a gun upgrade kit, a spare oxygen tank or camouflage powder.",
     "daveTheDiver.status.launchable": "Ready to launch via Steam",
-    "daveTheDiver.status.launching": "Waiting for Steam",
     "daveTheDiver.status.missing": "Connection unavailable",
     "daveTheDiver.status.newerBackupRecord": "Signature backup record is newer or unreadable",
     "daveTheDiver.status.noSession": "Game detected. Live controls unavailable.",

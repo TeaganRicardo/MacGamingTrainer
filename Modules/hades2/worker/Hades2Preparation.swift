@@ -2,12 +2,11 @@ import Darwin
 import Foundation
 import MachO
 
-/// Build-agnostic, recoverable Hades II executable preparation, restoration,
-/// and Steam launch (#1500). Preserves the exact backup layout and manifest
+/// Build-agnostic, recoverable Hades II executable preparation and
+/// restoration (#1500). Preserves the exact backup layout and manifest
 /// schema used by `preparation.py` for seamless between-session rollback.
 struct Hades2Preparation {
     typealias Object = [String: Any]
-    typealias Launcher = (URL) throws -> Void
 
     struct CommandResult {
         let status: Int32
@@ -19,10 +18,8 @@ struct Hades2Preparation {
     private let source: Hades2InstallSource
     private let bundleIdentifier: String
     private let executableName: String
-    private let steamAppID: String?
     private let supportedUUID: String
     private let supportedOriginalSHA256: String
-    private let launcher: Launcher
 
     private static let newerRecord = WorkerFailure(
         "newer_format",
@@ -30,13 +27,11 @@ struct Hades2Preparation {
         diagnostic: "A signature backup record uses a newer or unreadable format. No files were changed."
     )
     private static let commandTimeoutSeconds: TimeInterval = 30
-    private static let launchTimeoutSeconds: TimeInterval = 10
 
     init(
         dataDirectory: URL,
         home: URL,
-        manifest: Object,
-        launcher: @escaping Launcher = Hades2Preparation.defaultLaunch
+        manifest: Object
     ) throws {
         self.dataDirectory = dataDirectory
         source = try Hades2InstallSource(home: home, manifest: manifest)
@@ -51,36 +46,6 @@ struct Hades2Preparation {
         bundleIdentifier = identifier
         supportedUUID = uuid.uppercased()
         supportedOriginalSHA256 = originalSHA.lowercased()
-        let rawAppID = (manifest["steamAppId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        steamAppID = (rawAppID?.isEmpty == false && rawAppID!.allSatisfy(\.isNumber)) ? rawAppID : nil
-        self.launcher = launcher
-    }
-
-    var steamLaunchURL: URL? {
-        guard let steamAppID else { return nil }
-        return URL(string: "steam://run/\(steamAppID)")
-    }
-
-    func launch() throws {
-        guard let url = steamLaunchURL else {
-            throw WorkerFailure(
-                "invalid_request",
-                "hades2.error.steamLaunchUnavailable",
-                diagnostic: "Hades II module manifest is missing a valid steamAppId."
-            )
-        }
-        try launcher(url)
-    }
-
-    static func defaultLaunch(_ url: URL) throws {
-        try WorkerSteamLaunch.open(url, timeout: launchTimeoutSeconds) { error in
-            WorkerFailure(
-                "invalid_request",
-                "hades2.error.commandLaunchFailed",
-                diagnostic: "Could not launch /usr/bin/open: \(BackendDiagnostic.detail(for: error))",
-                arguments: ["/usr/bin/open", String(describing: error)]
-            )
-        }
     }
 
     func prepare(presence: Hades2Presence, scan: Hades2DetachedScan) throws -> Object {

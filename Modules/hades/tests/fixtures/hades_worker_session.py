@@ -15,7 +15,7 @@ from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 
 
-def check_worker_session(root, launcher, invoke, steam_id):
+def check_worker_session(root, launcher, invoke):
     def files(checkout, directory):
         for path in runtime_source_files(checkout, directory):
             yield Path(__file__).with_name("WorkerSession.swift") if path.name == "HadesWorkerRuntime.swift" else path
@@ -39,7 +39,8 @@ def check_worker_session(root, launcher, invoke, steam_id):
     batch[9]["params"] = {"feature": "invincibility", "value": True}
     result = invoke(home, launcher, batch, worker=worker)
     rows = result["replies"]
-    assert not rows[0]["result"]["connected"]
+    # The game runs already, so Steam is not asked to open it.
+    assert rows[0]["error"]["code"] == "game_running", rows[0]
     assert rows[1] == rows[2] and rows[1]["result"]["status"] == "waiting" and not rows[1]["result"]["heroReady"]
     for seq, index in enumerate([1, 3, 4, 6, 8], start=1):
         assert rows[index]["targetScope"] == {"kind": "process", "pid": result["pid"]}
@@ -55,7 +56,7 @@ def check_worker_session(root, launcher, invoke, steam_id):
     receipt = json.loads((data / "runtime-request.json").read_bytes())
     assert receipt["outcome"] == "confirmed" and receipt["receipt"]["heroId"] == "hero-6"
     assert (home / "trace").read_text().splitlines() == [
-        f"steam://run/{steam_id}", "ping", "bootstrap", "ping", "configure", "ack",
+        "ping", "bootstrap", "ping", "configure", "ack",
         "status", "ack", "status", "ack", "status", "ack", "close", "ping", "status", "ack", "status", "close",
     ]
     print("Hades worker session: cold, duplicate, passive, fresh status, warm reuse, lost ACK and non-replay")
@@ -125,7 +126,7 @@ def check_worker_session(root, launcher, invoke, steam_id):
     files = other / "Library/Application Support/MacGamingTrainer/hades"
     assert json.loads((files / "preferences.json").read_bytes())["features"]["gameSpeed"] == 2.5
     assert json.loads((files / "runtime-request.json").read_bytes())["outcome"] == "confirmed"
-    assert (other / "trace").read_text().splitlines() == (home / "trace").read_text().splitlines()[1:]
+    assert (other / "trace").read_text().splitlines() == (home / "trace").read_text().splitlines()
 
     # Ownership reacquisition must drop the previous ready Hero, whether or
     # not another writer has left a same-process marker in the meantime.
