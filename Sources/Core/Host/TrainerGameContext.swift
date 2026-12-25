@@ -728,6 +728,9 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     private let startBackend: () -> Void
     fileprivate let workerIsStarted: () -> Bool
     fileprivate let runningTargetNeedsRestart: () -> Bool
+    fileprivate let hasOpenToolWindows: () -> Bool
+    fileprivate let targetIsRunning: () -> Bool
+    private let backendStatusValue: () -> TrainerBackendStatus
     fileprivate let restartLock: () -> TrainerRestartLock?
     fileprivate let inherit: (TrainerRestartLock) -> Void
     fileprivate let release: (TrainerLocalizationStore) -> Void
@@ -759,6 +762,9 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
         workerIsStarted = { context.session.isStarted }
         runningTargetNeedsRestart = { context.runningTargetNeedsRestart }
         restartLock = { context.restartLock }
+        hasOpenToolWindows = { context.toolWindows.hasOpenWindows }
+        targetIsRunning = { context.targetMonitor.refresh(); return context.services.targetObservation.isRunning }
+        backendStatusValue = { context.backendStatus }
         inherit = context.inherit
         release = context.release
         #if MGT_DEVELOPMENT_WORKER
@@ -779,6 +785,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
 
     var connected: Bool { connectedValue() }
     var canTerminate: Bool { canTerminateValue() }
+    var backendStatus: TrainerBackendStatus { backendStatusValue() }
 
     func makeSidebarCard(selected: Bool, onSelect: @escaping () -> Void) -> AnyView {
         sidebarCard(selected, onSelect)
@@ -847,6 +854,13 @@ package enum TrainerGameChangeRefusal: Equatable {
     case targetRestartRequired
     /// The player kept a tool window that has unsaved work.
     case toolWindowKept
+}
+
+/// Why a game's module cannot change right now. It never names another game.
+package enum TrainerGameHold: Equatable {
+    case quitting, changing, targetRestartRequired, connected, busy, toolWindow, editing
+    /// The running game may hold code that only its exit replaces.
+    case gameRunning
 }
 
 @MainActor
@@ -923,6 +937,25 @@ package final class TrainerApplicationCoordinator: ObservableObject {
 
     package func removeGame(id: String, completion: @escaping (TrainerGameChangeRefusal?) -> Void) {
         changeGame(id, to: nil, completion: completion)
+    }
+
+    /// Whether a change may happen without asking the player anything. An open
+    /// tool window or a field being edited holds it, even without a draft.
+    func hold(on id: String) -> TrainerGameHold? {
+        if let refusal = changeRefusal { return refusal == .quitting ? .quitting : .changing }
+        guard let game = contexts.first(where: { $0.id == id }) else { return nil }
+        if game.runningTargetNeedsRestart() { return .targetRestartRequired }
+        if game.connected { return .connected }
+        if game.hasOpenToolWindows() { return .toolWindow }
+        if !game.canTerminate { return .busy }
+        let editing = id == selectedGameID && NSApplication.shared.windows.contains {
+            ($0.firstResponder as? NSTextView)?.isFieldEditor == true
+        }
+        return editing ? .editing : nil
+    }
+
+    func targetIsRunning(_ id: String) -> Bool {
+        contexts.first { $0.id == id }?.targetIsRunning() == true
     }
 
     private var changeRefusal: TrainerGameChangeRefusal? {

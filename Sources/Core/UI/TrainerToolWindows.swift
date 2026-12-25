@@ -89,9 +89,7 @@ final class TrainerToolWindowStore: NSObject, ObservableObject, NSWindowDelegate
         }
     }
 
-    #if MGT_DEVELOPMENT_WORKER
     var hasOpenWindows: Bool { !entries.isEmpty }
-    #endif
 
     var canCloseAll: Bool { entries.values.allSatisfy { $0.content.canClose() } }
 
