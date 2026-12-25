@@ -144,6 +144,8 @@ private func recovered(_ mode: String, peer: MailboxEndpoint, pid: pid_t, journa
         }
     }
     try require(try !recover("another", ["requestId": "another"]))
+    do { try journal.requireClear(owner); throw Failure.check(#line) } catch RecoveryFailure.unknown {}
+    try require(try peer.ping()?.tainted == false)
     try require(journal.ownedMailboxRow(owner, requestID: "lost") != nil)
     let proven = mode == "recover_settle"
     try require(try recover("lost", proven ? ["requestId": "lost"] : nil) == proven)
@@ -300,6 +302,44 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         if mode == "reconnect" {
             try expect(.restartRequired) { _ = try CommandMailbox(peer) }
             return WorkerReply([:])
+        }
+        if mode == "bind_retire_eof" {
+            let speedHelper = (params["speedHelper"] as? String).flatMap(UUID.init(uuidString:))
+            func speedPayload(_ speed: Double) -> Data {
+                if let speedHelper {
+                    return withUnsafeBytes(of: speed) { Data($0) } + withUnsafeBytes(of: speedHelper.uuid) { Data($0) }
+                }
+                return speed == 1 ? Data() : withUnsafeBytes(of: Float(speed)) { Data($0) }
+            }
+            let box = try CommandMailbox(peer)
+            let retiredKey = box.nextReceiptKey
+            _ = try accepted(box, "before-retire")
+            let (_, ticket) = try box.control(.init(2, payload: speedPayload(2)), mutating: true) { reply in
+                guard reply.status == 0, reply.number == 2 else { return .failed(.unknown("bad speed set")) }
+                if speedHelper != nil { return .accepted }
+                return .acknowledgeWith(.init(4, payload: withUnsafeBytes(of: reply.value) { Data($0) }))
+            }
+            if let ticket { try box.acknowledge(ticket) }
+            let (readBack, _) = try box.control(.init(1, payload: speedPayload(2)), mutating: false) { reply in
+                guard reply.status == 0, reply.number == 2 else { return .failed(.unknown("bad speed read")) }
+                return .accepted
+            }
+            try require(readBack.number == 2)
+            // Retire the bound lease: no further execute/control may pass through it,
+            // and its retired generation is unauthorized on the rendezvous socket.
+            try box.close()
+            try expect(.notSent(ESRCH)) { _ = try execute(box, "after-retire") }
+            try expect(.notSent(ESRCH)) { _ = try box.control(.init(1, payload: speedPayload(1)), mutating: false) { _ in .accepted } }
+            let retiredReply = try peer.control(.init(1, payload: speedPayload(1)),
+                                                generation: (retiredKey.generationHigh, retiredKey.generationLow),
+                                                mutating: false)
+            try require(retiredReply.status == MGT_RDV_UNAUTHORIZED)
+            // Bind a replacement lease, restore speed, then exit cleanly on EOF without close().
+            let second = try CommandMailbox(peer)
+            _ = try accepted(second, "rebound")
+            let (reset, _) = try second.control(.init(3, payload: speedPayload(1)), mutating: true) { _ in .accepted }
+            try require(reset.status == 0 && reset.number == 1)
+            _exit(0)
         }
         try require(try peer.ping()?.ready == true)
         if mode == "fresh" {

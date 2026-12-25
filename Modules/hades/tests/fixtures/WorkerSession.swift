@@ -20,6 +20,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
     private var clockScenario: Bool { home.lastPathComponent == "clock-readback" }
     private var clockExit: Bool { home.lastPathComponent.hasPrefix("clock-exit-") }
     private var disconnectScenario: Bool { home.lastPathComponent.hasPrefix("disconnect-") }
+    private var commandWrongID: Bool { home.lastPathComponent == "command-wrong-id" }
     private lazy var speed = home.lastPathComponent == "clock-exit-refused" ? 2.5 : 1.0
     private var invincible = false
 
@@ -66,7 +67,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
         if seq > 1 {
             result["features"] = ["moneyNoDecrease": true, "gameSpeed": 9] as [String: Any]
         }
-        if clockScenario || clockExit || disconnectScenario {
+        if clockScenario || clockExit || disconnectScenario || commandWrongID {
             var features = HadesPreferences.residentFeatures(HadesPreferences.defaults)
             features["invincibility"] = invincible
             result = ["scene": "house", "heroReady": true, "heroId": "hero", "status": "ready",
@@ -84,7 +85,8 @@ private final class OwnedMailbox: HadesDirectMailbox {
                       "healthLocked": false, "moneyLocked": false, "rerollsLocked": false,
                       "resourceLocks": locked ? ["Gems": 3] : [String: Int]()]
         }
-        let row: [String: Any] = ["__mgtReceipt": ["id": id, "method": method], "result": result]
+        let receiptID = (commandWrongID && method == "set_feature") ? "other" : id
+        let row: [String: Any] = ["__mgtReceipt": ["id": receiptID, "method": method], "result": result]
         return .init(bytes: try JSONSerialization.data(withJSONObject: row), sequence: UInt64(seq)) {
             let path = self.home.appendingPathComponent("Library/Application Support/MacGamingTrainer/hades/runtime-request.json")
             let record = try BackendFiles.json(Data(contentsOf: path))
@@ -168,7 +170,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
         if clockExit, method == "spawn_reward" {
             return try receive(id, method, deadline)
         }
-        if clockScenario, method == "set_feature", values["feature"] as? String == "invincibility",
+        if clockScenario || commandWrongID, method == "set_feature", values["feature"] as? String == "invincibility",
            let value = values["value"] as? Bool {
             invincible = value
             return try receive(id, method, deadline)

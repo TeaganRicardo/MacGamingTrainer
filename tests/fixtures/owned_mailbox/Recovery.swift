@@ -81,6 +81,22 @@ struct Probe {
         let wrongSequence = OwnedMailboxReceiptKey(generationHigh: key.generationHigh, generationLow: key.generationLow,
                                                    sequence: .max, requestID: key.requestID)!
         for other in [wrongGeneration, wrongID, wrongSequence] { expect(client.query(other, lifetime) == .inFlightOrUnknown) }
+        try expect(observer.queryOwnedMailbox(lifetime, requestID: "wrong-id") { _, _ in
+            fatalError("queried a mismatched ASCII request ID")
+        } == .inFlightOrUnknown)
+        let wrongASCIIKey = OwnedMailboxReceiptKey(generationHigh: key.generationHigh, generationLow: key.generationLow,
+                                                   sequence: 1, requestID: "wrong-id")!
+        expect(client.query(wrongASCIIKey, lifetime) == .inFlightOrUnknown)
+        for mismatched in [wrongID, wrongASCIIKey] {
+            try expect(!observer.settleOwnedMailbox(lifetime, key: mismatched, receipt: ["requestId": mismatched.requestID]) {
+                fatalError("released mailbox on wrong request ID")
+            })
+        }
+        try expect(Data(contentsOf: path) == immutable)
+        do {
+            try observer.requireClear(lifetime)
+            fatalError("wrong request ID opened the recovery fence")
+        } catch RecoveryFailure.unknown {}
 
         let equivalentSpelling = ProcessLifetime(pid: lifetime.pid, identity: "owned-é")
         expect(equivalentSpelling.same(lifetime)) // Legacy lifetime equality remains unchanged.

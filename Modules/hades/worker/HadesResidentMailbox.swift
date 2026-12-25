@@ -23,12 +23,8 @@ final class HadesResidentMailbox: HadesDirectMailbox {
                                 diagnostic: "Missing packaged Hades mailbox library.")
         }
         do {
-            endpoint = try MailboxEndpoint(tag: "h1", pid: owner.pid, game: game, helperFile: helper,
-                                           cpu: CPU_TYPE_X86_64) {
-                guard ProcessLifetime.identify(owner.pid)?.same(owner) == true,
-                      let path = TrainerTargetExecutable.path(for: owner.pid) else { return false }
-                return TrainerTargetExecutable(path).url == target.executable.url
-            }
+            endpoint = try MailboxEndpoint.forTarget(target, tag: "h1", game: game,
+                                                     helperFile: helper, cpu: CPU_TYPE_X86_64)
         } catch { throw HadesMailboxClock.transportFailure(error) }
         resident = try HadesResidentProgram(directory: module.appendingPathComponent("backend"))
     }

@@ -391,8 +391,8 @@ def exercise_worker(worker, directory, mode, target, dylib, arch, other=None):
     commands = [mode, "mutation", "mutation", "count"] if other else [mode]
     lines = [json.dumps(dict(id=name, command=name, params=params)) for name in commands]
     output = subprocess.check_output(worker, input="\n".join(lines) + "\n", env=env, text=True)
-    if mode == "worker_loss":
-        assert not output
+    if mode in ("worker_loss", "bind_retire_eof"):
+        assert not output, (mode, output)
         return
     replies = [json.loads(row) for row in output.splitlines()]
     assert len(replies) == len(commands) and all(reply["ok"] for reply in replies), replies
@@ -459,7 +459,7 @@ def check_swift_client(dylib, host, worker, arch):
     # acknowledgements on Intel and immediate readback on arm64.
     deferred = arch == "x86_64"
     helper = helper_uuid(dylib, arch)
-    modes = ["normal", "late", "malformed", "invalid_utf8", "trigger_unknown", "exit", "worker_loss", "lost_control"]
+    modes = ["normal", "late", "malformed", "invalid_utf8", "trigger_unknown", "exit", "worker_loss", "bind_retire_eof", "lost_control"]
     if deferred:
         modes.append("tainted_control")
     # A claimed command outlives the claim deadline, inside or past its claimed budget.
@@ -483,7 +483,11 @@ def check_swift_client(dylib, host, worker, arch):
                     if mode in ("trigger_unknown", "tainted_control", *unsettled):
                         tainted = wait_for_taint(path, helper)
                         assert tainted["status"] == RDV_OK and tainted["tainted"], tainted
-                    if mode in settled:
+                    if mode == "bind_retire_eof":
+                        after = rendezvous(path, helper, GAME_UUID_RAW)
+                        assert after["ready"] and not after["tainted"] and not after["pending"], after
+                        exercise_worker(worker, directory, "fresh", target, dylib, arch)
+                    elif mode in settled:
                         # The game's own receipt settled it: no restart, and a new lease works.
                         after = rendezvous(path, helper, GAME_UUID_RAW)
                         assert after["ready"] and not after["tainted"], after
