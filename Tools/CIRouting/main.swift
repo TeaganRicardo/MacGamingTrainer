@@ -5,240 +5,282 @@ struct RoutingFailure: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-struct Lane: Encodable {
-    let name: String
-    let scopes: [String]
+struct RoutingFacts {
+    let excluded: [String]
+    let extraScopes: [String]
+    let macosUncertainty: String?
+    let sharedScopes: [String]?
+    let sharedUncertainty: String?
+    let scopeError: String?
+    static let empty = RoutingFacts(excluded: [], extraScopes: [], macosUncertainty: nil,
+                                    sharedScopes: nil, sharedUncertainty: nil, scopeError: nil)
 }
 
-struct Plan: Encodable {
-    /// Portable (Linux) scopes.
-    let scopes: [String]
-    /// App builds in order: "all" is the unified App, a module id its diagnostic App.
-    let apps: [String]
-    /// macOS test lanes.
-    let lanes: [Lane]
-    /// Whether the native speed preview runs.
-    let preview: Bool
-    let reason: String
-}
-
-struct Change {
-    let path: String
-    /// The file's Git blobs at the base and at HEAD, without a side where it is missing.
-    let blobs: [String]
-}
-
-/// Plans CI from the folders of the changed files. It never searches for users of a file:
-/// what is not clearly owned by one scope runs every scope.
 struct Router {
     let root: URL
     let discovery: String
-    let modules: [String]
-    /// Files each module's App ships, relative to the module. No entry if its manifest is unreadable.
-    let packaged: [String: Set<String>]
     let env = ProcessInfo.processInfo.environment
-    var allScopes: [String] { ["core"] + modules }
-
-    static let linuxOnlyFiles: Set<String> = [
-        ".github/workflows/linux-contracts.yml", "Tools/run_linux_checks.sh",
-        "Tools/python_static_checks.py", "Tools/python_static_requirements.txt",
-    ]
+    let modules: Set<String>
+    var allScopes: [String] { ["core"] + modules.sorted() }
 
     init(root: URL, discovery: String) throws {
         self.root = root
         self.discovery = discovery
-        modules = try MGTBuildManifest.discoverModuleIDs(root: root)
-        var packaged: [String: Set<String>] = [:]
-        for module in modules {
-            packaged[module] = try? Self.packagedFiles(root.appendingPathComponent("Modules/\(module)"))
-        }
-        self.packaged = packaged
+        self.modules = Set(try MGTBuildManifest.discoverModuleIDs(root: root))
     }
 
-    static func packagedFiles(_ module: URL) throws -> Set<String> {
-        let raw = try MGTBuildManifest.json(module.appendingPathComponent("module.json"))
-        var files = Set<String>()
-        for value in try MGTBuildManifest.array(raw["appResources"], "appResources") {
-            let row = try MGTBuildManifest.object(value, "appResources entry")
-            let source = try MGTBuildManifest.resourceSource(row["source"], build: raw["supportedBuild"] as? MGTBuildManifest.Object)
-            let target = try MGTBuildManifest.resolved(module, source, "source")
-            files.insert(source)
-            files.insert(MGTBuildManifest.repoRelative(target, module.resolvingSymlinksInPath()))
-        }
-        return files
-    }
-
-    func command(_ arguments: [String]) throws -> Data {
-        let process = Process(), output = Pipe()
+    func command(_ arguments: [String], input: Data? = nil) throws -> Data {
+        let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = arguments
         process.currentDirectoryURL = root
-        process.standardOutput = output
+        let out = Pipe()
+        process.standardOutput = out
+        // git cat-file consumes a list while writing the blobs. A temporary
+        // input file avoids a pipe deadlock when both streams exceed a pipe buffer.
+        let inputURL = input.map { _ in FileManager.default.temporaryDirectory
+            .appendingPathComponent("mgt-router-stdin-\(UUID().uuidString)") }
+        defer { if let inputURL { try? FileManager.default.removeItem(at: inputURL) } }
+        if let input, let inputURL {
+            try input.write(to: inputURL, options: .atomic)
+            process.standardInput = try FileHandle(forReadingFrom: inputURL)
+        }
         try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
-            throw RoutingFailure("\(arguments[0]) exited \(process.terminationStatus)")
+            throw RoutingFailure("\(arguments.first ?? "command") exited \(process.terminationStatus)")
         }
         return data
     }
 
-    func changes(since base: String) throws -> [Change] {
-        let data = try command(["git", "diff", "--no-ext-diff", "--no-renames", "--raw", "--no-abbrev", "-z",
-                                "\(base)^{commit}", "HEAD", "--"])
-        guard let text = String(data: data, encoding: .utf8) else { throw RoutingFailure("invalid UTF-8 in git diff") }
-        let fields = text.split(separator: "\0")
+    func git(_ arguments: String...) throws -> String {
+        let data = try command(["git", "-C", root.path] + arguments)
+        guard let text = String(data: data, encoding: .utf8) else { throw RoutingFailure("invalid UTF-8 in git output") }
+        return text
+    }
+
+    func changedPaths(_ base: String) throws -> [String] {
+        let sha = try git("rev-parse", "--verify", "--end-of-options", "\(base)^{commit}")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let fields = try git("diff", "--no-ext-diff", "--no-renames", "--raw", "-z", sha, "HEAD", "--")
+            .split(separator: "\0")
         guard fields.count.isMultiple(of: 2) else { throw RoutingFailure("invalid git diff") }
         return try stride(from: 0, to: fields.count, by: 2).map { index in
             let path = String(fields[index + 1])
-            // :<old mode> <new mode> <old blob> <new blob> <status>
-            let entry = fields[index].dropFirst().split(separator: " ").map(String.init)
-            guard entry.count == 5 else { throw RoutingFailure("invalid git diff") }
-            // A link can redirect files that this diff does not list.
-            if entry[0] == "120000" || entry[1] == "120000" { throw RoutingFailure("symbolic link changed at \(path)") }
-            return Change(path: path, blobs: entry[2...3].filter { !$0.allSatisfy { $0 == "0" } })
+            let parts = fields[index].dropFirst().split(separator: " ")
+            guard parts.count >= 2 else { throw RoutingFailure("invalid git diff") }
+            if parts.prefix(2).contains("120000") { throw RoutingFailure("symbolic link changed at \(path)") }
+            return path
         }
     }
-
-    // MARK: What a path is
 
     func owner(_ path: String) -> String? {
-        modules.first { path.hasPrefix("Modules/\($0)/") }
+        let parts = path.components(separatedBy: "/")
+        guard parts.count > 2, parts[0] == "Modules", modules.contains(parts[1]) else { return nil }
+        return parts[1]
     }
 
-    func isPackaged(_ path: String) -> Bool {
-        guard let module = owner(path) else { return false }
-        return packaged[module]?.contains(String(path.dropFirst("Modules/\(module)/".count))) ?? true
-    }
-
-    /// Documentation that no build or test reads.
-    func isDocumentation(_ path: String) -> Bool {
-        guard path.hasSuffix(".md") else { return false }
-        if let module = owner(path) { return path.hasPrefix("Modules/\(module)/evidence/") && !isPackaged(path) }
-        return path == "README.md" || path == "AGENTS.md" || path.hasPrefix("docs/")
-    }
-
-    /// A test or test input that no App ships.
-    func isTestFile(_ path: String) -> Bool {
-        guard let module = owner(path) else { return path.hasPrefix("tests/") }
-        return path.hasPrefix("Modules/\(module)/tests/") && !isPackaged(path)
-    }
-
-    static func isEntrypoint(_ path: String, in folder: String) -> Bool {
-        path.hasPrefix(folder + "/test_") && path.hasSuffix(".py") && !path.dropFirst(folder.count + 1).contains("/")
-    }
-
-    /// Whether macOS test lanes or Apps depend on a change. The preview has its own rule.
-    func affectsMac(_ change: Change) throws -> Bool {
-        let path = change.path
-        if isDocumentation(path) || path.hasPrefix("docs/") || path.hasPrefix("tests/native_speed_preview/")
-            || Self.linuxOnlyFiles.contains(path) { return false }
-        let tests = owner(path).map { "Modules/\($0)/tests" } ?? "tests"
-        guard isTestFile(path), Self.isEntrypoint(path, in: tests) else { return true }
-        return try change.blobs.contains { try declaresMac($0) }
-    }
-
-    /// The header rule of Tools/test_platform.swift: a test without the header runs only on Linux.
-    func declaresMac(_ blob: String) throws -> Bool {
-        let source = String(decoding: try command(["git", "cat-file", "blob", blob]), as: UTF8.self)
-        let lines = source.split(maxSplits: 2, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        let header: Substring? = lines[0].hasPrefix("#!") ? lines.dropFirst().first : lines[0]
-        return header?.hasPrefix("# mgt-test:") == true
-    }
-
-    // MARK: What a set of paths needs
-
-    func scopes(for paths: [String]) -> (names: [String], reason: String) {
-        if let shared = paths.first(where: { owner($0) == nil && !Self.isEntrypoint($0, in: "tests") }) {
-            return (allScopes, "every scope for \(shared)")
-        }
-        let touched = Set(paths.map { owner($0) ?? "core" })
-        let names = allScopes.filter { touched.contains($0) }
-        return (names, names.isEmpty ? "nothing" : names.joined(separator: ", "))
-    }
-
-    func apps(for paths: [String], products: [String]) -> [String] {
-        let inputs = paths.filter { !isTestFile($0) }
-        if inputs.isEmpty { return [] }
-        let owners = Set(inputs.map { owner($0) ?? "" })
-        if owners.count == 1, let module = owners.first, products.contains(module) { return [module] }
-        // On a pull request the unified App covers every module, unless the build script itself changed.
-        let unifiedOnly = env["GITHUB_EVENT_NAME"] == "pull_request" && !inputs.contains("build.sh")
-        return ["all"] + (unifiedOnly ? [] : products)
-    }
-
-    /// One Mac for up to 600 estimated seconds of tests, otherwise two balanced ones.
-    func lanes(for scopes: [String]) throws -> [Lane] {
-        if scopes.isEmpty { return [] }
-        let output = try command(["bash", discovery, "--macos-weights"] + scopes)
-        let seconds = try JSONDecoder().decode([String: Int].self, from: output)
-        let active = scopes.filter { seconds[$0] != nil }
-        if active.isEmpty { return [] }
-        var groups = [active]
-        if active.count > 1, active.reduce(0, { $0 + seconds[$1]! }) > 600 {
-            var totals = [0, 0]
-            groups = [[], []]
-            for scope in active.sorted(by: { seconds[$0]! == seconds[$1]! ? $0 < $1 : seconds[$0]! > seconds[$1]! }) {
-                let lighter = totals[0] <= totals[1] ? 0 : 1
-                groups[lighter].append(scope)
-                totals[lighter] += seconds[scope]!
+    func packaged(_ module: String, path: String) -> Bool {
+        let directory = root.appendingPathComponent("Modules/\(module)")
+        do {
+            let raw = try MGTBuildManifest.json(directory.appendingPathComponent("module.json"))
+            var destinations = Set<String>(), sources: [String] = []
+            for value in try MGTBuildManifest.array(raw["appResources"], "appResources") {
+                let row = try MGTBuildManifest.object(value, "appResources entry")
+                try MGTBuildManifest.check(Set(row.keys) == ["source", "destination"], "malformed appResources")
+                let source = try MGTBuildManifest.resourceSource(row["source"], build: raw["supportedBuild"] as? MGTBuildManifest.Object)
+                let destination = try MGTBuildManifest.relative(row["destination"], "destination")
+                let key = MGTBuildManifest.folded(destination)
+                try MGTBuildManifest.check(!destinations.contains { $0 == key || $0.hasPrefix(key + "/") || key.hasPrefix($0 + "/") },
+                                           "overlapping appResources destinations")
+                destinations.insert(key)
+                let resolved = try MGTBuildManifest.resolved(directory, source, "source")
+                sources.append(source)
+                sources.append(MGTBuildManifest.repoRelative(resolved, directory.resolvingSymlinksInPath()))
             }
-            if !groups[0].contains(active[0]) { groups.swapAt(0, 1) }
-        }
-        return groups.map { group in
-            let names = active.filter { group.contains($0) }
-            return Lane(name: names.joined(separator: "+"), scopes: names)
-        }
+            return sources.contains { path == $0 || path.hasPrefix($0 + "/") }
+        } catch { return true }
     }
 
-    func plan(base: String) throws -> Plan {
-        for module in modules {
-            let path = "docs/reference/\(module)"
-            if FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path) {
-                throw RoutingFailure("\(path): game-specific reference belongs under Modules/\(module)/")
-            }
+    func nonBuildDocumentation(_ path: String) -> Bool {
+        if path == "README.md" || path == "AGENTS.md" || (path.hasPrefix("docs/") && path.hasSuffix(".md")) { return true }
+        guard path.hasSuffix(".md"), let module = owner(path) else { return false }
+        let parts = path.components(separatedBy: "/")
+        return parts.count > 3 && parts[2] == "evidence" && !packaged(module, path: parts.dropFirst(2).joined(separator: "/"))
+    }
+
+    func buildInput(_ path: String) -> Bool {
+        let parts = path.components(separatedBy: "/")
+        if parts[0] == "tests" { return false }
+        if let module = owner(path), parts.count > 3, parts[2] == "tests" {
+            return packaged(module, path: parts.dropFirst(2).joined(separator: "/"))
         }
-        let product = try MGTBuildManifest.json(root.appendingPathComponent("app.json"))
-        guard let products = product["modules"] as? [String], !products.isEmpty,
-              Set(products).count == products.count, Set(products).isSubset(of: modules) else {
+        return !nonBuildDocumentation(path)
+    }
+
+    static func coreTest(_ path: String) -> Bool {
+        let parts = path.components(separatedBy: "/")
+        return parts.count == 2 && parts[0] == "tests" && parts[1].hasPrefix("test_") && parts[1].hasSuffix(".py")
+    }
+
+    func lanes(_ scopes: [String], _ loads: [String: Int]) -> [[String: Any]] {
+        let active = scopes.compactMap { scope in loads[scope].map { (scope, $0) } }
+        guard !active.isEmpty else { return [] }
+        let scopes = active.map(\.0)
+        func lane(_ scopes: [String]) -> [String: Any] {
+            ["name": scopes.joined(separator: "+"), "scopes": scopes, "shard": "1/1"]
+        }
+        if active.count == 1 || active.reduce(0, { $0 + $1.1 }) <= 600 { return [lane(scopes)] }
+        var buckets = [Set<String>(), Set<String>()], totals = [0, 0]
+        for (scope, weight) in active.sorted(by: { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }) {
+            let i = totals[0] <= totals[1] ? 0 : 1
+            buckets[i].insert(scope)
+            totals[i] += weight
+        }
+        return buckets.map { bucket in scopes.filter(bucket.contains) }
+            .filter { !$0.isEmpty }
+            .sorted { scopes.firstIndex(of: $0[0])! < scopes.firstIndex(of: $1[0])! }.map(lane)
+    }
+
+    func artifactPlan(base: String, paths: [String]?) throws -> (Bool, [String], String) {
+        let raw = try MGTBuildManifest.json(root.appendingPathComponent("app.json"))
+        guard let selected = raw["modules"] as? [String], !selected.isEmpty,
+              Set(selected).count == selected.count, Set(selected).isSubset(of: modules) else {
             throw RoutingFailure("app.json must declare unique, discoverable product modules")
         }
+        if env["MGT_CI_FULL"] == "1" { return (true, selected, "full run") }
+        do {
+            let changed = try paths ?? changedPaths(base)
+            let inputs = changed.filter(buildInput)
+            if !changed.isEmpty && inputs.isEmpty { return (false, [], "only tests or non-build documentation changed") }
+            var owners = Set<String>()
+            for path in inputs {
+                guard let module = owner(path) else { return (true, selected, "shared or unknown ownership in \(path)") }
+                owners.insert(module)
+            }
+            guard owners.count == 1, let module = owners.first else { return (true, selected, "mixed modules or an empty diff") }
+            guard selected.contains(module) else { return (true, selected, "\(module) is not a product module") }
+            return (false, [module], "build inputs only in \(module)")
+        } catch { return (true, selected, "build inputs could not be determined (\(error))") }
+    }
 
-        let full = env["MGT_CI_FULL"] == "1"
-        var changed: [Change] = [], mac: [String] = [], everything = "full run"
-        if !full {
-            do {
-                everything = "empty diff"
-                changed = try changes(since: base)
-                mac = try changed.filter { try affectsMac($0) }.map(\.path)
-            } catch {
-                everything = "the diff could not be read (\(error))"
-                changed = []
+    func plan(base: String, macos: Bool) throws -> [String: Any] {
+        if !macos {
+            for module in modules.sorted() {
+                let path = "docs/reference/\(module)"
+                if FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path) {
+                    throw RoutingFailure("\(path): game-specific reference belongs under Modules/\(module)/")
+                }
             }
         }
-        let paths = changed.map(\.path)
-        // Before the early return, so that broken scenario metadata always fails.
-        let preview = try affectsPreview(paths)
-        if paths.isEmpty {
-            let unifiedOnly = !full && env["GITHUB_EVENT_NAME"] == "pull_request"
-            return Plan(scopes: allScopes, apps: ["all"] + (unifiedOnly ? [] : products),
-                        lanes: try lanes(for: allScopes), preview: true, reason: "everything: \(everything)")
+        let full = env["MGT_CI_FULL"] == "1"
+        var scopes = allScopes, reason = "full run", paths: [String] = [], artifactPaths: [String]?
+        let linuxOnly = Set([".github/workflows/linux-contracts.yml", "Tools/run_linux_checks.sh",
+                             "Tools/python_static_checks.py", "Tools/python_static_requirements.txt"])
+        let changed: [String]
+        do {
+            changed = try full ? [] : changedPaths(base)
+        } catch {
+            let artifacts = try artifactPlan(base: base, paths: nil)
+            return try result(scopes: scopes, app: artifacts.0,
+                          diagnostics: macos && env["GITHUB_EVENT_NAME"] == "pull_request" && artifacts.0 ? [] : artifacts.1,
+                          reason: "full suite because scope could not be determined (\(error)); \(artifacts.2)")
         }
-        let portable = scopes(for: paths.filter { !isDocumentation($0) })
-        let native = scopes(for: mac)
-        return Plan(scopes: portable.names, apps: apps(for: mac, products: products),
-                    lanes: try lanes(for: native.names), preview: preview,
-                    reason: "Linux: \(portable.reason); macOS: \(native.reason)")
+        paths = changed.filter {
+            !nonBuildDocumentation($0) && !(macos &&
+                ($0.hasPrefix("docs/") || linuxOnly.contains($0) || nativePreviewOnlyPath($0)))
+        }
+        if !changed.isEmpty && paths.isEmpty {
+            return skipped(macos: macos)
+        }
+        let facts = facts(base: base, paths: paths, macos: macos)
+        if !full {
+            if let error = facts.scopeError {
+                reason = "full suite because scope could not be determined (\(error))"
+            } else if let unknown = facts.macosUncertainty {
+                artifactPaths = paths
+                reason = "full suite because \(unknown)"
+            } else {
+                let excluded = Set(facts.excluded)
+                paths.removeAll(where: excluded.contains)
+                if !changed.isEmpty && paths.isEmpty { return skipped(macos: macos) }
+                artifactPaths = paths
+                (scopes, reason) = classify(paths: paths, facts: facts)
+                if !facts.extraScopes.isEmpty {
+                    let merged = Set(scopes + facts.extraScopes)
+                    scopes = allScopes.filter(merged.contains)
+                    reason = "isolated scopes (\(scopes.joined(separator: ", ")))"
+                }
+                if !excluded.isEmpty { reason += "; excluded \(excluded.count) Linux-only test(s)" }
+            }
+        }
+        let artifacts = try artifactPlan(base: base, paths: artifactPaths)
+        let diagnostics = macos && !full && env["GITHUB_EVENT_NAME"] == "pull_request" && artifacts.0 && !paths.contains("build.sh")
+            ? [] : artifacts.1
+        return try result(scopes: scopes, app: artifacts.0, diagnostics: diagnostics,
+                          reason: "\(reason); \(artifacts.2)")
     }
+
+    private func classify(paths: [String], facts: RoutingFacts) -> ([String], String) {
+        if paths.isEmpty { return (allScopes, "full suite for an empty diff") }
+        var touched = Set<String>()
+        for path in paths {
+            if nonBuildDocumentation(path) { continue }
+            if let owner = owner(path) { touched.insert(owner) }
+            else if Self.coreTest(path) { touched.insert("core") }
+            else if !path.hasPrefix("tests/") { return (allScopes, "full suite for shared or unknown ownership in \(path)") }
+        }
+        if let reason = facts.sharedUncertainty { return (allScopes, "full suite because \(reason)") }
+        touched.formUnion(facts.sharedScopes ?? [])
+        if touched.isEmpty { return ([], "documentation-only change") }
+        let scopes = allScopes.filter(touched.contains)
+        return (scopes, "isolated scopes (\(scopes.joined(separator: ", ")))")
+    }
+
+    private func skipped(macos: Bool) -> [String: Any] {
+        ["run": false, "scopes": [], "macos_jobs": [], "app": false, "diagnostics": [],
+         "reason": macos ? "no macOS inputs" : "documentation-only change"]
+    }
+
+    private func result(scopes: [String], app: Bool, diagnostics: [String], reason: String) throws -> [String: Any] {
+        let data = try command(["bash", discovery, "--macos-weights"] + scopes)
+        let weights = try JSONDecoder().decode([String: Int].self, from: data)
+        let jobs = lanes(scopes, weights)
+        return ["run": true, "scopes": scopes, "macos_jobs": jobs, "app": app,
+                "diagnostics": diagnostics, "reason": reason]
+    }
+
 }
 
 do {
     let args = Array(CommandLine.arguments.dropFirst())
-    guard args.count == 4, args[0] == "--base" else { throw RoutingFailure("usage: ci_scope.sh --base COMMIT") }
-    let router = try Router(root: URL(fileURLWithPath: args[2]).resolvingSymlinksInPath(), discovery: args[3])
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    let json = try encoder.encode(router.plan(base: args[1]))
+    guard args.count == 5, args[0] == "--base",
+          ["--plan", "--macos-plan", "--native-preview-plan", "--artifacts", "--documentation-only"].contains(args[2]) else {
+        throw RoutingFailure("Expected --base COMMIT (--plan|--macos-plan|--native-preview-plan|--artifacts|--documentation-only) ROOT DISCOVERY")
+    }
+    let root = URL(fileURLWithPath: args[3]).resolvingSymlinksInPath()
+    if args[2] == "--documentation-only" {
+        // Failure to classify an input must not permit a documentation skip.
+        do {
+            let router = try Router(root: root, discovery: args[4])
+            let paths = try router.changedPaths(args[1])
+            exit(!paths.isEmpty && paths.allSatisfy(router.nonBuildDocumentation) ? 0 : 1)
+        } catch {
+            exit(1)
+        }
+    }
+    let router = try Router(root: root, discovery: args[4])
+    let value: [String: Any]
+    if args[2] == "--artifacts" {
+        let (app, diagnostics, reason) = try router.artifactPlan(base: args[1], paths: nil)
+        value = ["app": app, "diagnostics": diagnostics, "reason": reason]
+    } else if args[2] == "--native-preview-plan" {
+        value = try router.nativePreviewPlan(base: args[1])
+    } else {
+        value = try router.plan(base: args[1], macos: args[2] == "--macos-plan")
+    }
+    let json = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
     print(String(decoding: json, as: UTF8.self))
 } catch {
     FileHandle.standardError.write(Data("\(error)\n".utf8))

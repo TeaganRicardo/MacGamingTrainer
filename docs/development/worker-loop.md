@@ -56,7 +56,7 @@ First development and optimized CLI builds took 6.732 and 34.920 s, respectively
 
 The ready-worker case remains below 1 s; it is not an App restart or a live-game measurement.
 
-The table above is an offline Linux measurement, not macOS lane timing.
+The table above is an offline Linux measurement, not macOS shard timing.
 The historical scheduling estimates for two Core Save entries in the [earlier candidate](https://github.com/TeaganRicardo/MacGamingTrainer/blob/11079ce8cfa8e7b3d1c2f0c2c34a159752642fec/docs/development/worker-loop.md#december-19-checkpoint-before-source-deletion)
 are pre-deletion estimates; this update does not change any CI weights.
 
@@ -74,7 +74,7 @@ assigned runner time, matched full routes and queue time.
 
 The December 19 measurement plan called for the same clean, no-change,
 module-edit, shared-edit and ready-worker workloads on one post-#1728 revision.
-#1729 and #1728 have since closed. Keep successful equivalent lanes separate;
+#1729 and #1728 have since closed. Keep successful equivalent shards separate;
 queue time, skipped jobs and cancelled attempts are not successful test durations.
 
 ## Product archive comparison (#1744)
@@ -166,7 +166,7 @@ Use the [Reference prerequisites](../../ContractFixtures/reference_module/README
 ```sh
 git status --short
 python3 -B tests/measure_worker_loop.py --samples 20 --clean-samples 3 > loop.json
-bash Tools/ci_scope.sh --base HEAD^           # plan for the current commit
+bash Tools/ci_scope.sh --base HEAD^ --plan    # plan for the current commit
 bash Tools/test_platform.sh linux             # declared portable entrypoints
 bash Tools/run_linux_checks.sh                  # actual outcomes, with CI prerequisites
 ```
@@ -240,4 +240,4 @@ All six Mac and the first three Linux jobs had exact Swift test-cache hits. The 
 
 For example, on `67b0725`, the six newly portable Core entrypoints took about 84 s from Linux log timestamps: development build 36, replay 21, Reference worker 17, Save 6, state 3 and headless CLI 2 (rounded individually). On macOS only the development and replay entrypoints were new, at 61 and 20 s. Core build/test owners should profile repeated fixture compilation before sharing any artifacts; preserve independent worker inputs and cold-build assertions. Module-only scopes should not inherit these Core tests.
 
-For a repeat comparison, use `gh api repos/TeaganRicardo/MacGamingTrainer/actions/runs/RUN_ID/jobs` for job and step timestamps; check the runner logs for the executed counts and the cache restore steps. Match event, scope, cache state and test set. Use a representative product port when comparing product behavior. Do not extrapolate Reference measurements to product startup or packaging, or compare a queued job that never ran with a completed test duration.
+For a repeat comparison, use `gh api repos/TeaganRicardo/MacGamingTrainer/actions/runs/RUN_ID/jobs` for job and step timestamps; check the runner logs for the executed counts and `SWIFT_HIT`. Match event, scope, shard, cache state and test set. Use a representative product port when comparing product behavior. Do not extrapolate Reference measurements to product startup or packaging, or compare a queued job that never ran with a completed test duration.

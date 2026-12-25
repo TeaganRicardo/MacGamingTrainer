@@ -13,7 +13,8 @@ independent expected data. CI discovers them by path with
 `bash Tools/test_platform.sh`; a `# mgt-test:` header declares a non-default
 platform and any required native journey, without executing Python. The Swift
 CI router (`Tools/ci_scope.sh`) and discovery tool are the sole planning
-implementations. The Swift
+implementations; the historical Python algorithms live under `tests/oracles/`
+for independent parity checks. The Swift
 assertions run in a SwiftPM `.testTarget` under `swift test --filter`. The
 fixture driver checks that
 each requested XCTest case actually ran, not just the process exit status.
@@ -143,18 +144,20 @@ field/AX preview returns to its original speed without sending a write, then
 checks a passive refresh. The scoped model journeys intentionally test different
 invariants such as stale binding release after a profile or target transition.
 
-The native router selects this preview once, as the `preview` job of the Build
-2 macOS workflow, when its Core/frontend, scripted peers, shared fixture,
-generation, staging or declared resource inputs change, and on full runs.
-Unrelated games and tests do not select it. Preview-only inputs do not require
-a regular macOS test lane or App build. The `preview` job reports its own
-result and is not a dependency of the required `build` check. The trusted
-Bitrise pool that runs it is not a fork sandbox: `build` fails for a fork
-change that needs any macOS work, the preview included, until a maintainer
-reviews and tests it on a same-repository branch. Same-repository PRs, main
-pushes, nightly and manual runs use the same script and XCTest case. The
-preview's actual runner time remains part of CI occupancy, not free time
-within another lane.
+The native router selects this preview once in the independent
+`Native speed previews` workflow when its Core/frontend, scripted peers,
+shared fixture, generation, staging or declared resource inputs change, and on
+full runs. Unrelated games and tests do not select it. Preview-only inputs
+do not require a regular macOS test shard or App build. Ordinary test shards
+use the trusted Bitrise pool, as does the single independent foreground preview.
+Its independent `preview-check` reports failure when a selected preview fails,
+is cancelled or is missing. It is not a dependency of the required Build 2 gate.
+This pool is not a fork sandbox: the ordinary required build check still fails
+closed for fork changes requiring ordinary macOS work; a fork requiring only the
+foreground preview fails its independent check until a maintainer reviews and
+tests it on a same-repository branch. Same-repository PRs, main pushes, nightly
+and manual runs use the same script and XCTest case. The preview's actual runner time remains part
+of CI occupancy, not free time within another lane.
 
 The generated preview App, SwiftPM graph, and all XCTest project deployment
 settings share the selected product/module manifest's minimum macOS version.

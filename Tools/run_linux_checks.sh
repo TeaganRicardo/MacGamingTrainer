@@ -20,8 +20,8 @@ LANE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/mgt-lane-XXXXXX")" || exit 2
 trap 'rm -rf -- "$LANE_TMP"' EXIT
 export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
 mkdir -p "$HOME" || exit 2
-# The gates below share one binding tool; the first of them compiles it.
-binding_tool="$LANE_TMP/binding-tool"
+binding_tool="${MGT_BINDING_TOOL:-$LANE_TMP/binding-tool}"
+unset MGT_BINDING_TOOL
 
 failures=()
 run() {

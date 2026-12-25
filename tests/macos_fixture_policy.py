@@ -391,7 +391,7 @@ def _report_expiry(budget: FixtureBudget, elapsed: float, phase: str,
                    diagnostics: Sequence[Path], environ: Mapping[str, str], wrapper_step: str | None) -> None:
     context = ''.join(f" {key}={environ[var]}" for key, var in (
         ("job", "GITHUB_JOB"), ("scope", "MGT_MACOS_TEST_SCOPE"),
-        ("test", "MGT_MACOS_TEST_PATH"),
+        ("shard", "MGT_MACOS_TEST_SHARD"), ("test", "MGT_MACOS_TEST_PATH"),
     ) if environ.get(var))
     if wrapper_step is not None:
         context += f" wrapper_step={wrapper_step}"
@@ -660,13 +660,17 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
         f" native_completion={native_completion}"
         if process.returncode == 0 and marker and stdout and marker in stdout.splitlines() else ""
     )
-    print(f"macos_fixture_watchdog_done {budget.describe()} elapsed={elapsed:.1f}s "
-          f"returncode={process.returncode}{step}{completion}", flush=True)
+    _watchdog_record(f"macos_fixture_watchdog_done {budget.describe()} elapsed={elapsed:.1f}s "
+                     f"returncode={process.returncode}{step}{completion}")
     _record_timing(budget, elapsed, "completed", env)
     result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     if check:
         result.check_returncode()
     return result
+
+
+def _watchdog_record(line: str) -> None:
+    print(line, flush=True)
 
 
 def launch_fixture(argv: Sequence[str | FixtureWorker], *, journey: str,
@@ -680,6 +684,6 @@ def launch_fixture(argv: Sequence[str | FixtureWorker], *, journey: str,
     # A caller may name an existing wrapper boundary, independent of the
     # driver's own progress marker. It does not establish what ran inside the child.
     step = f" wrapper_step={wrapper_step}" if wrapper_step is not None else ""
-    print(f"macos_fixture_watchdog_start {budget.describe()}{step}", flush=True)
+    _watchdog_record(f"macos_fixture_watchdog_start {budget.describe()}{step}")
     return run_watchdog(argv, budget=budget, environ=environ, phase_file=phase_file,
                         wrapper_step=wrapper_step, diagnostics=diagnostics, **kwargs)

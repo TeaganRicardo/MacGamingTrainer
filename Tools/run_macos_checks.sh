@@ -6,14 +6,18 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
-usage() { echo "usage: run_macos_checks.sh [--scope <all|core|module_id>] [--overlap-offline]" >&2; exit 2; }
+usage() { echo "usage: run_macos_checks.sh [--scope <all|core|module_id>] [--shard K/N] [--overlap-offline]" >&2; exit 2; }
 scope="${MGT_CI_SCOPE:-all}"
+shard=
 overlap_offline=0
 while (($#)); do
   case "$1" in
     --scope)
       [ $# -ge 2 ] || usage
       scope="$2"; shift ;;
+    --shard)
+      [ $# -ge 2 ] || usage
+      shard="$2"; shift ;;
     --overlap-offline) overlap_offline=1 ;;
     *) usage ;;
   esac
@@ -43,6 +47,7 @@ trap 'exit 143' TERM
 export TMPDIR="$LANE_TMP" HOME="$LANE_TMP/home"
 mkdir -p "$HOME" || exit 2
 
+# Build the test list for the active scope, then optionally shard it.
 if [ "$scope" = "all" ]; then
   tests="$(bash Tools/test_platform.sh macos --scope all)" && [ -n "$tests" ] || { echo "ERROR: no macOS tests found or discovery failed" >&2; exit 2; }
 else
@@ -52,13 +57,20 @@ if ! numeric_contracts="$(bash Tools/test_platform.sh macos --scope "$scope" --n
   echo "ERROR: required native numeric test discovery failed for scope '$scope'" >&2
   exit 2
 fi
+printf '%s\n' "$tests" > "$LANE_TMP/full-tests"
+if [ -n "$shard" ] && [ "$shard" != "1/1" ]; then
+  tests="$(bash Tools/test_platform.sh macos --scope "$scope" --shard "$shard")" ||
+    { echo "ERROR: could not shard the macOS tests" >&2; exit 2; }
+fi
 
-export MGT_MACOS_TEST_SCOPE="$scope"
+shard_label="${shard:-1/1}"
+export MGT_MACOS_TEST_SCOPE="$scope" MGT_MACOS_TEST_SHARD="$shard_label"
 native_contract() {
   awk -F '\t' -v test="$1" '$1 == test { print $2 "\t" $3 }' <<< "$numeric_contracts"
 }
 run() {
   local started=$SECONDS journey completion contract
+  local -a command=("${@:2}")
   echo "==> $1"
   if ! contract="$(native_contract "$1")"; then
     echo "ERROR: cannot read required native numeric coverage for $1" >&2
@@ -66,7 +78,7 @@ run() {
   fi
   if [ -n "$contract" ]; then
     IFS=$'\t' read -r journey completion <<< "$contract"
-    if MGT_MACOS_TEST_PATH="$1" "${@:2}" | tee "$LANE_TMP/native-numeric.log"; then
+    if MGT_MACOS_TEST_PATH="$1" "${command[@]}" | tee "$LANE_TMP/native-numeric.log"; then
       if awk -v journey="$journey" -v completion="$completion" '
         $1 == "macos_fixture_watchdog_done" && $2 == "journey=" journey {
           completed = verified = 0
@@ -83,7 +95,7 @@ run() {
       fi
       echo "ERROR: $1 did not complete required native numeric journey '$journey' ($completion)" >&2
     fi
-  elif MGT_MACOS_TEST_PATH="$1" "${@:2}"; then
+  elif MGT_MACOS_TEST_PATH="$1" "${command[@]}"; then
     echo "PASS: $1 ($((SECONDS - started))s)"
     return 0
   fi
@@ -119,7 +131,7 @@ run_list() {
 }
 
 # Run the original scheduled set exactly once. Numeric coverage keeps the
-# foreground slot, even if an allowlisted test declares a native journey later.
+# foreground slot, even if an allowlisted test acquires a native receipt later.
 : > "$LANE_TMP/foreground"
 : > "$LANE_TMP/offline"
 : > "$LANE_TMP/foreground-results"
@@ -140,7 +152,7 @@ if [ -n "$tests" ]; then
 fi
 
 if [ -s "$LANE_TMP/offline" ]; then
-  echo "macOS offline slot ($scope): $(wc -l < "$LANE_TMP/offline" | tr -d ' ') isolated test(s)."
+  echo "macOS offline slot ($scope, shard $shard_label): $(wc -l < "$LANE_TMP/offline" | tr -d ' ') isolated test(s)."
   set -m
   run_list "$LANE_TMP/offline" "$LANE_TMP/offline-results" offline > "$LANE_TMP/offline.log" 2>&1 &
   offline_pid=$!
@@ -155,13 +167,14 @@ if [ -n "$offline_pid" ]; then
   [ "$offline_status" = 0 ] || exit 2
 fi
 cat "$LANE_TMP/foreground-results" "$LANE_TMP/offline-results" > "$LANE_TMP/test-results" || exit 2
+scope_total="$(awk 'NF { n++ } END { print n + 0 }' "$LANE_TMP/full-tests")"
 scheduled_count="$(wc -l < "$LANE_TMP/scheduled-tests" | tr -d ' ')"
 executed_count="$(wc -l < "$LANE_TMP/test-results" | tr -d ' ')"
 passed_count="$(awk -F'\t' '$1 == "pass" { n++ } END { print n + 0 }' "$LANE_TMP/test-results")"
 failed_count="$(awk -F'\t' '$1 == "fail" { n++ } END { print n + 0 }' "$LANE_TMP/test-results")"
-echo "macOS checks ($scope): executed $executed_count of $scheduled_count scheduled ($passed_count passed, $failed_count failed)."
+echo "macOS checks ($scope, shard $shard_label): executed $executed_count of $scheduled_count scheduled ($passed_count passed, $failed_count failed; scope total $scope_total)."
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  echo "- macOS lane (\`$scope\`): ran $executed_count of $scheduled_count scheduled ($passed_count passed, $failed_count failed)." >> "$GITHUB_STEP_SUMMARY"
+  echo "- macOS lane (\`$scope\`, shard \`$shard_label\`): ran $executed_count of $scheduled_count scheduled ($passed_count passed, $failed_count failed; scope total $scope_total)." >> "$GITHUB_STEP_SUMMARY"
 fi
 if [ "$executed_count" -ne "$scheduled_count" ]; then
   echo "ERROR: missing macOS test results ($executed_count of $scheduled_count)" >&2
