@@ -91,9 +91,17 @@ final class DaveLive {
 
     /// Keep save inventory available even on Linux, on an unsupported build,
     /// or while the native runtime is unavailable. A scan never opens a new connection.
-    func status() -> WorkerReply {
+    func status() -> WorkerReply { status(unanswered: false) }
+
+    /// `unanswered`: the game did not start the read sent on its existing lease.
+    /// It may be loading, or it may have failed its own upkeep and now ignore
+    /// every request until it restarts. Only discovery's Ping can tell. A second
+    /// read as well could outlast the Host's wait for this reply.
+    private func status(unanswered: Bool) -> WorkerReply {
+        let active: BackendTarget? = unanswered ? nil
+            : session.binding.flatMap { direct.activeBoundTarget(matching: $0.lifetime) }
         let target: BackendTarget
-        if let owner = session.binding, let active = direct.activeBoundTarget(matching: owner.lifetime) {
+        if let active {
             target = active
         } else {
             guard let located = try? direct.locate() else {
@@ -118,7 +126,7 @@ final class DaveLive {
             close()
             return reply(pid: target.lifetime.pid, restart: true, issue: .recovery)
         }
-        if let owner = session.binding {
+        if let owner = session.binding, !unanswered {
             var stage = StatusIssue.readback
             do {
                 let snapshot = try direct.exchange(Packet().frame) {
@@ -129,6 +137,7 @@ final class DaveLive {
                 try session.observe(snapshot, for: owner, verifiedReady: true)
                 return reply(pid: target.lifetime.pid, restart: !session.ready)
             } catch let idle as DaveDirect.NotStarted where !idle.targetLost {
+                if active != nil { return status(unanswered: true) }
                 // Keep the last observation. The next eligible refresh replaces it.
                 return reply(pid: target.lifetime.pid)
             } catch {

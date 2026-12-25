@@ -915,6 +915,30 @@ def check_cold_connect(worker, root):
                 proc2.terminate()
                 proc2.wait(timeout=5)
 
+            # The game's own upkeep can fail between two reads. It then ignores every
+            # request, but its lease stays valid. Status must not pass that off as loading.
+            upkeep = root / "upkeep.fail"
+            tainted_proc = subprocess.Popen([str(executable)], env=dict(os.environ, MGT_DAVE_FIXTURE_UPKEEP=str(upkeep)))
+            try:
+                with connected_worker(signed_worker, manifest, home) as (_, ask):
+                    held = ask("set_feature", feature="oxygen", enabled=True)
+                    assert held["ok"] and "oxygen" in held["result"]["active"], held
+                    upkeep.touch()
+                    expiry = time.monotonic() + 5
+                    while upkeep.exists() and time.monotonic() < expiry:
+                        time.sleep(0.01)
+                    assert not upkeep.exists(), "The fixture game did not reach another update"
+                    tainted = ask("status")
+                    assert tainted["ok"] and tainted["result"]["pid"] == tainted_proc.pid, tainted
+                    assert tainted["result"]["liveRestartRequired"] and not tainted["result"]["connected"], tainted
+                    assert tainted["result"]["statusIssue"] == "restart" and "values" not in tainted["result"], tainted
+                    # Put the saved setting back. No connection is left to send it to.
+                    released = ask("set_feature", feature="oxygen", enabled=False)
+                    assert released["ok"] and "oxygen" not in released["result"]["desired"], released
+            finally:
+                tainted_proc.terminate()
+                tainted_proc.wait(timeout=5)
+
             # A fault after a real receipt is not a never-started command.
             # It leaves the journal and fences a later request on this target.
             proc3 = subprocess.Popen([str(executable)])

@@ -243,19 +243,24 @@ static uintptr_t hook_slots[DC_MAX_IMPORT_SLOTS];
 static int hook_slot_count;
 static _Atomic int hook_installed;
 
-/* Lightweight run-readiness watcher: armed only after Boot.update reports
- * DC_RESP_WAITING, and sends a single 1-byte wake event once pr.$Game.ME
- * and game.hero are both non-NULL (with a 500 ms monotonic cooldown). */
+/* Lightweight run-readiness watcher: armed by the two refusals the worker
+ * reports as waiting, DC_NOT_IN_RUN (Boot.update answered DC_RESP_WAITING) and
+ * DC_NOT_STARTED (Boot.update never took the request, as on a loading screen).
+ * Sends a single 1-byte wake event once pr.$Game.ME and game.hero are both
+ * non-NULL on a frame Boot.update ticked for: a read posted while it does not
+ * tick is only refused again. The 500 ms monotonic cooldown runs across
+ * re-arming, because ME and hero can be set while Boot.update still waits. */
 #define DC_RUN_READY_COOLDOWN_NS UINT64_C(500000000)
 typedef struct {
     int waiting_for_run;
     uint64_t last_probe_ns;
+    int32_t last_frame_count; /* bridge.frame_count at arming or the last armed frame */
     int game_cls_resolved;
     int game_cls_global;
     int me_offset;
     int hero_offset;
 } DCRunReadyProbe;
-static DCRunReadyProbe run_ready_probe = { 0, 0, 0, -1, -1, -1 };
+static DCRunReadyProbe run_ready_probe = { 0, 0, 0, 0, -1, -1, -1 };
 /* Private C-owned request copy handed to Boot.update via DC_GLOBAL_REQ_BYTES,
  * keeping it immutable even if the producer mutates shared memory after post. */
 static uint8_t bridge_request_buffer[MGT_MAILBOX_SOURCE_CAPACITY];
@@ -1375,6 +1380,11 @@ static int dcDecodeReceiptString(const hl_string *str, char *out, size_t capacit
     return 1;
 }
 
+static void dcArmRunReady(int32_t frame_count) {
+    run_ready_probe.waiting_for_run = 1;
+    run_ready_probe.last_frame_count = frame_count;
+}
+
 /* Complete any in-flight request submitted to Boot.update on a prior frame.
  * Runs on the game main thread at SDL_GL_SwapWindow BEFORE claiming a new
  * Core mailbox request. */
@@ -1430,8 +1440,7 @@ static void dcBridgePollInFlight(void) {
             return;
         }
         if (resp_status == DC_RESP_WAITING) {
-            run_ready_probe.waiting_for_run = 1;
-            run_ready_probe.last_probe_ns = 0;
+            dcArmRunReady(frame_count);
             dcRefuse(&in_flight.lease, &req, DC_NOT_IN_RUN, "Dead Cells is not in a run", in_flight.started_ns);
             return;
         }
@@ -1470,6 +1479,7 @@ static void dcBridgePollInFlight(void) {
         *bridge.req_len = 0;
         *bridge.started_seq = expected;
         in_flight.active = 0;
+        dcArmRunReady(frame_count);
         dcRefuse(&in_flight.lease, &req, DC_NOT_STARTED,
                  timed_out ? "Dead Cells Boot.update did not run before the bridge deadline"
                            : "Dead Cells Boot.update ticked without reading the bridge request",
@@ -1598,12 +1608,17 @@ static int dcIsRunReady(void) {
 
 static int dcCanPollRunReady(void) {
     return pthread_main_np() && !installing && run_ready_probe.waiting_for_run && !in_flight.active
-        && active_lease.slot != NULL && !process_tainted && overlay.patched
+        && active_lease.slot != NULL && !process_tainted && overlay.patched && bridge.frame_count != NULL
         && mgt_mailbox_flags(active_lease.slot) == 0;
 }
 
 static void dcPollRunReady(uint64_t now) {
     if (!dcCanPollRunReady() || now == 0) return;
+    // Compare with the previous frame, not the previous probe: loading can
+    // begin between two probes. A frame without a tick costs no cooldown.
+    int32_t frame_count = *bridge.frame_count;
+    if (frame_count == run_ready_probe.last_frame_count) return;
+    run_ready_probe.last_frame_count = frame_count;
     if (run_ready_probe.last_probe_ns != 0 && (now <= run_ready_probe.last_probe_ns
         || now - run_ready_probe.last_probe_ns < DC_RUN_READY_COOLDOWN_NS)) return;
     // Bound unsuccessful checks and nonblocking wake retries too. The
