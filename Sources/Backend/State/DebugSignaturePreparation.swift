@@ -1,4 +1,5 @@
 #if canImport(Darwin)
+import CryptoKit
 import Darwin
 import Foundation
 import MachO
@@ -569,7 +570,9 @@ struct DebugSignaturePreparation {
     // MARK: - Helpers
 
     private func sha256(of url: URL) throws -> String {
-        saveHash(try Data(contentsOf: url, options: .mappedIfSafe))
+        SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe))
+            .map { String(format: "%02x", $0) }
+            .joined()
     }
 
     private func arm64UUID(of executable: URL) -> String? {

@@ -81,6 +81,7 @@ def replay(session_for):
         return dict(
             connected=True,
             enabled=True,
+            active=True,
             gold=gold,
             sampleScale=1, sampleChance=25, sampleOutput=80,
             ready=not blocked,
