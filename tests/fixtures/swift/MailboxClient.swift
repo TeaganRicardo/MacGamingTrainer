@@ -276,6 +276,28 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                                 isCurrent: { !replaced && kill(target, 0) == 0 })
         }
         let peer = try endpoint(pid)
+        // A fixture-owned peer sends correct identities and versions except
+        // for the one deliberate mismatch. It observes exactly one exchange.
+        if mode == "peer_ping_version" {
+            if params["compatible"] as? Bool == true {
+                let reply = try peer.ping()
+                try require(reply?.ready == true)
+            } else {
+                try expect(.incompatible) { _ = try peer.ping() }
+            }
+            return WorkerReply([:])
+        }
+        if mode == "peer_retained_version" {
+            let key = MailboxRetainedKey(generationHigh: 7, generationLow: 9, sequence: 3)
+            if params["compatible"] as? Bool == true {
+                let receipt = try peer.readRetained(key, generation: (11, 12))
+                try require(receipt == MailboxRetainedReceipt(key: key, outcome: MGT_MAILBOX_SUCCESS.rawValue,
+                                                             status: 0, bytes: Data("version proof".utf8)))
+            } else {
+                try expect(.incompatible) { _ = try peer.readRetained(key, generation: (11, 12)) }
+            }
+            return WorkerReply([:])
+        }
         if mode.hasPrefix("retained_") {
             try retained(mode, peer: peer, journal: URL(fileURLWithPath: params["journal"] as! String))
             return WorkerReply([:])
